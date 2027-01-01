@@ -99,6 +99,8 @@ mod oak;
 mod spruce;
 #[path = "mesh/rock.rs"]
 mod rock;
+#[path = "mesh/torch.rs"]
+pub mod torch;
 #[path = "mesh/firelight.rs"]
 pub mod firelight;
 #[path = "mesh/damp.rs"]
@@ -682,7 +684,7 @@ fn greedy_mask<F>(
             if used[idx] {
                 continue;
             }
-            if cell.single || cell.block_id == block::TORCH || cell.water_depth != [cell.water_depth[0]; 4] {
+            if cell.single || cell.water_depth != [cell.water_depth[0]; 4] {
                 used[idx] = true;
                 emit(x, y, 1, 1, cell);
                 continue;
@@ -742,7 +744,7 @@ pub fn push_vertex(
 fn emit_quad(
     vertices: &mut Vec<f32>,
     vertex_count: &mut u32,
-    mut positions: [[f32; 3]; 6],
+    positions: [[f32; 3]; 6],
     cell: MaskCell,
 ) {
     let (u0, mut v0, u1, mut v1) = textures::block_uv(cell.tex_id);
@@ -756,21 +758,7 @@ fn emit_quad(
         let still = if positions[0][1] as i32 == crate::world::SEA_LEVEL + 1 { 0.0 } else { 2.0 };
         uvs = [0, 3, 1, 0, 2, 3].map(|corner| (f32::from(cell.shore >> corner & 1), still));
     }
-    let light = if cell.block_id == block::TORCH {
-        // A slim free-standing lantern. Every face comes from an unmerged
-        // unit quad, so both axes contract around the same cell centre.
-        let origin = [0, 1, 2].map(|axis| {
-            positions.iter().map(|p| p[axis]).fold(f32::MAX, f32::min)
-                - FACE_NORMALS[cell.face][axis].max(0.0)
-        });
-        for p in &mut positions {
-            for axis in [0, 2] {
-                p[axis] = origin[axis] + 0.39 + (p[axis] - origin[axis]) * 0.22;
-            }
-            p[1] = origin[1] + (p[1] - origin[1]) * 0.82;
-        }
-        5.0
-    } else if cell.block_id == block::LAMP_ON {
+    let light = if cell.block_id == block::LAMP_ON {
         2.5
     } else if cell.block_id == block::SLAG {
         2.0

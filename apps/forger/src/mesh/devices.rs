@@ -194,11 +194,7 @@ pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: block::Id) 
             cuboid(out, cell, [0.5 - half, 0.0, 0.5 - half], [0.5 + half, 0.085, 0.5 + half], tile, on, 0);
             super::duct::close(out, world, cell);
         }
-        // Out: a stick with a black head, the lit one has a flame.
-        TORCH => {
-            cuboid(out, cell, [0.43, 0.0, 0.43], [0.57, 0.62, 0.57], WOOD_PLANKS, false, 0);
-            cuboid(out, cell, [0.415, 0.62, 0.415], [0.585, 0.76, 0.585], textures::DARK, false, 0);
-        }
+        TORCH => super::torch::torch(out, cell, id == TORCH),
         SWITCH => {
             let on = id != SWITCH;
             cuboid(out, cell, [0.2, 0.0, 0.2], [0.8, 0.14, 0.8], SWITCH, false, 0);

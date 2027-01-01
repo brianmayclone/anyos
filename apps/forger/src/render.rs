@@ -498,6 +498,16 @@ impl Renderer {
         self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, now);
     }
 
+    /// Flames of the torches next to the eye, which are seen to move.
+    pub fn torches(&self, world: &World, eye: [f32; 3]) -> Vec<[f32; 3]> {
+        let far = |p: &[f32; 3]| crate::math::length(crate::math::sub(*p, eye));
+        let all = self.chunk_vbos.values().flat_map(|c| &c.torches).copied().filter(|p| far(p) < 22.0);
+        let mut near: Vec<_> = all.map(|p| (p, crate::math::cell(p))).filter(|(_, [x, y, z])| world.get_block(*x, *y, *z) == crate::block::TORCH).collect();
+        near.sort_by(|a, b| far(&a.0).total_cmp(&far(&b.0)));
+        near.truncate(8);
+        near.into_iter().map(|(_, [x, y, z])| [x as f32 + 0.5, y as f32 + crate::mesh::torch::WICK, z as f32 + 0.5]).collect()
+    }
+
     /// Whether waves lift the water. Without a graphics card it stays level.
     pub fn shows_waves(&self) -> bool {
         self.post.is_some()

@@ -262,9 +262,11 @@ impl Movers {
                 self.sail(body, c, id, now);
                 continue;
             }
-            if block::is_furniture(id) {
+            let torch = matches!(id, block::TORCH | block::TORCH_OUT);
+            if block::is_furniture(id) || torch {
                 let mesh = self.pieces.remove(&id).unwrap_or_else(|| {
-                    let mut mesh = mesh::furniture::single(id);
+                    let mut mesh = Vec::new();
+                    if torch { mesh::torch::torch(&mut mesh, [0; 3], id == block::TORCH) } else { mesh = mesh::furniture::single(id) }
                     mesh.chunks_exact_mut(FLOATS_PER_VERTEX).for_each(|v| (0..3).for_each(|k| v[k] -= 0.5));
                     mesh
                 });
@@ -277,13 +279,7 @@ impl Movers {
                 let next = [c[0] + n[0] as i32, c[1] + n[1] as i32, c[2] + n[2] as i32];
                 sides |= (!own.contains(&next) as u8) << i;
             }
-            if id == block::TORCH_OUT {
-                self.cuboid(sub(body.place(c), [0.0, 0.18, 0.0]), &body.turn, [0.07, 0.32, 0.07], block::WOOD_PLANKS, 0.2, 0x3F);
-                self.cuboid(add(body.place(c), body.turn.apply([0.0, 0.18, 0.0])), &body.turn, [0.085, 0.07, 0.085], textures::DARK, 0.2, 0x3F);
-                continue;
-            }
             let (half, low) = match id {
-                block::TORCH => ([0.11, 0.41, 0.11], 0.09),
                 id if block::is_slim(id) => ([0.42, 0.07, 0.42], 0.43),
                 _ => ([0.5; 3], 0.0),
             };

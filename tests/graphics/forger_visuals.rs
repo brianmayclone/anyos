@@ -249,11 +249,14 @@ fn adjacent_lanterns_keep_separate_posts_across_negative_coordinates() {
     chunk.set(1, 4, 0, block::TORCH);
     scene.chunks.insert((-1, 0), chunk);
     let out = mesh::build_chunk_mesh(&scene, -1, 0);
-    assert_eq!(out.solid_vertex_count, 72);
-    for v in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX) {
+    // Two torches of the same size, each in the middle of its own cell.
+    let solid = &out.vertices[..out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX];
+    let in_cell = |x: f32| solid.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| (x..x + 1.0).contains(&v[0])).count();
+    assert!(in_cell(-16.0) > 100 && in_cell(-16.0) == in_cell(-15.0) && in_cell(-16.0) * 2 == out.solid_vertex_count as usize);
+    for v in solid.chunks_exact(mesh::FLOATS_PER_VERTEX) {
         let local = (v[0] + 16.0).fract();
         assert!((0.38..=0.62).contains(&local));
-        assert!((4.0..4.85).contains(&v[1]));
+        assert!((4.0..5.0).contains(&v[1]));
         assert!((0.38..=0.62).contains(&v[2]));
     }
 }

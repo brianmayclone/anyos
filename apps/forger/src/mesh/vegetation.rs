@@ -95,7 +95,7 @@ impl<'a> Plants<'a> {
                 }
                 return None;
             }
-            id if block::is_shaped(id) && id != block::TORCH => {
+            id if block::is_shaped(id) => {
                 // Nobody looks into a room from so far away.
                 if face == 0 && !(self.far && cell.shelter == Shelter::Roof) {
                     super::devices::device(&mut self.trees, world, [x, y, z], id);
