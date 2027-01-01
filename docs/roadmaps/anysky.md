@@ -423,7 +423,7 @@ Gemessen am 2026-12-29:
 
 | Ziel | Ergebnis |
 | --- | --- |
-| 30 FPS ohne 3D bei 800 × 600 | leere Insel **fast erreicht:** 28 FPS bei 1000 × 620, VM mit 4 Kernen. Große Stadt **nicht erreicht:** 17 FPS |
+| 30 FPS ohne 3D bei 800 × 600 | leere Insel **fast erreicht:** 28 FPS bei 1000 × 620, VM mit 4 Kernen. Große Stadt **nicht erreicht:** höchstens 26 FPS, auf einem belasteten Host etwa 20 |
 | 8 Stunden am Stück und in Teilen gleich | erreicht, Byte für Byte |
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
@@ -531,10 +531,10 @@ Er hängt an den Namen `vLighting` und `vTexCoord`.
 | --- | --- |
 | Linux, RTX 2060, große Stadt, 1280 × 800 | etwa 160, mit Zurücklesen (2026-12-31), vorher etwa 70 |
 | anyOS in QEMU ohne 3D, leere Insel | 28, vorher 14 |
-| anyOS in QEMU ohne 3D, große Stadt | 17 |
+| anyOS in QEMU ohne 3D, große Stadt (2027-01-01) | höchstens 26, vorher 18. Auf belastetem Host etwa 20, vorher 17 |
 | anyOS in QEMU, VirGL auf dem Prozessor gerechnet, große Stadt | 7 |
 
-anyOS einzeln gemessen am 2026-12-29 bei 1000 × 620 mit 4 Kernen, seitdem nicht wieder. Auf echter Hardware
+anyOS einzeln gemessen am 2026-12-29 bei 1000 × 620 mit 4 Kernen, die große Stadt ohne 3D wieder am 2027-01-01. Auf echter Hardware
 unter anyOS noch nicht geprüft.
 
 ### Leistung
@@ -554,11 +554,25 @@ Umgesetzt am 2026-12-31, gemessen auf dem Host in der großen Stadt:
 - **Was sich bewegt:** Zahnräder, Räder, Reifen, Rumpf und Kopf entstehen einmal und werden dann nur noch
   eingesetzt (`view/parts.rs`), höchstens 24 MiB.
 
+Ohne 3D zeichnet `libgl`. Gemessen am 2027-01-01 mit der großen Stadt, alt und neu abwechselnd, jeweils der beste Wert:
+
+| Was | Vorher | Nachher |
+| --- | --- | --- |
+| Ganzes Bild in QEMU, 4 Kerne | 54,6 ms | 37,9 ms |
+| Rechenzeit für halb durchsichtige Flächen, auf dem Host | 58,0 ms | 20,7 ms |
+| Rechenzeit für deckende Flächen, auf dem Host | 32,2 ms | 24,4 ms |
+
+- **Tafeln der Oberfläche:** Sie brauchten mehr als die Hälfte der Rechenzeit, weil jeder Punkt den allgemeinen Weg mit
+  Shader ging. Programme, die nur Bild mal Farbe rechnen, erkennt `libgl` jetzt selbst (`rasterizer/tinted.rs`).
+- **Mischen und Abtasten:** Die vier Kanäle werden zusammen gerechnet. 11 Vergleichsbilder sind Byte für Byte gleich,
+  `tests/graphics/gl_tinted.rs` sichert das Rechnen ab.
+
 Noch offen, nach erwartetem Nutzen:
 
 | Was | Warum |
 | --- | --- |
-| Software-Renderer von `libgl` in QEMU mit der großen Stadt messen | Ohne 3D rechnet das Spiel selbst nur etwa 0,5 ms, der Rest der Zeit muss dort liegen. Hier entscheidet sich das Ziel von 30 FPS |
+| 30 FPS ohne 3D in der großen Stadt | Es fehlen knapp 5 ms je Bild. Vom besten Bild entfallen etwa 18 ms auf das Füllen, 10 ms auf die Eckpunkte (71.000 Dreiecke) und 9 ms auf alles außerhalb von `libgl`. Zuerst die 9 ms aufschlüsseln, dann weniger Dreiecke in der Ferne |
+| `libgl` beim Zusammenführen mit `main` | Der Branch fragt den Prozessor nach seinen Kernen (`34f59b657`), `main` weckt die Helfer besser (`0ca91dec1`, `2c0eafdb8`). Es braucht beides: Mit `main` allein läuft nur ein Helfer, gemessen etwa 8 FPS |
 | Bewegliche Teile auf der Grafikkarte drehen | Je Bild gehen weiter 7 MB an die Karte, aus der Nähe fast 10. Braucht einen Shader mit voller Drehung und gebündelte Aufrufe |
 | Start | Etwa 1,7 s auf dem Host, vermutlich vor allem für die Oberflächen (`view/skin.rs`). Noch nicht aufgeschlüsselt |
 

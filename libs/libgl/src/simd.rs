@@ -336,6 +336,57 @@ impl Vec4 {
         }
     }
 
+    /// Red, green, blue and alpha of an ARGB pixel, each from 0 to 255.
+    #[inline(always)]
+    pub fn bytes_of(pixel: u32) -> Self {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            let zero = _mm_setzero_si128();
+            let wide = _mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128(pixel as i32), zero), zero);
+            Self(_mm_cvtepi32_ps(_mm_shuffle_epi32::<0b11_00_01_10>(wide)))
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            Self([16, 8, 0, 24].map(|shift| (pixel >> shift & 0xFF) as f32))
+        }
+    }
+
+    /// The ARGB pixel of a colour from 0 to 255. What lies outside is cut off.
+    #[inline(always)]
+    pub fn to_bytes(self) -> u32 {
+        let inside = self.clamp(Self::zero(), Self::splat(255.0));
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            let bgra = _mm_shuffle_epi32::<0b11_00_01_10>(_mm_cvttps_epi32(inside.0));
+            let narrow = _mm_packs_epi32(bgra, bgra);
+            _mm_cvtsi128_si32(_mm_packus_epi16(narrow, narrow)) as u32
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let [r, g, b, a] = inside.0.map(|c| c as u32);
+            a << 24 | r << 16 | g << 8 | b
+        }
+    }
+
+    /// The same with parts from 0 to 1.
+    #[inline(always)]
+    pub fn from_argb(pixel: u32) -> Self {
+        let bytes = Self::bytes_of(pixel);
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            Self(_mm_div_ps(bytes.0, _mm_set1_ps(255.0)))
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            Self(bytes.0.map(|c| c / 255.0))
+        }
+    }
+
+    #[inline(always)]
+    pub fn to_argb(self) -> u32 {
+        self.mul(Self::splat(255.0)).to_bytes()
+    }
+
     #[inline(always)]
     pub fn lane(self, i: usize) -> f32 {
         #[cfg(target_arch = "x86_64")]
