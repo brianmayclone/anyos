@@ -857,7 +857,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             let low = s.canvas_h as i32 - if s.vitals.survival { 106 } else { 66 };
             crate::ui::chosen::name(&p, s.canvas_w as i32 / 2, low, id, s.held.seen(now));
         }
-        if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|_| s.inventory.count(block::COUNTER) > 0 && !s.backpack) {
+        if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|rays| crate::ui::panel::shows(&s.inventory, *rays) && !s.backpack) {
             crate::ui::panel::draw_counter(&s.canvas, s.canvas_w, s.canvas_h, rays);
         }
         if let Some(text) = crate::slumber::waiting(s) {

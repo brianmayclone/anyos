@@ -30,7 +30,8 @@ pub fn village(s: &mut GameState) -> Demo {
     }
     // In reach from both places.
     for (dx, dz) in [(-1, -9), (-5, 2)] {
-        s.sim.world.set_block(x + dx, h + 1, z + dz, crate::block::WORKBENCH);
+        let ground = s.sim.world.height(x + dx, z + dz);
+        s.sim.world.set_block(x + dx, ground + 1, z + dz, crate::block::WORKBENCH);
     }
     let at = |dx: f32, up: f32, dz: f32| [x as f32 + dx, h as f32 + up, z as f32 + dz];
     let stops = alloc::vec![Stop { from: at(1.0, 4.5, -11.0), to: at(4.0, 1.5, 4.0) }, Stop { from: at(-7.0, 3.2, 3.5), to: at(3.0, 1.2, 0.0) }];

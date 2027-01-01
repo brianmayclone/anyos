@@ -226,6 +226,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a strong card for 3D, puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains and blue shade there. (#2303)
 - The edges of snow are round. (#2303)
 - Heads, wings and tails of animals no longer stick in walls. (#2303)
+- The dial of the radiation counter shows only while the counter is in the hand or measures something. (#2303)
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
 - Without a card for 3D, torches, lamps, candles, camp fires and lava light up what is around them. Caves there are no longer almost black. (#2303)
 - What breaks falls into pieces of its own kind: chunks of stone, splinters of wood, lumps of earth, torn leaves and shards of glass, with dust in its colour. (#2303)

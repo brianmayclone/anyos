@@ -159,7 +159,13 @@ fn rods(p: &Painter, ox: i32, oy: i32, u: &Unit) {
     p.text_middle(bx + STOP.2 / 2, by + 10, 13, 0xFFFFFFFF, t("Stop at once"));
 }
 
-/// The little dial at the lower right while somebody carries a counter.
+/// A counter in the hand always shows its dial, one in the bag only while it
+/// measures something.
+pub fn shows(bag: &crate::inventory::Inventory, rays: f32) -> bool {
+    bag.selected_block() == Some(crate::block::COUNTER) || rays > 0.02 && bag.count(crate::block::COUNTER) > 0
+}
+
+/// The little dial of a radiation counter at the lower right.
 pub fn draw_counter(c: &libanyui_client::Canvas, w: u32, h: u32, rays: f32) {
     let p = Painter::new(c);
     let (x, y) = (w as i32 - 100, h as i32 - 150);
