@@ -319,6 +319,8 @@ The exact field and the signer’s trust chain remain unknown.
 WXE accepts the Microsoft package signature profile described above.
 The additional vendor checks in `authenticode_vendor.h` cover PE, MSI and
 CAB files only. The package check stops before installation on this error.
+They accept one or two authorities below a pinned root, as Microsoft’s signing
+service for other vendors uses them (`windows_authenticode_chain.py`).
 The result applies to this MSIX from Finder. The WinRT staging API and
 standalone Python installers have separate paths.
 

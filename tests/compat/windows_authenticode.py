@@ -45,7 +45,7 @@ class Choice(c.Structure):
     _fields_ = [("index", c.c_uint32), ("only", c.c_int), ("others", c.c_uint32), ("checked", c.c_uint32)]
 
 
-def build(folder):
+def build(folder, source=None):
     bear = REPO / "third_party/bearssl"
     wx = REPO / "libs/libwxecore/win32"
     sources = [
@@ -57,8 +57,8 @@ def build(folder):
         "int/i32_div32", "x509/x509_decoder",
     ]
     library = Path(folder) / "verify.so"
-    subprocess.run(["cc", "-O2", "-fPIC", "-shared", "-I", bear / "inc", "-I", bear / "src",
-                    wx / "authenticode.c", *(bear / "src" / (s + ".c") for s in sources),
+    subprocess.run(["cc", "-O2", "-fPIC", "-shared", "-I", bear / "inc", "-I", bear / "src", "-I", wx,
+                    source or wx / "authenticode.c", *(bear / "src" / (s + ".c") for s in sources),
                     "-o", library], check=True)
     loaded = c.CDLL(str(library))
     auth = loaded.auth_file
@@ -252,7 +252,7 @@ def check_vendor(auth, path, samples=400):
                                (128 if original[struct.unpack_from("<I", original, 60)[0] + 24] == 0x0b and
                                 original[struct.unpack_from("<I", original, 60)[0] + 25] == 1 else 144))[0]
 
-    def check(label, expected, *, flip=None, legacy=1, date=now):
+    def check(label, expected, *, flip=None, legacy=1, date=now, record=None):
         data = bytearray(original)
         if flip is not None:
             data[flip] ^= 1
@@ -267,7 +267,7 @@ def check_vendor(auth, path, samples=400):
             cursor += count
             return 1
 
-        store = Store(date=date, legacy=legacy)
+        store = Store(date=date, legacy=legacy, record=record)
         status = auth(None, read, len(data), c.byref(store))
         if expected is not None and status not in (expected if isinstance(expected, tuple) else (expected,)):
             raise RuntimeError(f"{path.name} {label}: {status:#x}")
@@ -277,7 +277,16 @@ def check_vendor(auth, path, samples=400):
         pattern = bytes.fromhex(prefix)
         return (original.rindex(pattern) if last else original.index(pattern, start)) + len(pattern)
 
-    check("valid", 0)
+    seen = []
+
+    @c.CFUNCTYPE(c.c_int, c.c_void_p, c.POINTER(c.c_void_p), c.c_void_p, c.c_uint64, c.c_int)
+    def record(_, chain, signer, at, kind):
+        seen.append((sum(chain[i] is not None for i in range(4)), kind))
+        return 1
+
+    check("valid", 0, record=c.cast(record, c.c_void_p))
+    if len(seen) != 1 or seen[0][0] not in (3, 4) or seen[0][1] != 2:
+        raise RuntimeError(f"{path.name}: unexpected chain {seen}")
     if check("revocation requested", None, legacy=0) == 0:
         raise RuntimeError(f"{path.name}: accepted without revocation lists")
     check("signed in the future", BAD_TIMESTAMP, date=20150101)
