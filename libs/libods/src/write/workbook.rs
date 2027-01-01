@@ -1,5 +1,5 @@
 //! The parts of the file.
-use super::{cells::Table, chart, condition, extras, root, settings, styles::{self, Found, Once}};
+use super::{cells::Table, chart, condition, extras, pivot, root, settings, styles::{self, Found, Once}};
 use crate::names::VERSION;
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use libopc::{Builder, Error, Limits};
@@ -51,7 +51,7 @@ pub fn losses(book: &Workbook) -> Vec<Loss> {
         if sheet.rows().flat_map(|(_, row)| row.cells()).any(|(_, cell)| matches!(&cell.value, Value::Text(text) if text.contains(odd))) {
             losses.add("part", Some(sheet.id()));
         }
-        if !sheet.pivots.is_empty() {
+        if !sheet.pivots.iter().all(|placed| pivot::fits(book, placed)) {
             losses.add("pivotTable", Some(sheet.id()));
         }
         // What only the original of a chart had
@@ -145,6 +145,7 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
         }
         body.end();
     }
+    pivot::write(&mut body, book);
     let body = body.finish();
 
     let mut content = root("office:document-content");

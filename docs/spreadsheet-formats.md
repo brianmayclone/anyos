@@ -42,7 +42,9 @@ the user. CSV has `libcsv::table::load` and `save` with the character set and th
 | Conditional formats, allowed values | yes | yes | the kinds of Excel 2003 |
 | Comments, links, page and print areas | yes | yes | yes |
 | Charts | yes | yes | yes, combined ones are named as a loss |
-| Pivot tables, pictures, combined charts | stay in the file | no | no |
+| Pivot tables | yes, unknown ones stay in the file | yes, unknown ones keep their results | no |
+| Pictures | yes, unknown ones stay in the file | yes, but not how they are cut | no |
+| Combined charts | stay in the file | no | no |
 
 A chart that nobody changed goes back into an XLSX file as it was. After a change it has what
 `libsheet::chart` knows, the rest is named as a loss.

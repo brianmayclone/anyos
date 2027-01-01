@@ -80,7 +80,8 @@ stays as a value, and anyCal says so. Undo brings the formula back.
 ## Not there yet
 
 - Pivot tables with filters, groups of dates, calculated fields or another order cannot be changed.
-  Their last results are shown, and an XLSX file keeps them. ODS files get only the results
+  Their last results are shown, and an XLSX file keeps them. ODS files get only the results. They
+  also get only the results when a column of the source has no title, or a field shares its title
 - Pictures cannot be turned or cut here. Turned and mirrored ones are shown upright, and
   those in groups or of the kinds EMF, WMF and SVG are not shown. An XLSX file keeps all of
   this. When a picture is cut and you save as ODS, all of it is seen again, and anyCal says so

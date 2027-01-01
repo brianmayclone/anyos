@@ -1,5 +1,5 @@
 //! The parts of the file and the order in which they are read.
-use super::{cells::Table, condition::{self, Home}, extras::{self, Papers}, settings, styles::Styles};
+use super::{cells::Table, condition::{self, Home}, extras::{self, Papers}, pivot, settings, styles::Styles};
 use crate::names::NAMES;
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use libopc::{xml::{self, Event, Reader}, Copies, Error, Limits, Package};
@@ -166,10 +166,7 @@ fn body(package: &Package, xml: &str, book: &mut Workbook, sheets: &[SheetId], s
             }
             ("table", "named-expressions") => extras::names(&mut reader, book, None)?,
             ("table", "database-ranges") => extras::filters(&mut reader, book, losses)?,
-            ("table", "data-pilot-tables") => {
-                losses.add("pivotTable", None);
-                reader.skip()?;
-            }
+            ("table", "data-pilot-tables") => pivot::read(&mut reader, book, losses)?,
             ("table", "tracked-changes") => {
                 losses.add("changes", None);
                 reader.skip()?;
