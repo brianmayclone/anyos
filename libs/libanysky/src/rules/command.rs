@@ -103,6 +103,7 @@ pub enum Refused {
     Steep, Slope, Level,
     NoDigger, NoMiller, NoDredger, Swamped, Held, Even, Sheer, Source, Mouth, Flows,
     Straight, Long, Low, Bare, Basin,
+    Berth, Falls,
 }
 
 impl Refused {
@@ -168,6 +169,8 @@ impl Refused {
             Refused::Sheer => "Die Rampe wird zu steil: höchstens eine Stufe je Feld",
             Refused::Source => "Ein Bachbett beginnt am Wasser",
             Refused::Mouth => "Das Wasser muss bis zum Rand oder in anderes Wasser fließen können",
+            Refused::Berth => "Hafen und Werft brauchen hier freien Himmel",
+            Refused::Falls => "Hier stürzt der Bach über den Rand",
             Refused::Flows => "Das Wasser fände keinen Weg mehr",
             Refused::Straight => "Das geht nur in gerader Linie zwischen zwei Feldern",
             Refused::Long => "So weit reicht das nicht",
@@ -521,6 +524,7 @@ impl World {
         if all.clone().any(|[x, y]| self.room_below(x, y) < OPEN) {
             return Err(Refused::Taken);
         }
+        self.leaves_open(&all.collect::<Vec<_>>())?;
         // Room for the fire that is missing must not wait for that fire.
         let (tons, most) = (self.weight().0, self.may_carry(Kind::Boiler));
         if self.site != Site::Orbit && tons + PIECE * PIECE / 2 > most { Err(Refused::Weight) } else { Ok(()) }

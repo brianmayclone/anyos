@@ -37,6 +37,7 @@ pub mod relief;
 pub mod research;
 pub mod save;
 pub mod ships;
+pub mod shore;
 pub mod sites;
 pub mod space;
 pub mod story;

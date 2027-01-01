@@ -153,6 +153,8 @@ impl Bot {
                     _ if f.top.road() => 1,
                     _ if f.top != Top::Free => continue,
                     Ground::Water => continue,
+                    // A fall or a dock is in the way: go around.
+                    Ground::Sky if matches!(w.can_lay_platform(a, b), Err(Refused::Falls | Refused::Berth)) => continue,
                     // Its height is known only once it is there.
                     Ground::Sky if ROWS.contains(&b) || JOINS.contains(&a) => 30,
                     Ground::Sky => continue,

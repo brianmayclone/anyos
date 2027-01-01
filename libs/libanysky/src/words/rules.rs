@@ -1,7 +1,7 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 552] = [
+pub static WORDS: [(&str, &str); 554] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
     ("10 Felder und Umspannwerke für Signaltechniker", "10 fields and substations for signal technicians"),
     ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
@@ -250,6 +250,7 @@ pub static WORDS: [(&str, &str); 552] = [
     ("Gleise brauchen vor und nach jeder Rampe ein ebenes Feld", "Track needs a level field before and after every ramp"),
     ("Gleise, Bahnhöfe und die kleine Lok", "Tracks, stations and the small engine"),
     ("Große Karren", "Large carts"),
+    ("Hafen und Werft brauchen hier freien Himmel", "Docks and yards need open sky here"),
     ("Handel treiben", "Start trading"),
     ("Heilkunde", "Medical science"),
     ("Heißes Wasser für Häuser im Umkreis von 8 Feldern.", "Hot water for houses within 8 fields."),
@@ -266,6 +267,7 @@ pub static WORDS: [(&str, &str); 552] = [
     ("Hier legen Handelsluftschiffe an. Braucht den Inselrand.", "Trading airships dock here. Needs the edge of the island."),
     ("Hier liegt kein Gleis", "There is no track here"),
     ("Hier steht schon etwas", "Something is already here"),
+    ("Hier stürzt der Bach über den Rand", "The stream falls over the rim here"),
     ("Hier trifft man sich nach der Arbeit. Für Häuser im Umkreis von 8 Feldern.", "People meet here after work. For houses within 8 fields."),
     ("Hier trägt der Boden Straßen oder Gebäude", "The ground here carries roads or buildings"),
     ("Hier wartet kein freies Kranschiff", "No free crane ship is waiting here"),

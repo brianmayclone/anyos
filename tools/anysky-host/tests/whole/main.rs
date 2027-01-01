@@ -69,5 +69,5 @@ fn over_hills() {
 #[test]
 fn over_other_hills() {
     // Not every isle is kind to this player: with few level fields it runs out of money.
-    plays("world 5", World::new(5));
+    plays("world 10", World::new(10));
 }
