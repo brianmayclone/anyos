@@ -8,6 +8,8 @@ use super::{
 };
 use ash::vk;
 use core::cell::Cell;
+mod comparison;
+pub use comparison::HevcComparison;
 mod queue;
 pub use queue::HevcQueue;
 mod record;

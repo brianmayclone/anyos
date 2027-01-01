@@ -217,3 +217,5 @@ fn rejected_decode_or_readback_blocks_next_frame_after_cleanup() {
     exercise(Case::BadStatus);
     exercise(Case::ConsumeError);
 }
+
+mod buffer;

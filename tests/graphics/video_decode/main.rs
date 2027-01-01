@@ -78,6 +78,11 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     let planes = fs::read_to_vec(&format!("/System/bin/{name}.planes"))
         .map_err(|_| "missing two-plane clip")?;
     let mut comparison = FrameComparison::new(&layout, &reference, &planar)?;
+    let (device, memory) = queue::comparison_device();
+    // SAFETY: this device resolves only local mock staging and queue operations.
+    let mut staged = unsafe {
+        libvideo_gpu::HevcComparison::new(&device, &memory, &layout, &reference, &planar)?
+    };
     let mut copies = planes.chunks_exact(layout.len());
     let mut samples = 0usize;
     let mut full_order = HevcOrder::new(&params);
@@ -230,8 +235,10 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
                 Ok(())
             },
         )?;
+        let copy = copies.next().ok_or("missing two-plane frame")?;
+        // SAFETY: staged uses only comparison_device() above.
+        unsafe { queue::compare_frame(&mut staged, &resources, &plan, copy, tag)? };
         model.check(&resources, &plan, &layout, || {
-            let copy = copies.next().ok_or("missing two-plane frame")?;
             samples += comparison.compare(copy)?;
             Ok(())
         })?;
@@ -265,6 +272,11 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         name,
         comparison.finish()?,
         samples
+    );
+    println!(
+        "VIDEO staging model {} frames={} decoded=0",
+        name,
+        staged.finish()?
     );
     if !refs.is_empty() {
         return Err("unused HEVC reference records");

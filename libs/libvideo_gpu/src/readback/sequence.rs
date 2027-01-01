@@ -52,6 +52,25 @@ impl<'a> FrameComparison<'a> {
         })
     }
 
+    /// Choose a fill whose first visible luma sample differs from the next
+    /// reference, including all-black frames and repeated identical pictures.
+    pub(crate) fn fill_byte(&self) -> Result<u8> {
+        if self.failed || self.next >= self.frames {
+            return Err("unexpected readback frame");
+        }
+        let start = usize::from(self.presentation[self.next]) * self.frame_bytes;
+        Ok(
+            if self.planar[start..start + self.layout.bytes]
+                .iter()
+                .all(|&b| b == 0)
+            {
+                0xff
+            } else {
+                0
+            },
+        )
+    }
+
     /// Call once per completed copy, inside the queue's consume callback.
     /// A mismatch permanently invalidates the run, including a failed retry.
     pub fn compare(&mut self, planes: &[u8]) -> Result<usize> {

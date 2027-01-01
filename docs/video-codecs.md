@@ -365,9 +365,21 @@ verbinden beide Reihenfolgen.
 `FrameComparison` akzeptiert bis zu 256 Bilder mit genau einem sichtbaren
 Bild pro Paket. Fehlende, zusätzliche oder vertauschte Bilder mit
 abweichenden Werten verhindern einen erfolgreichen Abschluss. Der Test
-prüft die Zuordnung und alle sichtbaren Komponenten. Ein Vergleich mit
-dem Ausgabepuffer einer echten Karte steht aus. Hardwarewiedergabe ist
-weiterhin nicht belegt.
+prüft die Zuordnung und alle sichtbaren Komponenten.
+
+`HevcComparison` verbindet diesen Vergleich mit dem Vulkan-Ausgabepuffer.
+Vor jedem Auftrag füllt es den Puffer so, dass mindestens der erste
+sichtbare Helligkeitswert vom Sollwert abweicht. Eine ausgebliebene Kopie
+fällt damit auch bei wiederholten Bildern auf. Erst nach bestätigtem
+Abschluss und erfolgreichem Dekodierstatus liest es den Puffer aus.
+Bei nicht kohärentem Speicher schreibt es vor dem Auftrag die Änderungen
+zurück und invalidiert vor dem Lesen den CPU-Cache für die Zuordnung.
+Bleibt der Abschluss ungewiss, bleibt der Puffer bis zum Prozessende
+reserviert. Der Aufrufer muss auch die übrigen Ressourcen erhalten.
+
+Im Gast simuliert eine lokale Vulkan-Funktionstabelle Speicher und Kopie
+mit den FFmpeg-Testbildern. Ein Vergleich mit dem Ausgabepuffer einer
+echten Karte steht aus. Hardwarewiedergabe ist weiterhin nicht belegt.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge

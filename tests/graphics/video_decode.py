@@ -71,6 +71,8 @@ def run(args, work):
               f"Missing open GOP presentation order check for {name}")
         comparison = f"VIDEO comparison model {name} frames=13 samples={13 * 128 * 96 * 3 // 2} decoded=0"
         check(comparison.encode("ascii") in inventory, f"Missing HEVC clip comparison for {name}")
+        staging = f"VIDEO staging model {name} frames=13 decoded=0".encode("ascii")
+        check(staging in inventory, f"Missing HEVC staged comparison for {name}")
         queue = f"VIDEO queue model {name} consumed=13 timeout=stopped decoded=0".encode("ascii")
         check(queue in inventory, f"Missing HEVC queue model for {name}")
         command = f"VIDEO command model {name} pictures=13 skipped=3 scope=checked serial=checked decoded=0".encode("ascii")

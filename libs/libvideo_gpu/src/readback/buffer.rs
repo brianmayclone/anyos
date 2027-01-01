@@ -10,6 +10,7 @@ pub(crate) struct Staging<'a> {
     allocation: Option<vk::DeviceMemory>,
     coherent: bool,
     len: usize,
+    retained: bool,
 }
 
 impl<'a> Staging<'a> {
@@ -33,6 +34,7 @@ impl<'a> Staging<'a> {
             allocation: None,
             coherent: false,
             len: layout.len(),
+            retained: false,
         };
         let r = device.get_buffer_memory_requirements(buffer);
         if r.size < size || !r.alignment.is_power_of_two() {
@@ -60,18 +62,27 @@ impl<'a> Staging<'a> {
         device
             .bind_buffer_memory(buffer, block, 0)
             .map_err(|_| "readback buffer binding failed")?;
+        staging.clear(0xa5)?;
+        Ok(staging)
+    }
+
+    /// The caller must exclude all concurrent host and device access.
+    pub(crate) unsafe fn clear(&self, value: u8) -> Result<()> {
         // Initialize even the cropped margins before the first transfer.
         // A failed or partial copy must never expose uninitialized bytes.
-        {
-            let mapping = staging.map()?;
-            core::ptr::write_bytes(mapping.address, 0xa5, staging.len);
-            if !staging.coherent {
-                device
-                    .flush_mapped_memory_ranges(&[mapping.range()])
-                    .map_err(|_| "readback buffer flush failed")?;
-            }
+        let mapping = self.map()?;
+        core::ptr::write_bytes(mapping.address, value, self.len);
+        if !self.coherent {
+            self.device
+                .flush_mapped_memory_ranges(&[mapping.range()])
+                .map_err(|_| "readback buffer flush failed")?;
         }
-        Ok(staging)
+        Ok(())
+    }
+
+    /// The queue may still access this allocation. No further use is allowed.
+    pub(crate) fn retain_until_exit(&mut self) {
+        self.retained = true;
     }
 
     unsafe fn map(&self) -> Result<Mapping<'_>> {
@@ -97,6 +108,18 @@ impl<'a> Staging<'a> {
         if layout.len() != self.len {
             return Err("readback layout size mismatch");
         }
+        self.read(|planes| {
+            layout.compare(planes, reference).map_err(|e| match e {
+                Error::PlaneSize => "readback plane size mismatch",
+                Error::ReferenceSize => "readback reference size mismatch",
+                Error::Mismatch { .. } => "readback pixel mismatch",
+            })
+        })
+    }
+
+    /// Same synchronization requirements as compare. The slice may only
+    /// be used while this private allocation is mapped.
+    pub(crate) unsafe fn read<T>(&self, consume: impl FnOnce(&[u8]) -> Result<T>) -> Result<T> {
         let mapping = self.map()?;
         if !self.coherent {
             self.device
@@ -105,11 +128,7 @@ impl<'a> Staging<'a> {
         }
         // Exclude allocation padding, which was never part of the transfer.
         let planes = core::slice::from_raw_parts(mapping.address, self.len);
-        layout.compare(planes, reference).map_err(|e| match e {
-            Error::PlaneSize => "readback plane size mismatch",
-            Error::ReferenceSize => "readback reference size mismatch",
-            Error::Mismatch { .. } => "readback pixel mismatch",
-        })
+        consume(planes)
     }
 }
 
@@ -136,6 +155,9 @@ impl Drop for Mapping<'_> {
 
 impl Drop for Staging<'_> {
     fn drop(&mut self) {
+        if self.retained {
+            return;
+        }
         unsafe {
             self.device.destroy_buffer(self.buffer, None);
             if let Some(block) = self.allocation {
