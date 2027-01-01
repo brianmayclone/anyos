@@ -301,6 +301,7 @@ impl ExFatFs {
                     contiguous,
                     data_length: bytes,
                     unwritten: true,
+                    valid_length: 0,
                     uid: 0,
                     gid: 0,
                     mode: SWAP_MODE,
@@ -354,6 +355,7 @@ pub(crate) fn test_zero_stream(ctx: &mut crate::kunit::TestContext) {
     );
     let plan = ExFatReadPlan {
         zero_filled: true,
+        valid: u64::MAX,
         file_size: 4096,
         base_offset: 0,
         disk_id: 0,

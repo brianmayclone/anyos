@@ -24,6 +24,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "exfat_unwritten_end_reads_as_zeros",
+            run: crate::fs::exfat::valid_test::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "exfat_entry_set_across_clusters",
             run: crate::fs::exfat::links_test::crossing,
         },

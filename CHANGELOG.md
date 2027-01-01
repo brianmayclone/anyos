@@ -21,6 +21,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Pasting a long line into a Windows text field with a character limit no longer slows down the window. (#3194)
 - What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, what follows is dropped until you pause for 0.6 seconds, so that the rest of a word does not end up in another window. (#3184)
 
+### Files
+
+- A program that reserves space for a large file, such as a download or a database, no longer freezes the desktop until the whole space is filled with zeros. (#2283)
+- Files from other systems whose end was reserved but never written show zeros there instead of old content of the disk. (#2283)
+
 ### Graphics drivers
 
 - Mac programs using Metal now release an unsuitable Vulkan device before switching to software rendering. (#2324)
