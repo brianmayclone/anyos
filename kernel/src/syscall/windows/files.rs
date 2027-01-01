@@ -532,9 +532,7 @@ pub(super) fn set_handle_info(handle: u64, class: u32, data: u64, bytes: u32) ->
     // DELETE, POSIX_SEMANTICS, FORCE_IMAGE_SECTION_CHECK, IGNORE_READONLY_ATTRIBUTE
     if flags & !0x17 != 0 { return Err(87); }
     let path = sharing::deletable(fd)?;
-    if flags & 1 == 0 {
-        return sharing::set_delete_pending(fd, false).map(|()| 1);
-    }
+    if flags & 1 == 0 { return sharing::set_delete_pending(fd, false).map(|()| 1); }
     may_edit(&path, false)?;
     let st = vfs::lstat(&path).map_err(file_error)?;
     if !st.is_symlink {
