@@ -1,5 +1,7 @@
 //! Restore the island's natural hills around the streets cut for its town.
 //! A service road climbs to a power station on a shelf above the houses.
+use super::ground::lot;
+use super::works::Bay;
 use super::{must, Command, Kind, Site, World, M};
 use libanysky::math::noise;
 use libanysky::rules::island::{index, inside, place, Ground, Top, AROUND, CABLE, SIDE};
@@ -53,13 +55,11 @@ fn approaches(w: &World) -> Vec<bool> {
 
 fn foothills(w: &mut World, keep: &[bool]) {
     let seed = w.seed ^ (w.site as u32) << 8;
-    let radius = match w.site {
-        Site::Home => 30.0, Site::Spring | Site::Launch => 27.0, Site::Growth => 26.0, _ => 25.0,
-    };
+    let radius = 29.0;
     for y in 2..SIDE - 2 {
         for x in 2..SIDE - 2 {
             let i = index(x, y);
-            if w.fields[i].ground != Ground::Sky || keep[i] { continue; }
+            if w.fields[i].ground != Ground::Sky || keep[i] || Bay::of(w.site).is_some_and(|b| b.covers(x, y)) { continue; }
             if w.site == Site::Spring && x < 16 && y == 25 { continue; }
             if x >= M + 10 && (M - 5..=M + 8).contains(&y) { continue; }
             let (u, v) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -92,13 +92,13 @@ impl Trail {
                 let [x, y] = self.at(d, s);
                 if !(2..SIDE - 2).contains(&x) || !(2..SIDE - 2).contains(&y) { return false; }
                 let f = w.field(x, y);
-                f.building == 0 && f.above == 0 && f.top == Top::Free
+                f.building == 0 && w.link_over(index(x, y)).is_none() && f.above == 0 && f.top == Top::Free
                     && matches!(f.ground, Ground::Rock | Ground::Sky) && !keep[index(x, y)]
             })
         })
     }
 
-    fn find(w: &World, natural: &[u8], keep: &[bool]) -> Trail {
+    fn find(w: &World, natural: &[u8], keep: &[bool]) -> Option<Trail> {
         let mut best = None;
         for (i, f) in w.fields.iter().enumerate() {
             if !f.top.road() || f.above & CABLE == 0 || f.ground != Ground::Rock { continue; }
@@ -118,7 +118,7 @@ impl Trail {
                 }
             }
         }
-        best.unwrap_or_else(|| panic!("{:?}: no road up the hill", w.site)).1
+        best.map(|b: (i32, Trail)| b.1)
     }
 
     fn grade(&self, w: &mut World, fixed: &mut [bool]) {
@@ -162,15 +162,22 @@ pub(super) fn raise(w: &mut World) {
     let (_, natural) = relief::isle(w.site, w.seed);
     let keep = approaches(w);
     let trail = Trail::find(w, &natural, &keep);
+    if trail.is_none() {
+        println!("{:?}: no road up the hill", w.site);
+    }
     foothills(w, &keep);
     let mut fixed = vec![false; w.land.len()];
     for (i, f) in w.fields.iter().enumerate() {
         let p = place(i);
-        if f.building != 0 || f.top != Top::Free || f.above != 0 || matches!(f.ground, Ground::Water | Ground::Deck) || w.link_over(i).is_some() {
+        // Around the town the ground stays as level as it is, to build on.
+        let town = [0, 1].map(|k| (p[k] - M).abs() as f32).iter().map(|d| d.powi(3)).sum::<f32>().cbrt() < 21.0;
+        if town || lot(w.site, p[0], p[1]) || f.made || f.building != 0 || f.top != Top::Free || f.above != 0 || matches!(f.ground, Ground::Water | Ground::Deck) || w.link_over(i).is_some() {
             for c in corners(p) { fixed[c] = true; }
         }
     }
-    trail.grade(w, &mut fixed);
+    if let Some(trail) = &trail {
+        trail.grade(w, &mut fixed);
+    }
     for (i, h) in w.land.iter_mut().enumerate() {
         if fixed[i] { continue; }
         // A wider island exposes more of each natural formation above the
@@ -195,5 +202,7 @@ pub(super) fn raise(w: &mut World) {
             w.fields[i].level = w.level(x, y);
         }
     }
-    trail.build(w);
+    if let Some(trail) = trail {
+        trail.build(w);
+    }
 }

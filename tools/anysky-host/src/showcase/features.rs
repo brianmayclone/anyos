@@ -20,7 +20,7 @@ pub(super) fn power(w: &mut World) {
     }
 }
 
-fn buildings(w: &World, kind: Kind) -> Vec<u16> {
+pub(super) fn buildings(w: &World, kind: Kind) -> Vec<u16> {
     w.all().filter(|(_, b)| b.kind == kind).map(|(n, _)| n).collect()
 }
 
@@ -72,25 +72,19 @@ fn refit(w: &mut World, slots: u8) {
     w.visit(0);
 }
 
-/// Start the press and the crews before the trial run so the player opens
-/// an actual stack of newspapers and can send help to any island.
-pub(super) fn prepare(w: &mut World) {
-    w.paper.press_on = true;
-    for k in 0..w.isles.len() as u8 {
-        w.visit(k);
-        if w.site == Site::Wreck {
-            let yard = first(w, Digger);
-            for _ in 1..4 {
-                must(w, Command::UpgradeDigger(yard));
-            }
-        }
-        // Preventive maintenance, including lines and wind turbines.
-        for building in buildings(w, RepairShop) {
-            for action in [3, 4] {
-                must(w, Command::Repair { building, action });
-            }
+/// Crews go out before anything breaks, also to lines and wind turbines.
+pub(super) fn service(w: &mut World) {
+    for building in buildings(w, RepairShop) {
+        for action in [3, 4] {
+            must(w, Command::Repair { building, action });
         }
     }
+}
+
+/// Start the press before the trial run so the player opens
+/// an actual stack of newspapers.
+pub(super) fn prepare(w: &mut World) {
+    w.paper.press_on = true;
     refit(w, 3);
     let towers = buildings(w, Observatory);
     let (building, second) = (towers[0], towers[1]);

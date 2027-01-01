@@ -1,78 +1,58 @@
 //! The settlements follow their work: fields along the stream, an exposed
 //! wind farm, a rail yard and a broad clear block for the launch tower.
 
+use super::ground::Terraces;
 use super::*;
 
-/// Keep the centre and the quay level. Northbound roads cross the steps
-/// straight on, with a landing before the next junction.
-fn terrace(w: &mut World, foot: i32, rise: i32) {
-    for y in 0..=foot {
-        let height = (i32::from(BASE) + (foot - y).min(rise.abs()) * rise.signum()) as u8;
-        for x in 0..land::ROW {
-            w.land[land::corner(x, y)] = height;
-        }
-        for x in 0..SIDE {
-            w.fields[index(x, y)].level = height;
-        }
-    }
-}
-
 pub(super) fn streets(w: &mut World) {
-    match w.site {
+    widen(w);
+    let terraces = |north, crest, south| Terraces { north, crest, south };
+    let (hills, columns): (_, &[i32]) = match w.site {
         Site::Spring => {
-            // Keep the large plots together on the right bank.
-            widen(w, 20.0);
+            // The lake in the north and its stream come first, above the town.
             step(w);
-            grid(w, &[22, 28, 34, 40, 46], &[22, 38]);
+            slope(w, |_, y| (y - 47).clamp(0, 3));
+            grid(w, &[22, 28, 34, 39, 44, 52], &[13, 22, 38, 50]);
             waterworks(w);
+            return;
         }
-        Site::Glass => {
-            widen(w, 19.0);
-            grid(w, &[20, 26, 34, 40, 46], &[20, 28, 38, 44]);
-        }
-        Site::Storm => {
-            widen(w, 20.0);
-            terrace(w, 26, 4);
-            grid(w, &[19, 28, 34, 40, 46, 51], &[23, 29, 37, 43]);
-            // A line of turbines along the windy crest above the scrap works.
-            for x in [24, 27, 30, 33, 38] {
-                must(w, Command::Build { kind: Wind, x, y: 17, turn: 0 });
-            }
-        }
-        Site::Growth => {
-            widen(w, 20.0);
-            grid(w, &[19, 27, 34, 41, 47], &[20, 26, 37, 45]);
-        }
-        Site::Archive => {
-            widen(w, 18.5);
-            grid(w, &[21, 28, 34, 41, 46], &[21, 26, 37, 43]);
-        }
-        Site::Launch => {
-            widen(w, 21.0);
-            grid(w, &[18, 25, 34, 43, 49], &[19, 27, 38, 46]);
-        }
-        Site::Wreck => {
-            widen(w, 18.5);
-            terrace(w, 23, -3);
-            railway(w, 46, [18, 42], false);
-            grid(w, &[18, 25, 30, 34, 40, 46], &[21, 37]);
-        }
+        Site::Glass => (terraces(3, 2, -3), &[12, 20, 28, 37, 43, 52]),
+        // Turbines on the crest above the scrap works.
+        Site::Storm => (terraces(4, 4, 2), &[15, 23, 29, 37, 43, 52]),
+        // Greenhouses in the north lie lower, the fields above the valley.
+        Site::Growth => (terraces(-3, 2, 3), &[12, 20, 26, 37, 44, 52]),
+        Site::Archive => (terraces(5, 3, -2), &[15, 21, 26, 37, 43, 52]),
+        Site::Launch => (terraces(2, 3, 3), &[11, 19, 27, 38, 44, 52]),
+        Site::Wreck => (terraces(-3, 3, 0), &[15, 21, 37, 44, 52]),
         Site::Home | Site::Orbit => unreachable!(),
+    };
+    hills.shape(w);
+    let mut rows = hills.rows();
+    if w.site == Site::Wreck {
+        // Two roads side by side to the shore, the large dump truck fills one.
+        *rows.last_mut().unwrap() = 45;
+        railway(w, 45, [18, 42], false);
     }
+    grid(w, &rows, columns);
 }
 
 /// Give local workshops contiguous frontage before placing the housing and utilities.
 pub(super) fn industry(w: &mut World, p: &Plan) {
     let works: &[(Kind, usize)] = match w.site {
-        Site::Spring => &[(Dredger, 1), (TractorYard, 1), (Acre, 4), (Bakery, 2), (Drones, 2), (Lab, 1), (Computer, 2)],
-        Site::Glass => &[(DustTrap, 4), (GlassWorks, 4), (TubeShop, 2), (Foundry, 1), (Computer, 2), (Observatory, 1)],
-        Site::Storm => &[(Catcher, 4), (Miller, 1), (Sorter, 2), (Foundry, 1), (Battery, 2), (SteamTank, 2), (ElectricBoiler, 1), (Drones, 1), (Press, 4)],
-        Site::Growth => &[(TractorYard, 1), (Acre, 2), (Greenhouse, 3), (Pharmacy, 2), (Weaver, 2), (Composter, 1)],
+        Site::Spring => &[(Dredger, 1), (Digger, 1), (TractorYard, 1), (Acre, 4), (Bakery, 2), (Drones, 2), (Lab, 1), (Computer, 2)],
+        Site::Glass => &[(Digger, 1), (DustTrap, 4), (GlassWorks, 4), (TubeShop, 2), (Foundry, 1), (Computer, 2), (Observatory, 1)],
+        Site::Storm => &[(Catcher, 4), (Grabber, 1), (Crusher, 1), (Digger, 1), (Miller, 1), (Sorter, 2), (Foundry, 1), (Battery, 2), (SteamTank, 2), (ElectricBoiler, 1), (Drones, 1), (Press, 4)],
+        Site::Growth => &[(TractorYard, 1), (Acre, 2), (Greenhouse, 3), (Pharmacy, 2), (Weaver, 2), (Composter, 2), (Digger, 1)],
         Site::Archive => &[(Salvage, 2), (Computer, 4), (Smith, 1), (Digger, 1), (Puncher, 1), (Reader, 1), (Lab, 2)],
-        Site::Launch => &[(Pad, 1), (HullShop, 2), (FuelShop, 2), (SuitShop, 2), (Computer, 1), (SynthHall, 1), (DustTrap, 1)],
-        Site::Wreck => &[(Catcher, 4), (Grabber, 1), (Crusher, 1), (Digger, 1), (TipperShed, 1), (Sorter, 4), (Foundry, 2), (GearShop, 1), (Smith, 1)],
+        Site::Launch => &[(Pad, 1), (Digger, 1), (HullShop, 2), (FuelShop, 2), (SuitShop, 2), (Computer, 1), (SynthHall, 1), (DustTrap, 1)],
+        Site::Wreck => &[(Catcher, 4), (Grabber, 1), (Crusher, 1), (Digger, 1), (Sorter, 4), (Foundry, 2), (GearShop, 1), (Smith, 1)],
         Site::Home | Site::Orbit => unreachable!(),
     };
+    if w.site == Site::Wreck {
+        // The large trucks load close to the shore, next door to a depot.
+        must(w, Command::Build { kind: Depot, x: 38, y: 41, turn: 0 });
+        must(w, Command::Build { kind: TipperShed, x: 41, y: 42, turn: 0 });
+    }
     p.put(w, works);
 }
 
@@ -86,7 +66,9 @@ pub(super) fn utilities(w: &mut World, p: &Plan) {
         Site::Launch => (14, 12, 5, 6, 4),
         Site::Archive => (9, 8, 4, 6, 5),
         Site::Glass => (9, 8, 4, 4, 3),
+        Site::Wreck => (13, 11, 6, 2, 2),
         _ => (9, 8, 4, 2, 2),
     };
-    p.put(w, &[(Depot, 2), (Condenser, condensers), (Tank, tanks), (Kitchen, 4), (Press, presses), (Wind, wind), (Solar, solar), (Battery, 2)]);
+    let kitchens = if w.site == Site::Wreck { 6 } else { 4 };
+    p.put(w, &[(Depot, 5), (Condenser, condensers), (Tank, tanks), (Kitchen, kitchens), (Press, presses), (Wind, wind), (Solar, solar), (Battery, 2)]);
 }

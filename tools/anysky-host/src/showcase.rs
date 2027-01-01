@@ -4,14 +4,16 @@
 
 mod districts;
 mod features;
+mod ground;
 mod hills;
 mod routes;
+mod works;
 
 use libanysky::rules::bench::Design;
 use libanysky::rules::cards::{Card, Sign, What};
 use libanysky::rules::goods::{Good, ALL};
 use libanysky::rules::island::{index, inside, place, Ground, Top, BURIED, CABLE, PIPE, SIDE, STATION, VOLTAGE};
-use libanysky::rules::land::{self, BASE};
+use libanysky::rules::land::{self, Lie, BASE};
 use libanysky::rules::lotse::{Mode, Rule};
 use libanysky::rules::people::beds;
 use libanysky::rules::pleas::{Feast, Plea, FEAST};
@@ -23,6 +25,7 @@ use libanysky::rules::trade::{Deal, Order};
 use libanysky::rules::weather::DAY;
 use libanysky::rules::world::Building;
 use libanysky::rules::{Command, Kind, World};
+use ground::{lot, slope, step, widen, STEP};
 use Kind::*;
 
 const M: i32 = SIDE / 2;
@@ -58,76 +61,6 @@ fn pass(w: &mut World, seconds: u64) {
     }
 }
 
-/// More rock around an isle. The sky behind its quay stays open.
-fn widen(w: &mut World, r: f32) {
-    let quay = w.site != Site::Home && w.site != Site::Orbit;
-    let orbit = w.site == Site::Orbit;
-    let stream: Vec<i32> = (0..SIDE).filter(|x| (0..SIDE).any(|y| w.field(*x, y).ground == Ground::Water)).collect();
-    let first = (0..SIDE).find(|y| (0..SIDE).any(|x| w.field(x, *y).ground == Ground::Water));
-    let source: Vec<i32> = first.map_or(Vec::new(), |y| stream.iter().copied().filter(|x| w.field(*x, y).ground == Ground::Water).collect());
-    for i in 0..w.fields.len() {
-        let [x, y] = place(i);
-        let (dx, dy) = ((x - M) as f32 + 0.5, (y - M) as f32 + 0.5);
-        let a = dy.atan2(dx);
-        let edge = if orbit { r } else { r + 1.3 * (a * 3.0).sin() + 0.8 * (a * 7.0 + 1.0).cos() };
-        let far = if orbit { dx.abs().max(dy.abs()).max((dx.abs() + dy.abs()) * 0.72) } else { (dx * dx + dy * dy).sqrt() };
-        if far >= edge || !(5..SIDE - 5).contains(&x) || !(5..SIDE - 5).contains(&y) || (quay && x >= M + 11 && (M - 2..M + 7).contains(&y)) {
-            continue;
-        }
-        let f = &mut w.fields[i];
-        if f.ground == Ground::Sky {
-            f.ground = if orbit { Ground::Deck } else if first.is_some_and(|y0| y < y0) && source.contains(&x) { Ground::Water } else { Ground::Rock };
-            f.level = BASE;
-        }
-    }
-}
-
-/// The first row of fields below the step of an isle with a stream.
-const STEP: i32 = 24;
-
-/// The lake feeds a stream that turns west before the heart. The rock we
-/// added around the settlement would otherwise trap the entire lower reach.
-fn step(w: &mut World) {
-    let bend = STEP + 1;
-    let bank = (0..SIDE).find(|&x| w.field(x, bend).ground == Ground::Water).expect("no spring");
-    for x in (0..bank).rev() {
-        let f = &mut w.fields[index(x, bend)];
-        if f.ground == Ground::Sky {
-            break;
-        }
-        f.ground = Ground::Water;
-    }
-    // A rock lip around the source stops the upper lake from emptying
-    // backwards into the sky before it ever reaches the first wheel.
-    for y in 1..STEP {
-        for x in 1..SIDE - 1 {
-            if w.field(x, y).ground != Ground::Water { continue; }
-            for side in 0..4 {
-                let [a, b] = World::neighbour(x, y, side);
-                let f = &mut w.fields[index(a, b)];
-                if f.ground == Ground::Sky {
-                    f.ground = Ground::Rock;
-                }
-            }
-        }
-    }
-    // Three terraces carry the mill race to the western rim. The road on
-    // the south bank crosses each ramp at right angles to the contours.
-    let height = |x: i32, y: i32| {
-        let drops = [20, 18, 16].into_iter().filter(|&edge| x <= edge).count() as u8;
-        BASE + u8::from(y <= STEP) - drops
-    };
-    for y in 0..land::ROW {
-        for x in 0..land::ROW {
-            w.land[land::corner(x, y)] = height(x, y);
-        }
-    }
-    for (i, f) in w.fields.iter_mut().enumerate() {
-        let [x, y] = place(i);
-        f.level = height(x, y + 1);
-    }
-    assert!(w.drains().iter().all(|d| d.1.is_some()), "the spring needs an outlet");
-}
 /// A screw beside the step, and a weir in the north whose lake it fills.
 fn waterworks(w: &mut World) {
     fn spots(w: &World, kind: Kind) -> impl Iterator<Item = Building> + '_ {
@@ -154,15 +87,16 @@ fn waterworks(w: &mut World) {
     assert_eq!(w.count(WaterWheel), 4, "missing a working water wheel");
     let weir = spots(w, Weir).filter(|b| b.y < STEP).max_by_key(|b| w.basin(b).len()).expect("no room for a weir");
     must(w, Command::Build { kind: Weir, x: weir.x, y: weir.y, turn: weir.turn });
-    Plan { split: 27 }.put(w, &[(Pump, 2)]);
+    Plan { split: 27, row: M }.put(w, &[(Pump, 2)]);
 }
 
 /// Road, pipe and cable from field to field, over whatever track is there.
 fn street(w: &mut World, [x0, y0]: [i32; 2], [x1, y1]: [i32; 2]) {
     for y in y0..=y1 {
         for x in x0..=x1 {
+            let uneven = matches!(w.lie(x, y), Lie::Rough | Lie::Cliff);
             let f = &mut w.fields[index(x, y)];
-            if f.ground != Ground::Sky && f.building == 0 {
+            if f.ground != Ground::Sky && f.building == 0 && !uneven {
                 f.top = if f.top.rail() { Top::Crossing } else { Top::Road };
                 f.above = PIPE | CABLE;
                 // Only the central avenue has steam pipes under the pavement.
@@ -177,6 +111,8 @@ fn street(w: &mut World, [x0, y0]: [i32; 2], [x1, y1]: [i32; 2]) {
 struct Plan {
     /// Houses stand left of this column, loud machines at the right of it.
     split: i32,
+    /// The row that everything wants to be close to.
+    row: i32,
 }
 
 /// Turn the entrance towards a road without changing the footprint. The
@@ -203,12 +139,14 @@ fn fits(w: &World, b: &Building) -> bool {
     }
     if b.fields().any(|[x, y]| {
         let f = w.field(x, y);
-        f.building != 0 || f.top != Top::Free || f.above != 0 || matches!(f.ground, Ground::Sky | Ground::Water)
+        lot(w.site, x, y) || f.building != 0 || f.top != Top::Free || f.above != 0 || matches!(f.ground, Ground::Sky | Ground::Water)
     }) {
         return false;
     }
     let beside = |test: fn(u8) -> bool| b.around().any(|([x, y], _)| test(w.field(x, y).above));
-    let coast = || b.around().any(|([x, y], _)| w.field(x, y).ground == Ground::Sky);
+    // The bay will be filled, a catcher there would end up inland.
+    let bay = works::Bay::of(w.site);
+    let coast = || b.around().any(|([x, y], _)| w.field(x, y).ground == Ground::Sky && !bay.as_ref().is_some_and(|b| b.covers(x, y)));
     (!b.kind.spec().edge || coast())
         && (!b.kind.joins(true) || beside(|flags| flags & (CABLE | STATION | VOLTAGE) == CABLE))
         && (!b.kind.joins(false) || beside(|flags| flags & PIPE != 0))
@@ -244,10 +182,14 @@ impl Plan {
         } else if b.kind.decoration() {
             let all = homes().count() as i32;
             (all - homes().filter(|(_, o)| apart(o, b) <= b.kind.reach()).count() as i32) * 10 + if near(b.kind) { 400 } else { 0 }
+        } else if matches!(b.kind, Wind | Solar) {
+            // The higher the better, and not in the way of the workshops.
+            let [x, y] = [b.x, b.y];
+            (self.split + 2 - mid).max(0) * 5 - i32::from(w.level(x, y)) * 10
         } else {
             (self.split + 2 - mid).max(0) * 20
         };
-        let middle = (b.y - M).abs() + (b.x - M).abs();
+        let middle = (b.y - self.row).abs() + (b.x - M).abs();
         Some(worse + middle - used * 4)
     }
 
@@ -321,7 +263,7 @@ impl Plan {
         while failed < kinds.len() && n < 8 * kinds.len() {
             let (tons, most) = w.weight();
             // Room for what the player wants to build.
-            if tons + 180 > most {
+            if tons + 300 > most {
                 break;
             }
             failed = if self.try_put(w, kinds[n % kinds.len()], 1).is_some() { 0 } else { failed + 1 };
@@ -434,33 +376,36 @@ const ORNAMENTS: [(Kind, usize); 5] = [(AviatorStatue, 1), (AutomatonStatue, 1),
 const LEISURE: [(Kind, usize); 5] = [(Tavern, 1), (Bath, 1), (Cinema, 1), (Observatory, 1), (Makerspace, 1)];
 
 fn home(w: &mut World) {
-    widen(w, 27.0);
+    widen(w);
+    // The belts and the presses stand on a terrace in the north.
+    slope(w, |_, y| (22 - y).clamp(0, 3));
     belts(w);
     railway(w, 46, [14, 50], true);
     grid(w, &[16, 22, 28, 34, 40, 46], &[11, 21, 38, 50]);
-    street(w, [44, 10], [44, 40]);
-    street(w, [38, 10], [38, 16]);
-    street(w, [39, 10], [49, 10]);
-    street(w, [24, 53], [44, 53]);
+    street(w, [44, 8], [44, 40]);
+    street(w, [38, 8], [38, 16]);
+    street(w, [39, 8], [45, 8]);
+    street(w, [8, 53], [44, 53]);
     street(w, [24, 46], [24, 53]);
     street(w, [55, 22], [55, 40]);
-    let p = Plan { split: 24 };
+    let p = Plan { split: 24, row: M };
     p.put(w, &[(Yard, 1), (Dock, 7), (Catcher, 4)]);
     p.put(w, &LEISURE);
     p.put(w, &LEISURE);
-    p.homes(w, [30, 5, 4, 3]);
+    p.homes(w, [24, 5, 4, 3]);
     features::power(w);
     w.design("Kupferfink", Design { kind: GearShop, boiler: 1, gears: 2, tubes: 0, board: 1 }).unwrap();
     w.design("Stille Trude", Design { kind: TubeShop, boiler: 0, gears: 0, tubes: 2, board: 2 }).unwrap();
     let b = p.find(w, GearShop, 1).expect("no room for the plan");
     must(w, Command::BuildPlan { plan: 0, x: b.x, y: b.y, turn: b.turn });
     p.put(w, &ORNAMENTS);
-    p.put(w, &[(Fusion, 1), (TractorYard, 1), (Acre, 1), (Depot, 9), (Lab, 3), (Computer, 3), (SynthHall, 2), (BusYard, 1), (Paver, 1), (RepairShop, 1)]);
+    p.put(w, &[(Fusion, 1), (TractorYard, 1), (Acre, 1), (Depot, 9), (Lab, 3), (Computer, 3), (SynthHall, 2), (BusYard, 1), (Paver, 1), (RepairShop, 2), (Digger, 1)]);
     p.put(w, &[(Boiler, 6), (ElectricBoiler, 9), (Turbine, 1), (Lifter, 13), (SteamTank, 3), (Battery, 2), (Wind, 2), (Solar, 2)]);
     p.put(w, &[(RadioShop, 1), (Pharmacy, 1), (SuitShop, 1), (HullShop, 1), (FuelShop, 1), (Bakery, 1), (Drones, 2), (Puncher, 1), (Reader, 1), (SmallReader, 1)]);
-    p.put(w, &[(Condenser, 24), (Tank, 20), (Kitchen, 12), (Press, 6), (Sorter, 2), (Foundry, 2), (Weaver, 1), (DustTrap, 2), (GlassWorks, 1), (TubeShop, 1), (CoreShop, 1)]);
+    p.put(w, &[(Condenser, 18), (Tank, 15), (Kitchen, 10), (Press, 5), (Sorter, 1), (Foundry, 1), (Weaver, 1), (DustTrap, 2), (GlassWorks, 1), (TubeShop, 1), (CoreShop, 1)]);
     features::farming(w);
     p.put(w, &[(Printworks, 1), (ReadingBox, 2)]);
+    features::service(w);
 }
 
 /// What stands on the other isles.
@@ -468,8 +413,8 @@ fn colony(w: &mut World, site: Site) {
     let k = w.isle_at(site).unwrap_or_else(|| panic!("nobody has settled at {site:?}"));
     w.visit(k);
     districts::streets(w);
-    let p = Plan { split: 27 };
-    p.put(w, &[(Depot, 1), (Dock, if site == Site::Launch { 2 } else { 1 })]);
+    let p = Plan { split: 27, row: M };
+    p.put(w, &[(Depot, 2), (Dock, if site == Site::Launch { 2 } else { 1 })]);
     districts::industry(w, &p);
     p.put(w, &LEISURE);
     let homes = match site {
@@ -478,25 +423,29 @@ fn colony(w: &mut World, site: Site) {
         _ => [13, 3, 2, 1],
     };
     p.homes(w, homes);
+    // A hamlet on the terrace above the town.
+    let upper = Plan { row: 18, ..p };
+    upper.put(w, &[(Tavern, 1)]);
+    upper.homes(w, [5, 0, 0, 0]);
     p.put(w, &ORNAMENTS);
-    let lifters = if matches!(site, Site::Spring | Site::Storm | Site::Growth) { 3 } else { 4 };
-    let boilers = match site {
-        Site::Spring | Site::Growth => 4,
-        Site::Wreck => 6,
-        _ => 5,
-    };
-    p.put(w, &[(BusYard, 1), (Paver, 1), (RepairShop, 1), (Lifter, lifters), (Boiler, boilers), (Turbine, 1)]);
+    let boilers = if matches!(site, Site::Launch | Site::Wreck) { 7 } else { 6 };
+    p.put(w, &[(BusYard, 1), (Paver, 1), (RepairShop, 2), (Lifter, 5), (Boiler, boilers), (Turbine, 1)]);
     districts::utilities(w, &p);
     routes::build(w);
     features::farming(w);
+    features::service(w);
 }
 
 fn orbit(w: &mut World) {
     w.visit(w.isle_at(Site::Orbit).expect("no station"));
-    widen(w, 15.0);
-    grid(w, &[22, 28, 34, 40, 46], &[26, 38]);
-    let p = Plan { split: 0 };
-    p.put(w, &[(Radiator, 5), (Depot, 1), (SynthHall, 3), (Solar, 9), (CrystalOven, 3), (RepairShop, 1), (Computer, 1), (Battery, 2), (TubeShop, 1), (Lab, 1), (FuelShop, 1), (Radiator, 2), (Solar, 5)]);
+    widen(w);
+    grid(w, &[16, 22, 28, 34, 40, 46, 52], &[14, 26, 38, 50]);
+    let p = Plan { split: 0, row: M };
+    p.put(w, &[(Radiator, 5), (Depot, 1), (SynthHall, 3), (Solar, 9), (CrystalOven, 3), (RepairShop, 1), (Computer, 1), (Battery, 2), (TubeShop, 1), (Lab, 1), (FuelShop, 1), (Radiator, 3), (Solar, 5)]);
+    // More workshops towards the rim, with room for others between them.
+    let outer = Plan { split: 0, row: 46 };
+    outer.put(w, &[(Depot, 1), (SynthHall, 2), (RadioShop, 1), (SuitShop, 1), (Battery, 2), (Solar, 6), (Radiator, 2)]);
+    features::service(w);
 }
 
 fn ships(w: &mut World) {
@@ -505,10 +454,10 @@ fn ships(w: &mut World) {
     let lines: [(Class, Site, &str, u8, u8, &[(Good, u8)]); 10] = [
         (Class::Freighter, Site::Spring, "Eiserne Berta", 4, 1, &[(Steel, 1), (Gear, 1), (Bread, 2), (Grain, 2), (Flax, 2), (Water, 2)]),
         (Class::Courier, Site::Glass, "Kolibri", 5, 3, &[(Brass, 1), (Glass, 2), (Quartz, 2), (Tube, 2)]),
-        (Class::Freighter, Site::Growth, "Kräuterliese", 2, 5, &[(Glass, 1), (Brass, 1), (Herb, 2), (Medicine, 2), (Spray, 2), (Cloth, 2), (Algae, 2), (Briquette, 2)]),
+        (Class::Freighter, Site::Growth, "Kräuterliese", 2, 5, &[(Glass, 1), (Brass, 1), (Herb, 2), (Medicine, 2), (Spray, 2), (Cloth, 2), (Algae, 2), (Briquette, 2), (Soil, 2)]),
         (Class::Freighter, Site::Launch, "Sternenträger", 7, 2, &[(Steel, 1), (Core, 1), (Quartz, 1), (Medicine, 1), (Food, 1), (Water, 1)]),
         (Class::Courier, Site::Archive, "Flinke Feder", 1, 4, &[(Tool, 1), (Core, 2)]),
-        (Class::Freighter, Site::Wreck, "Alte Trude", 0, 6, &[(Briquette, 2), (Scrap, 1), (Steel, 2), (Alloy, 2), (Gear, 2)]),
+        (Class::Freighter, Site::Wreck, "Alte Trude", 0, 6, &[(Briquette, 2), (Scrap, 1), (Steel, 2), (Alloy, 2), (Gear, 2), (Stone, 2), (Spoil, 2)]),
         (Class::Freighter, Site::Storm, "Gegenwind", 4, 6, &[(Tool, 1), (Scrap, 2), (Brass, 2)]),
         (Class::Liner, Site::Launch, "Morgenröte", 6, 7, &[]),
         (Class::Scout, Site::Storm, "Wetterfrosch", 3, 1, &[]),
@@ -617,6 +566,7 @@ pub fn world() -> World {
     for site in [Site::Spring, Site::Glass, Site::Storm, Site::Growth, Site::Archive, Site::Launch, Site::Wreck] {
         colony(&mut w, site);
     }
+    works::hills(&mut w);
     pass(&mut w, 60);
     let launch = w.isle_at(Site::Launch).unwrap();
     w.visit(launch);
@@ -624,11 +574,13 @@ pub fn world() -> World {
     pass(&mut w, 310);
     orbit(&mut w);
     features::prepare(&mut w);
+    works::hollows(&mut w);
     ships(&mut w);
     orders(&mut w);
     trade(&mut w);
     // Long enough for rollers, ships, trains and traders to have been around.
     pass(&mut w, 1500);
+    works::settle(&mut w);
     for k in 0..w.isles.len() as u8 {
         w.visit(k);
         if w.site == Site::Orbit {
@@ -640,10 +592,12 @@ pub fn world() -> World {
             Site::Spring | Site::Growth => &[SteamFountain, BrassLamp, Solar],
             Site::Archive => &[ClockColumn, Battery, Solar],
             Site::Wreck => &[Wind, SteamTank, BrassLamp],
-            _ => &[Solar, Wind, BrassLamp, SteamFountain, ClockColumn],
+            // The workshop isle is full enough.
+            _ => &[BrassLamp],
         };
-        Plan { split: if w.site == Site::Home { 24 } else { 27 } }.fill(&mut w, extra);
+        Plan { split: 27, row: M }.fill(&mut w, extra);
         hills::raise(&mut w);
+        works::platform(&mut w);
     }
     w.visit(0);
     pass(&mut w, 120);
@@ -708,6 +662,7 @@ fn last_touch(w: &mut World) {
     let building = (0..w.buildings.len() as u16).find(|n| w.can_upgrade(*n).is_ok()).expect("nobody wants a better house");
     w.run(Command::Upgrade { building }).unwrap();
     features::finish(w);
+    works::begin(w);
     w.crowns = 1_000_000;
     w.anywhere = false;
     w.notes.clear();

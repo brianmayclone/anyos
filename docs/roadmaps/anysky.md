@@ -1019,8 +1019,11 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
   in jedem Fenster etwas zu entscheiden. Satellit und Fernschiff stehen startbereit, zwei Forschungen sind offen. Der Stand liegt als `play/showcase.save` im Spiel
   und entsteht in `tools/anysky-host/src/showcase.rs`. Kommt ein Gebäude dazu, dort eintragen und ihn mit den Schritten
   `showcase` und `save showcase.save` neu erzeugen. `tests/showcase.rs` meldet, was fehlt.
-  Die acht Bodeninseln verwenden die Höhenprofile ihrer jeweiligen Landschaft. Von den Siedlungen führen
-  befestigte Zufahrten zu Windrädern oder Solarfeldern auf den Anhöhen. Die Orbitalstation liegt auf einem ebenen Deck.
+  Alle Inseln sind fast so groß, wie es das Raster erlaubt. Auf den acht Bodeninseln liegen die Viertel auf Terrassen über
+  oder unter dem Tal, dazwischen bleiben ebene Bauplätze frei. Die Orbitalstation liegt auf einem ebenen Deck.
+  In einer Bucht am Rand hat der Baggerhof neues Land angelegt: einen Hügel von 2 bis 8 Stufen und eine Senke, auf der
+  Wrackinsel bis zur größten Höhe. Die Höfe aller vier Stufen kommen vor. Zu Beginn sind noch Aufträge in Arbeit: neues Land,
+  ein eingeebneter Hang, ein Bachbett auf der Quellinsel und ein Tunnel auf der Sturmkante.
   Auf der Quellinsel liegen die Äcker bei den Wasserwerken. Auf der Sturmkante führt ein Tunnel zu den
   Schrottfängern, auf der Wrackinsel ein Viadukt. Die Zahnradbahn der Wrackinsel fährt über zwei Steigungen.
   Im alten Rechenzentrum führt ein Schrägaufzug zum Wohnhaus auf der Anhöhe. Neben den drei Sonderwegen

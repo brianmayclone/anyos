@@ -71,10 +71,7 @@ fn every_isle_building_and_ship_is_there() {
         assert!(w.ships.iter().flatten().any(|s| s.class == class), "no {class:?}");
     }
     assert!((1..=4).all(|l| w.everyone().any(|b| b.kind == Kind::House && b.level == l)));
-    for (site, level) in [(Site::Archive, 1), (Site::Wreck, 4)] {
-        visit(&mut w, site);
-        assert!(w.all().any(|(_, b)| b.kind == Kind::Digger && b.level == level));
-    }
+    assert!((1..=4).all(|l| w.everyone().any(|b| b.kind == Kind::Digger && b.level == l)));
     let (idle, all, list) = idle(&mut w);
     assert!(idle * 20 < all, "{idle} of {all}:\n{}", list.join("\n"));
 }
@@ -129,7 +126,7 @@ fn it_keeps_going_without_the_player() {
             visit(&mut w, site);
             for (_, house) in w.all().filter(|(_, b)| b.kind == Kind::House) {
                 // Every level needs the first two goods, water and food.
-                assert_eq!(house.content & 3, 3, "{site:?}: house {},{} after {hour} h", house.x, house.y);
+                assert_eq!(house.content & 3, 3, "{site:?}: house {},{} after {hour} h, stock {:?}", house.x, house.y, w.stock);
             }
         }
         let (idle, all, list) = idle(&mut w);
@@ -323,4 +320,61 @@ fn spring_water_can_power_the_wheels_and_store_surplus_energy() {
             "unpowered water wheel at {},{}", wheel.x, wheel.y);
     }
     assert!(w.all().any(|(n, b)| b.kind == Kind::Screw && b.pool > 0 && b.charge > 0 && w.net_of(n, true).is_some()));
+}
+
+/// The isles are almost as large as the map allows, and still there is room.
+#[test]
+fn every_isle_is_large_and_has_free_plots() {
+    use libanysky::rules::island::{index, Ground, SIDE};
+    let mut w = open();
+    for site in sites::ALL {
+        visit(&mut w, site);
+        // New land reaches from 4 to 60 at most.
+        let land = w.fields.iter().filter(|f| f.ground != Ground::Sky).count();
+        assert!(land * 100 >= 56 * 56 * 72, "{site:?}: {land} fields");
+        // Level plots of four by four fields.
+        let mut used = vec![false; w.fields.len()];
+        let mut plots = 0;
+        for y in 2..SIDE - 6 {
+            for x in 2..SIDE - 6 {
+                let fields = || (0..16).map(|i| index(x + i % 4, y + i / 4));
+                if fields().all(|i| !used[i]) && w.can_build(Kind::HullShop, x, y, 0).is_ok() && w.can_build(Kind::HullShop, x, y + 2, 0).is_ok() {
+                    fields().for_each(|i| used[i] = true);
+                    plots += 1;
+                }
+            }
+        }
+        assert!(plots >= 8, "{site:?}: only {plots} free plots");
+    }
+}
+
+/// New land lies at many heights, some of it carries buildings, and more of
+/// it is being made while the player looks on.
+#[test]
+fn the_yards_have_built_land_at_many_heights() {
+    use libanysky::rules::{earth::Task, island::{place, Ground}, land::{Lie, BASE, TOP}};
+    let mut w = open();
+    let (mut heights, mut tasks) = (std::collections::BTreeSet::new(), [0; 4]);
+    for site in sites::ALL.into_iter().filter(|s| *s != Site::Orbit) {
+        visit(&mut w, site);
+        let made: Vec<u8> = (0..w.fields.len()).filter(|i| w.fields[*i].made).map(place).filter(|&[x, y]| w.lie(x, y) == Lie::Flat).map(|[x, y]| w.corners(x, y)[0]).collect();
+        assert!(made.iter().any(|h| *h > BASE) && made.len() > 40, "{site:?}: {} level fields of new land", made.len());
+        heights.extend(made);
+        assert!(w.all().filter(|(_, b)| w.field(b.x, b.y).made).count() >= 3, "{site:?}: nothing stands on the new land");
+        for dig in &w.digs {
+            tasks[match dig.task { Task::Ground { .. } => 0, Task::Canal(_) => 1, Task::Tunnel(..) => 2, Task::Fill(_) => 3 }] += 1;
+        }
+    }
+    assert!(heights.contains(&TOP) && heights.iter().any(|h| *h < BASE) && heights.len() >= 6, "{heights:?}");
+    assert!(tasks.iter().all(|n| *n > 0), "levelling, canals, tunnels, new land under way: {tasks:?}");
+    let decks = |w: &mut World, posts| sites::ALL.into_iter().filter(|s| *s != Site::Orbit).any(|s| { visit(w, s); w.fields.iter().any(|f| f.ground == Ground::Deck && f.posts == posts) });
+    assert!(decks(&mut w, true) && decks(&mut w, false));
+    // Everything ordered gets done without the player.
+    w.advance(1_800_000);
+    for site in sites::ALL {
+        visit(&mut w, site);
+        assert!(w.digs.is_empty(), "{site:?}: {} orders left", w.digs.len());
+    }
+    visit(&mut w, Site::Spring);
+    assert!(w.all().filter(|(_, b)| b.kind == Kind::WaterWheel).all(|(_, b)| b.fall > 0), "the canal took the water from a wheel");
 }
