@@ -1242,6 +1242,7 @@ uniform vec3 uSun;
 uniform vec2 uFog;
 uniform vec3 uGround;
 uniform vec4 uMap;
+uniform float uRise;
 void main() {
     vec3 eye = vWorld - uEye;
     float distance = length(eye);
@@ -1255,7 +1256,9 @@ void main() {
     float torn = mix(1.0, known.r, near) + (grain - 0.45) * 0.22;
     float broken = known.g * near;
     cm = min(cm, torn > 0.93 ? 90.0 : torn * uMap.z);
-    float cover = clamp(cm * 0.9, 0.0, 1.0) * vFlat * clamp((vDeep + 0.86) * 9.0, 0.0, 1.0);
+    // High water shows the edge that the bank hides else, there it frays out.
+    float edge = mix((vDeep + 0.86) * 9.0, (vDeep + 0.72 + (fine - 0.45) * 0.9 + (wide - 0.45) * 0.5) * 3.5, clamp(uRise * 5.0, 0.0, 1.0));
+    float cover = clamp(cm * 0.9, 0.0, 1.0) * vFlat * clamp(edge, 0.0, 1.0);
     float thick = clamp(cm * 0.07, 0.0, 1.0);
     // Long cracks run through thick ice, bubbles hang in it.
     float far = clamp(1.0 - distance * 0.018, 0.0, 1.0);
