@@ -13,6 +13,7 @@ extern crate alloc;
 
 pub mod about;
 pub mod cards;
+pub mod date;
 pub mod display;
 pub mod drivers;
 #[cfg(feature = "icons")]

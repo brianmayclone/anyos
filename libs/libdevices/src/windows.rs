@@ -1,7 +1,7 @@
 //! Windows driver packages: search a folder tree for the INF file that fits a
 //! device and copy the package to the driver store. The kernel reads the same
 //! INF at every start and runs the driver.
-use super::{display, drivers::Bundle, model::Hardware, t};
+use super::{date, display, drivers::Bundle, model::Hardware, t};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
 use core::cell::RefCell;
@@ -94,7 +94,7 @@ impl Candidate {
     pub fn title(&self) -> String {
         match self {
             Self::Native(b) => format!("anyOS · {}", b.name()),
-            Self::Windows(p) => format!("Windows · {} · {} {}", p.provider, p.version, p.date),
+            Self::Windows(p) => format!("Windows · {} · {} {}", p.provider, p.version, date::shown(&p.date)),
         }
     }
     /// What `sysupdate driver-add` needs to find exactly this package again:
@@ -124,14 +124,6 @@ impl Candidate {
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or("")
 }
-/// Month/day/year as a number that grows with time
-fn day(date: &str) -> u32 {
-    let mut n = date.split('/').map(|p| p.trim().parse().unwrap_or(0));
-    let (m, d, y): (u32, u32, u32) =
-        (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0));
-    y.saturating_mul(10_000).saturating_add(m * 100).saturating_add(d)
-}
-
 /// A file of a package. It may be another one than the search saw, for example
 /// one without an end, so the limit counts here too.
 pub(crate) fn load(path: &str, limit: u32) -> Option<Vec<u8>> {
@@ -256,7 +248,7 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
         });
     }
     // Signed ones first, then the closest match, then the newest
-    windows.sort_by(|a, b| (a.trust as u8, &a.fit).cmp(&(b.trust as u8, &b.fit)).then(day(&b.date).cmp(&day(&a.date))));
+    windows.sort_by(|a, b| (a.trust as u8, &a.fit).cmp(&(b.trust as u8, &b.fit)).then(date::number(&b.date).cmp(&date::number(&a.date))));
     let native = native.into_iter().map(Candidate::Native);
     native.chain(windows.into_iter().map(Candidate::Windows)).collect()
 }

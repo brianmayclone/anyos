@@ -5,7 +5,7 @@ use crate::layout;
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{authorization, i18n::t, process, sys};
 use libanyui_client as ui;
-use libdevices::{about::{self, About}, display, icons, model};
+use libdevices::{about::{self, About}, date, display, icons, model};
 use ui::Widget;
 
 const W: u32 = 460;
@@ -113,7 +113,7 @@ fn open(card: Card) {
     let rows: Vec<(&str, String)> = [
         (t("Graphics card"), card.about.name.clone()),
         (t("Manufacturer"), card.about.provider.clone()),
-        (t("Version"), [card.about.version.as_str(), card.about.date.as_str()].join("  ").trim().into()),
+        (t("Version"), [card.about.version.as_str(), &date::shown(&card.about.date)].join("  ").trim().into()),
         // Others are not stored for a graphics card.
         (t("Signature"), t("Valid").into()),
     ]
