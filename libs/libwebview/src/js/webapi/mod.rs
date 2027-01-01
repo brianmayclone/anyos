@@ -110,7 +110,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("HTMLMapElement.prototype", "areas"),
         ("HTMLFormElement.prototype", libjs::vm::native_symbol::WELL_KNOWN_ITERATOR),
         ("HTMLSelectElement.prototype", libjs::vm::native_symbol::WELL_KNOWN_ITERATOR),
-        ("HTMLFormElement.prototype", "elements length checkValidity reportValidity action method enctype encoding"),
+        ("HTMLFormElement.prototype", "elements length checkValidity reportValidity \0validate action method enctype encoding"),
         ("HTMLInputElement.prototype", "formAction formMethod formEnctype"),
         ("HTMLButtonElement.prototype", "formAction formMethod formEnctype"),
         ("HTMLInputElement.prototype", FIELD), ("HTMLTextAreaElement.prototype", FIELD),

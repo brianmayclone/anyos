@@ -60,7 +60,7 @@ impl JsRuntime {
     pub(crate) fn prepare_for_event(&mut self, dom: &Dom, url: &str, node: NodeId, event: &str) {
         // The document remembers which element has the focus, Tab starts there.
         if !self.native_api_initialized
-            && (event == "focus" || self.has_event_listener_for_node_path(dom, node, event))
+            && (matches!(event, "focus" | "submit") || self.has_event_listener_for_node_path(dom, node, event))
         {
             self.prepare_window(dom, url);
         }

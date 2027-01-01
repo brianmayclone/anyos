@@ -138,7 +138,9 @@ pub(super) fn script_submit(
     if dispatch {
         let saved = vm.current_this.clone();
         let target = make_element(vm, form);
-        if target.get_property("__submittingDialog").to_boolean() {
+        if target.get_property("__submittingDialog").to_boolean()
+            || !form_owner::validate(vm, &target, submitter)
+        {
             return true;
         }
         target.set_hidden_property("__submittingDialog".into(), JsValue::Bool(true));

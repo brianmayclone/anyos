@@ -54,6 +54,43 @@ fn connected(vm: &mut Vm, node_id: i64) -> bool {
     vm.get_property_invoking_getter(&node, "isConnected").to_boolean()
 }
 
+/// requestSubmit must never use another form's overrides or action.
+pub(super) fn valid_submitter(vm: &mut Vm, form: i64, id: i64) -> bool {
+    let kind = match super::super::live_attribute(vm, id, "type") {
+        JsValue::String(value) => value.to_ascii_lowercase(),
+        _ => String::new(),
+    };
+    let submit = match read_tag_name(vm, id).as_str() {
+        "BUTTON" => !matches!(kind.as_str(), "reset" | "button"),
+        "INPUT" => matches!(kind.as_str(), "submit" | "image"),
+        _ => false,
+    };
+    if !submit {
+        vm.throw_native(vm.make_type_error("Expected a submit button."));
+        return false;
+    }
+    if form_owner(vm, id) != Some(form) {
+        crate::js::window::exception::throw(vm, "NotFoundError", "The button belongs to another form.");
+        return false;
+    }
+    true
+}
+
+/// Interactive submissions use the same live controls and custom messages
+/// as reportValidity, even when a page replaces the public method.
+pub(in crate::js) fn validate(vm: &mut Vm, form: &JsValue, submitter: Option<i64>) -> bool {
+    let skip = |vm: &mut Vm, node, key| {
+        matches!(super::super::live_attribute(vm, node, key), JsValue::String(_))
+    };
+    if skip(vm, extract_node_id(form), "novalidate")
+        || submitter.is_some_and(|id| skip(vm, id, "formnovalidate"))
+    {
+        return true;
+    }
+    let report = vm.get_property_invoking_getter(form, "\0validate");
+    vm.call_value(&report, &[], form.clone()).to_boolean()
+}
+
 /// The number of a node in the queue. Nodes made in this turn have a negative
 /// one, `apply_mutations` turns it into that of the document.
 pub(super) fn queued(node_id: i64) -> usize {
