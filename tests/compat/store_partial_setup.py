@@ -27,12 +27,9 @@ def fixture(work):
         check(original in data, f"missing {name} in catalog")
         data = data.replace(original, f"\t{prefix} {name}\t")
     catalog.write_text(data)
-    paths = [
-        "usr/bin/blender", "usr/lib/x86_64-linux-gnu/dri/swrast_dri.so",
-        "usr/bin/gimp-2.10", "usr/share/mime/mime.cache",
-        "usr/lib/libreoffice/program/soffice.bin",
-        "etc/libreoffice/registry/writer.xcd", "etc/libreoffice/registry/calc.xcd",
-    ]
+    # Keep only application binaries. Missing dependencies must not hide
+    # either action, even when the shared LXE image provides some of them.
+    paths = ["usr/bin/blender", "usr/bin/gimp-2.10", "usr/lib/libreoffice/program/soffice.bin"]
     files = [(dummy, "/System/var/lxe/rootfs/" + p) for p in paths]
     return files + [(catalog, "/System/share/store/catalog.tsv")]
 

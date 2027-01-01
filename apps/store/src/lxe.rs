@@ -59,15 +59,11 @@ fn files_present(config: &LxeConfig, id: &str) -> bool {
         "geekbench" => GEEK_FILES
             .iter()
             .all(|n| present(&format!("/opt/geekbench/{n}"))),
-        "libreoffice" => {
-            present("/usr/lib/libreoffice/program/soffice.bin")
-                && present("/etc/libreoffice/registry/writer.xcd")
-                && present("/etc/libreoffice/registry/calc.xcd")
-        }
-        "gimp" => present("/usr/bin/gimp-2.10") && present("/usr/share/mime/mime.cache"),
-        "blender" => {
-            present("/usr/bin/blender") && present("/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so")
-        }
+        // The launcher checks its dependencies separately in setup_ready.
+        // A missing cache or registry file must leave the app removable.
+        "libreoffice" => present("/usr/lib/libreoffice/program/soffice.bin"),
+        "gimp" => present("/usr/bin/gimp-2.10"),
+        "blender" => present("/usr/bin/blender"),
         _ => runtime::installed_package_path(config, id).is_some_and(|path| file(&path)),
     }
 }
