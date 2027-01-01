@@ -160,7 +160,7 @@ class Camera(usb_camera.Camera):
 class Opening(usb_camera.Camera):
     """Answers late while it is set up. Its images come over an isochronous endpoint."""
     # Time enough between its first question and the setting to end a program
-    asks_long = True
+    asks_long, late = True, LATE
 
     def __init__(self, sock):
         usb_camera.WIDTH, usb_camera.HEIGHT, usb_camera.SIZE = 64, 32, 4096
@@ -177,7 +177,7 @@ class Opening(usb_camera.Camera):
     def control(self, number, body):
         if body[2] in (0x21, 0xA1):
             self.asked.set()
-            time.sleep(LATE)
+            time.sleep(self.late)
         super().control(number, body)
 
     def message(self, kind, number, body):
@@ -185,7 +185,7 @@ class Opening(usb_camera.Camera):
         if slow:
             self.off.clear()
             self.switching.set()
-            time.sleep(LATE)
+            time.sleep(self.late)
             self.switching.clear()
         super().message(kind, number, body)
         if kind == SET_ALT and body[0] == 1 and not body[1]:
@@ -209,7 +209,8 @@ class Opening(usb_camera.Camera):
 
 class Microphone(Opening):
     """One question only: the setting. So programs are ended while they record."""
-    asks_long = False
+    # Nobody has to be ended within this time, so a busy host gets more of the second.
+    asks_long, late = False, LATE / 2
 
     def __init__(self, sock):
         super().__init__(sock)
