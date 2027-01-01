@@ -9,6 +9,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a strong card for 3D, nature has more depth: hills stand behind one another and get bluer with the distance, crowns of trees are darker inside, water is clear close by and a mirror further away, and meadows have dry and moist places with a green of their own. The page "Effects" of the settings turns this off. Compared with the old pictures on a processor only, not on a graphics card yet. (#2303)
 - The page "Display" of the settings also has the size of the menus. By itself it grows with the height of the window, so they stay readable in 5K. (#2303)
 
+### Network
+
+- A Windows driver of a network or Wi-Fi card that hangs as it starts no longer stops the whole computer at its start. (#1898)
+
 ## 0.7.12302 (2027-01-02)
 
 ### Network
