@@ -13,6 +13,8 @@ pub fn run(id: u32) {
     let area = a.board.selection.last();
     let sheet = a.sheet;
     match id {
+        // The window belongs to one table of a document
+        NEW | OPEN | SAVE_AS if a.file.embedded.is_some() => return,
         NEW => return files::new(),
         OPEN => return files::choose(),
         SAVE => return files::save(),

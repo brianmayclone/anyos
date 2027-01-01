@@ -15,6 +15,7 @@ mod chart_panel;
 mod charts;
 mod clip;
 mod commands;
+mod embedded;
 mod files;
 mod filters;
 mod finding;
@@ -199,7 +200,9 @@ fn main() {
         moved();
     });
     app().board.canvas.focus();
-    if !path.is_empty() {
+    if let Some(path) = path.strip_prefix("--embedded ") {
+        embedded::open(path.trim().into());
+    } else if !path.is_empty() {
         files::open(path);
     }
     ui::set_timer(25, tick);

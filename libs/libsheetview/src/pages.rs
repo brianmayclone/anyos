@@ -175,7 +175,7 @@ pub fn for_paper(sheet: &Sheet) -> Cow<'_, Sheet> {
 }
 
 /// The cells to print: chosen ones, or all with content, charts and pictures.
-fn extent(sheet: &Sheet, view: &View, styles: &Styles, letters: &dyn Letters) -> Option<Area> {
+pub(crate) fn extent(sheet: &Sheet, view: &View, styles: &Styles, letters: &dyn Letters) -> Option<Area> {
     if let Some(area) = sheet.paper.area {
         return Some(area);
     }

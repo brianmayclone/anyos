@@ -15,6 +15,7 @@ mod charts;
 pub mod frame;
 pub mod paint;
 pub mod pages;
+pub mod part;
 mod pictures;
 pub mod select;
 mod text;

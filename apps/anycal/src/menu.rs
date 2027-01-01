@@ -148,7 +148,11 @@ pub fn refresh() {
     let style = a.style();
     let on = |on: bool, flag: u32| if on { flag } else { 0 };
     let checked = |yes: bool| on(yes, MENU_FLAG_CHECKED);
+    let embedded = on(a.file.embedded.is_some(), MENU_FLAG_DISABLED);
     for (id, flags) in [
+        (NEW, embedded),
+        (OPEN, embedded),
+        (SAVE_AS, embedded),
         (UNDO, on(!a.doc.can_undo(), MENU_FLAG_DISABLED)),
         (REDO, on(!a.doc.can_redo(), MENU_FLAG_DISABLED)),
         (BOLD, checked(style.font.bold)),

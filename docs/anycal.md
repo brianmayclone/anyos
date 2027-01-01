@@ -103,3 +103,18 @@ stays as a value, and anyCal says so. Undo brings the formula back.
 | `libs/libxlsx`, `libods`, `libcsv`, `libxls`, `libnumbers` | Files |
 
 The libraries are tested on the host, for example `cargo +stable test -p libsheet`.
+
+## Tables in documents
+
+Another program can keep a workbook inside its document and let anyCal edit it:
+
+1. It writes the workbook to `NAME.xlsx` in a folder of its own. Without this file anyCal begins an
+   empty table. `NAME.view` can hold the cells that the document shows, such as `Sheet 1!A1:C5`.
+2. It starts `anyCal --embedded NAME.xlsx`. New, Open and Save As are switched off in this window.
+3. With each Save anyCal writes `NAME.xlsx`, then `NAME.png` with the cells at 192 dpi, and at last
+   `NAME.part`. Its first line names the cells, its second line has width and height in EMU.
+4. The program takes over the files when `NAME.part` appears, and deletes it. If anyCal ends
+   without it, nothing has changed.
+
+If the document showed the whole table, new rows and columns appear in it too. Otherwise it keeps
+the cells of `NAME.view`. The picture shows at most 15 inches in each direction.

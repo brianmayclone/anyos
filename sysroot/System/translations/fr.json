@@ -10074,6 +10074,8 @@
   "This formula is not complete or has a mistake. The caret stands where it could not be read.": "Cette formule est incomplète ou contient une erreur. Le curseur est là où la lecture s'arrête.",
   "Point Chart": "Nuage de points",
   "Net Chart": "Radar",
+  "Table in a Document": "Tableau dans un document",
+  "The document could not take over the table.": "Le document n'a pas pu reprendre le tableau.",
   "Hide Columns": "Masquer les colonnes",
   "This workbook cannot be saved as a file of this kind.": "Ce classeur ne peut pas être enregistré dans ce type de fichier.",
   "XLSX template": "Modèle XLSX",

@@ -9892,6 +9892,8 @@
   "This formula is not complete or has a mistake. The caret stands where it could not be read.": "Diese Formel ist unvollständig oder hat einen Fehler. Die Schreibmarke steht dort, wo es nicht weitergeht.",
   "Point Chart": "Punkte",
   "Net Chart": "Netz",
+  "Table in a Document": "Tabelle in einem Dokument",
+  "The document could not take over the table.": "Das Dokument konnte die Tabelle nicht übernehmen.",
   "Hide Columns": "Spalten ausblenden",
   "This workbook cannot be saved as a file of this kind.": "Diese Mappe lässt sich nicht als Datei dieser Art speichern.",
   "XLSX template": "XLSX-Vorlage",
