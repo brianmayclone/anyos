@@ -83,7 +83,7 @@ impl Movers {
         // Whoever wears diving gear is in black rubber from head to foot.
         let (look, arms, trousers) = if shirt == DARK { (Look { hair: DARK, ..Look::default() }, DARK, DARK) } else if look.covered { (look, DARK, SHIRT + 2) } else { (look, SKIN, TROUSERS) };
         let swims = matches!(pose, Pose::Swims(..));
-        let phase = stride * 3.0;
+        let phase = if swims { stride * 3.0 } else { stride * core::f32::consts::TAU / 1.2 };
         let share = if swims { 1.0 } else { share };
         let (step, lift) = sin_cos(phase);
         let (step, lift) = (step * share, lift * share);
@@ -130,7 +130,16 @@ impl Movers {
             let swing = -step * side * if swims { 0.3 } else { 0.55 };
             let forward = lift * -side * 0.9 * (step.abs() < 0.98) as u8 as f32;
             let (swing, forward) = if let Pose::Sits = pose { (1.42 + side * 0.03, 1.36) } else { (swing, forward) };
-            self.leg(&on, [0.095 * side, 0.86, 0.0], 0.8, [0.092, 0.068, 0.056], swing, if let Pose::Sits = pose { forward } else if stride > 0.0 && !swims { forward } else { 0.0 }, [trousers, DARK]);
+            let hip = [0.095 * side, 0.86, 0.0];
+            let widths = [0.092, 0.068, 0.056];
+            if swims || matches!(pose, Pose::Sits | Pose::Sleeps(_)) {
+                let bend = if matches!(pose, Pose::Sits) { forward } else { 0.0 };
+                self.leg(&on, hip, 0.8, widths, swing, bend, [trousers, DARK]);
+            } else {
+                let cycle = stride / 1.2 + if side < 0. { 0.5 } else { 0. };
+                let step = super::flesh::contact(cycle, share, 1.2);
+                self.planted(&on, hip, widths, step, up, [trousers, DARK]);
+            }
             if let Pose::Swims(_, true) = pose {
                 // A fin lags behind the beat of its leg.
                 let (s, c) = sin_cos(swing);

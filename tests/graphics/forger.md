@@ -1228,3 +1228,7 @@ The first client report after rejoining (96 s) had no story yet. At
 **Wood and bread**, **Below the ground** and **The great fish**. Escape
 opened the pause menu and confirmed guest status. The client stayed
 running throughout. This checks manual rejoining over loopback.
+
+`--measure=20` plays 20 seconds once the world has had 5 to load, tells who drew
+the pictures, how many a second and the longest one, and ends by itself, with
+code 1 where the processor drew them.

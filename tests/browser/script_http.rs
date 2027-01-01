@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 #[path = "../../apps/surf/src/http.rs"]
 mod http;
+#[path = "../../apps/surf/src/page_numbers.rs"]
+mod page_numbers;
 #[path = "../../apps/surf/src/plain_document.rs"]
 mod plain_document;
 #[path = "../../apps/surf/src/local_address.rs"]
@@ -118,7 +120,10 @@ mod net {
 }
 mod tls {
     pub type TlsHandle = u32;
-    pub const PATIENCE_MS: u32 = 500;
+    pub const PATIENCE_MS: u32 = 10_000;
+    pub fn recv_header(_: u32, _: u32, _: &mut [u8], _: crate::http::headers::Wait) -> i32 {
+        unreachable!()
+    }
     pub fn be_patient(_: u32, _: bool) {}
     pub fn recv_record(_: u32, _: &mut [u8]) -> Option<i32> {
         unreachable!()
@@ -630,27 +635,43 @@ fn files_are_handed_over_with_their_connection() {
 }
 
 #[test]
-fn a_silent_connection_gets_a_second_chance() {
-    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+fn a_slow_first_answer_is_not_replayed() {
+    let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", server.local_addr().unwrap());
-    std::thread::spawn(move || {
-        let mut silent = Vec::new();
-        for (number, socket) in server.incoming().enumerate() {
-            let mut socket = socket.unwrap();
-            if number == 0 {
-                // Keep it open without an answer.
-                silent.push(socket);
-                continue;
-            }
+    let url = http::parse_url(&format!("http://{}/slow", server.local_addr().unwrap())).ok().unwrap();
+    let worker = std::thread::spawn(move || {
+        let (mut client, _) = server.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&client).read_line(&mut line).unwrap();
+        std::thread::sleep(Duration::from_millis(5600));
+        let _ = client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow");
+        server.set_nonblocking(true).unwrap();
+        assert_eq!(server.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    });
+    let result = http::fetch(&url, &mut http::CookieJar::new(), &mut http::ConnPool::new());
+    worker.join().unwrap();
+    assert!(result.is_ok_and(|response| response.body == b"slow"));
+}
+
+#[test]
+fn an_immediately_closed_connection_gets_a_second_chance() {
+    let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = http::parse_url(&format!("http://{}/a.woff2", server.local_addr().unwrap())).ok().unwrap();
+    let worker = std::thread::spawn(move || {
+        for attempt in 0..2 {
+            let (mut client, _) = server.accept().unwrap();
+            let mut reader = BufReader::new(&client);
             let mut line = String::new();
-            BufReader::new(socket.try_clone().unwrap()).read_line(&mut line).unwrap();
-            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfont").unwrap();
+            while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" { line.clear(); }
+            if attempt == 1 {
+                client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfont").unwrap();
+            }
         }
     });
-    let url = http::parse_url(&format!("{base}/a.woff2")).ok().unwrap();
-    let response = http::fetch(&url, &mut http::CookieJar::new(), &mut http::ConnPool::new());
-    assert!(response.is_ok_and(|response| response.body == b"font"));
+    let result = http::fetch(&url, &mut http::CookieJar::new(), &mut http::ConnPool::new());
+    assert!(result.is_ok_and(|response| response.body == b"font"));
+    worker.join().unwrap();
 }
 
 /// Other hosts of the page's site get and set its cookies, other sites do not.
@@ -695,4 +716,25 @@ fn hosts_of_one_site_share_cookies() {
     let seen = worker.join().unwrap();
     let seen: Vec<_> = seen.iter().map(|(cookie, site)| (cookie.as_str(), site.as_str())).collect();
     assert_eq!(seen, [("", "same-site"), ("id=7", "same-site"), ("", "cross-site")]);
+}
+
+#[test]
+fn a_truncated_header_is_not_a_dead_idle_socket() {
+    let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = http::parse_url(&format!("http://{}/partial", server.local_addr().unwrap())).ok().unwrap();
+    let worker = std::thread::spawn(move || {
+        let (mut client, _) = server.accept().unwrap();
+        let mut reader = BufReader::new(&client);
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" { line.clear(); }
+        client.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text").unwrap();
+        drop(client);
+        server
+    });
+    let result = http::fetch(&url, &mut http::CookieJar::new(), &mut http::ConnPool::new());
+    let server = worker.join().unwrap();
+    server.set_nonblocking(true).unwrap();
+    assert_eq!(server.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    assert!(matches!(result, Err(http::FetchError::NoResponse)));
 }

@@ -62,7 +62,7 @@ fn environment() -> Result<Vec<String>, String> {
         format!("LANG={}.UTF-8", libmxecore::language::locale(anyos_std::i18n::lang())),
     ]);
     list.push(format!("TERM={}", variable("TERM").unwrap_or_else(|| "xterm-256color".into())));
-    for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_METAL", "MXE_PROFILE", "MXE_ROOT", "MXE_TOLERANT", "NO_COLOR"] {
+    for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_GL_CARD", "MXE_METAL", "MXE_PROFILE", "MXE_ROOT", "MXE_TOLERANT", "NO_COLOR"] {
         if let Some(value) = variable(name) {
             list.push(format!("{}={}", name, value));
         }
@@ -227,6 +227,19 @@ fn run_bundle(program: &str, files: &[&str]) -> Result<u32, String> {
         .filter(|_| head[..len].starts_with(b"#!"))
         .map(|(bundle, _)| (bundle, files.len()));
     run(&args.iter().map(String::as_str).collect::<Vec<_>>(), script)
+}
+
+/// Only the authorization request can report a declined change. Do not
+/// infer it from error text supplied by an image or application.
+fn application_approval() -> Result<anyos_std::authorization::Approval, String> {
+    use anyos_std::authorization::{Action, NOT_APPROVED};
+    match Action::Applications.request() {
+        Err(NOT_APPROVED) => {
+            println!("mxe: {}", NOT_APPROVED);
+            process::exit(libmxecore::NOT_APPROVED)
+        }
+        result => result.map_err(String::from),
+    }
 }
 
 fn main() {

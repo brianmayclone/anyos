@@ -112,7 +112,10 @@ enum { INVALID_PARAMETER = 0xc000000du, NOT_SUPPORTED = 0xc00000bbu };
     X(WaitForSynchronizationObject2) \
     X(WaitForSynchronizationObjectFromCpu) \
     X(WaitForSynchronizationObjectFromGpu) \
-    X(WaitForVerticalBlankEvent)
+    X(WaitForVerticalBlankEvent) \
+    X(SetDisplayPrivateDriverFormat) \
+    X(SetVidPnSourceOwner2) \
+    X(UpdateAllocationProperty)
 
 #ifdef _M_IX86
 static u32 kernel(u32 call, void *data) { return wxe_call(0x343, call, U(data), 0, 0); }

@@ -1,5 +1,5 @@
 //! What the menus, buttons and keys do.
-use crate::{app, board, changed, charts, clip, files, filters, finding, menu::*, moved, printing, question, tabs, ui, writing};
+use crate::{app, board, changed, charts, clip, files, filters, finding, menu::*, moved, pictures, pivots, printing, question, rules, tabs, ui, writing};
 use anyos_std::i18n::t;
 use libsheet::{edit::Clear, formula::Words, place::{COLUMNS, ROWS}, style::Underline, Area, At, Style, Value};
 use libsheetview::Selection;
@@ -13,6 +13,8 @@ pub fn run(id: u32) {
     let area = a.board.selection.last();
     let sheet = a.sheet;
     match id {
+        // The window belongs to one table of a document
+        NEW | OPEN | SAVE_AS if a.file.embedded.is_some() => return,
         NEW => return files::new(),
         OPEN => return files::choose(),
         SAVE => return files::save(),
@@ -25,7 +27,15 @@ pub fn run(id: u32) {
         PASTE => return clip::paste(false),
         PASTE_VALUES => return clip::paste(true),
         CLEAR if a.board.chart.is_some() => charts::delete(),
+        CLEAR if a.board.picture.is_some() => pictures::delete(),
+        PICTURE => pictures::insert(),
+        CLEAR if a.sheet().pivots.iter().any(|p| a.areas().iter().any(|s| s.covers(&p.area))) => a.doc.together(|doc| {
+            pivots::delete_selected(doc);
+            doc.clear(sheet, &app().board.selection.areas, Clear::Contents);
+        }),
         CLEAR => a.doc.clear(sheet, &a.board.selection.areas, Clear::Contents),
+        PIVOT => return pivots::open(),
+        REFRESH => return pivots::refresh(),
         CLEAR_LOOKS => a.doc.clear(sheet, &a.board.selection.areas, Clear::Looks),
         SELECT_ALL => {
             a.board.selection = Selection::area(Area::all());
@@ -37,6 +47,7 @@ pub fn run(id: u32) {
         DELETE_COLUMNS if !area.whole_rows() => refused(a.doc.delete_columns(sheet, area.first.column, area.columns()).is_err()),
         _ if (CHART..CHART + charts::KINDS.len() as u32).contains(&id) => return charts::add(charts::KINDS[(id - CHART) as usize].0),
         FILTER => return filters::toggle(),
+        RULES => return rules::open(),
         PRINT => return printing::print(),
         FIND => return finding::open(),
         GRID => a.doc.change_sheet(sheet, area, &mut |s| s.grid = !s.grid),

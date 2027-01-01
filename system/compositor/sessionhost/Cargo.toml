@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 anyos_std = { path = "../../../libs/stdlib" }
 libdesktop = { path = "../../../libs/libdesktop" }
+libgpu_abi = { path = "../../../libs/libgpu_abi" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
 
 [profile.dev]

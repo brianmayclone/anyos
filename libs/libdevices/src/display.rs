@@ -4,11 +4,11 @@
 //! the request before it loads the driver, and `cards` remembers a driver
 //! that failed and what the user has answered. An administrator can also ask for one test at the next start.
 use super::{
-    cards, t,
+    cards, sight, t,
     windows::{administrator, changed, choice, exists, failed, folder, load, locate, Result},
 };
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::{fs, process, sys};
+use anyos_std::{fs, println, process, sys};
 use libinf::{
     signature::{Catalog, Crypto},
     Hardware, Inf, Setup,
@@ -16,7 +16,7 @@ use libinf::{
 pub use libwindrivers::attempts::{Answer, Rule};
 use libwindrivers::{
     attempts::{self, Kept, State, Step},
-    Digests,
+    package, Digests,
 };
 
 /// Largest file of a graphics package
@@ -73,29 +73,9 @@ fn driver(device: &Hardware) -> Option<Vec<u8>> {
     let image = fs::read_to_vec(locate(&files, &setup.image)?).ok()?;
     (signed.covers::<Digests>(&bytes) && signed.covers::<Digests>(&image)).then_some(image)
 }
-/// Line of `install.conf` for a graphics package. The INF has megabytes, too
-/// many to read whenever a list is shown.
-pub(crate) const MARK: &str = "class=display\n";
-/// What WXE tells Windows programs about the card, see `graphics_package.rs`
-/// there. Each line is a name and its value.
-pub(crate) fn notes(package: &super::windows::Package) -> String {
-    let plain = |s: &str| s.replace(['\r', '\n', '|'], " ");
-    let inf = package.inf().rsplit('/').next().unwrap_or("");
-    let fields = [("inf", inf), ("name", &package.fit.name), ("provider", &package.provider),
-                  ("version", &package.version), ("date", &package.date)];
-    let mut text = String::new();
-    for (key, value) in fields {
-        text.push_str(&format!("{key}={}\n", plain(value)));
-    }
-    for (name, paths) in &package.setup.user {
-        let paths: Vec<String> = paths.iter().map(|p| plain(p)).collect();
-        text.push_str(&format!("user={}|{}\n", plain(name), paths.join("|")));
-    }
-    text
-}
 /// The package installed for this device is one for graphics.
 pub fn installed(id: [u16; 2]) -> bool {
-    choice(&folder(id)).split(|b| *b == b'\n').any(|l| l == MARK.trim_end().as_bytes())
+    choice(&folder(id)).split(|b| *b == b'\n').any(|l| l == package::DISPLAY.trim_end().as_bytes())
 }
 
 fn line(at: [u8; 3], device: &Hardware, sum: &[u8; 32]) -> String {
@@ -138,7 +118,7 @@ fn order(at: [u8; 3], device: &Hardware, sum: &[u8; 32], kind: &str) -> Result<(
 /// stored. All cards share the file of the order, so when two start at the same
 /// time one can lose its own. The kernel finds no order for the card then and has
 /// done nothing, so that one tries again.
-fn start_ordered(at: [u8; 3], device: &Hardware, sum: &[u8; 32]) -> Option<i32> {
+fn start_ordered(at: [u8; 3], device: &Hardware, sum: &[u8; 32], boot: bool) -> Option<i32> {
     const NO_ORDER: i32 = -19;
     let mut result = None;
     for turn in 0..10 {
@@ -149,7 +129,7 @@ fn start_ordered(at: [u8; 3], device: &Hardware, sum: &[u8; 32]) -> Option<i32> 
         if order(at, device, sum, " live").is_err() {
             continue;
         }
-        let answer = sys::start_windows_driver(at);
+        let answer = if boot { sys::start_boot_display(at) } else { sys::start_windows_driver(at) };
         result = Some(answer);
         if answer != NO_ORDER {
             break;
@@ -247,16 +227,29 @@ pub fn answer(at: [u8; 3], device: &Hardware, answer: Answer) -> Result<()> {
 /// Start the installed driver of a card in the running system, if that is allowed.
 /// Every way to a start but `request` ends here. Takes some seconds.
 pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
+    activate_for(at, device, false)
+}
+/// The service manager runs this once before sign-in.
+pub fn activate_boot(at: [u8; 3], device: &Hardware) -> Live {
+    activate_for(at, device, true)
+}
+pub fn shows_desktop(at: [u8; 3]) -> bool {
+    sys::windows_display_owner(at)
+}
+fn activate_for(at: [u8; 3], device: &Hardware, boot: bool) -> Live {
     // Reading a driver takes long.
     if attempts::rule([device.vendor, device.device]) == Rule::Never || !sys::windows_display_usable(at) {
         return Live::Kept;
     }
     let Some(sum) = stored_sum(device) else { return Live::Failed };
-    attempt(at, device, sum)
+    attempt_for(at, device, sum, boot)
 }
 /// `activate` for a driver whose signature and checksum are known. The kernel
 /// compares the checksum again. Tests use it for drivers of their own.
 pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
+    attempt_for(at, device, sum, false)
+}
+fn attempt_for(at: [u8; 3], device: &Hardware, sum: [u8; 32], boot: bool) -> Live {
     let id = [device.vendor, device.device];
     let rule = attempts::rule(id);
     if rule == Rule::Never || !sys::windows_display_usable(at) {
@@ -277,7 +270,7 @@ pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
         cards::restore(at, &before);
         return Live::Failed;
     }
-    let Some(result) = start_ordered(at, device, &sum) else {
+    let Some(result) = start_ordered(at, device, &sum, boot) else {
         cards::restore(at, &before);
         return Live::Failed;
     };
@@ -292,7 +285,7 @@ pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
         end = started(at);
     }
     match end {
-        Live::Failed => cards::write(at, &trying.with(State::Failed)),
+        Live::Failed => cards::failed(at, &trying),
         // It was not tried.
         Live::Kept | Live::Restart => cards::restore(at, &before),
         // `watch` decides whether it works.
@@ -323,10 +316,32 @@ pub fn watch(at: [u8; 3], device: &Hardware) -> bool {
         announce();
         true
     };
-    for _ in 0..STEADY_SECONDS {
+    let mut asked = (shows_desktop(at) && !cards::seen(at, id, &sum)).then(|| sight::Question::ask(at));
+    let mut seconds = 0;
+    // A driver passes only if it stays and its picture was seen.
+    while seconds < STEADY_SECONDS || asked.is_some() {
         process::sleep(1000);
+        seconds += 1;
         if state(at) != "running" {
+            if let Some(question) = asked {
+                question.close();
+            }
             return failed();
+        }
+        match asked.as_mut().and_then(sight::Question::answer) {
+            None => {}
+            Some(true) => {
+                cards::note_seen(at, id, &sum);
+                println!("graphics: somebody has seen the picture");
+                asked = None;
+            }
+            Some(false) => {
+                // If the user has removed it meanwhile, the restart is still right.
+                if let Some(r) = record() {
+                    cards::failed(at, &r);
+                }
+                sight::restart();
+            }
         }
     }
     let Some(passed) = record().filter(|r| matches!(r.state, State::Trying | State::TryingAgain)) else {

@@ -29,7 +29,7 @@ pub struct Image {
     pub view: vk::ImageView,
     /// What shaders see. A depth fills all three colors there.
     pub seen: vk::ImageView,
-    span: Span,
+    pub(super) span: Span,
     /// Name of the texture in OpenGL, 0 for those of the driver.
     pub name: u32,
     /// Never used twice, unlike the handles of Vulkan.

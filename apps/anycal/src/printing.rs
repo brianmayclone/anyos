@@ -1,8 +1,8 @@
 //! Printing and PDF files of the shown sheet.
 use crate::{app, board::Cells, fonts::{self, Fonts}, ui};
-use alloc::{collections::BTreeMap, vec::Vec};
-use libpdfwrite::{layout, Command, Path, Segment, Writer};
-use libsheetview::{pages::{for_paper, Pages, FINE}, Face, Op};
+use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
+use libpdfwrite::{layout, Command, Path, Picture, Segment, Writer};
+use libsheetview::{pages::{for_paper, Pages, FINE}, Bitmap, Extras, Face, Op};
 use ui::PrintOptions;
 
 pub fn print() {
@@ -13,6 +13,14 @@ pub fn print() {
 }
 
 fn make(options: &PrintOptions) -> Option<Vec<u8>> {
+    while crate::pictures::step() {}
+    let a = app();
+    let largest = a.board.pictures.iter().flatten().map(|b| b.width.max(b.height)).max().unwrap_or(0);
+    // Photos can make the file too large for a printer. Then they are printed less fine
+    [usize::MAX, 1024, 512, 256].into_iter().filter(|&side| side == usize::MAX || side < largest).find_map(|side| with_pictures(options, side))
+}
+
+fn with_pictures(options: &PrintOptions, side: usize) -> Option<Vec<u8>> {
     let a = app();
     let (w, h) = options.paper;
     let size = if options.landscape { (h, w) } else { (w, h) };
@@ -28,12 +36,13 @@ fn make(options: &PrintOptions) -> Option<Vec<u8>> {
     let clock = (anyos_std::i18n::date(&time), alloc::format!("{:02}:{:02}", time.hour, time.minute));
     let name = a.file.name();
     let cells = Cells { book, sheet: &sheet, language: a.language, facts: &a.board.facts };
-    let mut pen = Pen { writer: Writer::new(), letters: BTreeMap::new() };
+    let shown = Extras { charts: a.board.charts.clone(), pictures: a.board.pictures.clone(), ..Extras::default() };
+    let mut pen = Pen { writer: Writer::new(), letters: BTreeMap::new(), pictures: Vec::new(), side };
     for page in chosen {
         pen.writer.begin_page([0.0, 0.0, size.0, size.1]);
         // From the left top corner in the pixels of the pages
         pen.writer.draw(&Command::Transform([1.0 / FINE, 0.0, 0.0, -1.0 / FINE, 0.0, size.1]));
-        for block in pages.paint(page, &sheet, &book.styles, &cells, &a.board.charts, &Fonts) {
+        for block in pages.paint(page, &sheet, &book.styles, &cells, &shown, &Fonts) {
             pen.writer.draw(&Command::Save);
             pen.writer.draw(&Command::Transform([1.0, 0.0, 0.0, 1.0, block.left, block.top]));
             block.ops.iter().for_each(|op| pen.draw(op));
@@ -50,6 +59,10 @@ struct Pen {
     writer: Writer,
     /// Width and outline of the letters that were used, for a height of 1
     letters: BTreeMap<(u32, char), (f64, Option<usize>)>,
+    /// Those that were drawn. One on two pages is in the file once
+    pictures: Vec<(Arc<Bitmap>, Picture)>,
+    /// The longest side that they may have, in pixels
+    side: usize,
 }
 
 fn colour(rgb: u32) -> Command {
@@ -65,8 +78,15 @@ impl Pen {
         if let Some(known) = self.letters.get(&(font, letter)) {
             return *known;
         }
+        if let Some(c) = libfont_client::coloured(font, letter, false) {
+            let picture = Picture { width: c.width, height: c.height, pixels: c.pixels.into(), stencil: false };
+            let width = libfont_client::measure_fine(font, 100, letter.encode_utf8(&mut [0; 4])).0;
+            let found = (width as f64 / 25600.0, Some(self.writer.stamp(&picture, c.area)));
+            self.letters.insert((font, letter), found);
+            return found;
+        }
         // Letters that a font lacks come from one that has most of them
-        let found = [font, fonts::DEJAVU].into_iter().find_map(|f| libfont_client::outline(f, letter)).map(|o| {
+        let found = [font, fonts::DEJAVU, fonts::EAST].into_iter().find_map(|f| libfont_client::outline(f, letter)).map(|o| {
             let scale = 1.0 / o.units_per_em.max(1) as f64;
             let path = layout::truetype(&o.points, scale);
             (o.advance as f64 * scale, (!path.is_empty()).then(|| self.writer.shape(&path, false)))
@@ -84,6 +104,23 @@ impl Pen {
                 path.push(Segment::Close);
                 let inside = points.iter().all(|p| (clip.left as f64..=clip.right as f64).contains(&p[0]) && (clip.top as f64..=clip.bottom as f64).contains(&p[1]));
                 self.clipped(!inside, clip, |pen| pen.fill(path, *rgb, *alpha));
+            }
+            Op::Picture { whole: [x, y, width, height], clip, bitmap } => {
+                let known = self.pictures.iter().find(|(known, _)| Arc::ptr_eq(known, bitmap)).map(|(_, picture)| picture.clone());
+                let picture = known.unwrap_or_else(|| {
+                    let small = (bitmap.width.max(bitmap.height) > self.side).then(|| Bitmap::clone(bitmap).reduced(self.side));
+                    let fitting = small.as_ref().unwrap_or(bitmap);
+                    let pixels = fitting.pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
+                    let picture = Picture { width: fitting.width, height: fitting.height, pixels: Arc::new(pixels), stencil: false };
+                    self.pictures.push((bitmap.clone(), picture.clone()));
+                    picture
+                });
+                self.clipped(true, clip, |pen| {
+                    pen.writer.draw(&Command::Save);
+                    pen.writer.draw(&Command::Transform([*width, 0.0, 0.0, -*height, *x, *y + *height]));
+                    pen.writer.draw(&Command::Picture(picture));
+                    pen.writer.draw(&Command::Restore);
+                });
             }
             Op::Text { at, clip, colour: rgb, name, size, bold, italic, width, text } => {
                 let font = fonts::number(&Face { name, size: 100, bold: *bold, italic: *italic });

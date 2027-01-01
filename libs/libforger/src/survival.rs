@@ -100,11 +100,30 @@ impl Vitals {
         }
     }
 
+    /// Both strikes and hard landings interrupt healing. A second hit
+    /// must not shorten a longer recovery period already in progress.
+    pub fn strike(&mut self, damage: f32, cause: Cause) {
+        self.hurt(damage, cause);
+        self.recovering = self.recovering.max(5.0);
+    }
+
     /// Take health away. What somebody dies of is what took the last of it.
     pub fn hurt(&mut self, damage: f32, cause: Cause) {
         if self.survival && self.dead.is_none() && self.health > 0.0 && damage > 0.0 {
             self.health -= damage;
             self.hurt_by = cause;
+            // Venom delays natural recovery without inflicting more damage.
+            if matches!(cause, Cause::Snake | Cause::Scorpion) {
+                self.recovering = self.recovering.max(12.0);
+            }
+        }
+    }
+
+    /// The gel in a laboratory bandage lets recovery start immediately.
+    pub fn treat(&mut self, id: crate::block::Id, good: f32) {
+        self.health = (self.health + good).min(100.0);
+        if id == crate::block::BANDAGE {
+            self.recovering = 0.0;
         }
     }
 
@@ -123,8 +142,7 @@ impl Vitals {
             if let Some(top) = self.fall_start.take() {
                 let fall = (top - y - 3.5).max(0.0);
                 if fall > 0.0 {
-                    self.hurt(fall * 8.0, Cause::Fall);
-                    self.recovering = 5.0;
+                    self.strike(fall * 8.0, Cause::Fall);
                 }
             }
             if self.recovering == 0.0 && self.health > 0.0 {

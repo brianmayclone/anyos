@@ -28,6 +28,9 @@ use crate::{
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+pub(in crate::drivers::nt) mod handoff;
+pub(in crate::drivers::nt) use super::abi::FIRST_MS;
+
 type Place = (u8, u8, u8);
 /// A driver that shows nothing for this long has failed.
 const PATIENCE_MS: u32 = 6_000;
@@ -95,6 +98,9 @@ static SCREEN: AtomicU32 = AtomicU32::new(LIT);
 const LIT: u32 = 0;
 const UNSURE: u32 = 1;
 const DARK: u32 = 2;
+pub(in crate::drivers::nt) fn dark() -> bool {
+    SCREEN.load(Ordering::Acquire) != LIT
+}
 /// Whether the power button turns the computer off by itself, because nobody sees the menu
 /// that it opens. If there may still be a picture, only a second press within ten seconds.
 pub(crate) fn button_turns_off() -> bool {
@@ -118,21 +124,38 @@ pub(in crate::drivers::nt) fn unsure(p: &PciDevice) -> bool {
 /// at the next start and leaves that driver off, also if somebody has switched the computer
 /// off in order. The name is the one of the record of the card.
 pub(in crate::drivers::nt) fn note_dark(card: Option<&PciDevice>) {
-    use crate::fs::{file::FileFlags, vfs};
+    use crate::fs::vfs;
     let screen = match card {
         None => LIT,
         Some(p) if unsure(p) => UNSURE,
         Some(_) => DARK,
     };
     SCREEN.store(screen, Ordering::Release);
-    let _ = vfs::delete(FAILED);
-    let name = card.map(|p| alloc::format!("{:02x}-{:02x}-{:x}", p.bus, p.device, p.function));
-    if let (Some(name), Ok(fd)) = (name, vfs::open(FAILED, FileFlags::CREATE_WRITE)) {
-        let _ = vfs::write(fd, name.as_bytes());
-        let _ = vfs::close(fd);
+    if let Some(p) = card {
+        let _ = record_dark(p);
+    } else {
+        let _ = vfs::delete(FAILED);
+        vfs::sync_all();
     }
-    vfs::sync_all();
 }
+
+pub(in crate::drivers::nt) fn record_dark(p: &PciDevice) -> bool {
+    use crate::fs::{file::FileFlags, vfs};
+    let name = alloc::format!("{:02x}-{:02x}-{:x}", p.bus, p.device, p.function);
+    let matches = || vfs::read_file_to_vec(FAILED).is_ok_and(|bytes| bytes == name.as_bytes());
+    if matches() {
+        let Ok(fd) = vfs::open(FAILED, FileFlags::READ_ONLY) else { return false };
+        let synced = vfs::fsync(fd).is_ok();
+        return vfs::close(fd).is_ok() && synced;
+    }
+    let Ok(fd) = vfs::open(FAILED, FileFlags::CREATE_WRITE) else { return false };
+    let written = vfs::write(fd, name.as_bytes()).ok() == Some(name.len());
+    let synced = written && vfs::fsync(fd).is_ok();
+    let closed = vfs::close(fd).is_ok();
+    vfs::sync_all();
+    synced && closed && matches()
+}
+
 fn is(phase: Phase) -> bool {
     PHASE.load(Ordering::Acquire) == phase as u32
 }
@@ -271,6 +294,8 @@ pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<O
     let natural = ((natural >> 32) as u32, natural as u32);
     let fits = natural.0 as usize * natural.1 as usize * 4;
     let wanted = if (1..=MOST).contains(&fits) { natural } else { size };
+    #[cfg(feature = "display-stages-test")]
+    super::stages::run(adapter, output, wanted)?;
     let mut screen = Output::start(adapter, 0, output, wanted)?;
     screen.take_turns(adapter);
     if (screen.width, screen.height) != size {
@@ -325,14 +350,23 @@ fn draw(adapter: &Adapter, screen: &Output) -> Result<bool, String> {
     Ok(true)
 }
 /// One round of the control thread. False once the driver shows nothing more.
-pub(super) fn serve(adapter: &Adapter, screen: &Output) -> bool {
-    match draw(adapter, screen) {
-        Ok(_) => true,
-        Err(why) => {
-            crate::serial_println!("NT display: {}", why);
-            false
-        }
+pub(super) fn serve(adapter: &Adapter, screen: &mut Output) -> bool {
+    // The card may also be reset while it draws.
+    let done = renew(adapter, screen).and_then(|_| draw(adapter, screen));
+    let done = done.map(|_| true).or_else(|why| if renew(adapter, screen)? { Ok(true) } else { Err(why) });
+    done.unwrap_or_else(|why: String| {
+        crate::serial_println!("NT display: {}", why);
+        false
+    })
+}
+/// True if the output has a new picture, which then gets all of the desktop.
+fn renew(adapter: &Adapter, screen: &mut Output) -> Result<bool, String> {
+    let new = screen.renew(adapter)?;
+    if let Some(canvas) = CANVAS.lock().clone().filter(|_| new) {
+        canvas.refused.store(0, Ordering::Relaxed);
+        canvas.change(0, 0, canvas.width, canvas.height);
     }
+    Ok(new)
 }
 
 /// Whether the desktop is on this card
@@ -381,6 +415,35 @@ pub(in crate::drivers::nt) fn begin(p: &PciDevice) -> bool {
     drop((old, driver));
     true
 }
+/// A live EFI output can survive the driver's mode set but stay black.
+/// Leave it intact when the card cannot be reset independently. Once a
+/// reset starts even an error cannot make the old mapping safe again.
+pub(in crate::drivers::nt) fn firmware_flr(p: &PciDevice) -> Option<bool> {
+    let owner = FORMER.lock().as_ref()?.picture.0;
+    let mapped = CANVAS.lock().as_ref().is_some_and(|c| c.place == place(p) && c.mapped.load(Ordering::Acquire));
+    let displays = pci::devices().iter().filter(|q| q.class_code == 3).count();
+    if !handoff::candidate(p.vendor_id, place(p), owner, displays, mapped) || !is(Phase::Starting) {
+        return None;
+    }
+    let same = || pci::revalidate(p).is_some_and(|now| now.bars == p.bars);
+    if !same() {
+        drop(FORMER.lock().take());
+        post::begins(place(p), None);
+        SCREEN.store(DARK, Ordering::Release);
+        return Some(false);
+    }
+    let reset = pci::reset_function(p, super::super::context::pause, || {
+        drop(FORMER.lock().take());
+        post::begins(place(p), None);
+        SCREEN.store(DARK, Ordering::Release);
+        crate::serial_println!("NT display: firmware FLR after RAM handoff");
+        true
+    })?;
+    let ok = reset && same();
+    crate::serial_println!("NT display: firmware FLR returned {}", ok);
+    Some(ok)
+}
+
 /// Another start of the driver after the picture was lost. The desktop has gone on
 /// drawing into its memory, so it only needs a card that shows it again.
 pub(in crate::drivers::nt) fn begin_again() {
@@ -393,7 +456,7 @@ pub(in crate::drivers::nt) fn begin_again() {
 /// Wait for the first picture. True if it came.
 pub(in crate::drivers::nt) fn wait(p: &PciDevice) -> bool {
     let mut gone = 0;
-    let most = if from_firmware() { super::abi::FIRST_MS } else { super::abi::first_picture(p.vendor_id) };
+    let most = if from_firmware() { FIRST_MS } else { super::abi::first_picture(p.vendor_id) };
     for _ in 0..most / 20 {
         // For a moment a new thread has its work but is not in the list yet.
         gone = if super::super::serves(p) { 0 } else { gone + 1 };
@@ -417,7 +480,7 @@ pub(in crate::drivers::nt) fn leave() -> bool {
 /// thread of that driver may still write to it. A plain picture needs no driver, so the
 /// desktop goes back to that in any case. The computer never restarts by
 /// itself: that would cost unsaved work.
-pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
+pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) -> bool {
     let left = post::waits(place(p));
     let former = FORMER.lock().take().filter(|_| !left);
     let (ours, driver) = match former {
@@ -456,7 +519,7 @@ pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
         drop(adapters::exchange(ours));
         enter(Phase::Failed);
         note_dark(Some(p));
-        return;
+        return false;
     };
     crate::serial_println!("NT display: the desktop is back on {}", driver.name());
     hal::register_pci_binding(driver, p.clone());
@@ -469,6 +532,7 @@ pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
     keep(last);
     drop(ours);
     enter(Phase::Failed);
+    true
 }
 /// Watches the driver as long as it has the desktop.
 pub(in crate::drivers::nt) fn guard() {

@@ -209,4 +209,19 @@ mod topology {
         };
         assert_eq!(parent(&[other, ROOT, ENDPOINT], 2), Some(1));
     }
+
+    #[test]
+    fn unavailable_is_neither_a_pair_nor_a_disabled_link() {
+        use super::aspm::unavailable;
+        let missing = Node {
+            kind: None,
+            ..ENDPOINT
+        };
+        assert!(unavailable(&[ROOT, missing], 1));
+        assert_eq!(parent(&[ROOT, missing], 1), None);
+        assert!(!unavailable(&[ROOT, ENDPOINT], 1));
+        assert!(!unavailable(&[ROOT, ROOT, missing], 2));
+        assert!(!unavailable(&[missing], 0));
+        assert!(!unavailable(&[ROOT, missing], 2));
+    }
 }

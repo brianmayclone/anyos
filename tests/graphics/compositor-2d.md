@@ -90,8 +90,14 @@ The first desktop frame retains the same deadline for layer upload and drawing.
 The simulated driver takes another 350 ms to close in every case. The 150 ms
 budget covers the combined waits for one frame. It resets at the beginning
 of the next frame. The 250 ms test ceiling allows for scheduling jitter.
-On a physical target the CPU repaints after 150 ms while the worker
-finishes its one outstanding request. The desktop discards the reply.
+For a manufacturer renderer in an unlocked session, a late request leaves
+the previous frame visible. The render loop polls at normal frame cadence
+with no driver wait under the lock after the initial budget. No incomplete
+frame is acknowledged or photographed. Mapped primary buffers get a private
+staging copy before drawing. The desktop discards the late reply and rebuilds
+the scene. A lock screen, permission prompt, unavailable staging buffer,
+device error or two seconds without a completed frame ends the hold and
+allows CPU rendering. The pause is visible and must be included in timings.
 If the worker completed successfully in under two seconds and the target
 still matches, it reuses the device and shader, releasing stale texture
 keys before processing fresh uploads. The worker timestamps completion
@@ -309,8 +315,94 @@ After stopping QEMU, before deleting the overlay, call
 python3 tests/graphics/desktop_photo.py guest.qcow2 1 desktop.png
 ```
 
-The PNG includes the software cursor and CPU-composited regions. The
+The PNG includes the software cursor. With a verified Vulkan renderer,
+`surface=true` requires all primary damage to be composed on that device. The
 readbacks identify contributions to this frame, not the renderer used
 inside a client window. Check the client independently. A guest PNG
 cannot establish that the monitor displayed the image or that the
 physical output was free of tearing. Keep capture outside timed runs.
+
+### Timing and the limits of a capture
+
+With `desktop-proof`, `DESKTOP_TIME all` counts primary frames with damage.
+The `with_surface` subset counts only frames fully composed by the Vulkan
+renderer. `DESKTOP_COMPOSE gpu=N cpu=M` is cumulative from the first switch.
+A held frame advances neither counter. A failed first frame repainted by
+the processor counts immediately. Require a positive GPU count and zero
+CPU frames through the last report. Check the entire log after the run
+with `desktop_photo.check_composition(log_bytes)`. The first GPU frame and
+first CPU fallback emit a report even between periodic samples.
+Both count milliseconds from the start of the render attempt through
+submission and frame acknowledgements. A deferred attempt contributes to
+the next published frame, including time spent holding the previous image.
+Idle time before the attempt, deliberate pacing after publication and monitor
+scanout are excluded. The 30-second reports give a count below 4 ms,
+elapsed sum and maximum. The millisecond clock limits threshold precision.
+The existing `GPU draw=` lines measure individual regions with cumulative
+upload counts. They cannot establish a full-frame rate.
+
+In the 1920×1080 RTX 5090 run before staging, the three logged surface
+regions took 103, 14 and 47 ms. The earlier capture had 2,073,244 nonblack
+pixels of 2,073,600, with glass but no surface draw in that frame. The
+physical monitor was reported black. An RGB check on the compositor or
+a successful card readback cannot establish visible monitor output.
+
+
+### Whole primary desktop (#3105)
+
+Run `python3 tests/host_rust.py tests/graphics/full_scene.rs tests/compositor_pixels.rs tests/graphics/compositor_timing.rs tests/graphics/compositor_deadline.rs`.
+The frame fixture uses a RAM renderer with synthetic glass to isolate
+ordering, opacity, clipping, strided surfaces, shadows and the cursor.
+Compare against the previous blend functions with a maximum per-channel
+RGB error of 3, or 5 for filtered glass. Mutating the shadow opacity key
+or treating a masked backdrop as opaque breaks the comparison. A simulated
+failed draw must return control to the fallback path.
+
+The worker renders lower layers before each uncached filter. Two separable
+box passes, optionally at half resolution, feed the glass program. The
+full-resolution client blur radius is limited to 32 on both paths. Clients
+and window decorations supply source pixels and coverage masks. The worker
+blends them, the outline and pointer in stacking order. A shared client
+surface needs an initial snapshot. Subsequent untransformed updates sample
+only the damaged rectangle. Mesh UVs can address the full source.
+
+The current service still requires readback to RAM between passes and for
+display submission. The counters cover composition on the primary display.
+They do not measure direct scanout, secondary displays or client rendering.
+In a software Vulkan guest model (320×200, simulated adapter 1af4:1050)
+the first run reported 240 complete Vulkan frames and 0 CPU frames after
+the switch. The saved frame included the terminal, pointer and glass Dock.
+This is a routing check. Physical GPU performance and complete monitor output
+need a separate hardware run.
+
+### Cost of a damaged region (#3105)
+
+Build both the compositor and the Vulkan driver with the optional
+`desktop-proof` feature. Run a 1920×1080 desktop with a windowed Vulkan
+client, keeping the driver, workload and host load comparable. Record at
+least two full 30-second samples after startup. Check the composition
+counters for CPU frames and the log for late jobs and fallback.
+
+* `DESKTOP_TIME with_surface` counts whole frames. In `DESKTOP_STEPS`,
+  `COMPOSE_MS` includes the worker round trip and copying back into the
+  desktop. `PUBLISH_MS` covers command submission and frame notification,
+  excluding client acknowledgements and actual monitor scanout.
+* Inside `WORK_MS`, `APPLY_MS` includes texture updates, `RESIZE_MS` covers
+  surface size selection and `DRAW_MS` includes synchronous readback.
+  `FILTER_MS` measures blur and glass jobs including their own readbacks.
+* `VULKAN_READBACK` covers all successful reads by one driver instance.
+  A read copies the current target extent, which can be a small region.
+  `targets` counts new color/depth pairs, `allocations` counts readback
+  buffers and `chunks` counts staging blocks. None measures physical heap
+  residency. Fence waits include service delays. `renew_wait_ms` is a
+  separate wait on reuse and may overlap preparation. The driver and
+  compositor start their samples independently. Do not sum their times.
+
+The 2D driver first reuses a fitting active pair, with render area,
+scissor, viewport and readback limited to the requested rectangle.
+The optional `drv_resize_2d_v1` entry retains at most eight inactive
+color/depth pairs totaling up to 16 MiB in image spans. The active pair,
+deferred destruction and free space in memory pools are outside that limit.
+Reusing a pair clears its attachments and preserves layout tracking.
+Older modules still use `drv_resize`. The host Vulkan tests cover alternating
+sizes, eviction and a readback followed by finish over three turns.

@@ -297,7 +297,7 @@ fn render() {
         // Not every card can show the former picture again without a new start.
         _ if q.busy() && s.devices.iter().any(tests_picture) => (
             "Testing the graphics driver",
-            "If the screen stays dark, turn the computer off and on again.",
+            "If the screen stays dark, anyOS restarts with the previous display.",
         ),
         _ if q.busy() => ("Setting up your devices", "anyOS found drivers and is installing them."),
         _ if has(State::Restart) => ("Almost done", "Restart your computer to finish the update."),

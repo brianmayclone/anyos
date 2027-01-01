@@ -182,6 +182,7 @@ macro_rules! lamp {
         )
     };
 }
+pub(crate) use lamp;
 
 /// Way of the light from the nearest flame to `spot`, and how much of the
 /// lamps' light can have come this way. Outside the volume all of it.
@@ -514,7 +515,9 @@ void main() {
 pub fn layered() -> [alloc::string::String; 2] {
     const CELL: &str = " * vec2(0.0625, 0.16666667);";
     let vs = VS_TERRAIN
-        .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;")
+        .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;\nuniform float uHide;")
+        // See mesh::foliage::SHADE.
+        .replace("    vec4 shadow = uLightMVP * world;", "    if (uHide > 0.5 && aTexCoord.x < 0.0 && (abs(aTranslucency - 0.48) < 0.004 || abs(aTranslucency - 0.68) < 0.004)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n    vec4 shadow = uLightMVP * world;")
         .replace("varying vec4 vShadow;", "varying vec4 vShadow;\nvarying vec3 vLocal;")
         .replace("    vWorld = aPosition;", "    vWorld = aPosition;\n    vLocal = aPosition - uNear;");
     let fs = FS_TERRAIN
@@ -925,7 +928,10 @@ void main() {
     float faces = abs(dot(out_of, normalize(vec3(slope.x, 1.0, slope.y)))) / max(length(out_of), 0.0000001);
     wave *= clamp(faces * 1.6 - 0.5, 0.0, 1.0);
     float net = wave * wave * clamp(deep * 0.7, 0.0, 1.0) * clamp(1.1 - z * 0.045, 0.0, 1.0);
-    gl_FragColor = vec4(uGlow * (sum * stride * uMist.x * (0.55 + toward) + net * 0.38), 0.0);
+    // Where the eye looks along a beam it must not turn into a white cloud.
+    float shine = sum * stride * uMist.x * (0.55 + toward);
+    shine = shine * 0.75 / (1.0 + shine * 3.0);
+    gl_FragColor = vec4(uGlow * (shine + net * 0.38), 0.0);
 }
 "
 );

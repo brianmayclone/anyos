@@ -43,7 +43,7 @@ does not invalidate a verified save or extraction.
 | 17 | galculator | 1,081 | 2.1.4-1.2 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
 | 18 | mate-calc | 1,287 | 1.26.0-1 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
 | 19 | speedcrunch | 198 | 0.12.0-6 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
-| 20 | qalculate-gtk | 412 | 4.5.1-1 | ✓ | ✓ | ✓ | On retest after the first complete window paint, 7 × 6 returned 42. Pressing Enter during startup previously crashed the application in execute_expression. Early input remains open in #1952. |
+| 20 | qalculate-gtk | 412 | 4.5.1-1 | ✓ | ✓ | ✓ | First launch, delayed input and relaunch all returned 42 then 43 in the [startup test](../../tests/compat/linux_qalculate.py). The original crash remains unexplained (#1952). |
 | 21 | gpicview | 764 | 0.2.5-3+b2 | ✓ | ✓ | ✓ | Switched red → blue → red with 57,344 marker pixels per image. |
 | 22 | viewnior | 144 | 1.6-1+b3 | ✓ | ✓ | ✓ | Switched blue → red → blue with 57,286 marker pixels per image. |
 | 23 | gthumb | 941 | 3:3.12.2-3+b1 | ✓ | ✓ | ✓ | The GStreamer startup stall cleared after 4edd22480. Opened both thumbnails and clicked blue → red → blue. Each full image showed 57,344 pixels of the selected color. |
@@ -427,7 +427,13 @@ used the same Debian 1.26.0-2 executable under Linux with Xvfb and a private
 D-Bus session. The default first instance returns 255 after a successful
 shell exit in both environments. LXE preserves that status.
 [Early input in Qalculate](https://github.com/brianmayclone/anyos/issues/1952)
-still needs investigation.
+previously caused a fault in `execute_expression`. On the 0.6.10572 LXE
+image, the [regression test](../../tests/compat/linux_qalculate.py) sent `7*6` and Enter as soon as it saw the window creation
+message on first launch and on relaunch. A control waited four seconds.
+All three runs showed 42 for 7 × 6 and 43 for 75 − 32. The result digits
+matched the directly entered values pixel for pixel. The program and its
+launcher exited with status 0 each time. The log does not establish whether
+Enter reached the application before its first paint.
 
 The [GHex retest](https://github.com/brianmayclone/anyos/issues/1961)
 used a writable copy of a seven-byte document containing `sample` and a

@@ -2,6 +2,8 @@
 """Host checks for the guest-only desktop proof protocol."""
 from pathlib import Path
 import unittest
+from unittest.mock import patch
+import desktop_photo
 from tempfile import TemporaryDirectory
 
 from desktop_photo import request, prove_desktop
@@ -51,6 +53,14 @@ class Proof(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 prove_desktop(guest, 1, self.expected, (1920, 1080))
             guest.log.write_bytes(b"compositor: Vulkan 2D pixel test passed\r\n")
+            with self.assertRaisesRegex(RuntimeError, "Missing complete"):
+                prove_desktop(guest, 1, self.expected, (1920, 1080))
+            probe = guest.log.read_bytes()
+            good = b"DESKTOP_COMPOSE gpu=2 cpu=0\r\n"
+            guest.log.write_bytes(probe + b"DESKTOP_COMPOSE gpu=1 cpu=1\n" + good)
+            with self.assertRaisesRegex(RuntimeError, "CPU composition"):
+                prove_desktop(guest, 1, self.expected, (1920, 1080))
+            guest.log.write_bytes(probe + good)
             self.assertEqual(prove_desktop(guest, 1, self.expected, (1920, 1080)),
                              self.saved.strip().decode())
             with self.assertRaises(RuntimeError):
@@ -59,6 +69,20 @@ class Proof(unittest.TestCase):
                 guest.answer = self.saved.replace(field + b"=true", field + b"=false")
                 with self.assertRaises(RuntimeError):
                     prove_desktop(guest, 1, self.expected, (1920, 1080))
+
+    def test_collected_image_must_have_nonblack_rgb(self):
+        from PIL import Image
+        with TemporaryDirectory() as folder, patch.object(desktop_photo, "Overlay"), \
+                patch.object(desktop_photo, "extract"):
+            path = Path(folder) / "photo.png"
+            picture = Image.new("RGBA", (16, 8), (0, 0, 0, 255))
+            picture.putpixel((0, 0), (0, 0, 0, 0))
+            picture.save(path)
+            with self.assertRaisesRegex(RuntimeError, "black"):
+                desktop_photo.collect(None, 1, path)
+            picture.putpixel((15, 7), (0, 16, 0, 255))
+            picture.save(path)
+            self.assertEqual(desktop_photo.collect(None, 1, path), (16, 8))
 
     def test_partial_or_malformed(self):
         for answer in [self.saved[:-2], self.saved.replace(b"true\r", b"trueX\r"),

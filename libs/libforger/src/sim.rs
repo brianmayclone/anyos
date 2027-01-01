@@ -121,6 +121,8 @@ fn killer(by: Species) -> Cause {
         Species::Husk => Cause::Husk,
         Species::Wolf => Cause::Wolf,
         Species::Spider => Cause::Spider,
+        Species::Snake => Cause::Snake,
+        Species::Scorpion => Cause::Scorpion,
         Species::Boar => Cause::Boar,
         _ => Cause::Unknown,
     }

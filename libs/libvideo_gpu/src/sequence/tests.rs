@@ -757,3 +757,4 @@ fn hevc_records_reject_unlinked_vps_and_incompatible_profile_or_tier() {
     sets[0][6] |= 1 << 5; // VPS high tier, SPS main tier
     assert!(hevc_records(HevcMain, &sets).is_err());
 }
+mod from_dxva;

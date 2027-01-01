@@ -27,7 +27,25 @@ pub fn ready(config: &LxeConfig) -> bool {
         && file(&format!("{}/usr/local/bin/lxe-user", config.rootfs))
 }
 
-pub fn installed(config: &LxeConfig, id: &str) -> bool {
+#[derive(PartialEq)]
+pub enum Installation {
+    Missing,
+    Partial,
+    Ready,
+}
+
+pub fn installation(config: &LxeConfig, id: &str) -> Installation {
+    if !files_present(config, id) {
+        Installation::Missing
+    } else if liblxecore::cli::setup_ready(config, id) == Some(false) {
+        Installation::Partial
+    } else {
+        Installation::Ready
+    }
+}
+
+// A missing runtime dependency alone does not prove that removal succeeded.
+fn files_present(config: &LxeConfig, id: &str) -> bool {
     let present = |path: &str| file(&format!("{}{path}", config.rootfs));
     match id {
         "teams-web" => present("/usr/share/applications/teams-web.desktop")
@@ -41,15 +59,11 @@ pub fn installed(config: &LxeConfig, id: &str) -> bool {
         "geekbench" => GEEK_FILES
             .iter()
             .all(|n| present(&format!("/opt/geekbench/{n}"))),
-        "libreoffice" => {
-            present("/usr/lib/libreoffice/program/soffice.bin")
-                && present("/etc/libreoffice/registry/writer.xcd")
-                && present("/etc/libreoffice/registry/calc.xcd")
-        }
-        "gimp" => present("/usr/bin/gimp-2.10") && present("/usr/share/mime/mime.cache"),
-        "blender" => {
-            present("/usr/bin/blender") && present("/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so")
-        }
+        // The launcher checks its dependencies separately in setup_ready.
+        // A missing cache or registry file must leave the app removable.
+        "libreoffice" => present("/usr/lib/libreoffice/program/soffice.bin"),
+        "gimp" => present("/usr/bin/gimp-2.10"),
+        "blender" => present("/usr/bin/blender"),
         _ => runtime::installed_package_path(config, id).is_some_and(|path| file(&path)),
     }
 }
@@ -61,6 +75,7 @@ pub fn removable(config: &LxeConfig, app: &Entry) -> bool {
 
 pub struct Install {
     pub app: Entry,
+    pub update: bool,
     pub setup: bool,
     pub local: Option<String>,
 }
@@ -274,7 +289,7 @@ fn worker() {
     };
     let result = match *request {
         Job::Linux(request) => install(&request)
-            .map_err(|error| crate::reason::linux_install(error, request.local.is_some())),
+            .map_err(|error| crate::reason::linux_install(error, request.local.is_some(), request.update)),
         Job::LinuxRemove(app) => remove(&app),
         Job::Windows { product, remove } => windows(&product, remove),
         Job::Android { id, remove } => {
@@ -367,6 +382,7 @@ struct Subsystem {
     path: &'static str,
     /// It reports its progress only when asked.
     ask: bool,
+    approval_failed: Option<(u32, &'static str)>,
     start: &'static str,
     failed: &'static str,
 }
@@ -375,6 +391,7 @@ const LXE: Subsystem = Subsystem {
     name: "lxe",
     path: "/System/bin/lxe",
     ask: true,
+    approval_failed: Some((liblxecore::daemon::APPROVAL_FAILED, NOT_APPROVED)),
     start: "Could not start the Linux environment.",
     failed: "The installation failed.",
 };
@@ -382,6 +399,7 @@ const AXE: Subsystem = Subsystem {
     name: "axe",
     path: "/System/bin/axe",
     ask: false,
+    approval_failed: None,
     start: "Could not start the Android environment.",
     failed: "The Android environment could not complete the request. See Details.",
 };
@@ -389,6 +407,7 @@ const MXE: Subsystem = Subsystem {
     name: "mxe",
     path: "/System/bin/mxe",
     ask: false,
+    approval_failed: Some((libmxecore::NOT_APPROVED, crate::reason::APPROVAL_MISSING)),
     start: "Could not start the macOS environment.",
     failed: "The macOS environment could not complete the request. See Details.",
 };
@@ -438,8 +457,8 @@ fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
         ipc::pipe_close(pipe);
         status
     };
-    if tool.ask && code == liblxecore::daemon::APPROVAL_FAILED {
-        return Err(NOT_APPROVED);
+    if let Some((_, message)) = tool.approval_failed.filter(|(status, _)| *status == code) {
+        return Err(message);
     }
     if code != 0 {
         log_line(&format!("{} exited with code {code}", tool.name));
@@ -458,14 +477,24 @@ fn run_first(command: &str, setup: bool) -> Result {
 
 fn install(request: &Install) -> Result {
     let mut cfg = LxeConfig::load();
-    // The Store copies these two itself and asks for that.
-    let own = matches!(request.app.id.as_str(), "geekbench" | "mosaic");
+    let local = request.local.as_deref().unwrap_or("");
     let setup = !ready(&cfg) && request.setup;
-    if setup && !own {
-        let local = request.local.as_deref().unwrap_or("");
-        install_package(&request.app, local, true)?;
-        return verify(&LxeConfig::load(), &request.app);
+    // Validate local imports before asking to set up Linux. Keep the checked
+    // bytes so a later change to the selected path cannot change the import.
+    enum Source {
+        Download,
+        Local(alloc::vec::Vec<u8>),
+        Package,
     }
+    let source = match request.app.id.as_str() {
+        "geekbench" => Source::Download,
+        "mosaic" => Source::Local(read_mosaic(local)?),
+        _ if setup => {
+            install_package(&request.app, local, true)?;
+            return verify(&LxeConfig::load(), &request.app);
+        }
+        _ => Source::Package,
+    };
     if setup {
         run("lxe setup")?;
         cfg = LxeConfig::load();
@@ -481,11 +510,10 @@ fn install(request: &Install) -> Result {
     }
     SETUP.store(false, Ordering::Release);
     progress::busy(Phase::Install);
-    let local = request.local.as_deref().unwrap_or("");
-    match request.app.id.as_str() {
-        "geekbench" => geekbench(&mut cfg)?,
-        "mosaic" => mosaic(&mut cfg, local)?,
-        _ => install_package(&request.app, local, false)?,
+    match source {
+        Source::Download => geekbench(&mut cfg)?,
+        Source::Local(binary) => mosaic(&mut cfg, &binary)?,
+        Source::Package => install_package(&request.app, local, false)?,
     }
     verify(&cfg, &request.app)
 }
@@ -498,7 +526,7 @@ fn install_package(app: &Entry, local: &str, setup: bool) -> Result {
 }
 
 fn verify(cfg: &LxeConfig, app: &Entry) -> Result {
-    if !installed(cfg, &app.id) {
+    if installation(cfg, &app.id) != Installation::Ready {
         log_line("Expected files are missing after installation.");
         return Err("The installed files could not be verified.");
     }
@@ -509,10 +537,10 @@ fn remove(app: &Entry) -> Result {
     let command = app.remove_command().ok_or("Failed to remove")?;
     // The messages of an installation do not fit here.
     run(&command).map_err(|error| match error {
-        NOT_APPROVED => crate::reason::REMOVE_NOT_APPROVED,
+        NOT_APPROVED => crate::reason::APPROVAL_MISSING,
         _ => "Failed to remove",
     })?;
-    if installed(&LxeConfig::load(), &app.id) {
+    if files_present(&LxeConfig::load(), &app.id) {
         return Err("Failed to remove");
     }
     Ok(())
@@ -549,6 +577,15 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
 const WRITE_ERROR: &str = "Could not save the application files.";
 const UNAVAILABLE: &str = "The Linux environment is not available. Try again.";
 
+// Direct imports request a write lease in this process, so they receive
+// the authorization error itself instead of the LXE command's exit code.
+fn write_request_error(error: String) -> &'static str {
+    match error.as_str() {
+        anyos_std::authorization::NOT_APPROVED => NOT_APPROVED,
+        _ => UNAVAILABLE,
+    }
+}
+
 /// Create directories only under the configured root and never traverse guest
 /// symlinks when importing an application.
 fn directory(root: &str, relative: &str) -> core::result::Result<String, &'static str> {
@@ -578,7 +615,7 @@ fn create(path: &str, bytes: &[u8], mode: u16) -> Result {
     Ok(())
 }
 
-fn mosaic(config: &mut LxeConfig, path: &str) -> Result {
+fn read_mosaic(path: &str) -> core::result::Result<alloc::vec::Vec<u8>, &'static str> {
     let mut st = [0; 7];
     if fs::stat(path, &mut st) != 0 || st[0] != 0 || st[1] > 16 * 1024 * 1024 {
         return Err("Choose the Linux x86-64 build of Mosaic.");
@@ -587,11 +624,15 @@ fn mosaic(config: &mut LxeConfig, path: &str) -> Result {
     if !binary.starts_with(b"\x7fELF\x02\x01") || binary.get(18..20) != Some(&[62, 0]) {
         return Err("Choose the Linux x86-64 build of Mosaic.");
     }
-    let lease = liblxecore::daemon::acquire_write(config, "store-mosaic").map_err(|_| UNAVAILABLE)?;
+    Ok(binary)
+}
+
+fn mosaic(config: &mut LxeConfig, binary: &[u8]) -> Result {
+    let lease = liblxecore::daemon::acquire_write(config, "store-mosaic").map_err(write_request_error)?;
     let dest = directory(&config.rootfs, "opt")?;
     let apps = directory(&config.rootfs, "usr/share/applications")?;
     let path = format!("{dest}/mosaic");
-    create(&path, &binary, 0o755)?;
+    create(&path, binary, 0o755)?;
     if let Err(e)=create(&format!("{apps}/anyos-mosaic.desktop"),b"[Desktop Entry]\nType=Application\nName=Mosaic Studio\nExec=/opt/mosaic\nTerminal=false\n",0o644){
         let _=fs::unlink(&path);
         return Err(e);
@@ -614,7 +655,7 @@ fn geekbench(config: &mut LxeConfig) -> Result {
         return Err(WRITE_ERROR);
     }
     // Only an approved installation may write to the cache.
-    let lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(|_| UNAVAILABLE)?;
+    let lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(write_request_error)?;
     let result = if libhttp_client::download_progress(GEEK_URL, &archive, progress::download, 0) {
         progress::busy(Phase::Unpack);
         extract_geekbench(config, &archive)

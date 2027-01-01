@@ -3,39 +3,48 @@ use super::{address, number, points, root, styles::colour};
 use crate::number as formats;
 use alloc::{format, string::String, vec::Vec};
 use libopc::xml::Writer;
-use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Stack, Title}, Area, Formula, Sheet, Value, Workbook};
+use libsheet::{chart::{Axis, Chart, Kind, Legend, Stack, Title}, picture::{Picture, Stays}, Area, Formula, Sheet, Value, Workbook};
 
 /// The colours of a series without one, those that `libchart` shows on white paper
 const COLOURS: [u32; 8] = [0x257DE0, 0xF47230, 0x00B894, 0xF2A600, 0xEE7FAC, 0x008A17, 0x6A4CE2, 0xEC4647];
 
-/// Width and height in EMU
-fn size(chart: &Chart, sheet: &Sheet) -> (u32, u32) {
-    let (first, last) = (chart.first, chart.last);
-    let height = |row| sheet.row(row).and_then(|row| row.height).unwrap_or(sheet.usual_height);
-    let sum = |lengths: &mut dyn Iterator<Item = u32>, from: u32, to: u32| lengths.take(10_000).fold(0u32, |sum, one| sum.saturating_add(one)).saturating_add(to).saturating_sub(from).max(9525);
-    (sum(&mut (first.at.column..last.at.column).map(|column| sheet.width(column)), first.right, last.right), sum(&mut (first.at.row..last.at.row).map(height), first.down, last.down))
+/// What lies on the cells, in the cell where it begins.
+pub enum Thing<'a> {
+    /// With the number of its folder
+    Chart(&'a Chart, usize),
+    /// With the name of its file
+    Picture(&'a Picture, String),
 }
 
-/// The element in the cell where the chart begins.
-pub fn frame(out: &mut Writer, chart: &Chart, number: usize, sheet: &Sheet, book: &Workbook) {
-    let (width, height) = size(chart, sheet);
-    let Corner { at, right, down } = chart.last;
+/// The element for it.
+pub fn frame(out: &mut Writer, thing: &Thing, sheet: &Sheet, book: &Workbook) {
+    let (name, first, last) = match thing {
+        Thing::Chart(chart, _) => (&chart.name, chart.first, chart.last),
+        Thing::Picture(one, _) => (&one.name, one.first, one.last),
+    };
+    let (width, height) = sheet.distance(&first, &last);
+    let (width, height) = (width.max(9525), height.max(9525));
     out.start("draw:frame");
-    if !chart.name.is_empty() {
-        out.attr("draw:name", &chart.name);
+    if !name.is_empty() {
+        out.attr("draw:name", name);
     }
-    for (name, length) in [("svg:x", chart.first.right), ("svg:y", chart.first.down), ("svg:width", width), ("svg:height", height)] {
+    for (name, length) in [("svg:x", first.right), ("svg:y", first.down), ("svg:width", width), ("svg:height", height)] {
         out.attr(name, &points(length));
     }
     out.attr("draw:style-name", "chart");
     // Other programs choose the height of automatic rows themselves. An end in a cell would
     // then change the size of the chart, and counts more than its size.
-    if (chart.first.at.row..=at.row).take(10_000).all(|row| sheet.row(row).is_some_and(|row| row.height.is_some())) {
-        out.attr("table:end-x", &points(right));
-        out.attr("table:end-y", &points(down));
-        out.attr("table:end-cell-address", &address(book, sheet.id(), Area::cell(at), false));
+    let in_cells = !matches!(thing, Thing::Picture(one, _) if one.stays != Stays::Cells);
+    if in_cells && (first.at.row..=last.at.row).take(10_000).all(|row| sheet.row(row).is_some_and(|row| row.height.is_some())) {
+        out.attr("table:end-x", &points(last.right));
+        out.attr("table:end-y", &points(last.down));
+        out.attr("table:end-cell-address", &address(book, sheet.id(), Area::cell(last.at), false));
     }
-    out.empty("draw:object", &[("xlink:href", &format!("./Object {number}")), ("xlink:type", "simple"), ("xlink:show", "embed"), ("xlink:actuate", "onLoad")]);
+    let (element, link) = match thing {
+        Thing::Chart(_, number) => ("draw:object", format!("./Object {number}")),
+        Thing::Picture(_, file) => ("draw:image", file.clone()),
+    };
+    out.empty(element, &[("xlink:href", &link), ("xlink:type", "simple"), ("xlink:show", "embed"), ("xlink:actuate", "onLoad")]);
     out.end();
 }
 
@@ -86,7 +95,8 @@ impl Style<'_> {
 pub fn write(chart: &Chart, book: &Workbook) -> Vec<u8> {
     let scatter = matches!(chart.kind, Kind::Scatter { .. });
     let points_only = chart.kind == Kind::Scatter { lines: false };
-    let lines = scatter || chart.kind == Kind::Lines;
+    let lines = scatter || matches!(chart.kind, Kind::Lines | Kind::Net { filled: false });
+    let net = matches!(chart.kind, Kind::Net { .. });
     let yes = || String::from("true");
     let mut out = root("office:document-content");
     out.start("office:automatic-styles");
@@ -101,12 +111,13 @@ pub fn write(chart: &Chart, book: &Workbook) -> Vec<u8> {
     }
     match chart.stack {
         Stack::Beside => {}
+        _ if net => {}
         Stack::Stacked => plot.push(("chart:stacked", yes())),
         Stack::Full => plot.push(("chart:percentage", yes())),
     }
     Style { name: "plot", format: None, chart: plot, graphic: Vec::new() }.write(&mut out);
     let round = matches!(chart.kind, Kind::Pie | Kind::Ring);
-    axis_style(&mut out, "x", &chart.across, round);
+    axis_style(&mut out, "x", &chart.across, round || net);
     axis_style(&mut out, "y", &chart.up, false);
     Style { name: "grid", format: None, chart: Vec::new(), graphic: Vec::from([("svg:stroke-color", "#d9d9d9".into())]) }.write(&mut out);
     Style { name: "turned", format: None, chart: Vec::from([("style:rotation-angle", "90".into())]), graphic: Vec::new() }.write(&mut out);
@@ -145,6 +156,8 @@ pub fn write(chart: &Chart, book: &Workbook) -> Vec<u8> {
         Kind::Pie => "chart:circle",
         Kind::Ring => "chart:ring",
         Kind::Scatter { .. } => "chart:scatter",
+        Kind::Net { filled: false } => "chart:radar",
+        Kind::Net { filled: true } => "chart:filled-radar",
     });
     out.attr("chart:style-name", "frame");
     if let Some(title) = &chart.title {
@@ -201,7 +214,7 @@ pub fn write(chart: &Chart, book: &Workbook) -> Vec<u8> {
     out.finish()
 }
 
-/// The values of a pie run `backwards` against its usual direction, so clockwise.
+/// The values of a pie and of a net run `backwards` against its usual direction, so clockwise.
 fn axis_style(out: &mut Writer, name: &str, axis: &Axis, backwards: bool) {
     let shown = |on: bool| String::from(if on { "true" } else { "false" });
     let mut look = Vec::from([("chart:display-label", shown(!axis.hidden)), ("chart:visible", shown(!axis.hidden)), ("chart:link-data-style-to-source", shown(axis.format.is_none()))]);

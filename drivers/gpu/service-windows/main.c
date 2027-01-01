@@ -229,10 +229,29 @@ static bool open_icd(const char *path, bool early)
 
 #ifdef ANYOS_VIDEO_DIAGNOSTIC
 /* Isolated test process. No registration, worker jobs or client input. */
+extern int anyos_video_nv12_model(void *pixels, size_t size);
+
+/* Like /caps, use an inherited section. No client bitstream or driver. */
+static int video_nv12_model(const char *arg)
+{
+   size_t n = strspn(arg, "0123456789");
+   if (!n || n > 19 || arg[n])
+      return 1;
+   uintptr_t section = strtoull(arg, NULL, 10);
+   if (!section)
+      return 1;
+   const size_t size = 128 * 96 * 3 / 2;
+   void *pixels = MapViewOfFile((HANDLE)section, FILE_MAP_WRITE, 0, 0, size);
+   if (!pixels)
+      return 1;
+   int result = anyos_video_nv12_model(pixels, size);
+   return UnmapViewOfFile(pixels) ? result : 1;
+}
+
 extern unsigned anyos_video_select(const char *name, size_t len);
 extern int anyos_video_clip(PFN_vkGetInstanceProcAddr get, unsigned selector, unsigned vendor, unsigned device);
 
-extern int anyos_d3d11_idr(unsigned selector, unsigned vendor, unsigned device);
+extern int anyos_d3d11_idr(unsigned selector, unsigned vendor, unsigned device, unsigned seek);
 
 static int video_d3d11(const char *args)
 {
@@ -244,8 +263,17 @@ static int video_d3d11(const char *args)
       puts("D3D11 invalid arguments");
       return 1;
    }
-   unsigned selector = anyos_video_select(args, (size_t)(space - args));
-   return anyos_d3d11_idr(selector, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16));
+   size_t length = (size_t)(space - args);
+   unsigned seek = 0;
+   if (length > 5 && !strncmp(space - 5, "-seek", 5)) {
+      seek = 1;
+      length -= 5;
+   } else if (length > 7 && !strncmp(space - 7, "-replay", 7)) {
+      seek = 2;
+      length -= 7;
+   }
+   unsigned selector = anyos_video_select(args, length);
+   return anyos_d3d11_idr(selector, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16), seek);
 }
 
 static bool absolute_file(const char *path, const char *suffix)
@@ -512,6 +540,8 @@ int main(void)
 #ifdef ANYOS_VIDEO_DIAGNOSTIC
    if (!strncmp(line, "/video-d3d11 ", 13))
       return video_d3d11(line + 13);
+   if (!strncmp(line, "/video-nv12-model ", 18))
+      return video_nv12_model(line + 18);
    if (!strcmp(line, "/video-check"))
       return anyos_video_clip(NULL, 0, 0, 0);
    if (!strncmp(line, "/video ", 7))

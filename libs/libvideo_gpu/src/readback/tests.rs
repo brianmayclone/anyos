@@ -184,3 +184,39 @@ fn rejects_wrong_buffer_lengths_and_invalid_geometry() {
         }
     }
 }
+
+#[test]
+fn nv12_keeps_visible_bytes_in_place_and_clears_all_margins() {
+    let (planes, planar) = samples(false);
+    for profile in [AvcHigh, HevcMain] {
+        let layout = Layout::new(&sequence(profile)).unwrap();
+        let mut output = [0xa5; 768];
+        layout.copy_nv12(&planes, &mut output).unwrap();
+        assert_eq!(layout.compare(&output, &planar), Ok(390));
+        // UV rows start after 16 coded Y rows. Each UV pair covers two columns.
+        for (i, &byte) in output.iter().enumerate() {
+            let row = i / 32;
+            let visible =
+                (2..28).contains(&(i % 32)) && ((4..14).contains(&row) || (18..23).contains(&row));
+            assert_eq!(byte, if visible { planes[i] } else { 0 }, "byte {i}");
+        }
+    }
+}
+
+#[test]
+fn nv12_rejects_wrong_sizes_and_p010_before_writing() {
+    let layout = Layout::new(&sequence(AvcHigh)).unwrap();
+    let input = [0x33; 769];
+    for (src, dst) in [(767, 768), (769, 768), (768, 767), (768, 769), (390, 390)] {
+        let mut output = [0xa5; 769];
+        assert!(layout.copy_nv12(&input[..src], &mut output[..dst]).is_err());
+        assert_eq!(output, [0xa5; 769]);
+    }
+    let p010 = Layout::new(&sequence(HevcMain10)).unwrap();
+    let (planes, _) = samples(true);
+    for size in [768, 1536] {
+        let mut output = [0xa5; 1536];
+        assert!(p010.copy_nv12(&planes, &mut output[..size]).is_err());
+        assert_eq!(output, [0xa5; 1536]);
+    }
+}

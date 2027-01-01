@@ -32,7 +32,7 @@ tracked in issue #2224.
 | System fonts (#2933) | AppKit and Core Text share the regular and bold default system fonts for the lifetime of the process. Other sizes and named fonts retain their ordinary ownership rules. |
 | Legacy WebKit views (#2924) | A `WebView` accepts a weak frame load delegate through an outlet or a direct setter. R 4.6.2 on ARM64 passes the four delegate assignments. Each load is reported to the delegate as failed; page rendering and navigation remain unsupported. |
 | Controls that a program draws itself (`NSCell`, `cacheDisplayInRect:`) | buttons, lists, sliders, steppers, fields, progress bars and boxes as pictures from libanyui |
-| OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
+| OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); OpenGL 4.x core and 2.1 by Mesa, with the graphics card through Vulkan or else with the processor; the test program passes both ways in the guest with the model of a card, and [moving pictures](#opengl) were right on an RTX 5090 |
 | Drag and drop with the desktop | files and text into and out of the views of a program; the test passes in the guest |
 | Printing (`NSPrintOperation`, PDF from views, print dialog; the `PM` functions, which programs with Qt use) | the test prints two copies on a test printer and saves a PDF file in the guest, DB Browser for SQLite prints a table; only what was confirmed in the dialog reaches the printer; views that a program adds to the dialog are not shown; not tried with a real printer |
 | Metal | Vulkan through the graphics service or local CPU rendering. [RTX 5090 test](#metal) and [implementation limits](architecture.md#metal) |
@@ -152,8 +152,31 @@ submission module separately. CPU rendering can also pass the pixel check.
 
 ### OpenGL
 
-`mxe-host` contains Mesa's llvmpipe, which draws on the processor. Programs get
-the old functions (GLSL 1.20) or a core context, through `CGL*` or
+`mxe-host` contains Mesa. Its driver Zink turns OpenGL into Vulkan and uses the same
+graphics card as [Metal](#metal). Without a card Mesa's llvmpipe draws on the
+processor. `GL_RENDERER` names what draws. `MXE_GL_CARD=0` leaves the card out.
+`MXE_GL_CARD=test` takes the way through Vulkan with the processor at its end, for
+tests on a computer without a card.
+`openglshow` of `tests/mxe` turns a wheel in a window, checks every 16th picture and prints the
+pictures per second and the longest one.
+
+On 1 January 2027 it ran for 8 seconds each in a VM with a physical GeForce RTX 5090 and
+the NVIDIA Windows driver. `GL_RENDERER` named the card, and no picture was wrong:
+
+| Program | Pictures | Per second | Longest |
+|---|---|---|---|
+| x86_64 | 994 | 124 | 68 ms |
+| ARM64 | 1086 | 136 | 60 ms |
+
+Each picture was read back twice for the check then, now only every 16th is. OpenGL is
+slower there than Metal and Vulkan, see [issue #3105](https://github.com/brianmayclone/anyos/issues/3105).
+
+If the graphics service ends or the card is lost while a program draws, the program
+goes on, but its OpenGL calls do nothing from then on and it gets no new context.
+Save the work and start the program again. This was tried by ending the service in
+the guest.
+
+Programs get the old functions (GLSL 1.20) or a core context, through `CGL*` or
 `NSOpenGLContext`, `NSOpenGLView` and `NSOpenGLPixelFormat`. Each finished picture is copied to the
 canvas of the view. Formats with several samples for each pixel are accepted and drawn
 with one. `CGLSetFullScreen`, drawables outside of windows and debug callbacks do

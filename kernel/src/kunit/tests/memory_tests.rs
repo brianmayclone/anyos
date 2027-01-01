@@ -45,6 +45,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::drivers::gpu::adapters::test_two_cards,
         },
         TestCase {
+            name: "graphics_card_for_single_programs",
+            run: crate::drivers::gpu::wishes::test,
+        },
+        TestCase {
             name: "heap_committed_nonzero",
             run: test_heap_committed_nonzero,
         },

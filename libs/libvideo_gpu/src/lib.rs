@@ -13,8 +13,9 @@ pub mod config;
 mod decode;
 pub use decode::serial::{AvcRecorder, HevcRecorder, HevcResources, VideoResources};
 pub use decode::{
-    verify_avc, verify_avc_clip, verify_hevc_clip, verify_idr, AvcComparison, AvcQueue,
-    HevcComparison, HevcQueue, Proof,
+    decode_dxva_avc, verify_avc, verify_avc_clip, verify_dxva_avc, verify_hevc_clip,
+    verify_hevc_clip_traced, verify_hevc_clip_with_limits, verify_idr, verify_idr_with_limits,
+    AvcComparison, AvcQueue, HevcComparison, HevcQueue, Nv12Frame, Proof,
 };
 #[cfg(target_os = "none")]
 pub use decode::{
@@ -42,6 +43,87 @@ pub struct Adapter {
     pub vendor: u32,
     pub device: u32,
     pub api: u32,
+}
+
+/// Coded picture size and reference limits for one Vulkan Video profile.
+/// The DPB slot count includes the reconstruction surface.
+#[derive(Clone, Copy)]
+pub struct VideoLimits {
+    pub min: vk::Extent2D,
+    pub max: vk::Extent2D,
+    pub requested: vk::Extent2D,
+    pub max_dpb_slots: u32,
+    pub max_active: u32,
+    pub slots: u32,
+    pub active: u32,
+}
+
+fn check_limits(
+    caps: &vk::VideoCapabilitiesKHR<'_>,
+    requested: vk::Extent2D,
+    slots: u32,
+    active: u32,
+    report: impl FnOnce(VideoLimits),
+) -> Result<()> {
+    let limits = VideoLimits {
+        min: caps.min_coded_extent,
+        max: caps.max_coded_extent,
+        requested,
+        max_dpb_slots: caps.max_dpb_slots,
+        max_active: caps.max_active_reference_pictures,
+        slots,
+        active,
+    };
+    report(limits);
+    if requested.width == 0
+        || requested.height == 0
+        || requested.width < limits.min.width
+        || requested.height < limits.min.height
+        || requested.width > limits.max.width
+        || requested.height > limits.max.height
+        || slots > limits.max_dpb_slots
+        || active > limits.max_active
+    {
+        return Err("extent or reference limits");
+    }
+    Ok(())
+}
+
+#[test]
+fn reports_profile_and_request_even_when_limits_reject_the_picture() {
+    let min = vk::Extent2D {
+        width: 128,
+        height: 96,
+    };
+    let max = vk::Extent2D {
+        width: 1920,
+        height: 1088,
+    };
+    let caps = vk::VideoCapabilitiesKHR::default()
+        .min_coded_extent(min)
+        .max_coded_extent(max)
+        .max_dpb_slots(5)
+        .max_active_reference_pictures(3);
+    let small = vk::Extent2D {
+        width: 96,
+        height: 96,
+    };
+    for (requested, slots, active, fits) in [
+        (min, 4, 3, true),
+        (max, 5, 4, false),
+        (max, 6, 3, false),
+        (small, 4, 3, false),
+    ] {
+        let mut reported = false;
+        let result = check_limits(&caps, requested, slots, active, |r| {
+            assert!(r.min == min && r.max == max && r.requested == requested);
+            assert_eq!((r.max_dpb_slots, r.max_active), (5, 3));
+            assert_eq!((r.slots, r.active), (slots, active));
+            reported = true;
+        });
+        assert!(reported);
+        assert_eq!(result.is_ok(), fits);
+    }
 }
 
 type Result<T> = core::result::Result<T, &'static str>;
@@ -249,7 +331,7 @@ unsafe fn check(
     codec: Profile,
     extent: vk::Extent2D,
     parameters: Option<Parameters<'_>>,
-    frame: Option<&decode::Frame<'_>>,
+    frame: Option<&mut decode::Frame<'_>>,
 ) -> Result<u32> {
     if api < vk::API_VERSION_1_1 {
         return Err("Vulkan 1.1 required");
@@ -386,17 +468,11 @@ unsafe fn check(
     };
     // A reference picture may still be needed while the next is reconstructed.
     let slots = active + 1;
-    if extent.width == 0
-        || extent.height == 0
-        || caps.min_coded_extent.width > extent.width
-        || caps.min_coded_extent.height > extent.height
-        || caps.max_coded_extent.width < extent.width
-        || caps.max_coded_extent.height < extent.height
-        || caps.max_dpb_slots < slots
-        || caps.max_active_reference_pictures < active
-    {
-        return Err("extent or reference limits");
-    }
+    check_limits(&caps, extent, slots, active, |limits| {
+        if let Some(frame) = frame.as_ref() {
+            (frame.report)(limits);
+        }
+    })?;
     // A single synthetic NAL checks framing and upload only. Never send this
     // incomplete picture to a decoder. Offset zero meets any valid alignment.
     if !(1..=packet::MAX_ALIGNMENT).contains(&caps.min_bitstream_buffer_offset_alignment) {
@@ -407,9 +483,22 @@ unsafe fn check(
     } else {
         &[3, 0x26, 1, 0x80]
     };
-    let (sample, width) = frame.map_or((sample, 1), |f| (f.sample, f.length_size));
     let alignment = caps.min_bitstream_buffer_size_alignment;
-    let packet = packet::Packet::from_mp4(codec, sample, width, alignment)?;
+    // Keep the exact Annex B bytes checked for this picture.
+    let synthetic;
+    let frame = match frame {
+        Some(f) => {
+            f.packet.align_for_device(alignment)?;
+            Some(&*f)
+        }
+        None => None,
+    };
+    let packet = if let Some(f) = frame {
+        &f.packet
+    } else {
+        synthetic = packet::Packet::from_mp4(codec, sample, 1, alignment)?;
+        &synthetic
+    };
     let header = caps.std_header_version;
     match parameters {
         Some(Parameters::Avc(pair))
@@ -492,7 +581,7 @@ unsafe fn check(
         .max_active_reference_pictures(active)
         .std_header_version(&header);
     session(
-        instance, card, family, &names, &info, &pictures, &packet, alignment, parameters, frame,
+        instance, card, family, &names, &info, &pictures, packet, alignment, parameters, frame,
     )?;
     Ok(family)
 }

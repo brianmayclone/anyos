@@ -187,7 +187,7 @@ pub(super) fn changed_samples(
     Some(delta)
 }
 
-fn diff_rows<'a>(
+pub(super) fn diff_rows<'a>(
     rows: impl DoubleEndedIterator<Item = (&'a [u32], &'a [u32])> + ExactSizeIterator,
     stride: usize,
 ) -> Option<Rect> {

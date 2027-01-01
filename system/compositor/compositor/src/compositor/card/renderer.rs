@@ -1,5 +1,7 @@
 //! Keep the native path synchronous. Vulkan jobs own all their input so that
 //! a late driver cannot touch a layer or the back buffer after a timeout.
+#[cfg(feature = "desktop-proof")]
+use crate::compositor::cost;
 use super::Client;
 use crate::compositor::glass::GraphicsProgram;
 use alloc::vec::Vec;
@@ -30,6 +32,12 @@ pub(super) enum Job {
         changes: Vec<Change>,
         strips: Vec<Strip>,
         vertices: Vec<Vertex>,
+    },
+    Blur {
+        pixels: Vec<u32>,
+        w: u32,
+        h: u32,
+        radius: u32,
     },
     Glass {
         scene: Vec<u32>,
@@ -198,6 +206,33 @@ impl Renderer {
         }
     }
 
+    /// Input and output cover the same full-resolution capture. A failed
+    /// job leaves the original pixels available to the CPU filter.
+    pub(crate) fn blur(&mut self, pixels: &mut [u32], w: u32, h: u32, radius: u32) -> bool {
+        let Self::Worker(batch) = self else {
+            return false;
+        };
+        if count(w, h) != Some(pixels.len()) || radius == 0 {
+            return false;
+        }
+        let half = radius >= 8 && pixels.len() >= 240_000;
+        if radius > if half { 64 } else { 32 } {
+            return false;
+        }
+        let Some(input) = copy(pixels) else {
+            return false;
+        };
+        batch.submit(
+            Job::Blur {
+                pixels: input,
+                w,
+                h,
+                radius,
+            },
+            pixels,
+        )
+    }
+
     pub(crate) fn glass(&mut self, scene: &[u32], pixels: &mut [u32], params: &[f32; 12]) -> bool {
         let Self::Worker(batch) = self else {
             return false;
@@ -232,6 +267,7 @@ struct Texture {
 
 pub(super) struct Context {
     // Fields drop in declaration order. Destroy shaders before the driver.
+    filters: [Option<GraphicsProgram>; 5],
     glass: Option<GraphicsProgram>,
     device: Device2d,
     textures: Vec<Texture>,
@@ -240,6 +276,7 @@ pub(super) struct Context {
 impl Context {
     pub(super) fn new(device: Device2d) -> Self {
         Self {
+            filters: core::array::from_fn(|_| None),
             glass: None,
             device,
             textures: Vec::new(),
@@ -258,6 +295,8 @@ impl Context {
     }
 
     fn apply(&mut self, change: Change) -> Option<()> {
+        #[cfg(feature = "desktop-proof")]
+        match &change { Change::Upload(..) => &cost::UPLOADS, Change::Release(..) => &cost::RELEASES, _ => &cost::PATCHES }.add(1);
         match change {
             Change::Upload(key, w, h, pixels) => {
                 if self.textures.iter().any(|t| t.key == key) {
@@ -313,6 +352,10 @@ impl Context {
     }
 
     pub(super) fn execute(&mut self, job: Job) -> Option<Vec<u32>> {
+        #[cfg(feature = "desktop-proof")]
+        let _worker = cost::WORK_MS.start();
+        #[cfg(feature = "desktop-proof")]
+        let _filter = (!matches!(&job, Job::Surface { .. })).then(|| { cost::FILTERS.add(1); cost::FILTER_MS.start() });
         match job {
             Job::Surface {
                 size: (w, h),
@@ -324,9 +367,13 @@ impl Context {
                 let mut out = Vec::new();
                 out.try_reserve_exact(n).ok()?;
                 out.resize(n, 0);
+                #[cfg(feature = "desktop-proof")]
+                let apply = cost::APPLY_MS.start();
                 for change in changes {
                     self.apply(change)?;
                 }
+                #[cfg(feature = "desktop-proof")]
+                drop(apply);
                 for strip in &mut strips {
                     strip.texture = self
                         .textures
@@ -334,21 +381,40 @@ impl Context {
                         .find(|t| t.key == strip.texture)?
                         .handle;
                 }
+                #[cfg(feature = "desktop-proof")]
+                let resize = cost::RESIZE_MS.start();
                 self.device.resize(w, h).then_some(())?;
+                #[cfg(feature = "desktop-proof")]
+                drop(resize);
+                #[cfg(feature = "desktop-proof")]
+                let _draw = cost::DRAW_MS.start();
                 self.device
                     .render(&strips, &vertices, &mut out)
                     .then_some(out)
             }
+            Job::Blur {
+                mut pixels,
+                w,
+                h,
+                radius,
+            } => GraphicsProgram::blur(
+                &mut self.filters,
+                &mut self.device,
+                &mut pixels,
+                w,
+                h,
+                radius,
+            )
+            .then_some(pixels),
             Job::Glass {
                 scene,
                 mut pixels,
                 params,
-            } => {
-                self.glass
-                    .as_ref()?
-                    .render(&mut self.device, &scene, &mut pixels, &params)
-                    .then_some(pixels)
-            }
+            } => self
+                .glass
+                .as_ref()?
+                .render(&mut self.device, &scene, &mut pixels, &params)
+                .then_some(pixels),
         }
     }
 }

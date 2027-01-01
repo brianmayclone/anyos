@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """End a program in the middle of a USB transfer, again and again. The next one
 must be able to use the device, and everything must arrive as it was sent.
+"opening" ends it while an isochronous camera is set up, which is slow there.
 
-    python3 tests/drivers/usb_ended.py printer|camera|stick [--build build] [--kernel anyos_kernel.elf]
+    python3 tests/drivers/usb_ended.py printer|camera|opening|stick [--build build] [--kernel anyos_kernel.elf]
 """
 from contextlib import contextmanager, nullcontext
 import os
@@ -21,18 +22,20 @@ sys.path[:0] = [str(REPO / "tests/compat"), str(REPO / "tests/network")]
 from run import Guest, guest_diagnostics
 from vm_process import vm_process
 from probe_disk import make_disk, probe_parser
-sys.path.append(str(REPO / "tests/drivers"))
-from bt_radio import (BULK, CANCEL, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, RESET, SET_CONFIG)
+sys.path += [str(REPO / "tests/drivers"), str(REPO / "tests/audio")]
+from bt_radio import (BULK, CANCEL, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, RESET, SET_ALT, SET_CONFIG)
 from fat_files import add, files
 from usb_unplug import mounted_disk
 from qmp_mouse import pointer
 import usb_camera
+import usb_mic
 
 DEVICE = struct.pack("<BBHBBBBHHHBBBB", 18, 1, 0x200, 0, 0, 0, 64, 0x1209, 0x0002, 0x100, 0, 0, 0, 1)
 BODY = bytes([9, 4, 0, 0, 2, 7, 1, 2, 0, 7, 5, 2, 2, 0, 2, 0, 7, 5, 0x81, 2, 0, 2, 0])
 SETUP = struct.pack("<BBHBBBBB", 9, 2, 9 + len(BODY), 1, 1, 0, 0x80, 50) + BODY
 # The kernel waits for a second.
 SLOW = .6
+LATE = .8
 
 
 class Printer:
@@ -154,6 +157,90 @@ class Camera(usb_camera.Camera):
         self.send(BULK, struct.pack("<BBHIH", body[0], 0, len(part), 0, 0) + part, number)
 
 
+class Opening(usb_camera.Camera):
+    """Answers late while it is set up. Its images come over an isochronous endpoint."""
+    # Time enough between its first question and the setting to end a program
+    asks_long, late = True, LATE
+
+    def __init__(self, sock):
+        usb_camera.WIDTH, usb_camera.HEIGHT, usb_camera.SIZE = 64, 32, 4096
+        super().__init__(sock, 0)
+        self.wrong = []
+        # The first question of a program, and the setting whose answer waits
+        self.asked, self.switching = threading.Event(), threading.Event()
+        # The setting without images is chosen
+        self.off = threading.Event()
+
+    def picture(self):
+        return bytes([self.image & 255]) * usb_camera.SIZE
+
+    def control(self, number, body):
+        if body[2] in (0x21, 0xA1):
+            self.asked.set()
+            time.sleep(self.late)
+        super().control(number, body)
+
+    def message(self, kind, number, body):
+        slow = kind == SET_ALT and body[0] == 1 and body[1]
+        if slow:
+            self.off.clear()
+            self.switching.set()
+            time.sleep(self.late)
+            self.switching.clear()
+        super().message(kind, number, body)
+        if kind == SET_ALT and body[0] == 1 and not body[1]:
+            self.off.set()
+
+    def interrupt(self, guest, command):
+        """The command ends while the answer about the setting is awaited."""
+        self.asked.clear()
+        guest.text(command)
+        if not self.switching.wait(10):
+            raise TimeoutError("the camera was not switched on")
+        start = guest.log.stat().st_size
+        guest.key("ret")
+        skip = start - guest.offset
+        # killall itself returns only once the camera is off, so its start counts.
+        output = guest.wait(rb"spawn: '/System/bin/killall' -> T", 15)
+        if not self.switching.is_set():
+            raise RuntimeError("the camera was set up before the program ended")
+        return (output + guest.wait(guest.done, 15))[skip:]
+
+
+class Microphone(Opening):
+    """One question only: the setting. So programs are ended while they record."""
+    # Nobody has to be ended within this time, so a busy host gets more of the second.
+    asks_long, late = False, LATE / 2
+
+    def __init__(self, sock):
+        super().__init__(sock)
+        self.device, self.config = usb_mic.DEVICE, usb_mic.CONFIG
+
+    def endpoints(self):
+        kinds, intervals, owners, sizes = [255] * 32, [0] * 32, [0] * 32, [0] * 32
+        kinds[0] = kinds[16] = 0
+        sizes[0] = sizes[16] = 64
+        if self.setting:
+            kinds[17], intervals[17], owners[17], sizes[17] = 1, 1, 1, len(usb_mic.PERIOD)
+        self.send(EPS, bytes(kinds + intervals + owners) + struct.pack("<32H", *sizes))
+
+    def attach(self):
+        self.endpoints()
+        pad = lambda *v: bytes(v).ljust(32, b"\0")
+        self.send(IFACES, struct.pack("<I", 2) + pad(0, 1) + pad(1, 1) + pad(1, 2) + pad(0, 0))
+        self.send(CONNECT, bytes([1]) + usb_mic.DEVICE[4:7] + usb_mic.DEVICE[8:14])
+        usb_camera.log("microphone attached")
+
+    def stream(self):
+        """A period in every millisecond"""
+        head = bytes([0x81, 0]) + struct.pack("<H", len(usb_mic.PERIOD))
+        for _ in range(20):
+            if time.monotonic() < self.begin + self.image / 1000:
+                break
+            self.send(usb_camera.ISO, head + usb_mic.PERIOD, self.image)
+            self.image += 1
+
+
 class Wire(threading.Thread):
     """Both ends of usbredir up to the device"""
     def __init__(self, listener, kind):
@@ -181,6 +268,11 @@ class Wire(threading.Thread):
         try:
             with self.listener.accept()[0] as sock, sock.makefile("rb") as stream:
                 self.device = self.kind(sock)
+                if isinstance(self.device, Opening):
+                    self.device.serve()
+                    if not self.closing.is_set():
+                        raise EOFError("USB simulator disconnected during test")
+                    return
                 self.device.send(HELLO, struct.pack("<64sI", b"late device", 0x72))
                 head = 12
                 while header := stream.read(head):
@@ -222,7 +314,7 @@ def boot(args, disk, log, tmp, extra):
         raise TimeoutError("USB test monitor did not appear")
 
 
-def permit(guest, log, mouse):
+def permit(guest, log, mouse, asked_device=None):
     """Only a click can answer the question for a camera, and none that comes
     in the first moment. Click until the camera answers: a program that it
     refuses asks again at once."""
@@ -230,6 +322,8 @@ def permit(guest, log, mouse):
     begin = log.stat().st_size
     for _ in range(12):
         time.sleep(1)
+        if asked_device and asked_device.is_set():
+            return
         with log.open("rb") as f:
             f.seek(begin)
             if re.search(rb"USED it|NOT POSSIBLE", f.read()):
@@ -312,6 +406,65 @@ def rounds(args, guest, log, name, mouse, wire=None):
     return True
 
 
+def openings(args, guest, log, name, mouse, wire):
+    """Every other program is ended while the camera is set up for it, if that
+    takes long enough, and the others while they use it."""
+    camera = wire.device
+    for n in range(args.rounds + 1):
+        if n and camera.asks_long:
+            start = log.stat().st_size
+            camera.asked.clear()
+            guest.enter(f"/System/bin/{name} &")
+            guest.wait(rb"ASKED for it", 20)
+            permit(guest, log, mouse, camera.asked)
+            tid = started_tid(log, start, name)
+            if not ended_one(guest, name, tid, camera):
+                raise RuntimeError(f"{name} was gone in round {n}")
+            if not switched_off(camera, n):
+                return False
+        start = log.stat().st_size
+        camera.asked.clear()
+        guest.enter(f"/System/bin/{name} &")
+        guest.wait(rb"ASKED for it", 20)
+        # No screenshot once the camera answers: it can stop the guest for a second.
+        permit(guest, log, mouse, camera.asked)
+        try:
+            tid = wait_used(guest, log, start, name)
+        except TimeoutError:
+            if not others_go_on(log, n + 1):
+                return False
+            if not n:
+                raise RuntimeError("the device did not work to begin with") from None
+            print(f"FAIL round {n}: not usable any more, refused {log.read_bytes().count(b'NOT POSSIBLE')} times")
+            return False
+        print(f"round {n}: T{tid} used it", flush=True)
+        if not ended_one(guest, name, tid):
+            raise RuntimeError(f"could not end {name} in round {n}")
+        if not switched_off(camera, n):
+            return False
+    return others_go_on(log, args.rounds + 1)
+
+
+def switched_off(camera, n):
+    """No camera films on without a program, not even until the next one comes."""
+    if camera.off.wait(8):
+        return True
+    print(f"FAIL round {n}: the device stays on after the end of its program")
+    return False
+
+
+def others_go_on(log, openings):
+    """A driver that waits with the lock does so every time the device is opened.
+    A busy host can stop the whole guest for a second, and then whoever has the
+    lock seems to hold it that long. That happens now and then."""
+    held = [int(ms) for ms in re.findall(rb"xHCI: lock held (\d+) ms at [^ ]*(?:iso|camera|talk)\.rs", log.read_bytes())]
+    print("other USB devices waited at most", max(held, default=0), "ms")
+    if sum(ms > 100 for ms in held) >= openings:
+        print("FAIL: a slow camera keeps other USB devices waiting")
+        return False
+    return True
+
+
 def cut_off(guest, command, check_stick):
     """End this dd in the middle. On a busy host it may be done before that."""
     for attempt in range(5):
@@ -389,7 +542,7 @@ def intact(image, content, rounds):
 
 def main():
     parser = probe_parser(__doc__)
-    parser.add_argument("device", choices=("printer", "camera", "stick"))
+    parser.add_argument("device", choices=("printer", "camera", "opening", "microphone", "stick"))
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--stall-printer", action="store_true", help="hold the first print block until cancelled")
     args = parser.parse_args()
@@ -405,8 +558,8 @@ def main():
 
 
 def exercise(args, work, media):
-    name = {"printer": "spoold", "camera": "latecam", "stick": "unused"}[args.device]
-    defines = {"PRINTER": "0x12090002"} if args.device == "printer" else {}
+    name = {"printer": "spoold", "camera": "latecam", "opening": "latecam", "microphone": "latemic", "stick": "unused"}[args.device]
+    defines = {"printer": {"PRINTER": "0x12090002"}, "microphone": {"MICROPHONE": "1"}}.get(args.device, {})
     disk = make_disk(args, media, Path(__file__).with_suffix(".c"), name, **defines)
     log = work / "guest.serial"
     wire = None
@@ -424,7 +577,7 @@ def exercise(args, work, media):
         else:
             listener.bind(f"{tmp}/device")
             listener.listen()
-            kind = Printer if args.device == "printer" else Camera
+            kind = {"printer": Printer, "camera": Camera, "opening": Opening, "microphone": Microphone}[args.device]
             if args.stall_printer:
                 kind = lambda sock: Printer(sock, log)
             wire = Wire(listener, kind)
@@ -438,9 +591,10 @@ def exercise(args, work, media):
             if args.stall_printer:
                 wait_used(guest, log, 0, name)
                 wire.device.check_recovery()
-            if args.device == "camera":
+            if args.device in ("camera", "opening", "microphone"):
                 with pointer(guest, f"{tmp}/qmp") as mouse:
-                    good = rounds(args, guest, log, name, mouse)
+                    good = openings(args, guest, log, name, mouse, wire) if args.device != "camera" else \
+                        rounds(args, guest, log, name, mouse)
             else:
                 good = rounds(args, guest, log, name, None, wire) if wire else stick(args, guest, log)
             if wire:

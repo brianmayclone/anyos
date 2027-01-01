@@ -7,11 +7,13 @@ edition = "2021"
 anyos_std = { path = "../../libs/stdlib", features = ["mmap_heap"] }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libfont_client = { path = "../../libs/libfont_client" }
+libimage_client = { path = "../../libs/libimage_client" }
 libcsv = { path = "../../libs/libcsv" }
 libole = { path = "../../libs/libole" }
 libods = { path = "../../libs/libods" }
 libpdfwrite = { path = "../../libs/libpdfwrite" }
 libprint = { path = "../../libs/libprint" }
+libnumbers = { path = "../../libs/libnumbers" }
 libnumfmt = { path = "../../libs/libnumfmt" }
 libsheet = { path = "../../libs/libsheet" }
 libsheetview = { path = "../../libs/libsheetview" }

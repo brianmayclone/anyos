@@ -68,6 +68,7 @@ impl Renderer {
             gl::clear(gl::GL_COLOR_BUFFER_BIT | gl::GL_DEPTH_BUFFER_BIT);
             return;
         }
+        self.fit([width, height]);
         self.upload_movers();
         self.pools.update(world, now);
         let day = day_phase(now);
@@ -81,18 +82,35 @@ impl Renderer {
         // From here on the size of the picture, which may be smaller than the
         // window if the graphics card makes it larger at the end.
         let window = [width, height];
-        let size = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
+        let size = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window, self.part));
         let mirrored = self.mirror_land(&sun, eye, size, &light_mvp, shadows_ready);
+        let close = shadows_ready && !self.traced.on && !self.movers.low.is_empty()
+            && self.splendour.is_some_and(|own| own.has(super::splendour::CONTACT));
+        if let Some(pass) = self.close_shadow.as_ref().filter(|_| close) {
+            pass.capture(&self.movers.low, self.movers_vbo, &sun);
+        }
         let lens = self.draw_sky(now, eye, &sun, day, size, aspect);
         let frame = Frame { eye, now, day, sun, fog, size, lens, shadows_ready, light_mvp };
 
         self.phases.mark(2);
         let terrain = self.draw_terrain(&frame);
+        if let Some(pass) = self.close_shadow.as_mut().filter(|_| close) {
+            pass.draw(&self.movers.low, world, &terrain.mvp, &frame.sun, eye);
+            // Water reuses the terrain arrays, including attribute zero.
+            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
+                gl::enable_vertex_attrib_array(at as u32);
+            }
+            gl::bind_texture(gl::GL_TEXTURE_2D, 0);
+            gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
+        }
         self.draw_water(&frame, &terrain, mirrored);
         self.phases.mark(4);
         self.draw_glass(&frame, &terrain.mvp);
         self.phases.mark(5);
         self.draw_particles(&frame, &terrain.mvp);
+        if let Some(light) = &terrain.rich {
+            self.draw_blown(&frame, &terrain.mvp, light);
+        }
         self.phases.mark(6);
         self.finish_frame(&frame, &terrain, window);
     }
@@ -101,14 +119,17 @@ impl Renderer {
         self.skies.cover(&mut self.movers.vertices);
         if !self.movers.vertices.is_empty() {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
-            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
+            super::pour::pour(&mut self.movers.vertices);
+        }
+        if let Some(living) = &self.living {
+            living.upload(&mut self.movers.grains);
         }
         self.traced.movers(self.movers_vbo, &self.movers.vertices);
         if self.post.is_some() && self.smoothing.mixes() {
             self.past.follow(&self.movers.vertices, &self.movers.marks);
             if !self.past.was.is_empty() {
                 gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.past_vbo);
-                gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.past.was, gl::GL_STATIC_DRAW);
+                super::pour::pour(&mut self.past.was);
             }
         }
     }
@@ -331,6 +352,17 @@ impl Renderer {
         if self.post.is_some() {
             super::foliage::treads(self.block_program, &self.trodden);
         }
+        let clouded = self.splendour.is_some_and(|own| own.has(super::splendour::CLOUDS));
+        self.drifting = [frame.day, sun.veil, if clouded { 0.72 * sun.visible_opacity * smoothstep(0.1, 0.35, sun.elevation) } else { 0.0 }];
+        self.drift(self.block_program);
+        if let Some(own) = self.splendour {
+            // How wide the edge gets for every block between shadow and caster,
+            // in the measures of the map.
+            let m = &frame.light_mvp;
+            let along = |k: usize| crate::math::length([m[k], m[k + 4], m[k + 8]]);
+            let soft = if own.has(super::splendour::CONTACT) { 0.013 * along(0) / along(2).max(0.000001) } else { 0.0 };
+            gl::uniform1f(gl::get_uniform_location(self.block_program, "uSoft"), soft);
+        }
         let rich = self.post.is_some().then(|| self.set_rich_light(sun, eye, now));
         let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {
             eye,
@@ -356,7 +388,11 @@ impl Renderer {
         let thick = if above > 0.0 && self.turf.grows() { 1.0 / self.turf.reach()[0] } else { 0.0 };
         let below = gl::get_uniform_location(self.block_program, "uBelowTurf");
         gl::uniform1f(below, thick);
+        // Where twigs are drawn, what stands for them in shadows is hidden.
+        let hide = gl::get_uniform_location(self.block_program, "uHide");
+        gl::uniform1f(hide, (!self.bare && self.branches.is_some()) as u8 as f32);
         self.draw_chunk_group(cam_x, cam_z, &mvp, Kind::Terrain);
+        gl::uniform1f(hide, 0.0);
         gl::uniform1f(below, 0.0);
         self.foliage.draw(&mvp, eye, |vbo, count| self.draw_triangles(vbo, 0, count));
         if above > 0.0 {
@@ -379,6 +415,9 @@ impl Renderer {
         self.draw_distant(Kind::Terrain);
         if let (false, Some(branches), Some(light)) = (self.bare, &self.branches, rich) {
             branches.draw(self, &mvp, &frame.light_mvp, frame.shadows_ready, eye, light, now);
+        }
+        if let (Some(living), Some(light)) = (&self.living, rich) {
+            living.draw(self, &mvp, &frame.light_mvp, frame.shadows_ready, eye, light, now);
         }
         self.phases.mark(12);
         gl::flush();
@@ -450,6 +489,8 @@ impl Renderer {
             gl::uniform3f(gl::get_uniform_location(self.block_program, "uRain"), turn(now) * 10.0, w.fall * (1.0 - w.flakes), w.wet);
             if let Some(basin) = &self.basin {
                 basin.bind(self.block_program);
+                let leaves = self.splendour.is_some_and(|own| own.has(super::splendour::FLOOR));
+                gl::uniform1f(gl::get_uniform_location(self.block_program, "uFloor"), leaves as u8 as f32);
             }
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
@@ -578,7 +619,7 @@ impl Renderer {
                 gl::gen_buffers(1, core::slice::from_mut(&mut self.sheet_vbo));
             }
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.sheet_vbo);
-            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.sheet.vertices, gl::GL_STATIC_DRAW);
+            super::pour::pour(&mut self.sheet.vertices);
         }
         self.sheet.count as i32
     }
@@ -624,6 +665,15 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_translucency as u32);
     }
 
+    /// What the wind carries, lit by the same sun as the land.
+    fn draw_blown(&self, frame: &Frame, mvp: &Mat4, (dir, _, light): &RichLight) {
+        let Some((blown, own)) = self.blown.as_ref().zip(self.splendour).filter(|b| b.1.has(super::splendour::BLOWN) && !self.under) else { return };
+        let post::Lens { right, up, .. } = frame.lens;
+        let dust = if own.has(super::splendour::SHAFTS) { 0.5 * frame.sun.visible_opacity * (1.0 - self.weather.fall) } else { 0.0 };
+        let view = super::blown::View { mvp, light_mvp: &frame.light_mvp, shadows: frame.shadows_ready, eye: frame.eye, right, up, sun_dir: *dir, sun: light[0], sky: light[1] };
+        blown.draw(&view, self.weather.tones()[1], dust);
+    }
+
     fn draw_particles(&mut self, frame: &Frame, mvp: &Mat4) {
         let eye = frame.eye;
         let sun = &frame.sun;
@@ -667,6 +717,7 @@ impl Renderer {
                 faint: self.faint,
                 heats: air::heats(&self.fires, eye, lens),
                 pattern: self.clouds,
+                light: self.splendour.map(|own| self.light(own, frame)),
                 now: frame.now,
             };
             let movers = motion::Movers { vbo: self.movers_vbo, was: self.past_vbo, count: (self.past.was.len() / motion::EACH) as i32 };
@@ -674,6 +725,34 @@ impl Renderer {
             // Traced light knows its corners, and how dark it is.
             let depths = post::Depths { ramps: self.focus.ramps(), blur: self.blur };
             post.end(lens, sun, &haze, &depths, terrain.traced.map(|eyes| (self.white, eyes)), window, self.sky_vbo);
+        }
+    }
+
+    /// Where the shadows of the clouds are, for a program that shows them.
+    pub(super) fn drift(&self, program: u32) {
+        if self.splendour.is_some() {
+            let [x, veil, dark] = self.drifting;
+            gl::uniform3f(gl::get_uniform_location(program, "uDrift"), x, veil, dark);
+            gl::uniform1i(gl::get_uniform_location(program, "uVariation"), 2);
+        }
+    }
+
+    fn light(&self, own: super::splendour::Splendour, frame: &Frame) -> post::Light {
+        use super::splendour::{CONTACT, DEEP, HEAT, SHAFTS};
+        let sun = &frame.sun;
+        let day = sun.visible_opacity * sun.direct;
+        let w = &self.weather;
+        // A low sun shines through more of it, and after rain the air is moist.
+        let low = 1.0 - smoothstep(0.15, 0.75, sun.elevation);
+        let dust = (0.0032 + 0.0026 * low + 0.004 * w.wet + 0.006 * self.air.sand()) * (1.0 - 0.8 * w.fall);
+        post::Light {
+            shadow: frame.shadows_ready.then_some(frame.light_mvp),
+            drift: self.drifting,
+            dust: [if own.has(SHAFTS) { dust * day } else { 0.0 }, self.air.low() + 6.0, 90.0],
+            looks: own.looks(),
+            small: if own.has(CONTACT) { day } else { 0.0 },
+            hot: if own.has(HEAT) { self.air.sand() * day * smoothstep(0.35, 0.8, sun.elevation) * (1.0 - w.wet) } else { 0.0 },
+            deep: if own.has(DEEP) && !self.under { 0.3 + 0.7 * smoothstep(-0.05, 0.25, sun.elevation) } else { 0.0 },
         }
     }
 

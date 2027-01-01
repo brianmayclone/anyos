@@ -186,6 +186,9 @@ impl Device {
     fn answer(self) -> ResultHC<Vec<u8>> {
         let wait = Wait::new();
         loop {
+            // Before the look: if this thread was held up, the answer may have
+            // come meanwhile, and only a look after the limit shows that.
+            let late = wait.passed(ANSWER_MS);
             let end = self.with(|ctrl, idx| {
                 ctrl.attend()?;
                 ctrl.end(idx)
@@ -196,7 +199,7 @@ impl Device {
                 Err(error) => return Err(error),
             }
             let pulled = self.with(|ctrl, idx| Ok(ctrl.pulled(idx)))?;
-            if pulled || wait.passed(ANSWER_MS) {
+            if pulled || late {
                 self.give_up();
                 return Err(if pulled { GONE } else { "xHCI: completion timeout" });
             }
@@ -274,7 +277,7 @@ impl XhciController {
     /// Handle what the controller reports until `done`. False after `limit`.
     pub(super) fn wait_until(&mut self, limit: u32, done: impl Fn(&Self) -> bool) -> bool {
         let start = get_ticks();
-        // As in wait_event, the clock may stand still early in the start.
+        // The clock may stand still early in the start.
         for i in 0..32_000_000 {
             self.tend();
             if done(self) {
@@ -409,31 +412,21 @@ impl XhciController {
         true
     }
 
-    /// After an error of a question the endpoint stands still.
-    pub(super) fn clear_control(&mut self, idx: usize) -> ResultHC<()> {
-        match self.slots[idx].question.as_mut().and_then(|(q, ..)| q.clear()) {
-            Some(code) => self.control_failed(idx, code).map(|_| ()),
-            None => Ok(()),
-        }
-    }
-
     /// The answer, if the question has ended
     fn end(&mut self, idx: usize) -> ResultHC<Option<Vec<u8>>> {
         let (question, ..) = self.slots[idx].question.as_ref().ok_or("xHCI: no question")?;
         let Some(end) = question.end() else {
             return Ok(None);
         };
-        let cleared = self.clear_control(idx);
         let Some((_, page, _)) = self.slots[idx].question.take() else {
             return Ok(None);
         };
-        cleared?;
         match end {
             Ok(bytes) => {
                 fence(Ordering::Acquire);
                 Ok(Some(unsafe { core::slice::from_raw_parts(page.ptr(), bytes) }.to_vec()))
             }
-            Err(code) => Err(reason(code)),
+            Err(code) => Err(self.control_failed(idx, code)?),
         }
     }
 }

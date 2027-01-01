@@ -41,7 +41,7 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
 | [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. Linux programs and Direct3D 11 of 32-bit Windows programs use it by default, the others do not yet |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
-| Graphics service in anyOS with the Windows driver of the card's maker | real cards | Windows, Linux and Mac programs draw on a GeForce RTX 5090. It also draws the desktop with the glass effect, but a monitor at the card stays black so far. Those of AMD and Intel do not draw on a real card yet |
+| Graphics service in anyOS with the Windows driver of the card's maker | real cards | Windows, Linux and Mac programs draw on a GeForce RTX 5090. It also draws the desktop with the glass effect, which was seen on a monitor at the card. If the firmware has started its picture on the card, the monitor stays black so far. Those of AMD and Intel do not draw on a real card yet |
 | NVIDIA, open driver | real cards | The [module](gpu-initialisierung.md#nvidia) has no interface for 3D |
 
 The graphics service uses the same command format as the host renderer, so
@@ -146,11 +146,24 @@ card creates a device or draws.
 The line `vulkan=` in `/System/Drivers/nt.running` names the JSON file of the
 Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
 may write to it. The driver manager writes it at every start, once the driver in
-the kernel works. With several cards, `card=` begins the lines of each. Programs
-draw on the card that the user has chosen in Settings, else on the faster one. In a
-notebook that is the separate card, and the other one shows the picture. If the
-service does not work with one card, the next one gets its turn. After another
-choice the service starts anew once no program uses it.
+the kernel works. With several cards, `card=` begins the lines of each.
+
+Each card has a service of its own, which starts with the first program that needs it. So
+in a notebook the desktop draws on the card with the screen, while a game uses the faster
+one. Programs get the card that the user has chosen in Settings:
+
+| Choice | Card |
+| --- | --- |
+| Automatic | the faster one, or the one that saves power while the computer runs from its battery |
+| Save power | the one inside the processor |
+| Best performance | the separate one |
+| a certain card | this one, or the faster one while it is gone |
+
+A single program can have its own choice. The desktop sets `ANYOS_GRAPHICS` to `saving` or
+`performance` when it starts one, and everything that this program starts has the same. A
+program keeps its card as long as it has an instance or memory there. If a service does not
+work with its card, its programs get the next one. If a card crashes, only its programs
+lose Vulkan, and the desktop on the other one goes on.
 
 Only the process that the kernel has started can become the service, and only
 programs that it has started itself can join as workers. Until its first job a
@@ -162,11 +175,16 @@ before. It may still read the public files of driver packages, because the drive
 them again for each such device. It cannot change them. It still reaches the
 graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
 
+A driver may offer ray tracing and then make no device with it, as NVIDIA's 621.47 does on a
+GeForce RTX 5090 (-3, also in a process that is not locked in, cause unknown, #3105). Programs such as Direct3D 12 ask for all that is
+offered and would have no device at all. So the service tries it once when it starts and, if that
+works, once more in the locked worker. After a refusal it does not name the five `VK_KHR`
+extensions for ray tracing to programs. The log has the answers as `a device with ray tracing`.
+
 Programs of Android and macOS, 64-bit Direct3D 11 and libgl bring a renderer for the
 processor along, so they use the service only with such a driver.
 
 If no driver loads or finds its card, the service for the processor starts.
-It makes room as soon as a card is there and no program uses it.
 The driver in the service sees only the card that was chosen, also if two cards
 share one driver package. If one of them fails, the other one still draws.
 
@@ -502,7 +520,8 @@ Both are requirements, not extras.
 
 ```sh
 rustc --edition 2021 --test tests/graphics/lxe_venus.rs -o /tmp/lxe-venus && /tmp/lxe-venus
-rustc --edition 2021 --test tests/graphics/service.rs -o /tmp/service-test && /tmp/service-test
+rustc --edition 2021 --crate-type rlib --crate-name libgpu_abi libs/libgpu_abi/src/lib.rs --out-dir /tmp
+rustc --edition 2021 --test --extern libgpu_abi=/tmp/liblibgpu_abi.rlib tests/graphics/service.rs -o /tmp/service-test && /tmp/service-test
 ```
 
 The first runs the kernel's real entry code against a recording renderer. It

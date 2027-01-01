@@ -1,5 +1,5 @@
 //! Title, legend and axes. What is left belongs to the values.
-use crate::{marks, pen::{Hold, Pen, Room}, scale::Scale, Colours, Data, Measure, Shape};
+use crate::{marks, net, pen::{Hold, Pen, Room}, scale::Scale, Colours, Data, Measure, Shape};
 use alloc::{string::String, vec::Vec};
 use libsheet::chart::{Axis, Chart, Kind, Legend, Stack};
 
@@ -28,6 +28,8 @@ pub fn draw(chart: &Chart, data: &Data, size: (f64, f64), one: f64, colours: &Co
     }
     if pie {
         marks::pie(&mut pen, chart, data, room);
+    } else if let Kind::Net { filled } = chart.kind {
+        net::draw(&mut pen, chart, data, room, filled);
     } else {
         with_axes(&mut pen, chart, data, room);
     }

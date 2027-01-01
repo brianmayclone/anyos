@@ -205,7 +205,9 @@ impl Reading {
                 self.other |= data.u16()? & 1 != 0;
                 self.kinds.push((Kind::Scatter { lines: true }, Stack::Beside));
             }
-            0x103E..=0x1040 | 0x1061 => self.other = true,
+            0x103E => self.kinds.push((Kind::Net { filled: false }, Stack::Beside)),
+            0x1040 => self.kinds.push((Kind::Net { filled: true }, Stack::Beside)),
+            0x103F | 0x1061 => self.other = true,
             _ => {}
         }
         if kind != 0x1033 {
@@ -289,7 +291,7 @@ impl Reading {
         if scatter && real().all(|one| one.no_line) {
             kind = Kind::Scatter { lines: false };
         }
-        let lines = matches!(kind, Kind::Lines | Kind::Scatter { lines: true });
+        let lines = matches!(kind, Kind::Lines | Kind::Scatter { lines: true } | Kind::Net { filled: false });
         let first = real().find_map(|one| one.categories.clone());
         let mut series = Vec::new();
         for one in self.series.into_iter().filter(|one| !one.extra) {

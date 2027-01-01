@@ -108,7 +108,7 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
             0x0711 => {
                 if !crate::task::scheduler::current_thread_is_root() { return (-13i32) as u32; }
                 let Some(at) = copy_user_bytes(arg, 3, 3) else { return (-14i32) as u32; };
-                crate::drivers::nt::activate((at[0], at[1], at[2]))
+                crate::drivers::nt::activate((at[0], at[1], at[2]), false)
             }
             0x0712 => {
                 let Some(req) = copy_user_bytes(arg, 16, 16) else { return (-14i32) as u32; };
@@ -202,14 +202,20 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
             }
             0x071c => graphics_trial(arg),
             // Windows display drivers: 0 whether one can be used on this card,
-            // 1 stop it.
+            // 1 stop, 2 owns desktop, 3 no picture, 4 start before login,
+            // 5 finish before login, 6 matching package on the desktop card.
             0x071d => {
                 let Some(r) = copy_user_bytes(arg, 4, 4) else { return (-14i32) as u32; };
                 let at = (r[0], r[1], r[2]);
                 match r[3] {
                     0 => crate::drivers::nt::cards::usable(at),
-                    1 if !crate::task::scheduler::current_thread_is_root() => (-13i32) as u32,
+                    1 | 4 | 5 | 6 if !crate::task::scheduler::current_thread_is_root() => (-13i32) as u32,
                     1 => crate::drivers::nt::cards::stop(at),
+                    2 => crate::drivers::nt::cards::shows(at) as u32,
+                    3 => crate::drivers::nt::cards::dark() as u32,
+                    4 => crate::drivers::nt::activate(at, true),
+                    5 => crate::drivers::nt::cards::finish_boot() as u32,
+                    6 => crate::drivers::nt::cards::boot_package() as u32,
                     _ => (-22i32) as u32,
                 }
             }

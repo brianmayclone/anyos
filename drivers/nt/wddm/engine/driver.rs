@@ -45,6 +45,7 @@ impl<G: Ground> Engine<G> {
             // Behind it the low half may be a size of pages, which is a power of two as well.
             align: if wish.align.is_power_of_two() { wish.align } else { 0 },
             segments: wish.segments,
+            preferred: wish.preferred,
             handle: wish.theirs,
             flags: wish.flags,
             ..Default::default()

@@ -5,6 +5,7 @@ extern crate alloc;
 
 pub mod chips;
 pub mod drivers;
+pub mod graphics;
 pub mod iso;
 pub mod release;
 pub mod stick;

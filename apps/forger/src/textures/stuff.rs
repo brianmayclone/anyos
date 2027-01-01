@@ -21,7 +21,7 @@ pub fn kind(id: block::Id) -> [f32; 3] {
         block::SAND => [0.73, 0.91, 0.0],
         block::GRAVEL => [0.58, 0.94, 0.0],
         block::BRICK => [0.68, 0.95, 0.0],
-        block::WOOD_LOG => [0.74, 0.96, 0.0],
+        block::WOOD_LOG | PINE_BARK => [0.74, 0.96, 0.0],
         block::MOSS => [0.72, 0.94, 0.0],
         block::CAVE_ICE => [0.16, 0.3, 0.0],
         block::CRYSTAL | block::OBSIDIAN => [0.14, 0.3, 0.0],

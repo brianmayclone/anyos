@@ -59,6 +59,9 @@ impl DxvaPacket {
 
 #[cfg(test)]
 mod dxva_tests;
+mod from_dxva;
+#[cfg(test)]
+mod from_dxva_tests;
 
 #[derive(Debug)]
 pub struct Packet {
@@ -75,6 +78,21 @@ pub struct Packet {
 }
 
 impl Packet {
+    pub(crate) fn align_for_device(&mut self, alignment: u64) -> Result<()> {
+        if !(1..=MAX_ALIGNMENT).contains(&alignment) || self.payload_len > MAX_BYTES {
+            return Err("invalid video bitstream size alignment");
+        }
+        let size = self.payload_len.next_multiple_of(alignment as usize);
+        if size > MAX_BYTES {
+            return Err("video packet too large");
+        }
+        self.bytes
+            .try_reserve_exact(size.saturating_sub(self.bytes.len()))
+            .map_err(|_| "video packet allocation failed")?;
+        self.bytes.resize(size, 0);
+        Ok(())
+    }
+
     /// `length_size` is the actual width in bytes, not lengthSizeMinusOne.
     /// Inline parameter sets need a session update and must not be discarded.
     pub fn from_mp4(

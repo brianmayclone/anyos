@@ -1,5 +1,5 @@
 //! Overlay at the top right, below the menu bar, for the volume, the brightness
-//! of the display and the microphone.
+//! of the display, the microphone and the touchpad.
 //!
 //! Displays a compact rounded rect with a symbol, a bar, and
 //! percentage text.  Appears on multimedia key presses, auto-dismisses
@@ -251,6 +251,7 @@ pub(crate) enum Symbol {
     Speaker,
     Sun,
     Microphone,
+    Touchpad,
 }
 /// Disc with eight rays
 fn sun(x: f32, y: f32) -> bool {
@@ -261,6 +262,16 @@ fn sun(x: f32, y: f32) -> bool {
     }
     let ring = square >= 5.8 * 5.8 && square <= 8.4 * 8.4;
     ring && (dx.min(dy) <= 0.8 || (dx - dy).abs() <= 1.1)
+}
+/// Surface with two buttons below, struck through when it is off
+fn touchpad(x: f32, y: f32, off: bool) -> bool {
+    let across = x - 9.0 - y;
+    if off && across.abs() <= 2.6 {
+        return across.abs() <= 1.0 && y.abs() <= 8.5;
+    }
+    let frame = inside(x, y, [0.0, -7.0, 18.0, 14.0], 2.5) && !inside(x, y, [1.4, -5.6, 15.2, 11.2], 1.2);
+    let inner = (1.0..17.0).contains(&x);
+    frame || inner && (2.0..3.4).contains(&y) || (x - 9.0).abs() <= 0.7 && (3.0..6.0).contains(&y)
 }
 /// Capsule in a holder on a stand, struck through when it is silent
 fn microphone(x: f32, y: f32, muted: bool) -> bool {
@@ -335,6 +346,7 @@ fn render_hud(pixels: &mut [u32], w: u32, h: u32, symbol: Symbol, volume: u8, mu
                             Symbol::Speaker => speaker(x, y, level),
                             Symbol::Sun => sun(x, y),
                             Symbol::Microphone => microphone(x, y, muted),
+                            Symbol::Touchpad => touchpad(x, y, muted),
                         }
                     },
                 ];
@@ -357,7 +369,10 @@ fn render_hud(pixels: &mut [u32], w: u32, h: u32, symbol: Symbol, volume: u8, mu
     }
 
     let mut buf = [0u8; 5];
-    let label = fmt_percent(&mut buf, volume, muted);
+    let label = match symbol {
+        Symbol::Touchpad => anyos_std::i18n::t(if muted { "Off" } else { "On" }),
+        _ => fmt_percent(&mut buf, volume, muted),
+    };
     let size = theme::scale(FONT_SIZE as u32) as u16;
     anyos_std::ui::window::font_render_buf(
         FONT_ID,

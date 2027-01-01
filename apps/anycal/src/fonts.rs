@@ -10,6 +10,8 @@ const BOLD: u32 = 1;
 const ITALIC: u32 = 3;
 const MONO: u32 = 4;
 pub const DEJAVU: u32 = 6;
+/// Chinese and Japanese.
+pub const EAST: u32 = 8;
 const SERIF: u32 = 7;
 
 pub struct Fonts;

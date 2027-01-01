@@ -187,6 +187,12 @@ struct Live {
 
 static LIVE: Spinlock<Option<Box<Live>>> = Spinlock::new(None);
 
+/// Stop collecting the packets of this endpoint.
+pub(super) fn forget(attachment: u64, dci: usize) {
+    let live = LIVE.lock().take_if(|l| l.attachment == attachment && l.dci == dci);
+    drop(live);
+}
+
 impl Live {
     fn visit(&mut self) -> Option<()> {
         let mut guard = XHCI_CTRL.lock();
@@ -256,7 +262,7 @@ extern "C" fn collect() {
 
 enum Pipe {
     Bulk { packet: u16, dma: Page, frames: uvc::Frames },
-    Isochronous { id: u64, dci: usize, image: Vec<u8> },
+    Isochronous { id: u64, dci: usize, token: u64, image: Vec<u8> },
 }
 
 pub(crate) struct Camera {
@@ -282,13 +288,14 @@ impl Camera {
         let dci = endpoint_dci(mode[3])?;
         let limit = if bulk { 4096 } else { 3 * 1024 };
         let frames = {
-            let mut guard = XHCI_CTRL.lock();
-            let ctrl = guard.owner_mut(addr).ok_or("xHCI not initialized")?;
-            let idx = ctrl.slot(addr)?;
-            if ctrl.slots[idx].attachment != attachment {
+            let found = super::talk::Device::find(addr)?;
+            if found.attachment != attachment {
                 return Err("UVC: device changed");
             }
-            if ctrl.slots[idx].endpoints[dci].is_some() != bulk {
+            if !bulk {
+                // Before the first question: it would disturb a running camera.
+                iso::vacate(found, dci)?;
+            } else if !found.with(|ctrl, idx| Ok(ctrl.slots[idx].endpoints[dci].is_some()))? {
                 return Err("UVC: endpoint unavailable");
             }
             uvc::negotiate(&mode, limit, MAX_FRAME, |request, selector, data| {
@@ -300,13 +307,13 @@ impl Camera {
                     w_length: data.len() as u16,
                 };
                 if request == 1 {
-                    ctrl.control_out(idx, &setup, data).ok()
+                    found.ask(&setup, data).ok().map(|_| data.len())
                 } else {
-                    let received = ctrl.control(idx, &setup).ok()?;
+                    let received = found.ask(&setup, &[]).ok()?;
                     if received.len() != data.len() {
                         return None;
                     }
-                    data.copy_from_slice(received);
+                    data.copy_from_slice(&received);
                     Some(data.len())
                 }
             })
@@ -318,8 +325,8 @@ impl Camera {
             Pipe::Bulk { packet, dma: Page::new()?, frames }
         } else {
             let image = blank(frame_size)?;
-            let id = start(device, &config, dci, frames)?;
-            Pipe::Isochronous { id, dci, image }
+            let (id, token) = start(device, &config, dci, frames)?;
+            Pipe::Isochronous { id, dci, token, image }
         };
         Ok(Self { device, frame_size, pipe })
     }
@@ -372,11 +379,11 @@ impl Camera {
 
 impl Drop for Camera {
     fn drop(&mut self) {
-        if let Pipe::Isochronous { id, dci, .. } = self.pipe {
+        if let Pipe::Isochronous { id, dci, token, .. } = self.pipe {
             let live = LIVE.lock().take_if(|l| l.id == id);
             drop(live);
             let d = &self.device;
-            iso::close(d.addr, d.attachment, true, d.mode[1], dci);
+            iso::close(d.addr, d.attachment, dci, token);
         }
     }
 }
@@ -389,7 +396,7 @@ fn blank(size: usize) -> ResultHC<Vec<u8>> {
 }
 
 /// Switch to the setting with enough bandwidth and collect its packets.
-fn start(device: Device, config: &[u8], dci: usize, frames: uvc::Frames) -> ResultHC<u64> {
+fn start(device: Device, config: &[u8], dci: usize, frames: uvc::Frames) -> ResultHC<(u64, u64)> {
     static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
     let Device { addr, attachment, mode, .. } = device;
     let setting = media::alternate(config, mode[1], mode[3], frames.transfer_size())
@@ -409,7 +416,7 @@ fn start(device: Device, config: &[u8], dci: usize, frames: uvc::Frames) -> Resu
     let id = live.id;
     let mut ring = Ring::new()?;
     ring.video = Some(Packets::new(setting.bytes())?);
-    iso::activate(
+    let token = iso::activate(
         addr,
         true,
         PcmMode {
@@ -426,14 +433,15 @@ fn start(device: Device, config: &[u8], dci: usize, frames: uvc::Frames) -> Resu
         },
         ring,
         Some(attachment),
-    )?;
+    )?
+    .token;
     let old = LIVE.lock().replace(live);
     drop(old);
     if scheduler::spawn_worker(collect, 60, "camera") == 0 {
         let live = LIVE.lock().take_if(|l| l.id == id);
         drop(live);
-        iso::close(addr, attachment, true, mode[1], dci);
+        iso::close(addr, attachment, dci, token);
         return Err("UVC: no worker");
     }
-    Ok(id)
+    Ok((id, token))
 }

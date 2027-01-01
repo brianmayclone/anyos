@@ -69,14 +69,16 @@ fn scaled_copy_replace_and_over() {
     };
     assert!(scene.draw(4, 2, &[copy], &QUAD));
     assert_eq!(screen.picture(), pixels);
-    assert_eq!(drv_resize(8, 4), 1);
+    assert_eq!(drv_resize_2d_v1(0, 4), 0);
+    assert_eq!(drv_resize_2d_v1(8, 0), 0);
+    assert_eq!(drv_resize_2d_v1(8, 4), 1);
     (screen.0, screen.1) = (8, 4);
     assert!(scene.draw(8, 4, &[copy], &QUAD));
     for (i, pixel) in screen.picture().into_iter().enumerate() {
         assert_eq!(pixel, pixels[i / 16 * 4 + i % 8 / 2], "pixel {i}");
     }
 
-    assert_eq!(drv_resize(4, 2), 1);
+    assert_eq!(drv_resize_2d_v1(4, 2), 1);
     (screen.0, screen.1) = (4, 2);
     let rect = Update2d {
         width: 4,
@@ -96,7 +98,7 @@ fn scaled_copy_replace_and_over() {
     let mut expected = pixels;
     expected[5..7].fill(RED);
     assert_eq!(screen.picture(), expected);
-    assert_eq!(drv_resize(8, 4), 1);
+    assert_eq!(drv_resize_2d_v1(8, 4), 1);
     (screen.0, screen.1) = (8, 4);
     assert!(!strips::replace(
         scene.drv.drv_replace_rect,

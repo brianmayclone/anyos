@@ -13,6 +13,7 @@ uniform sampler2DArray uStuff;
 uniform vec3 uRain;
 uniform sampler2D uBasin;
 uniform vec3 uBasinFrom;
+uniform float uFloor;
 // Height of the land from above, see `hollows.rs`.
 float topmost(vec2 at) {
     vec2 cell = clamp(floor((at - uBasinFrom.xy) * 2.0), 0.0, 191.0);
@@ -56,6 +57,61 @@ const SOAK: [&str; 2] = ["    float soak = vSurface.y < -0.05 ? 0.0 : 0.9;", "  
             float edge = 0.13 + 0.05 * here;
             drift += vec2(step(topmost(lie + vec2(edge, 0.0)), top) - step(topmost(lie - vec2(edge, 0.0)), top), step(topmost(lie + vec2(0.0, edge)), top) - step(topmost(lie - vec2(0.0, edge)), top)) * 0.6;
         }
+    }
+    // What has fallen from the trees covers the meadow below them.
+    if (uFloor * uBasinFrom.z * green * level > 0.01 && vSurface.y > -0.01 && vSurface.y < 0.09) {
+        vec2 span = (vWorld.xz - uBasinFrom.xy) / 96.0;
+        vec2 brink = abs(span - 0.5);
+        float mottle = texture2D(uVariation, fract(vWorld.xz * 0.31)).r;
+        float crumb = texture2D(uVariation, fract(vWorld.xz * 1.7)).r;
+        float shelter = texture2D(uBasin, span).g * clamp((0.5 - max(brink.x, brink.y)) * 12.0, 0.0, 1.0);
+        float litter = clamp((shelter * 1.5 + (mottle - 0.45) * 0.9 + (crumb - 0.45) * 0.45 - 0.42) * 1.5, 0.0, 0.93) * clamp(green * 2.0, 0.0, 1.0) * level * (1.0 - snow);
+        if (litter > 0.01) {
+            vec3 fallen = vec3(0.060, 0.040, 0.022) * (0.55 + crumb);
+            vec3 sheet = vec3(0.088, 0.061, 0.030) * (0.6 + 0.9 * mottle);
+            float seen4 = clamp(1.5 - vSurface.z * 0.07, 0.0, 1.0);
+            vec2 tip = vec2(0.0);
+            if (seen4 > 0.01) {
+                for (int i = 0; i < 4; i++) {
+                    float k = float(i);
+                    vec2 p = mat2(0.8, 0.6, -0.6, 0.8) * vWorld.xz * (5.5 + k * 1.3) + k * 3.71;
+                    if (i > 1) p = p.yx * vec2(1.0, -1.0);
+                    vec2 cell = floor(p);
+                    vec4 luck = fract(sin(vec4(dot(cell, vec2(12.9898, 78.233)), dot(cell, vec2(39.346, 11.135)), dot(cell, vec2(73.156, 52.235)), dot(cell, vec2(27.17, 91.73))) + k) * 43758.5);
+                    vec2 q = p - cell - 0.5 - (luck.xy - 0.5) * 0.35;
+                    float turn4 = luck.z * 6.2832;
+                    q = vec2(q.x * cos(turn4) + q.y * sin(turn4), q.y * cos(turn4) - q.x * sin(turn4)) / (0.30 + 0.09 * luck.w);
+                    // Lobes along the rim, pointed at both ends.
+                    float broad = 0.48 * (1.0 - q.x * q.x) * (0.84 + 0.16 * sin(q.x * 15.0));
+                    float leaf = clamp((broad - abs(q.y)) * 9.0, 0.0, 1.0);
+                    fallen *= 1.0 - 0.35 * clamp((broad + 0.22 - abs(q.y + 0.1)) * 4.0, 0.0, 1.0) * step(abs(q.x), 1.0);
+                    vec3 dry = mix(vec3(0.085, 0.045, 0.020), mix(vec3(0.25, 0.125, 0.036), vec3(0.21, 0.15, 0.065), luck.x), luck.w);
+                    dry *= 0.8 + 0.4 * luck.y - 0.28 * clamp(1.0 - abs(q.y) * 16.0, 0.0, 1.0);
+                    fallen = mix(fallen, dry, leaf);
+                    tip = mix(tip, (luck.xy - 0.5) * 0.9 + vec2(-sin(turn4), cos(turn4)) * q.y * 0.9, leaf);
+                }
+            }
+            albedo = mix(albedo, mix(sheet, fallen, seen4), litter);
+            bumped = normalize(mix(bumped, normalize(n + vec3(tip.x, 0.0, tip.y)), litter * seen4));
+            stuff.g = mix(stuff.g, 0.85, litter);
+        }
+    }
+    // Moss grows on stems where the sun does not come, first in the furrows,
+    // and lichen in pale spots on what stands out.
+    bool stem = brought && (abs(layers.x - BARK) < 0.5 || abs(layers.x - SCALES) < 0.5);
+    if (stem && open > 0.01) {
+        vec2 round = vec2(vWorld.x + vWorld.z, vWorld.y);
+        float tree = texture2D(uVariation, fract(floor(vWorld.xz * 0.25 + 0.5) * 0.37)).r;
+        float blot = texture2D(uVariation, fract(round * vec2(0.31, 0.17) + vWorld.zx * 0.11)).r;
+        float tuft = texture2D(uVariation, fract(round * 2.3)).r;
+        float shady = clamp(0.35 - n.z * 0.75 + max(n.y, 0.0) * 1.3, 0.0, 1.0);
+        float moss = clamp((shady * 0.62 + blot * 0.9 + (0.5 - stuff.r) * 0.35 + (tuft - 0.5) * 0.5 + tree * 0.4 - 1.02) * 4.0, 0.0, 1.0) * open;
+        float crust = clamp((texture2D(uVariation, fract(round * 0.83 + 0.4)).r + stuff.r * 0.22 - 0.80 + (tuft - 0.5) * 0.3) * 7.0, 0.0, 1.0) * (1.0 - moss) * open;
+        albedo = mix(albedo, vec3(0.235, 0.262, 0.205) * (0.8 + 0.4 * tuft), crust * 0.38);
+        albedo = mix(albedo, vec3(0.055, 0.092, 0.022) * (0.55 + 1.1 * tuft), moss * 0.88);
+        vec2 nap = vec2(tuft - texture2D(uVariation, fract(round * 2.3 + vec2(0.02, 0.0))).r, tuft - texture2D(uVariation, fract(round * 2.3 + vec2(0.0, 0.02))).r);
+        bumped = normalize(mix(bumped, n + right * nap.x * 2.2 + down * nap.y * 2.2, moss * 0.8 * near));
+        stuff.g = mix(stuff.g, 1.0, max(moss, crust * 0.5));
     }
     float soak = vSurface.y < -0.05 ? 0.0 : vSurface.y > 0.1 ? 0.95 : clamp(stuff.g * 3.2 - 1.3, 0.0, 1.0) * (1.0 - stuff.a);"];
 
@@ -233,8 +289,10 @@ const MIRROR: [&str; 2] = ["    // Polished things have a negative value here", 
     // Polished things have a negative value here"];
 
 /// The land with all this. `None` if its source has changed.
-pub fn rich(layered: &str) -> Option<String> {
+/// `stems` are the layers of the bark of an oak and of a spruce.
+pub fn rich(layered: &str, stems: [usize; 2]) -> Option<String> {
+    let [bark, scales] = stems.map(|layer| alloc::format!("{layer}.0"));
     [SAMPLER, DEPTH, SOAK, GLOSS, JOINTS, MIRROR].into_iter().chain(COLOURS).try_fold(String::from(layered), |text, [from, to]| {
-        (text.matches(from).count() == 1).then(|| text.replace(from, &to.replace("DEPTH", "0.13")))
+        (text.matches(from).count() == 1).then(|| text.replace(from, &to.replace("DEPTH", "0.13").replace("BARK", &bark).replace("SCALES", &scales)))
     })
 }

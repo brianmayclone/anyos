@@ -31,6 +31,11 @@ impl Caller {
     pub(crate) fn id(&self) -> u32 {
         self.0.load(Relaxed)
     }
+    /// For the next thread
+    pub(crate) fn forget(&self) {
+        self.0.store(SYSTEM, Relaxed);
+        self.1.store(0, Relaxed);
+    }
 
     /// Same address-space identity used for display handle cleanup on exit.
     /// This value stays in the kernel and never reaches the driver.

@@ -5,6 +5,7 @@
 //! resolution changes. Drivers are registered dynamically via PCI detection in the HAL.
 
 pub(crate) mod adapters;
+pub(crate) mod wishes;
 mod leftovers;
 #[path = "../../../../drivers/gpu/routing.rs"]
 mod routing;

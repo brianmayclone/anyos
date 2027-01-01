@@ -150,6 +150,17 @@ impl Gemv {
 mod tests {
     use super::*;
     #[test]
+    fn choices_for_programs() {
+        extern crate std;
+        use std::vec::Vec;
+        use adapter::{choices, kind, Kind, PERFORMANCE, SAVING};
+        let text = "1 /Applications/Surf.app\n2 /Users/a b/Game.app\n3 /y\n1 z\nzz /w\n\n";
+        let all: Vec<_> = choices(text).collect();
+        assert_eq!(all, [(SAVING, "/Applications/Surf.app"), (PERFORMANCE, "/Users/a b/Game.app")]);
+        assert!(kind(0x10, 0x8086, 0x9b41) < kind(0x100, 0x10de, 0x1f95));
+        assert_eq!(kind(0x6500, 0x1002, 0x150e), Kind::Integrated);
+    }
+    #[test]
     fn texture_shapes() {
         assert!(valid_resource_shape(&[0, 64, 16, 524288, 1, 1, 1, 0, 0]));
         assert!(valid_resource_shape(&[2, 1, 138, 1004, 649, 1, 1, 0, 0]));

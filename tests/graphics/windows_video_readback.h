@@ -2,6 +2,7 @@
 #pragma once
 #include "windows_video_output.h"
 
+enum { MAX_VIDEO_LAYERS=16 };
 typedef struct { void *data; U row_pitch,depth_pitch; } Mapped;
 _Static_assert(sizeof(Mapped)==16, "Win64 D3D11_MAPPED_SUBRESOURCE");
 
@@ -27,11 +28,12 @@ static int match_planes(const Mapped *map,const unsigned char *reference,U row,U
 }
 
 // Top-left crop. Bound retries on a busy staging texture, never repeat the copy.
-static int check_cropped(Obj *device,Obj *context,Obj *source,const Desc *desc,
-                          const unsigned char *reference,Q size,U width,U height,void (*pause)(U)) {
+static int check_layer(Obj *device,Obj *context,Obj *source,const Desc *desc,
+                          const unsigned char *reference,Q size,U width,U height,void (*pause)(U),
+                          U layers,U layer) {
     if (!device || !context || !source || !desc || !reference ||
         !width || !height || ((width|height)&1) || width>desc->width || height>desc->height ||
-         ((desc->width|desc->height)&1) ||
+        ((desc->width|desc->height)&1) || layer>=layers || layers>MAX_VIDEO_LAYERS ||
         desc->width>16384 || desc->height>16384 ||
         (desc->format!=103 && desc->format!=104)) return 0;
     U step=desc->format==104 ? 2 : 1;
@@ -42,7 +44,14 @@ static int check_cropped(Obj *device,Obj *context,Obj *source,const Desc *desc,
     Obj *copy=0;
     if (FN(device,5,const Texture *,const void *,Obj **)(device,&staging,0,&copy) || !copy)
         return 0;
-    ((void (*)(Obj *,Obj *,Obj *))context->vt[47])(context,copy,source);
+    if (layers==1) {
+        ((void (*)(Obj *,Obj *,Obj *))context->vt[47])(context,copy,source);
+    } else {
+        // One mip per decoder surface. Copy only the output array slice,
+        // keeping the previous reference in its original layer.
+        typedef void (*CopyRegion)(Obj *,Obj *,U,U,U,U,Obj *,U,const void *);
+        ((CopyRegion)context->vt[46])(context,copy,0,0,0,0,source,layer,0);
+    }
     Mapped map={0};
     int match=0;
     if (pause) ((void (*)(Obj *))context->vt[111])(context);
@@ -59,6 +68,11 @@ static int check_cropped(Obj *device,Obj *context,Obj *source,const Desc *desc,
     }
     release(copy);
     return match;
+}
+
+static int check_cropped(Obj *device,Obj *context,Obj *source,const Desc *desc,
+                         const unsigned char *reference,Q size,U width,U height,void (*pause)(U)) {
+    return check_layer(device,context,source,desc,reference,size,width,height,pause,1,0);
 }
 
 static int check_readback(Obj *device,Obj *context,Obj *source,const Desc *desc,

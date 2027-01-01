@@ -16,6 +16,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::desktop::Desktop;
 
+#[cfg(feature = "desktop-proof")]
+mod timing;
+
 // ── Shared State ─────────────────────────────────────────────────────────────
 
 /// Spinlock protecting access to the Desktop.
@@ -110,6 +113,8 @@ pub fn render_thread_entry() {
     let mut frame_acks = anyos_std::Vec::new();
     let mut last_clock_check: u32 = 0;
     let mut previous_frame = None;
+    #[cfg(feature = "desktop-proof")]
+    let mut times = timing::Frames::default();
 
     // ── Debug stats (reset every 5 seconds) ──
     let mut stat_wakeups: u32 = 0; // times work_available was true
@@ -133,6 +138,10 @@ pub fn render_thread_entry() {
                 stat_lock_fail,
                 stat_idle_loops
             );
+            #[cfg(feature = "desktop-proof")]
+            times.report();
+            #[cfg(feature = "desktop-proof")]
+            crate::compositor::cost::report();
             stat_wakeups = 0;
             stat_damage = 0;
             stat_animations = 0;
@@ -169,8 +178,14 @@ pub fn render_thread_entry() {
                 // Composite frame.  GPU commands are sfenced but NOT submitted yet —
                 // compose_deferred() leaves them in compositor.gpu_cmds so we can drain
                 // them and submit outside the lock (see below).
-                let had_damage = desktop.compose_deferred();
+                let frame = desktop.compose_deferred();
+                let had_damage = frame == Some(true);
+                // Even with no further input, poll the outstanding worker at
+                // normal frame cadence. Sleeping happens after release_lock.
+                let retry = frame.is_none();
                 let gpu_us = desktop.compositor.gpu_frame_us();
+                #[cfg(feature = "desktop-proof")]
+                let composition = desktop.compositor.card_switched().then(|| desktop.compositor.card_composed());
                 let transformed = desktop.transforming();
 
                 // ── Drain under lock ────────────────────────────────────────────────
@@ -193,11 +208,15 @@ pub fn render_thread_entry() {
                 // evt_chan_emit_to() may block if an app's event queue is full (slow app).
                 // Both calls are now outside the lock: the management thread is free to
                 // process input and IPC commands while we wait on the kernel.
+                #[cfg(feature = "desktop-proof")]
+                let publish = crate::compositor::cost::PUBLISH_MS.start();
                 crate::compositor::Compositor::submit_cmds(&gpu_cmds);
                 if had_damage {
                     process::publish_desktop_frame();
                 }
 
+                #[cfg(feature = "desktop-proof")]
+                drop(publish);
                 // VSync callback — notify apps that their frame is on screen.
                 for (target, window_id) in frame_acks.drain(..) {
                     anyos_std::ipc::evt_chan_emit_to(
@@ -217,15 +236,17 @@ pub fn render_thread_entry() {
                 }
 
                 // If animations are still active, keep rendering next frame
-                if has_animations {
+                if has_animations || retry {
                     RENDER_NEEDED.store(true, Ordering::Release);
                 }
 
                 // Frame pacing: only sleep when actual pixels were composited.
                 // If compose() had no damage, the cycle was nearly free — skip
                 // the 16ms sleep so the render thread returns to idle quickly.
-                if had_damage || has_animations {
+                if had_damage || has_animations || retry {
                     let elapsed = sys::uptime_ms().wrapping_sub(t0);
+                    #[cfg(feature = "desktop-proof")]
+                    times.record(t0, elapsed, frame, composition);
                     if had_damage {
                         previous_frame = Some((gpu_us, elapsed, transformed));
                     }

@@ -110,13 +110,16 @@ mod drivers {
         }
         pub mod service_start {
             /// The service must never be started if a card does the work.
-            pub fn ready() -> bool {
+            pub fn ready() -> Option<Option<u32>> {
                 assert!(!crate::CARD.get());
                 crate::READY.set(crate::READY.get() + 1);
-                crate::STARTS.get()
+                crate::STARTS.get().then_some(super::service::PROGRAM)
             }
+            /// The service that has answered the caller before
+            pub fn told() -> Option<Option<u32>> { ready() }
+            pub fn generation() -> u64 { super::service::card_generation(super::service::PROGRAM) }
             pub fn room() -> bool { crate::ROOM.get() }
-            pub fn on_a_card() -> bool { crate::WINDOWS.get() && ready() }
+            pub fn on_a_card() -> Option<Option<u32>> { crate::WINDOWS.get().then(ready).flatten() }
         }
         pub mod service_fences {
             pub const BOARD_BYTES: u64 = 4096;
@@ -126,15 +129,19 @@ mod drivers {
         pub mod service {
             pub const MARK: u32 = 1 << 31;
             pub const CAPS_BYTES: usize = 256;
-            pub fn card_generation() -> u64 {
+            /// The service of the caller's card, which every call has to name
+            pub const PROGRAM: Option<u32> = Some(9);
+            pub fn card_generation(program: Option<u32>) -> u64 {
+                assert_eq!(program, PROGRAM);
                 if crate::WINDOWS.get() { 0x1_0000_0007 } else { 0 }
             }
-            pub fn caps() -> Option<[u8; 256]> {
+            pub fn caps(program: Option<u32>) -> Option<[u8; 256]> {
+                assert_eq!(program, PROGRAM);
                 let mut caps = [7; 256];
                 caps[164..168].copy_from_slice(&u32::from(crate::CPU_DRIVER.get()).to_le_bytes());
                 Some(caps)
             }
-            pub fn open() -> Option<u32> { Some(MARK | 5) }
+            pub fn open(program: Option<u32>) -> Option<u32> { (program == PROGRAM).then_some(MARK | 5) }
             pub fn close(instance: u32) -> bool { instance == MARK | 5 }
             pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<std::num::NonZeroU32>) -> Option<(&'static str, u32)> {
                 assert!(matches!((bytes, object), (4096, 0 | 9)));
@@ -207,7 +214,7 @@ mod handlers {
         }
         pub fn copy_to_user_bytes(at: u64, b: &[u8], limit: usize) -> bool {
             if limit == 256 {
-                assert_eq!(b, crate::drivers::gpu::service::caps().unwrap());
+                assert_eq!(b, crate::drivers::gpu::service::caps(crate::drivers::gpu::service::PROGRAM).unwrap());
                 return at == 4096;
             }
             assert_eq!(b, 0x1234u32.to_le_bytes());

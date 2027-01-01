@@ -20,6 +20,8 @@ pub(crate) struct Image {
     width: u32,
     height: u32,
     pixels: Vec<u32>,
+    mapped: bool,
+    pitch: u32,
     card: Option<(u16, u16, u16)>,
     surface: bool,
     glass: bool,
@@ -37,6 +39,17 @@ pub(crate) fn save(image: Image, session: u32) {
     }
     if fs::stat(&path, &mut [0; 7]) == 0 || fs::write_bytes(&path, &data).is_err() {
         println!("DESKTOP_PNG failed write {}", path);
+        return;
+    }
+    // Check the exact snapshot on the disk worker. In direct mode it was
+    // copied from the mapped canvas, before the driver's scanout transfer.
+    let nonblack = image.pixels.iter().filter(|&&p| p & 0x00ff_ffff != 0).count();
+    println!(
+        "DESKTOP_RGB image={} mapped={} pitch={} nonblack={} total={}",
+        image.number, image.mapped, image.pitch, nonblack, image.pixels.len()
+    );
+    if nonblack == 0 {
+        println!("DESKTOP_PNG failed black {}", path);
         return;
     }
     let (bdf, vendor, device) = image.card.unwrap_or_default();
@@ -93,8 +106,10 @@ impl Compositor {
             width: self.fb_width,
             height: self.fb_height,
             pixels,
+            mapped: self.back_buffer.direct() && self.back_buffer.as_ptr() == self.fb_ptr.cast_const(),
+            pitch: self.fb_pitch,
             card,
-            surface: card.is_some() && self.gpu_frame_us().is_some(),
+            surface: card.is_some() && self.card_composed(),
             glass: card.is_some() && self.photo.glass,
         };
         if disk::queue_photo(image) {

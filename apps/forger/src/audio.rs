@@ -1,6 +1,7 @@
 //! Ears of the player: follows what happens around and mixes it. No event
 //! has to be announced by the rules, most of it shows in the world itself.
 
+pub mod lips;
 pub mod sounds;
 pub(crate) mod recording;
 mod soundtrack;
@@ -48,7 +49,7 @@ pub struct Sound {
     thunder: Option<(u32, f32)>,
     owned: u32,
     /// Steps and time since the last hit of the creatures nearby.
-    known: Vec<(u32, i32, f32)>,
+    known: Vec<(u32, i32, f32, bool)>,
     /// Crafts in earshot.
     crafts: Vec<Heard>,
     /// Vehicles on rails: number, way since the last blow and joint, whistle.
@@ -362,8 +363,19 @@ fn creatures(a: &mut Sound, s: &GameState, dt: f32) {
             continue;
         }
         let steps = (c.stride / 1.3) as i32;
-        a.known.push((c.id, steps, c.hurt));
-        let Some(&(_, before, hurt)) = known.iter().find(|k| k.0 == c.id) else { continue };
+        let warning = c.species.is_desert() && c.nature.rears && !c.is_down();
+        a.known.push((c.id, steps, c.hurt, warning));
+        let last = known.iter().find(|k| k.0 == c.id);
+        if c.species.is_desert() {
+            if last.is_some_and(|k| c.hurt < k.2 && c.hurt < 0.3) {
+                a.at(sounds::BLOW, c.pos, 0.8, 8.0);
+            }
+            if warning && !last.is_some_and(|k| k.3) {
+                a.at(sounds::voice(c.species), c.pos, 0.9, 8.0);
+            }
+            continue;
+        }
+        let Some(&(_, before, hurt, _)) = last else { continue };
         let voice = sounds::voice(c.species);
         if c.hurt < hurt && c.hurt < 0.3 {
             a.at(sounds::BLOW, c.pos, 0.8, 8.0);

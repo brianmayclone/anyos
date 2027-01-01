@@ -100,6 +100,35 @@ choose different versions of a driver.
 The list of devices is in `libs/libprep/src/chips.rs`. Most of these drivers were not tried
 with anyOS on the real device, which the program says.
 
+## Graphics cards
+
+The driver of a graphics card comes from the Microsoft Update Catalog too
+(`libs/libprep/src/graphics.rs`). It differs from the other packages:
+
+- It is chosen for one card, not for a class. The search asks for the exact board
+  first, as `vendor:device` and `vendor:board`, because most drivers for notebooks name
+  only the boards of one maker. Without the board only drivers for every board are
+  offered.
+- Title, version and size are known before anything is loaded.
+- An archive has up to 2 GiB. It is unpacked piece by piece to the cache, where
+  one version for each card stays. Packed files (`name.dl_`) are unpacked when
+  they are added. The installer grows by the size of all files, up to 3 GB.
+- The INF, the driver and the list are checked when the driver is chosen, every
+  other file against the same signature when it is added. One changed file ends the
+  work.
+- The folder is `/System/Drivers/nt/<vendor>-<device>/`, with the `install.conf` that
+  System Update writes. At the first start anyOS starts the driver by itself, with the
+  same rules and the same way back to the standard display as for
+  [every graphics package](windows-drivers.md#graphics-packages).
+
+An entry of the catalog does not say for which processor it is. If the first one has
+no driver for the card, the next one is tried.
+
+`tests/compat/prepared_graphics.py` starts such an installer from a virtual USB stick
+and waits for the desktop on the driver, without a network and without a command.
+With `--base` it takes the package to an installed system in place of the stick. Versions up
+to 0.7.10701 do not start such a driver by themselves.
+
 ## How an ISO is changed
 
 New files, changed folders and new path tables are appended. Then the
@@ -149,6 +178,7 @@ Without a window, for tests:
 | `make <file> <model>…` | Whole job into an ISO file |
 | `add <iso> <folder> <place>` | Add a folder to an ISO |
 | `drives` | Drives that would be offered |
+| `graphics <cache> <card> [iso]` | What Microsoft offers for a card, `vendor:device:vendor:board@revision`, and add it to an ISO |
 | `probe <cache> [model]` | Look up the package of each device |
 | `pictures <folder> [scale] [dark]` | Pictures of all pages |
 
@@ -164,6 +194,7 @@ Without a window, for tests:
 | ISO file from the public anyOS 0.5.7339 with all 30 packages, made on Linux | Tested in a VM: checksum matches, it starts from a virtual USB stick, installs to NVMe with every driver file, and the installed system starts |
 | Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
 | The same with a test build of anyOS 0.5, also started as a CD | Tested in a VM with 30 packages: every file arrived unchanged, and an emulated Bluetooth radio worked at the first start without internet |
+| Driver of a graphics card | Real packages for an Intel HD 530 and a GeForce RTX 2060: every file arrived in the ISO unchanged. In a VM with the card of QEMU an installed system put its desktop on the driver of such a package at the first start, without a command. The start from a stick and real cards were not tested |
 | Writing a drive | Tested with virtual drives on all three systems, not yet with a real stick |
 | Trouble with a stick: in use, too small, defective, pulled out | Tested on Linux with a virtual USB stick |
 | Mac with an Intel processor | Tested: window, virtual drive and ISO file |

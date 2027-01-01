@@ -13,6 +13,9 @@ use crate::math::*;
 use crate::textures::{DARK, FUR, HAIR, RED, SHIRT, SKIN, WOOL};
 use crate::world::World;
 
+#[path = "beasts/sun.rs"]
+mod sun;
+
 /// Yellow of beaks and legs.
 const YELLOW: crate::block::Id = SHIRT + 2;
 
@@ -38,6 +41,15 @@ impl Neck {
 
 impl Movers {
     pub fn beast(&mut self, c: &Creature, now: u32) {
+        self.beast_pose(c, now, None);
+    }
+
+    /// The low animals need the ground below the whole body.
+    pub fn beast_on(&mut self, c: &Creature, now: u32, world: &World) {
+        self.beast_pose(c, now, Some(world));
+    }
+
+    fn beast_pose(&mut self, c: &Creature, now: u32, world: Option<&World>) {
         let far = length(sub(c.pos, self.eye));
         let phase = c.stride * 4.2 / c.growth();
         let clock = (now % 628_318) as f32 * 0.001 + c.id as f32 * 1.7;
@@ -51,8 +63,15 @@ impl Movers {
             sides: super::detail::sides(far),
         };
         let a = Life {
+            travel: c.stride / on.size,
             phase,
-            step: if c.is_down() { 0.0 } else { 1.0 - (c.still * 5.0).min(1.0) },
+            step: if c.is_down() {
+                0.0
+            } else if matches!(c.species, Species::Woolly | Species::Shaggy | Species::Boar | Species::Wolf) {
+                self.footing.swing(super::footing::Walker::Creature(c.id), c.stride, now)
+            } else {
+                1.0 - (c.still * 5.0).min(1.0)
+            },
             clock,
             breath: if c.is_down() { 1.0 } else { 1.0 + sin_cos(clock * 1.6).0 * 0.018 },
             // Chewing, and ears and tails that never rest for long.
@@ -69,6 +88,7 @@ impl Movers {
             Species::Deer => self.deer(c, &mut on, &a),
             Species::Boar => self.boar(c, &mut on, &a),
             Species::Wolf => self.wolf(c, &mut on, &a),
+            Species::Snake | Species::Scorpion => self.bask(c, &on, &a, world),
             Species::Spider => self.spider(c, &on, &a),
             Species::Bat | Species::Olm | Species::Blindfish => self.dweller(c, &on, &a),
             _ => self.hare(c, &mut on, &a),
@@ -83,8 +103,10 @@ impl Movers {
                 self.folded(on, at, hip, thick, ids);
                 continue;
             }
-            let (s, c) = sin_cos(a.phase + late * core::f32::consts::TAU);
-            self.leg(on, at, hip, thick, s * 0.42 * a.step, c * a.step * 0.8, ids);
+            let period = 1.5 * hip;
+            let travel = a.travel;
+            let foot = super::flesh::contact(travel / period + late, a.step, period);
+            self.planted(on, at, thick, foot, 0., ids);
         }
     }
 
@@ -251,7 +273,7 @@ impl Movers {
         }
         for (x, late) in [(-0.052, 0.0), (0.052, core::f32::consts::PI)] {
             let (s, co) = sin_cos(a.phase * 1.4 + late);
-            let (foot, up) = (-s * 0.07, (co * 0.05).max(0.0));
+            let (foot, up) = (-s * 0.07, (co * 0.05).max(0.0) * a.step);
             self.tube(on, &[([x, 0.19, 0.02], 0.026, 0.03), ([x, 0.12, 0.035], 0.012, 0.012), ([x, 0.02 + up, foot], 0.01, 0.01)], YELLOW, 0.0);
             for toe in [-0.035, 0.0, 0.035] {
                 self.tube(on, &[([x, 0.014 + up, foot + 0.012], 0.009, 0.009), ([x + toe, 0.008 + up, foot - 0.055], 0.005, 0.005)], YELLOW, 0.0);
@@ -293,6 +315,7 @@ impl Movers {
 /// What moves an animal in this picture.
 pub(super) struct Life {
     pub phase: f32,
+    pub travel: f32,
     /// 1 while it walks, 0 on straight legs.
     pub step: f32,
     pub clock: f32,

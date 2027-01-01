@@ -21,8 +21,12 @@ mod scanout;
 pub(crate) mod shadow;
 #[cfg(not(test))]
 mod scene;
+mod pointer;
+mod samples;
 #[cfg(not(test))]
 mod card;
+#[cfg(feature = "desktop-proof")]
+pub(crate) mod cost;
 #[cfg(not(test))]
 mod glass;
 #[cfg(not(test))]
@@ -62,6 +66,19 @@ pub struct DragImageOverlay {
     pub last_drawn: bool,
 }
 
+impl DragImageOverlay {
+    /// Hotspots are signed offsets supplied by the source. Keep even a
+    /// completely off-screen overlay representable through right()/bottom().
+    pub(crate) fn bounds(&self, x: i32, y: i32) -> Rect {
+        Rect::new(
+            x.saturating_sub(self.hot_x).min(i32::MAX - self.image_w as i32),
+            y.saturating_sub(self.hot_y).min(i32::MAX - self.image_h as i32),
+            self.image_w,
+            self.image_h,
+        )
+    }
+}
+
 // Output is accessed only from the compositor thread; the raw fb_ptr is
 // not Send/Sync by default but the rest of the compositor already
 // asserts the same invariant for its own fb_ptr field.
@@ -72,6 +89,7 @@ pub struct Compositor {
     pub(crate) glass: glass::Glass,
     #[cfg(not(test))]
     gpu_scene: scene::Scene,
+    pointer: pointer::Pointer,
     /// Framebuffer pointer (MMIO VRAM mapped at 0x20000000)
     pub(crate) fb_ptr: *mut u32,
     pub(crate) fb_width: u32,
@@ -168,6 +186,7 @@ impl Compositor {
             glass: glass::Glass::new(),
             #[cfg(not(test))]
             gpu_scene: scene::Scene::new(),
+            pointer: pointer::Pointer::default(),
             fb_ptr,
             fb_width: logical_w,
             fb_height: logical_h,

@@ -93,6 +93,12 @@ pub mod skylight;
 mod viaduct;
 #[path = "mesh/rubble.rs"]
 mod rubble;
+#[path = "mesh/bole.rs"]
+mod bole;
+#[path = "mesh/crowns.rs"]
+mod crowns;
+#[path = "mesh/limbs.rs"]
+mod limbs;
 #[path = "mesh/oak.rs"]
 mod oak;
 #[path = "mesh/spruce.rs"]

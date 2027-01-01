@@ -739,6 +739,19 @@ pub fn set_write_range(disk_id: u8, start_lba: u64, sector_count: u64) {
     );
 }
 
+/// Temporarily restrict a private test disk, restoring even an unset range.
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) fn with_test_write_range<T>(disk: u8, start: u64, count: u64, run: impl FnOnce() -> T) -> T {
+    let i = disk as usize;
+    let old_start = WRITE_RANGE_START[i].load(Ordering::Acquire);
+    let old_end = WRITE_RANGE_END[i].load(Ordering::Acquire);
+    set_write_range(disk, start, count);
+    let result = run();
+    WRITE_RANGE_START[i].store(old_start, Ordering::Release);
+    WRITE_RANGE_END[i].store(old_end, Ordering::Release);
+    result
+}
+
 #[inline]
 pub fn write_range_allows(disk_id: u8, lba: u32, count: u32) -> bool {
     let idx = disk_id as usize;

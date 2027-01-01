@@ -107,9 +107,34 @@ end:
 #ifdef ANYOS_D3D11_IDR
 int anyos_d3d11_test(U profile,U vendor,U device,const Payload *input,U count,
                      const unsigned char *reference,U size) {
-    if (profile>=3 || !vendor || !device || count!=(profile ? 3u : 4u) ||
-        !reference || !input || size!=17766u*(profile==2 ? 2u : 1u)) return 0;
-    Request request={profile,vendor,device,input,count,reference,size,0};
+    if (profile>=3 || !vendor || !device || !reference || !input) return 0;
+    U buffers=profile ? HEVC_BUFFERS : AVC_BUFFERS;
+    U frames=1;
+    if (count!=buffers) {
+        if (!profile) frames=count==AVC_REPLAY_FRAMES*AVC_BUFFERS ? AVC_REPLAY_FRAMES : AVC_FRAMES;
+        else if (count==HEVC_RESTART_FRAMES*HEVC_BUFFERS) frames=HEVC_RESTART_FRAMES;
+        else frames=count==HEVC_CRA_FRAMES*HEVC_BUFFERS ? HEVC_CRA_FRAMES : HEVC_FRAMES;
+    }
+    U avc_pixels=frames==1 ? AVC_VISIBLE_WIDTH*AVC_VISIBLE_HEIGHT : AVC_WIDTH*AVC_HEIGHT;
+    U frame_size=profile ? HEVC_SAMPLES*(profile==2 ? 2u : 1u) : avc_pixels*3/2;
+    if (count!=frames*buffers || size!=frames*frame_size) return 0;
+    if (!profile && !avc_chain(input,frames)) return 0;
+    for (U i=0;i<frames;i++) {
+        const Payload *parts=input+i*buffers;
+        if (!valid_picture(parts,buffers)) return 0;
+        if (profile && !hevc_layout(parts,profile)) return 0;
+        if (!profile) {
+            // valid_picture bounds every short control and its start code.
+            U expected=i%AVC_FRAMES ? 1 : 5;
+            for (U j=0;j<parts[2].size;j+=10) {
+                U nal=parts[3].data[read_le32(parts[2].data+j)+3];
+                if ((nal&0x9f)!=expected || !(nal&0x60)) return 0;
+            }
+        }
+    }
+    U layers=frames==1 ? 1 : 2;
+    if (profile && !hevc_layers(input,frames,&layers)) return 0;
+    Request request={profile,vendor,device,input,buffers,frames,layers,reference,frame_size,0};
 #else
 static int run(void) {
 #endif

@@ -23,6 +23,7 @@ pub mod model;
 pub mod names;
 pub mod nvidia;
 pub mod products;
+pub mod sight;
 pub mod windows;
 
 fn t(en: &'static str, german: &'static str) -> &'static str {

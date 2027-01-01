@@ -598,3 +598,42 @@ fn read_file_rejects_bad_event_handles_before_advancing_position() {
     assert_eq!(events::close(foreign), OK);
     context::OTHER.set(false);
 }
+
+#[test]
+fn an_event_may_bring_a_descriptor_but_no_broken_one() {
+    let descriptor = [1u8, 0, 4, 0, 0, 0, 0, 0];
+    let broken = [7u8; 8];
+    let mut given = [48, 0, 0, 0x200, descriptor.as_ptr() as u64, 0];
+    let mut out = 0;
+    unsafe {
+        assert_eq!(events::create(&mut out, WAIT, given.as_ptr().cast(), 0, 0), 0);
+        assert_ne!(out, 0);
+        assert_eq!(events::close(out), 0);
+        given[4] = broken.as_ptr() as u64;
+        out = 0;
+        assert_eq!(events::create(&mut out, WAIT, given.as_ptr().cast(), 0, 0), 0xc000_0079);
+        assert_eq!(out, 0);
+    }
+}
+
+#[test]
+fn a_permanent_event_keeps_its_name_and_state_without_a_handle() {
+    let text: Vec<_> = "\\BaseNamedObjects\\anyos-permanent".encode_utf16().collect();
+    let name = counted(&text);
+    let (mut out, mut again) = (0, 0);
+    unsafe {
+        // OBJ_KERNEL_HANDLE, OBJ_OPENIF and OBJ_PERMANENT, as Intel's driver asks
+        let given = attrs(&name, 0x290);
+        assert_eq!(events::create(&mut out, WAIT, given.as_ptr().cast(), 0, 1), 0);
+        assert_eq!(events::close(out), 0);
+        assert_eq!(events::open(&mut again, WAIT, attrs(&name, 0x200).as_ptr().cast()), 0);
+        check(events::get(again, 0).unwrap().ptr(), 0, 1);
+        let object = events::reference(again, 0).unwrap();
+        assert_eq!(events::close(again), 0);
+        assert_eq!(events::adjust(object, false), Some(0));
+        assert_eq!(events::create(&mut out, WAIT, given.as_ptr().cast(), 0, 0), 0x4000_0000);
+        assert_eq!(events::close(out), 0);
+        assert_eq!(events::end(context::domain().unwrap()), 1);
+        assert_eq!(events::open(&mut again, WAIT, given.as_ptr().cast()), MISSING);
+    }
+}

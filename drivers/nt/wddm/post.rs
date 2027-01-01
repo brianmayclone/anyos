@@ -65,8 +65,12 @@ pub(super) fn begins(at: Place, picture: Option<(Option<Place>, u64, u32, u32, u
 }
 /// For a driver that asks for it. Nothing but zeros if this card does not have it.
 pub(super) fn firmware(at: Place) -> Information {
-    let all = FIRMWARE.lock();
-    all.as_ref().filter(|(place, _)| *place == at && desktop::from_firmware()).map_or_else(Information::default, |(_, i)| *i)
+    let found = *FIRMWARE.lock();
+    // As with a card that is not the first one: there a picture was seen.
+    let hides = cfg!(feature = "display-own-output-test");
+    let told = found.filter(|(place, _)| *place == at && desktop::from_firmware() && !hides).map_or_else(Information::default, |(_, i)| i);
+    crate::serial_println!("NT display: the driver asks for the picture of the firmware and hears {:x?}", told);
+    told
 }
 /// `inside`: whether this range is memory of the card
 pub(super) fn left(at: Place, what: &Information, inside: impl Fn(u64, u64) -> bool) {

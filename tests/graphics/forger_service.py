@@ -38,7 +38,7 @@ from run import check
 FOLDER = "/System/var/wxe/drive_c/anyos-test/"
 FPS = re.compile(rb"\[forger/fps\][^\r\n]*? fps=(\d+) hw=(\d) game=1 size=(\d+x\d+) worst=(\d+)")
 BROKEN = re.compile(rb"EXCEPTION:|Thread Crash Report|PANIC|\[vulkan\] no device[^\r\n]*|\[vulkan\] [^\r\n]* failed: [^\r\n]*|"
-                    rb"GPU \w+ failed, using software|Graphics service: ended, Vulkan is unavailable")
+                    rb"GPU \w+ failed, using software|Graphics service: ended")
 # A view that stands still: the sun barely moves, and it is a clear day.
 OPTIONS = "--showcase --fps-log --seed=164 --hour=11 --day=86400 --season=1 --weather=0 --size=800x600"
 
@@ -56,6 +56,32 @@ def files_of(way, args, work):
     return [(args.service, "/System/bin/graphics-service.exe"), (args.as_card, FOLDER + "driver.dll"),
             (args.driver, FOLDER + "real.dll"), (about, FOLDER + "driver.json"),
             (running, "/System/Drivers/nt.test")]
+
+
+def showcase_failure(line, text, hardware):
+    """Check only the current Windows proof. The card runner matches the name to the PCI ID."""
+    words = line.lower().replace("\\", "/").split()
+    if not any(w.rsplit("/", 1)[-1] == "proof-forger.exe" for w in words):
+        return ""
+    cards = re.findall(rb'PROOF Forger card "([^"\r\n]+)" OpenGL', text)
+    if len(cards) != 1 or re.findall(rb"PROOF Forger graphics ([^\r\n]+)", text) != cards:
+        return "missing or inconsistent Forger renderer"
+    if hardware and re.search(rb"llvmpipe|softpipe|swrast|swiftshader|software rasterizer", cards[0], re.I):
+        return "Forger selected a software renderer"
+    if re.search(rb"compositor: GPU fallback|GPU draw failed|GPU picture failed, using software", text):
+        return "GPU failed during Forger"
+    rates = re.findall(rb"PROOF Forger speed: median (\d+) pictures per second \((\d+) to (\d+)\), "
+                       rb"slowest picture (\d+) ms, (\d+) reports", text)
+    if len(rates) != 1:
+        return "missing or ambiguous Forger timing"
+    median_fps, low, high, worst, reports = map(int, rates[0])
+    if not (low <= median_fps <= high and median_fps and worst and reports):
+        return "invalid Forger timing"
+    if b"PROOF Forger FAIL" in text or not re.search(rb"PROOF Forger PASS\b", text):
+        return "Forger did not pass"
+    if re.findall(rb"wxe run: process \d+ exited with (-?\d+)", text) != [b"0"]:
+        return "Forger proof did not exit cleanly"
+    return ""
 
 
 def measure(guest, warm=10, seconds=16, limit=180):

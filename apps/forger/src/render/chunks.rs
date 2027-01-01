@@ -228,7 +228,13 @@ impl Renderer {
             // Unknown to the shader of the lower quality, which ignores it.
             let still = gl::get_uniform_location(self.block_program, "uStill");
             gl::uniform1f(still, 0.0);
-            self.draw_triangles(self.movers_vbo, 0, count as i32);
+            if self.living.is_some() {
+                for (from, count) in self.movers.grains.others(count) {
+                    self.draw_triangles(self.movers_vbo, from as i32, count as i32);
+                }
+            } else {
+                self.draw_triangles(self.movers_vbo, 0, count as i32);
+            }
             gl::uniform1f(still, 1.0);
             self.phases.mark(13);
         }

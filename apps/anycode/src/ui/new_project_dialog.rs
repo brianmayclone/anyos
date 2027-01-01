@@ -168,7 +168,8 @@ pub fn show() {
     let make = move || {
         let template = choice.borrow().template;
         if let Some(tools) = template.tools.filter(|_| !crate::logic::linux_base::ready()) {
-            ui::Control::from_id(error_id).set_text(t("Install the tools for this project first."));
+            // Install Tools reports progress and errors. Its result can outlive this dialog.
+            ui::Control::from_id(error_id).set_text("");
             return super::workloads_dialog::offer(tools);
         }
         let name = read_string(name_id);

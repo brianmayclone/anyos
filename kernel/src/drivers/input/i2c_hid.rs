@@ -69,6 +69,20 @@ pub fn is_available() -> bool {
     device_count() != 0
 }
 
+/// The user has switched the touchpads off. They are still read, because one
+/// that is not would hold its interrupt line.
+static OFF: AtomicBool = AtomicBool::new(false);
+/// Whether the touchpads are on. None if no touchpad works here.
+pub(crate) fn switched_on() -> Option<bool> {
+    is_available().then(|| !on(&OFF))
+}
+pub(crate) fn switch(to: bool) -> Option<bool> {
+    if is_available() {
+        OFF.store(!to, Ordering::Release);
+    }
+    switched_on()
+}
+
 /// Fresh starts in a row for a device that fails right away again
 const RESTARTS: u32 = 5;
 const STABLE_S: u32 = 10;
@@ -415,6 +429,7 @@ fn run_device(
     let mut errors = 0;
     let mut burst = 0;
     let mut last = 0;
+    let mut pace = event::Pace::new();
     line.arm();
     loop {
         if HOLD.load(Ordering::Acquire) {
@@ -423,7 +438,7 @@ fn run_device(
         let Some(ready) = line.take() else { break };
         if !ready {
             burst = 0;
-            sleep(4);
+            sleep(pace.rest(pit::real_ms_since_boot()));
             continue;
         }
         // A stuck line can continuously deliver even syntactically valid
@@ -452,6 +467,13 @@ fn run_device(
                     pointer.reset_motion();
                 }
                 last = now;
+                pace.report(now);
+                if on(&OFF) {
+                    pointer.reset_motion();
+                    super::mouse::inject_relative(0, 0, 0, 0, &mut buttons);
+                    line.arm();
+                    continue;
+                }
                 let screen = super::vmmouse::get_screen_size_pub();
                 if let Some((dx, dy, dz, b)) = pointer.decode(data, screen) {
                     MOVED.store(true, Ordering::Relaxed);

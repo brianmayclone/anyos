@@ -112,6 +112,8 @@ pub struct Plan {
     pub height: u32,
     /// Pictures in a second, as a fraction
     pub refresh: (u32, u32),
+    /// The signal, for the log
+    pub signal: String,
 }
 impl Plan {
     /// The mode closest to a wanted size
@@ -132,8 +134,8 @@ impl Plan {
         // What is left open depends on the pinned modes.
         modes(driver, &network)?;
         supported(driver, &network)?;
-        let refresh = network.refresh();
-        Ok(Self { network, source, target, width: picture.width, height: picture.height, refresh })
+        let (refresh, signal) = (network.refresh(), format!("{}, of this size:{}", network.signal(), network.others()));
+        Ok(Self { network, source, target, width: picture.width, height: picture.height, refresh, signal })
     }
     /// From here on the picture of before is gone.
     pub fn start(self, driver: &impl Driver, primary: Option<Primary>) -> Result<Screen, String> {
@@ -164,6 +166,11 @@ impl Screen {
     /// Set the mode closest to a wanted size on an output.
     pub fn start(driver: &impl Driver, source: u32, target: u32, wanted: (u32, u32)) -> Result<Self, String> {
         Plan::new(driver, source, target, wanted)?.start(driver, None)
+    }
+
+    /// Its source and its target
+    pub fn ends(&self) -> (u32, u32) {
+        (self.source, self.target)
     }
 
     /// The picture has the size of the screen, and the changes are inside.

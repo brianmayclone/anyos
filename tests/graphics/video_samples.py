@@ -229,32 +229,44 @@ def reference_pocs(clip, order):
     if len(slices) != len(order):
         raise ValueError(f"Expected one slice per packet in {clip.name}")
     result = bytearray()
+    rps = bytearray()
     seen = set()
     for index, header in enumerate(slices):
-        fields = {key: int(value) for key, value in re.findall(
-            r"\b([a-z0-9_]+(?:\[\d+\])?)\s+[01]+\s*=\s*(\d+)\s*$", header, re.MULTILINE)}
+        entries = re.findall(
+            r"\b([a-z0-9_]+(?:\[\d+\])?)\s+([01]+)\s*=\s*(\d+)\s*$", header, re.MULTILINE)
+        fields = {key: int(value) for key, _, value in entries}
+        lengths = {key: len(bits) for key, bits, _ in entries}
         refs = []
-        if fields["nal_unit_type"] in (19, 20):
+        kind = fields["nal_unit_type"]
+        set_bits = 0
+        if kind in (19, 20):
             poc = 0
         else:
             poc = fields["slice_pic_order_cnt_lsb"]
             if fields["short_term_ref_pic_set_sps_flag"]:
                 raise ValueError(f"Expected slice-local references in {clip.name}")
+            # Count the actual syntax bits reported by FFmpeg, excluding the
+            # preceding SPS selector and including unused pictures.
+            set_bits = lengths["num_negative_pics"] + lengths["num_positive_pics"]
             # Each group starts at the current POC. Even unused entries
             # contribute to the cumulative offset of subsequent pictures.
             for group, sign, count in (("s0", -1, fields["num_negative_pics"]),
                                        ("s1", 1, fields["num_positive_pics"])):
                 ref = poc
                 for i in range(count):
-                    ref += sign * (fields[f"delta_poc_{group}_minus1[{i}]"] + 1)
-                    if fields[f"used_by_curr_pic_{group}_flag[{i}]"]:
+                    delta = f"delta_poc_{group}_minus1[{i}]"
+                    used = f"used_by_curr_pic_{group}_flag[{i}]"
+                    set_bits += lengths[delta] + lengths[used]
+                    ref += sign * (fields[delta] + 1)
+                    if fields[used]:
                         refs.append(ref)
         # These fixtures have consecutive POCs from zero without wrap.
         if poc != order.index(index) or not seen.issuperset(refs):
             raise ValueError(f"Unexpected POC or references in {clip.name} packet {index}")
         seen.add(poc)
         result.extend(struct.pack(f"<iB{len(refs)}i", poc, len(refs), *refs))
-    return result
+        rps.extend(struct.pack(f"<HBBi{len(refs)}i", set_bits, kind, len(refs), poc, *refs))
+    return result, rps
 
 
 def raw_frames(clip, fmt, count, frame_bytes):
@@ -269,21 +281,23 @@ def raw_frames(clip, fmt, count, frame_bytes):
     return [raw[i:i + frame_bytes] for i in range(0, len(raw), frame_bytes)]
 
 
-def open_gop(work):
+def open_gop(work, *, cases=(("og8", "Main", "yuv420p", 128, 96),
+                             ("og10", "Main 10", "yuv420p10le", 128, 96)),
+             planar_only=False):
     """IDR through the packet preceding the second CRA, in decode order."""
     files = []
-    for name, profile, pixels in (("og8", "Main", "yuv420p"),
-                                  ("og10", "Main 10", "yuv420p10le")):
+    for name, profile, pixels, width, height in cases:
+        dimensions = f"{width}x{height}"
         clip = work / f"{name}.mp4"
         subprocess.run([
             "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
-            "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-frames:v", "21",
+            "-f", "lavfi", "-i", f"testsrc2=size={dimensions}:rate=8", "-frames:v", "21",
             "-c:v", "libx265", "-threads", "1", "-pix_fmt", pixels,
             "-profile:v", profile.lower().replace(" ", ""), "-tag:v", "hvc1",
             "-x265-params", "repeat-headers=0:pools=none:wpp=0:frame-threads=1:log-level=error:"
             "open-gop=1:keyint=8:min-keyint=8:scenecut=0:bframes=3:b-adapt=0", clip,
         ], check=True)
-        _, _, cfg, _, _ = read_sample(clip, profile, pixels, "128x96", "hvc1", False)
+        _, _, cfg, _, _ = read_sample(clip, profile, pixels, dimensions, "hvc1", False)
         packets = json.loads(subprocess.check_output([
             "ffprobe", "-v", "error", "-select_streams", "v:0",
             "-show_entries", "packet=pos,size,pts,dts", "-of", "json", clip,
@@ -338,22 +352,25 @@ def open_gop(work):
         if seek != index - cra_index - suppressed or seek != 5 or index - suppressed != 10:
             raise ValueError(f"Unexpected CRA presentation order in {clip.name}")
         print(f"{name} open GOP packets={index} suppressed={suppressed} seek={seek}", flush=True)
-        refs = reference_pocs(clip, order)
+        refs, rps = reference_pocs(clip, order)
         # Decode the entire clip in presentation order. The packet preceding
         # a CRA need not correspond to the last displayed frame before it.
-        frame_bytes = 128 * 96 * 3 // 2 * (2 if pixels == "yuv420p10le" else 1)
-
+        frame_bytes = width * height * 3 // 2 * (2 if pixels == "yuv420p10le" else 1)
         if len(frames) != 21:
             raise ValueError(f"Unexpected frame count in {clip.name}")
         visible = raw_frames(clip, pixels, len(frames), frame_bytes)
-        converted = raw_frames(clip, "p010le" if pixels == "yuv420p10le" else "nv12",
-                               len(frames), frame_bytes)
         planar = b"".join(visible[display] for display, _ in selected)
-        planes = b"".join(converted[display] for display, _ in sorted(selected, key=lambda p: p[1]))
-        if len(planar) != 13 * frame_bytes or len(planes) != len(planar):
+        if len(planar) != 13 * frame_bytes:
             raise ValueError(f"Unexpected comparison fixture length in {clip.name}")
-        for suffix, payload in (("cfg", cfg), ("gop", gop), ("order", order), ("refs", refs),
-                                ("planar", planar), ("planes", planes)):
+        outputs = [("cfg", cfg), ("gop", gop), ("order", order), ("planar", planar), ("rps", rps)]
+        if not planar_only:
+            converted = raw_frames(clip, "p010le" if pixels == "yuv420p10le" else "nv12",
+                                   len(frames), frame_bytes)
+            planes = b"".join(converted[display] for display, _ in sorted(selected, key=lambda p: p[1]))
+            if len(planes) != len(planar):
+                raise ValueError(f"Unexpected two-plane fixture length in {clip.name}")
+            outputs.extend((("refs", refs), ("planes", planes)))
+        for suffix, payload in outputs:
             path = work / f"{name}.{suffix}"
             path.write_bytes(payload)
             files.append((path, "/System/bin/" + path.name))

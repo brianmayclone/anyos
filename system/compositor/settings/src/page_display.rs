@@ -19,7 +19,8 @@ use ui::Widget;
 
 use crate::layout;
 
-mod graphics_card;
+mod driver_notice;
+pub(crate) mod graphics_card;
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -63,6 +64,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         "",
     );
 
+    driver_notice::build(&panel);
     build_look_card(&panel);
     crate::page_display_multimon::build(&panel);
 

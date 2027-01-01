@@ -19,10 +19,18 @@ pub struct File {
     /// The losses that the user knows about
     agreed: Vec<&'static str>,
     title: String,
+    /// It belongs to a document of another program
+    pub embedded: Option<crate::embedded::Embedded>,
 }
 
 impl File {
+    pub fn is_at(&self, path: &str) -> bool {
+        self.path == path
+    }
     pub fn name(&self) -> String {
+        if self.embedded.is_some() {
+            return t("Table in a Document").into();
+        }
         match (self.path.as_str(), self.suggestion.as_str()) {
             ("", "") => t("Untitled").into(),
             ("", name) => name.into(),
@@ -57,6 +65,11 @@ fn start(book: Workbook, file: File) {
 
 pub fn new() {
     unless_unsaved(|| start(crate::empty_book(), File::default()));
+}
+
+/// An empty workbook for a file that is not there yet.
+pub fn begin(path: String) {
+    start(crate::empty_book(), File { path, ..File::default() });
 }
 
 /// Goes on at once, or after the user has saved or given up the changes.
@@ -95,6 +108,7 @@ fn trouble(trouble: Trouble, name: &str) {
         Trouble::Damaged => "{} is damaged and cannot be opened.",
         Trouble::TooLarge => "{} is too large for this program.",
         Trouble::TooOld => "{} comes from Excel 95 or an older version and cannot be opened.",
+        Trouble::OldNumbers => "{} comes from Numbers '09 or an older version and cannot be opened.",
         Trouble::Password => "{} is protected with a password and cannot be opened.",
     }, &[&name]));
 }
@@ -224,6 +238,9 @@ fn write(path: String, format: &Format, agreed: Vec<&'static str>, then: impl Fn
     // The old file stays until the new one is complete.
     if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
         return question::complain(t(error.save_message()));
+    }
+    if !crate::embedded::hand_over() {
+        return;
     }
     if path != a.file.path {
         a.file.losses.clear();

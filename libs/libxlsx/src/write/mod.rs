@@ -5,6 +5,7 @@ mod comments;
 mod drawing;
 mod extras;
 mod kept;
+mod pivot;
 mod sheet;
 mod strings;
 mod styles;

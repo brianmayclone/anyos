@@ -800,3 +800,30 @@ fn scripts_see_the_page_without_its_scrollbar() {
         assert_eq!(view.get_title().as_deref(), Some(&*alloc::format!("900,{page},{page},{page},{page}")));
     }
 }
+
+#[test]
+fn an_image_that_arrives_late_reaches_tiles_that_are_already_drawn() {
+    for (kind, style) in [
+        ("background", "background:url(late.png)"),
+        ("border", "border:10px solid #000;border-image:url(late.png) 1 fill"),
+        ("mask", "background:#0f0;mask-image:url(late.png)"),
+    ] {
+        let mut view = WebView::new_headless(300, 200);
+        view.set_html_no_js(&format!(
+            "<style>body{{margin:0}}div{{box-sizing:border-box;margin-top:900px;height:60px;{style}}}</style><body><div></div><p style=height:900px></p>"
+        ));
+        finish_layout(&mut view);
+        let pixel = |view: &WebView| {
+            let mut pixels = vec![0; view.page_width as usize * 200];
+            view.snapshot_viewport_pixels(&mut pixels, view.page_width as usize, 200, 850);
+            pixels[view.page_width as usize * 80 + 150]
+        };
+        view.render_viewport_at(850);
+        assert_ne!(pixel(&view), 0xff00ff00, "{kind} before");
+        // The reader is elsewhere when it arrives. The page keeps its layout.
+        view.render_viewport_at(0);
+        assert!(!view.add_image_and_get_layout_effect("late.png", vec![0xff00ff00; 9], 3, 3));
+        view.render_viewport_at(850);
+        assert_eq!(pixel(&view), 0xff00ff00, "{kind} after");
+    }
+}

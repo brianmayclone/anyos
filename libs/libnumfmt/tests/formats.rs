@@ -70,6 +70,21 @@ fn typed() {
 }
 
 #[test]
+fn numbers_as_they_are_shown() {
+    for (number, code, rounded) in [
+        (2.49, "0.0", 2.5), (2.345, "0.00", 2.35), (-2.345, "#,##0.00", -2.35), (0.12345, "0.0%", 0.123), (1234567.0, "#,##0,", 1235000.0), (1234567.0, "0.0,,", 1200000.0),
+        (123456.0, "0.00E+00", 123000.0), (123456.0, "##0.0E+0", 123500.0), (0.4, "0", 0.0), (1e20, "0.00", 1e20), (2.5, "0.00 \"€\"", 2.5), (-1.26, "0.0;(0.00)", -1.26), (0.1 + 0.2, "0.00", 0.3), (-2.52, "# ?/?", -2.5), (0.2, "# ?/4", 0.25),
+        // No fixed count of digits
+        (1.23456789, "General", 1.23456789), (46387.123456, "dd.mm.yyyy", 46387.123456), (2.49, "@", 2.49), (2.49, "\"x\"", 2.49),
+    ] {
+        assert_eq!(libnumfmt::as_shown(number, code), rounded, "{number} {code}");
+        // It looks the same as before
+        let locale = Locale::of("en");
+        assert_eq!(show(number, code, locale, false), show(rounded, code, locale, false), "{number} {code}");
+    }
+}
+
+#[test]
 fn anything_may_come() {
     let letters: Vec<char> = "0#?.,%E+-/@;\"\\_*[]$hmsyd AMPGeneral€é:()19".chars().collect();
     let mut seed = 3u64;
@@ -83,6 +98,7 @@ fn anything_may_come() {
         for language in ["en", "de"] {
             show(number, &code, Locale::of(language), false);
             show_text("x", &code);
+            libnumfmt::as_shown(number, &code);
             input::read(&code, Locale::of(language), 46387);
         }
     }

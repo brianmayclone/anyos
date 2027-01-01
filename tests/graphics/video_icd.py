@@ -14,7 +14,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import build_windows_graphics_service as service
 from run import check
-from video_samples import header_reader
+from video_samples import header_reader, reference_avc_headers
 
 
 def dxva_reference(annex_b):
@@ -92,7 +92,13 @@ def avc_chain_reference(clip):
         raise ValueError("Expected one AVC reference and four-bit frame numbers")
     gop = clip.with_suffix(".gop").read_bytes()
     result = bytearray()
-    for i in range(19):
+    original = gop
+    for job in range(38):
+        i = job % 19
+        if job == 19:
+            if gop:
+                raise ValueError("Unexpected trailing AVC chain samples")
+            gop = original
         if len(gop) < 4:
             raise ValueError("Missing AVC chain sample")
         size = int.from_bytes(gop[:4], "little")
@@ -114,14 +120,14 @@ def avc_chain_reference(clip):
         data, controls = dxva_reference(annex_b)
 
         picture = bytearray(template)
-        picture[4] = i % 2  # CurrPic alternates between two surfaces.
-        struct.pack_into("<I", picture, 12, i + 1)
+        picture[4] = job % 2  # CurrPic alternates between two surfaces.
+        struct.pack_into("<I", picture, 12, job + 1)
         struct.pack_into("<ii", picture, 32, 2 * i, 2 * i)
         struct.pack_into("<H", picture, 214, i % 16)
         if i:
             prev = i - 1
             picture[7] &= 0x7f  # clear IntraPicFlag
-            picture[16] = prev % 2
+            picture[16] = (job - 1) % 2
             struct.pack_into("<ii", picture, 40, 2 * prev, 2 * prev)
             struct.pack_into("<H", picture, 176, prev % 16)
             struct.pack_into("<I", picture, 208, 3)  # both reference fields
@@ -196,10 +202,14 @@ def hevc_picture_reference(clip):
 
 
 def build(work, fixtures):
+    from video_hevc_large import generate
     work.mkdir()
+    generate(fixtures, picture_reference=hevc_picture_reference)
     (fixtures / "avcp.dxchain").write_bytes(avc_chain_reference(fixtures / "avcp.mp4"))
     for name in ("hevc", "main10"):
         (fixtures / f"{name}.picture").write_bytes(hevc_picture_reference(fixtures / f"{name}.mp4"))
+    _, sps = reference_avc_headers(fixtures / "avc.mp4")
+    (fixtures / "avc.level").write_bytes(bytes([sps[0]]))
     (fixtures / "avc.picture").write_bytes(avc_picture_reference(fixtures / "avc.mp4"))
     for name in ("avc", "hevc", "main10"):
         # Strip the coded right/bottom padding from the FFmpeg reference.
@@ -210,6 +220,7 @@ def build(work, fixtures):
         tight = b"".join(planes[y*128*step:(y*128+126)*step]
                          for y in (*range(94), *range(96, 96+47)))
         (fixtures / f"{name}.tight").write_bytes(tight)
+    for name in ("avc", "hevc", "main10", "still8", "still10"):
         data, controls = dxva_reference((fixtures / f"{name}.idr").read_bytes())
         (fixtures / f"{name}.dxva").write_bytes(data)
         (fixtures / f"{name}.short").write_bytes(controls)
@@ -273,6 +284,8 @@ def check_guest(guest, output, exe):
     for name in ("avc", "hevc", "main10"):
         marker = f"ICD model {name} DXVA bytes=matched controls=matched decoded=0"
         check(marker.encode() in model, f"Missing DXVA packet comparison for {name}")
+        marker = f"ICD model {name} DXVA Vulkan slices=matched decoded=0"
+        check(marker.encode() in model, f"Missing DXVA to Vulkan comparison for {name}")
         marker = f"ICD model {name} D3D11 submission=matched short=aborted decoded=0"
         check(marker.encode() in model, f"Missing D3D11 transfer or cleanup check for {name}")
     for name in ("hevc", "main10"):
@@ -282,16 +295,31 @@ def check_guest(guest, output, exe):
           "Missing AVC DXVA picture and flat matrix comparison")
     check(b"ICD model avcp DXVA frames=19 wrap=1 gap=rejected decoded=0" in model,
           "Missing AVC DXVA chain and gap comparison")
+    check(b"ICD model avcp replay frames=38 eos=2 feedback=continuous decoded=0" in model,
+          "Missing AVC replay and end marker checks")
     check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
-    for name in ("avc", "hevc", "main10"):
+    for name in ("hevc", "main10", "og8", "og10"):
+        check(f"ICD model {name} D3D11 320x192 samples=92160 decoded=0".encode() in model,
+              f"Missing large D3D11 verification for {name}")
+    for name in ("og8", "og10"):
+        marker = f"ICD model {name} D3D11 frames=13 order=matched short=aborted decoded=0"
+        check(marker.encode() in model, f"Missing HEVC sequence transfer for {name}")
+        seek = f"ICD model {name} CRA frames=5 skipped=3 eos=drained decoded=0"
+        check(seek.encode() in model, f"Missing CRA and end-of-stream check for {name}")
+        replay = f"ICD model {name} replay frames=18 feedback=continuous decoded=0"
+        check(replay.encode() in model, f"Missing HEVC in-session restart for {name}")
+    for name in ("avc", "hevc", "main10", "avcp", "og8", "og10", "og8-seek", "og10-seek",
+                 "og8-replay", "og10-replay", "avcp-replay"):
         negative = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
         (output / f"d3d11-{name}.log").write_bytes(negative)
         check(b"D3D11 FAIL decoded=0" in negative and b"decoded=1" not in negative
               and b"VIDEO11 no unique hardware adapter" in negative,
               f"D3D11 {name} did not reject standard VGA")
-    wrong = guest.command(command + "/video-d3d11 og8 1414:008c", expected_status=1)
-    check(b"D3D11 invalid fixture" in wrong, "D3D11 accepted a clip selector")
+    for name in ("dxva-avc", "hd8", "og8x", "avcp-seek", "og10-seek-seek", "avc-replay", "og8-seek-replay"):
+        wrong = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
+        check(b"D3D11 invalid fixture" in wrong and b"VIDEO11" not in wrong,
+              f"D3D11 accepted invalid selector {name}")
     bad = guest.command(command + "/video-d3d11 avc 1414:008c extra", expected_status=1)
     check(b"D3D11 invalid arguments" in bad, "D3D11 accepted trailing arguments")
     bad = guest.command(command + "/video og8 1234:5678 bad.json", expected_status=1)
@@ -301,7 +329,19 @@ def check_guest(guest, output, exe):
     unknown = guest.command(command + "/video avcx 1234:5678 bad.json", expected_status=1)
     check(b"VIDEO invalid profile" in unknown and b"PROOF" not in unknown,
           "Unknown profile reached the manifest loader")
-    for name in ("avc", "og10", "avcp"):
+    for name in ("og8", "og10", "hd8"):
+        check(f"ICD model {name} HEVC rps=matched frames=13 decoded=0".encode() in model,
+              f"Missing FFmpeg reference set comparison for {name}")
+        marker = f"ICD model {name} Vulkan HEVC commands=26 distinct=13 coincide=13 decoded=0".encode()
+        check(model.count(marker) == 1, f"Expected exactly one Vulkan HEVC command check for {name}")
+    for name in ("hevc", "main10", "og8", "og10", "hd8"):
+        check(f"ICD model {name} large validated decoded=0".encode() in model,
+              f"Missing large HEVC model verification for {name}")
+    check(b"ICD model avc NV12 visible=17766 padding=zero decoded=0" in model,
+          "Missing AVC NV12 export and margin check")
+    check(b"ICD model dxva-avc parameters=matched decoded=0" in model,
+          "Missing AVC DXVA to Vulkan parameter verification")
+    for name in ("avc", "og10", "avcp", "hd8", "dxva-avc"):
         result = guest.command(command + f"/video {name} 1234:5678 C:/video-test/cpu.json",
                                expected_status=1)
         (output / f"service-cpu-{name}.log").write_bytes(result)

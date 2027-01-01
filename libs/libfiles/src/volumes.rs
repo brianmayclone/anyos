@@ -175,7 +175,7 @@ fn on_exfat(mounts: &str, path: &str) -> Option<bool> {
 }
 
 // Other filesystems can report Unix bits in the same stat field.
-pub(crate) fn native_copy(mounts: &str, src: &str, dst: &str) -> Option<bool> {
+pub fn native_copy(mounts: &str, src: &str, dst: &str) -> Option<bool> {
     Some(on_exfat(mounts, src)? && on_exfat(mounts, dst)?)
 }
 
@@ -193,7 +193,7 @@ fn ask_mounts(check: impl Fn(&str) -> bool) -> bool {
 }
 
 #[cfg(not(test))]
-pub(crate) fn with_mounts<T>(check: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+pub fn with_mounts<T>(check: impl FnOnce(&str) -> Option<T>) -> Option<T> {
     // list_mounts reserves one byte for NUL. A full buffer may omit a mount.
     read_mounts(|mounts| if mounts.len() < MOUNT_BUFFER - 1 { check(mounts) } else { None })?
 }

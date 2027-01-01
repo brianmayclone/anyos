@@ -43,6 +43,18 @@ pub(super) fn give_back<P>(pages: Vec<P>, mut foreign: Option<Foreign>, stay: bo
     }
 }
 
+/// What the driver allows and prefers, each kind once, for tests of the speed of a card
+#[cfg(feature = "display-real-card-test")]
+fn tell_wish(info: &AllocationInfo) {
+    static TOLD: crate::sync::spinlock::Spinlock<Vec<(u32, u32)>> = crate::sync::spinlock::Spinlock::new(Vec::new());
+    let wish = (info.segments, info.preferred);
+    let mut told = TOLD.lock();
+    if told.len() < 32 && !told.contains(&wish) {
+        told.push(wish);
+        crate::serial_println!("NT display: memory in segments {:#x}, preferred {:#x}", wish.0, wish.1);
+    }
+}
+
 impl<G: Ground> Engine<G> {
     pub(super) fn hold_pages(
         &mut self, owner: u32, info: &AllocationInfo, foreign: &mut Option<Foreign>,
@@ -56,14 +68,14 @@ impl<G: Ground> Engine<G> {
     fn hold_kind(
         &mut self, owner: u32, info: &AllocationInfo, foreign: &mut Option<Foreign>, whole: bool,
     ) -> Result<u32> {
-        // Bit 0 stands for segment 1, which is number 0 here.
-        let allowed: Vec<u32> = (0..32).filter(|i| info.segments & 1 << i != 0).collect();
         // Pages of somebody else are never copied away, so only an aperture shows them.
         let fits = |i: &u32| {
             foreign.is_none() || self.books.card.segments.get(*i as usize).is_some_and(|s| s.aperture())
         };
-        let allowed: Vec<u32> = allowed.into_iter().filter(fits).collect();
+        let allowed: Vec<u32> = info.allowed().into_iter().filter(fits).collect();
         let aperture = |i: &u32| self.books.card.segments.get(*i as usize).is_some_and(|s| s.aperture());
+        #[cfg(feature = "display-real-card-test")]
+        tell_wish(info);
         let whole = whole && !allowed.is_empty() && allowed.iter().all(aperture);
         let step = |i: &u32| self.books.card.segments.get(*i as usize).map(|s| s.step());
         let step = allowed.iter().filter_map(step).max().unwrap_or(PAGE);
@@ -89,7 +101,7 @@ impl<G: Ground> Engine<G> {
             Some((pages, list)) => {
                 let visible = info.flags & VISIBLE != 0;
                 let a = Allocation {
-                    owner, bytes, handle: info.handle, opened: 0, inner: false, both: false, told: info.flags & TELL_PLACE != 0, visible, kept: 0, resource: 0, seen: None,
+                    owner, bytes, handle: info.handle, opened: 0, inner: false, retired: false, both: false, told: info.flags & TELL_PLACE != 0, visible, kept: 0, resource: 0, seen: None,
                     whole: pages.first().filter(|_| whole).map(|p| p.address()), pages,
                     foreign: foreign.take(), list, physical: info.flags & PHYSICAL != 0,
                 };
@@ -115,7 +127,7 @@ impl<G: Ground> Engine<G> {
     }
 
     pub fn remove_allocation(&mut self, program: u32, id: u32) -> Result<()> {
-        self.books.allocations.get(&id).filter(|a| a.owner == program && !a.inner).ok_or(INVALID)?;
+        self.books.allocations.get(&id).filter(|a| a.owner == program && !a.inner && !a.retired).ok_or(INVALID)?;
         if self.memory.held(id) {
             return Err(CONFLICT);
         }
@@ -143,6 +155,23 @@ impl<G: Ground> Engine<G> {
                 }
             }
         }
+        self.end_allocation(id, owner, unseen);
+    }
+    /// In MiB: what each program has in the first and the second segment, in others, and what
+    /// is not on the card now
+    pub fn memory_of_programs(&self) -> Vec<(u32, [u64; 4])> {
+        let mut all = alloc::collections::BTreeMap::<u32, [u64; 4]>::new();
+        for (&id, a) in &self.books.allocations {
+            let at = match self.memory.place(id) {
+                Some(place) => (place.segment as usize).min(2),
+                None => 3,
+            };
+            all.entry(a.owner).or_default()[at] += a.bytes;
+        }
+        all.into_iter().map(|(program, bytes)| (program, bytes.map(|b| b >> 20))).collect()
+    }
+    /// The program does not see it any more. `unseen`: and the card cannot reach it.
+    pub(super) fn end_allocation(&mut self, id: u32, owner: u32, mut unseen: bool) {
         let gone = self.end_lasting(id);
         unseen &= self.unseen(&gone);
         // Its program is gone, so nobody looks at it any more.
@@ -186,13 +215,15 @@ impl<G: Ground> Engine<G> {
         lowest(at.0)?;
         let Protect { write, execute, driver } = protect;
         let what = What::Memory { allocation: id, offset, write, execute, protection: driver };
-        self.place_at(program, id, what, bytes, at)
+        self.make_way(program, at.0, bytes);
+        self.with_room(|e| e.place_at(program, id, what, bytes, at))
     }
 
     /// Addresses for later. `unmap` gives them back, with all that is mapped there.
     pub fn reserve(&mut self, program: u32, bytes: u64, (at, low, high): (u64, u64, u64)) -> Result<u64> {
         self.program(program)?;
         lowest(at)?;
+        self.make_way(program, at, bytes);
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
         let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
         let bytes = memory::up(bytes, PAGE).ok_or(INVALID)?;
@@ -297,8 +328,8 @@ impl<G: Ground> Engine<G> {
         }
         let inner = |id: &u32| self.books.allocations[id].inner;
         let theirs = self.books.allocations.keys().filter(|id| inner(id)).flat_map(|id| self.books.uses(*id));
-        let fences = self.fences.values().filter(|f| f.owner == program);
-        if fences.into_iter().any(|f| f.at < end && at < f.at + PAGE) {
+        let fences = self.fence_blocks.values().filter(|b| b.owner == program);
+        if fences.into_iter().any(|b| b.at < end && at < b.at + b.bytes) {
             return Err(INVALID);
         }
         if theirs.into_iter().any(|(p, r)| p == program && r.start < end && at < r.start + r.size) {
@@ -320,6 +351,11 @@ impl<G: Ground> Engine<G> {
     }
 
     pub(super) fn take_back(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
+        self.take_all_back(program, &[(at, bytes)])
+    }
+
+    /// The same for many places, with one piece of work for the card
+    pub(super) fn take_all_back(&mut self, program: u32, places: &[(u64, u64)]) -> Result<()> {
         if self.off {
             return Err(Error::Off);
         }
@@ -328,36 +364,85 @@ impl<G: Ground> Engine<G> {
         if p.lost {
             return Err(Error::Lost);
         }
-        let old = p.space.free(at, bytes)?;
+        let mut old = Vec::new();
+        for (i, &(at, bytes)) in places.iter().enumerate() {
+            match p.space.free(at, bytes) {
+                Ok(ranges) => old.extend(ranges),
+                Err(why) if i == 0 => return Err(why.into()),
+                // The card still knows those before it.
+                Err(_) => return Err(self.reset(&[])),
+            }
+        }
         // First the pages, then the tables that nobody needs any more.
         let mut list = Vec::new();
         let mut result = Ok(());
-        for range in &old {
-            if matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero { .. } | What::Nothing { protection: 1.. }) {
-                let gone = Range { what: What::Reserved, ..*range };
-                result = result.and_then(|_| paging::view(&mut list, &self.books, Some(program), &gone, None));
-            }
+        old.retain(|range| {
+            matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero { .. } | What::Nothing { protection: 1.. })
+        });
+        // Neighbours go together.
+        old.sort_unstable_by_key(|range| range.start);
+        old.iter_mut().for_each(|range| range.what = What::Reserved);
+        old.dedup_by(|next, range| {
+            let joins = range.start + range.size == next.start;
+            range.size += if joins { next.size } else { 0 };
+            joins
+        });
+        for gone in &old {
+            result = result.and_then(|_| paging::view(&mut list, &self.books, Some(program), gone, None));
         }
-        let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
-        let (low, high) = p.space.gap(at).ok_or(INVALID)?;
-        let (updates, tables) = p.tables.drop_empty(low, high)?;
-        let below = paging::pointers(&self.books.programs[&program].tables, &updates, Some(program), &self.books);
-        let done = match (result, below) {
-            (Ok(()), Ok(below)) => {
-                list.extend(below);
-                self.run(&list, &[])
-            }
-            _ => Err(self.reset(&[])),
+        let mut tables = Vec::new();
+        for &(at, _) in places {
+            let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
+            let (low, high) = p.space.gap(at).ok_or(INVALID)?;
+            let (updates, empty) = p.tables.drop_empty(low, high)?;
+            tables.extend(empty);
+            let below = paging::pointers(&self.books.programs[&program].tables, &updates, Some(program), &self.books);
+            result = result.and(below.map(|below| list.extend(below)));
+        }
+        // The card forgets all of it at the end, before anybody gets the memory.
+        let bounds = |(low, high): (u64, u64), o: &paging::Operation| match *o {
+            paging::Operation::Flush { start, end, .. } => (low.min(start), high.max(end)),
+            _ => (low, high),
+        };
+        let (start, end) = list.iter().fold((u64::MAX, 0), bounds);
+        list.retain(|o| !matches!(o, paging::Operation::Flush { .. }));
+        if start < end {
+            list.push(paging::Operation::Flush { space: Some(program), start, end });
+        }
+        let done = match result {
+            Ok(()) => self.run(&list, &[]),
+            Err(_) => Err(self.reset(&[])),
         };
         // The card has forgotten them now, or was reset.
         tables.into_iter().for_each(|(place, bytes)| self.give(place, bytes));
         done
     }
 
+    /// A program ends, and its contexts are gone. Each fence and each allocation would
+    /// need work of the card of its own, and everybody else waits behind that.
+    pub(super) fn end_views(&mut self, program: u32) {
+        self.quiet(program);
+        let Some(p) = self.books.programs.get(&program) else { return };
+        let theirs = self.books.allocations.iter().filter(|(_, a)| a.owner == program && !a.inner);
+        let mut places: Vec<(u64, u64)> = theirs.flat_map(|(&id, _)| p.space.uses(id).map(|r| (r.start, r.size))).collect();
+        places.extend(self.fence_blocks.values().filter(|b| b.owner == program).map(|b| (b.at, b.bytes)));
+        if places.is_empty() {
+            return;
+        }
+        let gone = self.take_all_back(program, &places);
+        if gone.is_ok() {
+            self.end_seen(program);
+        } else if !self.off && !self.unseen(&gone) {
+            // Their places are in no book any more, so only a reset makes the card forget them.
+            let _ = self.reset(&[]);
+        }
+        // After an error each goes its own way, from a card that was reset or is off.
+    }
+
     /// Brings it to the card. With NoSpace the program has to give something up.
     pub fn want(&mut self, program: u32, id: u32) -> Result<()> {
         self.owned(program, id)?;
-        let steps = self.memory.want(id)?;
+        let steps = self.with_room(|e| Ok(e.memory.want(id)?))?;
         self.steps(&steps)
     }
     pub fn release(&mut self, program: u32, id: u32) -> Result<()> {

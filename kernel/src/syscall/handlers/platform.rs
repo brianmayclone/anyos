@@ -146,10 +146,11 @@ pub fn sys_acpi_sleep(state: u32) -> u32 {
 ///
 /// 0 brightness in percent, 1 set it, 2 lid (0 none, 1 closed, 2 open),
 /// 3 sleep, 4 display dark (1) or lit (0), 5/6 read the settings words,
-/// 7/8 replace them. `u32::MAX` reports that this computer cannot do it.
+/// 7/8 replace them, 9 are the touchpads on, 10 switch them on (1) or off (0).
+/// `u32::MAX` reports that this computer cannot do it.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_power(op: u32, value: u32) -> u32 {
-    use crate::arch::x86::acpi_pm::{backlight, events, sleep};
+    use crate::{arch::x86::acpi_pm::{backlight, events, sleep}, drivers::input::i2c_hid};
     use core::sync::atomic::Ordering;
     let done = |ok: bool| if ok { 0 } else { u32::MAX };
     let desktop = || super::is_compositor() || crate::task::scheduler::current_thread_is_root();
@@ -164,6 +165,8 @@ pub fn sys_power(op: u32, value: u32) -> u32 {
             sleep::POLICY[op as usize - 7].store(value, Ordering::Relaxed);
             0
         }
+        9 => i2c_hid::switched_on().map_or(u32::MAX, u32::from),
+        10 if desktop() => i2c_hid::switch(value != 0).map_or(u32::MAX, u32::from),
         _ => u32::MAX,
     }
 }

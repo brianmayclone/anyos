@@ -313,6 +313,76 @@ fn a_hostile_server_cannot_harm_a_guest() {
     assert_eq!(ToGuest::decode(&[3, 0xFF, 0xFF, 1, 2, 3]), None);
 }
 
+fn desert_welcome() -> ToGuest {
+    ToGuest::Welcome { id: 2, seed: 1, land: 0, lake: None, survival: true, spawn: [0.0, 70.0, 0.0], day_seconds: 600, hour: 9.0 }
+}
+
+#[test]
+fn desert_species_and_their_warning_reach_a_guest_in_a_mixed_list() {
+    assert_eq!([Species::Snake as u8, Species::Scorpion as u8], [11, 12]);
+    let mut client = Client::new("Ada");
+    let mut sim = Sim::new(World::new(1));
+    assert!(matches!(client.receive(&desert_welcome().encode(), &mut sim).as_slice(), [News::Begin { .. }]));
+    // Reuse the same IDs to check that the guest also clears the warning.
+    for raised in [true, false] {
+        let animals = [(1, Species::Snake, raised), (2, Species::Deer, false), (3, Species::Scorpion, !raised)];
+        let packet = ToGuest::Beasts(animals.map(|(id, species, rears)| Beast {
+            id, species, pos: [id as f32, 70.0, 3.0], ahead: [1.0, 0.0, 0.0], stride: 0.5,
+            health: 255, hurt: false, master: 0, order: Order::Follow, farm: Farm::default(),
+            nature: life::spider::Nature { rears, ..Default::default() }.to_u16(),
+        }).to_vec());
+        let bytes = packet.encode();
+        assert_eq!(ToGuest::decode(&bytes[2..]), Some(packet));
+        for part in bytes.chunks(13) {
+            assert!(client.receive(part, &mut sim).is_empty());
+        }
+        let seen: Vec<_> = sim.life.creatures.iter().map(|c| (c.id, c.species, c.nature.rears)).collect();
+        assert_eq!(seen, animals);
+    }
+}
+
+#[test]
+fn desert_protocol_rejects_both_greetings_from_version_46() {
+    let hello = ToServer::Hello { name: "Ada".into() };
+    let welcome = desert_welcome();
+    let mut from_guest = hello.encode();
+    let mut from_host = welcome.encode();
+    assert_eq!(ToServer::decode(&from_guest[2..]), Some(hello));
+    assert_eq!(ToGuest::decode(&from_host[2..]), Some(welcome));
+    // Keep length, message type, magic and payload unchanged.
+    for bytes in [&mut from_guest, &mut from_host] {
+        assert_eq!(&bytes[7..9], &VERSION.to_le_bytes());
+        bytes[7..9].copy_from_slice(&46u16.to_le_bytes());
+    }
+    assert_eq!(ToServer::decode(&from_guest[2..]), None);
+    assert_eq!(ToGuest::decode(&from_host[2..]), None);
+}
+
+#[test]
+fn desert_venom_delays_recovery_until_a_bandage_is_applied() {
+    use survival::{food, Cause, Vitals};
+    for cause in [Cause::Snake, Cause::Scorpion] {
+        let mut patient = Vitals::new(true);
+        // Leave enough missing health to observe regeneration after treatment.
+        patient.health = 25.0;
+        patient.strike(12.0, cause);
+        assert_eq!(patient.recovering, 12.0);
+        assert!(!patient.step(70.0, true, false, false));
+        assert_eq!(patient.health, 13.0);
+        let mut fed = patient;
+        fed.treat(block::FISH, food(block::FISH).unwrap());
+        assert_eq!(fed.recovering, patient.recovering);
+        patient.strike(1.0, Cause::Fall);
+        assert!(patient.recovering > 11.0);
+        patient.treat(block::BANDAGE, food(block::BANDAGE).unwrap());
+        assert_eq!(patient.recovering, 0.0);
+        let healed = patient.health;
+        assert!(healed > 13.0 && healed < 100.0);
+        assert!(!patient.step(70.0, true, false, false));
+        assert!(patient.health > healed);
+    }
+}
+
 #[test]
 fn every_message_survives_the_way() {
     let all = [

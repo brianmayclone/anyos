@@ -482,3 +482,36 @@ These results do not establish that the package update caused the difference.
 
 The earlier Steam tests remain the source for installation, saving, loading
 and frame rates in the compatibility list.
+
+## Second start after setup (#3088)
+
+This offline probe tests one possible difference between the two start
+paths. It uses a test application that checks for a named local mutex.
+It does not run Steam or establish which mechanism its client uses.
+
+Build with `bash tests/compat/build-pe-second-launch.sh build/second32.exe`
+and add the file to a private clean overlay at `/System/bin/second32.exe`.
+From the ordinary test desktop run the commands below, allowing the system
+prompt for the second command on the disposable guest.
+
+```text
+wxe run /system/bin/second32.exe
+wxe run /system/bin/second32.exe runas
+```
+
+The same PE32 binary plays the desktop caller, setup and first application.
+Setup starts the application with CreateProcessW. Two pipe handshakes
+keep the first application alive with its mutex handle open while the original
+caller tests the same name. The three elevation flags below come from
+TokenElevation in those three roles. They do not identify a user.
+
+| Setup launch | Elevation | OpenMutexW from desktop | CreateMutexW from desktop |
+| --- | --- | --- | --- |
+| Ordinary | 0/0/0 | Found | Already exists (183) |
+| Approved via runas | 0/1/1 | Missing (2) | New (0) |
+
+Both checks returned zero on clean 5647ae911d, desktop UID 1000. These
+are observed WXE results. To attribute the loading window to this
+difference, trace both real launches up to the sign-in screen and identify
+the client’s actual instance check and process identities. Keep the
+separation between accounts intact.

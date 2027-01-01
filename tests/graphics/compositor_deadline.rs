@@ -105,13 +105,14 @@ pub mod ipc {
     use super::*;
     use std::sync::{Condvar, Mutex};
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    static PENDING: Mutex<[bool; 2]> = Mutex::new([false; 2]);
+    /// Each subscriber has its own, as in the kernel. Workers that were left behind go on waiting.
+    static PENDING: Mutex<[bool; 256]> = Mutex::new([false; 256]);
     static SIGNAL: Condvar = Condvar::new();
     pub fn evt_chan_create(_: &str) -> u32 {
         1
     }
     pub fn evt_chan_subscribe(_: u32, _: u32) -> u32 {
-        NEXT.fetch_add(1, SeqCst) % 2
+        NEXT.fetch_add(1, SeqCst)
     }
     pub fn evt_chan_unsubscribe(_: u32, _: u32) {}
     pub fn evt_chan_emit_to(_: u32, id: u32, _: &[u32; 5]) {
@@ -181,6 +182,11 @@ impl Device2d {
                 delay(450);
                 true
             }
+            6 => {
+                delay(300);
+                out.fill(self.0);
+                true
+            }
             2 => false, // service exited with a partially written image
             3 => {
                 OFFSET.fetch_add(85, SeqCst);
@@ -205,6 +211,17 @@ mod compositor {
         use super::super::*;
         pub struct GraphicsProgram;
         impl GraphicsProgram {
+            pub fn blur(
+                _: &mut [Option<Self>; 5],
+                _: &mut Device2d,
+                pixels: &mut [u32],
+                _: u32,
+                _: u32,
+                _: u32,
+            ) -> bool {
+                pixels.fill(23);
+                true
+            }
             pub fn probe(_: &mut Device2d) -> Option<Self> {
                 delay(300);
                 PROBES.fetch_add(1, SeqCst);
@@ -294,6 +311,8 @@ fn desktop_keeps_moving_and_discards_late_pixels() {
         let mut out = [0; 2];
         assert!(d.render(&strip, &vertices, &mut out));
         assert_eq!(out, [7; 2]);
+        assert!(d.blur(&mut out, 2, 1, 8));
+        assert_eq!(out, [23; 2]);
         let patch = Update2d {
             width: 2,
             height: 1,
@@ -333,7 +352,9 @@ fn desktop_keeps_moving_and_discards_late_pixels() {
         if mode == 4 {
             // The desktop stays responsive even when the outstanding
             // operation has still not completed two seconds later.
+            assert!(c.gpu_scene.discovery.hold(true));
             OFFSET.fetch_add(2001, SeqCst);
+            assert!(!c.gpu_scene.discovery.hold(true));
             c.check_renderer();
         }
         let mut previous = now();
@@ -379,6 +400,7 @@ fn desktop_keeps_moving_and_discards_late_pixels() {
         stacks_come_back();
         glass_recovers_after_a_timeout();
         delayed_surface_does_not_replace_the_next_frame();
+        a_busy_card_still_finishes_frames();
     }
 }
 
@@ -472,6 +494,7 @@ fn delayed_surface_does_not_replace_the_next_frame() {
             c.check_renderer();
             delay(3);
         }
+        assert!(!c.gpu_scene.discovery.hold(true));
         let d = c.gpu_scene.device.as_mut().unwrap();
         assert_eq!(OPENS.load(SeqCst), opens + 1);
         assert!(d.glass_ready());
@@ -482,15 +505,90 @@ fn delayed_surface_does_not_replace_the_next_frame() {
         if mode == 1 {
             assert!(!ok);
             assert_eq!(out, [8; 2]);
+            assert!(c.gpu_scene.discovery.hold(true));
             c.gpu_scene.discovery.draw_failed();
             c.gpu_scene.reset(None);
         } else {
             assert!(ok);
             assert_eq!(out, [42; 2]);
+            // The frame after a late one got more time, the next one has the usual time.
+            d.begin();
             assert_eq!(d.glass(&[1, 2], &mut out, &params), mode == 0);
             assert_eq!(out, if mode == 0 { [17; 2] } else { [42; 2] });
             c.check_renderer();
         }
     }
-    assert!(c.gpu_scene.device.is_some());
+    // A lock or approval screen must be able to replace a held desktop.
+    let d = c.gpu_scene.device.as_mut().unwrap();
+    MODE.store(4, SeqCst);
+    d.begin();
+    assert!(!d.glass(&[1, 2], &mut out, &params));
+    assert!(c.gpu_scene.discovery.hold(true));
+    assert!(!c.gpu_scene.discovery.hold(false));
+    assert!(!c.gpu_scene.discovery.draining());
+    c.check_renderer();
+    assert!(c.gpu_scene.device.is_none());
+}
+
+/// Each picture takes a card 300 ms because other programs keep it busy. It works, so the
+/// desktop has to get pictures from it and must not go back to the processor.
+#[cfg(not(target_os = "none"))]
+fn a_busy_card_still_finishes_frames() {
+    PRESENT.store(4, SeqCst);
+    MODE.store(0, SeqCst);
+    let mut c = Compositor { gpu_scene: Scene::default(), glass: Glass, layers: () };
+    let strip = [Strip { texture: 3, first: 0, count: 4, mode: MODE_COPY }];
+    let mut out = [0; 2];
+    let (start, mut pictures, mut known) = (now(), 0, false);
+    while pictures < 4 {
+        assert!(now().wrapping_sub(start) < 9000, "{pictures} pictures of a card that works");
+        c.check_renderer();
+        let Some(d) = c.gpu_scene.device.as_mut() else {
+            known = false;
+            if MODE.load(SeqCst) == 6 {
+                assert!(c.gpu_scene.discovery.hold(true), "the processor took over from a card that works");
+            }
+            delay(3);
+            continue;
+        };
+        MODE.store(6, SeqCst);
+        d.begin();
+        assert!(d.resize(2, 1));
+        if !core::mem::replace(&mut known, true) {
+            assert_eq!(d.upload(3, &[42, 42], 2, 1), 3);
+        }
+        if d.render(&strip, &[[0.; 4]; 4], &mut out) {
+            assert_eq!(out, [42; 2]);
+            c.gpu_scene.discovery.presented();
+            pictures += 1;
+        } else {
+            assert!(c.gpu_scene.discovery.hold(true), "the processor took over from a card that works");
+            c.gpu_scene.reset(None);
+            known = false;
+        }
+    }
+    // A card that answers after 1950 ms leaves only 50 ms for the next frame.
+    MODE.store(1, SeqCst);
+    let d = c.gpu_scene.device.as_mut().unwrap();
+    d.begin();
+    assert!(!d.render(&strip, &[[0.; 4]; 4], &mut out));
+    assert!(c.gpu_scene.discovery.hold(true));
+    c.gpu_scene.reset(None);
+    OFFSET.fetch_add(1300, SeqCst);
+    delay(450);
+    c.check_renderer();
+    let d = c.gpu_scene.device.as_mut().expect("its answer came in time");
+    assert!(d.resize(2, 1));
+    assert_eq!(d.upload(3, &[42, 42], 2, 1), 3);
+    d.begin();
+    // Time that passes before the picture is sent counts as well.
+    OFFSET.fetch_add(20, SeqCst);
+    let begun = now();
+    assert!(!d.render(&strip, &[[0.; 4]; 4], &mut out));
+    assert!(now().wrapping_sub(begun) < 120, "the last picture stays longer than two seconds");
+    c.gpu_scene.reset(None);
+    OFFSET.fetch_add(50, SeqCst);
+    assert!(!c.gpu_scene.discovery.hold(true));
+    c.gpu_scene.reset(None);
+    MODE.store(0, SeqCst);
 }

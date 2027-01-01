@@ -305,7 +305,7 @@ pub(super) fn discs(program: u32, vbo: u32, mut list: Vec<Disc>, mvp: &[f32; 16]
     gl::uniform_matrix4fv(at("uMVP"), false, mvp);
     gl::uniform3f(at("uColor"), color[0], color[1], color[2]);
     gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
-    gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &points, gl::GL_STATIC_DRAW);
+    super::pour::pour(&mut points);
     let (point, corner) = (gl::get_attrib_location(program, "aPosition") as u32, gl::get_attrib_location(program, "aPuff") as u32);
     gl::enable_vertex_attrib_array(point);
     gl::enable_vertex_attrib_array(corner);

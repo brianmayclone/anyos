@@ -15,6 +15,8 @@ use libwebview::js::Destination;
 
 #[path = "http/target.rs"]
 mod target;
+#[path = "http/headers.rs"]
+pub(crate) mod headers;
 #[path = "http/download.rs"]
 pub(crate) mod download;
 #[path = "http/partial.rs"]
@@ -182,7 +184,13 @@ pub enum FetchError {
     DnsFailure,
     ConnectFailure,
     SendFailure,
+    /// The peer sent an incomplete or oversized response header.
     NoResponse,
+    /// The header was complete but the response body could not be used.
+    IncompleteBody,
+    Disconnected,
+    Timeout,
+    Cancelled,
     TooManyRedirects,
     TlsHandshakeFailed,
     /// The certificate of this server was refused.
@@ -281,7 +289,7 @@ impl AsciiLowerStr for str {
 
 const MAX_REDIRECTS: usize = 20;
 const CONNECT_TIMEOUT_MS: u32 = 10_000;
-const HEADER_RECV_TIMEOUT_MS: u32 = 5_000;
+const IO_RECV_TIMEOUT_MS: u32 = 5_000;
 const RECV_POLL_MS: u32 = 10;
 const MAX_HEADER_SIZE: usize = 16384;
 const RECV_BUF_SIZE: usize = 32768;
@@ -356,6 +364,7 @@ static mut FETCH_CACHE: script_cache::Cache =
 const MAX_DNS_CACHE: usize = 64;
 
 pub struct ConnPool {
+    pub(crate) page: Option<u32>,
     entries: Vec<PoolEntry>,
     /// Per-pool DNS cache — avoids repeated syscalls for the same hostname.
     dns_cache: Vec<DnsCacheEntry>,
@@ -376,6 +385,7 @@ impl ConnPool {
 
     pub fn new() -> Self {
         ConnPool {
+            page: None,
             entries: Vec::new(),
             dns_cache: Vec::new(),
             referrer: Default::default(),
@@ -726,7 +736,7 @@ fn recv_some(sock: u32, tls_handle: Option<crate::tls::TlsHandle>, buf: &mut [u8
                 }
                 _ => {}
             }
-            if anyos_std::sys::uptime_ms().wrapping_sub(start) >= HEADER_RECV_TIMEOUT_MS {
+            if anyos_std::sys::uptime_ms().wrapping_sub(start) >= IO_RECV_TIMEOUT_MS {
                 return 0;
             }
             anyos_std::process::sleep(RECV_POLL_MS);
@@ -1140,10 +1150,6 @@ fn script_response(status: u16, raw: &str, body: Vec<u8>) -> libwebview::js::Scr
 
 /// How long a failed attempt may have taken to be worth a second one.
 const RETRY_WITHIN_MS: u32 = 3_000;
-/// The same if the server took the request and stayed silent until
-/// `HEADER_RECV_TIMEOUT_MS`. A new connection often works at once.
-const RETRY_SILENT_WITHIN_MS: u32 = 8_000;
-
 /// Fetch, once more if the connection failed before there was an answer. A
 /// page never asks again for a script or a style sheet it did not get.
 fn fetch_inner(
@@ -1162,17 +1168,21 @@ fn fetch_inner(
         answered = true;
         progress.as_mut().is_none_or(|progress| progress(response, body))
     };
+    headers::active(pool.page)?;
     let first = fetch_once(url, cookies, pool, destination, script, if streams { Some(&mut watch) } else { None });
+    // Keep recovery for a broken response body until the first prefix is
+    // published. Never replay a timeout, cancelled request or partial header.
     let lost = matches!(
         first,
-        Err(FetchError::DnsFailure | FetchError::ConnectFailure | FetchError::SendFailure | FetchError::NoResponse)
+        Err(FetchError::DnsFailure | FetchError::ConnectFailure | FetchError::SendFailure
+            | FetchError::Disconnected | FetchError::IncompleteBody)
     );
     let safe = script.is_none_or(|script| matches!(script.method.as_str(), "GET" | "HEAD" | "OPTIONS"));
-    let limit = if matches!(first, Err(FetchError::NoResponse)) { RETRY_SILENT_WITHIN_MS } else { RETRY_WITHIN_MS };
-    if !lost || !safe || answered || anyos_std::sys::uptime_ms().wrapping_sub(start) > limit {
+    if !lost || !safe || answered || anyos_std::sys::uptime_ms().wrapping_sub(start) > RETRY_WITHIN_MS {
         return first;
     }
     anyos_std::process::sleep(250);
+    headers::active(pool.page)?;
     anyos_std::println!("[http] trying the request again");
     fetch_once(url, cookies, pool, destination, script, progress)
 }
@@ -1231,12 +1241,15 @@ fn fetch_once(
             &current, method, body, cookies, destination, script, retry_body,
             script.map_or(&pool.referrer, |script| &script.referrer),
         );
+        if let Err(error) = headers::active(pool.page) {
+            close_conn(sock, tls_handle);
+            return Err(error);
+        }
         let send_start = anyos_std::sys::uptime_ms();
         let mut send_ok = send_data(sock, tls_handle, &request);
         timing.send_ms = timing
             .send_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(send_start));
-        let mut retried_stale_pool = false;
 
         // Retry on stale pooled connection.
         if !send_ok && from_pool && matches!(method, "GET" | "HEAD" | "OPTIONS") {
@@ -1245,6 +1258,10 @@ fn fetch_once(
                 connect_fresh(pool, &current.host, current.port, is_https, &mut timing)?;
             sock = new_sock;
             tls_handle = new_tls_handle;
+            if let Err(error) = headers::active(pool.page) {
+                close_conn(sock, tls_handle);
+                return Err(error);
+            }
             let retry_send_start = anyos_std::sys::uptime_ms();
             send_ok = send_data(sock, tls_handle, &request);
             timing.send_ms = timing
@@ -1258,48 +1275,12 @@ fn fetch_once(
         }
 
         // 3. Receive headers.
-        let mut response_buf: Vec<u8> = Vec::new();
-        let mut recv_buf = [0u8; RECV_BUF_SIZE];
-        let header_end;
         let header_wait_start = anyos_std::sys::uptime_ms();
-
-        loop {
-            let n = recv_some(sock, tls_handle, &mut recv_buf);
-            if n == 0 {
-                if from_pool && !retried_stale_pool && response_buf.is_empty() && matches!(method, "GET" | "HEAD" | "OPTIONS") {
-                    anyos_std::println!("[http] pooled connection stale while waiting");
-                    close_conn(sock, tls_handle);
-                    let (new_sock, new_tls_handle) =
-                        connect_fresh(pool, &current.host, current.port, is_https, &mut timing)?;
-                    sock = new_sock;
-                    tls_handle = new_tls_handle;
-                    retried_stale_pool = true;
-                    let retry_send_start = anyos_std::sys::uptime_ms();
-                    if !send_data(sock, tls_handle, &request) {
-                        close_conn(sock, tls_handle);
-                        return Err(FetchError::SendFailure);
-                    }
-                    timing.send_ms = timing
-                        .send_ms
-                        .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(retry_send_start));
-                    continue;
-                }
-                anyos_std::println!("[http] recv failed (buf={}B)", response_buf.len());
+        let (mut response_buf, header_end) = headers::read(sock, tls_handle, pool.page, header_wait_start)
+            .map_err(|error| {
                 close_conn(sock, tls_handle);
-                return Err(FetchError::NoResponse);
-            }
-            response_buf.extend_from_slice(&recv_buf[..n]);
-
-            if let Some(end) = find_header_end(&response_buf) {
-                header_end = end;
-                break;
-            }
-            if response_buf.len() > MAX_HEADER_SIZE {
-                anyos_std::println!("[http] headers too large ({}B)", response_buf.len());
-                close_conn(sock, tls_handle);
-                return Err(FetchError::NoResponse);
-            }
-        }
+                error
+            })?;
         timing.wait_ms = timing
             .wait_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(header_wait_start));
@@ -1390,7 +1371,7 @@ fn fetch_once(
                 partial_len = partial::length(range, header_str);
                 if partial_len.is_none() {
                     close_conn(sock, tls_handle);
-                    return Err(FetchError::NoResponse);
+                    return Err(FetchError::IncompleteBody);
                 }
             }
         }
@@ -1431,11 +1412,11 @@ fn fetch_once(
                 continue;
             }
             anyos_std::println!("[http] rejecting incomplete {} response (status {})", method, status);
-            return Err(FetchError::NoResponse);
+            return Err(FetchError::IncompleteBody);
         };
         if partial_len.is_some_and(|len| body.len() != len) {
             close_conn(sock, tls_handle);
-            return Err(FetchError::NoResponse);
+            return Err(FetchError::IncompleteBody);
         }
         if reusable {
             pool.put(
@@ -1523,6 +1504,10 @@ pub fn fetch_post(
             build_request(&current, cookies, FetchDestination::Document)
         };
 
+        if let Err(error) = headers::active(pool.page) {
+            close_conn(sock, tls_handle);
+            return Err(error);
+        }
         let send_start = anyos_std::sys::uptime_ms();
         let mut send_ok = send_data(sock, tls_handle, &request);
         timing.send_ms = timing
@@ -1536,6 +1521,10 @@ pub fn fetch_post(
                 connect_fresh(pool, &current.host, current.port, is_https, &mut timing)?;
             sock = new_sock;
             tls_handle = new_tls_handle;
+            if let Err(error) = headers::active(pool.page) {
+                close_conn(sock, tls_handle);
+                return Err(error);
+            }
             let retry_send_start = anyos_std::sys::uptime_ms();
             send_ok = send_data(sock, tls_handle, &request);
             timing.send_ms = timing
@@ -1547,27 +1536,12 @@ pub fn fetch_post(
             return Err(FetchError::SendFailure);
         }
 
-        let mut response_buf: Vec<u8> = Vec::new();
-        let mut recv_buf = [0u8; RECV_BUF_SIZE];
-        let header_end;
         let header_wait_start = anyos_std::sys::uptime_ms();
-
-        loop {
-            let n = recv_some(sock, tls_handle, &mut recv_buf);
-            if n == 0 {
+        let (mut response_buf, header_end) = headers::read(sock, tls_handle, pool.page, header_wait_start)
+            .map_err(|error| {
                 close_conn(sock, tls_handle);
-                return Err(FetchError::NoResponse);
-            }
-            response_buf.extend_from_slice(&recv_buf[..n]);
-            if let Some(end) = find_header_end(&response_buf) {
-                header_end = end;
-                break;
-            }
-            if response_buf.len() > MAX_HEADER_SIZE {
-                close_conn(sock, tls_handle);
-                return Err(FetchError::NoResponse);
-            }
-        }
+                error
+            })?;
         timing.wait_ms = timing
             .wait_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(header_wait_start));
@@ -1618,7 +1592,7 @@ pub fn fetch_post(
         ) else {
             close_conn(sock, tls_handle);
             anyos_std::println!("[http] rejecting incomplete form response");
-            return Err(FetchError::NoResponse);
+            return Err(FetchError::IncompleteBody);
         };
         if reusable {
             pool.put(

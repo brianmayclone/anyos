@@ -1,9 +1,9 @@
 //! The parts of the file and the order in which they are read.
-use super::{cells::Table, condition::{self, Home}, extras::{self, Papers}, settings, styles::Styles};
+use super::{cells::Table, condition::{self, Home}, extras::{self, Papers}, pivot, settings, styles::Styles};
 use crate::names::NAMES;
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use libopc::{xml::{self, Event, Reader}, Copies, Error, Limits, Package};
-use libsheet::{sheet::{Kept, Validation}, Area, Loss, SheetId, Workbook};
+use libsheet::{sheet::{Kept, Validation}, Area, Loss, SheetId, workbook::Repeats, Workbook};
 
 /// A workbook from a file.
 #[derive(Debug)]
@@ -103,9 +103,15 @@ fn outline(xml: &str, book: &mut Workbook, losses: &mut Losses) -> Result<Vec<Sh
         match tag.key() {
             ("office", "document-content" | "body" | "spreadsheet") => {}
             ("table", "calculation-settings") => {
+                book.as_shown = tag.attr("table", "precision-as-shown") == Some("true");
                 let outside = reader.depth() - 1;
                 while reader.depth() > outside {
                     if let Event::Start(tag) = reader.next()? {
+                        if tag.key() == ("table", "iteration") && tag.attr("table", "status") == Some("enable") {
+                            let usual = Repeats::default();
+                            let number = |name: &str| tag.attr("table", name)?.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+                            book.repeats = Some(Repeats { most: number("steps").map_or(usual.most, |n| n as u32), change: number("maximum-difference").unwrap_or(usual.change) });
+                        }
                         if tag.key() == ("table", "null-date") {
                             book.from_1904 = tag.attr("table", "date-value").is_some_and(|date| date.starts_with("1904"));
                         }
@@ -166,10 +172,7 @@ fn body(package: &Package, xml: &str, book: &mut Workbook, sheets: &[SheetId], s
             }
             ("table", "named-expressions") => extras::names(&mut reader, book, None)?,
             ("table", "database-ranges") => extras::filters(&mut reader, book, losses)?,
-            ("table", "data-pilot-tables") => {
-                losses.add("pivotTable", None);
-                reader.skip()?;
-            }
+            ("table", "data-pilot-tables") => pivot::read(&mut reader, book, losses)?,
             ("table", "tracked-changes") => {
                 losses.add("changes", None);
                 reader.skip()?;
@@ -177,7 +180,15 @@ fn body(package: &Package, xml: &str, book: &mut Workbook, sheets: &[SheetId], s
             _ => reader.skip()?,
         }
     }
+    let mut files = BTreeMap::new();
     for (id, frame) in frames {
+        if let Some((picture, more)) = frame.picture(package, book, id, styles, &mut files) {
+            if more {
+                losses.add("part", Some(id));
+            }
+            book.sheet_mut(id).ok_or(Error::Damaged)?.pictures.push(picture);
+            continue;
+        }
         match frame.chart(package, book, id) {
             // Something that the workbook does not know is not in the chart either.
             Some((chart, more)) => {

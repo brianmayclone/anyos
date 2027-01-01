@@ -35,6 +35,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "windows_drivers_without_a_setting",
+            run: crate::drivers::nt::test_missing_setting,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "windows_drivers_memory_in_a_range",
             run: crate::drivers::nt::test_ranges,
         },
@@ -62,6 +67,11 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "threads_of_windows_drivers_stand_in_line",
             run: crate::drivers::nt::test_line,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "threads_of_windows_drivers_use_records_again",
+            run: crate::drivers::nt::test_spare,
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {

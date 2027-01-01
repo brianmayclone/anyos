@@ -118,10 +118,12 @@ pub(crate) struct Decoder {
     /// Where the fingers are, counted from the lower left corner
     fingers: [Option<(i32, i32)>; SLOTS],
     stick: u8,
+    /// Fingers and buttons of the surface do nothing. The pointing stick does.
+    pub silent: bool,
 }
 impl Decoder {
     pub fn new(pad: Pad) -> Self {
-        Self { pad, hand: Hand::new(pad.size, pad.clickpad), fingers: [None; SLOTS], stick: 0 }
+        Self { pad, hand: Hand::new(pad.size, pad.clickpad), fingers: [None; SLOTS], stick: 0, silent: false }
     }
     /// Reports are missing: what comes next is no continuation.
     pub fn forget(&mut self) {
@@ -152,6 +154,11 @@ impl Decoder {
             }
             _ => return false,
         };
+        if self.silent {
+            *self = Self { stick: self.stick, silent: true, ..Self::new(self.pad) };
+            event((0, 0, 0, self.stick));
+            return true;
+        }
         let info = report[3];
         // Only fingers that are there take up room.
         let mut places = report[4..].chunks_exact(5);

@@ -149,6 +149,26 @@ impl Pages for Run {
     }
 }
 
+/// The call that the driver is in, as its place in the table and one, and its argument
+static NOW: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// For the log when the driver ends with an exception
+pub(in super::super) fn tell_call() {
+    let (call, at) = (NOW[0].load(Ordering::Relaxed), NOW[1].load(Ordering::Relaxed));
+    if call == 0 {
+        return;
+    }
+    crate::serial_println!("NT display: the engine was in call {} of the driver", call - 1);
+    if call - 1 == Place::SubmitCommandVirtual as u64 && super::super::memory::look(at).is_some() {
+        // SAFETY: the thread is still in this call, so its argument is there.
+        crate::serial_println!("NT display: {:x?}", unsafe { &*(at as *const SubmitVirtual) });
+    }
+}
+
+/// How often the control thread waited for its card, for how many microseconds, how often
+/// for half a tick or more, and how many of the microseconds it stood at the gate after that
+#[cfg(feature = "display-real-card-test")]
+static RESTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
 impl Ground for Kernel {
     type Pages = Run;
     fn virtual_lists(&self) -> bool {
@@ -197,7 +217,10 @@ impl Ground for Kernel {
             self.0.reset_since.store(crate::arch::x86::pit::get_ticks().max(1), Ordering::Relaxed);
         }
         unsafe { super::timeline::called(&function, argument) };
+        NOW[1].store(argument, Ordering::Relaxed);
+        NOW[0].store(function as u64 + 1, Ordering::Relaxed);
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
+        NOW[0].store(0, Ordering::Relaxed);
         if reset {
             self.0.reset_since.store(0, Ordering::Relaxed);
         }
@@ -259,7 +282,20 @@ impl Ground for Kernel {
         self.0.engine.lent.swap(engine, Ordering::AcqRel)
     }
     fn rest(&self) {
-        context::outside(|| context::pause(1));
+        // The next report of the card ends it. Each small piece of work for the tables would
+        // otherwise cost a whole tick.
+        #[cfg(feature = "display-real-card-test")]
+        let begun = pit::elapsed_100ns();
+        let _woken = context::outside(|| {
+            self.0.idle.sleep(|| self.0.reports.any());
+            pit::elapsed_100ns()
+        });
+        #[cfg(feature = "display-real-card-test")]
+        {
+            let now = pit::elapsed_100ns();
+            let (us, gate) = (now.saturating_sub(begun) / 10, now.saturating_sub(_woken) / 10);
+            RESTS.iter().zip([1, us, u64::from(us >= 500), gate]).for_each(|(sum, n)| drop(sum.fetch_add(n, Ordering::Relaxed)));
+        }
     }
     fn now(&self) -> u64 {
         pit::elapsed_100ns() / 10_000
@@ -339,6 +375,16 @@ impl Own {
                     "NT display: engine started, {} segments, {} nodes, {} bits",
                     card.segments.len(), card.nodes, card.mmu.address_bits
                 );
+                // Only with the consent of the driver may Windows switch parts of the card. What
+                // it says here tells whether it waits for that.
+                let (input, mut parts) = (0u32, 0u32);
+                let question = Query {
+                    kind: super::memory::abi::query::POWER_COMPONENTS,
+                    input: &raw const input as u64, input_bytes: 4,
+                    output: &raw mut parts as u64, output_bytes: 4, ..Default::default()
+                };
+                let status = Kernel(adapter).call(Place::QueryAdapterInfo, device, &raw const question as u64);
+                crate::serial_println!("NT display: {} parts of the card with power of their own, status {:#x}", parts, status);
                 // With these a fault of the card can be placed.
                 let (start, end, buffer, root, tables, window) = engine.layout();
                 crate::serial_println!(
@@ -367,6 +413,47 @@ impl Own {
                 adapter.reports.want(false);
                 crate::serial_println!("NT display: no 3D with this card, {:?}", why);
             }
+        }
+    }
+    /// Where the memory of each program is, for tests of the speed of a card
+    #[cfg(feature = "display-real-card-test")]
+    pub(super) fn tell_memory(&self) {
+        static LAST: crate::sync::spinlock::Spinlock<Vec<(u32, [u64; 4])>> = crate::sync::spinlock::Spinlock::new(Vec::new());
+        let now = self.with(|e| e.memory_of_programs()).unwrap_or_default();
+        let before = core::mem::replace(&mut *LAST.lock(), now.clone());
+        let now_held = now.clone();
+        for (program, mib) in now.into_iter().filter(|n| !before.contains(n)) {
+            crate::serial_println!("NT display: program {} has {} MiB in segment 1, {} in 2, {} elsewhere, {} not on the card", program, mib[0], mib[1], mib[2], mib[3]);
+        }
+        static STOOD: crate::sync::spinlock::Spinlock<Vec<(alloc::string::String, u32)>> = crate::sync::spinlock::Spinlock::new(Vec::new());
+        let before = core::mem::take(&mut *STOOD.lock());
+        let mut stands = Vec::new();
+        for line in self.with(|e| e.stands()).unwrap_or_default() {
+            let looks = before.iter().find(|b| b.0 == line).map_or(0, |b| b.1.saturating_add(1));
+            // Once, if it has not moved for a while
+            if looks == 3 {
+                crate::serial_println!("NT display: STUCK {}", line);
+            }
+            stands.push((line, looks));
+        }
+        *STOOD.lock() = stands;
+        // Where the memory of the computer is, whenever 64 MiB have moved
+        static FREE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+        let free = crate::memory::physical::free_frame_count() / 256;
+        if free.abs_diff(FREE.load(core::sync::atomic::Ordering::Relaxed)) >= 64 {
+            FREE.store(free, core::sync::atomic::Ordering::Relaxed);
+            let (images, unused) = crate::task::loader::windows::shared::kept();
+            let card: u64 = now_held.iter().map(|(_, mib)| mib.iter().sum::<u64>()).sum();
+            crate::serial_println!("MEMORY MiB: {} free, {} files, {} images of Windows ({} unused), {} of programs of the card, {} kernel heap",
+                free, crate::fs::blockcache::buffer_frames() / 256, images / 256, unused / 256, card, crate::memory::heap::heap_stats().0 >> 20);
+        }
+        let [count, us, long, gate] = RESTS.each_ref().map(|n| n.swap(0, Ordering::Relaxed));
+        if count >= 100 {
+            crate::serial_println!("NT display: {} times the card was waited for, {} us each, {} us of them at the gate, {} times 500 us or more", count, us / count, gate / count, long);
+        }
+        let missed = super::super::context::MISSED.swap(0, core::sync::atomic::Ordering::Relaxed);
+        if missed != 0 {
+            crate::serial_println!("NT display: {} times nobody could wake the thread", missed);
         }
     }
     pub(super) fn stop(&self, adapter: &Adapter) {

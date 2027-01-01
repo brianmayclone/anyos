@@ -8,7 +8,7 @@ use libsheetview::{libchart::{self, Data}, Box2, Grip};
 /// Smaller than this, in points, a chart cannot be caught again.
 const LEAST: i32 = 60;
 
-pub const KINDS: [(Kind, &str); 7] = [
+pub const KINDS: [(Kind, &str); 8] = [
     (Kind::Columns, "Column Chart"),
     (Kind::Bars, "Bar Chart"),
     (Kind::Lines, "Line Chart"),
@@ -16,6 +16,7 @@ pub const KINDS: [(Kind, &str); 7] = [
     (Kind::Pie, "Pie Chart"),
     (Kind::Ring, "Ring Chart"),
     (Kind::Scatter { lines: false }, "Point Chart"),
+    (Kind::Net { filled: false }, "Net Chart"),
 ];
 
 /// The values of all charts of the shown sheet.
@@ -35,6 +36,9 @@ pub fn choose(chart: Option<usize>) {
     if a.board.chart != chart {
         crate::chart_panel::finish();
         a.board.chart = chart;
+        if chart.is_some() {
+            a.board.picture = None;
+        }
         moved();
     }
 }
@@ -149,7 +153,7 @@ pub fn take(cut: bool) {
         ui::clipboard_set_html(&alloc::format!("<img width=\"{}\" height=\"{}\" src=\"{}\">", points(size.width()), points(size.height()), crate::picture::data_uri(width as u32, height as u32, &pixels)));
     }
     (a.clip, a.board.copied) = (None, None);
-    a.chart_clip = Some((chart, ui::clipboard_sequence()));
+    (a.chart_clip, a.picture_clip) = (Some((chart, ui::clipboard_sequence())), None);
     if cut {
         delete();
     }

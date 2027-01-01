@@ -34,6 +34,26 @@ impl DxvaAvcChain {
         ))
     }
 
+    /// Restart at an IDR after completing the previous frame. Keep the
+    /// decoder's feedback counter and alternate surfaces across the seek.
+    /// A rejected restart leaves the original chain intact.
+    pub fn restart(&mut self, config: &Config<'_>, sample: &[u8]) -> Result<DxvaAvcFrame> {
+        let feedback = self
+            .feedback
+            .checked_add(1)
+            .ok_or("DXVA feedback overflow")?;
+        let (mut next, mut frame) = Self::start(config, sample)?;
+        if next.chain.parameters.sequence != self.chain.parameters.sequence {
+            return Err("DXVA AVC sequence changed");
+        }
+        next.feedback = feedback;
+        next.chain.slot = self.chain.slot ^ 1;
+        frame.picture.parameters[4] = next.chain.slot;
+        frame.picture.parameters[12..16].copy_from_slice(&feedback.to_le_bytes());
+        *self = next;
+        Ok(frame)
+    }
+
     pub fn push(&mut self, sample: &[u8]) -> Result<DxvaAvcFrame> {
         // Finish all fallible DXVA allocation before changing reference state.
         let feedback = self

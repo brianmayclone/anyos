@@ -55,6 +55,7 @@ fn plot(out: &mut Writer, chart: &Chart, book: &Workbook) {
         Kind::Pie => ("c:pieChart", false),
         Kind::Ring => ("c:doughnutChart", false),
         Kind::Scatter { .. } => ("c:scatterChart", false),
+        Kind::Net { .. } => ("c:radarChart", false),
     };
     let bars = matches!(chart.kind, Kind::Columns | Kind::Bars);
     let round = matches!(chart.kind, Kind::Pie | Kind::Ring);
@@ -65,6 +66,9 @@ fn plot(out: &mut Writer, chart: &Chart, book: &Workbook) {
     }
     if scatter {
         val(out, "c:scatterStyle", "lineMarker");
+    }
+    if let Kind::Net { filled } = chart.kind {
+        val(out, "c:radarStyle", if filled { "filled" } else { "marker" });
     }
     if grouped {
         val(out, "c:grouping", match chart.stack {
@@ -207,7 +211,7 @@ fn series(out: &mut Writer, one: &Series, place: usize, chart: &Chart, book: &Wo
         }
     } else if let Some(colour) = one.colour {
         out.start("c:spPr");
-        if scatter || chart.kind == Kind::Lines {
+        if scatter || matches!(chart.kind, Kind::Lines | Kind::Net { filled: false }) {
             out.start("a:ln");
             out.attr("w", "28575");
             fill(out, colour);

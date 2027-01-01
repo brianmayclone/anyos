@@ -1223,6 +1223,27 @@ Each marker received two separate key presses with a 50 ms hold.
 This run did not exercise held-key repeat, Break, physical keyboards,
 LEDs or Word.
 
+### Down and toggle bits on the same key
+
+Build with `bash tests/compat/build-pe-numpad.sh held32.exe held64.exe held`
+and the same MinGW headers. Start with Caps Lock off and Num Lock on.
+At `LOCK_CAPS_ON` and `LOCK_CAPS_OFF`, press Caps Lock. At `LOCK_NUM_OFF`
+and `LOCK_NUM_ON`, press Num Lock. For each press, wait for
+`LOCK_RELEASE` before releasing that key. Do not send K or keypad 7.
+With QMP, use separate `input-send-event` calls for the two edges.
+
+After each key message the probe checks the sign and low bit of
+`GetKeyState`, the corresponding byte of `GetKeyboardState` and guards
+around its 256-byte array. For each lock, bits 0 and 1 of the result
+record discrepancies in the two calls on press, bits 2 and 3 on release.
+Num Lock uses the upper nibble. A guard or protocol failure exits with
+256 plus the source line.
+
+On 1 January 2027 both probes exited 0 on a fresh offline overlay of
+`5647ae911d` with emulated PS/2 input. Each issued four release requests.
+This checks individual transitions, including a key held down while its
+toggle bit is clear. It does not test auto-repeat (#2658).
+
 ## Pointer of games
 
 A game with a free camera hides the pointer, clips it to its window and puts

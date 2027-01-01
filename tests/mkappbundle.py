@@ -49,6 +49,11 @@ def main():
         result = bundle(Path(work), "print", "description=Text editor\nopens=.txt=text/plain .md\n")
         assert result.returncode == 0, result.stderr
     with tempfile.TemporaryDirectory() as work:
+        # A program for many kinds of files, as long as confd takes them
+        many = " ".join(f".kind{n}=application/x-kind" for n in range(40))
+        result = bundle(Path(work), "print", f"opens={many}\n")
+        assert result.returncode == 0, result.stderr
+    with tempfile.TemporaryDirectory() as work:
         result = bundle(Path(work), "print", "open=.txt\n")
         assert result.returncode == 1 and "unknown key 'open'" in result.stderr
     print(f"{len(names)} kernel names, description and opens accepted, three typos rejected")

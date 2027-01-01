@@ -28,6 +28,17 @@ pub struct Common<'a> {
     pub copies: Copies,
     /// A formula came without a result, so everything has to be calculated.
     pub no_results: bool,
+    pub files: super::Files,
+    pub pivots: Pivots,
+}
+
+/// The sources of pivot tables that the workbook took over, and of those that it only keeps.
+#[derive(Default)]
+pub struct Pivots {
+    /// None may be taken over
+    pub locked: bool,
+    pub own: Vec<String>,
+    pub others: Vec<String>,
 }
 
 impl Common<'_> {
@@ -68,7 +79,17 @@ pub fn read(book: &mut Workbook, id: SheetId, part: &str, common: &mut Common) -
     }
     // Nothing in the sheet itself names its pivot tables.
     for link in links.iter().filter(|link| link.kind == PIVOT && !link.external) {
-        sheet_mut(book, id)?.kept.push(keep(PIVOT, &link.id));
+        let known = if common.pivots.locked || !common.package.has(&link.target) { None } else { super::pivot::read(common.package, &link.target, book)? };
+        match known {
+            Some((placed, cache)) => {
+                common.pivots.own.push(cache);
+                sheet_mut(book, id)?.pivots.push(placed);
+            }
+            None => {
+                common.pivots.others.extend(common.package.related(&link.target, "pivotCacheDefinition")?);
+                sheet_mut(book, id)?.kept.push(keep(PIVOT, &link.id));
+            }
+        }
     }
     charts(book, id, &links, common)?;
     extras::comments(book, id, &links, common)?;
@@ -76,15 +97,18 @@ pub fn read(book: &mut Workbook, id: SheetId, part: &str, common: &mut Common) -
     Ok(())
 }
 
-/// Charts are shown, everything else in the drawing is only kept.
+/// Charts and pictures are shown, everything else in the drawing is only kept.
 fn charts(book: &mut Workbook, id: SheetId, links: &[Relationship], common: &mut Common) -> Result<(), Error> {
     let Some(link) = links.iter().find(|link| link.kind == "drawing" && !link.external && common.package.has(&link.target)) else { return Ok(()) };
-    let anchors = super::anchors(common.package, &link.target, book, id)?;
+    let anchors = super::anchors(common.package, &link.target, book, id, Some(&mut common.files))?;
     let sheet = sheet_mut(book, id)?;
-    if anchors.iter().all(|anchor| anchor.chart.is_some()) {
+    if anchors.iter().all(|anchor| anchor.chart.is_some() || anchor.picture.is_some()) {
         sheet.kept.iter_mut().filter(|kept| kept.format == FORMAT && kept.name == "drawing").for_each(|kept| kept.name = own::CHARTS.into());
     }
-    sheet.charts = anchors.into_iter().filter_map(|anchor| anchor.chart).map(|(chart, _)| chart).collect();
+    for anchor in anchors {
+        sheet.charts.extend(anchor.chart.map(|(chart, _)| chart));
+        sheet.pictures.extend(anchor.picture);
+    }
     Ok(())
 }
 

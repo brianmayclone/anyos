@@ -72,8 +72,14 @@ def run(args, work):
             video_icd.check_guest(guest, args.output, diagnostic)
         model = guest.command("wxe run /system/bin/voutput.exe")
         (args.output / "output-model.log").write_bytes(model)
+        check(b"VIDEO11 array model PASS decoded=0" in model, "Missing D3D11 array readback model")
+        check(b"VIDEO11 AVC replay model PASS decoded=0" in model, "Missing AVC replay check")
+        check(b"VIDEO11 HEVC array and P010 pitch model PASS decoded=0" in model,
+              "Missing HEVC reference, array or P010 pitch check")
         check(b"VIDEO11 adapter model PASS decoded=0" in model, "Missing DXGI identity model")
         check(b"VIDEO11 clear configuration model PASS decoded=0" in model, "Missing D3D11 config model")
+        check(b"VIDEO11 submission diagnostics PASS combined=preserved decoded=0" in model,
+              "Missing D3D11 submission and cleanup error checks")
         check(b"VIDEO11 submission model PASS decoded=0" in model, "Missing D3D11 submission model")
         check(b"VIDEO11 readback model PASS decoded=0" in model, "Missing D3D11 readback model")
         check(b"VIDEO11 output model PASS decoded=0" in model, "Missing D3D11 output view model")
@@ -95,6 +101,8 @@ def run(args, work):
               f"Missing open GOP presentation order check for {name}")
         comparison = f"VIDEO comparison model {name} frames=13 samples={13 * 128 * 96 * 3 // 2} decoded=0"
         check(comparison.encode("ascii") in inventory, f"Missing HEVC clip comparison for {name}")
+        check(f"VIDEO DXVA HEVC {name} refs=matched decoded=0".encode() in inventory,
+              f"Missing DXVA reference table check for {name}")
         staging = f"VIDEO staging model {name} frames=13 decoded=0".encode("ascii")
         check(staging in inventory, f"Missing HEVC staged comparison for {name}")
         coincident = f"VIDEO coincident model {name} frames=13 decoded=0".encode("ascii")

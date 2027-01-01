@@ -141,6 +141,13 @@ pub fn model(file: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// A Wi-Fi driver from the time before WDI. It registers like a wired one, so
+/// this is only asked for wireless cards.
+pub fn before_wdi(file: &[u8]) -> bool {
+    let names = |name: &[u8]| file.windows(name.len()).any(|w| w == name);
+    names(b"NdisMRegisterMiniportDriver\0") && !names(b"NdisMRegisterWdiMiniportDriver\0")
+}
+
 /// Display drivers name the device of the display kernel instead of a library.
 pub(super) fn display(file: &[u8]) -> bool {
     let name: Vec<u8> = "\\Device\\DxgKrnl\0".encode_utf16().flat_map(u16::to_le_bytes).collect();

@@ -74,7 +74,8 @@ CGLError CGLSetCurrentContext(CGLContextObj c) {
 }
 CGLError CGLFlushDrawable(CGLContextObj c) {
   if (!c) return BadContext; CGLContextObj old = CGLRetainContext(CGLGetCurrentContext()); if (old != c && CGLSetCurrentContext(c)) { CGLReleaseContext(old); return BadContext; }
-  glFinish(); pthread_mutex_lock(&c->state); if (c->present) c->present(c->info, c->pixels, c->width, c->height); pthread_mutex_unlock(&c->state); settle(c, false); if (old != c) CGLSetCurrentContext(old); CGLReleaseContext(old); return 0;
+  // Copies the picture, and for that waits for the card once. glFinish would wait twice.
+  glFlush(); pthread_mutex_lock(&c->state); if (c->present) c->present(c->info, c->pixels, c->width, c->height); pthread_mutex_unlock(&c->state); settle(c, false); if (old != c) CGLSetCurrentContext(old); CGLReleaseContext(old); return 0;
 }
 void MXEGLDrawable(CGLContextObj c, int w, int h, void (*present)(void *, const uint32_t *, int, int), void *info) {
   pthread_mutex_lock(&c->state); c->present = w > 0 && h > 0 ? present : NULL; c->info = info; if (c->present) { c->wanted_width = w > 8192 ? 8192 : w; c->wanted_height = h > 8192 ? 8192 : h; c->changed = true; } pthread_mutex_unlock(&c->state); if (CGLGetCurrentContext() == c) settle(c, false);

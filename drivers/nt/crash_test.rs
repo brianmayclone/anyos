@@ -2,7 +2,7 @@
 //! Real crashes of driver code, one device each: the device stops, its gate opens
 //! for the thread that waits for it, and the system goes on.
 use super::super::system::work::io_ex;
-use super::{leave, pause, Context, Domain};
+use super::{leave, pause, within, Context, Domain};
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
 use alloc::{boxed::Box, vec::Vec};
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
@@ -554,4 +554,47 @@ pub(crate) fn test_loop_beside_programs(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(had[..PROGRAMS].iter().all(|ms| *ms >= least), "and every program went on");
     // With more than one processor they also go on beside one that never gives up its own.
     ctx.expect_true(had[..PROGRAMS].iter().all(|ms| had[PROGRAMS] < ms * 2), "with about the same share");
+}
+
+/// Many short threads one after the other, as for work items
+pub(crate) fn test_spare(ctx: &mut crate::kunit::TestContext) {
+    const THREADS: u32 = 40;
+    static PLACE: Spinlock<Option<&'static Domain>> = Spinlock::new(None);
+    static SEEN: Spinlock<Vec<(usize, bool)>> = Spinlock::new(Vec::new());
+    extern "C" fn short() {
+        let Some(domain) = *PLACE.lock() else { return scheduler::exit_current(1) };
+        let c = Context::join(domain);
+        let clean = c.irql.load(Ordering::Relaxed) == 0 && c.critical.load(Ordering::Relaxed) == 0
+            && c.moving.iter().all(|m| m.load(Ordering::Relaxed) == 0) && c.caller.owner() == 0;
+        // It ends in the middle of something.
+        c.raise(2);
+        c.critical.store(3, Ordering::Relaxed);
+        c.moving[2].store(8, Ordering::Relaxed);
+        let place = core::ptr::from_ref(c) as usize;
+        domain.exit();
+        leave();
+        SEEN.lock().push((place, clean));
+        scheduler::exit_current(0);
+    }
+    let mut first = Vec::new();
+    for _ in 0..2 {
+        SEEN.lock().clear();
+        let domain: &'static Domain = Box::leak(Box::new(Domain::new()));
+        *PLACE.lock() = Some(domain);
+        for i in 0..THREADS {
+            if scheduler::spawn_worker(short, 50, "nt_short_test") == 0 {
+                break;
+            }
+            within(5000, || SEEN.lock().len() as u32 > i);
+        }
+        let seen = core::mem::take(&mut *SEEN.lock());
+        ctx.expect_true(seen.len() as u32 == THREADS, "all of them come to an end");
+        ctx.expect_true(seen.iter().all(|s| s.1), "each begins with a clean record");
+        let mut places: Vec<usize> = seen.iter().map(|s| s.0).collect();
+        places.sort_unstable();
+        places.dedup();
+        ctx.expect_true(places.len() == 1, "they use one record");
+        ctx.expect_true(places.iter().all(|p| !first.contains(p)), "another driver has its own");
+        first = places;
+    }
 }

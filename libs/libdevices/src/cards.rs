@@ -3,7 +3,7 @@
 //! the disk. The folder belongs to administrators.
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::fs;
-use libwindrivers::attempts::{self, Answer, Kept, Record};
+use libwindrivers::attempts::{self, Answer, Kept, Record, State};
 
 const FOLDER: &str = "/System/Drivers/nt.cards";
 /// Written by the kernel when the computer is switched off in order
@@ -12,6 +12,8 @@ const ENDED: &str = "/System/Drivers/nt.ended";
 const DARK: &str = "/System/Drivers/nt.failed";
 /// Beside a record: the user does not know yet that the driver was given up.
 const NEWS: &str = ".news";
+/// Beside a record: the driver whose picture somebody has confirmed, see `attempts::seen_line`
+const SEEN: &str = ".seen";
 
 fn there(path: &str) -> bool {
     fs::lstat(path, &mut [0; 7]) == 0
@@ -83,17 +85,30 @@ pub fn settle() -> bool {
         let before = read(at);
         // After a dark screen it does not matter how the computer was switched off.
         let after = attempts::settle(&before, in_order && !dark);
-        let Some(mut record) = after else { continue };
-        if dark {
-            record = record.with(attempts::State::Failed);
-        }
-        if record.state == attempts::State::Failed {
-            good &= fs::write_bytes(&format!("{}{NEWS}", file(at)), b"x").is_ok();
-        }
-        good &= write(at, &record);
+        let record = match (after, before) {
+            (Some(record), _) => record,
+            // It was given up before the restart, but nobody could read that.
+            (None, Kept::Known(r)) if dark && r.state == State::Failed => r,
+            _ => continue,
+        };
+        good &= if dark || record.state == State::Failed { failed(at, &record) } else { write(at, &record) };
     }
     // The mark must not count for the next time too.
     good && drop_file(ENDED) && drop_file(DARK)
+}
+/// Give a driver up. The user learns of it at the next sign-in.
+pub fn failed(at: [u8; 3], record: &Record) -> bool {
+    let told = fs::write_bytes(&format!("{}{NEWS}", file(at)), b"x").is_ok();
+    write(at, &record.with(State::Failed)) && told
+}
+/// Somebody has confirmed the picture of this driver on this card.
+pub fn seen(at: [u8; 3], card: [u16; 2], sum: &[u8; 32]) -> bool {
+    let line = attempts::seen_line(card, sum);
+    fs::read_to_vec(&format!("{}{SEEN}", file(at))).is_ok_and(|b| b == line.as_bytes())
+}
+pub(crate) fn note_seen(at: [u8; 3], card: [u16; 2], sum: &[u8; 32]) -> bool {
+    let path = format!("{}{SEEN}", file(at));
+    fs::write_bytes(&path, attempts::seen_line(card, sum).as_bytes()).is_ok() && kept(&path) && seen(at, card, sum)
 }
 fn slots() -> Vec<[u8; 3]> {
     fs::read_dir(FOLDER).map_or_else(|_| Vec::new(), |all| all.filter_map(|e| place(&e.name)).collect())

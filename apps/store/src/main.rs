@@ -77,6 +77,8 @@ struct AppState {
     // dpkg can record a package before a cache builder fails. Keep Retry
     // available across navigation and feed refreshes until the worker succeeds.
     incomplete: BTreeSet<String>,
+    // Partial setups can still be removed, including after a restart.
+    partial: BTreeSet<String>,
     bundles: BTreeMap<String, String>,
     base: usize,
     tab: usize,
@@ -223,6 +225,7 @@ fn install_linux(index: usize, allow_setup: bool) {
     state.clear_outcome();
     state.install = lxe::start(lxe::Job::Linux(lxe::Install {
         app: entry,
+        update: state.packages[index].outdated,
         setup,
         local,
     }));
@@ -726,6 +729,7 @@ fn main() {
             rows: Vec::new(),
             linux_ids: BTreeSet::new(),
             incomplete: BTreeSet::new(),
+            partial: BTreeSet::new(),
             bundles: BTreeMap::new(),
             base: 0,
             tab: DISCOVER,

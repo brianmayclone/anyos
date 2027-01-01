@@ -695,6 +695,15 @@
        if (fence)
 --- a/src/vulkan/wsi/wsi_common.c
 +++ b/src/vulkan/wsi/wsi_common.c
+@@ -1563,7 +1563,7 @@
+ #endif
+       }
+ 
+-      if (wsi->sw)
++      if (wsi->sw && !swapchain->waits_itself)
+ 	      wsi->WaitForFences(device, 1, &swapchain->fences[image_index],
+ 				 true, ~0ull);
+ 
 @@ -1785,6 +1785,13 @@
  wsi_select_host_memory_type(const struct wsi_device *wsi,
                              uint32_t type_bits)
@@ -709,34 +718,277 @@
     return wsi_select_memory_type(wsi, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                   0 /* deny_props */, type_bits);
  }
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -171,6 +171,9 @@
+ struct wsi_swapchain {
+    struct vk_object_base base;
+ 
++   /* queue_present waits for the fence of the picture, and not the caller */
++   bool waits_itself;
++
+    const struct wsi_device *wsi;
+ 
+    VkSwapchainCreateFlagsKHR create_flags;
 --- a/src/vulkan/wsi/wsi_common_win32.cpp
 +++ b/src/vulkan/wsi/wsi_common_win32.cpp
-@@ -532,7 +532,8 @@
+@@ -30,6 +30,9 @@
+ #include "vk_instance.h"
+ #include "vk_physical_device.h"
+ #include "vk_util.h"
++#include "c11/threads.h"
++#include "util/os_time.h"
++#include "util/u_thread.h"
+ #include "wsi_common_entrypoints.h"
+ #include "wsi_common_private.h"
+ 
+@@ -105,6 +108,17 @@
+    VkExtent2D                 extent;
+    HWND wnd;
+    HDC chain_dc;
++   /* Brings finished pictures to the window, so that the program can go on with the next
++    * one while the card still draws. Everything here and `state` of the images and `status`
++    * belong to the mutex once it runs. */
++   struct {
++      bool running, ends;
++      thrd_t thread;
++      mtx_t mutex;
++      cnd_t work, idle;
++      uint32_t first, count;
++      uint32_t *line;
++   } helper;
+    struct wsi_win32_image     images[0];
+ };
+ 
+@@ -532,7 +546,8 @@
     if (chain->dxgi)
        return VK_SUCCESS;
-
+ 
 -   chain->chain_dc = GetDC(chain->wnd);
 +   if (!chain->chain_dc)
 +      chain->chain_dc = GetDC(chain->wnd);
     image->sw.dc = CreateCompatibleDC(chain->chain_dc);
     HBITMAP bmp = NULL;
-
-@@ -583,7 +584,8 @@
+ 
+@@ -573,6 +588,98 @@
+    wsi_destroy_image(&chain->base, &image->base);
+ }
+ 
++/* Waits until the card has drawn this picture and brings it to the window. */
++static VkResult
++wsi_win32_show(struct wsi_win32_swapchain *chain, uint32_t index)
++{
++   struct wsi_win32_image *image = &chain->images[index];
++   const VkResult result = chain->wsi->wsi->WaitForFences(chain->base.device, 1,
++                                                          &chain->base.fences[index], true, UINT64_MAX);
++   if (result != VK_SUCCESS)
++      return result;
++
++   char *ptr = (char *)image->base.cpu_map;
++   char *dptr = (char *)image->sw.ppvBits;
++   for (unsigned h = 0; h < chain->extent.height; h++) {
++      memcpy(dptr, ptr, chain->extent.width * 4);
++      dptr += image->sw.bmp_row_pitch;
++      ptr += image->base.row_pitches[0];
++   }
++   if (!StretchBlt(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, chain->extent.width, chain->extent.height, SRCCOPY) || !GdiFlush())
++      return VK_ERROR_MEMORY_MAP_FAILED;
++   return VK_SUCCESS;
++}
++
++static int
++wsi_win32_helper(void *data)
++{
++   struct wsi_win32_swapchain *chain = (struct wsi_win32_swapchain *)data;
++   u_thread_setname("wsi-present");
++   mtx_lock(&chain->helper.mutex);
++   for (;;) {
++      if (chain->helper.count) {
++         const uint32_t index = chain->helper.line[chain->helper.first];
++         const bool broken = chain->status != VK_SUCCESS;
++         mtx_unlock(&chain->helper.mutex);
++         /* After an error nobody looks at the rest, but the card may still use it. */
++         const VkResult result = broken ?
++            chain->wsi->wsi->WaitForFences(chain->base.device, 1, &chain->base.fences[index], true, UINT64_MAX) :
++            wsi_win32_show(chain, index);
++         mtx_lock(&chain->helper.mutex);
++         if (result != VK_SUCCESS && chain->status == VK_SUCCESS)
++            chain->status = result;
++         chain->helper.first = (chain->helper.first + 1) % chain->base.image_count;
++         chain->helper.count--;
++         chain->images[index].state = WSI_IMAGE_IDLE;
++         cnd_broadcast(&chain->helper.idle);
++      } else if (chain->helper.ends) {
++         break;
++      } else {
++         cnd_wait(&chain->helper.work, &chain->helper.mutex);
++      }
++   }
++   mtx_unlock(&chain->helper.mutex);
++   return 0;
++}
++
++/* Without it, or with only one image, each picture is waited for. */
++static void
++wsi_win32_helper_start(struct wsi_win32_swapchain *chain, const VkAllocationCallbacks *allocator)
++{
++   if (chain->dxgi || chain->base.image_count < 2)
++      return;
++   chain->helper.line = (uint32_t *)vk_zalloc(allocator, chain->base.image_count * sizeof(uint32_t),
++                                              4, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!chain->helper.line)
++      return;
++   mtx_init(&chain->helper.mutex, mtx_plain);
++   cnd_init(&chain->helper.work);
++   cnd_init(&chain->helper.idle);
++   chain->helper.running = u_thread_create(&chain->helper.thread, wsi_win32_helper, chain) == thrd_success;
++   if (!chain->helper.running) {
++      cnd_destroy(&chain->helper.idle);
++      cnd_destroy(&chain->helper.work);
++      mtx_destroy(&chain->helper.mutex);
++   }
++}
++
++/* All pictures that were handed over are shown before it ends. */
++static void
++wsi_win32_helper_end(struct wsi_win32_swapchain *chain, const VkAllocationCallbacks *allocator)
++{
++   if (chain->helper.running) {
++      mtx_lock(&chain->helper.mutex);
++      chain->helper.ends = true;
++      cnd_signal(&chain->helper.work);
++      mtx_unlock(&chain->helper.mutex);
++      thrd_join(chain->helper.thread, NULL);
++      cnd_destroy(&chain->helper.idle);
++      cnd_destroy(&chain->helper.work);
++      mtx_destroy(&chain->helper.mutex);
++   }
++   vk_free(allocator, chain->helper.line);
++}
++
+ static VkResult
+ wsi_win32_swapchain_destroy(struct wsi_swapchain *drv_chain,
+                             const VkAllocationCallbacks *allocator)
+@@ -580,10 +687,12 @@
+    struct wsi_win32_swapchain *chain =
+       (struct wsi_win32_swapchain *) drv_chain;
+ 
++   wsi_win32_helper_end(chain, allocator);
     for (uint32_t i = 0; i < chain->base.image_count; i++)
        wsi_win32_image_finish(chain, allocator, &chain->images[i]);
-
+ 
 -   DeleteDC(chain->chain_dc);
 +   if (chain->chain_dc)
 +      ReleaseDC(chain->wnd, chain->chain_dc);
-
+ 
     if (chain->surface->current_swapchain == chain)
        chain->surface->current_swapchain = NULL;
-@@ -732,7 +734,7 @@
-       dptr += image->sw.bmp_row_pitch;
-       ptr += image->base.row_pitches[0];
+@@ -613,15 +722,21 @@
+    struct wsi_win32_swapchain *chain =
+       (struct wsi_win32_swapchain *)drv_chain;
+ 
+-   if (chain->status == VK_ERROR_SURFACE_LOST_KHR)
+-      return chain->status;
+-
+-   for (uint32_t i = 0; i < count; i++) {
++   if (chain->helper.running)
++      mtx_lock(&chain->helper.mutex);
++   const bool lost = chain->status == VK_ERROR_SURFACE_LOST_KHR;
++   for (uint32_t i = 0; i < count && !lost; i++) {
+       uint32_t index = indices[i];
+       assert(index < chain->base.image_count);
+       assert(chain->images[index].state == WSI_IMAGE_DRAWING);
+       chain->images[index].state = WSI_IMAGE_IDLE;
+    }
++   if (chain->helper.running) {
++      cnd_broadcast(&chain->helper.idle);
++      mtx_unlock(&chain->helper.mutex);
++   }
++   if (lost)
++      return VK_ERROR_SURFACE_LOST_KHR;
+ 
+    return VK_SUCCESS;
+ }
+@@ -635,6 +750,42 @@
+    struct wsi_win32_swapchain *chain =
+       (struct wsi_win32_swapchain *)drv_chain;
+ 
++   if (chain->helper.running) {
++      const int64_t end = os_time_get_absolute_timeout(info->timeout);
++      struct timespec until;
++      if (info->timeout && end != OS_TIMEOUT_INFINITE) {
++         timespec_get(&until, TIME_UTC);
++         const uint64_t ns = until.tv_nsec + info->timeout % 1000000000;
++         until.tv_sec += info->timeout / 1000000000 + ns / 1000000000;
++         until.tv_nsec = ns % 1000000000;
++      }
++      mtx_lock(&chain->helper.mutex);
++      VkResult result = VK_SUCCESS;
++      for (;;) {
++         uint32_t i = 0;
++         while (i < chain->base.image_count && chain->images[i].state != WSI_IMAGE_IDLE)
++            i++;
++         if (chain->status != VK_SUCCESS) {
++            result = chain->status;
++         } else if (i < chain->base.image_count) {
++            *image_index = i;
++            chain->images[i].state = WSI_IMAGE_DRAWING;
++         } else if (!info->timeout) {
++            result = VK_NOT_READY;
++         } else if (end == OS_TIMEOUT_INFINITE) {
++            cnd_wait(&chain->helper.idle, &chain->helper.mutex);
++            continue;
++         } else if (cnd_timedwait(&chain->helper.idle, &chain->helper.mutex, &until) != thrd_timedout) {
++            continue;
++         } else {
++            result = VK_TIMEOUT;
++         }
++         break;
++      }
++      mtx_unlock(&chain->helper.mutex);
++      return result;
++   }
++
+    /* Bail early if the swapchain is broken */
+    if (chain->status != VK_SUCCESS)
+       return chain->status;
+@@ -724,17 +875,21 @@
+    if (chain->dxgi)
+       return wsi_win32_queue_present_dxgi(chain, image, damage);
+ 
+-   char *ptr = (char *)image->base.cpu_map;
+-   char *dptr = (char *)image->sw.ppvBits;
+-
+-   for (unsigned h = 0; h < chain->extent.height; h++) {
+-      memcpy(dptr, ptr, chain->extent.width * 4);
+-      dptr += image->sw.bmp_row_pitch;
+-      ptr += image->base.row_pitches[0];
++   if (chain->helper.running) {
++      mtx_lock(&chain->helper.mutex);
++      const uint32_t last = (chain->helper.first + chain->helper.count++) % chain->base.image_count;
++      chain->helper.line[last] = image_index;
++      image->state = WSI_IMAGE_QUEUED;
++      /* An error of the pictures before */
++      const VkResult result = chain->status;
++      cnd_signal(&chain->helper.work);
++      mtx_unlock(&chain->helper.mutex);
++      return result;
     }
 -   if (!StretchBlt(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, chain->extent.width, chain->extent.height, SRCCOPY))
-+   if (!StretchBlt(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, chain->extent.width, chain->extent.height, SRCCOPY) || !GdiFlush())
-       chain->status = VK_ERROR_MEMORY_MAP_FAILED;
-
+-      chain->status = VK_ERROR_MEMORY_MAP_FAILED;
+ 
++   const VkResult shown = wsi_win32_show(chain, image_index);
++   if (shown != VK_SUCCESS)
++      chain->status = shown;
     image->state = WSI_IMAGE_IDLE;
+ 
+    return chain->status;
+@@ -891,6 +1046,8 @@
+       chain->base.image_count++;
+    }
+ 
++   chain->base.waits_itself = !chain->dxgi;
++   wsi_win32_helper_start(chain, allocator);
+    *swapchain_out = &chain->base;
+ 
+    return VK_SUCCESS;

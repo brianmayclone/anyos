@@ -263,7 +263,7 @@ impl ExFatFs {
     }
 
     /// Edit the entry set of a name in place, in one directory write.
-    fn edit_entry(
+    pub(super) fn edit_entry(
         &mut self, dir: u32, name: &str, edit: impl FnOnce(&mut [u8]) -> Result<(), FsError>,
     ) -> Result<(), FsError> {
         let mut cur = dir;
@@ -374,7 +374,8 @@ impl ExFatFs {
         // The change of the name covers the File and Stream entries. If they
         // are in different sectors, a crash can store one half. Recovery then
         // needs the object, and knows that only one name can be affected.
-        if found.file_entry_offset % 512 == 480 {
+        // A name also cannot tell which part of the content is valid.
+        if found.file_entry_offset % 512 == 480 || self.is_partly_valid(found.first_cluster) {
             if let Err(e) = self.link_barrier() {
                 self.forget_entry(shard, &object_name(id))?;
                 return Err(e);
@@ -404,8 +405,11 @@ impl ExFatFs {
         );
         set[12..25].copy_from_slice(times);
         set[COUNT].copy_from_slice(&count.to_le_bytes());
+        self.content_first(file.first_cluster, file.data_length, file.valid_length, &mut false)?;
+        let valid_length = self.valid_for_entry(file.first_cluster, file.data_length);
+        set[40..48].copy_from_slice(&valid_length.to_le_bytes());
         seal(&mut set);
-        let entry = FoundEntry { file_entry_offset: 0, secondary_count: set[1], ..*file };
+        let entry = FoundEntry { file_entry_offset: 0, secondary_count: set[1], valid_length, ..*file };
         self.insert_entry_set(shard, &name, &set, entry)?;
         self.link_counts.get_mut().insert(id, count);
         Ok(())
@@ -433,6 +437,7 @@ impl ExFatFs {
         make_name(&mut set, id, Stream::of(&object), object.mode);
         let entry = FoundEntry {
             unwritten: false,
+            valid_length: 0,
             first_cluster: 0,
             data_length: 0,
             attributes: ATTR_LINK | ATTR_ARCHIVE,
@@ -715,6 +720,7 @@ impl ExFatFs {
             }
             let file = FoundEntry {
                 unwritten: false,
+                valid_length: stream.len,
                 first_cluster: stream.first,
                 data_length: stream.len,
                 attributes: ATTR_ARCHIVE,

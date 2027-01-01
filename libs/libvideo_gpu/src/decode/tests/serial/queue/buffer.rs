@@ -231,6 +231,11 @@ fn run(fault: Fault) {
             "{fault:?} {calls:?}"
         );
         assert_eq!(comparison.pending(), timeout);
+        assert_eq!(
+            comparison.take_query(),
+            (!timeout).then_some((0, Some(vk::QueryResultStatusKHR::COMPLETE.as_raw())))
+        );
+        assert_eq!(comparison.take_query(), None);
         if timeout && second {
             assert!(calls.is_empty(), "{calls:?}");
             continue;

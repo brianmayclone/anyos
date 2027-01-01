@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use super::{caverns, material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HAND, HUSK, METAL, NEEDLE_TOP, RED, SHIRT, SHIRT_END, SKIN, STRAW, TEX_SIZE, TROUSERS, WOOL};
+use super::{caverns, material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HAND, HUSK, METAL, NEEDLE_TOP, PINE_BARK, RED, SHIRT, SHIRT_END, SKIN, STRAW, TEX_SIZE, TROUSERS, WOOL};
 use crate::block;
 use crate::math::{sin_cos, sqrt};
 
@@ -249,17 +249,52 @@ fn ore(id: block::Id, u: f32, v: f32) -> Point {
     (blend(tint(ground, -rim * 40.0), tint(base, light), body), height + body * 7.0)
 }
 
+/// Long ridges that part and meet again, with deep furrows between them. They
+/// are torn across, and crumble at their edges.
 fn bark(u: f32, v: f32) -> Point {
-    let bend = u + noise(u, v, 4, 4, 240) * 0.03 + noise(u, v, 10, 10, 241) * 0.008;
-    let bend = turn(bend);
-    let plate = noise(bend, v, 11, 3, 242) + 0.5 * noise(bend, v, 22, 7, 243);
-    let deep = 1.0 - smooth(0.0, 0.34, plate.abs());
-    let across = (1.0 - smooth(0.0, 0.10, noise(bend, v, 9, 18, 244).abs())) * 0.4;
-    let fine = noise(bend, v, 60, 14, 245) * 0.6 + noise(bend, v, 110, 40, 246) * 0.4;
-    let ridge = smooth(0.18, 0.36, plate.abs()) * (1.0 - smooth(0.36, 0.62, plate.abs()));
-    let lifting = ridge * smooth(-0.4, 0.55, noise(bend, v, 19, 6, 248));
-    let light = plate * 14.0 + fine * 17.0 - deep * 46.0 - across * 26.0 + lifting * 23.0;
-    (tint([137.0, 95.0, 61.0], light), 5.0 - deep * 8.0 - across * 3.0 + fine * 1.2 + lifting * 1.8)
+    let rough = noise(u, v, 26, 20, 240) * 0.5 + noise(u, v, 60, 44, 241) * 0.5;
+    let bend = turn(u + noise(u, v, 5, 3, 242) * 0.045 + noise(u, v, 13, 9, 243) * 0.016 + rough * 0.008);
+    let up = turn(v + noise(u, v, 9, 4, 244) * 0.05 + rough * 0.012);
+    let (gap, number, off) = shards(bend, up, 11, 3, 245);
+    let (split, piece) = stones(bend, up, 17, 11, 248);
+    // How wide a furrow is changes on its way.
+    // The ends of a ridge stand close to the next one.
+    let end = smooth(0.25, 0.9, off[1].abs() / (off[0].abs() + off[1].abs() + 0.01));
+    let wide = (0.21 + 0.13 * noise(u, v, 7, 5, 251)) * (1.0 - 0.72 * end);
+    let ridge = smooth(0.01, wide, gap + rough * 0.05);
+    let tear = (1.0 - smooth(0.0, 0.16, split + rough * 0.09)) * ridge * smooth(-0.35, 0.6, noise(u, v, 8, 10, 254));
+    let fibre = noise(bend, v, 70, 9, 252) * 0.9 + noise(bend, v, 150, 26, 253) * 0.4;
+    let own = (number >> 6 & 31) as f32 / 31.0 - 0.5 + ((piece >> 5 & 15) as f32 / 15.0 - 0.5) * 0.7;
+    let crest = smooth(0.25, 0.75, gap);
+    let light = own * 17.0 + fibre * 20.0 + rough * 22.0 + crest * 15.0 - tear * 30.0;
+    let color = blend([50.0, 37.0, 28.0], [124.0, 99.0, 76.0], ridge * 0.92);
+    (tint(color, light * (0.35 + 0.65 * ridge)), ridge * 8.5 + crest * 2.2 + own * 1.6 * ridge + fibre * 0.8 + rough * 1.1 - tear * 3.2 - 3.0)
+}
+
+/// Thin flakes that lie over each other in three layers. Where one has come off
+/// the bark is redder for a while.
+fn scales(u: f32, v: f32) -> Point {
+    let rough = noise(u, v, 30, 30, 270) * 0.55 + noise(u, v, 70, 70, 271) * 0.45;
+    let fine = noise(u, v, 60, 90, 272) * 0.5 + noise(u, v, 130, 130, 273) * 0.5;
+    let broad = cloud(u, v, 4, 3, 274);
+    let (mut color, mut height) = (tint([88.0, 66.0, 54.0], rough * 14.0 + fine * 8.0), rough * 0.8);
+    for (layer, (fx, fy)) in [(9, 9), (14, 12), (19, 17)].into_iter().enumerate() {
+        let seed = 280 + layer as u32 * 9;
+        let (a, b) = (turn(u + noise(u, v, 11, 11, seed) * 0.024 + rough * 0.012), turn(v + noise(u, v, 12, 12, seed + 1) * 0.022 + rough * 0.010));
+        let (gap, number, off) = shards(a, b, fx, fy, seed + 2);
+        // Not every place has a flake, and their outlines fray.
+        let here = if number % 5 < 3 { 1.0 } else { 0.0 };
+        let body = smooth(0.08, 0.17, gap + rough * 0.10) * here;
+        let rim = smooth(0.0, 0.10, gap + rough * 0.10) * here * (1.0 - body);
+        let own = (number >> 7 & 63) as f32 / 63.0 - 0.5;
+        let lift = (off[1] * 1.2 + 0.3).clamp(0.0, 1.0);
+        let fresh = if number % 11 == 0 { 0.22 } else { 0.0 };
+        let stuff = blend([119.0, 104.0, 91.0], [128.0, 88.0, 67.0], fresh + 0.25 + 0.3 * own);
+        color = color.map(|c| c * (1.0 - 0.34 * rim));
+        color = blend(color, tint(stuff, own * 20.0 + fine * 11.0 + rough * 12.0 + lift * 12.0 + broad * 12.0), body);
+        height += body * (2.1 + lift * 1.5 + own) + fine * 0.3;
+    }
+    (color, height)
 }
 
 fn end_grain(u: f32, v: f32) -> Point {
@@ -415,6 +450,7 @@ fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
             (tint([179.0, 132.0, 117.0], soft * 24.0 + noise(u, v, 90, 90, 347) * 4.0 - line * 30.0), soft * 2.5 - line * 3.0)
         }
         block::WOOD_LOG => bark(u, v),
+        PINE_BARK => scales(u, v),
         HAND => {
             // Blood shows through in soft patches, over it lies a fine grain.
             // On an arm a tile is three times as long as it is wide.
@@ -648,7 +684,7 @@ fn close(id: block::Id) -> [f32; 2] {
         block::STONE | block::LIMESTONE | block::PAINTING..=PAINTINGS | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE | block::SLAG | block::BASALT => [13.0, 0.75],
         block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE => [12.0, 0.6],
         block::DIRT | block::GUANO | block::MOSS | block::SAND | block::CLAY | block::CEMENT | block::CONCRETE_WET | block::SANDBAG | GRASS_BANK => [15.0, 0.8],
-        block::WOOD_PLANKS | block::WOOD_LOG | CUT_LOG => [9.0, 0.4],
+        block::WOOD_PLANKS | block::WOOD_LOG | PINE_BARK | CUT_LOG => [9.0, 0.4],
         block::SNOW | block::FLOWSTONE | block::CAVE_ICE => [5.0, 0.35],
         _ => [0.0; 2],
     }
@@ -725,7 +761,7 @@ fn the_rolled_sheets_have_recessed_seams_and_raised_rivets() {
 
 #[test]
 fn relief_repeats_across_tiles() {
-    for id in [METAL, block::STONE, block::DIRT, block::SAND, block::GRAVEL, block::WOOD_LOG,
+    for id in [METAL, block::STONE, block::DIRT, block::SAND, block::GRAVEL, block::WOOD_LOG, PINE_BARK,
                block::WOOD_PLANKS, block::BRICK, block::SNOW, block::MOSS, block::LIMESTONE] {
         for i in 0..64 {
             let at = (i as f32 + 0.5) / 64.0;

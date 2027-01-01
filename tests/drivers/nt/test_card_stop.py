@@ -60,6 +60,32 @@ class Stop(unittest.TestCase):
         self.assertEqual(guest.pictures, ["not-stopped"])
         self.assertIn("the command gave 1, no word", how)
 
+    def test_a_driver_is_replaced_also_after_a_cut(self):
+        draws, cut = b"draws\n", card_stop.CUT_OFF + b"\n"
+        leaves, rest = b"[10000] NT display: 1 cards stop before the computer does\n", b"[%d] NT display: all cards are at rest\n"
+        good = [(1, draws), (9, SPAWN), (50, cut), (51, END % 0), (60, draws), (80, leaves), (85, rest % 14100)]
+        for later, right in [(good, True), ([(1, draws), (9, SPAWN), (10, DONE), (11, END % 0), *good[4:]], True),
+                             (good[1:], False), (good[:4] + good[5:], False), (good[:6], False),
+                             (good[:6] + [(85, rest % 30000)], False), (good[:2] + good[4:], False)]:
+            with tempfile.TemporaryDirectory() as folder:
+                guest = Guest(folder, later)
+                guest.command = lambda line, limit, expected_status: self.assertNotIn("stop", line)
+                said = card_stop.replaced(guest, b"draws", 2, clock=lambda: guest.now, sleep=guest.sleep)
+                self.assertEqual(said[-1] == "REPLACE PASS", right, said)
+                self.assertEqual(any("FAIL" in line for line in said), not right, said)
+
+    def test_a_driver_is_replaced_several_times(self):
+        draws, cut = b"draws\n", card_stop.CUT_OFF + b"\n"
+        end = [(75, b"[10000] NT display: 1 cards stop before the computer does\n"), (76, b"[10020] NT display: all cards are at rest\n")]
+        first = [(1, draws), (9, SPAWN), (20, cut), (21, END % 0), (30, draws)]
+        for second, right in [([(45, SPAWN), (50, DONE), (51, END % 0), (60, draws)], True),
+                              ([(45, SPAWN), (50, DONE), (51, END % 0)], False), ([(45, SPAWN), (51, END % 1)], False)]:
+            with tempfile.TemporaryDirectory() as folder:
+                guest = Guest(folder, first + second + end)
+                guest.command = lambda line, limit, expected_status: None
+                said = card_stop.replaced(guest, b"draws", 2, 2, patience=35, clock=lambda: guest.now, sleep=guest.sleep)
+                self.assertEqual(said[-1] == "REPLACE PASS", right, said)
+
     def test_the_guard_is_no_usual_stop(self):
         clean, how, guest = self.run_it((60, DONE), (61, b"stopped: true\n"))
         self.assertFalse(clean)

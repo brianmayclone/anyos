@@ -138,8 +138,9 @@ fn note(op: u32, status: u32) {
 fn show(op: u32, at: u64, narrow: bool) {
     static LEFT: AtomicU32 = AtomicU32::new(60);
     let Some(call) = CALLS.get(op as usize) else { return };
-    if LEFT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
-        let bytes = if narrow { call.narrow } else { call.wide }.min(160) as usize;
+    // A maker's own questions are refused by the dozen and would use up all lines.
+    if call.name != "D3DKMTEscape" && LEFT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+        let bytes = if narrow { call.narrow } else { call.wide }.min(384) as usize;
         let words: Vec<u32> = Caller.read(at, bytes).unwrap_or_default()
             .chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
         crate::serial_println!("NT display: refused {} {:x?}", call.name, words);

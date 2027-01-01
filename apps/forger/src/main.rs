@@ -23,6 +23,7 @@ mod caverns;
 mod chase;
 mod credits;
 mod death;
+mod display;
 mod eruption;
 mod frost;
 mod files;
@@ -174,7 +175,7 @@ fn main() {
     let lessons = lessons::Lessons::new(settings.lessons);
     let menu = menu::Menu::new(&settings, splash::end());
     let icons = icons::Icons::new(&atlas.color);
-    let parts = state::Parts { window, canvas, size: [canvas_w, canvas_h], menu, settings, lessons, icons, renderer, world: preview_world, fps_log, quiet: quiet::Quiet::from(opts) };
+    let parts = state::Parts { window, canvas, size: [canvas_w, canvas_h], menu, settings, lessons, icons, renderer, world: preview_world, fps_log, quiet: quiet::Quiet::from(opts), measure: quiet::Measure::from(opts) };
     unsafe {
         STATE = Some(GameState::new(parts));
         options::begin(STATE.as_mut().unwrap(), opts);
@@ -192,6 +193,7 @@ fn main() {
     window_ref.on_fullscreen_enter(|_| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.fullscreen = true;
+        display::turned(s);
         game::update_canvas_size(s);
         if s.app_mode == AppMode::InGame && s.intro.is_none() && !s.backpack {
             input::capture_mouse(s);
@@ -201,11 +203,13 @@ fn main() {
     window_ref.on_fullscreen_exit(|_| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.fullscreen = false;
+        display::turned(s);
         input::release_mouse(s);
         game::update_canvas_size(s);
     });
 
     unsafe {
+        display::begin(STATE.as_mut().unwrap());
         STATE.as_mut().unwrap().fps_last_ms = anyos_std::sys::uptime_ms();
     }
 

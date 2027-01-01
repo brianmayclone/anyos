@@ -109,6 +109,9 @@ impl Desktop {
         if w == 0 || h == 0 || w > 1024 || h > 1024 {
             return false;
         }
+        if anyos_std::ipc::shm_size(shm_id) < w * h * 4 {
+            return false;
+        }
         self.drag_clear_image();
         let addr = anyos_std::ipc::shm_map(shm_id);
         if addr == 0 {

@@ -42,18 +42,29 @@ pub fn update_canvas_size(s: &mut crate::state::GameState) {
     // The logical canvas owns the row stride even in fullscreen at high DPI.
     let cur_w = s.canvas.get_stride();
     let cur_h = s.canvas.get_height();
+    let was = [s.fb_w, s.fb_h];
     if cur_w > 0 && cur_h > 0 && (cur_w != s.canvas_w || cur_h != s.canvas_h) {
         s.canvas_w = cur_w;
         s.canvas_h = cur_h;
         s.upscale_buffer.resize((cur_w * cur_h) as usize, 0);
-        [s.fb_w, s.fb_h] = [cur_w, cur_h].map(|n| crate::touch::shrunk(n / s.render_divisor).max(1));
+    }
+    size_picture(s);
+    if [s.fb_w, s.fb_h] != was {
         libgl_client::gl_resize(s.fb_w, s.fb_h);
         libgl_client::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
     }
 }
 
+/// How many points the picture of the game has below the menus.
+pub fn size_picture(s: &mut crate::state::GameState) {
+    let canvas = [s.canvas_w, s.canvas_h];
+    s.renderer.canvas = canvas;
+    [s.fb_w, s.fb_h] = crate::display::picture(canvas).map(|n| crate::touch::shrunk(n / s.render_divisor).max(1));
+}
+
 fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     s.fps_display = s.fps_frame_count * 1000 / elapsed;
+    let worst = core::mem::take(&mut s.fps_worst);
     if s.fps_log {
         let line = alloc::format!(
             "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} worst={} land={:?} moving={} at={:?} runs={}",
@@ -65,7 +76,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
             (s.app_mode == AppMode::InGame) as u32,
             s.fb_w,
             s.fb_h,
-            core::mem::take(&mut s.fps_worst),
+            worst,
             s.renderer.stock(),
             s.renderer.movers.vertices.len() / crate::mesh::FLOATS_PER_VERTEX,
             s.player.position(),
@@ -78,6 +89,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     }
     if s.app_mode == AppMode::InGame {
         s.quiet.second();
+        s.measure.second(s.fps_frame_count, elapsed, worst, gl::get_hw_backend());
     }
     s.fps_frame_count = 0;
     s.fps_last_ms = now;
@@ -626,6 +638,12 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     }
     fires.extend(s.renderer.torches(&s.sim.world, eye).into_iter().map(|p| (p, 0.03, 0.16)));
     s.renderer.smoke.burn(&fires, eye, wind);
+    if let Some(blown) = &mut s.renderer.blown {
+        let w = &s.sim.weather;
+        let autumn = (1.0 - (w.season - 2.5).abs()).clamp(0.0, 1.0);
+        let sand = s.renderer.air.sand() * (1.0 - w.wet);
+        blown.step(&s.sim.world, &crate::render::blown::Air { eye, wind, tone: w.tones()[1], autumn, sand, fires: &fires }, now);
+    }
     for (&cell, &(id, done)) in &s.sim.hearths.spits {
         let id = if done > 0.6 { crate::hearth::roasted(id).unwrap_or(id) } else { id };
         s.renderer.movers.mark(crate::render::motion::Whose::Cell(2, cell));
@@ -690,7 +708,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     let elapsed = now.wrapping_sub(s.fps_last_ms);
     if elapsed >= 1000 {
         report_frames(s, now, elapsed);
-        s.renderer.adapt_view_distance(s.fps_display as f32);
+        s.renderer.adapt_view_distance(crate::render::strain::felt(s.fps_display as f32, crate::display::most(s)));
     }
 
     if now.wrapping_sub(s.autosave_at_ms) >= 1 << 31 || s.current_world_id.is_empty() {

@@ -32,7 +32,7 @@ pub fn connect() {
         let a = app();
         let Some(&sheet) = a.tabs.sheets.get(e.index as usize) else { return };
         if sheet == a.sheet {
-            return;
+            return back_to_cells();
         }
         // A formula can take cells of another sheet
         writing::read_cursor();
@@ -42,6 +42,7 @@ pub fn connect() {
         }
         a.tabs.active = e.index as usize;
         show(sheet);
+        back_to_cells();
     });
     tabs.bar.on_new_tab(add);
     tabs.bar.on_double_click(|_| rename(app().sheet));
@@ -59,6 +60,15 @@ pub fn connect() {
             _ => {}
         }
     });
+}
+
+/// Keys belong to the cells again after a click into the bar. A formula that is being
+/// written keeps its field.
+fn back_to_cells() {
+    let a = app();
+    if a.writing.is_none() {
+        a.board.canvas.focus();
+    }
 }
 
 /// Shows another sheet.

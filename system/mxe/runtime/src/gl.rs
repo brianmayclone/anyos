@@ -1,4 +1,5 @@
-//! OpenGL for macOS programs: Mesa in this process, on the processor.
+//! OpenGL for macOS programs: Mesa in this process. It draws with the graphics
+//! card through Vulkan, like Metal, and with the processor if there is none.
 //! `scripts/build_mxe_mesa.py` builds the library. Without it no context exists.
 use std::ffi::{c_char, c_int, c_void};
 
@@ -11,7 +12,35 @@ mod mesa {
         pub fn OSMesaMakeCurrent(context: *mut c_void, pixels: *mut c_void, kind: u32, width: c_int, height: c_int) -> u8;
         pub fn OSMesaPixelStore(name: c_int, value: c_int);
         pub fn OSMesaGetProcAddress(name: *const c_char) -> Option<extern "C" fn()>;
+        #[cfg(mxe_metal)]
+        static mut mxe_gl_vulkan: *const ();
+        #[cfg(mxe_metal)]
+        fn mxe_venus_proc(instance: *mut c_void, name: *const c_char) -> Option<extern "C" fn()>;
+        #[cfg(mxe_metal)]
+        fn vk_icdGetInstanceProcAddr(instance: *mut c_void, name: *const c_char) -> Option<extern "C" fn()>;
         fn LLVMAddSymbol(name: *const c_char, value: *mut c_void);
+    }
+
+    /// Tells Mesa which driver of Vulkan to draw with. Mesa looks at it once,
+    /// before the first context. MXE_GL_CARD=0 leaves the card out, and
+    /// MXE_GL_CARD=test takes the same way without a card.
+    pub fn name_driver() {
+        #[cfg(mxe_metal)]
+        {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                let driver = match std::env::var("MXE_GL_CARD").as_deref() {
+                    Ok("0") => std::ptr::null(),
+                    Ok("test") => {
+                        // Mesa takes the processor for a card only then.
+                        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+                        vk_icdGetInstanceProcAddr as *const ()
+                    }
+                    _ => mxe_venus_proc as *const (),
+                };
+                unsafe { mxe_gl_vulkan = driver }
+            });
+        }
     }
 
     macro_rules! known {
@@ -59,6 +88,7 @@ pub unsafe extern "C" fn create(core: c_int, share: *mut c_void) -> *mut c_void 
     #[cfg(mxe_gl)]
     {
         mesa::name_functions();
+        mesa::name_driver();
         if crate::debug() {
             // Mesa then says which calls it refuses.
             std::env::set_var("MESA_DEBUG", "incomplete_tex,incomplete_fbo");

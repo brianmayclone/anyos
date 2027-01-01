@@ -202,13 +202,19 @@ impl Movers {
             return;
         }
         let back = scale(f.ahead, -1.0);
-        let right = normalize(cross([0.0, 1.0, 0.0], back));
+        // A pike can dart vertically at a fish directly overhead.
+        let axis = if f.kind == Kind::Pike && back[0] * back[0] + back[2] * back[2] <= 1e-12 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+        let right = normalize(cross(axis, back));
         let on = Stand { pos: f.pos, turn: Turn([right, cross(back, right), back]), size: f.long(), hurt: false, sides: if far < 5.0 { 10 } else if far < 12.0 { 6 } else { 4 } };
         // The whole body is a wave that grows towards the tail.
         let sway = |z: f32| {
             let k = z + 0.5;
             sin_cos(f.beat - z * 5.0).0 * (0.012 + 0.1 * k * k)
         };
+        if f.kind == Kind::Pike && far < 12.0 {
+            self.pike(&on, f, far, sway);
+            return;
+        }
         let (thick, high) = match f.kind {
             Kind::Trout => (0.085, 0.13),
             Kind::Perch => (0.095, 0.18),
@@ -244,6 +250,107 @@ impl Movers {
             self.bead(&on, [x + side * 0.03, -high * 0.45 + fan, -0.2], [0.045, 0.006, 0.05], fins);
             self.bead(&on, [sway(-0.41) + side * thick * 0.62, high * 0.12, -0.41], [0.012, 0.02, 0.02], WOOL);
             self.bead(&on, [sway(-0.41) + side * thick * 0.72, high * 0.12, -0.413], [0.009, 0.012, 0.012], DARK);
+        }
+    }
+
+    /// A long, low head, a forward lower jaw and two opposing fins well
+    /// back on the body. Dimensions are fractions of the fish's length.
+    fn pike(&mut self, on: &Stand, f: &Fish, far: f32, sway: impl Fn(f32) -> f32) {
+        let ring = |z: f32, y: f32, w: f32, h: f32| ([sway(z), y, z], w, h);
+        let body = [
+            ring(-0.489, 0.000, 0.024, 0.010),
+            ring(-0.462, 0.002, 0.036, 0.016),
+            ring(-0.396, 0.007, 0.040, 0.022),
+            ring(-0.345, 0.009, 0.050, 0.045),
+            ring(-0.265, 0.000, 0.058, 0.067),
+            ring(-0.166, 0.000, 0.063, 0.080),
+            ring(-0.050, 0.000, 0.064, 0.086),
+            ring( 0.065, 0.000, 0.060, 0.081),
+            ring( 0.165, 0.000, 0.054, 0.070),
+            ring( 0.252, 0.000, 0.040, 0.055),
+            ring( 0.327, 0.000, 0.023, 0.032),
+            ring( 0.382, 0.000, 0.015, 0.022),
+        ];
+        self.tube(on, &body, block::MOSS, 0.0);
+        let thin = Stand { sides: 4, ..*on };
+        let belly = body.map(|(p, w, h)| (add(p, [0.0, -0.74 * h, 0.0]), w * 0.61, h * 0.32));
+        self.tube(&thin, &belly[4..], WOOL, 0.0);
+        // Forked tail, with a notch between the two swept tips.
+        for dir in [-1.0, 1.0] {
+            self.tube(&thin, &[
+                ring(0.35, 0.008 * dir, 0.010, 0.016),
+                ring(0.419, 0.035 * dir, 0.008, 0.044),
+                ring(0.468, 0.057 * dir, 0.005, 0.049),
+                ring(0.50, 0.104 * dir, 0.002, 0.012),
+            ], FUR, 0.0);
+        }
+        self.tube(&thin, &[
+            ring(0.155, 0.061, 0.009, 0.012), ring(0.217, 0.099, 0.007, 0.052),
+            ring(0.275, 0.085, 0.005, 0.044), ring(0.315, 0.063, 0.002, 0.013),
+        ], FUR, 0.0);
+        self.tube(&thin, &[
+            ring(0.186, -0.054, 0.008, 0.013), ring(0.248, -0.077, 0.006, 0.045),
+            ring(0.31, -0.065, 0.003, 0.022),
+        ], FUR, 0.0);
+        let gape = if f.sprinting() { 0.028 } else { 0.003 * (1.0 + sin_cos(f.beat * 0.42).0) };
+        self.tube(&thin, &[
+            ring(-0.49, -0.011 - gape * 0.5, 0.025, 0.005 + gape * 0.5),
+            ring(-0.421, -0.017 - gape * 0.3, 0.041, 0.007 + gape * 0.3),
+            ring(-0.347, -0.023, 0.046, 0.004),
+        ], DARK, 0.0);
+        self.tube(on, &[
+            ring(-0.5, -0.017 - gape, 0.022, 0.007),
+            ring(-0.476, -0.024 - gape, 0.036, 0.011),
+            ring(-0.393, -0.034 - gape * 0.45, 0.043, 0.016),
+            ring(-0.303, -0.036, 0.042, 0.022),
+        ], block::SAND, 0.0);
+        if far >= 8.0 { return; }
+        for side in [-1.0, 1.0] {
+            // Pectoral and pelvic fins trail their roots as the trunk bends.
+            for (z, w, y) in [(-0.235, 0.052, -0.032), (0.018, 0.036, -0.067)] {
+                let fan = 0.042 + 0.017 * sin_cos(f.beat * 0.68 + z * 6.0).0;
+                let fin = |t: f32, r: f32| {
+                    let at = z + t * 0.111;
+                    ([sway(at) + side * (w + fan * t), y - t * fan, at], r, r * 0.38)
+                };
+                self.tube(&thin, &[fin(0.0, 0.012), fin(0.68, 0.029), fin(1.0, 0.007)], FUR, 0.0);
+            }
+            let eye = sway(-0.355) + side * 0.044;
+            self.bead(on, [eye, 0.020, -0.355], [0.010, 0.017, 0.018], SHIRT + 2);
+            self.bead(on, [eye + side * 0.006, 0.020, -0.357], [0.007, 0.011, 0.011], DARK);
+        }
+        // Fit flat pale ovals to the flanks, interpolating the very same
+        // rings as the skin. A mark moves with its scales as the tail beats.
+        let mut dice = Random(f.id);
+        let (u, v, s, t) = crate::textures::block_uv(block::SAND);
+        let uv = [-(u + s) * 0.5, (v + t) * 0.5];
+        let (sin, cos) = sin_cos(core::f32::consts::TAU / on.sides as f32);
+        for i in 4..10 {
+            let flank = |j: usize, side: f32, y: f32| {
+                let (p, w, h) = body[j];
+                let d = sub(body[j + 1].0, body[j - 1].0);
+                let across = normalize([d[2], 0.0, -d[0]]);
+                let r = w * (1.0 - y.abs() * (1.0 - cos) / sin) + 0.0015;
+                add(add(p, scale(across, r * side)), [0.0, h * y, 0.0])
+            };
+            for side in [-1.0, 1.0] {
+                for j in 0..3 {
+                    let along = [0.23, 0.71, 0.42][j] + dice.around(0.07);
+                    let up = [0.37, 0.17, -0.30][j] + dice.around(0.045);
+                    let r = 0.093 + 0.069 * dice.unit();
+                    let normal = on.turn.apply(normalize([side, up, 0.0]));
+                    let dot = |x: f32, y: f32| {
+                        let h = up + y * r * 0.73;
+                        let a = flank(i, side, h);
+                        let p = add(a, scale(sub(flank(i + 1, side, h), a), along + side * x * r));
+                        add(on.pos, on.turn.apply(scale(p, on.size)))
+                    };
+                    let rim = [dot(-1., 0.), dot(-0.53, 1.), dot(0.53, 1.), dot(1., 0.), dot(0.53, -1.), dot(-0.53, -1.)];
+                    for k in [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5] {
+                        self.vertex(rim[k], uv, 1.0, normal, 0.0);
+                    }
+                }
+            }
         }
     }
 

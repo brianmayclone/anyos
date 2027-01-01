@@ -50,16 +50,26 @@ impl<'a> Plants<'a> {
     /// them: on a hillside any of them may be in the ground.
     pub fn trunks(&mut self, world: &World, cx: i32, cz: i32) {
         let Some(chunk) = world.chunks.get(&(cx, cz)) else { return };
+        let fine = !self.far && !self.bare && super::foliage::fine();
         for (lx, lz) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
             let (x, z) = (cx * 16 + lx as i32, cz * 16 + lz as i32);
             for y in 1..=chunk.max_y {
                 if chunk.get(lx, y, lz) != block::WOOD_LOG || chunk.get(lx, y - 1, lz) == block::WOOD_LOG {
                     continue;
                 }
-                let Some((base, top)) = tree_column(world, x, y as i32, z) else { continue };
+                let Some((base, top)) = tree_column_for(world, x, y as i32, z, fine) else { continue };
                 let ground = world.get_block(x, base - 1, z);
                 let from = self.trees.len();
-                trunk(&mut self.trees, [x, base, z], top, world.get_block(x, top, z) == block::NEEDLES, (!self.ground.slopes([x, base - 1, z])).then_some(ground), self.far);
+                let spruce = world.get_block(x, top, z) == block::NEEDLES;
+                let flat = !self.ground.slopes([x, base - 1, z]);
+                if fine {
+                    super::bole::Bole::new([x, base, z], top, spruce).build(&mut self.trees, 1.0, world);
+                    if flat {
+                        floor(&mut self.trees, [x, base, z], ground);
+                    }
+                    continue;
+                }
+                trunk(&mut self.trees, [x, base, z], top, spruce, flat.then_some(ground), self.far);
                 if self.far {
                     super::distant::root(&mut self.trees[from..], x, z);
                 }
@@ -103,7 +113,7 @@ impl<'a> Plants<'a> {
                 return None;
             }
             block::NEEDLES if super::spruce::grown(world, [x, y, z]) => return None,
-            block::LEAVES if super::oak::grown(world, [x, y, z]) => return None,
+            block::LEAVES if super::oak::belongs(world, [x, y, z], !self.far && !self.bare && super::foliage::fine()) => return None,
             block::LEAVES if super::cove::old_crown(world, [x, y, z]) => {
                 let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
                 super::cove::shoots(
@@ -119,6 +129,13 @@ impl<'a> Plants<'a> {
                 super::cove::shoots(&mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z), block::NEEDLES, false, self.far || self.bare);
                 return None;
             }
+            block::LEAVES if !self.far && !self.bare && super::foliage::fine()
+                && !world.modifications.contains_key(&(x, y, z)) => {
+                let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
+                super::foliage::remnant(&mut self.trees, &mut self.sprays, corners,
+                    hash(x, y * 6 + face as i32, z), world.in_flower(x, z));
+                return None;
+            }
             block::LEAVES | block::NEEDLES => {
                 crown(&mut self.trees, world, &mut self.corners, [x, y, z], cell);
                 if !self.far && world.in_flower(x, z) {
@@ -129,7 +146,8 @@ impl<'a> Plants<'a> {
             }
             block::WOOD_LOG => {
                 // See `trunks`.
-                if tree_column(world, x, y, z).is_some() {
+                let fine = !self.far && !self.bare && super::foliage::fine();
+                if tree_column_for(world, x, y, z, fine).is_some() {
                     return None;
                 }
             }
@@ -302,6 +320,25 @@ const TALLEST: i32 = 16;
 // Only replace free-standing columns rooted in grass with a leafy crown.
 // Built structures, harvested trees and horizontal logs retain their faces.
 pub(super) fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
+    tree_column_for(world, x, y, z, false)
+}
+
+/// Use the same decision when omitting log faces and when building the bole.
+/// Only the detailed model can show two naturally grown trees side by side.
+pub(super) fn tree_column_for(world: &World, x: i32, y: i32, z: i32, fine: bool) -> Option<(i32, i32)> {
+    let (base, top, neighbour) = column(world, x, y, z, fine)?;
+    if let Some([nx, ny, nz]) = neighbour {
+        // Check the whole second column once. A third adjoining log column
+        // on either side would make a wall, even at a different height.
+        let (foot, cap, _) = column(world, nx, ny, nz, true)?;
+        if top - base < 3 || cap - foot < 3 {
+            return None;
+        }
+    }
+    Some((base, top))
+}
+
+fn column(world: &World, x: i32, y: i32, z: i32, fine: bool) -> Option<(i32, i32, Option<[i32; 3]>)> {
     let mut base = y;
     while y - base < TALLEST && world.get_block(x, base - 1, z) == block::WOOD_LOG {
         base -= 1;
@@ -309,11 +346,20 @@ pub(super) fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32,
     if !crate::relief::grown(world.get_block(x, base - 1, z)) {
         return None;
     }
+    let mut neighbour = None;
     let mut top = base;
     while top - base < TALLEST && world.get_block(x, top, z) == block::WOOD_LOG {
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             // On a slope the ground stands beside its foot.
             let beside = world.get_block(x + dx, top, z + dz);
+            if fine && beside == block::WOOD_LOG {
+                let [nx, last, nz] = *neighbour.get_or_insert([x + dx, top, z + dz]);
+                if nx != x + dx || nz != z + dz || top > last + 1 {
+                    return None;
+                }
+                neighbour = Some([nx, top, nz]);
+                continue;
+            }
             if !(beside == block::AIR || block::is_leaves(beside) || crate::relief::grown(beside) || block::is_flower(beside) || block::item(beside) == block::NEST) {
                 return None;
             }
@@ -323,16 +369,20 @@ pub(super) fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32,
     if top == base || world.get_block(x, top, z) == block::AIR || !block::is_leaves(world.get_block(x, top, z)) {
         return None;
     }
-    Some((base, top))
+    // Include the cap: placing leaves on a built post does not grow a tree.
+    if fine && !world.modifications.is_empty() && (base..=top).any(|h| world.modifications.contains_key(&(x, h, z))) {
+        return None;
+    }
+    Some((base, top, neighbour))
 }
 
 pub(super) fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32) {
-    limb_of(out, start, end, r0, r1, 8)
+    limb_of(out, start, end, r0, r1, 8, block::WOOD_LOG)
 }
 
 /// A limb with four or eight sides.
-fn limb_of(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32, sides: usize) {
-    let (u0, v0, u1, v1) = textures::block_uv(block::WOOD_LOG);
+fn limb_of(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32, sides: usize, bark: block::Id) {
+    let (u0, v0, u1, v1) = textures::block_uv(bark);
     let wraps = if r0 > 0.28 { 4 } else { 8 };
     let step = 8 / sides;
     for i in 0..sides {
@@ -373,6 +423,7 @@ fn cap(out: &mut Vec<f32>, [x, y, z]: [f32; 3], radius: f32, sides: usize) {
 
 fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, ground: Option<block::Id>, far: bool) {
     let seed = hash(x, base, z);
+    let bark = if far && spruce && super::foliage::fine() && !super::foliage::bare() { textures::PINE_BARK } else { block::WOOD_LOG };
     let cx = x as f32 + 0.5;
     let cz = z as f32 + 0.5;
     let height = (top - base) as f32;
@@ -399,12 +450,12 @@ fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, gro
     if far {
         // One piece down into the slope, its branches hide in the crown.
         let ((a, r0), (b, r1)) = (stem(base), stem(top));
-        return limb_of(out, [a[0], a[1] - 2.0, a[2]], b, r0, r1, 4);
+        return limb_of(out, [a[0], a[1] - 2.0, a[2]], b, r0, r1, 4, bark);
     }
     for y in base..top {
         let (a, r0) = stem(y);
         let (b, r1) = stem(y + 1);
-        limb(out, a, b, r0, r1);
+        limb_of(out, a, b, r0, r1, 8, bark);
     }
     for i in 0..if height < 4.0 || spruce { 0 } else { 3 } {
         let [dx, dz] = RING[((seed as usize & 7) + i * 3) % 8];
@@ -416,7 +467,7 @@ fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, gro
     let Some(ground) = ground else {
         // Roots reach down the slope.
         let (foot, wide) = stem(base);
-        limb(out, [foot[0], foot[1] - 2.0, foot[2]], foot, wide * 1.25, wide);
+        limb_of(out, [foot[0], foot[1] - 2.0, foot[2]], foot, wide * 1.25, wide, 8, bark);
         return;
     };
     floor(out, [x, base, z], ground);

@@ -5,6 +5,8 @@
 use super::{Bits, Result};
 mod bindings;
 mod command;
+#[cfg(test)]
+mod dxva_tests;
 pub(crate) use bindings::reference;
 pub(super) use command::Command;
 
@@ -16,7 +18,7 @@ pub struct HevcReferences {
     pub(super) command: Option<Command>,
     active: [Option<i32>; 16],
     pub(crate) retained: [Option<i32>; 16],
-    reconstruction: Option<u8>,
+    pub(super) reconstruction: Option<u8>,
     pub poc: i32,
     /// Retained reference slot. Temporary reconstructions do not occupy it.
     pub setup: Option<u8>,
@@ -25,6 +27,13 @@ pub struct HevcReferences {
     pub after: [u8; 8],
     /// Number of RBSP bits in the explicit short_term_ref_pic_set().
     pub set_bits: u16,
+}
+
+impl HevcReferences {
+    /// Includes temporary surfaces for non-reference pictures.
+    pub fn reconstruction_slot(&self) -> Option<u8> {
+        self.reconstruction
+    }
 }
 
 impl Dpb {

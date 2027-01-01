@@ -1,5 +1,5 @@
 //! Formats that follow the values.
-use libsheet::{formula, rules::Facts, sheet::{Compare, Look, Relation, Rule, Stop, When}, style::Colour, Area, At, Formula, Grammar, SheetId, StyleId, Value, Workbook};
+use libsheet::{edit::{self, Document}, formula, rules::Facts, sheet::{Compare, Look, Relation, Rule, Stop, When}, style::Colour, Area, At, Formula, Grammar, SheetId, StyleId, Value, Workbook};
 
 const RED: Colour = Colour::rgb(0xff0000);
 const BLUE: Colour = Colour::rgb(0x0000ff);
@@ -115,4 +115,56 @@ fn bars_and_the_order_of_rules() {
     assert_eq!((look(1).look.fill, look(1).look.bold), (Some(RED), None));
     assert_eq!(look(1).bar.map(|b| b.length), Some(0.5));
     assert!(facts.look(&b, sheet, At::new(3, 0)).is_none());
+}
+
+#[test]
+fn typed_values() {
+    let (book, id) = numbers(&[1.0]);
+    let text = |typed: &str| edit::operand(&book, id, typed, Grammar::ENGLISH).unwrap().map(|f| f.text(&book, Grammar::ENGLISH));
+    assert_eq!(text(""), None);
+    for (typed, wanted) in [("100", "100"), ("-5", "-5"), ("50%", "0.5"), ("Open", "\"Open\""), ("'100", "\"100\""), ("TRUE", "TRUE"), ("=$B$1*2", "$B$1*2")] {
+        assert_eq!(text(typed).as_deref(), Some(wanted));
+    }
+    assert!(edit::operand(&book, id, "=1+", Grammar::ENGLISH).is_err());
+}
+
+#[test]
+fn added_changed_and_deleted() {
+    let (book, id) = numbers(&[1.0, 5.0, 9.0]);
+    let over = |book: &Workbook, n: &str| When::Is(Relation::Greater, vec![edit::operand(book, id, n, Grammar::ENGLISH).unwrap().unwrap()]);
+    let mut doc = Document::new(book);
+    let fills = |doc: &Document| {
+        let sheet = doc.book().sheet(id).unwrap();
+        let facts = Facts::new(doc.book(), sheet);
+        (0..3).map(|row| facts.look(doc.book(), sheet, At::new(row, 0)).and_then(|f| f.look.fill)).collect::<Vec<_>>()
+    };
+    doc.add_rule(id, rule("A1:A3", over(doc.book(), "4"), RED));
+    assert_eq!(fills(&doc), [None, Some(RED), Some(RED)]);
+    // The newer one counts first
+    doc.add_rule(id, rule("A1:A3", over(doc.book(), "8"), BLUE));
+    assert_eq!(fills(&doc), [None, Some(RED), Some(BLUE)]);
+    doc.change_rule(id, 0, Rule { areas: vec![], ..rule("A1", over(doc.book(), "0"), BLUE) });
+    assert_eq!(fills(&doc), [Some(BLUE); 3]);
+    doc.delete_rule(id, 0);
+    assert_eq!(fills(&doc), [None, Some(RED), Some(RED)]);
+    for wanted in [[Some(BLUE); 3], [None, Some(RED), Some(BLUE)], [None, Some(RED), Some(RED)], [None; 3]] {
+        doc.undo().unwrap();
+        assert_eq!(fills(&doc), wanted);
+    }
+    // Numbers that are not there change nothing
+    doc.delete_rule(id, 7);
+    assert!(!doc.can_undo());
+}
+
+/// A formula belongs to the top left cell, also if the areas were selected from below.
+#[test]
+fn formulas_follow_the_cells() {
+    let (book, id) = numbers(&[1.0, 5.0, 9.0, 2.0]);
+    let mut doc = Document::new(book);
+    let mut new = rule("A3:A4", When::Formula(formula(doc.book(), id, "A1>4")), RED);
+    new.areas.push(Area::parse("A1:A2").unwrap());
+    assert_eq!(edit::corner(&new.areas), at("A1"));
+    doc.add_rule(id, new);
+    let rules = doc.book().sheet(id).unwrap().rules.clone();
+    assert_eq!(hit(doc.book_mut(), id, rules), [2, 3]);
 }

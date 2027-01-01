@@ -42,6 +42,8 @@ impl Limits {
 pub(super) struct Changes {
     pub resized: Rc<Cell<bool>>,
     pub maximized: Rc<Cell<Option<bool>>>,
+    /// How fast the program draws
+    pub pace: super::pace::Pace,
     /// The window got a size that its program refused. It returns to the
     /// nearest allowed one when the user has let go.
     settle: Cell<Option<u32>>,
@@ -63,6 +65,16 @@ impl State {
 }
 
 impl Display {
+    /// Whether the desktop decides on the place and size of this window. A late
+    /// ConfigureWindow can still carry the size from before maximization. The
+    /// desktop owns both axes until it restores the frame, and the client is
+    /// told the geometry it actually has.
+    pub(super) fn desktop_sizes(&self, xid: u32, mask: u32) -> bool {
+        self.views.get(&xid).is_some_and(|v| {
+            v.windowed.is_some() || (mask & 0xf != 0 && v.restore.iter().all(Option::is_some))
+        })
+    }
+
     /// Older programs take away the border and fill the screen instead of asking for
     /// fullscreen. A window that shows what is behind it stays a window, and so does the
     /// background of a file manager.

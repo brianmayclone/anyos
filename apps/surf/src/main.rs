@@ -224,7 +224,7 @@ struct AppState {
     nav_group: ui_lib::View,
     actions: ui_lib::View,
     btn_bookmarks: ui_lib::IconButton,
-    nav_states: Option<[bool; 4]>,
+    nav_states: Option<[bool; 5]>,
     menu_bar: Option<ui_lib::MenuBar>,
     btn_back: ui_lib::IconButton,
     btn_forward: ui_lib::IconButton,
@@ -1255,7 +1255,7 @@ fn main() {
         tab::go_forward();
     });
     st.btn_reload.on_click(|_| {
-        tab::reload();
+        if !tab::stop_navigation() { tab::reload(); }
     });
 
     st.btn_downloads.on_click(|_| downloads::toggle_panel());
@@ -1375,6 +1375,8 @@ fn main() {
             media::fullscreen::toggle();
         } else if state().fullscreen && key == ui_lib::KEY_ESCAPE {
             state().win.exit_fullscreen();
+        } else if key == ui_lib::KEY_ESCAPE && !ctrl && tab::stop_navigation() {
+            return;
         } else if state().fullscreen && key == b' ' as u32 && !ctrl {
             media::fullscreen::pause_or_resume();
         } else if ctrl && key == b'T' as u32 {

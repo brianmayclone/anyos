@@ -15,6 +15,7 @@ mod chart_panel;
 mod charts;
 mod clip;
 mod commands;
+mod embedded;
 mod files;
 mod filters;
 mod finding;
@@ -25,9 +26,12 @@ mod keys;
 mod menu;
 mod numbers;
 mod picture;
+mod pictures;
+mod pivots;
 mod pointer;
 mod printing;
 mod question;
+mod rules;
 mod status;
 mod tabs;
 mod writing;
@@ -63,7 +67,9 @@ pub struct App {
     pub clip: Option<clip::Taken>,
     /// A copied chart, while the clipboard has this number
     pub chart_clip: Option<(libsheet::chart::Chart, Option<u32>)>,
+    pub picture_clip: Option<(libsheet::picture::Picture, Option<u32>)>,
     pub drag: pointer::Drag,
+    pub pivots: pivots::Watch,
     /// Bars, tabs and title do not show the newest state yet.
     pub bars_stale: bool,
 }
@@ -96,6 +102,7 @@ pub fn changed() {
     let a = app();
     a.board.stale = true;
     a.bars_stale = true;
+    a.pivots.changed();
     // Formulas that this program cannot read could not follow the change
     let count = a.doc.take_unread();
     if count > 0 {
@@ -173,7 +180,9 @@ fn main() {
             writing: None,
             clip: None,
             chart_clip: None,
+            picture_clip: None,
             drag: pointer::Drag::None,
+            pivots: pivots::Watch::new(),
             bars_stale: true,
         });
     }
@@ -191,7 +200,9 @@ fn main() {
         moved();
     });
     app().board.canvas.focus();
-    if !path.is_empty() {
+    if let Some(path) = path.strip_prefix("--embedded ") {
+        embedded::open(path.trim().into());
+    } else if !path.is_empty() {
         files::open(path);
     }
     ui::set_timer(25, tick);
@@ -202,6 +213,7 @@ fn main() {
 fn tick() {
     let a = app();
     pointer::pull();
+    pivots::step();
     a.board.follow();
     if core::mem::take(&mut a.bars_stale) {
         bar::refresh();
@@ -214,5 +226,7 @@ fn tick() {
     if core::mem::take(&mut a.board.dirty) {
         board::paint();
         writing::follow();
+    } else {
+        pictures::step();
     }
 }

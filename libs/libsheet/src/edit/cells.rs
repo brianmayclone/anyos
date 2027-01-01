@@ -230,7 +230,9 @@ impl Document {
             done.push(*area);
         }
         let shown = areas.iter().copied().reduce(|a, b| a.with(&b)).unwrap_or(Area::cell(At::new(0, 0)));
-        self.finish(sheet, shown, &[]);
+        // Another format can mean other numbers
+        let changed: Vec<(SheetId, Area)> = if self.book.as_shown { areas.iter().map(|a| (sheet, *a)).collect() } else { Vec::new() };
+        self.finish(sheet, shown, &changed);
     }
 
     /// Changes the look that whole columns and rows give to cells that do not exist.

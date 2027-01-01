@@ -357,6 +357,10 @@ pub const CMD_SET_MAXIMIZED: u32 = 0x1049;
 pub const CMD_SET_LEAST_SIZE: u32 = 0x104A;
 /// Reload which graphics card the signed-in user wants for programs. No payload.
 pub const CMD_REFRESH_GRAPHICS_CARD: u32 = 0x104C;
+/// Ask every program to close, as its own close button does. Those with unsaved
+/// work ask the user. For a restart that cannot wait for somebody. Only after
+/// `process::allow_close_all`. No payload.
+pub const CMD_ASK_CLOSE: u32 = 0x104E;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 

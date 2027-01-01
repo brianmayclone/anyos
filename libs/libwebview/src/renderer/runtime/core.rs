@@ -6,14 +6,24 @@ impl Renderer {
         let bottom = top.saturating_add(height as i32);
         let visible = |cmd: &&DrawCmd| cmd.y < bottom && cmd.y.saturating_add(cmd.h) > top
             && cmd.x < width as i32 && cmd.x.saturating_add(cmd.w) > 0;
-        self.display_list.cmds.iter().filter(visible).flat_map(|cmd| {
-            let layer = match &cmd.kind {
-                DrawKind::Image { src, .. } => Some(src.as_str()),
-                DrawKind::Layer(layer) => layer.image.url(),
-                _ => None,
-            };
-            layer.into_iter().chain(cmd.masks.iter().filter_map(|mask| mask.image.url()))
-        }).collect()
+        self.display_list.cmds.iter().filter(visible).flat_map(Self::image_sources).collect()
+    }
+
+    fn image_sources(cmd: &DrawCmd) -> impl Iterator<Item = &str> {
+        let own = match &cmd.kind {
+            DrawKind::Image { src, .. } => Some(src.as_str()),
+            DrawKind::Layer(layer) => layer.image.url(),
+            DrawKind::BorderImage(frame) => frame.image.source.url(),
+            _ => None,
+        };
+        own.into_iter().chain(cmd.masks.iter().filter_map(|mask| mask.image.url()))
+    }
+
+    /// Top and height of everything drawn with this image, for backgrounds,
+    /// borders and masks as well as for image elements.
+    pub(crate) fn image_ranges(&self, src: &str) -> Vec<(i32, i32)> {
+        let drawn = |cmd: &&DrawCmd| Self::image_sources(cmd).any(|url| url == src);
+        self.display_list.cmds.iter().filter(drawn).map(|cmd| (cmd.y, cmd.h)).collect()
     }
 
     fn default_accent_color(&self) -> u32 { 0xFF0A84FF }

@@ -7,6 +7,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Network
 
 - **The network no longer stops until a restart.** If a program ended just while the kernel handed out received data in its name, nothing but address lookups arrived afterwards: pages did not load, updates stopped and `dhcp` got no answer. This could happen with every network card and driver. Another thread now takes over, and `dmesg` says so.
+- For Broadcom Wi-Fi cards, anyOS now takes a Windows driver of a kind that it can run. Before, it took the newest package from Microsoft, which never started. Checked with the packages only, not with a real card. (#1898)
+- Windows drivers for older Wi-Fi cards such as Atheros AR9485 can now run. They scan and join open and WPA2 networks. Checked with a simulated driver only, not with a real card. (#1898)
 
 ### Sign-in
 
@@ -14,12 +16,20 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Displays
 
+- On computers with two graphics cards, Settings > Display offers "Power saving" and "Performance" beside the automatic choice. Settings > Apps > Details chooses for one program, and what it starts follows. Both count for programs that you open from then on, without a restart. Checked with simulated cards only. (#1959)
 - Two displays of the same model keep their own settings when one of them is unplugged and connected again. Display settings that you try out are saved only after "Keep". "Revert", the end of the countdown or a power failure leave the saved settings as they were. (#3122)
 
 ### Desktop
 
+- The Windows key works on USB keyboards, alone for the apps and in shortcuts such as Windows+L. (#3074)
 - Pasting a long line into a Windows text field with a character limit no longer slows down the window. (#3194)
+- The touchpad key of notebooks switches the touchpad off and on, and the screen shows which. This works for touchpads on I²C, most of those since about 2016. After a restart the touchpad is on. Checked with emulated touchpads only. (#3074)
 - What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, what follows is dropped until you pause for 0.6 seconds, so that the rest of a word does not end up in another window. (#3184)
+
+### Files
+
+- A program that reserves space for a large file, such as a download or a database, no longer freezes the desktop until the whole space is filled with zeros. (#2283)
+- Files from other systems whose end was reserved but never written show zeros there instead of old content of the disk. (#2283)
 
 ### Graphics drivers
 
@@ -28,17 +38,26 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Direct3D 11 on 64-bit Windows now picks the first registered Vulkan graphics adapter even when a processor comes first in the Vulkan list. Existing devices keep their adapter identity. (#2446)
 - When Device Manager looks for a driver at Microsoft, the question for an administrator says so and no longer speaks of installing. The notices about an incomplete update and damaged settings are shorter, so that nothing is cut off. (#3105)
 - Windows drivers for disks and network cards keep their speed while programs compute. Before, a disk could be more than ten times slower then. (#3105)
-- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. The display changes to such a driver while anyOS runs, and your windows stay open. A new driver starts right away, without a question and without a restart; Device Manager switches it off. A driver that does not work is reset, and anyOS goes back to its standard display, at the latest at the next start. (#3105)
+- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. The display changes to such a driver while anyOS runs, and your windows stay open. A new driver starts right away. The first time, anyOS asks whether you can see the picture; if somebody uses the computer and does not answer within 20 seconds, it restarts with the previous display. Settings then names the driver and can try it again. Device Manager switches a driver off. A driver that does not work is reset, and anyOS goes back to its standard display, at the latest at the next start. (#3105)
 - Device Manager, Settings, About anyOS and Activity Monitor name the manufacturer's driver and its version, and count the work that the card itself has reported as finished. As long as it has finished nothing, they say so. (#3105)
 - With a manufacturer's Windows driver, the desktop takes the resolution that fits the monitor, and new pictures appear in step with it. (#3105)
 - Windows and Linux programs whose window is slightly larger than the screen are shown as full screen, without the menu bar and the Dock. (#3105)
 - With a manufacturer's Windows driver, a program is no longer ended when it gives back memory that its graphics card was still about to use. (#3105)
+- With a manufacturer's Windows driver, the desktop no longer waits up to a second when a program ends. If the card is late for a moment, the last picture stays instead of a half-drawn one. (#3105, #3129)
+- If a graphics card hangs and its Windows driver brings it back, the desktop returns to the card by itself and your windows stay open. Before, the driver was stopped and started anew. So far only tested with a model of an AMD card. (#3105)
 - Programs are offered ray tracing only if the graphics driver really provides it. Before, Direct3D 12 programs could find no graphics card because of it. (#3105)
+- Install Preparation can put the Windows driver of a graphics card into an install image. For now this is a command, `anyos-prep graphics`, that needs the number of the card. It gets the driver from Microsoft and checks its signature. (#3105)
+
+### anyOS Studio
+
+- After tool installation, New Project no longer asks you to install the same tools again. (#3213)
 
 ### anyPage
 
 - anyPage is a new word processor with real pages: margins, page header and footer, page numbers, styles, lists, tables, pictures and footnotes, with an inspector that follows what is selected. It opens and saves Word documents (DOCX), OpenDocument texts (ODT), RTF and text files, opens older Word documents (DOC), opens and changes PDF files, and exports documents as PDF. Parts of a file that it cannot keep are named before it saves. (#3108)
 - Copy and paste between anyPage, anyCal and other programs that copy with formatting keeps letters, lists, tables and pictures. (#3108)
+- The column on the left shows the headings of a text as well as its pages. A click goes to one. (#3108)
+- Insert a table from anyCal into a text. A double click opens it in anyCal, and what you save there appears in the text. (#3108, #3109)
 - PDF files: page overview, zoom and search, select and copy text. Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature, and move, change or delete them later, with undo. (#3093)
 - PDF files: move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. Fill in forms with text, tick boxes and choices. Correct a line of the page itself: choose a word and press Enter. (#3093)
 - Saving a PDF file appends your changes, so the rest of the file stays as it was. anyPage warns before you change a signed file. (#3093)
@@ -47,6 +66,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Colors
 
 - Color fields and the window with colors can be used with the keyboard: Tab, arrow keys, Space and Enter. (#3094)
+
+### PDF and printing
+
+- Emoji are in color in PDF files and on paper, instead of a black box, and can be copied from PDF files of anyPage. Chinese and Japanese characters are no longer missing there. (#3094)
 
 ### Notepad
 
@@ -58,7 +81,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)
 - It opens XLSX, ODS, CSV and XLS files and saves XLSX, ODS and CSV. What a kind of file cannot hold is named before saving. Macros are kept in XLSM files, but never run. (#3109)
 - A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
-- Not in anyCal yet: pivot tables and pictures are not shown, but stay in an XLSX file when you save it. Colors that depend on values are shown, but cannot be created. Old XLS files can be opened, but not saved as XLS. Numbers files cannot be opened. (#3109)
+- Pivot tables sum up a table by its columns. They can be created, changed and updated, and anyCal says when they are out of date. XLSX and ODS files keep them. (#3109)
+- Pictures can be inserted, moved, sized, copied and printed. (#3109)
+- Colors that follow the values, such as red for everything below zero, can be created, changed and deleted. (#3109)
+- Charts can be columns, bars, lines, areas, circles, rings, points and nets. (#3109)
+- Numbers files open as a new workbook with the last results of their formulas. Their charts are not shown. (#3109)
+- Workbooks that repeat circles of formulas keep this setting and their last results, marked as not calculated again. Workbooks that calculate with the numbers as shown do so in anyCal too. (#3109)
+- Not in anyCal yet: pivot tables with filters or groups of dates show only their last results. Pictures cannot be turned or cut. Old XLS files and Numbers files can be opened, but not saved in their own format. (#3109)
 
 ### Printing
 
@@ -118,6 +147,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Surf checks each email address against a form’s pattern. An empty pattern allows only an empty value. Invalid patterns are ignored. (#3126, #3163)
 - Arabic and Hebrew text within a single run reads from right to left. Copying preserves the original character order. (#2409)
 - Surf joins Arabic letters within words and orders adjacent styled text and links on right-to-left lines while keeping digits in reading order. (#2409)
+- Surf waits up to a minute for response headers on pages, forms and script requests. A slow reply no longer causes a second GET after five seconds. Stop or Escape cancels a pending page load. (#3106)
 - Submitting an incomplete form now focuses the first unhandled invalid field and keeps the page open for corrections. (#3126)
 - Chinese and Japanese text can use a shared fallback font when the selected font lacks Han or kana glyphs. (#2822)
 - Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
@@ -136,10 +166,14 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Wi-Fi
 
+- MediaTek's Windows drivers for MT7921 and MT7922 no longer stop at the start when a setting is missing. Checked with a modelled card only. (#1898)
 - Realtek Wi-Fi cards find the memory they need more reliably on computers with more than 4 GB, such as after waking up. (#1898)
+- If no driver runs your Wi-Fi card but anyOS has one of its own for it, the network menu says so. A click shows the card in Device Manager, where you can try that driver once. (#2555)
 
 ### Linux, Mac and Android programs
 
+- Mac programs with OpenGL can draw through the graphics card's Vulkan driver, like those with Metal. A moving test picture was right on an RTX 5090. Without a card the processor draws as before. (#3105)
+- LibreOffice Writer stays visible after leaving safe mode. A late resize request could shrink the maximized document window to a single column of pixels. (#3018)
 - Blender 3.6 for Mac can save and reopen a scene in background mode. Its window gets past Metal pipeline creation but still stops when drawing the viewport. (#3191, #3190, #3195)
 - Linux worker threads can keep running when the main thread exits with `SYS_exit` (#3185).
 - Inkscape for Mac no longer crashes when you browse for a file to open from its welcome screen. (#3047)
@@ -198,6 +232,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- When a required private DLL is missing at startup, WXE ends the process before running the program and names the missing DLL in the serial log. When you start the program with `wxe run`, the message also appears on standard error. (#3002)
 - Windows programs that list a folder see when a file was created and last used, instead of the year 1601 or no date. (#2628, #2629)
 - A Windows program that asks for its own path with too little room is told so, and does not go on with a shortened path. (#2605)
 - Files that a 64-bit Windows program opens no longer stay open in the programs it starts, unless it asks for that. Opening a folder like a file fails as on Windows. (#2467)
@@ -205,6 +240,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows programs can open a file again through a handle they already have. The setup of paint.net needs this to unpack its files. (#2972)
 - Windows programs accept signatures of software makers that were made with Microsoft’s signing service, such as that of paint.net. (#2972)
 - When a Windows program asks for a message to stay on top, clicking its main window now leaves the message visible and its buttons accessible. (#3206)
+- A Windows service that is removed while it still runs is gone once it has stopped. Before, removing it failed and its entry stayed, so installing it again failed too. (#2429)
+- A Windows service can be started again right after it has stopped. Before, this sometimes failed because it still counted as running. (#2429)
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
 - Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
@@ -244,6 +281,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Devices
 
+- A USB camera or microphone that answers slowly no longer holds up other devices at the same USB 3 controller while a program opens it. (#2034, #1942)
+- A USB camera or microphone is switched off at once when its program is ended, also in the middle of opening or reading. Before, the camera could stay on and was busy until you plugged it in again. (#2034)
+- Notebook touchpads on I2C no longer wake the processor 250 times a second while nobody touches them. (#1863, #3074)
 - Special keys of LG, Panasonic, Toshiba, Dynabook, Fujitsu and Xiaomi notebooks work, such as display, brightness and muting the microphone, as do separate buttons for the radio. Checked with models of the firmware, not yet on a real notebook (#3074).
 - Touchpads of ELAN that use the protocol of their maker on I2C instead of HID move the pointer, scroll and tap. Firmware names them ELAN0600 and similar. The driver starts by itself for such a touchpad. It has only been checked with an emulated touchpad, not on a real notebook (#3074).
 - The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
@@ -257,9 +297,17 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Forger
 
+- The settings have a page "Display": window or full screen, and how many points the land is drawn with. Menus and text stay sharp, and "Auto" draws fewer points when the graphics card does not keep up. On Windows, Linux and macOS there is also a borderless window, the choice of monitor and resolution and a limit of pictures per second. A new resolution goes back by itself unless somebody confirms it within 15 seconds. (#2303)
+- Pike dart from cover in deep lakes and leave ripples when chasing small fish near the surface. You can still catch them with a rod. (#2303)
+- Snakes bask in the desert by day and scorpions roam at night. Both warn before striking. A laboratory bandage lets you start healing again. Multiplayer hosts and guests must update together to protocol 47. Existing worlds still load. (#2303)
 - Rain makes grass, earth, sand, wood, brick and cloth darker instead of paler. Metal, clay and ice keep their colour. With a card for 3D, drops stand on window panes. (#2303)
 - With a strong card for 3D, puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains and blue shade there. (#2303)
 - The edges of snow are round. (#2303)
+- With a strong card for 3D, sunbeams fall through leaves and dust, clouds cast shadows that wander over the land, shadows are dark right below feet, stones and blades of grass and get softer further away, and the air trembles over hot sand. Leaves tumble out of the trees and glow when the sun stands behind them, the wind carries sand over the dunes, embers rise from fires, and dust lights up in the sun. Settings have a page "Effects" where each can be switched off, and a card that falls below 50 pictures per second gets less of it by itself. Nothing changes on weaker devices and in the browser. (#2303)
+- With a strong card for 3D, trunks have real bark: deep furrows on oaks, scales on spruces, moss on the shady side and pale lichen. (#2303)
+- With a strong card for 3D, oaks and spruces have grown anew: trunks that fork into boughs, small leaves with the sky between them, hanging twigs of needles, and no two trees alike. (#2303)
+- With a strong card for 3D, fallen leaves and ferns cover the ground of woods, high grass stands in clumps on meadows, and colours are deeper, without a pale veil. The page "Effects" of the settings turns each off. (#2303)
+- People and animals follow the slope they stand on, with every foot on the ground. Before, they stood level on a hillside. (#2303)
 - Heads, wings and tails of animals no longer stick in walls. (#2303)
 - The dial of the radiation counter shows only while the counter is in the hand or measures something. (#2303)
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
@@ -287,6 +335,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Pits and low land without water nearby no longer look wet and dark. Only shores still do. (#2303)
 - Snow does not stay on trees for good: in the thaw it slides off the boughs in lumps and drips, a strong wind blows it away as powder, and the first blow at a trunk shakes all of it down. (#2303)
 - With a 3D card, snow also lies on the inner twigs of trees. Before, smooth green diamonds showed there. (#2303)
+
+### Surf
+
+- Background images that arrive late now also show on parts of a page that were drawn before. (#2170)
 
 ## 0.7.10701 (2026-12-31)
 

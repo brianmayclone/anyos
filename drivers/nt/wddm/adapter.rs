@@ -4,7 +4,7 @@
 //! and deferred calls. Both hold the gate of the driver while they are in it.
 use super::{
     abi::{self, ddi},
-    abi_full::Place, callbacks, desktop, monitors,
+    abi_full::Place, callbacks, desktop, monitor_modes, monitors,
     engine::Engine,
     ground::{Kernel, Own, Reports},
     pcilist,
@@ -68,7 +68,7 @@ pub(super) struct Adapter {
     /// Pictures that the card can show at the same time
     pictures: AtomicU32,
     /// Rounds of the control thread, which stand still when the driver hangs
-    beat: AtomicU32,
+    pub(super) beat: AtomicU32,
     /// Somebody wants the driver to end in an orderly way.
     leave: AtomicBool,
     /// It has done so.
@@ -170,6 +170,7 @@ pub(in crate::drivers::nt) fn leave_all() -> Vec<pci::PciDevice> {
 /// The driver has ended or is cut off, in whatever way. Programs wait for its card no
 /// longer. Called before another driver can start on the card, and again later.
 pub(in crate::drivers::nt) fn gone(domain: &'static context::Domain) {
+    super::settings::end(domain);
     let mut ended = Vec::new();
     ALL.lock().retain(|a| {
         let stays = !core::ptr::eq(a.host.domain, domain);
@@ -307,6 +308,10 @@ impl Adapter {
         const MEMORY: &str = "not enough memory";
         let p = &host.device;
         let bars = (0..6).filter_map(|i| pci::bar(p, i)).collect();
+        // Windows hands over every device awake.
+        if !crate::drivers::pci::awake(p, context::pause) {
+            return Err("the card does not wake up".into());
+        }
         pci::bus_master(p, true);
         let wanted = interrupt::available(p);
         let enabled = if wanted == 0 { None } else { interrupt::enable(p, &host.domain.line, wanted) };
@@ -412,6 +417,8 @@ impl Adapter {
         let (sources, children) = (sources.read(), children.read());
         self.pictures.store(sources, Ordering::Release);
         crate::serial_println!("NT display: started, {} pictures, {} outputs", sources, children);
+        #[cfg(feature = "display-head-test")]
+        super::headstate::begins(self);
         self.children.store(children.min(MOST_CHILDREN), Ordering::Release);
         let result = if children > MOST_CHILDREN {
             Err("driver reported too many outputs".into())
@@ -500,6 +507,9 @@ impl Adapter {
             if let (Some(output), true) = (output, self.full()) {
                 monitors::describe(self, output);
             }
+            if output.is_none() {
+                monitor_modes::gone(self as *const Self as u64, None);
+            }
             output
         };
         // While it is asked, a driver may find a monitor and still say that the output is
@@ -586,6 +596,7 @@ impl Adapter {
         }
         call!(self.table.at(ddi::UNLOAD));
         self.host.domain.mark.loaded(false);
+        monitor_modes::end(self as *const Self as u64);
     }
     /// Its ranges for registers and memory: start and length
     pub(super) fn memory(&self) -> Vec<(u64, u64)> {
@@ -599,6 +610,8 @@ impl Adapter {
     unsafe fn stop(&self) {
         // A failed desktop handover can stop us without going through retire.
         self.ready.store(false, Ordering::Release);
+        #[cfg(feature = "display-head-test")]
+        super::headstate::ends();
         self.check();
         let target = self.hands_over();
         let screen = self.screen.lock().take();
@@ -784,6 +797,7 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
     a.ready.store(true, Ordering::Release);
     #[cfg(feature = "display-endurance-test")]
     let mut steady = super::steady::Steady::new();
+    let mut looked = pit::real_ms_since_boot();
     while !host.domain.dead() {
         a.beat.fetch_add(1, Ordering::Relaxed);
         if a.leave.load(Ordering::Acquire) {
@@ -793,8 +807,8 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
         }
         if desktop::wanted(a.at()).is_some() {
             // Out of its lock while the driver works
-            let screen = a.screen.lock().take();
-            let shows = screen.as_ref().is_none_or(|s| desktop::serve(a, s));
+            let mut screen = a.screen.lock().take();
+            let shows = screen.as_mut().is_none_or(|s| desktop::serve(a, s));
             *a.screen.lock() = screen;
             if !shows {
                 unsafe { a.stop() };
@@ -803,6 +817,12 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
             }
         }
         delay::so_far();
+        if pit::real_ms_since_boot().wrapping_sub(looked) >= 2000 {
+            looked = pit::real_ms_since_boot();
+            unsafe { super::settings::look() };
+            #[cfg(feature = "display-real-card-test")]
+            a.engine.tell_memory();
+        }
         // The lock ends before the driver is called.
         let job = a.jobs.lock().pop_front();
         match job {

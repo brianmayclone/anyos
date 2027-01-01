@@ -5,6 +5,47 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+/// With --measure=SECONDS the game plays so long once its world has loaded, tells
+/// how fast it was and who drew it, and ends by itself.
+#[derive(Default)]
+pub struct Measure {
+    left: Option<u32>,
+    /// Seconds in the world so far.
+    seen: u32,
+    frames: u32,
+    spent: u32,
+    worst: u32,
+}
+
+/// Seconds the world gets to load.
+const LOADING: u32 = 5;
+
+impl Measure {
+    pub fn from(options: &str) -> Self {
+        Self { left: crate::options::number(options, "--measure="), ..Self::default() }
+    }
+
+    /// Another second is over, with its pictures, its length and the longest picture in ms.
+    pub fn second(&mut self, frames: u32, elapsed: u32, worst: u32, card: bool) {
+        let Some(left) = self.left else { return };
+        self.seen += 1;
+        if self.seen <= LOADING {
+            return;
+        }
+        self.frames += frames;
+        self.spent += elapsed;
+        self.worst = self.worst.max(worst);
+        if self.seen < LOADING + left {
+            return;
+        }
+        let tenths = self.frames * 10_000 / self.spent.max(1);
+        anyos_std::println!("forger: measured, drawn by the {}", if card { "card" } else { "processor" });
+        anyos_std::println!("forger: measured, {}.{} pictures per second, longest picture {} ms", tenths / 10, tenths % 10, self.worst);
+        anyos_std::println!("forger: measured, {}", if card { "PASS" } else { "FAIL" });
+        anyos_std::process::exit(!card as u32);
+    }
+}
+
 #[derive(Default)]
 pub struct Quiet {
     /// Seconds still to come, `None` where nothing is to be measured.

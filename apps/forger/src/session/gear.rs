@@ -117,7 +117,7 @@ pub fn eat(s: &mut GameState) -> bool {
     if !s.vitals.survival || s.vitals.health >= 100.0 {
         return true;
     }
-    s.vitals.health = (s.vitals.health + good).min(100.0);
+    s.vitals.treat(id, good);
     if let Session::Guest { client, .. } = &mut s.session {
         client.send(ToServer::Eat(id));
     }

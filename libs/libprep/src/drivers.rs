@@ -1,6 +1,6 @@
 //! Windows driver packages from the Microsoft Update Catalog. Search, archive,
 //! INF and signature are handled by the same code as in anyOS itself.
-use crate::{chips::Chip, Net};
+use crate::{chips::{Chip, Class}, Net};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
@@ -13,7 +13,7 @@ use libwindrivers::{catalog, Digests};
 
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
-mod image;
+pub(crate) mod image;
 
 const ARCHIVE_LIMIT: usize = 200 << 20;
 /// Different archives to compare. Makers of computers have their own editions
@@ -27,6 +27,8 @@ pub struct Package {
     pub date: u32,
     /// Boards that the package names, plus one if it takes any board
     pub boards: usize,
+    /// Not a Wi-Fi driver from before WDI. Those come last.
+    pub modern: bool,
     /// Plain names. The kernel looks for them in one folder.
     pub files: BTreeMap<String, Vec<u8>>,
 }
@@ -66,6 +68,7 @@ pub fn pick(all: &BTreeMap<String, Vec<u8>>, chip: &Chip) -> Option<Package> {
         let Some(parsed) = Inf::parse(inf) else { continue };
         let mut names = BTreeSet::new();
         let mut known = 0;
+        let mut modern = true;
         for id in chip.ids {
             let hardware = |subsystem| Hardware { usb: chip.usb, vendor: id.0, device: id.1, subsystem, revision: 0 };
             let own = boards(inf, chip.usb, *id).into_iter().map(|b| hardware(Some(b)));
@@ -73,8 +76,10 @@ pub fn pick(all: &BTreeMap<String, Vec<u8>>, chip: &Chip) -> Option<Package> {
                 let Some(setup) = parsed.find(&hw).and_then(|fit| parsed.setup(&fit)) else { continue };
                 // A driver of a kind that the kernel can run, with all its files
                 // Graphics packages never start by themselves.
-                let runs = !setup.display && locate(&setup.image).is_some_and(|(_, b)| image::model(b).is_some());
-                if runs && setup.needed().all(|n| locate(n).is_some()) {
+                let image = locate(&setup.image).filter(|(_, b)| !setup.display && image::model(b).is_some());
+                let Some((_, image)) = image else { continue };
+                if setup.needed().all(|n| locate(n).is_some()) {
+                    modern &= chip.class != Class::Wifi || !image::before_wdi(image);
                     known += 1;
                     names.extend(setup.needed().cloned());
                     names.insert(setup.image.clone());
@@ -99,8 +104,8 @@ pub fn pick(all: &BTreeMap<String, Vec<u8>>, chip: &Chip) -> Option<Package> {
         let mut n = date.split('/').map(|p| p.trim().parse().unwrap_or(0u32));
         let (m, d, y) = (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0));
         let date = y * 10_000 + m * 100 + d;
-        if best.as_ref().is_none_or(|b| (b.boards, b.date) < (known, date)) {
-            best = Some(Package { version, date, boards: known, files });
+        if best.as_ref().is_none_or(|b| (b.modern, b.boards, b.date) < (modern, known, date)) {
+            best = Some(Package { version, date, boards: known, modern, files });
         }
     }
     best
@@ -113,7 +118,7 @@ fn unpack(archive: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
 
 /// Ask the catalog. When it is busy it answers with an error page, which would
 /// look like a driver that is not there. Good pages contain one of `marks`.
-fn ask<N: Net>(net: &N, url: &str, form: Option<&str>, marks: &[&str]) -> Result<Option<String>, N::Error> {
+pub(crate) fn ask<N: Net>(net: &N, url: &str, form: Option<&str>, marks: &[&str]) -> Result<Option<String>, N::Error> {
     for pause in [0, 1, 3, 6] {
         net.wait(pause)?;
         let page = net.text(url, form)?;
@@ -157,7 +162,7 @@ pub fn fetch<N: Net>(net: &N, chip: &Chip, progress: &mut dyn FnMut(u64, u64)) -
             return Err(N::damaged());
         }
         let Some(found) = unpack(&bytes).and_then(|all| pick(&all, chip)) else { continue };
-        if best.as_ref().is_none_or(|b| (b.boards, b.date) < (found.boards, found.date)) {
+        if best.as_ref().is_none_or(|b| (b.modern, b.boards, b.date) < (found.modern, found.boards, found.date)) {
             best = Some(found);
         }
     }

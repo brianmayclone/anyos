@@ -135,7 +135,9 @@ impl Layer {
         if self.glass.as_ref().is_some_and(|r| r.active.is_some()) {
             return 8;
         }
-        if self.blur_behind { self.blur_radius } else { 0 }
+        // Bound client requests to the largest full-resolution box kernel.
+        // Both composition paths must use the same radius for cached backdrops.
+        if self.blur_behind { self.blur_radius.min(32) } else { 0 }
     }
 
     pub(super) fn backdrop_bounds(&self) -> Rect {

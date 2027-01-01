@@ -5,9 +5,12 @@ use super::security::{Kind, Policy, EVENT_MODIFY_STATE, SEMAPHORE_MODIFY_STATE, 
 use alloc::sync::{Arc, Weak};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+mod condition;
 #[cfg(target_arch = "x86_64")]
 mod directory;
 mod duplication;
+pub(super) use condition::{condition, QUEUE_CONDITION, WAIT_CONDITION, WAKE_ALL, WAKE_CONDITION};
+use condition::Waiter;
 pub(super) use duplication::{duplicate, duplicate_binary_semaphore};
 
 pub(super) const CREATE_EVENT: u32 = 0x0270;
@@ -914,6 +917,8 @@ struct NamedObject {
     uid: u16,
     /// See `security::Names`.
     shared: bool,
+    /// The worker of the graphics service that this name belongs to. Only that one finds it.
+    worker: Option<u64>,
     name: String,
     state: WeakObject,
     policy: Policy,
@@ -1116,7 +1121,7 @@ pub(super) fn with_policy<T>(object: &Object, action: impl FnOnce(&mut Policy, u
 
 /// Does an object with a kernel handle have the name?
 pub(super) fn name_taken(names: security::Names, name: &str) -> bool {
-    NAMES.lock().iter().any(|n| names.finds(n.uid, n.shared) && n.name == name && n.state.live())
+    NAMES.lock().iter().any(|n| n.worker.is_none() && names.finds(n.uid, n.shared) && n.name == name && n.state.live())
 }
 
 // Lookup and publication are atomic with respect to every named object
@@ -1130,12 +1135,16 @@ pub(super) fn named_object(
     let (uid, gid, limits) = crate::task::scheduler::current_thread_credentials();
     let logged_in = security::authenticated(uid);
     let space = security::Names::current();
+    // A worker gives up its rights while the driver in it is open. The driver goes on asking
+    // for its names, and those of other programs are none of its business. So they are its
+    // own from the start, as for an app container in Windows.
+    let worker = crate::drivers::gpu::service::worker();
     if super::job_names::taken(space, &name) {
         return Err(6);
     }
     let mut names = NAMES.lock();
     names.retain(|entry| entry.state.live());
-    let same: Vec<&NamedObject> = names.iter().filter(|m| m.name == name).collect();
+    let same: Vec<&NamedObject> = names.iter().filter(|m| m.name == name && m.worker == worker).collect();
     let existing = space.choose(same.iter().map(|m| (m.uid, m.shared)))
         .map(|i| same[i])
         .and_then(|m| {
@@ -1152,7 +1161,8 @@ pub(super) fn named_object(
     if let Some(((actual, object), entry, granted)) = existing {
         // Explicitly requested rights must be granted in any case, and a
         // handle without a single right is a refusal.
-        let allowed = granted != 0 && entry.policy.permits_sync(entry.uid, uid, gid, limits, logged_in, granted);
+        // A worker has made its objects itself, so it holds all rights to them anyway.
+        let allowed = granted != 0 && (worker.is_some() || entry.policy.permits_sync(entry.uid, uid, gid, limits, logged_in, granted));
         // A section may own the final reference to a file.
         drop(names);
         if kind != actual {
@@ -1172,7 +1182,7 @@ pub(super) fn named_object(
     // other side may not be allowed to open that one. No view can run code.
     let memory = matches!(&object, Object::Section(section, _) if section.page_backed());
     let shared = space.shares(&name) && (kind != Kind::Section || memory && policy.chosen());
-    names.push(NamedObject { uid, shared, name, state, policy });
+    names.push(NamedObject { uid, shared, worker, name, state, policy });
     Ok((object, false))
 }
 
@@ -1411,85 +1421,4 @@ pub(super) fn remove_tls(tid: u32) {
         h.awake.retain(|t| t.0 != tid);
         Some(())
     });
-}
-
-// Register under the associated user lock. A wake between unlocking and
-// entering WAIT_CONDITION is retained by this individual waiter.
-pub(super) const QUEUE_CONDITION: u32 = 0x0280;
-pub(super) const WAIT_CONDITION: u32 = 0x0281;
-pub(super) const WAKE_CONDITION: u32 = 0x0282;
-pub(super) const WAKE_ALL: u32 = 0x0283;
-
-struct Waiter {
-    condition: u64,
-    tid: u32,
-    ready: Arc<AtomicBool>,
-}
-
-pub(super) fn condition(op: u32, address: u64, timeout: u32) -> u64 {
-    use crate::syscall::handlers::sys_uptime_ms;
-    let tid = crate::task::scheduler::current_tid();
-    let compat = crate::task::scheduler::current_thread_abi()
-        == crate::task::abi::AbiPersonality::WindowsI386;
-    if op == QUEUE_CONDITION {
-        let size = if compat { 4 } else { 8 };
-        if !crate::syscall::handlers::helpers::is_user_range_writable(address, size) {
-            return 0;
-        }
-        let ready = Arc::new(AtomicBool::new(false));
-        return with_handles(|h| {
-            if h.waiters.len() >= 4096 || h.waiters.iter().any(|w| w.tid == tid) {
-                return None;
-            }
-            h.waiters.push(Waiter {
-                condition: address,
-                tid,
-                ready,
-            });
-            Some(1)
-        })
-        .unwrap_or(0);
-    }
-    if op != WAIT_CONDITION {
-        let mut woken = Vec::new();
-        with_handles(|h| {
-            for w in &h.waiters {
-                if w.condition == address && !w.ready.swap(true, Ordering::AcqRel) {
-                    woken.push(Arc::as_ptr(&w.ready) as usize);
-                    if op == WAKE_CONDITION {
-                        break;
-                    }
-                }
-            }
-            Some(())
-        });
-        woken.into_iter().for_each(super::waits::wake);
-        return 0;
-    }
-    let Some(ready) = with_handles(|h| {
-        h.waiters
-            .iter()
-            .find(|w| w.condition == address && w.tid == tid)
-            .map(|w| w.ready.clone())
-    }) else {
-        return 0;
-    };
-    let start = sys_uptime_ms();
-    let places = [Arc::as_ptr(&ready) as usize];
-    let sleeper = super::waits::Sleeper::new(&places);
-    while !ready.load(Ordering::Acquire) && !crate::task::scheduler::user_retirement_requested() {
-        let Some(left) = super::waits::pause(start, timeout) else { break };
-        sleeper.sleep(left, |_| ready.load(Ordering::Acquire));
-    }
-    drop(sleeper);
-    with_handles(|h| {
-        h.waiters.retain(|w| w.tid != tid);
-        Some(())
-    });
-    if ready.load(Ordering::Acquire) {
-        1
-    } else {
-        write_user_u32(current_process_teb_base() + if compat { 0x34 } else { 0x68 }, 1460);
-        0
-    }
 }

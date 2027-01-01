@@ -2,6 +2,7 @@
 //! name that calls them. `--features scenes` builds them in.
 
 use super as demo;
+use super::places::Place;
 use crate::options::{has, value};
 use crate::state::GameState;
 
@@ -197,6 +198,19 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     }
     if has(opts, "--hillside") {
         s.demo = Some(demo::burrow::hillside(s));
+    }
+    if let Some(light) = s.renderer.splendour.as_mut().filter(|_| value(opts, "--bare=").is_some()) {
+        light.held = true;
+    }
+    for (word, kind) in [("--glade", Place::Glade), ("--dunes", Place::Dunes), ("--open-land", Place::Wide)] {
+        if has(opts, word) {
+            s.demo = Some(demo::places::place(s, kind));
+        }
+    }
+    for (word, needles) in [("--one-oak=", false), ("--one-spruce=", true)] {
+        if let Some(away) = value(opts, word).and_then(|v| v.trim().parse().ok()) {
+            s.demo = Some(demo::places::tree(s, needles, away));
+        }
     }
     if has(opts, "--peaks") {
         s.demo = Some(demo::peaks::peaks(s));

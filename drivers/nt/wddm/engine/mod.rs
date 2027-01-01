@@ -19,6 +19,7 @@
 //! | `own.rs` | Memory of the driver for the system itself |
 //! | `jobs.rs` | Work of programs, and resets |
 //! | `screen.rs` | The picture that an output shows |
+//! | `retired.rs` | Allocations that programs have given up |
 //! | `readback.rs` | That picture again, read from the card |
 //! | `watches.rs` | Events that are set when fences get there |
 //! | `windows.rs` | Where the processor sees memory of the card |
@@ -36,6 +37,7 @@ mod line;
 mod memory;
 mod own;
 mod readback;
+mod retired;
 mod room;
 mod screen;
 mod watches;
@@ -43,7 +45,7 @@ mod windows;
 
 use self::{
     memory::give_back,
-    books::{Bell, Books, Context, Fence, Job, Kept, Program},
+    books::{Bell, Block, Books, Context, Fence, Job, Kept, Program},
     jobs::Wait,
     line::{Line, Paper},
     room::{Room, Rooms},
@@ -129,7 +131,7 @@ pub trait Ground: Clone {
     /// Until this is taken back, the driver may ask this engine for something from
     /// within a call. Returns what was lent before.
     fn lend(&self, engine: *mut ()) -> *mut ();
-    /// Lets others run for about a millisecond.
+    /// Lets others run until the card reports something, for a millisecond at most.
     fn rest(&self);
     /// In milliseconds
     fn now(&self) -> u64;
@@ -185,7 +187,9 @@ pub struct Engine<G: Ground> {
     /// Nodes that were asked to stop, and since when
     stopping: BTreeMap<u32, u64>,
     /// Those with a value in memory. The scheduler has all of them.
-    fences: BTreeMap<u32, Fence<G::Pages>>,
+    fences: BTreeMap<u32, Fence>,
+    fence_blocks: BTreeMap<u32, Block<G::Pages>>,
+    retired: Vec<retired::Retired>,
     /// Mutexes, semaphores and fences that no program sees, and whose they are
     unseen: BTreeMap<u32, u32>,
     /// Events of programs. They are in `unseen` as well.
@@ -300,6 +304,8 @@ impl<G: Ground> Engine<G> {
             running: Vec::new(),
             stopping: BTreeMap::new(),
             fences: BTreeMap::new(),
+            fence_blocks: BTreeMap::new(),
+            retired: Vec::new(),
             unseen: BTreeMap::new(),
             watches: Vec::new(),
             bells: BTreeMap::new(),
@@ -507,7 +513,7 @@ impl<G: Ground> Engine<G> {
     }
     fn owned(&self, program: u32, allocation: u32) -> Result<()> {
         self.program(program)?;
-        let found = self.books.allocations.get(&allocation).filter(|a| a.owner == program);
+        let found = self.books.allocations.get(&allocation).filter(|a| a.owner == program && !a.retired);
         found.map(|_| ()).ok_or(INVALID)
     }
 
@@ -546,8 +552,11 @@ impl<G: Ground> Engine<G> {
         let Some(program) = self.books.programs.get(&id) else { return };
         let contexts: Vec<u32> = program.contexts.keys().copied().collect();
         contexts.into_iter().for_each(|c| self.remove_context(id, c));
+        self.end_views(id);
+        self.forget_retired(id);
         let fences: Vec<u32> = self.fences.iter().filter(|(_, f)| f.owner == id).map(|(&f, _)| f).collect();
         fences.into_iter().for_each(|f| self.remove_fence(f));
+        self.end_blocks(id);
         let unseen: Vec<u32> = self.unseen.iter().filter(|(_, owner)| **owner == id).map(|(&o, _)| o).collect();
         unseen.into_iter().for_each(|o| self.remove_object(o));
         self.end_own_watches(id);
@@ -613,7 +622,7 @@ impl<G: Ground> Engine<G> {
         let _ = self.open_call(Function::DestroyContext, context, 0);
     }
 
-    /// Lets others run for about a millisecond.
+    /// Lets others run until the card reports something, for a millisecond at most.
     pub fn rest(&self) {
         self.ground.rest();
     }

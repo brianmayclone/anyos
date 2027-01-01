@@ -395,6 +395,13 @@ fn signals_in_line_of_a_context() {
         // Older ones have one value for all.
         let old: &[(u64, &[u8])] = &[(LIST, &words(&[0x50, 0x51])), lists[1]];
         assert_eq!(good(op, narrow, &[call, &[(32, 24, 8, 3)]].concat(), old).heard, ["objects 2 [80, 81] Some(3) true"]);
+        // So does the first form, and a wait. AMD's library waits like this for a semaphore.
+        for (op, signals) in [(Op::SignalSynchronizationObjectFromGpu, true), (Op::WaitForSynchronizationObjectFromGpu, false)] {
+            let first: &[Field] = &[(0, 0, 4, 2), (4, 4, 4, 2), (8, 8, P, LIST), (16, 16, 8, 0)];
+            assert_eq!(good(op, narrow, first, old).heard, [format!("objects 2 [80, 81] Some(0) {signals}")]);
+            let mixed: &[(u64, &[u8])] = &[(LIST, &words(&[5, 0x51]))];
+            assert_eq!(run(op, narrow, first, mixed, u64::MAX).status, INVALID_PARAMETER);
+        }
         let two: &[(u64, &[u8])] = &[lists[0], (LIST + 0x100, &words(&[2, 3])), lists[2]];
         let call2 = [call, &[(20, 12, 4, 2)]].concat();
         assert_eq!(good(op, narrow, &call2, two).heard, ["meet [2, 3] [(5, 1), (6, 9)]"]);

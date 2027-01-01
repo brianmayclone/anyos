@@ -555,24 +555,24 @@ pub(super) fn poll_all(xhci: bool) -> bool {
 const MOD_LEFT_CTRL: u8 = 1 << 0;
 const MOD_LEFT_SHIFT: u8 = 1 << 1;
 const MOD_LEFT_ALT: u8 = 1 << 2;
-#[allow(dead_code)]
 const MOD_LEFT_GUI: u8 = 1 << 3;
 const MOD_RIGHT_CTRL: u8 = 1 << 4;
 const MOD_RIGHT_SHIFT: u8 = 1 << 5;
 const MOD_RIGHT_ALT: u8 = 1 << 6;
-#[allow(dead_code)]
 const MOD_RIGHT_GUI: u8 = 1 << 7;
 
 /// Modifier bit → PS/2 scancode mapping (make code; release = | 0x80).
 /// Third element: if true, send 0xE0 prefix before the scancode so the keyboard
 /// driver distinguishes Right Alt (AltGr) / Right Ctrl from their left counterparts.
-const MOD_SCANCODES: [(u8, u8, bool); 6] = [
+const MOD_SCANCODES: [(u8, u8, bool); 8] = [
     (MOD_LEFT_CTRL, 0x1D, false),
     (MOD_LEFT_SHIFT, 0x2A, false),
     (MOD_LEFT_ALT, 0x38, false),
     (MOD_RIGHT_CTRL, 0x1D, true), // E0 prefix — Right Ctrl
     (MOD_RIGHT_SHIFT, 0x36, false),
     (MOD_RIGHT_ALT, 0x38, true), // E0 prefix — Right Alt (AltGr)
+    (MOD_LEFT_GUI, 0x5B, true),
+    (MOD_RIGHT_GUI, 0x5C, true),
 ];
 
 /// Convert a USB HID usage code to a PS/2 scancode.
@@ -663,6 +663,7 @@ fn hid_usage_to_scancode(usage: u8) -> Option<(u8, bool)> {
         0x43 => Some((0x44, false)), // F10
         0x44 => Some((0x57, false)), // F11
         0x45 => Some((0x58, false)), // F12
+        0x73 => Some((0x76, false)), // F24
 
         // ── Print Screen / Pause ─────────────────────
         0x46 => Some((0x37, true)), // Print Screen (E0 37)

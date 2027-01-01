@@ -1,8 +1,9 @@
 //! Storing a driver package. Whoever offers it may still change its files, so
 //! the INF and its signature list are read once, and of every other file the
 //! bytes that are stored are the ones that were checked.
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::cell::RefCell;
+use libinf::{Match, Setup};
 
 /// A file of the package under the name it gets
 pub type File = (String, Vec<u8>);
@@ -16,6 +17,31 @@ pub enum Fault<E> {
     Missing(String),
     Changed,
     Write(E),
+}
+
+/// Line of `install.conf` for a graphics package. The INF has megabytes, too
+/// many to read whenever a list is shown.
+pub const DISPLAY: &str = "class=display\n";
+/// First line of `install.conf`: the device that the package was chosen for
+pub fn device(id: [u16; 2]) -> String {
+    format!("device={:04X}:{:04X}\n", id[0], id[1])
+}
+/// Further lines for a graphics package: what WXE tells Windows programs about
+/// the card, see `graphics_package.rs` there. Each line is a name and its value.
+/// `about` has the provider, the version and the date.
+pub fn notes(inf: &str, about: [&str; 3], fit: &Match, setup: &Setup) -> String {
+    let plain = |s: &str| s.replace(['\r', '\n', '|'], " ");
+    let [provider, version, date] = about;
+    let fields = [("inf", inf), ("name", &fit.name), ("provider", provider), ("version", version), ("date", date)];
+    let mut text = String::new();
+    for (key, value) in fields {
+        text.push_str(&format!("{key}={}\n", plain(value)));
+    }
+    for (name, paths) in &setup.user {
+        let paths: Vec<String> = paths.iter().map(|p| plain(p)).collect();
+        text.push_str(&format!("user={}|{}\n", plain(name), paths.join("|")));
+    }
+    text
 }
 
 /// Store `known`, the files that were read before, and then each of `names`

@@ -156,6 +156,9 @@ calls! {
     WaitForSynchronizationObjectFromCpu = "D3DKMTWaitForSynchronizationObjectFromCpu", 40, 24;
     WaitForSynchronizationObjectFromGpu = "D3DKMTWaitForSynchronizationObjectFromGpu", 80, 80;
     WaitForVerticalBlankEvent = "D3DKMTWaitForVerticalBlankEvent", 12, 12;
+    SetDisplayPrivateDriverFormat = "D3DKMTSetDisplayPrivateDriverFormat", 12, 12;
+    SetVidPnSourceOwner2 = "D3DKMTSetVidPnSourceOwner2", 48, 24;
+    UpdateAllocationProperty = "D3DKMTUpdateAllocationProperty", 40, 40;
 }
 
 /// The memory of the calling program. Both fail for any part it may not use.

@@ -10,6 +10,8 @@ const SETTINGS: &str = "/Applications/Settings.app";
 
 pub(crate) struct State {
     last_input: u32,
+    /// When the kernel was told last that somebody is there
+    told: Option<u32>,
     /// The same for rest of the whole computer, which programs can delay
     last_need: u32,
     last_check: u32,
@@ -18,10 +20,12 @@ pub(crate) struct State {
     starting: Option<u32>,
     /// Level of the microphone before it was muted
     microphone: u8,
+    /// When the key of the touchpad was last pressed
+    touchpad_key: Option<u32>,
 }
 impl State {
     pub(crate) fn new() -> Self {
-        Self { last_input: sys::uptime_ms(), last_need: sys::uptime_ms(), last_check: 0, dark: false, starting: Some(sys::uptime_ms()), microphone: 80 }
+        Self { last_input: sys::uptime_ms(), told: None, last_need: sys::uptime_ms(), last_check: 0, dark: false, starting: Some(sys::uptime_ms()), microphone: 80, touchpad_key: None }
     }
 }
 
@@ -33,6 +37,7 @@ fn due(minutes: u8, idle_ms: u32) -> bool {
 impl Desktop {
     /// Somebody is there. True if this input only lights the display.
     pub(crate) fn note_input(&mut self) -> bool {
+        self.note_use();
         self.power.last_input = sys::uptime_ms();
         if !self.power.dark {
             return false;
@@ -40,6 +45,15 @@ impl Desktop {
         self.power.dark = false;
         power::display_rest(false);
         true
+    }
+
+    /// Input of this computer or of a remote viewer. Once a second is enough.
+    pub(super) fn note_use(&mut self) {
+        let now = sys::uptime_ms();
+        if self.power.told.is_none_or(|told| now.wrapping_sub(told) >= 1000) {
+            self.power.told = Some(now);
+            process::publish_use();
+        }
     }
 
     pub(super) fn power_note_unlock(&mut self) {
@@ -86,6 +100,7 @@ impl Desktop {
                 audio::input_gain(Some(new));
                 self.show_level(Symbol::Microphone, new, new == 0);
             }
+            event::TOUCHPAD => self.touchpad_key(),
             event::WIRELESS => {
                 crate::app::disk::ask(SETTINGS, "--network");
             }
@@ -115,6 +130,17 @@ impl Desktop {
             }
             _ => {}
         }
+    }
+
+    /// Some notebooks report one press as a key and by the firmware as well.
+    pub(crate) fn touchpad_key(&mut self) {
+        const SAME_PRESS_MS: u32 = 250;
+        let now = sys::uptime_ms();
+        if self.power.touchpad_key.replace(now).is_some_and(|last| now.wrapping_sub(last) < SAME_PRESS_MS) {
+            return;
+        }
+        let Some(on) = power::touchpad().and_then(|on| power::switch_touchpad(!on)) else { return };
+        self.show_level(Symbol::Touchpad, if on { 100 } else { 0 }, !on);
     }
 
     /// Neither a session nor the sign-in screen or the installer is there yet.
@@ -198,7 +224,9 @@ impl Desktop {
         }
         let policy = power::Policy::current();
         let column = !battery as usize;
-        if !self.power.dark && due(policy.display_off[column], idle) {
+        // Somebody watches the showcase without touching anything.
+        let watched = cfg!(feature = "desktop-proof");
+        if !watched && !self.power.dark && due(policy.display_off[column], idle) {
             self.power.dark = power::display_rest(true);
         }
         // Only computers with a battery rest by themselves. Others may serve

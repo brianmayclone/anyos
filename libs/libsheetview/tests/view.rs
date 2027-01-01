@@ -361,3 +361,62 @@ fn a_number_shrinks_a_little_before_it_disappears() {
     assert!(less[0].1 < wide[0].1, "{less:?}");
     assert!(texts(&mut book, 300_000)[0].0.starts_with('#'));
 }
+
+#[test]
+fn pictures_lie_on_the_cells() {
+    use libsheet::{chart::Corner, picture::Picture};
+    use libsheetview::Bitmap;
+    let (mut book, id) = book();
+    let corner = |row, column| Corner { at: At::new(row, column), right: 0, down: 0 };
+    let sheet = book.sheet_mut(id).unwrap();
+    sheet.grid = false;
+    let one = Picture { name: String::new(), first: corner(1, 1), last: corner(5, 3), stays: Default::default(), crop: [0; 4], data: (*b"x").into(), kept: None };
+    sheet.pictures = vec![one.clone(), Picture { first: corner(7, 1), last: corner(11, 3), crop: [50_000, 0, 0, 0], ..one.clone() }, Picture { first: corner(13, 1), last: corner(17, 3), ..one }];
+    let view = view(&book, 100);
+    // Left red, right clear
+    let bitmap = std::sync::Arc::new(Bitmap { width: 400, height: 400, pixels: (0..160_000).map(|n| if n % 400 < 200 { 0xffff_0000 } else { 0x0000_ff00 }).collect() }.reduced(100));
+    assert_eq!((bitmap.width, bitmap.pixels[0], bitmap.pixels[99]), (100, 0xffff_0000, 0));
+    let extras = Extras { pictures: vec![Some(bitmap.clone()), Some(bitmap), None].into(), ..Extras::default() };
+    let (with, without) = (picture(&book, &view, &extras), { book.sheet_mut(id).unwrap().pictures.clear(); picture(&book, &view, &Extras::default()) });
+    let spot = |cell: &str, part: i32| { let b = view.place(Area::parse(cell).unwrap()); ((b.top + b.height() / 2) * 800 + b.left + b.width() * part / 8) as usize };
+    assert_eq!((with[spot("B3", 1)], with[spot("B3", 7)]), (0xffff_0000, 0xffff_0000));
+    assert_eq!(with[spot("C3", 4)], without[spot("C3", 4)], "clear");
+    assert_eq!(with[spot("B9", 4)], without[spot("B9", 4)], "the red half is cut off");
+    // Nothing of what was cut off shines through at the edge
+    let b = view.place(Area::parse("B9").unwrap());
+    let edge = (b.top * 800 + b.left) as usize;
+    assert_eq!(with[edge], without[edge]);
+    assert_ne!(with[spot("B15", 4)], without[spot("B15", 4)], "an empty frame");
+    assert_eq!(with[spot("B20", 4)], without[spot("B20", 4)]);
+}
+
+#[test]
+fn pictures_can_be_caught_and_moved() {
+    use libsheet::{chart::Corner, picture::Picture};
+    use libsheetview::Grip;
+    let (mut book, id) = book();
+    let corner = |row, column| Corner { at: At::new(row, column), right: 0, down: 0 };
+    let one = Picture { name: String::new(), first: corner(2, 1), last: corner(8, 3), stays: Default::default(), crop: [0; 4], data: (*b"x").into(), kept: None };
+    // The second one lies over the first one
+    book.sheet_mut(id).unwrap().pictures = vec![one.clone(), Picture { first: corner(5, 2), last: corner(12, 5), ..one.clone() }];
+    let view = view(&book, 100);
+    let sheet = &book.sheets()[0];
+    let part = view.parts().pop().unwrap();
+    let (a, b) = (view.picture(&sheet.pictures[0], &part), view.picture(&sheet.pictures[1], &part));
+    let at = |x, y, chosen| view.picture_at(sheet, x, y, chosen).map(|f| (f.0, f.1));
+    assert_eq!(at(a.left + 9, a.top + 9, None), Some((0, Grip::Inside)));
+    assert_eq!(at(b.left + 9, b.top + 9, None), Some((1, Grip::Inside)));
+    assert_eq!(at(a.right, a.bottom, Some(0)), Some((0, Grip::Corner { right: true, bottom: true })));
+    assert_eq!(at(a.left - 9, a.top, None), None);
+    let (first, last) = view.pulled_picture(&one, [10, 20, 10, 20]);
+    let moved = view.picture(&Picture { first, last, ..one }, &part);
+    assert_eq!((moved.left - a.left, moved.top - a.top, moved.width(), moved.height()), (10, 20, a.width(), a.height()));
+    // The selected one has a line around it, and no cell looks selected
+    let plain = picture(&book, &view, &Extras { selection: Some(Selection::cell(self::at("H2"))), ..Extras::default() });
+    let chosen = picture(&book, &view, &Extras { selection: Some(Selection::cell(self::at("H2"))), picture: Some((0, None)), ..Extras::default() });
+    let edge = ((a.top + 30) * 800 + a.left - 1) as usize;
+    assert_ne!(plain[edge], chosen[edge]);
+    let cell = view.place(Area::parse("H2").unwrap());
+    let line = (cell.top..cell.bottom).flat_map(|y| (cell.left - 2..cell.right).map(move |x| (y * 800 + x) as usize)).filter(|p| plain[*p] != chosen[*p]).count();
+    assert!(line > 0);
+}

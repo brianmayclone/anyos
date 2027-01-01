@@ -56,6 +56,7 @@ from display import DISK, inject_esp_kernel, linux_gui, overlay
 import mxe_graphics_card
 from linux_graphics_card import PROCESSOR, prove
 from overlay_files import inject
+import prepared_disk
 from test_board import board
 import vfct
 
@@ -71,7 +72,7 @@ STEPS = [
     ("loaded", LOADED),
     ("registered", b"registered with version"),
     ("started", STARTED),
-    ("engine", b"NT display: engine started, "),
+    ("engine", card_panel.ENGINE),
     ("first work done", b"NT display: the card has finished its first work"),
     ("picture read back right", b"NT display: the card draws, proven"),
 ]
@@ -81,7 +82,12 @@ ENDS = [b"DriverEntry failed", b"NT display: stopped", b"NT driver: exception", 
         b"NT display: the card draws"]
 ON_CARD = b"NT display: the desktop is on this card"
 LOST = [b"NT display: the driver starts once more", b"NT display: no driver can show a picture", b"NT display: the desktop is back on"]
+# The compositor has drawn with the processor, if only for one picture.
+GAVE_UP = re.compile(rb"(?m)^.*compositor: GPU (?:draw failed|fallback)[^\r\n]*")
+TESTED = b"compositor: Vulkan 2D pixel test passed"
+MAKERS = {"10de": b"NVIDIA", "1002": b"AMD", "8086": b"Intel"}
 WITHOUT_STOP = [e for e in ENDS[:-1] if e != b"NT display: stopped"]
+NO_TEST_PICTURE = b"NT display: no test picture,"
 SLOT = 8
 VIRTUAL = (0x1af4, 0x1050, 0x1af4, 0x1100, 1)
 DISGUISE = {
@@ -123,6 +129,13 @@ class Guest(display.Guest):
     def open_terminal(self):
         if self.programs:
             super(display.Guest, self).open_terminal()
+
+
+def over(text, monitor):
+    """Whether the run has its result. With a monitor that is the picture there, which comes after the proof."""
+    if not monitor:
+        return any(e in text for e in ENDS)
+    return any(e in text for e in ENDS[:-1]) or NO_TEST_PICTURE in text or card_panel.handed_over(text, 1)
 
 
 def named(card, told, known):
@@ -215,6 +228,25 @@ def free(guest, left):
     return int(re.search(r"\d+ KiB +\d+ KiB +(\d+) KiB", told)[1])
 
 
+def kinds(free, processes):
+    """What the used memory is, from what `free` and `ps -vax` tell, in KiB"""
+    used = int(re.search(r"Mem: +\d+ KiB +(\d+) KiB", free)[1])
+    heap = int(re.search(r"Heap: +(\d+) KiB", free)[1])
+    # Each thread is a line with the pages of its whole process.
+    rows = set(re.findall(r"^\d+ +\d+ +\S+ +\d+ +\S+ +([1-9]\d*) +\d\S*(?: [KMGT]?i?B)? +\d\S*(?: [KMGT]?i?B)? +(\S[^\r\n]*?) *\r?$", processes, re.M))
+    rows = sorted(((int(pages) * 4, name) for pages, name in rows), reverse=True)
+    programs = sum(size for size, _ in rows)
+    most = ", ".join(f"{name} {size}" for size, name in rows[:6])
+    return f"MEMORY kinds in KiB: kernel heap {heap}, programs {programs} ({most}), files, drivers and others {used - heap - programs}"
+
+
+def tell_kinds(guest):
+    try:
+        print(kinds(*(guest.command(c, 20).decode(errors="replace") for c in ("free", "ps -vax"))), flush=True)
+    except (RuntimeError, TimeoutError, TypeError) as e:
+        print(f"MEMORY kinds unknown ({type(e).__name__})", flush=True)
+
+
 def again(guest, times, left):
     """Whether the native program leaves memory behind when it runs again and again"""
     left_over = [free(guest, left)]
@@ -247,7 +279,9 @@ def draw(guest, args, end):
     if args.live_start:
         card_stop.guard(guest, left())
     guest.offset = 0
-    ready = b"NT display: engine started"
+    # A driver started live counts as running only after its first pictures. Before that
+    # `wxe` leaves the card out, and programs find none.
+    ready = b"NT display: the card draws" if args.live_start else b"NT display: engine started"
     if ready not in guest.wait(b"|".join([ready, *ENDS]), left()):
         return ["PROBE not started, the card takes no work"]
     if not (args.linux_programs or args.macos_programs):
@@ -383,9 +417,47 @@ def restarts(guest, args, end, stop=stop, patience=130):
     return said
 
 
+# What programs tell of their speed
+RATE = re.compile(rb"(?im)^.*(?:pictures per second|longest picture|shown: \d+ pictures|\bfps\b|verification_fps|minCodedExtent|frames in [\d.]+ seconds).*$")
+OWN_FAILURE = re.compile(rb"(?m)^PROOF [^\r\n]*\bFAIL\b")
+# vkcube says so itself, OpenGL programs with -info
+LINUX_DEVICE = re.compile(rb"(?:GL_RENDERER\s*=|Selected GPU \d+:)[^\r\n]*Venus \(([^\r\n]+)\)")
+
+
+# graphics-video.exe of tests/graphics/video_decode.py --service compares each value of the pictures
+# with those of FFmpeg. How many have to match, and how many pictures the card has to decode.
+VIDEO = {"avc": (17766, 1), "hevc": (92160, 1), "main10": (92160, 1), "avcp": (350208, 19),
+         "og8": (1198080, 13), "og10": (1198080, 13), "hd8": (40435200, 13)}
+
+
+def video_clip(line):
+    """The clip that this line lets the card decode, or nothing"""
+    told = re.match(r"wxe run \S*graphics-video\.exe /video (\S+) ", line)
+    return told and told[1]
+
+
+def video_failure(line, text):
+    """Nothing if it is no line of a clip, or if each value of its pictures was right, otherwise why not"""
+    clip = video_clip(line)
+    if not clip:
+        return ""
+    if clip not in VIDEO:
+        return f"unknown clip {clip}"
+    told = re.findall(rb"(?m)^PROOF " + re.escape(clip.encode()) + rb" (matched=\d+ decoded=\d+|error=[^\r\n]*)", text)
+    right = b"matched=%d decoded=%d" % VIDEO[clip]
+    if told == [right] and re.search(rb"(?m)^PROOF " + re.escape(clip.encode()) + rb" PASS\r?$", text):
+        return ""
+    return f"clip {clip}: {told[-1].decode(errors='replace') if told else 'no result'}, expected {right.decode()}"
+
+
 def drawn_by_card(text, whole, line, args, known):
     """Nothing if the program of this line has drawn with the driver of the card, otherwise why not.
     `text`: what it said, `whole`: the log so far"""
+    # Its exit code says nothing if it was still busy when its time was over.
+    if OWN_FAILURE.search(text):
+        return "it says itself that it failed"
+    if failure := video_failure(line, text):
+        return failure
     if not args.vulkan_driver:
         return ""
     if line.startswith("wxe run "):
@@ -393,23 +465,83 @@ def drawn_by_card(text, whole, line, args, known):
             return "never loaded the driver of the card"
         if TWELVE.search(text) and FELL_BACK.search(text) and not args.rehearse:
             return "the processor drew"
+        failure = forger_service.showcase_failure(line, text, not args.rehearse)
+        if failure:
+            return failure
         told = named(args.expect, text, known) if args.expect and b"PROOF " in text else ""
         return told if " FAIL " in told else ""
+    if line.startswith("mxe run /Users/Shared/openglshow-"):
+        # A local OpenGL context can draw the entire test correctly on the CPU.
+        # A line of the kernel may begin in the middle of this one.
+        device = re.search(rb'MXE_GL name="zink [^"\r\n]*Venus \(([^"\r\n]+?)(?:\)"|\)?\[\d+\] )', text)
+        maker = MAKERS.get((args.expect or "").split(":")[0].lower())
+        if not device or text.count(b"MXE_GL name=") != 1:
+            return "OpenGL did not select Zink on Venus"
+        cpu = PROCESSOR.search(device[1].decode(errors="replace"))
+        if not args.rehearse and (cpu or not maker or maker not in device[1]):
+            return "OpenGL did not select the expected card"
+        stats = re.search(rb"MXE_GL (\d+\.\d+) pictures per second, longest picture (\d+\.\d+) ms", text)
+        result = re.search(rb"MXE_GL pictures=(\d+) failures=0(?=\r?$|\[\d+\])", text, re.M)
+        if not stats or min(float(stats[1]), float(stats[2])) <= 0 or not result or int(result[1]) < 2:
+            return "missing OpenGL timing or incorrect pictures"
+        opened = re.findall(rb"graphics open: worker=([1-9]\d*)\r?$", text[:device.start()], re.M)
+        module = opened and re.search(rb"graphics submit: worker=" + opened[-1] + rb" module=([^\r\n]+)",
+                                      text[:result.start()])
+        expected = b"real.dll" if args.rehearse else args.vulkan_driver.name.lower().encode()
+        if not module or re.split(rb"[\\/]", module[1].strip())[-1].lower() != expected:
+            return "missing OpenGL submit through the expected driver"
+    elif line.startswith("mxe run ") and args.expect:
+        device = re.search(rb"MXE Metal: Venus device[^\r\n]*", text)
+        maker = MAKERS.get(args.expect.split(":")[0].lower(), b"llvmpipe")
+        if not device or maker not in device[0] or re.search(rb"MXE Metal(?:: local device| FAIL)", text):
+            return "Metal has no device of the card"
+        # The service tells its worker, and with its trace also the module that took the work.
+        opened = re.findall(rb"graphics open: worker=(\d+)", text[:device.start()])
+        if b"graphics open: worker=" in whole:
+            module = opened and re.search(rb"graphics submit: worker=" + opened[-1] + rb" module=([^\r\n]+)", text)
+            # The stand-in card of the model passes the work on to real.dll.
+            names = [args.vulkan_driver.name.lower().encode()] + [b"real.dll"] * args.rehearse
+            if not module or not module[1].strip().lower().endswith(tuple(names)):
+                return "the driver of the card got no work from Metal"
+    if line.startswith("lxe gui "):
+        device = LINUX_DEVICE.search(text)
+        if not device or (PROCESSOR.search(device[1].decode(errors="replace")) and not args.rehearse):
+            return "the processor drew" if device else "named no card"
     service = b"Graphics service: starts with the Windows driver" in whole
     return "" if service and b"Graphics service: the Windows driver does not work" not in whole else "the service has no driver of the card"
 
 
-def show(guest, lines, going, args=argparse.Namespace(vulkan_driver=None)):
+def program_end(line, text, over):
+    """Where the program of this line tells its end. One of anyOS with a folder of its own
+    runs in the session and not below the terminal, so its own number counts."""
+    path = line.split()[0]
+    if not re.match(r"/Applications/[^/]+\.app/", path):
+        return re.search(over, text)
+    own = re.search(rb"spawn: '" + re.escape(path.encode()) + rb"' -> T(\d+)", text)
+    return own and re.compile(rb"lxe exit: tid=" + own[1] + rb" parent=\d+ code=\d+ ").search(text, own.end())
+
+
+def program_number(line, text):
+    """The number of the process that this line started, to end it by force"""
+    path = line.split()[0]
+    path = path if path.startswith("/") else "/System/bin/" + path
+    own = re.search(rb"(?<!wxe )spawn: '" + re.escape(path.encode()) + rb"' -> T(\d+)", text)
+    return own and int(own[1])
+
+
+def show(guest, lines, going, args=argparse.Namespace(vulkan_driver=None), after_round=lambda: None):
     """Programs on the desktop, one after the other and again from the first, each for its
-    seconds. Escape ends it, or else Ctrl+C in its terminal."""
-    said, failed, known = [], set(), set()
+    seconds. Escape ends it, or else Ctrl+C in its terminal. One that failed gets its next
+    turn as well, and all are counted. One that does not end is killed, and the next one comes.
+    If nothing works three times in a row, it is over."""
+    said, known, row = [], set(), 0
+    counts = [[0, 0] for _ in lines]
     over = guest.done.replace(b"code=0 ", rb"code=\d+ ")
     turn = 0
-    while going() and len(failed) < len(lines):
+    while going() and row < 3 * len(lines):
         number, turn = turn % len(lines), turn + 1
-        if number in failed:
-            continue
         seconds, line = lines[number].split(":", 1)
+        seconds, _, own = seconds.partition(",")
         # The window of the program before takes the first letters for a moment.
         for attempt in range(3):
             time.sleep(1.5)
@@ -421,12 +553,13 @@ def show(guest, lines, going, args=argparse.Namespace(vulkan_driver=None)):
             print("typed again:", line, flush=True)
         began = time.monotonic()
         until = began + int(seconds)
-        ended = lambda: re.search(over, guest.log.read_bytes()[begin:])
+        ended = lambda: program_end(line, guest.log.read_bytes()[begin:], over)
         while time.monotonic() < until and going() and not ended():
             time.sleep(.5)
         over_now = ended()
-        early = over_now and (b"code=0 " not in over_now[0] or time.monotonic() - began < 3)
-        for key in ("esc", "ctrl-c"):
+        # One picture of a clip takes no time. Its numbers say whether all was done.
+        early = over_now and (b"code=0 " not in over_now[0] or not video_clip(line) and time.monotonic() - began < 3)
+        for key in ([own] if own else []) + ["esc", "ctrl-c"]:
             if ended():
                 break
             guest.key(key)
@@ -439,16 +572,41 @@ def show(guest, lines, going, args=argparse.Namespace(vulkan_driver=None)):
             time.sleep(.5)
         whole = guest.log.read_bytes()
         other = drawn_by_card(whole[begin:], whole, lines[number].split(":", 1)[1], args, known)
-        if early or not ended() or other:
-            failed.add(number)
+        wrong = bool(early or not ended() or other)
+        counts[number][wrong] += 1
+        row = row + 1 if wrong else 0
+        if ended() and number == len(lines) - 1:
+            after_round()
+        elif ended() and getattr(args, "memory_each", False):
+            after_round(number + 1)
+        for told in RATE.findall(whole[begin:]):
+            said.append(f"   {number + 1}: " + told.strip().decode(errors="replace")[:160])
+            print(said[-1], flush=True)
         if other:
             said.append(f"SHOW {number + 1} FAIL, {other}")
             print(said[-1], flush=True)
         said.append(f"SHOW {number + 1} {'failed or was too short, FAIL' if early else 'shown' if ended() else 'does not end, FAIL'}: {line}")
         print(said[-1], flush=True)
         if not ended():
-            guest.open_terminal()  # the next line would only go to this program
-            break
+            try:
+                guest.open_terminal()  # the next line would only go to this program
+            except (AssertionError, TimeoutError, RuntimeError) as why:
+                # The driver still has to stop its card.
+                said.append(f"SHOW no terminal afterwards, FAIL: {str(why)[:120]}")
+                print(said[-1], flush=True)
+                break
+            # Only this program ends. The others still get their turns.
+            own = program_number(line, guest.log.read_bytes()[begin:])
+            if own:
+                guest.enter(f"kill {own}")
+            late = time.monotonic() + 15
+            while time.monotonic() < late and not ended():
+                time.sleep(.5)
+            said.append(f"SHOW {number + 1} {'was ended by force' if ended() else 'is still there'}")
+            print(said[-1], flush=True)
+    for number, (good, bad) in enumerate(counts, 1):
+        said.append(f"SHOW {number} in all: {good} times right, {bad} times {'FAIL' if bad else 'wrong'}")
+        print(said[-1], flush=True)
     return said
 
 
@@ -456,15 +614,37 @@ def photo(guest, args):
     """Whether the card draws the desktop itself: what the compositor says, and a picture that
     is fetched after the end. Needs the compositor with desktop-proof."""
     import desktop_photo
-    wait = time.monotonic() + 30
-    while b"compositor: Vulkan 2D pixel test passed" not in guest.log.read_bytes() and time.monotonic() < wait:
+    wait = time.monotonic() + 60
+    while TESTED not in guest.log.read_bytes() and time.monotonic() < wait:
         time.sleep(.5)
+    if args.rehearse:
+        # The compositor takes only a stand-in card that says it is a real one.
+        try:
+            told = desktop_photo.request(guest, 1)
+            who = "its stand-in card" if "card=true" in told else "the processor"
+            return f"DESKTOP PHOTO of the model, {who} draws it: {told}"
+        except (RuntimeError, TimeoutError) as e:
+            return f"DESKTOP PHOTO FAIL: {e}"
     size = re.findall(rb"the desktop is on this card, (\d+)x(\d+)", guest.log.read_bytes())[-1]
+    place = int(args.bus, 16) << 8 | (0 if args.machine == "q35" else SLOT) << 3
     try:
-        told = desktop_photo.prove_desktop(guest, 1, (f"{SLOT << 3:04x}", args.expect.lower()), tuple(map(int, size)))
+        told = desktop_photo.prove_desktop(guest, 1, (f"{place:04x}", args.expect.lower()), tuple(map(int, size)))
     except (RuntimeError, TimeoutError) as e:
         return f"DESKTOP PHOTO FAIL: {e}"
     return f"DESKTOP PHOTO PASS: the card draws it, {told}"
+
+
+def composed(log, rehearse):
+    """What the counters of the compositor say at the end of a run: after its change to the card
+    the processor may not put together a single picture of the desktop."""
+    import desktop_photo
+    if rehearse and b"DESKTOP_COMPOSE " not in log:
+        return "DESKTOP COMPOSE: this compositor does not count"
+    try:
+        return f"DESKTOP COMPOSE PASS: {desktop_photo.check_composition(log)} pictures by the card, 0 by the processor"
+    except RuntimeError as e:
+        counts = re.findall(rb"DESKTOP_COMPOSE ([^\r\n]*)", log)
+        return f"DESKTOP COMPOSE FAIL: {e}, {counts[-1].decode(errors='replace') if counts else 'no counter'}"
 
 
 def desktop(guest, args, end):
@@ -481,7 +661,7 @@ def desktop(guest, args, end):
         return sign in guest.log.read_bytes()
 
     guest.enter("live_start /System/gfx/order-live")
-    if until(ON_CARD, 60):
+    if until(ON_CARD, 240):  # with display-stages-test it comes after the test pictures
         said = ["DESKTOP is on the card, somebody has to look at it"]
         rest = time.monotonic() + args.stay if args.stay else end - 170  # time for the last program to end, and to stop the card
         stop = guest.log.parent / "end"
@@ -494,7 +674,33 @@ def desktop(guest, args, end):
         if args.desktop_photo:
             said.append(photo(guest, args))
         if args.show:
-            said += show(guest, args.show, going, args)
+            for line in args.before:
+                guest.command(line, 60)
+            clock = lambda: 60
+            memory = [free(guest, clock)]
+            tell_kinds(guest)
+            def after_round(program=0):
+                try:
+                    if program:
+                        print(f"MEMORY free {free(guest, clock)} KiB after program {program}", flush=True)
+                        return
+                    memory.append(free(guest, clock))
+                    print(f"MEMORY free {memory[-1]} KiB after round {len(memory) - 1}", flush=True)
+                    tell_kinds(guest)
+                except (RuntimeError, TimeoutError, TypeError) as e:
+                    print(f"MEMORY unknown ({type(e).__name__})", flush=True)
+            said += show(guest, args.show, going, args, after_round)
+            # anyOS keeps the files of programs for 300 seconds after their end.
+            quiet = time.monotonic() + args.settle
+            while time.monotonic() < quiet and guest.process.poll() is None:
+                time.sleep(1)
+            try:
+                memory.append(free(guest, clock))
+                tell_kinds(guest)
+                said.append(f"MEMORY free before {memory[0]} KiB, after {memory[-1]} KiB, {memory[0] - memory[-1]} KiB less, {memory[min(1, len(memory) - 1)] - memory[-1]} KiB of it after the first round")
+            except (RuntimeError, TimeoutError, TypeError) as e:
+                said.append(f"MEMORY unknown ({type(e).__name__})")
+            print(said[-1], flush=True)
         while going():
             if not args.show:
                 guest.enter("ls /System/bin")  # something that moves
@@ -503,23 +709,47 @@ def desktop(guest, args, end):
                     time.sleep(.5)
         if any(sign in guest.log.read_bytes() for sign in LOST):
             said.append("DESKTOP FAIL: the driver lost it")
+        # This is memory of the card. Only somebody at the monitor knows what is seen there.
+        given = re.findall(rb"for the monitor has Some\(Ok\(\((\d+), (\d+)\)\)\)", guest.log.read_bytes())
+        if not given or any(int(wrong) or not int(others) for wrong, others in given):
+            said.append(f"DESKTOP FAIL: pictures given to the monitor (wrong points, points unlike the first): {given}")
+        else:
+            said.append(f"DESKTOP: {len(given)} pictures given to the monitor were right and of more than one colour")
+        if args.desktop_photo:
+            said.append(composed(guest.log.read_bytes(), args.rehearse))
+            print(said[-1], flush=True)
+        if args.desktop_photo and not args.rehearse:
+            text = guest.log.read_bytes()
+            gave_up = GAVE_UP.findall(text)
+            if gave_up or text.count(TESTED) != 1:
+                said.append(f"DESKTOP FAIL: the processor drew it {len(gave_up)} times, the card was tested {text.count(TESTED)} times")
+                said += ["   " + line.decode(errors="replace").strip()[:160] for line in gave_up[:20]]
     else:
         said = ["DESKTOP FAIL: it did not come to the card"]
     guest.enter("reboot")
-    clean = until(card_stop.STOPPED + b"0x0", 40)
+    clean = until(card_stop.STOPPED + b"0x0", 60)
     return said + ["DESKTOP STOP by its driver" if clean else "DESKTOP FAIL: NOT STOPPED before the restart"]
 
 
 def turns(guest, args, end, said, stop):
     panel = getattr(args, "intel_panel", None)
+    monitor = panel or getattr(args, "monitor", False)
 
     def until(sign, times):
         while time.monotonic() < end and guest.process.poll() is None:
             text = guest.log.read_bytes()
-            if panel and text.count(card_stop.STOPPED) + text.count(card_stop.CUT_OFF) >= times:
+            if monitor and text.count(card_stop.STOPPED) + text.count(card_stop.CUT_OFF) >= times:
                 return False
-            if text.count(sign) >= times and (not panel or card_panel.handed_over(text, times)):
+            if not monitor and text.count(sign) >= times:
                 return True
+            if monitor and text.count(STARTED) == times:
+                # The drawing proof can precede monitor setup. Start --stay
+                # only after this start's handover, even for zero seconds.
+                current = text.rpartition(STARTED)[2]
+                if NO_TEST_PICTURE in current:
+                    return False
+                if sign in current and card_panel.handed_over(current, 1):
+                    return True
             if any(e in text for e in WITHOUT_STOP) and not starting(text):
                 return False
             time.sleep(.2)
@@ -553,12 +783,15 @@ def turns(guest, args, end, said, stop):
         if panel and not panel_ready(guest.log.read_bytes(), turn):
             return said.append(f"FAIL panel {turn}: no current handover, WITHOUT a stop")
         clean, how = stop(guest, turn)
-        said.append(f"RESTART start {turn}: right pictures, {args.stay} s of rest, {how}")
+        proof = "drawing self-test passed" if monitor else "right pictures"
+        said.append(f"RESTART start {turn}: {proof}, {args.stay} s of rest, {how}")
         if not clean:
             return
     if panel and (any(line.startswith("FAIL") for line in said)
                   or not card_panel.check_stops(guest.log.read_bytes(), DRAWN)):
         return said.append("FAIL panel restart")
+    if monitor and not panel and "FAIL" in card_panel.monitor_result(guest.log.read_bytes(), args.restarts, False):
+        return said.append("RESTART FAIL: monitor check failed")
     said.append("RESTART PASS")
 
 
@@ -581,8 +814,12 @@ def machine(command, args, memory):
     if args.verbose:
         command += ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"]
     if args.desktop:
-        # The card is the only one, and its own start program shows the picture of the firmware.
+        # Keep one PCI display adapter even when the boot picture is in RAM.
         command[command.index("-vga") + 1] = "none"
+        if args.vfct or args.ramfb_only:
+            # Without a first picture anyOS
+            # starts no desktop, so QEMU shows one that belongs to no card.
+            command += ["-device", "ramfb"]
     place = f"addr={SLOT}"
     if args.registers:
         for name in ("vfio_region_read", "vfio_region_write", "vfio_pci_write_config"):
@@ -604,9 +841,17 @@ def machine(command, args, memory):
     if args.machine == "q35":
         command += ["-machine", "q35", "-device", f"pcie-root-port,id=slot8,chassis=1,slot=1,addr={SLOT}"]
         place = "bus=slot8,addr=0"
+    # As in the real computer the sound of the monitor is function 1 of the same card.
+    first, second = (f"{place}.0,multifunction=on", f"{place}.1") if args.sound else (place, "")
     if args.rehearse:
-        return command + ["-device", f"{'virtio-vga' if args.desktop else 'virtio-gpu-pci'},{place}"]
-    return command + ["-device", f"vfio-pci,host={args.card},{place},rombar={int(args.desktop)}{',x-no-mmap=on' if args.registers else ''}"]
+        sound = ["-device", f"intel-hda,id=sound8,{second}", "-device", "hda-output,bus=sound8.0"] if second else []
+        return command + ["-device", f"{'virtio-vga' if args.desktop and not args.ramfb_only else 'virtio-gpu-pci'},{first}"] + sound
+    sound = ["-device", f"vfio-pci,host={sound_of(args.card)},{second},rombar=0"] if second else []
+    return command + ["-device", f"vfio-pci,host={args.card},{first},rombar={int(args.desktop and not args.ramfb_only)}{',x-no-mmap=on' if args.registers else ''}"] + sound
+
+
+def sound_of(card):
+    return card.rsplit(".", 1)[0] + ".1"
 
 
 def main():
@@ -640,6 +885,8 @@ def main():
     cli.add_argument("--vulkan-driver", type=Path, metavar="DLL", help="the Vulkan driver of the package")
     cli.add_argument("--beside", type=Path, action="append", default=[], metavar="DLL", help="what it needs in its folder")
     cli.add_argument("--restarts", type=int, metavar="N", help="stop the driver and start it again N times, 0 only stops it")
+    cli.add_argument("--replace", type=int, default=0, metavar="N",
+                     help="N times stop the driver, also by force, and start it again in the running system, then restart the guest")
     cli.add_argument("--work", action="store_true",
                      help="with --restarts: the kernel has display-endurance-test, and the card has to work all the time")
     cli.add_argument("--intel-panel", action="store_true",
@@ -651,12 +898,20 @@ def main():
     cli.add_argument("--desktop", action="store_true",
                      help="the card is the only one and gets the desktop of anyOS for --stay seconds. Needs --live-start. "
                      "With --rehearse the kernel has display-firmware-picture-test")
+    cli.add_argument("--ramfb-only", action="store_true",
+                     help="test --desktop with the initial picture in RAM and the PCI option ROM hidden. "
+                     "Use a test kernel that reports no firmware picture to the card driver")
     cli.add_argument("--stay", type=int, default=5, help="seconds between the pictures and the stop, with --restarts "
                      "or --desktop. 0 with --desktop: until a file named end is beside the log, or --limit")
+    cli.add_argument("--memory-each", action="store_true", help="with --show: the free memory after each program, not only after each round")
+    cli.add_argument("--settle", type=int, default=0, help="with --show: seconds without a program before the last look at the memory")
     cli.add_argument("--desktop-photo", action="store_true", help="with --desktop and --expect: the card has to draw the desktop "
                      "itself, and a picture of it is kept. Needs the compositor with desktop-proof")
-    cli.add_argument("--show", action="append", default=[], metavar="SECONDS:LINE",
-                     help="with --desktop: a program on it, may be repeated. They take turns until the end")
+    cli.add_argument("--show", action="append", default=[], metavar="SECONDS[,KEY]:LINE",
+                     help="with --desktop: a program on it, may be repeated. They take turns until the end. "
+                     "KEY ends it, like ctrl-q, otherwise Escape does")
+    cli.add_argument("--before", action="append", default=[], metavar="LINE",
+                     help="with --show: a command in the terminal before the first program, may be repeated")
     cli.add_argument("--live-start", type=Path, metavar="FILE", help="the program of tests/drivers/nt/live_start")
     cli.add_argument("--service", type=Path, help="graphics-service.exe, with --native")
     cli.add_argument("--native", type=Path, help="tests/graphics/native_vulkan")
@@ -681,9 +936,13 @@ def main():
     cli.add_argument("--cpu", help="processor of the VM for QEMU, if not that of the host")
     cli.add_argument("--model-monitor", type=int, metavar="NUMBER", help="with --model amd: a monitor is plugged in at this connector")
     cli.add_argument("--verbose", action="store_true", help="the log also has what programs of Windows say to a debugger")
+    cli.add_argument("--sound", action="store_true", help="also hand over function 1 of the card, the sound of its monitor")
+    cli.add_argument("--prepare", type=Path, metavar="DISK", help="only make this disk, from --disk and all files of the run. With it as --disk a run starts at once")
     cli.add_argument("--dry", action="store_true", help="show the QEMU arguments for the card and stop")
     args = cli.parse_args()
     programs = bool(args.vulkan or args.linux_programs or args.macos_programs)
+    if args.replace and (not args.live_start or args.restarts is not None or args.desktop or args.look or programs):
+        cli.error("--replace needs --live-start and goes only with --monitor and --stay")
     if programs and not (args.vulkan_driver and args.disk) or args.vulkan and args.service and not args.native:
         cli.error("graphics programs need --vulkan-driver and --disk, --service needs --native")
     if args.macos_programs and (args.linux_programs or args.vulkan or not args.service or args.photo_at_end):
@@ -700,14 +959,18 @@ def main():
         cli.error("--run on a real card needs --expect")
     if args.expect and not re.fullmatch("[0-9a-fA-F]{4,5}:[0-9a-fA-F]{4}", args.expect):
         cli.error("--expect needs two numbers like 10de:2b85")
-    if args.desktop and (not args.live_start or args.restarts is not None or args.look or args.model or args.monitor):
+    if args.desktop and (not args.live_start or args.restarts is not None or args.look or args.monitor):
         cli.error("--desktop needs --live-start and goes only with programs for --show")
-    if args.desktop_photo and not (args.desktop and args.expect and args.machine != "q35"):
+    if args.ramfb_only and (not args.desktop or args.vfct or args.model):
+        cli.error("--ramfb-only needs --desktop without --vfct or --model")
+    if args.desktop_photo and not (args.desktop and args.expect):
         cli.error("--desktop-photo needs --desktop and --expect")
-    if args.show and not (args.desktop and all(re.match(r"\d+:.", line) for line in args.show)):
+    if args.show and not (args.desktop and all(re.match(r"\d+(,[a-z0-9-]+)?:.", line) for line in args.show)):
         cli.error("--show needs --desktop, and seconds before each line")
-    if args.no_mode and (args.monitor or args.look or args.restarts is None):
-        cli.error("--no-mode needs --restarts and goes neither with --monitor nor with --look")
+    if args.monitor and args.look:
+        cli.error("--monitor needs a test picture and cannot run with query-only --look")
+    if args.no_mode and (args.monitor or args.intel_panel or args.look or args.restarts is None):
+        cli.error("--no-mode needs --restarts and excludes --monitor, --intel-panel and --look")
     if args.restarts is not None and (args.restarts < 0 or not args.live_start or programs or args.look):
         cli.error("--restarts needs --live-start and goes neither with programs that draw nor with --look")
     if args.model and not args.rehearse:
@@ -718,14 +981,17 @@ def main():
     if args.intel_panel and (not args.rehearse or args.model != "intel" or args.restarts != 1):
         cli.error("--intel-panel needs --rehearse --model intel --restarts 1 --live-start")
     if args.dry:
-        command = ["qemu-system-x86_64", "-m", "0"]
+        command = ["qemu-system-x86_64", "-m", "0", "-vga", "std"]
         if args.cpu:
             command += ["-cpu", args.cpu]
         print(" ".join(machine(command, args, args.memory)))
         return
-    if not args.rehearse:
-        owner = (Path("/sys/bus/pci/devices") / args.card / "driver").resolve().name
-        linux_gui.check(owner == "vfio-pci", f"{args.card} belongs to {owner}, not to vfio-pci")
+    if not args.rehearse and not args.prepare:
+        for function in (args.card, *([sound_of(args.card)] if args.sound else [])):
+            owner = (Path("/sys/bus/pci/devices") / function / "driver").resolve().name
+            linux_gui.check(owner == "vfio-pci", f"{function} belongs to {owner}, not to vfio-pci")
+    if args.prepare and not args.disk:
+        cli.error("--prepare needs --disk")
     work = args.output.resolve() / time.strftime("%H%M%S")
     work.mkdir(parents=True)
     args.record = work / "registers.log"
@@ -779,7 +1045,7 @@ def main():
     files += [(Path(name), path) for name, path in (f.split("=", 1) for f in args.file)]
     if args.live_start:
         Guest.programs = True
-        if args.restarts is not None:
+        if args.restarts is not None or args.replace:
             Guest.ends = WITHOUT_STOP
         live = work / "order-live"
         live.write_text(card_panel.live_order(order.read_text(), args.intel_panel))
@@ -812,6 +1078,12 @@ def main():
         files += mxe_graphics_card.files(args.macos_programs)
     if args.disk:
         image = args.disk.resolve(strict=True)
+        if args.prepare:
+            prepared_disk.prepare(image, args.prepare.resolve(), [f for f in files if f[0] != flat], inject)
+            print("prepared:", args.prepare)
+            return
+        every, files = len(files), prepared_disk.missing(image, files)
+        print(f"files: {len(files)} of {every} are packed now", flush=True)
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", image, disk], check=True)
         inject(image, disk, files)
     else:
@@ -836,9 +1108,11 @@ def main():
             command = [sys.executable, display.REPO / "tests/drivers" / program, *more,
                        "--socket", args.socket, "--trace", work / "model.trace", "--picture", work / "model.png"]
             model = card_model.start(command, work / "model.log")
-        with linux_gui.boot(boot, disk, fresh=bool(args.vulkan or args.desktop or args.restarts is not None)) as guest:
+        with linux_gui.boot(boot, disk, fresh=bool(args.vulkan or args.desktop or args.replace or args.restarts is not None)) as guest:
             if args.desktop:
                 said, end = desktop(guest, args, end), 0
+            elif args.replace:
+                said, end = card_stop.replaced(guest, DRAWN, args.stay, args.replace), 0
             elif programs or args.restarts is not None:
                 # Programs leave time for the driver to stop its card.
                 try:
@@ -850,11 +1124,11 @@ def main():
                 end = 0
             while time.monotonic() < end and guest.process.poll() is None:
                 text = log.read_bytes()
-                if any(e in text for e in ENDS):
+                if over(text, args.monitor):
                     time.sleep(3)
                     break
                 time.sleep(1)
-            if not args.desktop:
+            if not args.desktop and not args.replace:
                 guest.screenshot("desktop")
     except Exception as e:
         failed = e
@@ -877,14 +1151,19 @@ def main():
         if sockets:
             sockets.cleanup()
     text = log.read_bytes() if log.exists() else b""
+    if args.no_mode and said[-1:] == ["RESTART PASS"] and not card_panel.check_no_mode(text, args.restarts):
+        said[-1] = "FAIL unexpected mode activity or incomplete no-mode sequence"
     if args.intel_panel and said[-1:] == ["RESTART PASS"] and not card_panel.check_stops(text, DRAWN):
         said[-1] = "FAIL final panel sequence"
     for line in text.splitlines():
         if b"NT d" in line:
             print("  ", line.decode(errors="replace"))
-    if args.monitor:
-        handed = re.search(rb"NT display: test picture (\d+x\d+) handed over", text)
-        said.insert(0, f"MONITOR handed over {handed[1].decode()}, somebody has to look at it" if handed else "MONITOR FAIL: no picture")
+    if args.monitor and not args.replace:
+        verdict = card_panel.monitor_result(text, args.restarts, args.intel_panel)
+        # A late line in the final serial log can invalidate the earlier verdict.
+        if "FAIL" in verdict and said[-1:] == ["RESTART PASS"]:
+            said[-1] = "RESTART FAIL: monitor check failed"
+        said.insert(0, verdict)
     for name, sign in STEPS:
         print(f"{name}: {'yes' if sign in text else 'NO'}")
     for sign in ENDS:
@@ -892,7 +1171,8 @@ def main():
             print("end:", sign.decode())
     if programs and not args.desktop and card_stop.too_late(text, asked):
         said.append("PROBE FAIL: it passed only after the card was taken away")
-    if programs or args.desktop or args.restarts is not None:
+    report = programs or args.desktop or args.restarts is not None or args.replace or args.monitor
+    if report:
         print(*(said or ["PROBE has said nothing"]), sep="\n")
     if failed:
         print("the VM ended early:", failed)
@@ -902,7 +1182,7 @@ def main():
         sys.exit(1)
     if args.model and failed:
         sys.exit(1)
-    if (programs or args.desktop or args.restarts is not None) and (failed or not said or any(map(bad.search, said))):
+    if report and (failed or not said or any(map(bad.search, said))):
         sys.exit(1)
 
 

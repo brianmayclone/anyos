@@ -3,6 +3,9 @@
 //! Only the compositor can display and answer a pending prompt.
 use crate::raw::{syscall3, SYS_AUTHORIZE, SYS_RUN_AS_ADMIN};
 
+/// The prompt was declined or expired, distinct from a busy service.
+pub const NOT_APPROVED: &str = "Administrator approval was denied or expired.";
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
 pub enum Action {
@@ -68,7 +71,7 @@ impl Action {
         match state {
             ALLOWED => Ok(guard),
             BUSY => Err("Authorization service is busy."),
-            _ => Err("Administrator approval was denied or expired."),
+            _ => Err(NOT_APPROVED),
         }
     }
 }

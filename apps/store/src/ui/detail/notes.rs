@@ -67,7 +67,7 @@ pub(super) fn notes(pkg: &apkg::PackageInfo, version: &str) -> String {
                     ("org.localsend.localsend_app", "1.19.1") => "LocalSend accepted files shared from Finder. Sending them to another device remains untested.",
                     ("net.cozic.joplin", "3.7.14") => "The welcome screen opened. Creating a note closed the app before any text could be entered.",
                     ("de.danoeh.antennapod", "3.13.0") => "Search and the episode list worked. Opening episode details closed the app.",
-                    ("app.fedilab.openmaps", "1.3.0") => "The app closed before displaying a map.",
+                    ("app.fedilab.openmaps", "1.3.0") => "In the offline test, the map menu opened. A WebView error appeared in place of the map.",
                     ("net.thunderbird.android", "26.1") => "Account setup opened. Sending and receiving mail remain untested.",
                     ("com.unciv.app", "5.0.9") => "The game advanced to the next turn and resumed from a saved game after a restart.",
                     _ if pkg.level() == Some(0) => "Test failed",

@@ -82,14 +82,14 @@ const STORE: &str = "System/Drivers/nt";
 const LANES: usize = 4;
 
 #[cfg(unix)]
-fn space(at: &Path) -> Option<u64> {
+pub fn space(at: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     (unsafe { libc::statvfs(path.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
 }
 #[cfg(windows)]
-fn space(at: &Path) -> Option<u64> {
+pub fn space(at: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     let path: Vec<u16> = at.as_os_str().encode_wide().chain([0]).collect();
     let mut n = 0;

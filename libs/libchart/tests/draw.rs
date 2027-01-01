@@ -114,7 +114,7 @@ fn every_kind_with_every_table() {
     let tables: [&[(&str, &[Option<f64>])]; 5] = [&[], &[("one", &[Some(0.0)])], &[("a", &[None, None]), ("b", &[None, Some(1.0)])], &[("a", &[Some(-1e308), Some(1e308)]), ("b", &[Some(1e308), None])], &many];
     for table in tables {
         let (book, id) = book(table);
-        for kind in [Kind::Columns, Kind::Bars, Kind::Lines, Kind::Areas, Kind::Pie, Kind::Ring, Kind::Scatter { lines: true }, Kind::Scatter { lines: false }] {
+        for kind in [Kind::Columns, Kind::Bars, Kind::Lines, Kind::Areas, Kind::Pie, Kind::Ring, Kind::Scatter { lines: true }, Kind::Scatter { lines: false }, Kind::Net { filled: false }, Kind::Net { filled: true }] {
             for stack in [Stack::Beside, Stack::Stacked, Stack::Full] {
                 let mut chart = chart(&book, id, kind, stack, &["B", "C"], table.len().max(1));
                 shapes(&book, id, &chart);
@@ -153,4 +153,33 @@ fn selected_cells_become_a_chart() {
     assert_eq!(numbers.0, s(&["- @$A$1:$A$3 -", "- @$B$1:$B$3 -"]));
     assert_eq!(numbers.1, s(&["- @$B$1:$B$3 @$A$1:$A$3"]));
     assert_eq!(put(&[&["a", "b", "", ""], &["c", "", "", ""], &["", "", "", ""]]).0, None);
+}
+
+/// The line of a net goes around and through the places of its values, and stops at a gap.
+#[test]
+fn a_net_goes_around() {
+    let net = |last: Option<f64>| {
+        let (book, id) = book(&[("up", &[Some(10.0)]), ("right", &[Some(5.0)]), ("down", &[Some(10.0)]), ("left", &[last])]);
+        let mut chart = chart(&book, id, Kind::Net { filled: false }, Stack::Beside, &["B"], 4);
+        (chart.legend, chart.title, chart.labels) = (Legend::None, None, false);
+        let all = draw(&chart, &Data::read(&book, id, &chart, "en"), (300.0, 300.0), 1.0, &Colours::LIGHT, &Half);
+        let quads: Vec<Vec<[f64; 2]>> = all.iter().filter_map(|s| match s {
+            Shape::Fill { points, colour, .. } if *colour == Colours::LIGHT.series[0] && points.len() == 4 => Some(points.clone()),
+            _ => None,
+        }).collect();
+        let dots: Vec<[f64; 2]> = all.iter().filter_map(|s| match s {
+            Shape::Fill { points, colour, .. } if *colour == Colours::LIGHT.series[0] && points.len() == 20 => Some([0, 1].map(|n| points.iter().map(|p| p[n]).sum::<f64>() / 20.0)),
+            _ => None,
+        }).collect();
+        assert!(["up", "right", "down"].iter().all(|w| texts(&all).contains(w)) && texts(&all).contains(&"10"), "{:?}", texts(&all));
+        (quads.len(), dots)
+    };
+    let (lines, dots) = net(Some(10.0));
+    // The first line is there twice, for a round corner
+    assert_eq!((lines, dots.len()), (5, 4));
+    let far = |p: [f64; 2]| ((p[0] - 150.0).powi(2) + (p[1] - 150.0).powi(2)).sqrt();
+    assert!(dots[0][1] < 150.0 && dots[1][0] > 150.0 && dots[2][1] > 150.0 && dots[3][0] < 150.0);
+    assert!((far(dots[0]) - 2.0 * far(dots[1])).abs() < 0.1 && (far(dots[0]) - far(dots[3])).abs() < 0.1);
+    let (lines, dots) = net(None);
+    assert_eq!((lines, dots.len()), (2, 3));
 }

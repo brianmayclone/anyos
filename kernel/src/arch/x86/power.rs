@@ -140,6 +140,10 @@ pub fn max_frequency_mhz() -> u32 {
 pub fn max_cstate() -> u32 {
     MAX_CSTATE.load(Ordering::Relaxed)
 }
+/// The computer runs from its battery. False if nobody knows.
+pub(crate) fn on_battery() -> bool {
+    monitor::on_battery()
+}
 pub fn active_profile() -> u32 {
     ACTIVE_PROFILE.load(Ordering::Relaxed)
 }

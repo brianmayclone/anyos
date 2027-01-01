@@ -36,6 +36,8 @@ struct Round {
 pub struct Skin {
     round: Vec<Round>,
     corners: Vec<[f32; CORNER]>,
+    /// Way of the strands at each ring, and metres to it.
+    strands: Vec<[f32; 4]>,
     few: Vec<Ring>,
 }
 
@@ -78,6 +80,7 @@ impl Skin {
         let (count, sides) = (rings.len(), on.sides);
         self.divide(sides);
         self.corners.clear();
+        self.strands.clear();
         let mut way = 0.0;
         for (i, &(at, wide, high)) in rings.iter().enumerate() {
             let (before, after) = (rings[i.saturating_sub(1)], rings[(i + 1).min(count - 1)]);
@@ -89,6 +92,8 @@ impl Skin {
             let slope = (before.1 + before.2 - after.1 - after.2) * 0.5 / long;
             let lean = scale(along, slope.clamp(-3.0, 3.0));
             way += length(sub(at, before.0));
+            let strand = on.turn.apply(along);
+            self.strands.push([strand[0], strand[1], strand[2], way * on.size]);
             // Hair hangs down, so it goes around a body and not along.
             let u = -(u0 + (u1 - u0) * there_and_back(way * 1.6));
             let (thin, flat) = (wide.max(0.004), high.max(0.004));
@@ -124,5 +129,30 @@ impl Skin {
             }
         }
         self.few = few;
+    }
+
+    /// The grain of the tube that was made last, in the order of its corners,
+    /// see `living.rs`.
+    pub fn grain(&self, size: f32, rings: &[Ring], matter: f32, tone: V3, out: &mut Vec<f32>) {
+        let sides = self.round.len() - 1;
+        // Strands run side by side, also where a body gets thinner.
+        let round = rings.iter().map(|r| r.1 + r.2).fold(0.0, f32::max) * size * core::f32::consts::PI;
+        let mut push = |ring: usize, k: usize| {
+            let [x, y, z, way] = self.strands[ring];
+            out.extend_from_slice(&[x, y, z, matter, tone[0], tone[1], tone[2], way, round * k as f32 / sides as f32]);
+        };
+        let count = self.strands.len();
+        for i in 0..count - 1 {
+            for k in 0..sides {
+                for (ring, k) in [(i, k), (i + 1, k + 1), (i, k + 1), (i, k), (i + 1, k), (i + 1, k + 1)] {
+                    push(ring, k);
+                }
+            }
+        }
+        for ring in [0, count - 1] {
+            for k in 0..sides * 3 {
+                push(ring, k / 3);
+            }
+        }
     }
 }

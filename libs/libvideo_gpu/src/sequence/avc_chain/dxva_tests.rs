@@ -108,3 +108,24 @@ fn end_markers_keep_last_slice_and_stop_the_chain() {
         assert!(ended.push(&predicted(1)).is_err());
     }
 }
+
+#[test]
+fn restart_clears_dpb_but_keeps_decoder_feedback() {
+    let cfg = config();
+    let (mut chain, _) = DxvaAvcChain::start(&cfg, IDR).unwrap();
+    assert!(chain.restart(&cfg, &predicted(1)).is_err());
+    let first = chain.push(&predicted(1)).unwrap();
+    assert_eq!(first.picture.parameters[12], 2);
+    let mut last = predicted(2).to_vec();
+    last.extend_from_slice(&[1, 10, 1, 11]);
+    chain.push(&last).unwrap();
+    assert!(chain.push(&predicted(3)).is_err());
+    let idr = chain.restart(&cfg, IDR).unwrap().picture.parameters;
+    assert_eq!((idr[4], idr[12]), (1, 4));
+    assert_eq!(idr[16..32], [0xff; 16]);
+    assert_eq!(idr[32..48], [0; 16]);
+    assert_eq!(idr[208..216], [0; 8]);
+    let p = chain.push(&predicted(1)).unwrap().picture.parameters;
+    assert_eq!((p[4], p[12], p[16]), (0, 5, 1));
+    assert_eq!(&p[40..48], &[0; 8]);
+}

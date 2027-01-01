@@ -115,21 +115,37 @@ pub(super) fn signal<U: User>(c: &Call<U>, cards: &(impl render::Render + super:
     if flags == ENQUEUE_EVENT {
         return if c.word([0; 2]) == 0 { cards.tell(&contexts, c.pointer([32, 24])) } else { Err(INVALID_PARAMETER) };
     }
-    let fences = c.handles([8, 4], [0; 2])?;
-    let seen = fences.iter().map(|f| cards.seen(*f)).collect::<Result<Vec<_>>>()?;
-    // What the last field is depends on the kind of the fences.
-    if seen.iter().all(|s| *s) {
-        let values = c.list([32, 24], fences.len() as u32, 8)?;
+    in_line(c, &contexts, c.handles([8, 4], [0; 2])?, [32, 24], Some(how), cards)
+}
+
+/// D3DKMTSignalSynchronizationObjectFromGpu, or the wait without `signal`
+pub(super) fn in_line_of_one<U: User>(
+    c: &Call<U>, signal: Option<How>, cards: &(impl render::Render + super::objects::Objects + Ranges),
+) -> Result<()> {
+    in_line(c, &[c.word([0; 2])], c.handles([8; 2], [4; 2])?, [16; 2], signal, cards)
+}
+
+/// What the last field is depends on the kind of the objects: a list with a value for each,
+/// or one value, which only the older fences need.
+fn in_line<U: User>(
+    c: &Call<U>, contexts: &[u32], objects: Vec<u32>, last: render::At, signal: Option<How>,
+    cards: &(impl render::Render + super::objects::Objects + Ranges),
+) -> Result<()> {
+    let seen = objects.iter().map(|f| cards.seen(*f)).collect::<Result<Vec<_>>>()?;
+    let list: Vec<(u32, u64)> = if seen.iter().all(|s| *s) {
+        let values = c.list(last, objects.len() as u32, 8)?;
         let values = values.chunks_exact(8).map(|b| b.iter().rev().fold(0, |sum, b| sum << 8 | u64::from(*b)));
-        let list: Vec<_> = fences.into_iter().zip(values).collect();
-        return if let [context] = contexts[..] { cards.queue(context, &list, Some(how)) } else { cards.meet(&contexts, &list, how) };
-    }
-    if seen.iter().any(|s| *s) {
+        objects.into_iter().zip(values).collect()
+    } else if seen.iter().any(|s| *s) {
         return Err(INVALID_PARAMETER);
+    } else if let [context] = contexts {
+        return cards.queue_objects(*context, &objects, Some(c.long(last)), signal);
+    } else {
+        objects.into_iter().map(|object| (object, c.long(last))).collect()
+    };
+    match (contexts, signal) {
+        ([context], _) => cards.queue(*context, &list, signal),
+        (_, Some(how)) => cards.meet(contexts, &list, how),
+        _ => Err(INVALID_PARAMETER),
     }
-    let value = c.long([32, 24]);
-    if let [context] = contexts[..] {
-        return cards.queue_objects(context, &fences, Some(value), Some(how));
-    }
-    cards.meet(&contexts, &fences.into_iter().map(|f| (f, value)).collect::<Vec<_>>(), how)
 }

@@ -88,3 +88,18 @@ fn the_outside_is_what_one_sees() {
         }
     }
 }
+
+/// Hair and cloth read one grain per corner, in the same order.
+#[test]
+fn the_grain_follows_the_corners() {
+    for sides in [12, 5, 4] {
+        let mut skin = Skin::default();
+        let out = skin_of(&mut skin, sides, 0.0);
+        let mut grain = vec![];
+        skin.grain(1.0, &body(), 2.0, [0.5; 3], &mut grain);
+        assert_eq!(grain.len() / 9, out.len() / CORNER, "{sides}");
+        for g in grain.chunks_exact(9) {
+            assert!((length([g[0], g[1], g[2]]) - 1.0).abs() < 1e-3 && g[3] == 2.0 && g[7] >= 0.0 && g[8] >= 0.0);
+        }
+    }
+}

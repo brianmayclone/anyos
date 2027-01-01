@@ -5,12 +5,16 @@ mod filter;
 mod find;
 pub(crate) use filter::fits;
 pub use find::{find, Query};
+mod pivot;
+mod rules;
 mod sort;
 mod structure;
 
 pub use cells::Clear;
 pub(crate) use cells::{meaning, Meaning};
 pub use copy::{Clip, What};
+pub use pivot::NoRoom;
+pub use rules::{corner, operand};
 
 use crate::{calc::Place, place::{Area, At}, sheet::{Cell, Row, Sheet, SheetId}, workbook::{Name, Workbook}};
 use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
@@ -213,7 +217,10 @@ impl Document {
     }
 
     /// The same as part of a step.
-    fn put(&mut self, place: Place, new: Option<Cell>) {
+    fn put(&mut self, place: Place, mut new: Option<Cell>) {
+        if let Some(cell) = new.as_mut().filter(|c| self.book.as_shown && c.formula.is_none()) {
+            cell.round(&self.book.styles);
+        }
         let old = self.exchange(place, new);
         match self.open.last_mut() {
             Some(Part::Cells(sheet, cells)) if *sheet == place.0 => {

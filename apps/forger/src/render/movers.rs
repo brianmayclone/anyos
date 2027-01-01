@@ -5,6 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::bowmen::Bowman;
+use super::support::Support;
 use super::motion::{Marks, Whose};
 use crate::angling::Angling;
 use crate::block;
@@ -29,8 +30,10 @@ const SIDES: [(V3, V3, V3, Face); 6] = [
 
 #[derive(Default)]
 pub struct Movers {
+    pub study: Option<crate::demo::study::Frame>,
     pub vertices: Vec<f32>,
     pub marks: Marks,
+    pub(super) low: Vec<super::close_shadow::Shape>,
     /// See `Weather::wind`.
     pub wind: [f32; 2],
     /// Where the picture is taken from.
@@ -42,6 +45,8 @@ pub struct Movers {
     pieces: BTreeMap<block::Id, Vec<f32>>,
     things: BTreeMap<block::Id, Vec<f32>>,
     pub(super) skin: super::skin::Skin,
+    /// What living things are made of.
+    pub grains: super::living::Grains,
     ropes: super::beasts::Ropes,
     pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
@@ -140,6 +145,13 @@ impl Movers {
     pub fn build(&mut self, world: &World, bodies: &Bodies, lifts: &crate::machines::lift::Lifts, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
         self.marks.clear();
+        self.low.clear();
+        self.grains.clear();
+        if let Some(frame) = self.study.take() {
+            let simple = frame.simple;
+            self.show_study(frame, now);
+            if simple { self.grains.tufts.clear(); }
+        }
         self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
@@ -154,7 +166,16 @@ impl Movers {
                 }
                 self.cuboid(add(at, [0.0, 0.15, 0.0]), &turn, [0.008, 0.05, 0.008], block::COAL_ORE, 0.1, 0x3F);
             }
-            self.creature(c, now);
+            if c.species.is_desert() {
+                let first = self.vertices.len() / FLOATS_PER_VERTEX;
+                self.beast_on(c, now, world);
+                if c.grounded && length(sub(c.pos, self.eye)) < 12.0 {
+                    let count = self.vertices.len() / FLOATS_PER_VERTEX - first;
+                    self.low.push((c.pos, first as i32, count as i32));
+                }
+            } else {
+                self.walker(world, c, now);
+            }
         }
         for p in people {
             if self.gaze.misses(p.pos) {
@@ -166,7 +187,19 @@ impl Movers {
                 continue;
             }
             let pull = archery.pull(p.id);
-            self.person(p, pull, crate::angling::dives(world, p.pos), now);
+            let swims = crate::angling::dives(world, p.pos);
+            let start = self.vertices.len();
+            self.person(p, pull, swims, now);
+            if !swims && !self.bench.is_some_and(|c| c.sits(p.pos).is_some()) {
+                if let Some(ground) = Support::new(world, p.pos, self.eye) {
+                    let hands = pull > 0.0 || rods.iter().any(|r| r.0 == p.id);
+                    ground.dress(&mut self.vertices[start..], None, hands);
+                }
+            }
+        }
+        if self.low.len() > 2 {
+            let distance = |pos| { let d = sub(pos, self.eye); dot(d, d) };
+            self.low.sort_unstable_by(|a, b| distance(a.0).total_cmp(&distance(b.0)));
         }
         self.footing.sweep(now);
         let mut hands = alloc::vec![me];
@@ -342,4 +375,62 @@ fn tree(seed: u32, body: &Body) -> Vec<f32> {
     }
     let fixed = out.chunks_exact(FLOATS_PER_VERTEX).all(|v| v[3] < 0.0);
     if fixed { out } else { Vec::new() }
+}
+
+impl Movers {
+    fn show_study(&mut self, frame: crate::demo::study::Frame, now: u32) {
+        use crate::life::{Creature, Species};
+        let t = frame.seconds;
+        // Walk up to the camera and settle before the greeting. Both
+        // comparison groups stay on their marks in the timing scene.
+        let height = |x, z| frame.meadow.as_ref().map_or(frame.at[1], |field| field.height(x, z));
+        for i in 0..if frame.twenty { 20 } else { 2 } {
+            let human = i % 2 == 0;
+            let at = if frame.twenty {
+                [(i % 5) as f32 * 2.2 - 4.4, 0.0, (i / 5) as f32 * 2.75]
+            } else if human {
+                [0.8, 0.0, 0.0]
+            } else {
+                [-0.8, 0.0, 0.0]
+            };
+            let ahead = if human { [0.0, 0.0, -1.0] } else { normalize([0.85, 0.0, -0.55]) };
+            let ahead = frame.yaw.apply(ahead);
+            let stop = add(frame.at, frame.yaw.apply(at));
+            let start = sub(stop, scale(ahead, 1.4));
+            let grade = (height(stop[0], stop[2]) - height(start[0], start[2])) / 1.4;
+            // Pace follows the surface. Both models receive horizontal
+            // travel, just like creatures in the running simulation.
+            let surface = sqrt(1.0 + grade * grade);
+            let pace = 1.0 / (surface * (1.0 + grade.max(0.0)));
+            let left = if frame.twenty { 0.0 } else { (1.6 - t * pace).max(0.0) };
+            let walk = (left * 2.5).min(1.0);
+            let remaining = if left > 0.4 { left - 0.2 } else { 1.25 * left * left };
+            let stride = 1.4 - remaining;
+            let mut pos = sub(stop, scale(ahead, remaining));
+            pos[1] = height(pos[0], pos[2]);
+            let id = u32::MAX - i;
+            self.mark(Whose::Creature(id));
+            let time = t + i as f32 * 0.17;
+            let graze = (sin_cos(time * 1.4).0 * 1.6).clamp(0.0, 1.0) * (1.0 - walk);
+            if frame.previous {
+                let mut c = Creature::shown(id, if human { Species::Villager } else { Species::Deer }, pos);
+                c.ahead = ahead;
+                c.nod = graze;
+                c.still = 1.0 - walk;
+                c.stride = stride;
+                self.creature(&c, now);
+                continue;
+            }
+            let far = length(sub(pos, self.eye));
+            let sides = if frame.simple || far > 15.0 { 5 } else if far > 6.0 { 8 } else { 12 };
+            let on = super::skin::Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt: false, sides };
+            let mut ground = super::stance::Ground::sample(&on, &height);
+            ground.turf = frame.meadow.is_some();
+            if human {
+                self.tailor(&on, time, stride, walk, sin_cos(time * 0.64).0, frame.mouth, frame.wet, frame.wind, &ground);
+            } else {
+                self.stag(&on, time, stride, walk, graze, frame.wet, frame.wind, &ground);
+            }
+        }
+    }
 }

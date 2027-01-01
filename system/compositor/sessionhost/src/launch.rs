@@ -2,6 +2,7 @@ use anyos_std::prelude::*;
 use anyos_std::ipc;
 use anyos_std::permissions;
 use anyos_std::process;
+use libgpu_abi::adapter;
 
 use crate::program_start::{self, Published};
 
@@ -18,9 +19,20 @@ pub struct Asking {
     folder: String,
 }
 
+/// Give the next program the graphics card that the user has chosen for it.
+fn choose_card(path: &str) {
+    let all = libconf_schema::profile("sessionhost").read_string("graphics_card_programs").unwrap_or_default();
+    let wanted = adapter::choices(&all).find(|(_, p)| *p == path.trim_end_matches('/'));
+    match wanted.and_then(|(wanted, _)| adapter::program_word(wanted)) {
+        Some(word) => anyos_std::env::set(adapter::PROGRAM_KEY, word),
+        None => anyos_std::env::unset(adapter::PROGRAM_KEY),
+    };
+}
+
 /// Start the program in `folder`, so that its arguments can name files there.
 /// Without one, or if the folder is gone, it starts in the usual place.
 fn spawn_in(folder: &str, path: &str, args: &str) -> u32 {
+    choose_card(path);
     let moved = !folder.is_empty() && anyos_std::fs::chdir(folder) == 0;
     let tid = process::spawn_piped(path, args, 0);
     if moved {

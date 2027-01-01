@@ -40,6 +40,8 @@ pub const KEY_VOLUME_MUTE: u32 = 0x162;
 
 pub const KEY_LEFT_SUPER: u32 = 0x170;
 pub const KEY_RIGHT_SUPER: u32 = 0x171;
+/// Notebooks send it with Ctrl and the Windows key for the touchpad.
+pub const KEY_F24: u32 = 0x173;
 /// Power button of the computer, for the sign-in screen
 pub const KEY_POWER: u32 = 0x172;
 
@@ -78,6 +80,7 @@ pub fn encode_scancode(scancode: u32) -> u32 {
         0x44 => KEY_F10,
         0x57 => KEY_F11,
         0x58 => KEY_F12,
+        0x76 => KEY_F24,
         // Multimedia keys (virtual scancodes from kernel, E0-prefixed)
         0x130 => KEY_VOLUME_UP,
         0x12E => KEY_VOLUME_DOWN,

@@ -64,6 +64,56 @@ fn chains_and_circles() {
     assert_eq!((number(&doc, s, "B2"), number(&doc, s, "B4")), (8.0, 8.0));
 }
 
+/// Other programs repeat such formulas. Their results stay and are marked after a change.
+#[test]
+fn wanted_circles_keep_their_results() {
+    let (mut doc, s) = document();
+    let book = doc.book_mut();
+    book.repeats = Some(Default::default());
+    // The bonus is a tenth of what is left after the bonus
+    for (place, text, stored) in [("A2", "(A1-A3)*0.1", 90.0), ("A3", "A2", 90.0), ("A4", "A2*2", 180.0)] {
+        book.load_formula(s, at(place), text, Grammar::ENGLISH, Value::Number(stored), Default::default());
+    }
+    book.load_value(s, at("A1"), Value::Number(990.0), Default::default());
+    book.loaded(false);
+    let old = |doc: &Document| ["A2", "A3", "A4"].map(|p| doc.book().sheet(s).unwrap().cell(at(p)).unwrap().is_old());
+    let values = |doc: &Document| ["A2", "A3", "A4"].map(|p| number(doc, s, p));
+    assert_eq!((old(&doc), values(&doc)), ([false; 3], [90.0, 90.0, 180.0]));
+    set(&mut doc, s, &[("A1", "1980")]);
+    assert_eq!((old(&doc), values(&doc)), ([true, true, false], [90.0, 90.0, 180.0]));
+    // Without the circle everything is calculated again
+    set(&mut doc, s, &[("A3", "80")]);
+    assert_eq!((old(&doc), values(&doc)), ([false; 3], [190.0, 80.0, 380.0]));
+    doc.undo();
+    doc.undo();
+    // The way back leads to the circle again. What was calculated in between is marked
+    assert_eq!((old(&doc), values(&doc)), ([true, true, false], [190.0, 90.0, 380.0]));
+    // A new one has no result that could stay
+    set(&mut doc, s, &[("C1", "=C1+1")]);
+    assert_eq!(doc.book().sheet(s).unwrap().value(at("C1")), &Value::Error(Error::Circle));
+}
+
+/// A workbook can ask for it. Then sums fit to what is on paper.
+#[test]
+fn calculates_with_what_is_shown() {
+    let (mut doc, s) = document();
+    doc.book_mut().as_shown = true;
+    let format = |doc: &mut Document, place: &str, code: &str| doc.restyle(s, &[area(place)], &mut |style| style.format = code.into());
+    format(&mut doc, "A1:A4", "0.0");
+    set(&mut doc, s, &[("A1", "1.04"), ("A2", "1.04"), ("A3", "=1/3"), ("A4", "=SUM(A1:A3)"), ("B1", "=A3*3"), ("B2", "1.04")]);
+    assert_eq!(["A1", "A3", "A4", "B2"].map(|p| number(&doc, s, p)), [1.0, 0.3, 2.3, 1.04]);
+    assert!((number(&doc, s, "B1") - 0.9).abs() < 1e-12);
+    // Another format: results are calculated again, typed digits are gone
+    format(&mut doc, "A1:A4", "0.00");
+    assert_eq!(["A1", "A3", "A4"].map(|p| number(&doc, s, p)), [1.0, 0.33, 2.33]);
+    format(&mut doc, "B2", "0");
+    assert_eq!(number(&doc, s, "B2"), 1.0);
+    doc.undo();
+    assert_eq!(number(&doc, s, "B2"), 1.04);
+    doc.undo();
+    assert_eq!(["A3", "A4"].map(|p| number(&doc, s, p)), [0.3, 2.3]);
+}
+
 #[test]
 fn typing() {
     let (mut doc, s) = document();

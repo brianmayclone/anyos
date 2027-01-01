@@ -1,5 +1,5 @@
 //! Serves one touchpad that speaks the protocol of ELAN instead of HID.
-use super::{bus, elan_i2c, event, line::InputLine, on, sleep, Pad, BAD, HOLD, MOVED};
+use super::{bus, elan_i2c, event, line::InputLine, on, sleep, Pad, BAD, HOLD, MOVED, OFF};
 use crate::arch::x86::pit;
 use crate::drivers::input::{mouse, vmmouse};
 use core::sync::atomic::Ordering;
@@ -70,12 +70,13 @@ fn serve(pad: &Pad, bus: &bus::Use, io: &mut Io, line: &mut InputLine, found: el
     let mut raw = [0u8; elan_i2c::REPORT];
     let report = &mut raw[..found.length];
     let (mut buttons, mut errors, mut burst) = (0, 0, 0);
+    let mut pace = event::Pace::new();
     line.arm();
     while !on(&HOLD) {
         let Some(ready) = line.take() else { break };
         if !ready {
             burst = 0;
-            sleep(4);
+            sleep(pace.rest(pit::real_ms_since_boot()));
             continue;
         }
         // A stuck line must not keep this processor busy.
@@ -93,7 +94,9 @@ fn serve(pad: &Pad, bus: &bus::Use, io: &mut Io, line: &mut InputLine, found: el
             }
             None => break,
         }
+        pace.report(pit::real_ms_since_boot());
         let (now, screen) = (pit::real_ms_since_boot() as u32, vmmouse::get_screen_size_pub());
+        decoder.silent = on(&OFF);
         let known = decoder.take(report, now, screen, |(dx, dy, dz, b)| {
             MOVED.store(true, Ordering::Relaxed);
             mouse::inject_relative(dx, dy, dz, b, &mut buttons);

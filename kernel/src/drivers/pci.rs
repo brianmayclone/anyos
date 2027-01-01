@@ -8,6 +8,7 @@ use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 mod aspm;
+mod awake;
 
 /// PCI configuration address port (write bus/device/function/register here).
 const PCI_CONFIG_ADDRESS: u16 = 0x0CF8;
@@ -315,26 +316,71 @@ pub(crate) fn capability(p: &PciDevice, wanted: u8) -> Option<u8> {
     }
     None
 }
+/// Wake a function that the firmware or another system has left asleep. True if it is awake
+/// afterwards, or cannot sleep.
+pub(crate) fn awake(p: &PciDevice, wait: impl Fn(u32)) -> bool {
+    let Some(at) = capability(p, 1) else { return true };
+    let access = |o, w, v| config_access(p.bus, p.device, p.function, o, w, v);
+    let (before, now) = awake::wake(at, access, wait);
+    if before != 0 {
+        // After such a sleep a card may answer hundreds of times slower until its bus is reset.
+        const READS: u64 = 64;
+        let since = crate::arch::x86::pit::elapsed_100ns();
+        for _ in 0..READS {
+            access(0, 4, None);
+        }
+        let each = crate::arch::x86::pit::elapsed_100ns().saturating_sub(since) * 100 / READS;
+        crate::serial_println!(
+            "PCI: {:02x}:{:02x}.{} was asleep in D{}, now D{}, {} ns for each look at it",
+            p.bus, p.device, p.function, before, now, each
+        );
+    }
+    now == 0
+}
+
 /// Bring a function back to its state after power-on, whatever its driver or
 /// firmware did. Nothing may use the function meanwhile. `wait` sleeps for a
 /// number of milliseconds. False if the function has no way to do that or
 /// does not come back.
 pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
+    reset_kind(p, wait, None::<fn() -> bool>).unwrap_or(false)
+}
+
+/// Only PCIe FLR. None leaves the function untouched, including when
+/// the caller cannot relinquish its display. No power or bus reset.
+pub(crate) fn reset_function(p: &PciDevice, wait: impl Fn(u32), detach: impl FnOnce() -> bool) -> Option<bool> {
+    reset_kind(p, wait, Some(detach))
+}
+
+fn reset_kind(p: &PciDevice, wait: impl Fn(u32), detach: Option<impl FnOnce() -> bool>) -> Option<bool> {
     let access = |o, w, v| config_access(p.bus, p.device, p.function, o, w, v);
     let read = |o, w| access(o, w, None).unwrap_or(u32::MAX);
     let express = capability(p, 0x10);
     let power = capability(p, 1);
     let advanced = capability(p, 0x13);
-    // Awake, and without memory access of its own
-    if let Some(at) = power {
-        let state = read(at + 4, 2);
-        if state & 3 != 0 {
-            access(at + 4, 2, Some(state & !0x8003));
-            wait(20);
+    let strict = detach.is_some();
+    if let Some(detach) = detach {
+        // Check before invalidating an existing firmware picture. A failed
+        // capability read (all ones) must never look like FLR support.
+        let at = express.filter(|&o| o <= 0xd4)?;
+        let caps = read(at + 4, 4);
+        if caps == u32::MAX || caps & (1 << 28) == 0
+            || power.is_some_and(|o| o > 0xf8 || read(o + 4, 2) & 3 != 0)
+            || read(4, 2) == 0xffff || read(at + 8, 2) == 0xffff
+            || read(at + 0x0a, 2) & 0x20 != 0 || !detach()
+        {
+            return None;
         }
     }
+    // Awake, and without memory access of its own
+    // The strict way was refused above for a card that sleeps.
+    if !strict {
+        awake(p, &wait);
+    }
     let command = read(4, 2);
+    if strict && command == 0xffff { return Some(false); }
     access(4, 2, Some((command | 0x400) & !7));
+    if strict && read(4, 2) & 7 != 0 { return Some(false); }
     // Messages of the last driver, also where no reset follows
     if let Some(at) = capability(p, 5) {
         access(at + 2, 2, Some(read(at + 2, 2) & !1));
@@ -342,12 +388,9 @@ pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
     if let Some(at) = capability(p, 0x11) {
         access(at + 2, 2, Some(read(at + 2, 2) & !0x8000));
     }
-    let kept: Vec<(u8, u32)> = [0x0c, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x30, 0x3c]
-        .into_iter()
-        .map(|o| (o, read(o, 4)))
-        .collect();
+    let kept = awake::PLACES.map(|o| (o, read(o, 4)));
     let control = express.map(|at| (at, read(at + 8, 2), read(at + 0x10, 2), read(at + 0x28, 2)));
-    let by_function = express.filter(|at| read(at + 4, 4) & 1 << 28 != 0);
+    let by_function = if strict { express } else { express.filter(|at| read(at + 4, 4) & 1 << 28 != 0) };
     let by_feature = advanced.filter(|at| read(at + 3, 1) & 2 != 0);
     let by_power = power.filter(|at| read(at + 4, 4) & 8 == 0);
     if let Some(at) = by_function {
@@ -357,8 +400,14 @@ pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
             }
             wait(10);
         }
-        access(at + 8, 2, Some(read(at + 8, 2) | 0x8000));
+        let device = read(at + 8, 2);
+        if strict && (device == 0xffff || read(at + 0x0a, 2) & 0x20 != 0) {
+            return Some(false);
+        }
+        access(at + 8, 2, Some(device | 0x8000));
         wait(100);
+    } else if strict {
+        return Some(false);
     } else if let Some(at) = by_feature {
         access(at + 4, 1, Some(1));
         wait(100);
@@ -370,10 +419,11 @@ pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
         wait(20);
     } else {
         access(4, 2, Some(command));
-        return false;
+        return Some(false);
     }
     for _ in 0..50 {
         if read(0, 2) == u32::from(p.vendor_id) {
+            if strict && read(2, 2) != u32::from(p.device_id) { return Some(false); }
             for (o, v) in &kept {
                 access(*o, 4, Some(*v));
             }
@@ -383,11 +433,11 @@ pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
                 access(at + 0x28, 2, Some(more));
             }
             access(4, 2, Some((command | 0x402) & !4));
-            return read(0x10, 4) == p.bars[0];
+            return Some(read(0x10, 4) == p.bars[0] && (!strict || read(4, 2) & 6 == 2));
         }
         wait(20);
     }
-    false
+    Some(false)
 }
 
 /// Read the current resources only if the function still matches the
@@ -591,6 +641,11 @@ fn report_aspm(devices: &[PciDevice]) {
                 crate::serial_verbose_println!(
                     "  PCIe ASPM pair {:02x}:{:02x}.{} -> {:02x}:{:02x}.{}",
                     port.bus, port.device, port.function, end.bus, end.device, end.function
+                );
+            } else if aspm::unavailable(&nodes, i) {
+                crate::serial_verbose_println!(
+                    "  PCIe ASPM {:02x}:{:02x}.{} unavailable",
+                    end.bus, end.device, end.function
                 );
             }
         }

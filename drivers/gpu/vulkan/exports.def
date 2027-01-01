@@ -29,6 +29,7 @@ EXPORTS
     drv_readback
     drv_picture_v1
     drv_resize
+    drv_resize_2d_v1
     drv_upload_texture
     drv_bind_sampler_view
     drv_bind_sampler_filtered

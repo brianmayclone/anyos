@@ -33,6 +33,9 @@ pub(crate) mod rename_test;
 mod runs;
 mod swap;
 mod timestamps;
+mod valid;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod valid_test;
 use cache::ClusterCache;
 use crate::fs::timestamps::{FileTimes, TimeUpdate};
 pub(crate) use swap::SwapExtent;
@@ -149,6 +152,8 @@ pub fn decode_inode(inode: u32) -> (u32, bool) {
 #[derive(Clone, Copy)]
 struct FoundEntry {
     unwritten: bool,
+    /// ValidDataLength. Content behind it reads as zeros.
+    valid_length: u64,
     first_cluster: u32,
     data_length: u64,
     attributes: u16,
@@ -329,6 +334,8 @@ pub struct ExFatFs {
     /// Protected by the driver mutex. The first set is rebuilt from stream
     /// entries on lookup. The second keeps live pager extents allocated.
     unwritten: RefCell<BTreeMap<u32, u64>>,
+    /// Files whose end was not written, by their first cluster.
+    valid: RefCell<BTreeMap<u32, valid::Valid>>,
     pinned_swap: BTreeSet<u32>,
     giving: give::Giving,
     swap_barrier_pending: bool,
@@ -412,6 +419,8 @@ pub struct ExFatFs {
 /// Built under VFS lock (no disk I/O), executed after lock is dropped.
 pub struct ExFatReadPlan {
     zero_filled: bool,
+    /// Content behind this offset reads as zeros.
+    valid: u64,
     /// Contiguous (absolute_lba, sector_count) runs covering the file.
     pub runs: runs::Runs,
     /// File offset of the first byte covered by `runs`, rounded down to a
@@ -460,6 +469,9 @@ impl ExFatReadPlan {
         }
 
         buf.truncate(self.file_size as usize);
+        if self.valid < buf.len() as u64 {
+            buf[self.valid as usize..].fill(0);
+        }
         Ok(buf)
     }
 
@@ -469,6 +481,7 @@ impl ExFatReadPlan {
     #[cfg(target_arch = "x86_64")]
     pub(crate) fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         if !self.zero_filled && self.runs.len() == 1 && offset >= self.base_offset
+            && buf.len() as u64 <= self.valid.saturating_sub(offset)
             && offset % 512 == 0 && buf.len() >= 64 * 1024
             && crate::fs::blockcache::is_ready()
         {
@@ -499,6 +512,10 @@ impl ExFatReadPlan {
         if self.zero_filled {
             buf[..wanted].fill(0);
             return Ok(wanted);
+        }
+        let valid = self.valid.saturating_sub(file_offset);
+        if valid < wanted as u64 {
+            return self.execute_partly_valid(file_offset, &mut buf[..wanted], valid as usize);
         }
         let read_start = file_offset;
         let read_end = file_offset + wanted as u64;
@@ -626,7 +643,7 @@ impl ExFatReadPlan {
     /// limited to sector-aligned ranges so no read-modify-write is needed while
     /// the exFAT mutex is released.
     pub fn execute_write_range(&self, file_offset: u64, data: &[u8]) -> Result<usize, FsError> {
-        if self.zero_filled {
+        if self.zero_filled || data.len() as u64 > self.valid.saturating_sub(file_offset) {
             return Err(FsError::PermissionDenied);
         }
         if data.is_empty() {
@@ -784,6 +801,7 @@ impl ExFatFs {
         let fat_dirty_bytes = (fat_length as usize + 7) / 8;
         let mut fs = ExFatFs {
             unwritten: RefCell::new(BTreeMap::new()),
+            valid: RefCell::new(BTreeMap::new()),
             pinned_swap: BTreeSet::new(),
             giving: Default::default(),
             swap_barrier_pending: false,
@@ -1596,58 +1614,6 @@ impl ExFatFs {
         Ok(())
     }
 
-    fn zero_file_gap(&mut self, first: u32, old_size: u64, gap_end: u64) -> Result<(), FsError> {
-        if first < 2 || gap_end <= old_size {
-            return Ok(());
-        }
-
-        let cs = self.cluster_size() as u64;
-        let mut cluster = first;
-        let mut cluster_offset = 0u64;
-
-        while cluster_offset + cs <= old_size {
-            cluster_offset += cs;
-            match self.next_cluster(cluster) {
-                Some(next) => cluster = next,
-                None => {
-                    let new = self.alloc_cluster()?;
-                    self.write_fat_entry(cluster, new)?;
-                    cluster = new;
-                }
-            }
-        }
-
-        let mut pos = old_size;
-        while pos < gap_end {
-            while cluster_offset + cs <= pos {
-                cluster_offset += cs;
-                match self.next_cluster(cluster) {
-                    Some(next) => cluster = next,
-                    None => {
-                        let new = self.alloc_cluster()?;
-                        self.write_fat_entry(cluster, new)?;
-                        cluster = new;
-                    }
-                }
-            }
-
-            let start_in = (pos - cluster_offset) as usize;
-            let end_in = (gap_end - cluster_offset).min(cs) as usize;
-            let mut cbuf = vec![0u8; cs as usize];
-            if start_in != 0 || end_in != cs as usize {
-                self.read_cluster(cluster, &mut cbuf)?;
-            }
-            for b in &mut cbuf[start_in..end_in] {
-                *b = 0;
-            }
-            self.write_cluster(cluster, &cbuf)?;
-            pos = cluster_offset + end_in as u64;
-        }
-
-        self.metadata_dirty = true;
-        Ok(())
-    }
-
     /// Free a cluster chain (FAT-chained or contiguous). Call it after the
     /// change of the entry that referred to it. The clusters can be used again
     /// once that change is on the medium.
@@ -1664,6 +1630,7 @@ impl ExFatFs {
             return Err(FsError::PermissionDenied);
         }
         self.unwritten.get_mut().remove(&start);
+        self.forget_valid(start);
         self.giving.freed(start);
         self.free_when_forgotten(start, contiguous, data_length);
         self.metadata_dirty = true;
@@ -1873,6 +1840,7 @@ impl ExFatFs {
             if Self::names_equal_utf16(&collected, target_name) {
                 return Some(FoundEntry {
                     unwritten: swap::unwritten_stream(attributes, data_length, &buf[s..]),
+                    valid_length: u64::from_le_bytes(buf[s + 8..s + 16].try_into().unwrap()),
                     first_cluster,
                     data_length,
                     attributes,
@@ -1944,6 +1912,7 @@ impl ExFatFs {
                     &name,
                     FoundEntry {
                         unwritten: swap::unwritten_stream(attributes, data_length, &buf[s..]),
+                        valid_length: u64::from_le_bytes(buf[s + 8..s + 16].try_into().unwrap()),
                         first_cluster,
                         data_length,
                         attributes,
@@ -2044,7 +2013,7 @@ impl ExFatFs {
 
             if attributes & links::ATTR_LINK != 0 {
                 let name = FoundEntry {
-                    unwritten: false, first_cluster: 0, data_length: 0, attributes,
+                    unwritten: false, valid_length: 0, first_cluster: 0, data_length: 0, attributes,
                     contiguous: false, file_entry_offset: i, secondary_count,
                     uid, gid, mode, times: FileTimes::default(),
                 };
@@ -2107,6 +2076,7 @@ impl ExFatFs {
         if found.first_cluster >= 2 {
             self.validate_cluster(found.first_cluster, "directory entry")?;
             self.note_swap_stream(found);
+            self.note_valid(found);
             return Ok(());
         }
         if found.data_length == 0 && (found.attributes & ATTR_DIRECTORY) == 0 {
@@ -2545,6 +2515,11 @@ impl ExFatFs {
             return Ok(0);
         }
 
+        let valid = self.valid_limit(start_cluster).saturating_sub(offset);
+        if valid < buf.len() as u64 {
+            return self.read_partly_valid(inode, offset, buf, valid as usize);
+        }
+
         let cs = self.cluster_size();
         let spc = self.sectors_per_cluster();
 
@@ -2704,6 +2679,7 @@ impl ExFatFs {
                 runs,
                 base_offset: 0,
                 zero_filled,
+                valid: self.valid_limit(start_cluster),
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: 0,
@@ -2724,6 +2700,7 @@ impl ExFatFs {
                         runs: runs::Runs::default(),
                         base_offset: 0,
                         zero_filled,
+                        valid: self.valid_limit(start_cluster),
                         file_size,
                         disk_id: self.device_id,
                         hint_offset: 0,
@@ -2736,6 +2713,7 @@ impl ExFatFs {
                 runs,
                 base_offset: 0,
                 zero_filled,
+                valid: self.valid_limit(start_cluster),
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: n.saturating_sub(1) as u64 * cs,
@@ -2772,6 +2750,7 @@ impl ExFatFs {
             runs,
             base_offset: 0,
             zero_filled,
+            valid: self.valid_limit(start_cluster),
             file_size,
             disk_id: self.device_id,
             hint_offset: 0,
@@ -2798,6 +2777,7 @@ impl ExFatFs {
                 runs,
                 base_offset: 0,
                 zero_filled,
+                valid: self.valid_limit(start_cluster),
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: 0,
@@ -2822,6 +2802,7 @@ impl ExFatFs {
                 runs,
                 base_offset,
                 zero_filled,
+                valid: self.valid_limit(start_cluster),
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: 0,
@@ -2840,6 +2821,7 @@ impl ExFatFs {
                         runs: runs::Runs::default(),
                         base_offset,
                         zero_filled,
+                        valid: self.valid_limit(start_cluster),
                         file_size,
                         disk_id: self.device_id,
                         hint_offset: 0,
@@ -2852,6 +2834,7 @@ impl ExFatFs {
                 runs,
                 base_offset,
                 zero_filled,
+                valid: self.valid_limit(start_cluster),
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: base_offset + needed_clusters.saturating_sub(1) as u64 * cs,
@@ -2880,6 +2863,7 @@ impl ExFatFs {
                         runs,
                         base_offset,
                         zero_filled,
+                        valid: self.valid_limit(start_cluster),
                         file_size,
                         disk_id: self.device_id,
                         hint_offset: 0,
@@ -2928,6 +2912,7 @@ impl ExFatFs {
             runs,
             base_offset,
             zero_filled,
+            valid: self.valid_limit(start_cluster),
             file_size,
             disk_id: self.device_id,
             hint_offset: last_idx.saturating_mul(cs),
@@ -3014,9 +2999,8 @@ impl ExFatFs {
             start_cluster
         };
 
-        if offset > old_size {
-            self.zero_file_gap(first, old_size, offset)?;
-        }
+        let partly_valid = self.is_partly_valid(first);
+        self.fill_before(first, old_size, offset)?;
 
         let mut cluster = first;
         let mut cluster_offset = 0u64;
@@ -3103,6 +3087,8 @@ impl ExFatFs {
             } else {
                 if start_in == 0 && to_write == cs as usize {
                     self.write_cluster(cur, &data[written..written + to_write])?;
+                } else if partly_valid {
+                    self.write_part(cur, start_in, &data[written..written + to_write])?;
                 } else {
                     // Partial cluster — read-modify-write
                     let mut cbuf = vec![0u8; cs as usize];
@@ -3149,7 +3135,9 @@ impl ExFatFs {
         // Mark metadata as dirty — deferred flush on fsync/close/sync
         self.metadata_dirty = true;
 
-        let new_size = (offset + data.len() as u64).max(old_size);
+        let end = offset + data.len() as u64;
+        let new_size = end.max(old_size);
+        self.written_up_to(first, end, new_size);
         Ok((first, new_size, last_cluster_offset, last_cluster))
     }
 
@@ -3248,6 +3236,7 @@ impl ExFatFs {
         }
         let entry = FoundEntry {
             unwritten: false,
+            valid_length: 0,
             first_cluster,
             data_length,
             attributes: attr,
@@ -3523,7 +3512,7 @@ impl ExFatFs {
         };
         let mut at_hint = hint.is_some();
         let mut cur = hint.unwrap_or(parent_cluster);
-
+        let mut stored = false;
         loop {
             let mut part = self.read_dir_part(cur)?;
             let cbuf = &mut part.data;
@@ -3537,6 +3526,7 @@ impl ExFatFs {
                 if self.pinned_swap.contains(&found.first_cluster) || (found.unwritten && new_size != 0) {
                     return Err(FsError::PermissionDenied);
                 }
+                if self.content_first(new_cluster, new_size, found.valid_length, &mut stored)? { continue; }
                 let off = found.file_entry_offset;
                 let s = off + 32; // Stream Extension offset
                 let sz = new_size;
@@ -3544,7 +3534,8 @@ impl ExFatFs {
                 // Update LastModifiedTimestamp in File Directory Entry
                 timestamps::apply(&mut cbuf[off..off + 32], timestamps::changed_now(true));
 
-                cbuf[s + 8..s + 16].copy_from_slice(&sz.to_le_bytes()); // ValidDataLength
+                let valid = self.valid_for_entry(new_cluster, sz);
+                cbuf[s + 8..s + 16].copy_from_slice(&valid.to_le_bytes());
                 cbuf[s + 20..s + 24].copy_from_slice(&new_cluster.to_le_bytes());
                 cbuf[s + 24..s + 32].copy_from_slice(&sz.to_le_bytes()); // DataLength
 
@@ -3558,12 +3549,14 @@ impl ExFatFs {
 
                 let written = self.write_dir_part(&part);
                 self.changed(&[parent_cluster], written)?;
+                self.valid_stored(new_cluster, sz);
                 self.metadata_dirty = true;
                 self.dir_cache_insert(
                     parent_cluster,
                     name,
                     FoundEntry {
                         unwritten: false,
+                        valid_length: valid,
                         first_cluster: new_cluster,
                         data_length: sz,
                         attributes: found.attributes,
@@ -3645,6 +3638,7 @@ impl ExFatFs {
                 last = self.next_cluster(last).ok_or(FsError::IoError)?;
             }
             // Publish the shorter stream before returning clusters to the allocator.
+            self.shrink_valid(current_inode, new_size);
             self.update_entry(parent_cluster, name, new_size, current_inode)?;
             if let Some(tail) = self.next_cluster(last) {
                 // The entry with the old size needs the whole chain.
@@ -3653,6 +3647,10 @@ impl ExFatFs {
                 self.free_chain(tail, false, 0)?;
             }
             return Ok(current_inode);
+        }
+
+        if let Some(inode) = self.grow_at_once(parent_cluster, name, current_inode, old_size, new_size)? {
+            return Ok(inode);
         }
 
         let mut current_size = old_size;
@@ -3791,6 +3789,7 @@ impl ExFatFs {
         }
         let entry = FoundEntry {
             unwritten: false,
+            valid_length: 0,
             first_cluster,
             data_length,
             attributes: attr,
@@ -3906,7 +3905,9 @@ impl ExFatFsDriver {
     ) -> Option<(u64, u32)> {
         let fs = self.inner.try_lock()?;
         let (start, contiguous) = decode_inode(inode);
-        if !fs.is_valid_cluster(start) || fs.is_unwritten(start) {
+        if !fs.is_valid_cluster(start) || fs.is_unwritten(start)
+            || len as u64 > fs.valid_limit(start).saturating_sub(pos)
+        {
             return None;
         }
         let cs = u64::from(fs.cluster_size());

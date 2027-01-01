@@ -17,6 +17,8 @@ pub const NAMES: &[(&str, &str)] = &[
     ("dc", "http://purl.org/dc/elements/1.1/"),
     ("of", "urn:oasis:names:tc:opendocument:xmlns:of:1.2"),
     ("msoxl", "http://schemas.microsoft.com/office/excel/formula"),
+    // Names of results in pivot tables
+    ("tableooo", "http://openoffice.org/2009/table"),
     // Conditional formats that the standard has no words for, as LibreOffice writes them
     ("calcext", "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"),
 ];

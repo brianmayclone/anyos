@@ -20,6 +20,9 @@ uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
 // Registered child windows share the native host of their root. Make
 // the native change first, without holding the process queue lock.
 static int move_child(uintptr_t h, uintptr_t parent, uintptr_t carrier) {
+    // A native child shares its host. Ending a loan with PEER_EMBED(0)
+    // cannot give it a desktop surface. Keep both parent links intact.
+    if (!parent) return 0;
     int shown_elsewhere = WxePeers(PEER_CONTAINER, h, 0, 0) != 0;
     if (carrier && parent >= 0x7ffe0000)
         return !shown_elsewhere || WxePeers(PEER_EMBED, h, 0, 0);

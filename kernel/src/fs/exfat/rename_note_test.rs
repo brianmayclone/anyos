@@ -13,6 +13,7 @@ pub(super) static WITHOUT: AtomicBool = AtomicBool::new(false);
 static UNTIL: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// Every write reports an error.
 static FAILING: AtomicBool = AtomicBool::new(false);
+static REFUSED: AtomicUsize = AtomicUsize::new(0);
 static CUT: Spinlock<Option<Vec<u8>>> = Spinlock::new(None);
 
 static UNREADABLE: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -28,7 +29,10 @@ const LATER: usize = 6;
 
 /// The state of the medium at one of the writes is kept for later.
 fn cutting_write(disk: u8, lba: u32, count: u32, data: &[u8]) -> bool {
-    if FAILING.load(AtomicOrdering::Relaxed) { return false; }
+    if FAILING.load(AtomicOrdering::Relaxed) {
+        REFUSED.fetch_add(1, AtomicOrdering::Relaxed);
+        return false;
+    }
     let done = write(disk, lba, count, data);
     // Which names of new files these sectors have.
     let names = (0..count as usize * 16).filter(|i| data[i * 32] == ENTRY_FILE)
@@ -282,6 +286,16 @@ fn round(seed: u64) -> Result<(), String> {
     count(&mount()?).and_then(|again| if again == seen { Ok(()) } else { Err("another start changes it".into()) })
 }
 
+/// Reject every device write during mount, including cache writeback.
+fn mount_refusing_writes() -> (Result<ExFatFs, String>, usize) {
+    REFUSED.store(0, AtomicOrdering::Relaxed);
+    FAILING.store(true, AtomicOrdering::Relaxed);
+    let fs = mount();
+    crate::fs::blockcache::invalidate_disk(DISK);
+    FAILING.store(false, AtomicOrdering::Relaxed);
+    (fs, REFUSED.load(AtomicOrdering::Relaxed))
+}
+
 /// The repair fails, mount refuses access, and the next start still completes
 /// the first rename. Returns how many states had two names.
 fn failed_repair(gapless: bool) -> Result<u32, String> {
@@ -331,14 +345,28 @@ fn failed_repair(gapless: bool) -> Result<u32, String> {
         }
 
         tested += 1;
-        FAILING.store(true, AtomicOrdering::Relaxed);
-        let fs = mount();
-        // What the cache still has is lost as well.
-        crate::fs::blockcache::invalidate_disk(DISK);
-        FAILING.store(false, AtomicOrdering::Relaxed);
-        if fs.is_ok() { return Err(String::from("failed repair exposed two owners")); }
-        let seen = count(&mount()?).map_err(|e| format!("failed repair after {writes} writes: {e}"))?;
+        // A second boot with writes refused must still find the pending
+        // repair. An unrelated mount failure would not exercise the write.
+        for attempt in 1..=2 {
+            let (mounted, refused) = mount_refusing_writes();
+            if mounted.is_ok() || refused == 0 {
+                return Err(format!("mount refusing writes {attempt} after {writes} writes: {refused} refusals"));
+            }
+        }
+        let fs = mount()?;
+        let seen = count(&fs).map_err(|e| format!("failed repair after {writes} writes: {e}"))?;
         if seen[..3] != [1; 3] { return Err(format!("failed repair after {writes} writes: {seen:?}")); }
+        drop(fs);
+        crate::fs::blockcache::invalidate_disk(DISK);
+
+        // A completed repair must survive loss of the cache. With the
+        // device refusing writes again, the destination must now be readable.
+        let (mounted, refused) = mount_refusing_writes();
+        let fs = mounted?;
+        if refused != 0 || !matches!(fs.lookup_in_dir(root, "a"), Err(FsError::NotFound))
+            || fs.lookup_in_dir(dir, "x").is_err() || count(&fs)?[..3] != [1; 3] {
+            return Err(format!("repair not durable after {writes} writes, {refused} refusals"));
+        }
     }
     Ok(tested)
 }
@@ -409,6 +437,46 @@ fn full_store() -> Result<bool, FsError> {
     fs.link_barrier()?;
     fs.release_freed();
     Ok(matches!(result, Err(FsError::NoSpace)) && fs.count_free_clusters() == 1)
+}
+
+/// The note sectors before the FAT are protected but the directories are
+/// writable. A cross-directory move must not proceed without its note.
+fn protected_notes() -> Result<bool, FsError> {
+    use crate::fs::blockcache::{invalidate_disk, with_test_write_range};
+    format();
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    let root = fs.root_cluster;
+    let dir = fs.create_dir(root, "d")?;
+    fs.create_file(root, "a")?;
+    let (inode, size) = fs.write_file(0, 0, &content(1), 0)?;
+    fs.update_entry(root, "a", size, inode)?;
+    fs.link_barrier()?;
+    drop(fs);
+    invalidate_disk(DISK);
+    let before = MEDIUM.lock().stored.clone();
+    let sectors = (before.len() / 512) as u64;
+    let blocked = with_test_write_range(DISK, FAT as u64, sectors - FAT as u64, || {
+        let mut fs = ExFatFs::new(DISK as u32, 0)?;
+        let result = fs.rename_entry(root, "a", dir, "b");
+        fs.link_barrier()?;
+        Ok::<_, FsError>(matches!(result, Err(FsError::NotSupported))
+            && fs.lookup_in_dir(root, "a")?.0 == inode
+            && matches!(fs.lookup_in_dir(dir, "b"), Err(FsError::NotFound)))
+    })?;
+    invalidate_disk(DISK);
+    if !blocked || MEDIUM.lock().stored != before { return Ok(false); }
+
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    fs.rename_entry(root, "a", dir, "b")?;
+    fs.link_barrier()?;
+    drop(fs);
+    invalidate_disk(DISK);
+    let fs = ExFatFs::new(DISK as u32, 0)?;
+    let (moved, _, length, ..) = fs.lookup_in_dir(dir, "b")?;
+    let mut data = vec![0; size as usize];
+    Ok(matches!(fs.lookup_in_dir(root, "a"), Err(FsError::NotFound))
+        && moved == inode && length == size
+        && fs.read_file(moved, 0, &mut data)? == data.len() && data == content(1))
 }
 
 /// Foreign data in the gap stays intact when the store is used instead.
@@ -491,6 +559,8 @@ pub(crate) fn test(ctx: &mut TestContext) {
     crate::serial_println!("    rename repair without spare sectors: {:?}", file);
     let growth = replace_beside_growth();
     let full = full_store();
+    let protected = protected_notes();
+    crate::serial_println!("    protected rename sectors: {:?}", protected);
     let foreign = foreign_sectors();
     let header = foreign_header();
     UNTIL.store(usize::MAX, AtomicOrdering::Relaxed);
@@ -506,5 +576,6 @@ pub(crate) fn test(ctx: &mut TestContext) {
     ctx.expect_true(matches!(full, Ok(true)), "a full store returns the unused note cluster");
     ctx.expect_true(matches!(file, Ok(1..)), "a volume without gaps survives failed repair");
     ctx.expect_true(matches!(header, Ok(true)), "a foreign note header allows mounting but not reuse");
+    ctx.expect_true(matches!(protected, Ok(true)), "a move needs writable rename sectors");
     ctx.expect_true(matches!(foreign, Ok(true)), "foreign data in the unused sectors stays");
 }

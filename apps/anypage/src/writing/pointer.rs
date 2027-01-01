@@ -55,6 +55,9 @@ impl Writing {
         if let Some((address, at, _)) = self.layout.picture(e.page, x, y) {
             self.editor.place(Place::new(address.clone(), at), false);
             self.chosen = Some((address, at));
+            if e.kind == PointerKind::Double && self.is_spreadsheet() {
+                crate::tables::edit(false);
+            }
             return Reaction::subject();
         }
         let Some((address, at)) = self.layout.hit(e.page, x, y, stories) else { return Reaction::subject() };

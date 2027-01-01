@@ -12,6 +12,7 @@ mod domain;
 mod locator;
 mod gpo;
 mod graphics_driver;
+mod graphics_seen;
 mod introduction;
 mod keep_focus;
 mod sysvol;
@@ -116,8 +117,10 @@ fn main() {
     }
     // Behind it stands the place of the card.
     let mut words = command.split_whitespace().skip_while(|word| !word.starts_with("--graphics-"));
-    if words.next() == Some("--graphics-driver") {
-        return graphics_driver::run(words.next().unwrap_or(""));
+    match words.next() {
+        Some("--graphics-driver") => return graphics_driver::run(words.next().unwrap_or("")),
+        Some("--graphics-seen") => graphics_seen::run(words.next().unwrap_or("")),
+        _ => {}
     }
     if mode == "--new-devices" {
         page_update::new_devices::run();

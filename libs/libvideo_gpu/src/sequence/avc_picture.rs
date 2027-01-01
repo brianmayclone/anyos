@@ -21,57 +21,73 @@ impl Idr<'_> {
             {
                 return Err("incompatible AVC picture parameters");
             }
-            let packet = &self.packet;
-            if packet.offsets.first() != Some(&0)
-                || packet.offsets.len() > 4096
-                || packet.payload_len > packet.bytes.len()
-            {
-                return Err("invalid AVC picture range");
-            }
-            let mut last_mb = None;
-            let mut identity = None;
-            for (i, &offset) in packet.offsets.iter().enumerate() {
-                let end = packet
-                    .offsets
-                    .get(i + 1)
-                    .map_or(packet.payload_len, |&n| n as usize);
-                let nal = packet.bytes[..packet.payload_len]
-                    .get(offset as usize..end)
-                    .and_then(|bytes| bytes.strip_prefix(&[0, 0, 0, 1]))
-                    .ok_or("invalid AVC slice boundary")?;
-                let (mb, id, discard) = slice(nal, sps, pps)?;
-                if last_mb.map_or(mb != 0, |prev| mb <= prev) {
-                    return Err("invalid AVC slice order");
-                }
-                last_mb = Some(mb);
-                if identity
-                    .replace((id, discard))
-                    .is_some_and(|prev| prev != (id, discard))
-                {
-                    return Err("inconsistent AVC picture headers");
-                }
-            }
-            let (idr_pic_id, _) = identity.ok_or("empty AVC picture")?;
-            let mut flags = Flags {
-                _bitfield_align_1: [],
-                _bitfield_1: Default::default(),
-                __bindgen_padding_0: [0; 3],
-            };
-            flags.set_is_intra(1);
-            flags.set_IdrPicFlag(1);
-            flags.set_is_reference(1);
-            Ok(Picture {
-                flags,
-                seq_parameter_set_id: sps.seq_parameter_set_id,
-                pic_parameter_set_id: pps.pic_parameter_set_id,
-                reserved1: 0,
-                reserved2: 0,
-                frame_num: 0,
-                idr_pic_id,
-                PicOrderCnt: [0, 0],
-            })
+            from_packet(&self.packet, sps, pps, false)
         })
     }
+}
+
+pub(super) fn from_packet(
+    packet: &crate::packet::Packet,
+    sps: &Sps,
+    pps: &Pps,
+    dxva: bool,
+) -> Result<Picture> {
+    if packet.offsets.first() != Some(&0)
+        || packet.offsets.len() > 4096
+        || packet.payload_len > packet.bytes.len()
+    {
+        return Err("invalid AVC picture range");
+    }
+    let mut last_mb = None;
+    let mut identity = None;
+    for (i, &offset) in packet.offsets.iter().enumerate() {
+        let end = packet
+            .offsets
+            .get(i + 1)
+            .map_or(packet.payload_len, |&n| n as usize);
+        let nal = packet.bytes[..packet.payload_len]
+            .get(offset as usize..end)
+            .and_then(|bytes| bytes.strip_prefix(&[0, 0, 0, 1]))
+            .ok_or("invalid AVC slice boundary")?;
+        // DXVA includes trailing alignment zeros in the final slice.
+        // Keep those in the upload but out of the RBSP prefix reader.
+        let nal = if dxva && i + 1 == packet.offsets.len() {
+            let last = nal.iter().rposition(|&b| b != 0).ok_or("empty AVC slice")?;
+            &nal[..=last]
+        } else {
+            nal
+        };
+        let (mb, id, discard) = slice(nal, sps, pps)?;
+        if last_mb.map_or(mb != 0, |prev| mb <= prev) {
+            return Err("invalid AVC slice order");
+        }
+        last_mb = Some(mb);
+        if identity
+            .replace((id, discard))
+            .is_some_and(|prev| prev != (id, discard))
+        {
+            return Err("inconsistent AVC picture headers");
+        }
+    }
+    let (idr_pic_id, _) = identity.ok_or("empty AVC picture")?;
+    let mut flags = Flags {
+        _bitfield_align_1: [],
+        _bitfield_1: Default::default(),
+        __bindgen_padding_0: [0; 3],
+    };
+    flags.set_is_intra(1);
+    flags.set_IdrPicFlag(1);
+    flags.set_is_reference(1);
+    Ok(Picture {
+        flags,
+        seq_parameter_set_id: sps.seq_parameter_set_id,
+        pic_parameter_set_id: pps.pic_parameter_set_id,
+        reserved1: 0,
+        reserved2: 0,
+        frame_num: 0,
+        idr_pic_id,
+        PicOrderCnt: [0, 0],
+    })
 }
 
 fn slice(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<(u32, u16, u32)> {

@@ -167,7 +167,34 @@ struct Service {
     watches: Vec<Watch>,
 }
 
-static SERVICE: Spinlock<Option<Service>> = Spinlock::new(None);
+/// One for each card that programs use, and one for the processor
+static SERVICES: Spinlock<Services> = Spinlock::new(Services(Vec::new()));
+
+/// Instances, spaces and numbers of jobs exist once, so each of them leads to the
+/// service that it belongs to.
+struct Services(Vec<Service>);
+impl Services {
+    fn find(&mut self, wanted: impl Fn(&Service) -> bool) -> Option<&mut Service> {
+        self.0.iter_mut().find(|s| wanted(s))
+    }
+    fn take(&mut self, wanted: impl Fn(&Service) -> bool) -> Option<Service> {
+        self.0.iter().position(wanted).map(|i| self.0.swap_remove(i))
+    }
+    /// The one that works for this program: `None` is the processor.
+    fn running(&mut self, program: Option<u32>) -> Option<&mut Service> {
+        self.find(|s| s.program == program)
+    }
+    fn of_worker(&mut self, owner: u64) -> Option<&mut Service> {
+        self.find(|s| s.workers.iter().any(|w| w.owner == owner))
+    }
+    /// That of an instance of this program
+    fn of(&mut self, owner: u64, instance: u32) -> Option<&mut Service> {
+        self.find(|s| s.clients.iter().any(|c| c.owner == owner && c.instances.contains(&instance)))
+    }
+    fn with_worker(&mut self, instance: u32) -> Option<&mut Service> {
+        self.find(|s| s.works(instance))
+    }
+}
 static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
 
 fn number() -> u32 {
@@ -294,27 +321,30 @@ fn end(workers: impl IntoIterator<Item = Process>) {
 
 // ── For programs ────────────────────────────────────────────────────────
 
-pub fn caps() -> Option<[u8; CAPS_BYTES]> {
-    SERVICE.lock().as_ref().map(|s| s.caps)
+pub fn caps(program: Option<u32>) -> Option<[u8; CAPS_BYTES]> {
+    SERVICES.lock().running(program).map(|s| s.caps)
 }
 
-/// Boot-local serial of the registered card service. A worker replacement
+/// The service in which this program has an instance or memory
+pub fn used_by(owner: u64) -> Option<Option<u32>> {
+    SERVICES.lock().find(|s| s.clients.iter().any(|c| c.owner == owner)).map(|s| s.program)
+}
+
+/// Boot-local serial of the registered service for a card. A worker replacement
 /// does not change it. Never disclose the owner's address space.
-pub fn card_generation() -> u64 {
-    SERVICE.lock().as_ref().filter(|s| s.program.is_some()).map_or(0, |s| s.generation)
+pub fn card_generation(program: Option<u32>) -> u64 {
+    program.and_then(|_| SERVICES.lock().running(program).map(|s| s.generation)).unwrap_or(0)
 }
 
 /// Hand in a job, wait for the answer.
-fn ask(order: impl Into<Order>) -> Option<Answer> {
+fn ask(owner: u64, order: impl Into<Order>) -> Option<Answer> {
     let order = order.into();
     let job = order.job;
     let tid = scheduler::current_tid();
     let idle = {
-        let mut guard = SERVICE.lock();
-        let service = guard.as_mut()?;
-        if job.op != Op::Open && !service.works(job.instance) {
-            return None;
-        }
+        let mut guard = SERVICES.lock();
+        // A new instance has no worker yet, but its program is known.
+        let service = if job.op == Op::Open { guard.of(owner, job.instance)? } else { guard.with_worker(job.instance)? };
         service.add_and_wait(order, tid)
     };
     wake(idle);
@@ -326,10 +356,10 @@ fn wait(id: u32) -> Option<Answer> {
     let end = hal::timer_current_ticks().wrapping_add(PATIENCE_MS * hal::timer_frequency_hz() as u32 / 1000);
     loop {
         {
-            let mut guard = SERVICE.lock();
+            let mut guard = SERVICES.lock();
             // Gone means that nobody will answer: the instance is closed, its
             // worker or the service has ended.
-            let service = guard.as_mut()?;
+            let service = guard.find(|s| s.waiting.iter().any(|w| w.id == id))?;
             let i = service.waiting.iter().position(|w| w.id == id)?;
             let late = end.wrapping_sub(hal::timer_current_ticks()) as i32 <= 0 || scheduler::user_retirement_requested();
             if service.waiting[i].answer.is_some() || late {
@@ -347,13 +377,18 @@ fn job(op: Op, instance: u32) -> Job {
     Job { id: number(), op, instance, resource: 0, bytes: 0, memory: 0, count: 0, words: [0; 35] }
 }
 
-pub fn open() -> Option<u32> {
+/// `program`: the service to use, see `Service::program`.
+pub fn open(program: Option<u32>) -> Option<u32> {
     let owner = space()?;
     let user = scheduler::current_thread_uid();
     let instance = number() | MARK;
     {
-        let mut guard = SERVICE.lock();
-        let service = guard.as_mut().filter(|s| s.owner != owner)?;
+        let mut guard = SERVICES.lock();
+        // Services and their workers draw for others, also for those of another card.
+        if guard.of_worker(owner).is_some() || guard.find(|s| s.owner == owner).is_some() {
+            return None;
+        }
+        let service = guard.running(program)?;
         if !service.has_place(owner, user) {
             return None;
         }
@@ -368,7 +403,7 @@ pub fn open() -> Option<u32> {
         client.instances.push(instance);
     }
     super::register_3d_owner(owner);
-    if ask(job(Op::Open, instance)).is_some_and(|a| a.ok) {
+    if ask(owner, job(Op::Open, instance)).is_some_and(|a| a.ok) {
         return Some(instance);
     }
     close(instance);
@@ -379,11 +414,8 @@ pub fn open() -> Option<u32> {
 pub fn close(instance: u32) -> bool {
     let Some(owner) = space() else { return false };
     let (dismissed, _watch) = {
-        let mut guard = SERVICE.lock();
-        let Some(service) = guard.as_mut().filter(|s| s.clients.iter().any(|c| c.owner == owner)) else { return false };
-        if !service.owns(owner, instance) {
-            return false;
-        }
+        let mut guard = SERVICES.lock();
+        let Some(service) = guard.of(owner, instance) else { return false };
         if let Some(client) = service.client(owner) {
             client.instances.retain(|&i| i != instance);
         }
@@ -403,11 +435,8 @@ pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<NonZeroU32>
     }
     let limit = PLAIN_BYTES.min(crate::memory::physical::total_frames() as u64 * 4096 / 4);
     let resource = {
-        let mut guard = SERVICE.lock();
-        let service = guard.as_mut()?;
-        if !service.owns(owner, instance) {
-            return None;
-        }
+        let mut guard = SERVICES.lock();
+        let service = guard.of(owner, instance)?;
         let client = service.client(owner)?;
         let plain = client.resources.iter().filter(|r| r.plain).map(|r| r.bytes);
         if client.resources.len() >= RESOURCES || object == 0 && !fits(plain, bytes, limit) {
@@ -422,7 +451,7 @@ pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<NonZeroU32>
         client.resources.push(Resource { id: resource, instance, bytes, plain: object == 0, at: 0 });
         resource
     };
-    let answer = ask(Job { resource, bytes, memory: object, ..job(Op::Memory, instance) });
+    let answer = ask(owner, Job { resource, bytes, memory: object, ..job(Op::Memory, instance) });
     let pages = answer.filter(|a| a.ok).and_then(|a| a.memory);
     if pages.is_none() {
         free(instance, resource, 0);
@@ -438,9 +467,9 @@ fn fits(mut used: impl Iterator<Item = u64>, bytes: u64, limit: u64) -> bool {
 /// The program sees this memory at `at` now.
 pub fn placed(instance: u32, resource: u32, at: u64) {
     let Some(owner) = space() else { return };
-    let mut guard = SERVICE.lock();
-    let Some(client) = guard.as_mut().and_then(|s| s.client(owner)) else { return };
-    if let Some(r) = client.resources.iter_mut().find(|r| r.id == resource && r.instance == instance) {
+    let mut guard = SERVICES.lock();
+    let mut all = guard.0.iter_mut().filter_map(|s| s.client(owner)).flat_map(|c| c.resources.iter_mut());
+    if let Some(r) = all.find(|r| r.id == resource && r.instance == instance) {
         r.at = at;
     }
 }
@@ -453,10 +482,11 @@ pub fn placed(instance: u32, resource: u32, at: u64) {
 pub fn free(instance: u32, resource: u32, at: u64) -> Option<u64> {
     let owner = space()?;
     let (bytes, idle) = {
-        let mut guard = SERVICE.lock();
-        let service = guard.as_mut()?;
+        let mut guard = SERVICES.lock();
+        let wanted = |r: &Resource| r.id == resource && r.instance == instance && r.at == at;
+        let service = guard.find(|s| s.clients.iter().any(|c| c.owner == owner && c.resources.iter().any(wanted)))?;
         let resources = &mut service.client(owner)?.resources;
-        let i = resources.iter().position(|r| r.id == resource && r.instance == instance && r.at == at)?;
+        let i = resources.iter().position(wanted)?;
         let bytes = resources.swap_remove(i).bytes;
         service.leave_if_empty(owner);
         let job = Job { resource, ..job(Op::Free, instance) };
@@ -473,12 +503,12 @@ pub fn control(instance: u32, words: &[u32]) -> bool {
     if words.len() > 35 || !matches!(words.first(), Some(188..=190 | 251)) {
         return false;
     }
-    if !SERVICE.lock().as_mut().is_some_and(|s| s.owns(owner, instance)) {
+    if SERVICES.lock().of(owner, instance).is_none() {
         return false;
     }
     let mut job = Job { count: words.len() as u32, ..job(Op::Control, instance) };
     job.words[..words.len()].copy_from_slice(words);
-    if let Some(answer) = ask(job) {
+    if let Some(answer) = ask(owner, job) {
         return answer.ok;
     }
     give_up(instance);
@@ -489,8 +519,9 @@ pub fn control(instance: u32, words: &[u32]) -> bool {
 /// program should not wait for it again with each of its next calls.
 fn give_up(instance: u32) {
     let (dismissed, event) = {
-        let mut guard = SERVICE.lock();
-        let Some(service) = guard.as_mut() else { return };
+        let mut guard = SERVICES.lock();
+        // Its worker may be gone already, while somebody still watches.
+        let Some(service) = guard.find(|s| s.works(instance) || s.watches.iter().any(|w| w.instance() == instance)) else { return };
         (service.dismiss(instance), service.watch(instance).and_then(Watch::lose))
     };
     dismissed.finish();
@@ -503,9 +534,9 @@ fn post(allowed: impl FnOnce(&mut Service) -> bool, mut order: Order) -> bool {
     let Job { id, instance, .. } = order.job;
     let tid = scheduler::current_tid();
     let (idle, full) = {
-        let mut guard = SERVICE.lock();
-        let Some(all) = guard.as_mut() else { return false };
-        if !all.works(instance) || !allowed(all) {
+        let mut guard = SERVICES.lock();
+        let Some(all) = guard.with_worker(instance) else { return false };
+        if !allowed(all) {
             return false;
         }
         // It gets its place now in any case. A fence that has its number may
@@ -542,9 +573,9 @@ pub fn watch(instance: u32, channel: u32, board: Board) -> bool {
     let Some(owner) = space() else { return false };
     let mut watch = Some(Watch::new(instance, channel, board));
     let event = {
-        let mut guard = SERVICE.lock();
-        let Some(service) = guard.as_mut() else { return false };
-        if !service.owns(owner, instance) || service.watch(instance).is_some() {
+        let mut guard = SERVICES.lock();
+        let Some(service) = guard.of(owner, instance) else { return false };
+        if service.watch(instance).is_some() {
             return false;
         }
         let alive = service.works(instance);
@@ -570,13 +601,13 @@ pub fn fence(instance: u32, timeline: u32, number: u64) -> bool {
 pub fn register(caps: [u8; CAPS_BYTES], program: Option<u32>) -> bool {
     let Some(owner) = space() else { return false };
     {
-        let mut guard = SERVICE.lock();
+        let mut guard = SERVICES.lock();
         // The watchdog may have cancelled this start during the user copy.
-        if guard.is_some() || program.is_some_and(|tid| !super::service_start::is_ours(tid)) {
+        if guard.running(program).is_some() || program.is_some_and(|tid| !super::service_start::is_ours(tid)) {
             return false;
         }
         static NEXT_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
-        *guard = Some(Service {
+        guard.0.push(Service {
             generation: NEXT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
             owner, program, caps, queue: VecDeque::new(), waiting: Vec::new(), workers: Vec::new(), clients: Vec::new(),
             watches: Vec::new(),
@@ -589,20 +620,20 @@ pub fn register(caps: [u8; CAPS_BYTES], program: Option<u32>) -> bool {
 
 /// Only the watched service can become ready or extend its deadline.
 pub fn in_use(program: Option<u32>) -> Option<bool> {
-    SERVICE.lock().as_ref().filter(|s| s.program == program).map(|s| !s.clients.is_empty())
+    SERVICES.lock().running(program).map(|s| !s.clients.is_empty())
 }
 
 /// Retire an idle service or cancel a Windows driver still loading. Once
 /// registration wins the race, only the ordinary idle limit applies.
 pub fn retire(tid: u32, mut windows: Option<u64>, starting: bool) -> bool {
     let unused = {
-        let mut guard = SERVICE.lock();
-        let ours = guard.as_ref().filter(|s| s.program == windows.map(|_| tid));
-        if ours.is_some_and(|s| starting || !s.clients.is_empty()) {
+        let mut guard = SERVICES.lock();
+        let program = windows.map(|_| tid);
+        if guard.running(program).is_some_and(|s| starting || !s.clients.is_empty()) {
             return false;
         }
         super::service_start::stop_registration(tid);
-        if ours.is_some() { guard.take() } else { None }
+        guard.take(|s| s.program == program)
     };
     if let Some(service) = unused {
         end(service.workers.iter().map(Worker::process));
@@ -620,14 +651,17 @@ pub fn retire(tid: u32, mut windows: Option<u64>, starting: bool) -> bool {
 }
 
 /// The calling process is one more worker from now on. `creator`: the Windows
-/// program that has started it. It has to be the service that runs now, and a
+/// program that has started it. It has to be a service that runs now, and a
 /// worker of the one kind never joins a service of the other.
 pub fn join(creator: Option<u32>) -> bool {
     let Some(owner) = space() else { return false };
-    let mut guard = SERVICE.lock();
-    let Some(service) = guard.as_mut().filter(|s| s.owner != owner && s.program == creator) else { return false };
+    let mut guard = SERVICES.lock();
+    if guard.of_worker(owner).is_some() {
+        return false;
+    }
+    let Some(service) = guard.running(creator).filter(|s| s.owner != owner) else { return false };
     let spare = service.workers.iter().filter(|w| w.instance == 0).count();
-    if spare >= SPARE || service.workers.len() >= WORKERS || service.workers.iter().any(|w| w.owner == owner) {
+    if spare >= SPARE || service.workers.len() >= WORKERS {
         return false;
     }
     service.workers.push(Worker { owner, tid: scheduler::current_tid(), instance: 0, idle: None, shared: Vec::new() });
@@ -637,8 +671,13 @@ pub fn join(creator: Option<u32>) -> bool {
 }
 
 pub fn is_worker() -> bool {
-    let Some(owner) = space() else { return false };
-    SERVICE.lock().as_ref().is_some_and(|s| s.workers.iter().any(|w| w.owner == owner))
+    worker().is_some()
+}
+
+/// The address space of this program if it is a worker.
+pub fn worker() -> Option<u64> {
+    let owner = space()?;
+    SERVICES.lock().of_worker(owner).map(|_| owner)
 }
 
 /// Remember memory that this worker has mapped at `at` and may hand out.
@@ -646,8 +685,8 @@ pub fn share(at: u64, file: Arc<Anonymous>) -> bool {
     /// More than the memory of all resources of one program
     const MOST: usize = 2 * RESOURCES;
     let Some(owner) = space() else { return false };
-    let mut guard = SERVICE.lock();
-    let Some(worker) = guard.as_mut().and_then(|s| s.workers.iter_mut().find(|w| w.owner == owner)) else { return false };
+    let mut guard = SERVICES.lock();
+    let Some(worker) = guard.of_worker(owner).and_then(|s| s.workers.iter_mut().find(|w| w.owner == owner)) else { return false };
     if worker.shared.len() >= MOST {
         return false;
     }
@@ -658,8 +697,8 @@ pub fn share(at: u64, file: Arc<Anonymous>) -> bool {
 /// The memory at this address. `forget`: the worker does not need it any more.
 pub fn shared(at: u64, forget: bool) -> Option<Arc<Anonymous>> {
     let owner = space()?;
-    let mut guard = SERVICE.lock();
-    let worker = guard.as_mut()?.workers.iter_mut().find(|w| w.owner == owner)?;
+    let mut guard = SERVICES.lock();
+    let worker = guard.of_worker(owner)?.workers.iter_mut().find(|w| w.owner == owner)?;
     let i = worker.shared.iter().position(|s| s.0 == at)?;
     Some(if forget { worker.shared.swap_remove(i).1 } else { worker.shared[i].1.clone() })
 }
@@ -671,8 +710,8 @@ pub fn next() -> Option<Order> {
     let tid = scheduler::current_tid();
     loop {
         {
-            let mut guard = SERVICE.lock();
-            let service = guard.as_mut()?;
+            let mut guard = SERVICES.lock();
+            let service = guard.of_worker(owner)?;
             if let Some(order) = service.take(owner) {
                 return Some(order);
             }
@@ -695,8 +734,8 @@ pub fn answer(id: u32, ok: bool, memory: Option<Memory>) -> bool {
     // may have to sleep for that.
     let mut answer = Some(Answer { ok, memory });
     let tid = {
-        let mut guard = SERVICE.lock();
-        let Some(service) = guard.as_mut() else { return false };
+        let mut guard = SERVICES.lock();
+        let Some(service) = guard.of_worker(owner) else { return false };
         let Some(worker) = service.workers.iter().find(|w| w.owner == owner) else { return false };
         let instance = worker.instance;
         service.waiting.iter_mut().find(|w| w.id == id && w.instance == instance && w.answer.is_none()).map(|w| {
@@ -711,8 +750,8 @@ pub fn answer(id: u32, ok: bool, memory: Option<Memory>) -> bool {
 pub fn reached(timeline: u32, number: u64) -> bool {
     let Some(owner) = space() else { return false };
     let event = {
-        let mut guard = SERVICE.lock();
-        let Some(service) = guard.as_mut() else { return false };
+        let mut guard = SERVICES.lock();
+        let Some(service) = guard.of_worker(owner) else { return false };
         let Some(worker) = service.workers.iter().find(|w| w.owner == owner) else { return false };
         let instance = worker.instance;
         service.watch(instance).and_then(|w| w.reach(timeline, number))
@@ -722,20 +761,18 @@ pub fn reached(timeline: u32, number: u64) -> bool {
 
 /// The last thread has left this address space.
 pub(super) fn release(owner: u64) {
-    let mut guard = SERVICE.lock();
-    let Some(service) = guard.as_mut() else { return };
-    if service.owner == owner {
-        let ended = guard.take();
+    super::service_start::forget(owner);
+    let mut guard = SERVICES.lock();
+    if let Some(mut service) = guard.take(|s| s.owner == owner) {
         drop(guard);
-        crate::serial_println!("[WARN] Graphics service: ended, Vulkan is unavailable");
-        if let Some(mut service) = ended {
-            fences::send(service.watches.iter_mut().filter_map(Watch::lose).collect());
-            wake(service.waiting.iter().map(|w| w.tid));
-            end(service.workers.iter().map(Worker::process));
-        }
+        crate::serial_println!("[WARN] Graphics service: ended, its programs lose Vulkan");
+        fences::send(service.watches.iter_mut().filter_map(Watch::lose).collect());
+        wake(service.waiting.iter().map(|w| w.tid));
+        end(service.workers.iter().map(Worker::process));
         return;
     }
-    if let Some(i) = service.workers.iter().position(|w| w.owner == owner) {
+    if let Some(service) = guard.of_worker(owner) {
+        let Some(i) = service.workers.iter().position(|w| w.owner == owner) else { return };
         let worker = service.workers.swap_remove(i);
         let instance = worker.instance;
         // Without an instance nobody waits for this one.
@@ -747,10 +784,15 @@ pub(super) fn release(owner: u64) {
         event.map(Event::send);
         return;
     }
-    let Some(i) = service.clients.iter().position(|c| c.owner == owner) else { return };
-    let instances = service.clients.swap_remove(i).instances;
-    let dismissed: Vec<Dismissed> = instances.iter().map(|&i| service.dismiss(i)).collect();
-    let _watches: Vec<Watch> = instances.iter().filter_map(|&i| service.unwatch(i)).collect();
+    let (mut dismissed, mut watches) = (Vec::new(), Vec::new());
+    // A program with memory in one service may have gone on in another.
+    for service in &mut guard.0 {
+        let Some(i) = service.clients.iter().position(|c| c.owner == owner) else { continue };
+        for instance in service.clients.swap_remove(i).instances {
+            dismissed.push(service.dismiss(instance));
+            watches.extend(service.unwatch(instance));
+        }
+    }
     drop(guard);
     dismissed.into_iter().for_each(Dismissed::finish);
 }

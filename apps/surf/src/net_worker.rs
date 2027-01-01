@@ -545,14 +545,7 @@ pub(crate) fn new_generation(previous: u32) -> u32 {
             if let Some(q) = request_queue_mut(class) {
                 q.retain(|r| match &r.req {
                     FetchRequest::Xhr { job, .. } => job.is_live(),
-                    FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => true,
-                    FetchRequest::Css { generation, .. }
-                    | FetchRequest::Image { generation, .. }
-                    | FetchRequest::Video { generation, .. }
-                    | FetchRequest::IframeSnapshot { generation, .. }
-                    | FetchRequest::Font { generation, .. }
-                    | FetchRequest::Script { generation, .. }
-                    | FetchRequest::ModuleScript { generation, .. } => PAGES.is_valid(*generation),
+                    other => request_page(other).is_some_and(|page| PAGES.is_valid(page)),
                 });
             }
         }
@@ -1029,6 +1022,17 @@ struct Ticket {
     dequeued_ms: u32,
 }
 
+fn request_page(request: &FetchRequest) -> Option<u32> {
+    match request {
+        FetchRequest::Xhr { .. } => None,
+        FetchRequest::Navigate { generation, .. } | FetchRequest::NavigatePost { generation, .. }
+        | FetchRequest::Css { generation, .. } | FetchRequest::Image { generation, .. }
+        | FetchRequest::Video { generation, .. } | FetchRequest::IframeSnapshot { generation, .. }
+        | FetchRequest::Font { generation, .. } | FetchRequest::Script { generation, .. }
+        | FetchRequest::ModuleScript { generation, .. } => Some(*generation),
+    }
+}
+
 /// Process a single fetch request.
 fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut ConnPool) {
     let ticket = Ticket {
@@ -1036,6 +1040,8 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
         submitted_ms: queued.submitted_ms,
         dequeued_ms,
     };
+    pool.page = request_page(&queued.req);
+    if pool.page.is_some_and(|page| !PAGES.is_valid(page)) { return; }
     pool.referrer = queued.referrer;
     pool.files = match queued.req {
         FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => http::Files::HandOver,

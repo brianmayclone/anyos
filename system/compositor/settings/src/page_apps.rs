@@ -16,7 +16,7 @@ use anyos_std::process;
 use libanyui_client as ui;
 use ui::Widget;
 
-use crate::layout;
+use crate::{layout, page_display};
 
 mod commands;
 mod ownership;
@@ -182,6 +182,7 @@ fn build_app_row(panel: &ui::View, app: &AppInfo, rows: &rows::Rows) {
     let detail_version = app.version.clone();
     let detail_category = app.category.clone();
     let detail_caps = app.capabilities.clone();
+    let detail_path = app.bundle_path.clone();
     btn_details.on_click(move |_| {
         open_details_window(
             &detail_name,
@@ -190,6 +191,7 @@ fn build_app_row(panel: &ui::View, app: &AppInfo, rows: &rows::Rows) {
             &detail_version,
             &detail_category,
             &detail_caps,
+            &detail_path,
         );
     });
     row.add(&btn_details);
@@ -246,11 +248,13 @@ fn open_details_window(
     version: &str,
     category: &str,
     capabilities: &str,
+    path: &str,
 ) {
+    let graphics = page_display::graphics_card::for_program(path);
     let title = format!("{} — {}", i18n::t("App Details"), name);
     let hypervisor = capabilities.split(',').any(|cap| cap.trim() == "hypervisor");
     let print = capabilities.split(',').any(|cap| cap.trim() == "print");
-    let height = 512 + 40 * (u32::from(hypervisor) + u32::from(print));
+    let height = 512 + 40 * (u32::from(hypervisor) + u32::from(print) + u32::from(graphics.is_some()));
     let win = ui::Window::new(&title, -1, -1, 400, height);
     let win_id = win.id();
 
@@ -273,6 +277,24 @@ fn open_details_window(
     }
     if !category.is_empty() {
         build_detail_row(&info_card, i18n::t("Category"), i18n::t(category), false);
+    }
+
+    if let Some(choice) = graphics {
+        let row = ui::View::new();
+        row.set_dock(ui::DOCK_TOP);
+        row.set_size(336, 40);
+        row.set_margin(16, 0, 16, 0);
+        let label = ui::Label::new(i18n::t("Graphics card"));
+        label.set_position(0, 12);
+        label.set_size(110, 20);
+        label.set_text_color(layout::text_dim());
+        label.set_font_size(12);
+        row.add(&label);
+        choice.set_dock(ui::DOCK_FILL);
+        choice.set_margin(112, 6, 0, 6);
+        choice.set_size(224, 28);
+        row.add(&choice);
+        info_card.add(&row);
     }
 
     root.add(&info_card);

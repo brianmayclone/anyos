@@ -4,7 +4,7 @@
 
 // Synthetic ID3D11VideoContext. Exercise failures on the second buffer so
 // cleanup must distinguish a previously released buffer from a live one.
-enum SubmitCase { SM_OK, SM_BUSY, SM_GET, SM_NULL, SM_SHORT, SM_RELEASE, SM_SUBMIT, SM_END, SM_SHORT_FINAL };
+enum SubmitCase { SM_OK, SM_BUSY, SM_GET, SM_NULL, SM_SHORT, SM_RELEASE, SM_SUBMIT, SM_END, SM_BOTH, SM_CLEANUP, SM_SHORT_FINAL };
 static Obj sm_ctx,sm_decoder,sm_view;
 static const Payload *sm_input;
 static U sm_count,sm_index,sm_case,sm_bad;
@@ -15,7 +15,7 @@ static Q sm_trace;
 static unsigned char sm_bytes[SM_CAPACITY];
 
 static int sm_short(U index) {
-    return (sm_case==SM_SHORT && index==1) ||
+    return ((sm_case==SM_SHORT || sm_case==SM_CLEANUP) && index==1) ||
            (sm_case==SM_SHORT_FINAL && index+1==sm_count);
 }
 
@@ -32,7 +32,7 @@ static int sm_get(Obj *self,Obj *decoder,U type,U *size,void **data) {
         sm_bad=1;
         return -1;
     }
-    if (sm_index==1 && sm_case==SM_GET) return -1;
+    if (sm_index==1 && sm_case==SM_GET) return -7;
     const Payload *p=&sm_input[sm_index];
     // Ensure every expected byte, including zero padding, must be written.
     for (U i=0;i<sizeof(sm_bytes);i++)
@@ -57,7 +57,7 @@ static int sm_release(Obj *self,Obj *decoder,U type) {
         if (untouched && i<p->size) want=(unsigned char)~want;
         if (sm_bytes[i]!=want) sm_bad=1;
     }
-    return index==1 && sm_case==SM_RELEASE ? -1 : 0;
+    return index==1 && (sm_case==SM_RELEASE || sm_case==SM_CLEANUP) ? -8 : 0;
 }
 
 static int sm_submit(Obj *self,Obj *decoder,U count,const BufferDesc *desc) {
@@ -73,13 +73,13 @@ static int sm_submit(Obj *self,Obj *decoder,U count,const BufferDesc *desc) {
             d->stride || d->reserved || d->iv || d->iv_size || d->partial ||
             d->encrypted[0] || d->encrypted[1] || d->encrypted[2]) sm_bad=1;
     }
-    return sm_case==SM_SUBMIT ? -1 : 0;
+    return sm_case==SM_SUBMIT || sm_case==SM_BOTH ? -11 : 0;
 }
 
 static int sm_end(Obj *self,Obj *decoder) {
     sm_trace=sm_trace*10+5;
     if (self!=&sm_ctx || decoder!=&sm_decoder) sm_bad=1;
-    return sm_case==SM_END ? -1 : 0;
+    return sm_case==SM_END || sm_case==SM_BOTH || sm_case==SM_CLEANUP ? -10 : 0;
 }
 
 static int sm_check(const Payload *input,const Payload *expected,U count,U fault,Q trace_wanted) {
@@ -89,9 +89,34 @@ static int sm_check(const Payload *input,const Payload *expected,U count,U fault
     sm_count=count;
     sm_case=fault;
     sm_trace=sm_bad=sm_index=0;
-    int result=submit_picture(&sm_ctx,&sm_decoder,&sm_view,input,count);
+    SubmitResult result=submit_picture(&sm_ctx,&sm_decoder,&sm_view,input,count);
     sm_input=0;
-    return !sm_bad && sm_trace==trace_wanted && result==(fault==SM_OK && trace_wanted!=0);
+    if (sm_bad || sm_trace!=trace_wanted) return 0;
+    // A failed End must not replace the earlier Submit error.
+    int release_hr=fault==SM_RELEASE || fault==SM_CLEANUP ? -8 : 0;
+    if (result.release_hr!=release_hr) return 0;
+    int end_hr=fault==SM_END || fault==SM_BOTH || fault==SM_CLEANUP ? -10 : 0;
+    if (result.end_hr!=end_hr) return 0;
+    U stage;
+    int hr=0;
+    switch (fault) {
+        case SM_OK: stage=trace_wanted ? SUB_OK : SUB_INVALID; break;
+        case SM_BUSY: stage=SUB_BEGIN; hr=(int)0x8876021c; break;
+        case SM_GET: stage=SUB_GET; hr=-7; break;
+        case SM_NULL: stage=SUB_NULL; break;
+        case SM_SHORT: case SM_CLEANUP: case SM_SHORT_FINAL: stage=SUB_SHORT; break;
+        case SM_RELEASE: stage=SUB_RELEASE; hr=-8; break;
+        case SM_SUBMIT: case SM_BOTH: stage=SUB_SUBMIT; hr=-11; break;
+        case SM_END: stage=SUB_END; hr=-10; break;
+        default: return 0;
+    }
+    if (result.stage!=stage || result.hr!=hr) return 0;
+    if (stage==SUB_GET || stage==SUB_NULL || stage==SUB_SHORT || stage==SUB_RELEASE) {
+        const Payload *p=&expected[fault==SM_SHORT_FINAL ? count-1 : 1];
+        U capacity=stage==SUB_GET ? 0 : stage==SUB_SHORT ? p->size-1 : SM_CAPACITY;
+        if (result.type!=p->type || result.required!=p->size || result.capacity!=capacity) return 0;
+    }
+    return 1;
 }
 
 static int sm_run(const Payload *input,U count,U fault,Q trace_wanted) {
@@ -106,10 +131,15 @@ static int submit_model(void) {
     static const Payload empty[]={{0,bytes,2},{5,bytes+2,0},{6,bytes+3,6}};
     static const Payload missing[]={{0,bytes,2},{5,0,4},{6,bytes+3,6}};
     // Trace digits: Begin, Get, Release, Submit, End are 1 through 5.
-    static const Q traces[]={12323232345ULL,1,12325,123235,123235,123235,12323232345ULL,12323232345ULL};
+    static const Q traces[]={
+        [SM_OK]=12323232345ULL, [SM_BUSY]=1, [SM_GET]=12325,
+        [SM_NULL]=123235, [SM_SHORT]=123235, [SM_RELEASE]=123235,
+        [SM_SUBMIT]=12323232345ULL, [SM_END]=12323232345ULL,
+        [SM_BOTH]=12323232345ULL, [SM_CLEANUP]=123235, [SM_SHORT_FINAL]=1232323235
+    };
     if (!sm_run(brief,3,SM_OK,123232345) || !sm_run(wrong,3,SM_OK,0)) return 0;
     if (!sm_run(empty,3,SM_OK,0) || !sm_run(missing,3,SM_OK,0)) return 0;
-    for (U i=SM_OK;i<=SM_END;i++) {
+    for (U i=SM_OK;i<=SM_SHORT_FINAL;i++) {
         if (!sm_run(full,4,i,traces[i])) {
             VALUE("submit model case failed",i);
             return 0;

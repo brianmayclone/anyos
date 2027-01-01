@@ -35,6 +35,15 @@ pub fn display_rest(dark: bool) -> bool {
     call(4, dark as u32).is_some()
 }
 
+/// Whether the touchpad is on. None without one that can be switched.
+pub fn touchpad() -> Option<bool> {
+    call(9, 0).map(|on| on != 0)
+}
+/// Desktop only, until the next start. The answer is what it is afterwards.
+pub fn switch_touchpad(on: bool) -> Option<bool> {
+    call(10, on as u32).map(|on| on != 0)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     Ask,
@@ -110,6 +119,7 @@ pub mod event {
     pub const DISPLAY: u32 = 10;
     pub const SETTINGS: u32 = 11;
     pub const BLUETOOTH: u32 = 12;
+    pub const TOUCHPAD: u32 = 14;
     pub const LOCK: u32 = 16;
     pub const WOKE: u32 = 33;
 }
