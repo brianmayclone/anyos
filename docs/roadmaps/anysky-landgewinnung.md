@@ -1,6 +1,7 @@
 # anySky: Neues Land, Quellen und Müllabfuhr
 
 Stand: 2027-01-02. Fertig: Nummer 0 bis 2. Der Rest ist geplant. Ergänzt [anysky.md](anysky.md) und baut auf [anysky-gelaende.md](anysky-gelaende.md) auf.
+Wie die Nummern 3 bis 5 gebaut werden, steht in [anysky-landgewinnung-umsetzung.md](anysky-landgewinnung-umsetzung.md).
 Spielwerte sind Startwerte für Spieltests. Gemessenes ist als gemessen gekennzeichnet.
 
 ## Ziel
