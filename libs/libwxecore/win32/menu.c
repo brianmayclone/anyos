@@ -415,6 +415,69 @@ int WIN(GetMenuItemCount, 4) GetMenuItemCount(uintptr_t h) {
     return count;
 }
 
+int __stdcall IsWindow(uintptr_t);
+uintptr_t __stdcall GetMenu(uintptr_t);
+int __stdcall ClientToScreen(uintptr_t, int *);
+int __stdcall GetSystemMetrics(int);
+DISPATCH_IMPORT uintptr_t __stdcall GetDC(uintptr_t);
+DISPATCH_IMPORT int __stdcall ReleaseDC(uintptr_t, uintptr_t);
+int __stdcall GetTextExtentPoint32W(uintptr_t, const u16 *, int, int *);
+
+// WXE presents menu titles in the desktop bar. Windows clients use the
+// logical bar above the client area to size their own windows.
+int WIN(GetMenuItemRect, 16) GetMenuItemRect(uintptr_t window, uintptr_t menu, u32 index, int *rect) {
+    if (!rect) { SetLastError(87); return 0; }
+    if (!IsWindow(window)) { SetLastError(1400); return 0; }
+    if (!menu || GetMenu(window) != menu) { SetLastError(1401); return 0; }
+    int origin[2] = {0, 0};
+    if (!ClientToScreen(window, origin)) return 0;
+    // Snapshot the visible labels before calling GDI outside the tree lock.
+    u16 titles[1024];
+    u32 used = 0;
+    Menu *m = lock_menu(menu);
+    if (!m) return 0;
+    Entry *item = m->items;
+    for (u32 i = 0; i <= index; ++i, item = item->next) {
+        if (!item) { leave_tree(); SetLastError(1456); return 0; }
+        if ((item->type & 0x800) || !item->text || !*item->text) {
+            if (i == index) { leave_tree(); SetLastError(1456); return 0; }
+            continue;
+        }
+        const u16 *s = item->text;
+        while (*s && *s != '\t') {
+            if (*s == '&' && *++s != '&') continue;
+            if (used == 1024) { leave_tree(); SetLastError(122); return 0; }
+            titles[used++] = *s++;
+        }
+        if (used == 1024) { leave_tree(); SetLastError(122); return 0; }
+        titles[used++] = 0;
+    }
+    leave_tree();
+
+    int height = GetSystemMetrics(15); // SM_CYMENU
+    uintptr_t dc = GetDC(0);
+    if (!dc) return 0;
+    int64_t left = origin[0], right = left;
+    for (u32 start = 0, end = 0; end < used; ++end) {
+        if (titles[end]) continue;
+        int extent[2] = {0, 0};
+        if (end > start && !GetTextExtentPoint32W(dc, titles + start, end - start, extent)) {
+            ReleaseDC(0, dc);
+            return 0;
+        }
+        left = right;
+        right += (int64_t)extent[0] + height / 2;
+        start = end + 1;
+    }
+    ReleaseDC(0, dc);
+    if (height <= 0 || origin[1] < INT32_MIN + height || right > INT32_MAX) return 0;
+    rect[0] = (int)left;
+    rect[1] = origin[1] - height;
+    rect[2] = (int)right;
+    rect[3] = origin[1];
+    return 1;
+}
+
 typedef struct {
     u32 size, mask, type, state, id;
     uintptr_t submenu, checked, unchecked, data;

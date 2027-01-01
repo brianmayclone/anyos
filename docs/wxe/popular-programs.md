@@ -49,6 +49,13 @@ erneut geöffnet, die zweite Zeile ergänzt und die Datei neu geladen.
 Beide Prozesse endeten mit Status 0. Alle 35 Bytes einschließlich beider
 CRLF-Zeilenenden stimmten auf der ausgeschalteten Platte.
 
+**Nachtest mit geändertem WXE** auf einer Kopie desselben Kontos.
+Bei beiden Starts der unveränderten portablen Ausgabe zeigte
+`:set lines? columns?` vor dem Maximieren 25 Zeilen und 80 Spalten
+bei 1024 × 768. Beide Zeilen von `VimProbe.txt` waren beim Öffnen sichtbar.
+Beide Prozesse endeten mit Status 0. Die Datei blieb bytegleich.
+Das Setup wurde dabei nicht erneut ausgeführt.
+
 R003, `Firefox Setup 162.0.2.exe`, 97498784 Bytes, Finder 92,9 MB.
 [Mozilla-Sollwert](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA256SUMS)
 `7515c7e2ca5e2fb24a602e28c4c781a603a05c8b456704697832afca17d543e4`.

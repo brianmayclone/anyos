@@ -119,6 +119,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- Windows programs can measure the height of their menu bar when sizing a window. On a 1024 × 768 desktop, gVim now opens with 25 rows instead of two. (#3131)
 - The 64-bit setups of Notepad++, VLC and others suggest and use `C:\Program Files` instead of `C:\Program Files (x86)`. (#3082)
 - A Windows program that asks a window of another program gets its early answer at once instead of waiting until the window has finished its work. (#2815)
 - SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field places the cursor there, and Enter in both fields searches or opens the page (#3022).

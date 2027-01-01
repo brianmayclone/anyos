@@ -24,6 +24,12 @@ LLVM and runs both programs from the guest terminal.
   `WM_INITMENUPOPUP`; the menu is sent again when something changed. A choice
   arrives as `WM_COMMAND`. Windows without a menu keep the menu of the desktop.
   Owner-drawn items and bitmaps are not supported there yet.
+* `GetMenuItemRect` measures visible titles on an attached menu bar by
+  position. It reports the logical single row above the client area in
+  screen coordinates. It uses the system menu height and measures the
+  text without access key markers. These coordinates describe the Windows
+  layout. The desktop draws the actual menu at the top of the screen.
+  Popup menus and owner-drawn sizes are outside this check.
 * `TrackPopupMenu` and `TrackPopupMenuEx` of a PE32+ program open real menus with
   submenus, check and radio marks, keys, access keys and owner-drawn items.
   Several menus can show the same submenu.
