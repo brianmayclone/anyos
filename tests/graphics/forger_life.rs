@@ -735,3 +735,44 @@ fn walkers_leave_prints_in_soft_ground() {
     assert_eq!(grass.prints.len(), count);
     assert_eq!(pass(&mut grass, &w, Sky::default(), LASTS * 0.3), 0);
 }
+
+#[test]
+fn desert_animals_warn_each_player_and_strike_only_once() {
+    let mut world = World::new(1);
+    world.start = (200, 200);
+    let mut chunk = world::Chunk::new();
+    for x in 0..16 {
+        for z in 0..16 {
+            chunk.set(x, 150, z, block::SAND);
+        }
+    }
+    chunk.survey();
+    world.chunks.insert((0, 0), chunk);
+    let who = person(9.48, 8.5);
+    for kind in [Species::Snake, Species::Scorpion] {
+        let mut life = Life::new(3);
+        let id = life.add(kind, [8.5, 151.0, 8.5]).id;
+        assert!(life.care(id, who.id, block::ROPE).is_none());
+        let next = |life: &mut Life, p: Person| life.step(&world, &[p], false, DT).into_iter()
+            .filter(|d| matches!(*d, Deed::Strike { by, .. } if by == kind)).collect::<Vec<_>>();
+        for _ in 0..65 {
+            assert!(next(&mut life, who).is_empty());
+        }
+        assert!(life.creatures[0].nature.rears);
+        let other = Person { id: 2, ..who };
+        for _ in 0..70 {
+            assert!(next(&mut life, other).is_empty());
+        }
+        let strikes: Vec<_> = (0..100).flat_map(|_| next(&mut life, other)).collect();
+        assert!(matches!(strikes.as_slice(), [Deed::Strike { person: 2, damage, .. }] if *damage > 0.0 && *damage < 20.0), "{kind:?} {strikes:?}");
+        for safe in [false, true] {
+            let mut life = Life::new(3);
+            life.add(kind, [8.5, 151.0, 8.5]);
+            if safe { life.spare(who.id); }
+            for _ in 0..120 {
+                assert!(next(&mut life, Person { mortal: safe, ..who }).is_empty());
+                assert!(!life.creatures[0].nature.rears);
+            }
+        }
+    }
+}

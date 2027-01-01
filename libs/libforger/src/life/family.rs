@@ -76,7 +76,7 @@ impl Creature {
     }
 
     fn may_pair(&self) -> bool {
-        self.is_animal() && !matches!(self.species, Species::Wolf | Species::Spider) && !self.species.is_adrift() && !self.is_down() && self.farm.young <= 0.0 && self.farm.carries <= 0.0
+        self.is_animal() && !self.species.is_desert() && !matches!(self.species, Species::Wolf | Species::Spider) && !self.species.is_adrift() && !self.is_down() && self.farm.young <= 0.0 && self.farm.carries <= 0.0
     }
 }
 

@@ -26,6 +26,8 @@ impl Creature {
             Bat => [0.41, 0.17, 0.15, 0.42],
             Olm => [0.10, 0.25, 0.37, 0.16],
             Blindfish => [0.09, 0.18, 0.24, 0.20],
+            Snake => [0.29, 0.68, 0.68, 0.48],
+            Scorpion => [0.25, 0.34, 0.34, 0.36],
             Spider => [0.59, 0.60, 0.50, 0.86],
             Husk => return [0.42, 1.05, 0.58, 1.93],
             // The back boot swings past 0.50 plus the sole with the knee bent.

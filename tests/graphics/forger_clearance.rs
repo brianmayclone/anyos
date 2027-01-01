@@ -37,6 +37,7 @@ mod render {
     mod faces;
     mod figures;
     mod flesh;
+    mod living;
     mod footing;
     mod skin;
     mod sleepers;
@@ -49,6 +50,7 @@ mod render {
         #[derive(Default)]
         pub struct Movers {
             pub vertices: Vec<f32>,
+            pub(super) grains: super::living::Grains,
             pub eye: V3,
             pub(super) skin: super::skin::Skin,
             pub(super) footing: super::footing::Footing,
@@ -70,6 +72,7 @@ mod render {
 
 // Unused player, bed and rope paths in the same rendering modules.
 mod mesh {
+    pub const FLOATS_PER_VERTEX: usize = 10;
     pub fn rope(_: &mut Vec<f32>, _: crate::math::V3, _: crate::math::V3) {
         unreachable!()
     }

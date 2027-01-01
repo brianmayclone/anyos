@@ -30,10 +30,12 @@ pub enum Cause {
     /// Bad air in a cave.
     Air,
     Bees,
+    Snake,
+    Scorpion,
 }
 
 impl Cause {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::Unknown,
         Self::Fall,
         Self::Drowned,
@@ -54,6 +56,8 @@ impl Cause {
         Self::Boar,
         Self::Air,
         Self::Bees,
+        Self::Snake,
+        Self::Scorpion,
     ];
 
     pub fn from_u8(n: u8) -> Option<Self> {
@@ -82,6 +86,8 @@ impl Cause {
             Self::Spider => "Bitten by a spider",
             Self::Boar => "Gored by a boar",
             Self::Air => "Suffocated in bad air",
+            Self::Snake => "Bitten by a snake",
+            Self::Scorpion => "Stung by a scorpion",
             Self::Bees => "Stung by bees",
         }
     }

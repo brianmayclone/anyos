@@ -163,7 +163,11 @@ impl Movers {
                 }
                 self.cuboid(add(at, [0.0, 0.15, 0.0]), &turn, [0.008, 0.05, 0.008], block::COAL_ORE, 0.1, 0x3F);
             }
-            self.creature(c, now);
+            if c.species.is_desert() {
+                self.beast_on(c, now, world);
+            } else {
+                self.creature(c, now);
+            }
         }
         for p in people {
             if self.gaze.misses(p.pos) {

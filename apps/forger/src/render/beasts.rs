@@ -13,6 +13,9 @@ use crate::math::*;
 use crate::textures::{DARK, FUR, HAIR, RED, SHIRT, SKIN, WOOL};
 use crate::world::World;
 
+#[path = "beasts/sun.rs"]
+mod sun;
+
 /// Yellow of beaks and legs.
 const YELLOW: crate::block::Id = SHIRT + 2;
 
@@ -38,6 +41,15 @@ impl Neck {
 
 impl Movers {
     pub fn beast(&mut self, c: &Creature, now: u32) {
+        self.beast_pose(c, now, None);
+    }
+
+    /// The low animals need the ground below the whole body.
+    pub fn beast_on(&mut self, c: &Creature, now: u32, world: &World) {
+        self.beast_pose(c, now, Some(world));
+    }
+
+    fn beast_pose(&mut self, c: &Creature, now: u32, world: Option<&World>) {
         let far = length(sub(c.pos, self.eye));
         let phase = c.stride * 4.2 / c.growth();
         let clock = (now % 628_318) as f32 * 0.001 + c.id as f32 * 1.7;
@@ -69,6 +81,7 @@ impl Movers {
             Species::Deer => self.deer(c, &mut on, &a),
             Species::Boar => self.boar(c, &mut on, &a),
             Species::Wolf => self.wolf(c, &mut on, &a),
+            Species::Snake | Species::Scorpion => self.bask(c, &on, &a, world),
             Species::Spider => self.spider(c, &on, &a),
             Species::Bat | Species::Olm | Species::Blindfish => self.dweller(c, &on, &a),
             _ => self.hare(c, &mut on, &a),
