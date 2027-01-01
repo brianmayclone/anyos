@@ -157,3 +157,51 @@ Die erzeugten Testclips prüfen den Browser
 und die Audioausgabe im Gast. Den Stand der öffentlichen YouTube-Seiten
 und der dortigen Medienanfragen dokumentiert
 [Issue #771](https://github.com/brianmayclone/anyos/issues/771).
+
+## Hardwaredecodierung prüfen (#3124)
+
+Eine Hardwarewiedergabe ist noch nicht belegt. Surf und Video Player öffnen
+weiterhin denselben Decoder in `libvideo`. Die Proben installieren keinen
+Codec und ändern weder die Auswahl der Module noch die Medienunterstützung
+im Browser.
+
+Die native Probe verwendet über `libvulkan_client` den Vulkan-Lader von
+anyOS. Für jede integrierte und diskrete GPU prüft sie die Erweiterungen,
+eine zum Codec passende Warteschlange, Profilgrenzen, Referenzbilder und
+ein auslesbares Zielformat. Für H.264 High und HEVC Main prüft sie NV12,
+für HEVC Main10 P010. Der Versuch mit 1920 × 1088 legt ein Gerät und eine
+[Vulkan-Videositzung](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoSessionCreateInfoKHR.html)
+an und gibt beides wieder frei. Er bindet noch keinen Sitzungsspeicher.
+
+Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
+den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
+Decoderprofil, die Ausgabeformate und Konfigurationen für 1920 × 1080.
+`CreateVideoDecoder` allein weist keine decodierten Bilder nach.
+
+### Tests
+
+```sh
+cargo test --offline --manifest-path libs/libvideo_gpu/Cargo.toml
+python3 tests/graphics/video_decode.py --base build/common-base/current --output build/video-decode
+```
+
+Der erste Test verwendet ein Modell der Vulkan-Aufrufe. Der zweite startet
+eine VM mit Standard-VGA und erwartet, dass beide Programme den fehlenden
+Hardwarepfad erkennen. Das Skript erstellt ein privates Overlay für die
+beiden Programme. Es benötigt die [gemeinsame VM-Basis](compat-vms.md),
+Clang, LLD und llvm-dlltool. Die Ausgaben stehen in `native.log` und
+`wxe.log` im angegebenen Ausgabeordner.
+
+Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
+einen Datenstrom verarbeiten. Nach Abschluss des GPU-Auftrags müssen die
+zurückgelesenen Bilder mit dem vorhandenen Decoder verglichen werden.
+Auch Zeitstempel, verzögerte Bilder am Dateiende, Springen und Nachladen
+in Surf gehören zum Test. Erst danach soll `libvideo::Decoder` automatisch
+einen geeigneten Hardwarepfad wählen.
+
+Am 1. Januar 2027 bestand das Vulkan-Modell sieben Fälle mit jeweils drei
+Profilen. Die Standard-VGA-VM auf Basis `5647ae911dbe` meldete Vulkan
+1.4.305 auf dem CPU-Gerät `10005:0001`. DXGI kennzeichnete den einzigen
+Adapter als Software- oder Remoteadapter. Beide Proben lehnten die Geräte
+vor dem Erstellen einer Sitzung ab. Die Vulkan-Version gilt nur für das
+CPU-Gerät. Auf der VM wurde kein Bild decodiert.

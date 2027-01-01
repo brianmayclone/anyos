@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: MIT
+//! Vulkan Video session discovery. No bitstream is submitted and no decoder
+//! is advertised to applications on the strength of this probe.
+#![no_std]
+extern crate alloc;
+use alloc::{vec, vec::Vec};
+use ash::{khr, vk};
+use core::{ffi::CStr, ptr};
+
+#[cfg(test)]
+mod model;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    AvcHigh,
+    HevcMain,
+    HevcMain10,
+}
+
+#[derive(Clone, Copy)]
+pub struct Adapter {
+    pub vendor: u32,
+    pub device: u32,
+    pub api: u32,
+}
+
+type Result<T> = core::result::Result<T, &'static str>;
+
+#[cfg(target_os = "none")]
+pub fn probe(report: impl FnMut(Adapter, Profile, Result<u32>)) -> Result<()> {
+    let get = libvulkan_client::open().ok_or("no Vulkan loader")?;
+    // SAFETY: libvulkan_client keeps the library open for the process.
+    let entry = unsafe {
+        ash::Entry::from_static_fn(ash::StaticFn {
+            get_instance_proc_addr: core::mem::transmute::<
+                libvulkan_client::GetInstanceProcAddr,
+                vk::PFN_vkGetInstanceProcAddr,
+            >(get),
+        })
+    };
+    inspect(&entry, report)
+}
+
+/// One diagnostic session per adapter and profile. Ok(family) only means
+/// that a session could be created and destroyed, without binding memory.
+pub fn inspect(
+    entry: &ash::Entry,
+    mut report: impl FnMut(Adapter, Profile, Result<u32>),
+) -> Result<()> {
+    let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
+    unsafe {
+        let instance = entry
+            .create_instance(
+                &vk::InstanceCreateInfo::default().application_info(&app),
+                None,
+            )
+            .map_err(|_| "vkCreateInstance failed")?;
+        let devices = instance
+            .enumerate_physical_devices()
+            .map_err(|_| "enumeration failed");
+        if let Ok(cards) = &devices {
+            for &card in cards {
+                let p = instance.get_physical_device_properties(card);
+                let adapter = Adapter {
+                    vendor: p.vendor_id,
+                    device: p.device_id,
+                    api: p.api_version,
+                };
+                for profile in [Profile::AvcHigh, Profile::HevcMain, Profile::HevcMain10] {
+                    let result = if matches!(
+                        p.device_type,
+                        vk::PhysicalDeviceType::DISCRETE_GPU
+                            | vk::PhysicalDeviceType::INTEGRATED_GPU
+                    ) {
+                        check(entry, &instance, card, p.api_version, profile)
+                    } else {
+                        Err("not an integrated or discrete GPU")
+                    };
+                    report(adapter, profile, result);
+                }
+            }
+        }
+        instance.destroy_instance(None);
+        devices.map(|_| ())
+    }
+}
+
+unsafe fn check(
+    entry: &ash::Entry,
+    instance: &ash::Instance,
+    card: vk::PhysicalDevice,
+    api: u32,
+    codec: Profile,
+) -> Result<u32> {
+    if api < vk::API_VERSION_1_1 {
+        return Err("Vulkan 1.1 required");
+    }
+    let extensions = instance
+        .enumerate_device_extension_properties(card)
+        .map_err(|_| "cannot read extensions")?;
+    let avc = codec == Profile::AvcHigh;
+    let mut names = vec![
+        khr::video_queue::NAME,
+        khr::video_decode_queue::NAME,
+        if avc {
+            khr::video_decode_h264::NAME
+        } else {
+            khr::video_decode_h265::NAME
+        },
+    ];
+    if api < vk::API_VERSION_1_3 {
+        names.push(khr::synchronization2::NAME);
+    }
+    for &name in &names {
+        if !extensions
+            .iter()
+            .any(|e| e.extension_name_as_c_str() == Ok(name))
+        {
+            return Err(name.to_str().unwrap_or("missing extension"));
+        }
+    }
+    for name in [
+        c"vkGetPhysicalDeviceQueueFamilyProperties2",
+        c"vkGetPhysicalDeviceVideoCapabilitiesKHR",
+        c"vkGetPhysicalDeviceVideoFormatPropertiesKHR",
+    ] {
+        if entry
+            .get_instance_proc_addr(instance.handle(), name.as_ptr())
+            .is_none()
+        {
+            return Err("missing video query");
+        }
+    }
+    let op = if avc {
+        vk::VideoCodecOperationFlagsKHR::DECODE_H264
+    } else {
+        vk::VideoCodecOperationFlagsKHR::DECODE_H265
+    };
+    let count = instance.get_physical_device_queue_family_properties2_len(card);
+    let mut video = vec![vk::QueueFamilyVideoPropertiesKHR::default(); count];
+    let mut props: Vec<_> = video
+        .iter_mut()
+        .map(|v| vk::QueueFamilyProperties2::default().push_next(v))
+        .collect();
+    instance.get_physical_device_queue_family_properties2(card, &mut props);
+    let queues: Vec<_> = props
+        .into_iter()
+        .map(|p| p.queue_family_properties)
+        .collect();
+    let family = queues
+        .iter()
+        .zip(video)
+        .position(|(q, v)| {
+            q.queue_count > 0
+                && q.queue_flags.contains(vk::QueueFlags::VIDEO_DECODE_KHR)
+                && v.video_codec_operations.contains(op)
+        })
+        .ok_or("no codec decode queue")? as u32;
+
+    let ten = codec == Profile::HevcMain10;
+    let depth = if ten {
+        vk::VideoComponentBitDepthFlagsKHR::TYPE_10
+    } else {
+        vk::VideoComponentBitDepthFlagsKHR::TYPE_8
+    };
+    let format = if ten {
+        vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16
+    } else {
+        vk::Format::G8_B8R8_2PLANE_420_UNORM
+    };
+    let mut h264 = vk::VideoDecodeH264ProfileInfoKHR::default()
+        .std_profile_idc(100)
+        .picture_layout(vk::VideoDecodeH264PictureLayoutFlagsKHR::PROGRESSIVE);
+    let mut h265 =
+        vk::VideoDecodeH265ProfileInfoKHR::default().std_profile_idc(if ten { 2 } else { 1 });
+    let base = vk::VideoProfileInfoKHR::default()
+        .video_codec_operation(op)
+        .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
+        .luma_bit_depth(depth)
+        .chroma_bit_depth(depth);
+    let profile = if avc {
+        base.push_next(&mut h264)
+    } else {
+        base.push_next(&mut h265)
+    };
+    let queries = khr::video_queue::Instance::new(entry, instance);
+    let mut common = vk::VideoDecodeCapabilitiesKHR::default();
+    let mut avc_caps = vk::VideoDecodeH264CapabilitiesKHR::default();
+    let mut hevc_caps = vk::VideoDecodeH265CapabilitiesKHR::default();
+    let caps = vk::VideoCapabilitiesKHR::default().push_next(&mut common);
+    let mut caps = if avc {
+        caps.push_next(&mut avc_caps)
+    } else {
+        caps.push_next(&mut hevc_caps)
+    };
+    (queries.fp().get_physical_device_video_capabilities_khr)(card, &profile, &mut caps)
+        .result()
+        .map_err(|_| "unsupported video profile")?;
+    let extent = vk::Extent2D {
+        width: 1920,
+        height: 1088,
+    };
+    if caps.min_coded_extent.width > extent.width
+        || caps.min_coded_extent.height > extent.height
+        || caps.max_coded_extent.width < extent.width
+        || caps.max_coded_extent.height < extent.height
+        || caps.max_dpb_slots < 2
+        || caps.max_active_reference_pictures < 1
+    {
+        return Err("extent or reference limits");
+    }
+    let header = caps.std_header_version;
+    use vk::{ImageUsageFlags as Usage, VideoDecodeCapabilityFlagsKHR as Mode};
+    let dst = Usage::VIDEO_DECODE_DST_KHR | Usage::TRANSFER_SRC;
+    let dpb = Usage::VIDEO_DECODE_DPB_KHR;
+    let supports = |usage| {
+        let mut list =
+            vk::VideoProfileListInfoKHR::default().profiles(core::slice::from_ref(&profile));
+        let info = vk::PhysicalDeviceVideoFormatInfoKHR::default()
+            .image_usage(usage)
+            .push_next(&mut list);
+        let query = queries.fp().get_physical_device_video_format_properties_khr;
+        let mut count = 0;
+        if query(card, &info, &mut count, ptr::null_mut()) != vk::Result::SUCCESS
+            || !(1..=256).contains(&count)
+        {
+            return false;
+        }
+        let mut formats = vec![vk::VideoFormatPropertiesKHR::default(); count as usize];
+        query(card, &info, &mut count, formats.as_mut_ptr()) == vk::Result::SUCCESS
+            && formats.iter().take(count as usize).any(|p| {
+                p.format == format
+                    && p.image_type == vk::ImageType::TYPE_2D
+                    && p.image_tiling == vk::ImageTiling::OPTIMAL
+                    && p.image_usage_flags.contains(usage)
+            })
+    };
+    if !(common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE) && supports(dst | dpb)
+        || common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT) && supports(dst) && supports(dpb))
+    {
+        return Err("no readable output and reference format");
+    }
+    let info = vk::VideoSessionCreateInfoKHR::default()
+        .queue_family_index(family)
+        .video_profile(&profile)
+        .picture_format(format)
+        .max_coded_extent(extent)
+        .reference_picture_format(format)
+        .max_dpb_slots(2)
+        .max_active_reference_pictures(1)
+        .std_header_version(&header);
+    session(instance, card, family, &names, &info)?;
+    Ok(family)
+}
+
+unsafe fn session(
+    instance: &ash::Instance,
+    card: vk::PhysicalDevice,
+    family: u32,
+    names: &[&CStr],
+    info: &vk::VideoSessionCreateInfoKHR<'_>,
+) -> Result<()> {
+    let queues = [vk::DeviceQueueCreateInfo::default()
+        .queue_family_index(family)
+        .queue_priorities(&[1.0])];
+    let names: Vec<_> = names.iter().map(|n| n.as_ptr()).collect();
+    let create = vk::DeviceCreateInfo::default()
+        .queue_create_infos(&queues)
+        .enabled_extension_names(&names);
+    let device = instance
+        .create_device(card, &create, None)
+        .map_err(|_| "vkCreateDevice failed")?;
+    let result = if [c"vkCreateVideoSessionKHR", c"vkDestroyVideoSessionKHR"]
+        .iter()
+        .any(|n| {
+            instance
+                .get_device_proc_addr(device.handle(), n.as_ptr())
+                .is_none()
+        }) {
+        Err("missing video session command")
+    } else {
+        let video = khr::video_queue::Device::new(instance, &device);
+        let mut handle = vk::VideoSessionKHR::null();
+        (video.fp().create_video_session_khr)(device.handle(), info, ptr::null(), &mut handle)
+            .result()
+            .map_err(|_| "vkCreateVideoSessionKHR failed")
+            .map(|()| (video.fp().destroy_video_session_khr)(device.handle(), handle, ptr::null()))
+    };
+    device.destroy_device(None);
+    result
+}

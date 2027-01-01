@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Check native and WXE video decoder discovery in one standard VGA guest."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "compat"))
+from common_base import ROOT, overlay
+from guest_probe import build_probe
+from linux_gui import boot
+from run import check, guest_diagnostics
+
+
+def run(args, work):
+    check(not os.environ.get("GUEST_SCREEN"), "Unset GUEST_SCREEN for standard VGA")
+    base = args.base.resolve(strict=True)
+    commit = json.loads((base / "manifest.json").read_text())["commit"]
+    print("Baseline", commit, flush=True)
+    native = build_probe(work, base / "buildsystem/anyelf", HERE / "video_decode/main.rs",
+                         "videodecode", libraries=("libvideo_gpu",))
+    windows = work / "video11.exe"
+    subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
+    disk = work / "video.qcow2"
+    overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe")])
+    args.output.mkdir(parents=True, exist_ok=True)
+    with boot(args, disk, fresh=True, cpus=2) as guest:
+        inventory = guest.command("videodecode")
+        (args.output / "native.log").write_bytes(inventory)
+        guest.command("wxe setup")
+        d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
+        (args.output / "wxe.log").write_bytes(d3d)
+    check(b"VIDEO inventory complete" in inventory, "Native inventory did not finish")
+    check(b"VIDEO unavailable" not in inventory and
+          b"VIDEO skipped not an integrated or discrete GPU" in inventory,
+          "Vulkan did not enumerate the software device")
+    sessions = [line for line in inventory.splitlines() if b"VIDEO session=" in line]
+    check(sessions and all(line.endswith(b"VIDEO session=none") for line in sessions),
+          f"Expected no native decoder session on standard VGA, got {sessions!r}")
+    check(b"VIDEO11 unavailable decoded=0" in d3d and b"VIDEO11 created" not in d3d,
+          "Expected no Direct3D 11 decoder on standard VGA")
+    check(b"VIDEO11 end of adapters" in d3d and b"VIDEO11 vendor" in d3d and
+          any(marker in d3d for marker in (b"remote or software adapter skipped",
+              b"unidentified or basic renderer skipped", b"WXE card path inactive or unknown")),
+          "DXGI did not report a known fallback adapter")
+    diagnostics = guest_diagnostics(guest.log.read_bytes())
+    check(not diagnostics, f"Guest diagnostics {diagnostics!r}")
+    print("PASS standard VGA reports no native or WXE decoder session")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--base", type=Path, default=ROOT / "current")
+    cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--qemu", default="qemu-system-x86_64")
+    cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    with tempfile.TemporaryDirectory() as tmp:
+        run(cli.parse_args(), Path(tmp))

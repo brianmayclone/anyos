@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: MIT
+//! Host-only Vulkan dispatch. No driver, GPU or decoded picture is involved.
+extern crate std;
+use ash::vk::{self, Handle};
+use core::{
+    cell::RefCell,
+    ffi::{c_char, CStr},
+    mem,
+};
+use std::string::String;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Case {
+    Cpu,
+    Extension,
+    Queue,
+    Caps,
+    Format,
+    Session,
+    Ready,
+}
+
+std::thread_local! {
+    static STATE: RefCell<(Case, String)> = const { RefCell::new((Case::Ready, String::new())) };
+}
+
+fn event(c: char) -> Case {
+    STATE.with(|s| {
+        let mut state = s.borrow_mut();
+        state.1.push(c);
+        state.0
+    })
+}
+
+type Alloc = *const vk::AllocationCallbacks<'static>;
+
+unsafe extern "system" fn instance(
+    _: *const vk::InstanceCreateInfo,
+    _: Alloc,
+    out: *mut vk::Instance,
+) -> vk::Result {
+    event('I');
+    *out = vk::Instance::from_raw(1);
+    vk::Result::SUCCESS
+}
+unsafe extern "system" fn drop_instance(_: vk::Instance, _: Alloc) {
+    event('i');
+}
+
+unsafe extern "system" fn devices(
+    _: vk::Instance,
+    count: *mut u32,
+    out: *mut vk::PhysicalDevice,
+) -> vk::Result {
+    if !out.is_null() && *count > 0 {
+        *out = vk::PhysicalDevice::from_raw(2);
+    }
+    *count = 1;
+    vk::Result::SUCCESS
+}
+
+unsafe extern "system" fn properties(
+    _: vk::PhysicalDevice,
+    out: *mut vk::PhysicalDeviceProperties,
+) {
+    out.write(vk::PhysicalDeviceProperties {
+        api_version: vk::API_VERSION_1_3,
+        device_type: if event('P') == Case::Cpu {
+            vk::PhysicalDeviceType::CPU
+        } else {
+            vk::PhysicalDeviceType::DISCRETE_GPU
+        },
+        ..Default::default()
+    });
+}
+
+unsafe extern "system" fn extensions(
+    _: vk::PhysicalDevice,
+    _: *const c_char,
+    count: *mut u32,
+    out: *mut vk::ExtensionProperties,
+) -> vk::Result {
+    let names = [
+        vk::KHR_VIDEO_QUEUE_NAME,
+        vk::KHR_VIDEO_DECODE_QUEUE_NAME,
+        vk::KHR_VIDEO_DECODE_H264_NAME,
+        vk::KHR_VIDEO_DECODE_H265_NAME,
+    ];
+    let available = if event('E') == Case::Extension {
+        &names[1..]
+    } else {
+        &names[..]
+    };
+    if !out.is_null() {
+        for (i, name) in available.iter().take(*count as usize).enumerate() {
+            out.add(i).write(
+                vk::ExtensionProperties::default()
+                    .extension_name(name)
+                    .unwrap(),
+            );
+        }
+    }
+    *count = available.len() as u32;
+    vk::Result::SUCCESS
+}
+
+unsafe extern "system" fn queues(
+    _: vk::PhysicalDevice,
+    count: *mut u32,
+    out: *mut vk::QueueFamilyProperties2,
+) {
+    let available = event('Q') != Case::Queue;
+    if !out.is_null() {
+        for i in 0..(*count).min(2) {
+            let item = &mut *out.add(i as usize);
+            item.queue_family_properties.queue_count = 1;
+            item.queue_family_properties.queue_flags = vk::QueueFlags::GRAPHICS;
+            if i == 1 && available {
+                item.queue_family_properties.queue_flags = vk::QueueFlags::VIDEO_DECODE_KHR;
+                let next = item.p_next.cast::<vk::QueueFamilyVideoPropertiesKHR>();
+                if !next.is_null()
+                    && (*next).s_type == vk::StructureType::QUEUE_FAMILY_VIDEO_PROPERTIES_KHR
+                {
+                    (*next).video_codec_operations = vk::VideoCodecOperationFlagsKHR::DECODE_H264
+                        | vk::VideoCodecOperationFlagsKHR::DECODE_H265;
+                }
+            }
+        }
+    }
+    *count = 2;
+}
+
+unsafe extern "system" fn capabilities(
+    _: vk::PhysicalDevice,
+    _: *const vk::VideoProfileInfoKHR,
+    out: *mut vk::VideoCapabilitiesKHR,
+) -> vk::Result {
+    if event('C') == Case::Caps {
+        return vk::Result::ERROR_FEATURE_NOT_PRESENT;
+    }
+    (*out).max_coded_extent = vk::Extent2D {
+        width: 1920,
+        height: 1088,
+    };
+    (*out).max_dpb_slots = 2;
+    (*out).max_active_reference_pictures = 1;
+    let mut node = (*out).p_next.cast::<vk::BaseOutStructure>();
+    while !node.is_null() {
+        if (*node).s_type == vk::StructureType::VIDEO_DECODE_CAPABILITIES_KHR {
+            (*node.cast::<vk::VideoDecodeCapabilitiesKHR>()).flags =
+                vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE;
+        }
+        node = (*node).p_next;
+    }
+    vk::Result::SUCCESS
+}
+
+unsafe extern "system" fn formats(
+    _: vk::PhysicalDevice,
+    _: *const vk::PhysicalDeviceVideoFormatInfoKHR,
+    count: *mut u32,
+    out: *mut vk::VideoFormatPropertiesKHR,
+) -> vk::Result {
+    if event('F') == Case::Format {
+        return vk::Result::ERROR_FORMAT_NOT_SUPPORTED;
+    }
+    let choices = [
+        vk::Format::G8_B8R8_2PLANE_420_UNORM,
+        vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
+    ];
+    if !out.is_null() {
+        for (i, format) in choices.into_iter().take(*count as usize).enumerate() {
+            let item = &mut *out.add(i);
+            item.format = format;
+            item.image_type = vk::ImageType::TYPE_2D;
+            item.image_tiling = vk::ImageTiling::OPTIMAL;
+            item.image_usage_flags = vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR
+                | vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR
+                | vk::ImageUsageFlags::TRANSFER_SRC;
+        }
+    }
+    *count = 2;
+    vk::Result::SUCCESS
+}
+
+unsafe extern "system" fn device(
+    _: vk::PhysicalDevice,
+    info: *const vk::DeviceCreateInfo,
+    _: Alloc,
+    out: *mut vk::Device,
+) -> vk::Result {
+    if (*info).queue_create_info_count != 1
+        || (*(*info).p_queue_create_infos).queue_family_index != 1
+    {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    }
+    event('D');
+    *out = vk::Device::from_raw(3);
+    vk::Result::SUCCESS
+}
+unsafe extern "system" fn drop_device(_: vk::Device, _: Alloc) {
+    event('d');
+}
+
+unsafe extern "system" fn session(
+    _: vk::Device,
+    info: *const vk::VideoSessionCreateInfoKHR,
+    _: Alloc,
+    out: *mut vk::VideoSessionKHR,
+) -> vk::Result {
+    if event('S') == Case::Session || (*info).queue_family_index != 1 {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    }
+    *out = vk::VideoSessionKHR::from_raw(4);
+    vk::Result::SUCCESS
+}
+unsafe extern "system" fn drop_session(_: vk::Device, _: vk::VideoSessionKHR, _: Alloc) {
+    event('s');
+}
+
+unsafe extern "system" fn device_proc(
+    _: vk::Device,
+    name: *const c_char,
+) -> vk::PFN_vkVoidFunction {
+    proc(vk::Instance::null(), name)
+}
+
+unsafe extern "system" fn proc(_: vk::Instance, name: *const c_char) -> vk::PFN_vkVoidFunction {
+    let address = match CStr::from_ptr(name).to_bytes() {
+        b"vkCreateInstance" => instance as *const (),
+        b"vkDestroyInstance" => drop_instance as *const (),
+        b"vkEnumeratePhysicalDevices" => devices as *const (),
+        b"vkGetPhysicalDeviceProperties" => properties as *const (),
+        b"vkEnumerateDeviceExtensionProperties" => extensions as *const (),
+        b"vkGetPhysicalDeviceQueueFamilyProperties2" => queues as *const (),
+        b"vkGetPhysicalDeviceVideoCapabilitiesKHR" => capabilities as *const (),
+        b"vkGetPhysicalDeviceVideoFormatPropertiesKHR" => formats as *const (),
+        b"vkCreateDevice" => device as *const (),
+        b"vkGetDeviceProcAddr" => device_proc as *const (),
+        b"vkDestroyDevice" => drop_device as *const (),
+        b"vkCreateVideoSessionKHR" => session as *const (),
+        b"vkDestroyVideoSessionKHR" => drop_session as *const (),
+        _ => return None,
+    };
+    Some(mem::transmute::<*const (), unsafe extern "system" fn()>(
+        address,
+    ))
+}
+
+#[test]
+fn discovery_and_release() {
+    for case in [
+        Case::Cpu,
+        Case::Extension,
+        Case::Queue,
+        Case::Caps,
+        Case::Format,
+        Case::Session,
+        Case::Ready,
+    ] {
+        STATE.with(|s| *s.borrow_mut() = (case, String::new()));
+        let entry = unsafe {
+            ash::Entry::from_static_fn(ash::StaticFn {
+                get_instance_proc_addr: proc,
+            })
+        };
+        let mut seen = [0; 3];
+        super::inspect(&entry, |_, profile, result| {
+            seen[match profile {
+                super::Profile::AvcHigh => 0,
+                super::Profile::HevcMain => 1,
+                super::Profile::HevcMain10 => 2,
+            }] += 1;
+            if case == Case::Ready {
+                assert_eq!(result, Ok(1));
+            } else {
+                assert!(result.is_err(), "{case:?}");
+            }
+        })
+        .unwrap();
+        assert_eq!(seen, [1; 3], "{case:?}");
+        let events = STATE.with(|s| s.borrow().1.clone());
+        let resources: String = events.chars().filter(|c| "IiDdSs".contains(*c)).collect();
+        let expected = match case {
+            Case::Ready => "IDSsdDSsdDSsdi",
+            Case::Session => "IDSdDSdDSdi",
+            _ => "Ii",
+        };
+        assert_eq!(resources, expected, "{case:?} {events}");
+        match case {
+            Case::Cpu | Case::Extension | Case::Queue => assert!(!events.contains('C')),
+            Case::Caps => assert!(events.contains('C') && !events.contains('F')),
+            Case::Format => assert!(events.contains('F')),
+            _ => {}
+        }
+    }
+}
