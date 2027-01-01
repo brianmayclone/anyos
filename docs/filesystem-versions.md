@@ -9,7 +9,7 @@ Off until power-failure, full-disk and speed tests pass. Code: `kernel/src/fs/ex
 `/.anyos-versions` (hidden, system, mode of root) has 16 folders `0` to `f`. A version is a normal exFAT file in
 there, `HHHHHHHH.SSSSSSSS`: history and sequence number. It owns its clusters alone, so Windows, Linux and
 fsck see a valid volume and never reuse them. Its entry keeps owner, mode and time of change of the content.
-The access time says when it became a version. `links::hidden` also covers this folder, for every layer.
+The access time says when it became a version. `links::hidden` covers this folder for every layer, from the mount on and also if it does not exist.
 
 The file names its history in reserved bytes 16 to 19 of its stream entry (0: none). The number always has its top bit
 set: `recover_links` reads these bytes of a half stored name as a cluster, and no cluster has such a number. A rename, a moved folder and the
@@ -27,13 +27,21 @@ Two entries never own one chain, no extra flush is needed, and step 1 does not d
 file. After 1: new file. Between 1 and 2 the version is lost and its clusters stay marked as used, as with a
 deleted file today. If step 2 fails, the chain is freed. Saving never fails because of a version.
 
+The raw medium is valid after every cut, without a repair at mount: that is why the version entry never comes first. The promise "old or new" holds for
+one rename. A program that empties a file and writes it again does two changes, and overwriting several sectors was never one step. Both stay
+as they are today, also if there is no room for a version. Then the version is what brings the old content back.
+
 | Change | What happens |
 | --- | --- |
 | Rename over the file, open with truncation, truncate to 0 | Hand over the chain, no copy |
 | Overwrite inside, shorten, up to 4 MiB | Copy the old content once per edit, before the first change |
 | The same for larger files | Delta: only the blocks (64 KiB) about to change, and the old size |
+| Replaced while somebody has it open | `keep_open` made it an object of `.anyos-links`. The chain is handed over in `release_objects`, after the last close |
 | Append | No version, the old content is still there |
 | Delete | The history goes too. The trash is a rename and keeps it |
+
+`write_detached` secures the old content while it holds the gate of the file, after `settle_overwriters` and before it gives the gate up for a
+direct overwrite. Chains of swap files (`pinned_swap`, `unwritten`) are never handed over.
 
 A copy gets its entry after its data, so it needs no flush: without the entry there is no version. A delta reads the rest from the next newer
 version or the file. It is marked open, durable before the first change, and closed once its blocks are durable. An open delta found at
@@ -47,11 +55,12 @@ was removed or renamed. A new file of that name **and the same owner** takes it 
 `free_clusters` stays the real number and decides about allocation. `free_clusters_shared` and `fs_stats` report it **plus all
 clusters that can be reclaimed**, so every layer shows versions as free space. They count for no folder and no user.
 
-- All allocations ask `ensure_free(n)`. It runs under the volume lock that the caller holds, takes no other lock of the VFS and
+- `alloc_cluster`, `alloc_clusters` and `truncate_open_file_to` ask `ensure_free(n)` before they look at `free_clusters`. It runs under the volume lock that the caller holds, takes no other lock of the VFS and
   never allocates itself (the store drops a version rather than reclaim for it).
-- It removes the oldest versions first, in batches of at least 256 MiB or everything, then one `make_room`. Clusters are given out only
+- It removes the oldest versions first, beginning with the user whose versions take the most, so nobody can push out those of others. It works in batches of at least 256 MiB or everything, then one `make_room`. Clusters are given out only
   after the medium has forgotten the entry. Only then `NoSpace`.
 - A background step keeps 1 % (64 MiB to 2 GiB) really free, so a writer rarely waits for that flush.
+- A removed version leaves the reclaimable number before `free_when_forgotten` adds it to `free_clusters`. `make_room` itself removes no versions.
 - Not reclaimable and not reported as free: update copies, and versions that are open.
 
 ## What is kept
@@ -59,23 +68,25 @@ clusters that can be reclaimed**, so every layer shows versions as free space. T
 One version per edit: none if the newest is younger than 60 seconds. Then all for an hour, one per hour for a day, one per day for 30
 days. At most 100 per file, 10 % of the volume in total, files up to 1 GiB. Scope: system volume, below `/Users`. Left out: names that
 start with a dot or `~`, `Library`, `AppData`, `node_modules`, `target`; temporary, log, database and virtual disk
-files by extension; files with several names; swap. Values: `system/kernel/versions/*` in confd, set by `init`. The VFS decides by
+files by extension; everything in a `protected::scope`; files with several names; swap. Values: `system/kernel/versions/*` in confd, set by `init`. The VFS decides by
 path and passes the answer down, the file system knows no paths of users.
 
 ## Rights
 
 Every call names the **file**, never a version. It passes the same checks as opening that file now: reading to list and open, writing to
-restore and delete. So later changes of its rights count. A file that replaces one of **another owner** does not take over the history;
+restore and delete. So later changes of its rights count. Reading a version needs **its own** stored rights as well: a private file that was
+emptied and then shared does not show what it had before. `give` and `adopt` change the versions together with the file. Restoring is a
+normal write through the VFS with all its checks, keeps the present owner and mode, and never brings setuid back. A file that replaces one of **another owner** does not take over the history;
 it is deleted. Otherwise the new owner could read old contents of somebody else. Update copies are for root only.
 
 ## Interface
 
-One system call, `SYS_FILE_VERSIONS(op, a, b, c)`; Rust: `anyos_std::fs::versions`. Errors as for files.
+One system call, `SYS_FILE_VERSIONS(op, a, b, c)`; Rust: `anyos_std::fs::versions`. Errors as for files; a version that is gone is `NotFound`.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
 | 1 LIST | path, buffer, bytes | Number of versions, newest first. Records of 32 bytes: `id u64, size u64, modified u64, saved u64` (Unix seconds) |
-| 2 OPEN | path, pointer to id | Descriptor, read only. The version is not reclaimed while it is open |
+| 2 OPEN | path, pointer to id | Descriptor, read only. The version is not reclaimed while it is open. Programs that need a path get a copy in the private temporary folder |
 | 3 RESTORE | path, pointer to id | The present content becomes a version first. Copy in the store, then rename over the file |
 | 4 DELETE | path, pointer to id (0: all) | |
 | 5 SETTINGS | pointer, bytes | Root. The `Settings` structure, `enabled` first |
@@ -86,7 +97,8 @@ One system call, `SYS_FILE_VERSIONS(op, a, b, c)`; Rust: `anyos_std::fs::version
 
 Update copies are `/.anyos-versions/u/GGGGGGGG/IIIIIIII`. The journal of `libupdate` knows which path has which index and which files were
 new. `publish` calls KEEP where it deletes `.au-old` today; the confirmed start calls DROP; recovery calls PUT_BACK. All
-three are single renames or removals, so the journal can repeat them. The update checks the space for the new files before it begins. The kernel on
+three are single renames or removals, so the journal can repeat them. Groups belong to the volume of `path`, so the offline update uses the same calls below its mount point. A group stays over restarts
+until DROP. Its state and the list of new files are a durable file of `libupdate`. The update checks the space for the new files before it begins. The kernel on
 the boot volume (FAT) keeps its own backup.
 
 ## Parts and tests
