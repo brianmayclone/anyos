@@ -4,6 +4,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 typedef struct { NSUInteger w, h, d; } Extent; typedef struct { NSUInteger x, y, z; Extent size; } Box; typedef struct { double r, g, b, a; } Clear;
@@ -350,6 +351,13 @@ static void samples(id<Metal> d, id<Metal> queue) {
   const float *v = [out contents]; int plain = 0, marked = 0, mixed = 0, wrong = 0; for (int p = 0; p < 64; p++) { int in = 0; for (int s = 0; s < 4; s++) { const float *g = v + (p * 4 + s) * 4; if (g[0] == 15 && g[1] == 0 && g[2] == 5) in++; else if (g[0] != 7 || g[1] != 7 || g[2] != 5) wrong++; } if (!in) plain++; else if (in == 4) marked++; else mixed++; }
   check(!wrong && plain > 8 && marked > 8 && mixed > 3, "each sample of a target"); if (wrong || !mixed) printf("%d wrong, %d plain, %d marked, %d mixed: %g %g %g\n", wrong, plain, marked, mixed, v[0], v[1], v[2]);
 }
+// Without memory there is no buffer and no texture. Afterwards there are again.
+static void scarce(id<Metal> d) {
+  MTLTextureDescriptor *x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:4096 height:4096 mipmapped:NO]; x.usage = 5; x.storageMode = 2;
+  struct rlimit old, none; getrlimit(RLIMIT_AS, &old); none = old; none.rlim_cur = 1 << 20; if (setrlimit(RLIMIT_AS, &none)) { printf("no limit for the memory, not tested\n"); return; }
+  id<Metal> b = [d newBufferWithLength:200 << 20 options:0], t = [d newTextureWithDescriptor:x]; setrlimit(RLIMIT_AS, &old); check(!b && !t, "nothing without memory");
+  b = [d newBufferWithLength:200 << 20 options:0]; t = [d newTextureWithDescriptor:x]; check(b && t && [b contents] && !*(char *)[b contents], "memory again");
+}
 // A kernel for the tiles of a pass, between drawing: it sees what was drawn, and what comes later sees its pixels.
 static NSString *const turning = @R"(
 #include <metal_stdlib>
@@ -492,7 +500,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); samples(d, queue); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); together(d, queue); only_card(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); samples(d, queue); scarce(d); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); together(d, queue); only_card(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;
