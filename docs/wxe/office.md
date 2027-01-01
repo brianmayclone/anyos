@@ -52,6 +52,41 @@ without a guest terminal or a manual copy into drive C.
 - We saved the German 32-bit download as `OfficeSetup für Access (1).exe`.
   Finder and Surf displayed the same name.
 
+## Office files in Downloads on 1 January 2027
+
+We started each original German x64 Office program twice in one offline
+guest. We passed a file in `C:/Users/root/Downloads/` to the executable
+with `wxe run`. The inputs were synthetic files placed in Downloads before
+boot. This checks opening by path. It does not exercise browser downloads
+or Finder associations. The guest used a disposable overlay of an existing
+installation, the rescue desktop and no Office account. The kernel, WXE,
+WXE UI and compositor were built from `502ea39c8c` with additional runtime
+files from `5647ae911dbe`. We did not independently verify the Office
+build number in this run.
+
+| Application | First open | After closing the window and opening the same file again |
+| --- | --- | --- |
+| Word | `word.docx` showed the title “word”, “January Word 3136”, three words and page 1 of 1. | The text and page count appeared again. Both processes exited with code 0. |
+| Excel | `excel.xlsx` showed “January” and “Excel” in row 1 and 3136 and 7 in row 2. | The same four cells appeared again. Both processes exited with code 0. |
+| PowerPoint | `slide.pptx` showed one slide with three text boxes. The [title](https://github.com/brianmayclone/anyos/issues/3176) was “Downloadsslide.pptx”. | A new process offered a read-only copy. It showed the slide and a separate document lock warning. |
+
+In PowerPoint we returned from print preview with Escape and closed the
+window with Alt+F4. The next launch from a second terminal tab encountered
+sharing violation 32 on `~$slide.pptx`. We closed the read-only window with
+its title bar button. Both processes still accumulated samples when the
+test ended. This [lock after closing](https://github.com/brianmayclone/anyos/issues/3175)
+is distinct from [the automation case](https://github.com/brianmayclone/anyos/issues/2679)
+where a new process did not start.
+
+All three applications reported an expired trial and disabled editing.
+We could only reopen the original files. Saving changes remains untested.
+Ctrl+P reported [no installed printers](https://github.com/brianmayclone/anyos/issues/2247)
+in all three applications. Word and PowerPoint showed a preview. Excel
+said preview was unavailable. The printer selector showed a
+[digit 6](https://github.com/brianmayclone/anyos/issues/3174) at its right
+edge. There was no PDF printer, so no printed PDF to reopen. The earlier
+PDF export results below cover a different operation.
+
 ## Word startup and App-V reads on 30 December 2026
 
 We compared WXE at `9f9a86548be4` (A) with a private experiment (B) that
@@ -194,11 +229,11 @@ and the PowerPoint automation failure above.
 
 **Word reaches the document window.** The German x64 build displays a blank page,
 the ribbon and the status bar. The Insert tab now lays out multi-line labels
-[around inline icons](../../libs/libwxecore/dwrite_layout.h). In the latest
-[File → Open test](https://github.com/brianmayclone/anyos/issues/1528),
-selecting **Browse** left the window open. The file picker still did not appear.
-[Existing DOCX, RTF and TXT files](https://github.com/brianmayclone/anyos/issues/1202)
-failed to open. Editing and saving a document remain unverified.
+[around inline icons](../../libs/libwxecore/dwrite_layout.h). The earlier
+[Browse failure](https://github.com/brianmayclone/anyos/issues/2455)
+was fixed. The [additional choice on the Open button](https://github.com/brianmayclone/anyos/issues/1528)
+and the [RTF check](https://github.com/brianmayclone/anyos/issues/1202)
+remain open.
 
 [![Word showing the German Open view on the anyOS desktop](../../assets/screenshots/anyos-word-open-wxe.png)](../../assets/screenshots/anyos-word-open-wxe.png)
 
