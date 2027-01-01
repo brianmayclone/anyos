@@ -54,7 +54,7 @@ if command -v clang lld-link llvm-dlltool >/dev/null; then
 else
     echo "NOT RUN: exceptions of a driver, which needs clang and lld-link"
 fi
-for name in registers access asked wddm wddm_process wddm_events wddm_relations wddm_threads wddm_stack wddm_forward wddm_keys vidpn rtl firmware callbacks registerlist cardlists wddm_dpc etw wddm_unload wddm_handles; do
+for name in registers access asked wddm wddm_process trace wddm_events wddm_relations wddm_threads wddm_stack wddm_forward wddm_keys vidpn rtl firmware callbacks registerlist cardlists wddm_dpc etw wddm_unload wddm_handles; do
     rustc --edition 2021 -Awarnings --test -O "tests/drivers/nt/$name.rs" -o "build/ci-tests/nt_$name"
     "build/ci-tests/nt_$name"
 done

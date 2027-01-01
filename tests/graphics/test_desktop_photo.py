@@ -2,6 +2,8 @@
 """Host checks for the guest-only desktop proof protocol."""
 from pathlib import Path
 import unittest
+from unittest.mock import patch
+import desktop_photo
 from tempfile import TemporaryDirectory
 
 from desktop_photo import request, prove_desktop
@@ -59,6 +61,20 @@ class Proof(unittest.TestCase):
                 guest.answer = self.saved.replace(field + b"=true", field + b"=false")
                 with self.assertRaises(RuntimeError):
                     prove_desktop(guest, 1, self.expected, (1920, 1080))
+
+    def test_collected_image_must_have_nonblack_rgb(self):
+        from PIL import Image
+        with TemporaryDirectory() as folder, patch.object(desktop_photo, "Overlay"), \
+                patch.object(desktop_photo, "extract"):
+            path = Path(folder) / "photo.png"
+            picture = Image.new("RGBA", (16, 8), (0, 0, 0, 255))
+            picture.putpixel((0, 0), (0, 0, 0, 0))
+            picture.save(path)
+            with self.assertRaisesRegex(RuntimeError, "black"):
+                desktop_photo.collect(None, 1, path)
+            picture.putpixel((15, 7), (0, 16, 0, 255))
+            picture.save(path)
+            self.assertEqual(desktop_photo.collect(None, 1, path), (16, 8))
 
     def test_partial_or_malformed(self):
         for answer in [self.saved[:-2], self.saved.replace(b"true\r", b"trueX\r"),

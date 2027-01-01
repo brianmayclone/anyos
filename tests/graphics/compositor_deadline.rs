@@ -333,7 +333,9 @@ fn desktop_keeps_moving_and_discards_late_pixels() {
         if mode == 4 {
             // The desktop stays responsive even when the outstanding
             // operation has still not completed two seconds later.
+            assert!(c.gpu_scene.discovery.hold(true));
             OFFSET.fetch_add(2001, SeqCst);
+            assert!(!c.gpu_scene.discovery.hold(true));
             c.check_renderer();
         }
         let mut previous = now();
@@ -472,6 +474,7 @@ fn delayed_surface_does_not_replace_the_next_frame() {
             c.check_renderer();
             delay(3);
         }
+        assert!(!c.gpu_scene.discovery.hold(true));
         let d = c.gpu_scene.device.as_mut().unwrap();
         assert_eq!(OPENS.load(SeqCst), opens + 1);
         assert!(d.glass_ready());
@@ -482,6 +485,7 @@ fn delayed_surface_does_not_replace_the_next_frame() {
         if mode == 1 {
             assert!(!ok);
             assert_eq!(out, [8; 2]);
+            assert!(c.gpu_scene.discovery.hold(true));
             c.gpu_scene.discovery.draw_failed();
             c.gpu_scene.reset(None);
         } else {
@@ -492,5 +496,14 @@ fn delayed_surface_does_not_replace_the_next_frame() {
             c.check_renderer();
         }
     }
-    assert!(c.gpu_scene.device.is_some());
+    // A lock or approval screen must be able to replace a held desktop.
+    let d = c.gpu_scene.device.as_mut().unwrap();
+    MODE.store(4, SeqCst);
+    d.begin();
+    assert!(!d.glass(&[1, 2], &mut out, &params));
+    assert!(c.gpu_scene.discovery.hold(true));
+    assert!(!c.gpu_scene.discovery.hold(false));
+    assert!(!c.gpu_scene.discovery.draining());
+    c.check_renderer();
+    assert!(c.gpu_scene.device.is_none());
 }

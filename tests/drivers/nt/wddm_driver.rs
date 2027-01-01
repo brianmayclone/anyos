@@ -67,6 +67,7 @@ thread_local! {
     /// What threads that wait were told
     static REACHED: RefCell<Vec<(u32, u64)>> = const { RefCell::new(Vec::new()) };
     /// How many times the computer still has memory, and how often it was asked
+    static SUBMITTED: Cell<u32> = const { Cell::new(0) };
     static LEFT: Cell<u32> = const { Cell::new(u32::MAX) };
     static MAPPED: Cell<u32> = const { Cell::new(0) };
     static LENT: Cell<*mut ()> = const { Cell::new(std::ptr::null_mut()) };
@@ -131,6 +132,9 @@ struct Computer {
 impl Ground for Computer {
     type Pages = Run;
     fn call(&self, function: Function, handle: u64, argument: u64) -> u32 {
+        if function == Function::SubmitCommandVirtual {
+            SUBMITTED.set(SUBMITTED.get() + 1);
+        }
         let f = self.driver.get(function).unwrap();
         let f: extern "win64" fn(u64, u64) -> u32 = unsafe { core::mem::transmute(f) };
         f(handle, argument)
@@ -344,6 +348,22 @@ fn together() {
         assert_eq!(test.engine.submit_all(a, wrong, order, &[]), bad, "{wrong:?}");
     }
     assert_eq!(test.engine.submit_all(a, &[own], Order { bytes: 0, ..order }, &[]), bad);
+    // Without commands it needs a message for the driver.
+    let none = Order { address: 0, bytes: 0, ..order };
+    assert_eq!(test.engine.submit_all(a, &[own], none, &[]), bad);
+    assert_eq!(test.engine.submit_all(a, &[own], Order { bytes: 0, ..order }, &[1; 8]), bad);
+    test.engine.submit_all(a, &[own], none, &[1; 8]).unwrap();
+    assert_eq!(all(&mut test), [Outcome::Done]);
+    // It waits for what is before it, and what comes after it goes on.
+    let (gate, _) = test.engine.add_seen_fence(a, 0).unwrap();
+    let (after, _) = test.engine.add_seen_fence(a, 0).unwrap();
+    test.engine.push(a, own, Item::Wait { fence: gate, value: 1 }).unwrap();
+    test.engine.submit_all(a, &[own], none, &[1; 8]).unwrap();
+    test.engine.push(a, own, Item::Signal { fence: after, value: 5 }).unwrap();
+    test.engine.submit_all(a, &[own], order, &[]).unwrap();
+    assert_eq!((all(&mut test), test.engine.fence(after)), (vec![], Some(0)));
+    test.engine.signal(gate, 1).unwrap();
+    assert_eq!((all(&mut test), test.engine.fence(after)), (vec![Outcome::Done; 2], Some(5)));
     // One queue is full.
     test.engine.push(a, second, Item::Wait { fence, value: 50 }).unwrap();
     while test.engine.push(a, second, Item::Wait { fence, value: 1 }).is_ok() {}
@@ -910,7 +930,8 @@ fn screens(test: &mut Test) {
             assert!(whole(lit) == before && whole(hidden) == now, "round {round}");
             screen.turn();
             before = now.clone();
-            assert_eq!(test.engine.wrong_points(&mut screen), Ok(0));
+            let others = now.iter().filter(|p| **p != now[0]).count();
+            assert_eq!(test.engine.wrong_points(&mut screen), Ok((0, others)));
             assert!(whole(hidden) == now && test.engine.scanout(&screen).unwrap().address == lit, "nothing has changed");
         }
         // The card fails at a picture, and at the next try. Until it is whole, nobody turns to it.
@@ -926,7 +947,7 @@ fn screens(test: &mut Test) {
             assert_eq!(test.engine.draw_again(&mut screen, false), Ok(again));
         }
         screen.turn();
-        assert_eq!(test.engine.wrong_points(&mut screen), Ok(0));
+        assert_eq!(test.engine.wrong_points(&mut screen).map(|(wrong, _)| wrong), Ok(0));
         // The other picture gets all of it as well.
         let hidden = test.engine.scanout(&screen).unwrap().address;
         assert_eq!(test.engine.draw_screen(&mut screen, &now, &[[0, 0, 1, 1]]), Ok(true));
@@ -943,7 +964,13 @@ fn screens(test: &mut Test) {
         let hidden = test.engine.scanout(&screen).unwrap().address;
         let lit = if hidden == seen { other } else { seen };
         unsafe { ((card_memory() + lit + 4) as *mut u32).write_volatile(0xff_0000) };
-        assert_eq!(test.engine.wrong_points(&mut screen), Ok(1));
+        assert_eq!(test.engine.wrong_points(&mut screen).map(|(wrong, _)| wrong), Ok(1));
+        // A picture of one colour is as it was given, and the second number tells.
+        now.fill(0xff00_0000);
+        assert_eq!(test.engine.draw_screen(&mut screen, &now, &[[0, 0, w, h]]), Ok(true));
+        settle(test);
+        screen.turn();
+        assert_eq!(test.engine.wrong_points(&mut screen), Ok((0, 0)));
         test.engine.remove_screen(screen);
         assert_eq!((MAPPED.get(), unsafe { gpusim_windows }), mapped);
     }
@@ -1218,6 +1245,7 @@ fn changes_in_line(test: &mut Test) {
     assert!(entries(test) < before, "{seen:#x} still leads to memory that is free");
     test.engine.remove_program(c);
     addresses_go_first(test);
+    ends_at_once(test);
     changes_have_limits(test);
 }
 
@@ -1253,8 +1281,52 @@ fn addresses_go_first(test: &mut Test) {
         let wanted = if there { Outcome::Done } else { Outcome::Fault(at) };
         assert_eq!(test.draw(who, fill(at)), wanted, "{at:#x}");
     }
+
+    // Only a part goes, in the middle of memory that comes again every two pages.
+    let y = test.create(c, test.grain().max(2), 1).unwrap();
+    test.engine.want(c, y).unwrap();
+    for (page, letter) in [(0, 0x77), (1, 0x88)] {
+        unsafe { ((test.seen(y, 0) as u64 + page * PAGE) as *mut u64).write(letter) };
+    }
+    let out = test.create(c, 1, 1).unwrap();
+    test.engine.want(c, out).unwrap();
+    let out_at = test.engine.map(c, out, 0, PAGE, 0, true).unwrap();
+    let many = change::Change::Map { at: gone, bytes: 8 * PAGE, allocation: y, offset: 0, size: 2 * PAGE, write: true, execute: false, protection: 0 };
+    test.engine.change(c, context, (fence, 10, true), vec![many, Clear { at: gone + 7 * PAGE, bytes: PAGE, zero: false }]).unwrap();
+    test.engine.unmap(c, gone + 3 * PAGE, 2 * PAGE).unwrap();
+    test.engine.signal(fence, 10).unwrap();
+    (0..4).for_each(|_| drop(test.engine.poll()));
+    assert!(!test.engine.lost(c) && test.engine.fence(fence) == Some(11));
+    for (page, letter) in [(0, 0x77), (1, 0x88), (2, 0x77), (3, 0), (4, 0), (5, 0x88), (6, 0x77), (7, 0)] {
+        let at = gone + page * PAGE;
+        let outcome = test.draw(who, Line { kind: COPY, count: 1, a: at, b: out_at, ..Default::default() });
+        if letter == 0 {
+            assert_eq!(outcome, Outcome::Fault(at), "{page}");
+        } else {
+            assert_eq!((outcome, unsafe { (test.seen(out, 0) as *const u64).read() }), (Outcome::Done, letter), "{page}");
+        }
+    }
     test.programs.pop();
     test.engine.remove_program(c);
+}
+
+/// The end of one program takes little time of the card, however much it had there.
+fn ends_at_once(test: &mut Test) {
+    let count = |test: &mut Test, things: u32| {
+        test.add_program();
+        let Program { id: c, .. } = test.programs.pop().unwrap();
+        let z = test.create(c, 1, 1).unwrap();
+        test.engine.want(c, z).unwrap();
+        for _ in 0..things {
+            test.engine.add_seen_fence(c, 0).unwrap();
+            test.engine.map(c, z, 0, PAGE, 0, true).unwrap();
+        }
+        let before = SUBMITTED.get();
+        test.engine.remove_program(c);
+        SUBMITTED.get() - before
+    };
+    let (few, many) = (count(test, 1), count(test, 60));
+    assert!(many <= few + 3, "{few} and {many} pieces of work");
 }
 
 /// What a program can take from the driver, the kernel and others with its changes: nothing

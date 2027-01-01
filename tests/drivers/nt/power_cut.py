@@ -78,9 +78,13 @@ class Machine:
         overlay(base, self.disk, files)
         inject_esp_kernel(base / DISK, self.disk, work / "kernel.bin")
         self.log = self.output / "verify.log"
+        self.cuts = True
 
     def qemu(self, command):
-        command = [w.replace("cache=unsafe", "cache=writeback") for w in command]
+        if self.cuts:
+            # What the disk has confirmed must survive the end of QEMU. The others do not wait
+            # for the drive of this computer, which takes seconds when it is busy.
+            command = [w.replace("cache=unsafe", "cache=writeback") for w in command]
         at = command.index("-vga")
         # The cards of the case instead of the usual one
         command[at:at + 2] = self.cards
@@ -1239,6 +1243,7 @@ def run(args, work):
     for case in args.cases:
         cards, letter = CASES[case]
         machine = Machine(args, work, files, case, cards)
+        machine.cuts = bool(letter) or case not in OTHERS or "cut" in OTHERS[case].__code__.co_names
         try:
             if letter:
                 beside(machine, letter)

@@ -708,10 +708,11 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	}
 	if (hung || AT(u32, s, 32) != PRIVATE || AT(u32, s, 36) > PRIVATE) return INVALID;
 	again = AT(u32, s, 52) >> 7 & 1;
+	static struct line none = { FILL };              // only as if the card did it
+	if (!AT(u32, s, 16)) return INVALID;             // AMD's driver crashes
 	struct line *l = (struct line *)look(c->root, at, 0);
 	if (!l || (at & 4095) + AT(u32, s, 16) > PAGE) { report(9, number, at); return OK; }
 	l = (struct line *)((u8 *)l + (at & 4095));
-	static struct line none = { FILL };              // only as if the card did it
 	if (AT(u32, s, 52) >> 3 & 1) l = &none;
 	if (l->kind == PART && gpusim_torn && gpusim_torn--) { report(4, number, 0); return OK; }
 	if (l->kind == PART && (AT(u64, AT(u8 *, s, 24), 0) != PRESENT || AT(u32, s, 36))) { report(4, number, 0); return OK; }
@@ -797,7 +798,7 @@ static void hide_all(void) { for (u32 i = 0; i < sizeof mapped; i++) see(i, -1);
 static API u32 stop(void *device) {
 #ifdef _WIN32
 	__declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
-	while (fault == 's') __asm__ volatile("pause");
+	while (fault == 's') KeStallExecutionProcessor(100);
 	// The test has failed, and the card takes three seconds or more to stop.
 	for (int i = 0; fault == 'q' && i < 30000; i++) KeStallExecutionProcessor(100);
 #endif

@@ -115,6 +115,9 @@ def collect(disk, number, output):
     extract(Overlay(disk), f"/System/var/desktop-{number}.png", output)
     with Image.open(output, formats=["PNG"]) as image:
         image.load()
+        # The framebuffer high byte is not a colour component.
+        if image.convert("RGB").getbbox() is None:
+            raise RuntimeError("The captured desktop is entirely black")
         return image.size
 
 

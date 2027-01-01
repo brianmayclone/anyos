@@ -90,8 +90,14 @@ The first desktop frame retains the same deadline for layer upload and drawing.
 The simulated driver takes another 350 ms to close in every case. The 150 ms
 budget covers the combined waits for one frame. It resets at the beginning
 of the next frame. The 250 ms test ceiling allows for scheduling jitter.
-On a physical target the CPU repaints after 150 ms while the worker
-finishes its one outstanding request. The desktop discards the reply.
+For a manufacturer renderer in an unlocked session, a late request leaves
+the previous frame visible. The render loop polls at normal frame cadence
+with no driver wait under the lock after the initial budget. No incomplete
+frame is acknowledged or photographed. Mapped primary buffers get a private
+staging copy before drawing. The desktop discards the late reply and rebuilds
+the scene. A lock screen, permission prompt, unavailable staging buffer,
+device error or two seconds without a completed frame ends the hold and
+allows CPU rendering. The pause is visible and must be included in timings.
 If the worker completed successfully in under two seconds and the target
 still matches, it reuses the device and shader, releasing stale texture
 keys before processing fresh uploads. The worker timestamps completion
@@ -314,3 +320,22 @@ readbacks identify contributions to this frame, not the renderer used
 inside a client window. Check the client independently. A guest PNG
 cannot establish that the monitor displayed the image or that the
 physical output was free of tearing. Keep capture outside timed runs.
+
+### Timing and the limits of a capture
+
+With `desktop-proof`, `DESKTOP_TIME all` counts primary frames with damage.
+The `with_surface` subset includes at least one successful surface draw.
+Both count milliseconds from the start of the render attempt through
+submission and frame acknowledgements. A deferred attempt contributes to
+the next published frame, including time spent holding the previous image.
+Idle time before the attempt, deliberate pacing after publication and monitor
+scanout are excluded. The 30-second reports give a count below 4 ms,
+elapsed sum and maximum. The millisecond clock limits threshold precision.
+The existing `GPU draw=` lines measure individual regions with cumulative
+upload counts. They cannot establish a full-frame rate.
+
+In the 1920×1080 RTX 5090 run before staging, the three logged surface
+regions took 103, 14 and 47 ms. The earlier capture had 2,073,244 nonblack
+pixels of 2,073,600, with glass but no surface draw in that frame. The
+physical monitor was reported black. An RGB check on the compositor or
+a successful card readback cannot establish visible monitor output.

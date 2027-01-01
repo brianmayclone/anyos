@@ -160,13 +160,14 @@ fn the_closest_picture_is_chosen() {
 }
 
 #[test]
-fn of_equal_signals_the_fastest_with_whole_pictures_is_taken() {
+fn of_equal_signals_the_one_near_60_with_whole_pictures_is_taken() {
     let n = VidPn::new(0, 0);
     let all = [(30, 1, 1), (60_000, 1001, 1), (144, 1, 1), (240, 1, 2), (24, 1, 1)];
     enumerate_signals(n.handle(), &[(3840, 2160), (1920, 1080)], false, &all);
     let picture = choose(&n.pictures(), 3840, 2160).unwrap();
     assert!(n.pin(picture) && n.pin_signal(picture));
-    assert_eq!(n.refresh(), (144, 1));
+    assert_eq!(n.refresh(), (60_000, 1001));
+    assert!(n.signal().contains("60000/1001 in a second"), "{}", n.signal());
 }
 
 #[test]

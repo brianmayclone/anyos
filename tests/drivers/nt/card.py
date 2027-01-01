@@ -503,6 +503,12 @@ def desktop(guest, args, end):
                     time.sleep(.5)
         if any(sign in guest.log.read_bytes() for sign in LOST):
             said.append("DESKTOP FAIL: the driver lost it")
+        # This is memory of the card. Only somebody at the monitor knows what is seen there.
+        given = re.findall(rb"for the monitor has Some\(Ok\(\((\d+), (\d+)\)\)\)", guest.log.read_bytes())
+        if not given or any(int(wrong) or not int(others) for wrong, others in given):
+            said.append(f"DESKTOP FAIL: pictures given to the monitor (wrong points, points unlike the first): {given}")
+        else:
+            said.append(f"DESKTOP: {len(given)} pictures given to the monitor were right and of more than one colour")
     else:
         said = ["DESKTOP FAIL: it did not come to the card"]
     guest.enter("reboot")
@@ -604,9 +610,17 @@ def machine(command, args, memory):
     if args.machine == "q35":
         command += ["-machine", "q35", "-device", f"pcie-root-port,id=slot8,chassis=1,slot=1,addr={SLOT}"]
         place = "bus=slot8,addr=0"
+    # As in the real computer the sound of the monitor is function 1 of the same card.
+    first, second = (f"{place}.0,multifunction=on", f"{place}.1") if args.sound else (place, "")
     if args.rehearse:
-        return command + ["-device", f"{'virtio-vga' if args.desktop else 'virtio-gpu-pci'},{place}"]
-    return command + ["-device", f"vfio-pci,host={args.card},{place},rombar={int(args.desktop)}{',x-no-mmap=on' if args.registers else ''}"]
+        sound = ["-device", f"intel-hda,id=sound8,{second}", "-device", "hda-output,bus=sound8.0"] if second else []
+        return command + ["-device", f"{'virtio-vga' if args.desktop else 'virtio-gpu-pci'},{first}"] + sound
+    sound = ["-device", f"vfio-pci,host={sound_of(args.card)},{second},rombar=0"] if second else []
+    return command + ["-device", f"vfio-pci,host={args.card},{first},rombar={int(args.desktop)}{',x-no-mmap=on' if args.registers else ''}"] + sound
+
+
+def sound_of(card):
+    return card.rsplit(".", 1)[0] + ".1"
 
 
 def main():
@@ -681,6 +695,7 @@ def main():
     cli.add_argument("--cpu", help="processor of the VM for QEMU, if not that of the host")
     cli.add_argument("--model-monitor", type=int, metavar="NUMBER", help="with --model amd: a monitor is plugged in at this connector")
     cli.add_argument("--verbose", action="store_true", help="the log also has what programs of Windows say to a debugger")
+    cli.add_argument("--sound", action="store_true", help="also hand over function 1 of the card, the sound of its monitor")
     cli.add_argument("--dry", action="store_true", help="show the QEMU arguments for the card and stop")
     args = cli.parse_args()
     programs = bool(args.vulkan or args.linux_programs or args.macos_programs)
@@ -724,8 +739,9 @@ def main():
         print(" ".join(machine(command, args, args.memory)))
         return
     if not args.rehearse:
-        owner = (Path("/sys/bus/pci/devices") / args.card / "driver").resolve().name
-        linux_gui.check(owner == "vfio-pci", f"{args.card} belongs to {owner}, not to vfio-pci")
+        for function in (args.card, *([sound_of(args.card)] if args.sound else [])):
+            owner = (Path("/sys/bus/pci/devices") / function / "driver").resolve().name
+            linux_gui.check(owner == "vfio-pci", f"{function} belongs to {owner}, not to vfio-pci")
     work = args.output.resolve() / time.strftime("%H%M%S")
     work.mkdir(parents=True)
     args.record = work / "registers.log"
