@@ -22,6 +22,9 @@ pub struct Timeouts {
     pub total: u32,
 }
 
+/// Native resolution failed before a TCP connection was attempted.
+pub const DNS_FAILED: &str = "DNS lookup failed";
+
 /// What the reader of a response returns when a time limit ended the wait.
 pub const TIMED_OUT: i32 = -2;
 
@@ -86,7 +89,7 @@ mod native {
             if let Ok(addr) = host.parse::<core::net::Ipv4Addr>() {
                 ip = addr.octets();
             } else if net::dns(host, &mut ip) != 0 {
-                return Err("DNS lookup failed");
+                return Err(super::DNS_FAILED);
             }
             if sys::uptime_ms().wrapping_sub(start) >= timeouts.resolve {
                 return Err("Timeout");
