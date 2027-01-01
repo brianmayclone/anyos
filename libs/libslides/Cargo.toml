@@ -1,0 +1,13 @@
+[package]
+name = "libslides"
+version = "0.1.0"
+edition = "2021"
+description = "Presentations: slides, layouts, masters and themes, their changes and how they are drawn"
+
+[dependencies]
+libdocument = { path = "../libdocument" }
+libm = "=0.2.16"
+libpdfwrite = { path = "../libpdfwrite" }
+
+[lib]
+crate-type = ["rlib"]

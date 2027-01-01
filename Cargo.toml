@@ -12,6 +12,7 @@ members = [
   # Has tests of its own
   "libs/librtf",
   "libs/libdocument",
+  "libs/libslides",
   "libs/libdocx",
   "libs/libhtmldoc",
   "libs/librtfdoc",

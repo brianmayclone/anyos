@@ -2751,6 +2751,15 @@ name = "libshelllink"
 version = "0.1.0"
 
 [[package]]
+name = "libslides"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libm",
+ "libpdfwrite",
+]
+
+[[package]]
 name = "libssh"
 version = "0.1.0"
 dependencies = [
