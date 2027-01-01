@@ -46,6 +46,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Terminal
 
 - Linux programs can set the owner, group and permissions of a virtual terminal through its /dev/pts path. (#2433)
+- Terminal now sends interactive here documents through the usual redirects and pipelines. For example, `cat << E | cat > note.txt` saves the lines before the closing `E`. (#3138)
 - A command works in the folder that its prompt shows. With several tabs or panes, or after a restart, it could work in another one. (#3133)
 - In `sleep 5 & echo ready`, Terminal starts the timer in the background and prints `ready` immediately. A final `&` starts the second program in the background too. (#3140)
 - `open https://...` opens the page in the browser that you chose. (#3099)

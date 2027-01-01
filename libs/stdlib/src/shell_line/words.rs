@@ -115,6 +115,11 @@ fn split(input: &str, mark: bool) -> Vec<String> {
 /// Per byte: whether it is outside of quotes and expansions and not
 /// after a backslash. Only there an operator or a space has its meaning.
 pub fn unquoted(line: &str) -> Vec<bool> {
+    unquoted_and_closed(line).0
+}
+
+/// A missing closing quote can hide everything after a here-document word.
+pub(super) fn unquoted_and_closed(line: &str) -> (Vec<bool>, bool) {
     let bytes = line.as_bytes();
     let mut plain = alloc::vec![false; bytes.len()];
     let (mut quote, mut i) = (0u8, 0);
@@ -139,7 +144,7 @@ pub fn unquoted(line: &str) -> Vec<bool> {
         }
         i += 1;
     }
-    plain
+    (plain, quote == 0)
 }
 
 /// The end of `${parameter}`, `$(command)` or `` `command` `` that begins at `at`.

@@ -40,7 +40,7 @@
 - [x] **Output-Redirection** — `>`, `>>`, `2>`, `2>>` via `parse_redirects()`
 - [x] **Variablen-Expansion** — `$VAR`, `${VAR}` via `expand_vars()`
 - [x] **Command Substitution** — `$(cmd)` und Backticks via `capture_command_output()`
-- [x] **Here-Documents** — `<< EOF` (interaktive Eingabe mit `> ` Prompt)
+- [x] **Here-Documents** — Bei `cat > note.txt << E` oder `cat << E | cat > note.txt` beendet eine Zeile mit genau `E` die Eingabe. Leerzeilen und der Text einschließlich `$` bleiben erhalten. Strg+C bricht ab. Unterstützt wird ein Here-Dokument für den ersten Befehl im Vordergrund, ohne weitere Eingabeumleitung oder Befehlskette. [Gastprobe](../tests/compat/terminal_heredoc.py)
 - [x] **Pipes** — `cmd1 | cmd2 | cmd3` via `execute_pipeline()`. Eine Pipeline läuft auch mit abschließendem `&` im Vordergrund.
 
 ### Terminal TODO — Noch nicht implementiert

@@ -32,7 +32,7 @@ mod resolve;
 mod substitution;
 
 pub use crate::shell_line::{
-    split_background, split_logical_operators, split_pipe_segments, tokenize, unquoted, InputRedirect, LogicalOp,
+    parse_heredoc, split_background, split_logical_operators, split_pipe_segments, tokenize, unquoted, InputRedirect, LogicalOp,
     Redirect,
 };
 pub use expand::{assignment, expand_args, expand_command, expand_tilde, expand_vars, home_folder};

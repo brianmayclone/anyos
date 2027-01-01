@@ -159,6 +159,54 @@ impl Redirect {
     }
 }
 
+/// Remove one here-document from the first command of a foreground pipeline.
+/// Return the command and its literal delimiter, with shell quoting removed.
+/// Reject ambiguous input before opening any output files.
+pub fn parse_heredoc(line: &str) -> Result<Option<(String, String)>, ()> {
+    if !line.contains("<<") {
+        return Ok(None);
+    }
+    let (plain, closed) = super::words::unquoted_and_closed(line);
+    let inputs = line.match_indices('<').filter_map(|(i, _)| plain[i].then_some(i));
+    let Some(at) = inputs.clone().find(|&i| line[i..].starts_with("<<")) else {
+        return Ok(None);
+    };
+    if !closed || !inputs.eq([at, at + 1])
+        || line[..at].match_indices('|').any(|(i, _)| plain[i])
+        || super::operators::split_logical_operators(line).is_some()
+        || super::operators::split_background(line).1
+    {
+        return Err(());
+    }
+
+    // Only stdin may be selected explicitly, as in "cat 0<<E".
+    let before = &line[..at];
+    let last = before.char_indices().rev().find(|&(i, c)| plain[i] && c.is_whitespace());
+    let descriptor = last.map_or(before, |(i, c)| &before[i + c.len_utf8()..]);
+    let before = if !descriptor.is_empty() && descriptor.bytes().all(|c| c.is_ascii_digit()) {
+        if descriptor != "0" {
+            return Err(());
+        }
+        &before[..before.len() - 1]
+    } else {
+        before
+    };
+    let tail = line[at + 2..].trim_start();
+    let start = line.len() - tail.len();
+    let end = tail.char_indices().find(|&(i, c)| {
+        plain[start + i] && (c.is_whitespace() || "<>|&;".contains(c))
+    }).map_or(tail.len(), |(i, _)| i);
+    let words = super::words::split_marked(&tail[..end]);
+    let [word] = words.as_slice() else { return Err(()) };
+    let mut command = String::new();
+    add_part(&mut command, before);
+    add_part(&mut command, &tail[end..]);
+    if super::operators::split_pipe_segments(&command).iter().any(|part| part.trim().is_empty()) {
+        return Err(());
+    }
+    Ok(Some((command, super::words::unmark(word))))
+}
+
 /// Strip input redirect `< file` from `line`. Returns (clean_cmd, redirect).
 pub(crate) fn parse_input_redirect(line: &str, cwd: &str, expand: &dyn Fn(&str) -> String) -> (String, Option<InputRedirect>) {
     let bytes = line.as_bytes();
@@ -213,6 +261,40 @@ mod tests {
 
     fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedirect>) {
         super::parse_input_redirect(line, cwd, &|word| tokenize(word).concat())
+    }
+
+    #[test]
+    fn heredoc_keeps_arguments_and_output_redirections() {
+        for (line, command, delimiter) in [
+            ("cat > note.txt << E", "cat > note.txt", "E"),
+            ("cat <<E>note.txt", "cat >note.txt", "E"),
+            ("cat 0<<E|cat > note", "cat |cat > note", "E"),
+            ("cat << 'End | Ω' -n | cat >> log", "cat -n | cat >> log", "End | Ω"),
+            (r#"cat<<"$END" 2>&1"#, "cat 2>&1", "$END"),
+            (r"cat <<E\ F &>log", "cat &>log", "E F"),
+            ("cat <<''", "cat", ""),
+            ("cat <<$(echo E)", "cat", "$(echo E)"),
+            ("cat '<<' <<E", "cat '<<'", "E"),
+        ] {
+            assert_eq!(parse_heredoc(line), Ok(Some((command.into(), delimiter.into()))), "{line}");
+        }
+    }
+
+    #[test]
+    fn heredoc_ignores_literal_operators() {
+        for line in ["cat < in", "echo '<< E'", r#"echo "<<""#, r"echo \<\<", "echo $(echo a<<b)",
+                     "echo `echo a<<b`", "echo ${name:-<<}"] {
+            assert_eq!(parse_heredoc(line), Ok(None), "{line}");
+        }
+    }
+
+    #[test]
+    fn unsupported_heredocs_do_not_run_the_partial_command() {
+        for line in ["cat <<", "cat << > out", "cat <<'E", "cat <<< text", "cat <<E <<F",
+                     "cat <<E < in", "cat 2<<E", "cat | cat <<E", "cat <<E && true",
+                     "true; cat <<E", "cat <<E &", "cat <<E |", "<<E"] {
+            assert_eq!(parse_heredoc(line), Err(()), "{line}");
+        }
     }
 
     #[test]

@@ -194,21 +194,23 @@ impl Shell {
     pub(crate) fn submit(
         &mut self,
         buf: &mut TerminalBuffer,
+        heredoc: Option<Vec<u8>>,
     ) -> (bool, Option<ForegroundProcess>, Option<String>) {
-        self.submit_with_newline(buf, true)
+        self.submit_with_newline(buf, heredoc.is_none(), heredoc)
     }
 
     fn submit_with_newline(
         &mut self,
         buf: &mut TerminalBuffer,
         echo_newline: bool,
+        heredoc: Option<Vec<u8>>,
     ) -> (bool, Option<ForegroundProcess>, Option<String>) {
         let raw_line = self.line.text.trim_matches(|c: char| c == ' ').to_string();
         if echo_newline {
             buf.write_char('\n');
         }
 
-        if !raw_line.is_empty() && !self.suppress_history {
+        if heredoc.is_none() && !raw_line.is_empty() && !self.suppress_history {
             self.history.push(&raw_line);
             self.history.save();
         }
@@ -292,7 +294,7 @@ impl Shell {
                 self.status = 1;
                 return (true, None, None);
             }
-            None => None,
+            None => heredoc,
         };
 
         let mut parts = line.splitn(2, ' ');
@@ -357,7 +359,7 @@ impl Shell {
                     let saved_cursor = self.line.cursor;
                     self.line.cursor_end();
                     self.status = before;
-                    let (cont, fg, su) = self.submit(buf);
+                    let (cont, fg, su) = self.submit(buf, None);
                     self.line.text = saved_input;
                     self.line.cursor = saved_cursor;
                     if !cont {
@@ -777,7 +779,7 @@ impl Shell {
         let saved_cursor = self.line.cursor;
         self.line.cursor_end();
         self.suppress_history = true;
-        let result = self.submit_with_newline(buf, false);
+        let result = self.submit_with_newline(buf, false, None);
         self.suppress_history = false;
         self.line.text = saved_input;
         self.line.cursor = saved_cursor;

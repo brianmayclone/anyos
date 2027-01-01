@@ -13,7 +13,7 @@ use crate::style::{FONT_ID_MONO, MAX_FONT_SIZE, MIN_FONT_SIZE};
 pub(crate) struct HereDocState {
     pub(crate) delimiter: String,
     pub(crate) command: String, // the command to feed the here-doc to (e.g. "cat")
-    pub(crate) lines: Vec<String>,
+    pub(crate) input: Vec<u8>,
 }
 
 pub(crate) struct Session {
