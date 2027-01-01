@@ -58,7 +58,7 @@ impl ExFatFs {
         let place = self.place(self.shard(object).ok()?, &links::object_name(object)).ok()?;
         let found = place.found;
         let set = place.set().to_vec();
-        self.record_version(id, &set, (found.first_cluster, found.contiguous, found.data_length))
+        self.record_version(id, &set, (found.first_cluster, found.contiguous, found.data_length), false)
     }
 
     /// Not for files that are deleted

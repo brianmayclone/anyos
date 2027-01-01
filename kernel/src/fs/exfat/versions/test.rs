@@ -396,6 +396,11 @@ fn restoring_keeps_also_what_is_young() {
     for wrong in [Must { history: must.history + 1, ..must }, Must { mode: 0xFFF, ..must }, Must { owner: (6, 5), ..must }, Must { owner: (5, 6), ..must }] {
         assert!(matches!(restore(&mut fs, wrong), Err(FsError::PermissionDenied)));
     }
+    // A copy with other rights
+    fs.create_file_with_mode(root, "copy2", Some(0xFFF), (5, 5)).unwrap();
+    fs.restoring(1, Some(must));
+    assert!(matches!(fs.rename_over(1, false, |fs| fs.rename_entry(root, "copy2", root, "a")), Err(FsError::PermissionDenied)));
+    fs.restoring(1, None);
     // Without a place for the record the file stays as it is.
     let records = fs.versions.records.take();
     assert!(matches!(restore(&mut fs, must), Err(FsError::NoSpace)));

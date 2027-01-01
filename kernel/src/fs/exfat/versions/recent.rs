@@ -53,7 +53,7 @@ impl ExFatFs {
         let only_history = version.is_none();
         if only_history && history != 0 {
             let newest = self.versions.index.newest(history).map(|(number, _)| number);
-            version = newest.and_then(|number| self.record_version((history, number), &set, chain));
+            version = newest.and_then(|number| self.record_version((history, number), &set, chain, true));
         }
         let Some(version) = version else { return Ok(false) };
         let mark = if only_history { mark_of(&set) } else { version.mark() };

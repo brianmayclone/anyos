@@ -22,6 +22,8 @@ pub(super) struct Record {
     pub(super) version: Version,
     /// The File entry that the chain had
     pub(super) file: [u8; 32],
+    /// The chain becomes no version and is to be released.
+    pub(super) only_chain: bool,
 }
 
 pub(super) struct Records {
@@ -60,8 +62,8 @@ impl Records {
         }
         let file: [u8; 32] = data[40..72].try_into().unwrap();
         let (size, saved) = (u64::from(word(28)) | u64::from(word(32)) << 32, word(36));
-        let version = Version { clusters: word(20), ..describe(&file, (word(16), word(24) != 0, size), saved) };
-        Some(Record { id: (word(8), word(12)), version, file })
+        let version = Version { clusters: word(20), ..describe(&file, (word(16), word(24) & 1 != 0, size), saved) };
+        Some(Record { id: (word(8), word(12)), version, file, only_chain: word(24) & 2 != 0 })
     }
 
     pub(super) fn live(&self) -> Vec<usize> {
@@ -105,10 +107,10 @@ impl ExFatFs {
     pub(super) fn write_record(&mut self, record: &Record) -> Result<Option<usize>, FsError> {
         let Some(slot) = self.versions.records.as_mut().and_then(Records::free) else { return Ok(None) };
         let mut data = [0; RECORD];
-        let Record { id, version, file } = record;
+        let Record { id, version, file, only_chain } = record;
         data[..8].copy_from_slice(&MAGIC);
         let size = version.size.to_le_bytes();
-        let words = [id.0, id.1, version.first, version.clusters, u32::from(version.contiguous)];
+        let words = [id.0, id.1, version.first, version.clusters, u32::from(version.contiguous) | u32::from(*only_chain) << 1];
         for (at, word) in (8..).step_by(4).zip(words) {
             data[at..at + 4].copy_from_slice(&word.to_le_bytes());
         }

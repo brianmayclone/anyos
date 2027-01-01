@@ -42,6 +42,8 @@ pub(crate) struct Index {
     versions: BTreeMap<Id, Version>,
     owners: BTreeMap<u16, Owner>,
     pins: BTreeMap<Id, Pin>,
+    /// How many each user has, with the open ones
+    numbers: BTreeMap<u16, usize>,
     clusters: u64,
 }
 
@@ -49,7 +51,17 @@ impl Index {
     pub(crate) fn add(&mut self, id: Id, version: Version) {
         self.remove(id);
         self.count(id, &version);
-        self.versions.insert(id, version);
+        if let Some(old) = self.versions.insert(id, version) {
+            self.one_less(old.uid);
+        }
+        *self.numbers.entry(version.uid).or_default() += 1;
+    }
+
+    fn one_less(&mut self, user: u16) {
+        if let Some(number) = self.numbers.get_mut(&user) {
+            *number -= 1;
+            if *number == 0 { self.numbers.remove(&user); }
+        }
     }
 
     fn count(&mut self, id: Id, version: &Version) {
@@ -67,6 +79,7 @@ impl Index {
         }
         let version = self.versions.remove(&id)?;
         self.uncount(id, &version);
+        self.one_less(version.uid);
         Some(version)
     }
 
@@ -188,12 +201,13 @@ impl Index {
         self.of(history).map(|(number, _)| (history, number)).find(|&id| !self.is_pinned(id))
     }
 
+    /// Without those that are open
     pub(crate) fn oldest_by(&self, user: u16) -> Option<Id> {
         self.owners.get(&user)?.by_age.first().map(|&(_, id)| id)
     }
 
     pub(crate) fn count_by(&self, user: u16) -> usize {
-        self.owners.get(&user).map_or(0, |owner| owner.by_age.len())
+        self.numbers.get(&user).copied().unwrap_or(0)
     }
 
     /// Clusters of all versions

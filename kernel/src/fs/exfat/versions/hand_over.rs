@@ -89,7 +89,7 @@ impl ExFatFs {
             return None;
         }
         let (id, spare) = self.next_version(mark_of(set), owner_of(set), size, emptied)?;
-        let ticket = self.record_version(id, set, chain)?;
+        let ticket = self.record_version(id, set, chain, false)?;
         if let Some(spare) = spare {
             self.remove_version(spare);
         }
@@ -137,7 +137,7 @@ impl ExFatFs {
         Some((id, instead))
     }
 
-    pub(super) fn record_version(&mut self, id: Id, set: &[u8], chain @ (first, contiguous, size): (u32, bool, u64)) -> Option<Ticket> {
+    pub(super) fn record_version(&mut self, id: Id, set: &[u8], chain @ (first, contiguous, size): (u32, bool, u64), only_chain: bool) -> Option<Ticket> {
         if !self.versions.stale.is_empty() {
             return None;
         }
@@ -146,8 +146,8 @@ impl ExFatFs {
         let version = Version { clusters, ..pending::describe(set, chain, now) };
         let file = set[..32].try_into().ok()?;
         // Without a record the file is saved all the same.
-        let slot = self.write_record(&Record { id, version, file }).ok()??;
-        Some(Ticket(Waiting { id, version, file, slot, pass: 0, entered: None, only_chain: false }))
+        let slot = self.write_record(&Record { id, version, file, only_chain }).ok()??;
+        Some(Ticket(Waiting { id, version, file, slot, pass: 0, entered: None, only_chain }))
     }
 
     /// A file keeps its number when its versions have expired, and nobody can
@@ -175,7 +175,7 @@ impl ExFatFs {
     /// is until the medium has the change.
     pub(super) fn release_ticket(&mut self, Ticket(waiting): Ticket) {
         let pass = passes::next(self.device_id as u8);
-        self.versions.waiting.push_back(Waiting { pass, only_chain: true, ..waiting });
+        self.versions.waiting.push_back(Waiting { pass, ..waiting });
         self.metadata_dirty = true;
     }
 
@@ -201,7 +201,8 @@ impl ExFatFs {
             if old.link().is_some() {
                 return Err(FsError::Busy);
             }
-            if now != must || set[6..10] != before[6..10] {
+            // User, group and mode
+            if now != must || set[6..12] != before[6..12] {
                 return Err(FsError::PermissionDenied);
             }
         }
@@ -377,8 +378,8 @@ impl ExFatFs {
         let mut names = None;
         for slot in live {
             let record = self.versions.records.as_ref().and_then(|records| records.get(slot));
-            let stored = |record: &Record| self.versions.index.get(record.id).is_some_and(|v| v.first == record.version.first);
-            let Some(Record { id, version, file }) = record.filter(|record| !stored(record)) else {
+            let stored = |record: &Record| !record.only_chain && self.versions.index.get(record.id).is_some_and(|v| v.first == record.version.first);
+            let Some(Record { id, version, file, only_chain }) = record.filter(|record| !stored(record)) else {
                 self.clear_record(slot)?;
                 continue;
             };
@@ -399,12 +400,14 @@ impl ExFatFs {
                 *files -= 1;
                 self.link_barrier()?;
             }
-            if !arrived || owned.contains_key(&version.first) || !self.is_intact(&version) || self.versions.index.get(id).is_some() {
+            if !arrived || owned.contains_key(&version.first) || !self.is_intact(&version) || !only_chain && self.versions.index.get(id).is_some() {
                 self.clear_record(slot)?;
                 continue;
             }
-            self.versions.index.add(id, version);
-            self.versions.waiting.push_back(Waiting { id, version, file, slot, pass: 0, entered: None, only_chain: false });
+            if !only_chain {
+                self.versions.index.add(id, version);
+            }
+            self.versions.waiting.push_back(Waiting { id, version, file, slot, pass: 0, entered: None, only_chain });
         }
         self.show_free();
         self.metadata_dirty = true;

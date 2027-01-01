@@ -125,3 +125,26 @@ fn no_version_of_a_file_that_is_not_completely_written() {
     assert_eq!((fs.versions.index.len(), check_clusters(&fs).unwrap()), (0, 0));
     host_disk::detach(id);
 }
+
+/// Within one edit a deleted backup makes no version. The power fails when its
+/// name is gone and its clusters are still in use.
+#[test]
+fn the_clusters_of_a_backup_are_released_after_a_loss_of_power() {
+    let (id, mut fs) = new_volume(1500, 27);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    wait(100);
+    save_with_backup(&mut fs, root, "a", &content(1, 1), 5);
+    settle(&mut fs);
+    save_with_backup(&mut fs, root, "a", &content(1, 2), 5);
+    assert_eq!(fs.versions.waiting.len(), 1);
+    host_disk::pass(id);
+    host_disk::flush(id);
+    drop(fs);
+    let id = host_disk::attach(host_disk::detach(id), 28);
+    let mut fs = mount(id);
+    assert!(fs.place(root, "backup~").is_err());
+    settle(&mut fs);
+    assert_eq!((versions(&fs, root, "a").unwrap(), check_clusters(&fs).unwrap()), (vec![(1, 0)], 0));
+    host_disk::detach(id);
+}

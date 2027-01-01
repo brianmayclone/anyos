@@ -33,3 +33,26 @@ fn the_number_of_versions_is_limited() {
     assert_eq!(check_clusters(&fs).unwrap(), 0);
     host_disk::detach(id);
 }
+
+#[test]
+fn open_versions_count_as_well() {
+    let (id, mut fs) = new_volume(1000, 32);
+    let root = fs.root_cluster;
+    fs.versions.limits.user = 1;
+    for file in 0..2 { create(&mut fs, root, &format!("f{file}"), &content(file, 0), 5); }
+    save_by_rename(&mut fs, root, "f0", &content(0, 1), 5);
+    let open = (history(&fs, root, "f0"), 1);
+    fs.pin_version(open);
+    fs.version_opened(open);
+    save_by_rename(&mut fs, root, "f1", &content(1, 1), 5);
+    let pinned = fs.pinned_versions();
+    fs.unpin_versions(&pinned);
+    assert_eq!((fs.versions.index.len(), fs.versions.index.count_by(5)), (1, 1));
+    // Now it can go.
+    wait(100);
+    save_by_rename(&mut fs, root, "f1", &content(1, 2), 5);
+    settle(&mut fs);
+    assert_eq!((versions(&fs, root, "f0").unwrap().len(), versions(&fs, root, "f1").unwrap().len()), (0, 1));
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
