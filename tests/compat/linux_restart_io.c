@@ -54,7 +54,7 @@ static void *other(void *what)
 #define BOTH(text, what, call, good) do { for (int again = 0; again < 2; again++) { pthread_t t; long r; \
     now = again ? text ", SA_RESTART" : text; handle(again ? SA_RESTART : 0); waiter = pthread_self(); \
     pthread_create(&t, 0, other, (void *)(long)(what)); errno = 0; r = (call); int e = errno; \
-    if (again) { errno = e; CHECK(good); CHECK(signals == 2); } else { errno = e; CHECK(r == -1 && errno == EINTR); CHECK(signals == 1); } \
+    if (again) { errno = e; CHECK(good); if (signals != 2) printf("%d signals\n", (int)signals); CHECK(signals == 2); } else { errno = e; CHECK(r == -1 && errno == EINTR); CHECK(signals == 1); } \
     again_rest(again, what); pthread_join(t, 0); } } while (0)
 /* The byte of the round that ended early must not be there for the next one. */
 static int rest = -1;
