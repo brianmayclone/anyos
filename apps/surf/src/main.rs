@@ -995,10 +995,12 @@ fn main() {
     let raw_args = anyos_std::process::args(&mut args_buf);
     let arg_url = raw_args.trim();
     let pending_start_url = if arg_url.is_empty() {
-        if surf_config.homepage.is_empty() {
-            None
-        } else {
+        if !surf_config.homepage.is_empty() {
             Some(surf_config.homepage.clone())
+        } else if surf_bookmarks.roots.is_empty() && start_page::unused() {
+            Some(String::from(start_page::WELCOME))
+        } else {
+            None
         }
     } else {
         Some(address::of_argument(arg_url))

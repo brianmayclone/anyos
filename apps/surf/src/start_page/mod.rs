@@ -14,6 +14,9 @@ mod previews;
 pub(crate) mod sites;
 use sites::Sites;
 
+/// What a new installation opens instead of an empty start page.
+pub(crate) const WELCOME: &str = "https://get-anyos.com/";
+
 const FIELD_HEIGHT: u32 = 34;
 const FIELD_WIDTH: u32 = 520;
 
@@ -37,6 +40,12 @@ fn page() -> &'static mut Option<Page> {
 
 fn file() -> String {
     alloc::format!("{}/sites", previews::folder())
+}
+
+/// Whether no site was ever remembered. The list stays as a file when the user
+/// removes all tiles or forgets the visits, so this does not become true again.
+pub(crate) fn unused() -> bool {
+    fs::stat(&file(), &mut [0u32; 7]) != 0
 }
 
 fn sites() -> &'static mut Sites {
