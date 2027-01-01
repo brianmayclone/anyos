@@ -1,7 +1,7 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 548] = [
+pub static WORDS: [(&str, &str); 552] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
     ("10 Felder und Umspannwerke für Signaltechniker", "10 fields and substations for signal technicians"),
     ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
@@ -173,8 +173,10 @@ pub static WORDS: [(&str, &str); 548] = [
     ("Drohnen fliegen 5 Felder weiter, Stürme sind 10 Minuten vorher zu sehen.", "Drones fly 5 fields farther, storms are seen 10 minutes ahead."),
     ("Drohnenturm", "Drone tower"),
     ("Druckanzüge", "Pressure suits"),
+    ("Druckerei", "Printworks"),
     ("Druckkessel", "Pressure tank"),
     ("Druckkessel und Batterien", "Pressure tanks and batteries"),
+    ("Druckt morgens die Zeitung. Schalte die Presse im Lesegerät (N) ein. Verbinde die Lesekästen über Straßen.", "Prints the morning paper. Switch the press on in the reader (N). Connect the reading boxes by road."),
     ("Drüben fehlt ein Drohnenturm", "There is no drone tower over there"),
     ("Drüben fehlt ein Lufthafen", "There is no air dock over there"),
     ("Eigene Pläne", "Plans of her own"),
@@ -256,6 +258,7 @@ pub static WORDS: [(&str, &str); 548] = [
     ("Hier fließt der Bach", "The stream flows here"),
     ("Hier fährt gerade der Zug", "The train is passing here right now"),
     ("Hier gibt es nichts zu tun", "There is nothing to do here"),
+    ("Hier hält der Zeitungsbote. Im Wohnviertel zeigt der Kasten ein offenes Gesuch an.", "The paper carrier stops here. In a residential area the box shows a pending request."),
     ("Hier ist Fels: Dafür brauchst du einen Fräsenschuppen", "This is rock: you need a mill shed for that"),
     ("Hier ist kein Boden", "There is no ground here"),
     ("Hier ist nichts", "There is nothing here"),
@@ -327,6 +330,7 @@ pub static WORDS: [(&str, &str); 548] = [
     ("Lange Schicht", "Long shift"),
     ("Leer: Es bleibt nichts übrig", "Empty: nothing is left over"),
     ("Lege Äcker auf festen Boden und stelle einen Schlepperhof daneben.", "Lay fields on solid ground and put a tractor yard beside them."),
+    ("Lesekasten", "Reading box"),
     ("Lichtspielhaus", "Picture house"),
     ("Liefert 100 kW Dampf. Kein Sturm hält ihn auf.", "Gives 100 kW of steam. No storm stops it."),
     ("Lieferung ohne Straßen", "Delivery without roads"),

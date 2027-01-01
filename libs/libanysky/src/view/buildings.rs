@@ -1,6 +1,10 @@
 //! What every building looks like. `model` is the part that stands still,
 //! `moving` everything that turns, strikes or bubbles while it works.
 
+mod print;
+
+pub(super) use print::delivered;
+
 use super::shape::*;
 use super::tanks;
 use crate::math::*;
@@ -171,6 +175,8 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
     }
     match kind {
         Kind::Heart => super::heart::model(s),
+        Kind::Printworks => print::printworks(s),
+        Kind::ReadingBox => print::reading_box(s),
         Kind::Depot => super::depot::model(s),
         Kind::Dock => {
             s.paint(WOOD).block([0.0, 0.1, 0.0], [2.9, 0.08, 2.9]);
@@ -464,6 +470,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
     let up = |k: f32| 0.5 - 0.5 * cos(k * TAU);
     match kind {
         Kind::Heart => super::heart::moving(s, t),
+        Kind::Printworks => print::moving(s, t),
         Kind::Depot => super::depot::moving(s, t),
         Kind::ClockColumn => super::ornaments::hands(s, t),
         Kind::House if level == 2 => {
@@ -610,6 +617,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
 pub fn vents(kind: Kind, level: u8) -> &'static [(V3, bool)] {
     match kind {
         Kind::Heart => super::heart::VENTS,
+        Kind::Printworks => &[([-1.13, 1.94, -0.56], false)],
         Kind::Depot => super::depot::VENTS,
         Kind::SteamFountain => &[([0.0, 1.52, 0.0], false)],
         Kind::Kitchen => &[([0.35, 2.0, -0.4], false)],

@@ -80,7 +80,7 @@ impl World {
         Some(match b.kind {
             Kind::House => (u32::from(b.people) * 1000 / u32::from(super::people::beds(b.level))) as u16,
             Kind::Depot => (b.driving() * 1000 / b.carts.len().max(1)) as u16,
-            _ if b.runs() => b.rate.min(1000),
+            _ if self.running(b) => b.rate.min(1000),
             _ => 0,
         })
     }

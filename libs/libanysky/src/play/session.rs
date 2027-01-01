@@ -719,7 +719,12 @@ impl Session {
         }
 
         let ghost = self.ghost();
-        let marked = self.sought.map_or(Vec::new(), |l| self.world.lacking(l));
+        let mut marked = self.sought.map_or(Vec::new(), |l| self.world.lacking(l));
+        if let Some(plea) = self.chosen.and_then(|n| self.world.box_plea(n)) {
+            if !marked.contains(&plea.house) {
+                marked.push(plea.house);
+            }
+        }
         let mut plates = Plates::new(self.cam.size, self.scale);
         // The change of view is a short flash of green.
         let flash = 1.0 - (self.fade * 2.0 - 1.0).abs();

@@ -700,11 +700,22 @@ Tag ergibt eine kurze Ausgabe mit einem Vergleich zum Vortag. Dringende Sturmwar
 erscheinen weiterhin sofort. Ein Extrablatt zu einer Premiere ersetzt deren Wiederholung
 am Morgen. Nach längerer Abwesenheit wartet nur die neueste Ausgabe am Bildschirmrand.
 
-Die erste Fassung braucht kein neues Gebäude. Später können die Maker eine **Dampfpresse**
-mit beweglichen Lettern, Schwungrad und Lochkartenleser bauen. Lumpen aus der geplanten
-Wiederverwertung liefern Papier. Ein Zusteller fährt mit dem Rad zu den Lesekästen.
-Ein Kasten im Wohnviertel macht einen offenen Bürgerwunsch auf der Karte sichtbar.
-Ohne Papier ruht die Zustellung, das eigene Lesebuch bleibt verfügbar.
+Mit erforschten **Mechanikern** stehen unter **Feierabend** die Druckerei und der Lesekasten
+zum Bau bereit. Die Druckerei braucht Dampf. Verbinde sie per Straße mit einem oder mehreren
+Lesekästen und schalte die Zustellung in der Druckerei oder im Lesegerät ein. Dieser Schalter
+gilt für alle Inseln. Jede Insel mit einer aktiven Zustellroute verbraucht zum Tagesanbruch
+eine Einheit Kleidung aus ihrem Lager für die gesamte Auflage. Lumpen aus der geplanten
+Wiederverwertung sind als künftiger Papierrohstoff vorgesehen.
+
+Der Bote fährt mit dem Rad zum Kasten und kehrt für das nächste Exemplar zur Druckerei zurück.
+Der Kasten zeigt die erwartete Ankunftszeit. Bei der Übergabe erscheint das Blatt hinter Glas
+und die rote Fahne geht hoch. Das Exemplar bleibt bis zur nächsten Lieferung im Kasten.
+Solange die Ausgabe im Archiv liegt, kannst du sie dort öffnen. Enthält sie ein noch gültiges Gesuch der Insel,
+markiert der ausgewählte Kasten das Wohnhaus. **Zum bittenden Haus** schwenkt die Kamera dorthin.
+
+Alte Städte können die kleine Presse im Makerspace der Heimatinsel weiter betreiben.
+Sobald dort eine Druckerei oder ein Lesekasten steht, übernimmt die Straßenzustellung.
+Das Lesegerät und sein Archiv stehen auch ohne Druckerei, Kleidung oder Straßenverbindung zur Verfügung.
 
 #### Umsetzung und Abnahme der Zeitung
 
@@ -875,7 +886,7 @@ beim Umstieg im Frühling. Die ausführlichen Entwürfe oben enthalten auch weit
 - **Fruchtfolge.** Am Feld zwischen Getreide, Kartoffeln, Bohnen, Flachs und Brache wechseln. Wiederholte Monokultur senkt den Ertrag. Die Apotheke liefert Pflanzenschutzmittel, der Makerspace steuert Sämaschine, Falle und Dosierer bei.
 - **Wartung.** In der Übersicht beschädigte Leitungen und Anlagen suchen. Für einzelne Einsätze kann man einen Dienstleister bezahlen. Für regelmäßige Einsätze lohnt sich eine eigene Reparaturwerkstatt.
 - **Sternwarte.** Das Teleskop hat vier Stufen. Beobachtungen lassen sich über Computer und Lochkarten automatisieren. Das Bedienfenster zeigt das Instrument schematisch. Eine begehbare Kuppel bleibt offen.
-- **Wolkenbote.** Mit **N** die Morgenausgabe öffnen, einer Anzeige zum Haus folgen und später im Archiv nachlesen, was daraus wurde. Die letzten zwölf Ausgaben bleiben erhalten. Die optionale Presse im Makerspace verbraucht pro Morgen einen Stoff. Ein eigenes Druckereigebäude und Zustellwege bleiben offen.
+- **Wolkenbote.** Mit **N** die Morgenausgabe öffnen, einer Anzeige zum Haus folgen und später im Archiv nachlesen, was daraus wurde. Die letzten zwölf Ausgaben bleiben erhalten. Die [Druckerei](#redaktionsschluss-und-druckerei) schickt morgens einen Radboten zu den Lesekästen der Insel.
 
 Gemessen am 2026-12-29:
 

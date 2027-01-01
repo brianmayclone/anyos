@@ -30,7 +30,9 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 15;
+pub const VERSION: u16 = 16;
+/// Printworks, reading boxes and their delivery schedule.
+const DELIVERY: u16 = 16;
 /// Steam roads acquired their own research topic.
 const STEAM_ROAD_RESEARCH: u16 = 15;
 /// Drones that are refitted one by one, and their research.
@@ -67,6 +69,7 @@ const TENTH: [usize; 5] = [29, 9, 64, 30, 9];
 const TWELFTH: [usize; 5] = [29, 9, 64, 33, 9];
 const THIRTEENTH: [usize; 5] = [29, 9, 64, 36, 9];
 const FOURTEENTH: [usize; 5] = [30, 9, 69, 42, 9];
+const FIFTEENTH: [usize; 5] = [30, 9, 69, 43, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -309,6 +312,87 @@ fn write_isle(o: &mut Out, w: &World) {
     let plea = w.plea.map_or([0; 3], |p| [p.until, u64::from(p.house), u64::from(p.what)]);
     let feast = w.feast.map_or([0; 2], |f| [f.until, u64::from(f.house)]);
     plea.iter().chain(&feast).for_each(|v| o.num(*v));
+    write_bundles(o, w);
+}
+
+fn write_bundles(o: &mut Out, w: &World) {
+    let notice = |o: &mut Out, p: Option<Plea>| {
+        o.num(p.map_or(0, |p| p.until));
+        if let Some(p) = p {
+            o.num(u64::from(p.house));
+            o.num(u64::from(p.what));
+        }
+    };
+    o.num(w.bundles.copies.len() as u64);
+    for c in &w.bundles.copies {
+        o.num(u64::from(c.reader));
+        o.num(u64::from(c.number));
+        notice(o, c.notice);
+    }
+    o.num(w.bundles.trips.iter().filter(|t| t.back > w.now).count() as u64);
+    notice(o, w.bundles.notice);
+    for t in w.bundles.trips.iter().filter(|t| t.back > w.now) {
+        for n in [u64::from(t.press), u64::from(t.reader), u64::from(t.number), t.since, t.until, t.back, t.route.len() as u64] {
+            o.num(n);
+        }
+        for &[x, y] in &t.route {
+            o.num(island::index(x, y) as u64);
+        }
+    }
+}
+
+fn read_bundles(i: &mut In, w: &mut World) -> Option<()> {
+    use super::delivery::{CopyAtBox, Delivery};
+    use super::weather::DAY;
+    let notice = |i: &mut In| -> Option<Option<Plea>> {
+        let until = i.upto(LATEST)?;
+        if until == 0 { return Some(None); }
+        let house = i.small(65535)?;
+        let what = i.upto(WISHES.len() as u64 - 1)? as u8;
+        w.building(house).filter(|b| b.kind == Kind::House)?;
+        Some(Some(Plea { house, what, until }))
+    };
+    let reader = |i: &mut In| {
+        let n = i.small(65535)?;
+        w.building(n).filter(|b| b.kind == Kind::ReadingBox)?;
+        Some(n)
+    };
+    let mut bundles = super::delivery::Bundles::default();
+    let boxes = w.count(Kind::ReadingBox) as u64;
+    let mut seen = alloc::vec![false; w.buildings.len()];
+    for _ in 0..i.upto(boxes)? {
+        let reader = reader(i)?;
+        if core::mem::replace(&mut seen[reader as usize], true) { return None; }
+        let number = i.upto(u64::from(w.paper.number)).filter(|v| *v > 0)? as u32;
+        bundles.copies.push(CopyAtBox { reader, number, notice: notice(i)? });
+    }
+    seen.fill(false);
+    let count = i.upto(boxes)?;
+    bundles.notice = notice(i)?;
+    let dawn = w.now / DAY * DAY;
+    let mut free = alloc::vec![dawn; w.buildings.len()];
+    for _ in 0..count {
+        let press = i.small(65535)?;
+        w.building(press).filter(|b| b.kind == Kind::Printworks)?;
+        let reader = reader(i)?;
+        if core::mem::replace(&mut seen[reader as usize], true) { return None; }
+        let number = i.upto(u64::from(w.paper.number)).filter(|v| *v > 0)? as u32;
+        let since = i.upto(dawn + DAY)?;
+        let until = i.upto(dawn + DAY)?;
+        let back = i.upto(dawn + DAY)?;
+        if since < free[press as usize] || since >= until || until >= back { return None; }
+        free[press as usize] = back;
+        let mut route = Vec::new();
+        for _ in 0..i.upto(w.fields.len() as u64)? {
+            route.push(island::place(i.upto(w.fields.len() as u64 - 1)? as usize));
+        }
+        if route.is_empty() || until - since != World::ride_time(route.len()) || back - until != until - since || back <= w.now { return None; }
+        let ride = Delivery { number, press, reader, since, until, back, route };
+        if !w.paper_route(&ride) { return None; }
+        bundles.trips.push(ride);
+    }
+    w.bundles = bundles;
+    Some(())
 }
 
 /// 0 is none, then storm, night and the goods.
@@ -408,6 +492,7 @@ pub fn write(w: &mut World) -> Vec<u8> {
             Event::Flight(n) => (11, u16::from(n), 0),
             Event::Think => (12, 0, 0),
             Event::Raised(n) => (13, n, 0),
+            Event::Paper(n) => (14, n, 0),
         };
         [kind, u64::from(a), u64::from(b)].iter().for_each(|v| o.num(*v));
     }
@@ -424,7 +509,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -445,7 +530,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         read_study(&mut i, &mut w)?;
         read_fields(&mut i, &mut w, version)?;
         read_buildings(&mut i, &mut w, version)?;
-        read_calendar(&mut i, &mut w, true)?;
+        read_calendar(&mut i, &mut w, true, version)?;
         read_trains(&mut i, &mut w, version == FIRST)?;
         let next = w.now + lotse::EVERY;
         w.calendar.push(next, 0, Event::Think);
@@ -489,13 +574,14 @@ pub fn read(bytes: &[u8]) -> Option<World> {
                 let (until, house) = (i.upto(LATEST)?, i.small(65535)?);
                 w.feast = (until > 0).then_some(Feast { house, until });
             }
+            if version >= DELIVERY { read_bundles(&mut i, &mut w)?; }
         }
         let here = i.upto(u64::from(count) - 1)? as u8;
         w.enter(here);
         read_travels(&mut i, &mut w, version)?;
-        read_calendar(&mut i, &mut w, false)?;
+        read_calendar(&mut i, &mut w, false, version)?;
     }
-    if !i.0.is_empty() || !w.sound_observatory() {
+    if !i.0.is_empty() || !w.sound_observatory() || (version >= DELIVERY && !scheduled_papers(&w)) {
         return None;
     }
     if version <= PRE_SEASONS { w.everywhere(|w| w.storm = w.storm_at(w.now)); }
@@ -507,6 +593,28 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         w.everywhere(World::look_around);
     }
     Some(w)
+}
+
+/// A cancelled trip may leave a harmless calendar entry. Every pending
+/// handover, however, needs the right box, island and instant in the heap.
+fn scheduled_papers(w: &World) -> bool {
+    let mut needed = alloc::collections::BTreeSet::new();
+    for (k, isle) in w.isles.iter().enumerate() {
+        let bundles = if k == w.here as usize { &w.bundles } else { &isle.bundles };
+        for t in &bundles.trips {
+            if t.until > w.now {
+                needed.insert((t.until, k as u8, t.reader));
+            }
+        }
+    }
+    if !needed.is_empty() {
+        for e in &w.calendar.heap {
+            if let (at, _, k, Event::Paper(n)) = e.0 {
+                needed.remove(&(at, k, n));
+            }
+        }
+    }
+    needed.is_empty()
 }
 
 fn read_decks(i: &mut In, w: &mut World) -> Option<()> {
@@ -810,13 +918,13 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     Some(())
 }
 
-fn read_calendar(i: &mut In, w: &mut World, old: bool) -> Option<()> {
+fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<()> {
     let isles = w.isles.len();
     let (mut ticks, mut minutes, mut thoughts) = ([0; sites::COUNT], [0; sites::COUNT], 0);
     for _ in 0..i.upto(1_000_000)? {
         let at = i.num().filter(|t| (w.now..=LATEST).contains(t))?;
         let isle = if old { 0 } else { i.upto(isles as u64 - 1)? as u8 };
-        let (kind, a, b) = (i.upto(if old { 8 } else { 13 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
+        let (kind, a, b) = (i.upto(if old { 8 } else if version < DELIVERY { 13 } else { 14 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
         let small = u8::try_from(a).unwrap_or(u8::MAX);
         w.calendar.push(at, isle, match kind {
             0 => Event::Done(a, b),
@@ -832,7 +940,8 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool) -> Option<()> {
             10 => Event::Settle(small),
             11 => Event::Flight(small),
             12 => { thoughts += 1; Event::Think }
-            _ => Event::Raised(a),
+            13 => Event::Raised(a),
+            _ => Event::Paper(a),
         });
     }
     let once = |list: &[i32; sites::COUNT]| list.iter().enumerate().all(|(k, n)| *n == i32::from(k < isles));

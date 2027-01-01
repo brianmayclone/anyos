@@ -71,3 +71,31 @@ fn the_optional_press_spends_only_one_bundle_per_day() {
     assert_eq!(w.paper.delivered, 1);
     assert_eq!(w.stock[Good::Cloth as usize], 0);
 }
+
+#[test]
+fn the_makerspace_notice_keeps_the_classifieds_issue_number() {
+    use libanysky::rules::{goods, research, Kind};
+
+    // The first household request for seed 6 comes on the first morning.
+    // The makerspace repeats the notice after the edition has gone to press.
+    let mut w = World::plain(6);
+    w.known = (1 << research::COUNT) - 1;
+    w.stock = [100; goods::COUNT];
+    w.paper.press_on = true;
+    for (kind, x) in [(Kind::Makerspace, 25), (Kind::House, 28), (Kind::House, 30), (Kind::House, 32)] {
+        w.run(Command::Build { kind, x, y: 26, turn: 0 }).unwrap();
+        if kind == Kind::House {
+            let house = w.field(x, 26).building - 1;
+            w.buildings[house as usize].as_mut().unwrap().people = 10;
+        }
+    }
+    w.advance(DAY);
+    assert_eq!(w.paper.delivered, 1);
+    let issue = w.paper.issues().next().unwrap();
+    let ad = issue.ad.unwrap();
+    let number = issue.number;
+    assert_ne!(number, 0);
+    w.run(Command::Grant).unwrap();
+    w.advance(DAY);
+    assert_eq!(w.paper.issues().next().unwrap().lead.unwrap().story, Story::Festival(ad.plea.what, number));
+}

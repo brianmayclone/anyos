@@ -229,6 +229,8 @@ fn the_latest_equipment_is_already_in_use() {
     use Kind::*;
     let mut w = open();
     assert!(w.paper.press_on && w.paper.issues().next().is_some());
+    assert!(w.all().any(|(n, b)| b.kind == Printworks && w.press_reach(n) > 0));
+    assert!(w.all().any(|(n, b)| b.kind == ReadingBox && w.box_issue(n).is_some()));
     assert!(w.sky_proposal().is_some());
     assert!(w.all().any(|(_, b)| b.kind == Drones && (1..=4).all(|level| b.carts.iter().any(|c| c.drone_level == level))));
     visit(&mut w, Site::Spring);

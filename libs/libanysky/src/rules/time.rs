@@ -30,6 +30,8 @@ pub enum Event {
     Think,
     /// A house has been rebuilt for its next level.
     Raised(u16),
+    /// Hand the newspaper to this reading box.
+    Paper(u16),
 }
 
 #[derive(Default)]

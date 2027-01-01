@@ -574,6 +574,59 @@ fn the_tower_opens_the_right_research_page_and_upgrades_one_slot() {
 }
 
 #[test]
+fn the_box_opens_its_delivered_issue_and_the_ad_finds_the_house() {
+    use libanysky::rules::{goods, island::index, pleas::Plea, weather::DAY, Command};
+
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    t.s.speed = 0;
+    let w = &mut t.s.world;
+    w.anywhere = true;
+    w.stock = [100; goods::COUNT];
+    for x in 22..=34 {
+        for y in 24..=26 {
+            w.fields[index(x, y)].ground = Ground::Rock;
+        }
+    }
+    let build = |w: &mut World, kind, x, y| {
+        w.run(Command::Build { kind, x, y, turn: 0 }).unwrap();
+        w.field(x, y).building - 1
+    };
+    let boiler = build(w, Kind::Boiler, 22, 24);
+    w.buildings[boiler as usize].as_mut().unwrap().has = [100, 100];
+    let press = build(w, Kind::Printworks, 25, 24);
+    w.stock[libanysky::rules::Good::Cloth as usize] = 1;
+    w.run(Command::Pipe { x: 24, y: 24 }).unwrap();
+    for x in 27..=34 {
+        w.run(Command::Road { x, y: 26 }).unwrap();
+    }
+    let reader = build(w, Kind::ReadingBox, 34, 25);
+    let house = build(w, Kind::House, 32, 24);
+    w.buildings[house as usize].as_mut().unwrap().people = 4;
+    w.plea = Some(Plea { house, what: 1, until: DAY + 600_000 });
+    let ad = w.paper_ad().unwrap();
+    t.s.chosen = Some(press);
+    t.frame();
+    all_inside(&t, size, "printworks");
+    t.press(Act::PaperPress);
+    assert!(t.s.world.paper.press_on);
+    t.press(Act::Open(Window::Paper));
+    assert_eq!(t.s.window, Some(Window::Paper));
+    t.press(Act::Close);
+    t.s.world.advance(DAY + 60_000);
+    t.s.chosen = Some(reader);
+    t.frame();
+    all_inside(&t, size, "reading box");
+    t.press(Act::PaperHouse(ad));
+    assert_eq!(t.s.chosen, Some(house));
+    t.s.world.advance(DAY);
+    t.s.chosen = Some(reader);
+    t.frame();
+    t.press(Act::BoxIssue(reader));
+    assert_eq!((t.s.window, t.s.page), (Some(Window::Paper), 1));
+}
+
+#[test]
 fn the_newspaper_crank_and_lens_work_with_the_mouse() {
     use libanysky::rules::weather::DAY;
 

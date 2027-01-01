@@ -32,6 +32,7 @@ impl Draw<'_> {
             Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
             Kind::RepairShop => Some((Window::Maintenance(n), "Wartung")),
             Kind::Dock => Some((Window::Trade, "Handel")),
+            Kind::Printworks => Some((Window::Paper, "Inselzeitung")),
             Kind::Makerspace => Some((Window::Homes, "Erfindungen")),
             Kind::Yard => Some((Window::Ships, "Luftschiffe")),
             Kind::Lab => Some((Window::Research, "Forschung")),
@@ -77,6 +78,37 @@ impl Draw<'_> {
                 notes.push(say!("Sturmschutz: {} %", d.shield()));
             }
         }
+        let mut paper_buttons = Vec::new();
+        if b.kind == Kind::Printworks {
+            notes.push(say!("Erreichbare Lesekästen: {}", w.press_reach(n)));
+            if w.deliveries().any(|ride| ride.press == n) {
+                notes.push(String::from("Zeitungsbote unterwegs"));
+            } else if w.stock[Good::Cloth as usize] < 1 {
+                notes.push(String::from("Kleidung fehlt"));
+            }
+            let label = if w.paper.press_on { "Zustellung überall stoppen" } else { "Zustellung überall starten" };
+            paper_buttons.push((Act::PaperPress, label));
+        } else if b.kind == Kind::ReadingBox {
+            if let Some(number) = w.box_issue(n) {
+                notes.push(say!("Im Kasten: Ausgabe {}", number));
+                if w.paper.issues().any(|issue| issue.number == number) {
+                    paper_buttons.push((Act::BoxIssue(n), "Ausgabe lesen"));
+                }
+            } else {
+                notes.push(String::from("Noch keine Ausgabe"));
+            }
+            if let Some(plea) = w.box_plea(n) {
+                let ad = crate::rules::paper::Advert { site: w.site, plea };
+                paper_buttons.push((Act::PaperHouse(ad), "Zum bittenden Haus"));
+            }
+            if let Some(arrival) = w.box_arrival(n) {
+                notes.push(say!("Lieferung in {}", clock(arrival.saturating_sub(w.now))));
+            } else if !w.paper.press_on {
+                notes.push(String::from("Zustellung aus"));
+            } else if !w.box_connected(n) {
+                notes.push(String::from("Kein Weg zur Druckerei"));
+            }
+        }
         if b.kind == Kind::Makerspace {
             notes.push(say!("Zufriedenheit ringsum: {}", w.spirit(n)));
         }
@@ -107,7 +139,7 @@ impl Draw<'_> {
         if b.kind.digs() && !jobs.is_empty() {
             notes.push(say!("Aufträge: {}", jobs.len()));
         }
-        let rows = rows + jobs.len().min(JOBS) as f32 * 1.2 + more + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 } + f32::from(u8::from(plan.is_some()));
+        let rows = rows + paper_buttons.len() as f32 * 1.4 + jobs.len().min(JOBS) as f32 * 1.2 + more + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 } + f32::from(u8::from(plan.is_some()));
         let better = if house { upgrade(b.level) } else { None };
         let h = self.high(Font::Title) + rows * line + 72.0 * k + if better.is_some() { line * 2.0 } else { 0.0 };
         let a = Area::new(self.width() - wide - 8.0 * k, self.head() + if house { 38.0 } else { 64.0 } * k, wide, h);
@@ -115,7 +147,7 @@ impl Draw<'_> {
         let x = a.x + 20.0 * k;
         let mut y = a.y + 14.0 * k;
         self.p.piece(Part::Dial, [a.x + a.w - 34.0 * k, a.y + 34.0 * k], 1.0);
-        let speed = if let Some(most) = b.kind.boils() { w.boiler_load(n) as f32 / most as f32 } else if !b.on { 0.0 } else if b.runs() { if spec.recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 } } else { 0.0 };
+        let speed = if let Some(most) = b.kind.boils() { w.boiler_load(n) as f32 / most as f32 } else if !b.on { 0.0 } else if w.running(b) { if spec.recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 } } else { 0.0 };
         self.p.needle([a.x + a.w - 34.0 * k, a.y + 34.0 * k], 20.0 * k, speed, false);
         self.text(Font::Title, x, y, GOLD, &if house { say!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else { String::from(spec.name) });
         y += self.high(Font::Title) + 4.0 * k;
@@ -128,6 +160,8 @@ impl Draw<'_> {
                 let t = good.map_or(String::from(text), |g| say!("{} {}", text, g.name()));
                 self.text(Font::Text, x, y, if b.on || locked { RED } else { PALE }, &t);
             }
+            None if b.kind == Kind::Printworks && !w.paper.press_on => { self.text(Font::Text, x, y, PALE, "Zustellung aus"); }
+            None if b.kind == Kind::ReadingBox => { self.text(Font::Text, x, y, PALE, "Inselzeitung"); }
             None if house => { self.text(Font::Text, x, y, homes::feeling(b.mood.into()), homes::feeling_name(b.mood)); }
             None => { self.text(Font::Text, x, y, GREEN, "Läuft"); }
         }
@@ -163,6 +197,10 @@ impl Draw<'_> {
         for note in &notes {
             self.text(Font::Text, x, y, INK, note);
             y += line;
+        }
+        for (act, label) in paper_buttons {
+            self.button(Area::new(x, y, wide - 40.0 * k, line * 1.2), act, false, label);
+            y += line * 1.4;
         }
         for (i, name, done) in jobs.into_iter().take(JOBS) {
             self.text(Font::Text, x, y + 3.0 * k, PALE, &say!("{}: {} %", name, done));

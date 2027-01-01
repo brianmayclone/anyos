@@ -73,7 +73,7 @@ pub struct Issue {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Paper {
     pub name: String,
-    /// The press at the home makerspace needs one bundle of cloth per day.
+    /// One switch for all islands. Each local print run needs one bundle of cloth.
     pub press_on: bool,
     pub delivered: u32,
     pub column: u8,
@@ -145,23 +145,6 @@ impl World {
             .min_by_key(|a| a.plea.until)
     }
 
-    pub fn paper_workshop(&self) -> bool {
-        self.buildings_of(0).any(|b| b.kind == Kind::Makerspace && b.on)
-    }
-
-    fn print_bundles(&mut self) {
-        if !self.paper.press_on || !self.paper_workshop() || self.stock[Good::Cloth as usize] <= 0 {
-            return;
-        }
-        self.stock[Good::Cloth as usize] -= 1;
-        self.paper.delivered = self.paper.delivered.saturating_add(1);
-        // A printed notice on the door reaches the neighbourhood at once.
-        // Use the existing wish marker; the wish itself still expires normally.
-        if let Some(ad) = self.paper_ad() {
-            self.say(Note::Plea(ad.site, ad.plea.what));
-        }
-    }
-
     pub(super) fn paper_sale(&mut self, good: Good, pieces: u32) {
         let total = &mut self.paper.sales[good as usize];
         *total = total.saturating_add(u64::from(pieces) * good.price() as u64);
@@ -195,6 +178,8 @@ impl World {
                 // lasts eight minutes and the household waits for just ten.
                 if let Some(plea) = self.paper_plea(at) {
                     let ad = Advert { site: at, plea };
+                    // Repeating an already printed notice must preserve its issue number.
+                    if self.paper.ads.iter().any(|(a, _)| *a == ad) { return; }
                     self.paper.ads.retain(|(a, _)| a.site != at);
                     self.paper.ads.push((ad, 0));
                 }
@@ -231,7 +216,6 @@ impl World {
         if self.here != 0 || self.now % DAY != 0 || self.now == 0 {
             return;
         }
-        self.print_bundles();
         let today = self.settlers(1);
         let change = self.paper.yesterday.as_ref().map_or(0, |(people, _)| i64::from(today) - i64::from(*people));
         let mut market: Vec<_> = goods::ALL.iter().map(|&g| (g, self.paper.sales[g as usize])).filter(|(_, n)| *n > 0).collect();
@@ -259,6 +243,7 @@ impl World {
         }
         self.paper.press(Issue { day: (self.now / DAY + 1) as u32, lead, second: reports.get(1).copied(),
             people: today, change, market, ad, ..Issue::default() });
+        self.everywhere(World::print_bundles);
     }
 
     pub(super) fn paper_razed(&mut self, n: u16) {
@@ -270,6 +255,7 @@ impl World {
             self.feast = None;
         }
         self.paper.ads.retain(|(a, _)| a.site != self.site || a.plea.house != n);
+        self.bundles.razed(n);
     }
 }
 
