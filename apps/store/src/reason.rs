@@ -140,6 +140,14 @@ fn a_different_package_requires_another_file() {
 }
 
 #[test]
+fn busy_mac_approval_is_an_error_and_keeps_its_reason() {
+    let log = "mxe: Authorization service is busy.\nmxe exited with code 1\n";
+    let reason = of(log).unwrap();
+    assert_eq!(reason, "Authorization service is busy.");
+    assert!(!approval_missing(&reason));
+}
+
+#[test]
 fn a_missing_network_is_named() {
     let setup = |status| std::format!(
         "[OK]\tdownload: url http://example.org/a\n\

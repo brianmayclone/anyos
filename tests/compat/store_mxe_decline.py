@@ -51,7 +51,8 @@ def exercise(guest, mouse):
     guest.enter("mxe get --progress transmission")
     decline("download")
     print("PASS unknown package exits 1 and declined download exits 77", flush=True)
-    launch(guest, True)
+    store_tid = launch(guest, True)
+    new_window = b"first_present tid=" + store_tid + b" win="
     click(110, 222)
     capture("installed")
     click(340, 210)
@@ -68,7 +69,7 @@ def exercise(guest, mouse):
           "selected bundle changed")
     log = guest.log.read_bytes()[start:]
     check(len(re.findall(SPAWN, log)) == 1, "unexpected retry")
-    check(b"Removed /Applications/" not in log and b"size=500x" not in log,
+    check(b"Removed /Applications/" not in log and new_window not in log,
           "unexpected removal or error dialog")
     print("PASS declined macOS removal keeps the page without an alert", flush=True)
 
@@ -90,7 +91,7 @@ def exercise(guest, mouse):
     check(expired.crop(status) == restored.crop(status), "different outcome after expiry")
     check(has_label(expired, 728, 66, 13, REMOVE), "Remove missing after expiry")
     log = guest.log.read_bytes()[start:]
-    check(len(re.findall(SPAWN, log)) == 1 and b"size=500x" not in log,
+    check(len(re.findall(SPAWN, log)) == 1 and new_window not in log,
           "unexpected retry or alert after expiry")
     print("PASS unanswered removal expired after", int(end) - int(begin), "guest ms")
 
