@@ -1649,3 +1649,66 @@ fn the_whole_trunk_of_a_tall_tree_sees_the_sky() {
         assert!(light.len() > 200 && light.iter().all(|l| *l > 0.9), "{} {:?}", light.len(), light.iter().cloned().fold(9.0, f32::min));
     }
 }
+
+/// Nine chunks of land, as high as `height` tells, before anybody changes it.
+fn land(height: impl Fn(i32, i32) -> i32) -> world::World {
+    let mut world = world::World::new(1);
+    for (cx, cz) in (0..9).map(|i| (i % 3 - 1, i / 3 - 1)) {
+        let mut chunk = world::Chunk::new();
+        for (x, z) in (0..256).map(|i| (i % 16, i / 16)) {
+            let top = height(cx * 16 + x as i32, cz * 16 + z as i32);
+            (40..=top).for_each(|y| chunk.set(x, y as usize, z, if y == top { block::GRASS } else { block::DIRT }));
+        }
+        chunk.survey();
+        world.chunks.insert((cx, cz), chunk);
+    }
+    world
+}
+
+#[test]
+fn levelled_land_has_no_strips_of_shade() {
+    // A hillside is dug off on one side and filled up on the other.
+    let mut world = land(|x, z| 70 + (x + z / 3 - 8).div_euclid(3));
+    for (x, z) in (-16..32).flat_map(|x| (-16..32).map(move |z| (x, z))) {
+        for y in 55..=world.top(x, z).max(70) {
+            world.set_block(x, y, z, if y > 70 { block::AIR } else if y == 70 { block::GRASS } else { block::DIRT });
+        }
+    }
+    assert!((0..16).any(|x| world.natural(x, 8) < 70) && (0..16).any(|x| world.natural(x, 8) == 70));
+    let shade = mesh::sunny::shade(&world, 0, 0);
+    // Only points of the land that is still there are drawn with it.
+    let before: Vec<bool> = (0..20 * 20).map(|i| world.natural(i % 20 - 1, i / 20 - 1) == 70).collect();
+    let old = |x: i32, z: i32| before[((z + 1) * 20 + x + 1) as usize];
+    let seen = |i: &usize| (0..4).any(|k| old((i % 17) as i32 - k % 2, (i / 17) as i32 - k / 2));
+    let dark = (0..17 * 17).filter(seen).filter(|i| shade[*i] > 0.0).count();
+    assert_eq!(dark, 0);
+    // A wall throws its shade on all of it, but only the land could show that.
+    (-16..32).flat_map(|x| (71..76).map(move |y| (x, y))).for_each(|(x, y)| world.set_block(x, y, 5, block::STONE));
+    let mesh = mesh::build_chunk_mesh(&world, 0, 0);
+    let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX];
+    let (mut inner, mut rim) = (0, 0);
+    for v in solid.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == 71.0 && v[3] < 0.0 && (0.005..0.085).contains(&v[9]) && v[2] > 6.5 && v[2] < 11.0) {
+        let (x, z) = (v[0] as i32, v[2] as i32);
+        let whole = (0..4).all(|k| old(x - k % 2, z - k / 2));
+        let short = math::length([v[6], v[7], v[8]]) < 0.999;
+        assert!(whole || !short, "a hard edge at {x} {z}");
+        if whole { inner += short as u32 } else { rim += 1 }
+    }
+    assert!(inner > 0 && rim > 0, "{inner} {rim}");
+}
+
+#[test]
+fn a_pillar_of_logs_in_a_house_of_logs_stays_dark() {
+    use mesh::FLOATS_PER_VERTEX;
+    let mut world = land(|_, _| 70);
+    for (x, z) in (2..14).flat_map(|x| (2..14).map(move |z| (x, z))) {
+        world.set_block(x, 77, z, block::WOOD_LOG);
+    }
+    (71..77).for_each(|y| world.set_block(8, y, 8, block::WOOD_LOG));
+    let mesh = mesh::build_chunk_mesh(&world, 0, 0);
+    let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX];
+    let pillar = |v: &[f32]| [v[0], v[2]].iter().all(|p| (7.5..=9.5).contains(p)) && (71.0..=77.0).contains(&v[1]);
+    let sides = solid.chunks_exact(3 * FLOATS_PER_VERTEX).filter(|t| t.chunks_exact(FLOATS_PER_VERTEX).all(pillar) && t[7].abs() < 0.1);
+    let light: Vec<_> = sides.map(|t| t[5].rem_euclid(8.0)).collect();
+    assert!(!light.is_empty() && light.iter().all(|l| *l <= 0.6), "{light:?}");
+}

@@ -43,8 +43,12 @@ pub fn shade(world: &World, cx: i32, cz: i32) -> Vec<f32> {
     (0..POINTS * POINTS)
         .map(|i| {
             let (x, z) = (i % POINTS, i / POINTS + REACH as usize);
-            let four = [0, 1, wide, wide + 1].map(|d| towers[z * wide + x + d][0]);
-            let eye = four.iter().sum::<f32>() * 0.25 + 0.3;
+            // Where somebody filled up the land its old height lies below the
+            // new one, which would look like a wall from there.
+            let four = [0, 1, wide, wide + 1].map(|d| towers[z * wide + x + d]);
+            let bare = |t: &&Tower| t[2] <= t[0];
+            let many = four.iter().filter(bare).count();
+            let eye = 0.3 + if many > 0 { four.iter().filter(bare).map(|t| t[0]).sum::<f32>() / many as f32 } else { four.iter().map(|t| t[0]).sum::<f32>() * 0.25 };
             // Both columns beside the point make the rim of a shadow soft.
             let lost: f32 = (0..2)
                 .flat_map(|side| (0..2).map(move |back| (side, back)))
