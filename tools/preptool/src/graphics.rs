@@ -110,6 +110,16 @@ fn unpack(from: &Path, to: &Path, stop: &Stop) -> Result<Option<()>> {
     }
 }
 
+/// The first of these offers that has a driver for the card. One for another
+/// processor looks the same in the catalog.
+pub fn first(cache: &Path, card: &Card, offers: &[Entry], stop: &Stop, progress: &mut dyn FnMut(u64, u64)) -> Result<Option<Ready>> {
+    for offer in offers {
+        if let Some(found) = get(cache, card, offer, stop, progress)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
 /// The driver of an offer, from the cache or from Microsoft. None if the archive
 /// has no driver that anyOS can use for this card.
 pub fn get(cache: &Path, card: &Card, offer: &Entry, stop: &Stop, progress: &mut dyn FnMut(u64, u64)) -> Result<Option<Ready>> {

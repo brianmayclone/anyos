@@ -497,7 +497,9 @@ A driver that replaces a running Windows driver starts with the next start.
   Each is checked against the list while it is copied. Files that the maker
   packed as `name.dl_` are unpacked first. 1 GiB of the disk stays free.
 - Removal deletes the package and calls off a planned test.
-- Install Preparation skips these packages.
+- Install Preparation puts the same files into the installer, see
+  [there](install-preparation.md#graphics-cards). anyOS starts the driver by itself
+  then, also in the live system.
 - System Update stores the package that Microsoft offers for the card, also at
   the first login and without a question. It asks the catalog for the exact
   board first and reads there which boards a package serves, so nothing is
