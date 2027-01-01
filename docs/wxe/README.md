@@ -331,6 +331,23 @@ its dialogs. The Crysis setup uses them to start the packages of the Visual C++
 - split cabinets
 - making an installed font available to GDI. The file and its registration are there
 
+### Removing 7-Zip from Settings
+
+On 0.7.10701 a personal account installed 7-Zip 26.07 x64 from the EXE
+in Downloads and used File Manager to extract the portable gVim ZIP.
+On a copy of that desktop, cancelling the first Settings confirmation
+kept the entry in Apps. Confirming on the second attempt and authorizing
+the change opened the 7-Zip uninstaller for `C:\Program Files\7-Zip`.
+Both the launcher and its temporary worker exited with status 0.
+
+After shutdown, the 7-Zip program folder and the File Manager app bundle
+were absent. The temporary `Uninst.exe` was still present (17,408 bytes).
+After a cold start, app search still found no 7-Zip entry. A second offline
+check confirmed that the temporary executable was gone. The downloaded
+installer and a 35-byte text document matched their original SHA-256
+hashes at both checks. This covers the x64 EXE installation only
+([#3065](https://github.com/brianmayclone/anyos/issues/3065)).
+
 ### DirectX and other INF packages
 
 `setupapi.dll` reads INF files and installs their `CopyFiles`, `AddReg` and
