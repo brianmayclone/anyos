@@ -45,6 +45,7 @@ mod fs {
             pub mode: u16,
             pub mtime: u32,
             pub mtime_nsec: u32,
+            pub atime: u32,
         }
     }
     pub mod fuse {

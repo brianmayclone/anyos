@@ -144,7 +144,7 @@ fn seal(set: &mut [u8]) {
     set[2..4].copy_from_slice(&sum.to_le_bytes());
 }
 
-fn sealed(set: &[u8]) -> bool {
+pub(super) fn sealed(set: &[u8]) -> bool {
     set[2..4] == ExFatFs::entry_set_checksum(set, set.len() / 32).to_le_bytes()
 }
 
@@ -159,7 +159,7 @@ pub(super) fn each_entry(raw: &[u8], mut visit: impl FnMut(usize, &[u8], u16, u3
     let mut i = 0;
     while i + 64 <= raw.len() {
         let total = 1 + raw[i + 1] as usize;
-        if raw[i] != ENTRY_FILE || raw[i + 32] != ENTRY_STREAM || i + total * 32 > raw.len() {
+        if total < 2 || raw[i] != ENTRY_FILE || raw[i + 32] != ENTRY_STREAM || i + total * 32 > raw.len() {
             i += 32;
             continue;
         }
@@ -190,6 +190,7 @@ impl ExFatFs {
             return self.link_barrier();
         }
         self.fresh_names.clear();
+        self.renames_settled();
         Ok(())
     }
 
@@ -227,11 +228,16 @@ impl ExFatFs {
         Ok(dir)
     }
 
-    /// Ask for a check after a crash. Durable before the first change.
-    pub(super) fn begin_link_change(&mut self) -> Result<u32, FsError> {
+    pub(super) fn link_directory(&mut self) -> Result<u32, FsError> {
         let store = self.system_dir(self.root_cluster, STORE)?;
         self.link_store = store;
         ANY.store(true, AtomicOrdering::Release);
+        Ok(store)
+    }
+
+    /// Ask for a check after a crash. Durable before the first change.
+    pub(super) fn begin_link_change(&mut self) -> Result<u32, FsError> {
+        let store = self.link_directory()?;
         if !self.links_dirty {
             match self.create_file_with_mode(store, MARKER, Some(0xF00), super::caller()) {
                 Ok(()) | Err(FsError::AlreadyExists) => {}
@@ -350,6 +356,9 @@ impl ExFatFs {
             return Err(FsError::PermissionDenied);
         }
         self.validate_found_entry_cluster(&found, name)?;
+        if self.settle_rename(found.first_cluster)? {
+            return self.move_to_store(dir, name);
+        }
         let store = self.begin_link_change()?;
         let (id, shard) = loop {
             #[cfg(not(feature = "kunit"))]

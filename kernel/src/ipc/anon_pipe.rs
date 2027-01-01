@@ -336,11 +336,10 @@ pub(crate) fn wait_fifo_peer(id: u32, read: bool, epoch: u32) -> bool {
             remove_waiter(waiters, count, tid);
             return arrived;
         }
-        let queued = add_waiter(waiters, count, tid);
-        let now = crate::arch::hal::timer_current_ticks();
-        scheduler::prepare_to_block_until(now.wrapping_add(if queued { 100 } else { 1 }));
+        prepare_to_block(add_waiter(waiters, count, tid), true); // A signal wakes it, too.
         drop(guard);
         scheduler::schedule();
+        scheduler::arm_signal_sleep(None);
     }
 }
 

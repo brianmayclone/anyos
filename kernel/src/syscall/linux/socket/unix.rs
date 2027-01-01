@@ -106,6 +106,18 @@ struct Binding {
     listener: Option<Peer>,
     backlog: usize,
     pending: VecDeque<u32>,
+    /// The socket is closed and only its name in the file system is left.
+    ended: bool,
+}
+
+/// Names of closed sockets that programs leave behind. The oldest one goes
+/// when there are more.
+const MAX_ENDED: usize = 256;
+
+impl Binding {
+    fn stays(&self) -> bool {
+        !self.ended || self.address.is_some()
+    }
 }
 
 impl SocketNode {
@@ -270,6 +282,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>, same_user
         listener: None,
         backlog: 0,
         pending: VecDeque::new(),
+        ended: false,
     });
     ACTIVE.store(true, Ordering::Release);
     0
@@ -295,31 +308,55 @@ pub(super) fn ready(token: u32) -> bool {
         .any(|b| b.node.token == token && !b.pending.is_empty())
 }
 
+/// The name of a closed socket stays in its folder until a program removes it,
+/// as on Linux. Abstract names and those of anyOS itself go at once.
 pub(super) fn release(token: u32) {
-    let binding = {
+    let (pending, removed) = {
         let mut bindings = BINDINGS.lock();
         let Some(i) = bindings.iter().position(|b| b.node.token == token) else {
             return;
         };
-        let removed = bindings.swap_remove(i);
+        let b = &mut bindings[i];
+        let pending = core::mem::take(&mut b.pending);
+        b.listener = None;
+        b.ended = true;
+        let mut gone = None;
+        if b.node.launcher.is_some() || b.address.as_ref().is_none_or(Address::abstract_name) {
+            gone = Some(i);
+        } else if bindings.iter().filter(|b| b.ended).count() > MAX_ENDED {
+            gone = (0..bindings.len()).filter(|&i| bindings[i].ended).min_by_key(|&i| bindings[i].node.token);
+        }
+        let removed = gone.map(|i| bindings.swap_remove(i));
         ACTIVE.store(!bindings.is_empty(), Ordering::Release);
-        removed
+        (pending, removed)
     };
-    for peer in binding.pending {
+    drop(removed);
+    for peer in pending {
         socket_decref(peer);
     }
     crate::ipc::watch::notify(crate::ipc::watch::Source::Listener(token));
+}
+
+/// Take the name from the first socket that `matches`. One that is closed has
+/// nothing else left.
+fn take_name(bindings: &mut Vec<Binding>, matches: impl Fn(&Binding) -> bool) {
+    let Some(i) = bindings.iter().position(matches) else { return };
+    bindings[i].address = None;
+    if !bindings[i].stays() {
+        bindings.swap_remove(i);
+        ACTIVE.store(!bindings.is_empty(), Ordering::Release);
+    }
 }
 
 pub(in crate::syscall::linux) fn unlink(path: &str) -> Option<u64> {
     let key = Address::lookup(path)?;
     let uid = handlers::sys_getuid();
     let mut bindings = BINDINGS.lock();
-    let b = bindings.iter_mut().find(|b| key.matches(b))?;
+    let b = bindings.iter().find(|b| key.matches(b))?;
     if uid != 0 && uid != b.node.ownership.lock().0 {
         return Some(linux_err(EACCES));
     }
-    b.address = None;
+    take_name(&mut bindings, |b| key.matches(b));
     drop(bindings);
     linux_resolve_cache_invalidate_path(path);
     Some(0)
@@ -352,12 +389,7 @@ pub(in crate::syscall::linux) fn rename(old: &str, new: &str, keep: bool) -> Opt
         _ => return Some(linux_err(EBUSY)),
     };
     let mut bindings = BINDINGS.lock();
-    for b in bindings.iter_mut() {
-        if Arc::ptr_eq(&b.node, &socket) {
-            continue;
-        }
-        if address.matches(b) { b.address = None; }
-    }
+    take_name(&mut bindings, |b| !Arc::ptr_eq(&b.node, &socket) && address.matches(b));
     match bindings.iter_mut().find(|b| Arc::ptr_eq(&b.node, &socket)) {
         Some(b) => b.address = Some(address),
         None => return Some(linux_err(ENOENT)),
@@ -372,8 +404,45 @@ pub(in crate::syscall::linux) fn rename(old: &str, new: &str, keep: bool) -> Opt
 /// A file has taken the place of a socket.
 pub(in crate::syscall::linux) fn covered(path: &str) {
     if let Some(key) = Address::lookup(path) {
-        if let Some(b) = BINDINGS.lock().iter_mut().find(|b| key.matches(b)) { b.address = None; }
+        take_name(&mut BINDINGS.lock(), |b| key.matches(b));
     }
+}
+
+/// The rest of a name below this folder, with its slash.
+fn below<'a>(b: &'a Binding, folder: &[u8], volume: u32) -> Option<&'a [u8]> {
+    match &b.address {
+        Some(Address::Name(name, dev)) if *dev == volume => {
+            name.strip_prefix(folder).filter(|rest| rest.first() == Some(&b'/'))
+        }
+        _ => None,
+    }
+}
+
+/// A new folder is empty. Names of closed sockets from an earlier folder at
+/// this place go, which native programs may have deleted.
+pub(in crate::syscall::linux) fn new_folder(path: &str) {
+    let Some(Address::Name(folder, volume)) = Address::lookup(path) else { return };
+    let mut bindings = BINDINGS.lock();
+    bindings.retain(|b| !b.ended || below(b, &folder, volume).is_none());
+    ACTIVE.store(!bindings.is_empty(), Ordering::Release);
+}
+
+/// The sockets in a renamed folder go with it.
+pub(in crate::syscall::linux) fn moved_folder(old: &str, new: &str) {
+    let (Some(Address::Name(from, volume)), Some(Address::Name(to, target))) = (Address::lookup(old), Address::lookup(new))
+    else { return };
+    if volume != target {
+        return;
+    }
+    let mut bindings = BINDINGS.lock();
+    bindings.retain(|b| !b.ended || below(b, &to, volume).is_none());
+    for b in bindings.iter_mut() {
+        if let Some(rest) = below(b, &from, volume) {
+            let name = [&*to, rest].concat();
+            b.address = Some(Address::Name(Cow::Owned(name), volume));
+        }
+    }
+    ACTIVE.store(!bindings.is_empty(), Ordering::Release);
 }
 
 /// Filesystem UNIX addresses have no backing disk inode. Update the shared
@@ -505,6 +574,9 @@ pub(super) fn datagram_queue(ptr: u64, len: u64) -> Result<u32, i32> {
     if !b.node.permits(uid, gid, 2) {
         return Err(EACCES);
     }
+    if b.ended {
+        return Err(ECONNREFUSED); // The number may already belong to another queue.
+    }
     match b.queue {
         0 => Err(91), // EPROTOTYPE
         queue => Ok(queue),
@@ -512,7 +584,7 @@ pub(super) fn datagram_queue(ptr: u64, len: u64) -> Result<u32, i32> {
 }
 
 pub(super) fn queue_name(queue: u32) -> Option<Arc<[u8]>> {
-    BINDINGS.lock().iter().find(|b| b.queue == queue).map(|b| b.name.clone())
+    BINDINGS.lock().iter().find(|b| b.queue == queue && !b.ended).map(|b| b.name.clone())
 }
 
 pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
@@ -649,7 +721,7 @@ pub(super) fn accept(fd: u32, token: u32, ptr: u64, lenp: u64, flags: u64) -> u6
             return linux_err(EAGAIN);
         }
         if scheduler::current_has_pending_signal() {
-            return linux_err(EINTR);
+            return linux_err(ERESTARTSYS);
         }
         data_wait::sleep_for(&waiter, registered, None);
     };

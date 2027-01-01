@@ -29,6 +29,8 @@ static int fail(u32 error) {
     return 0;
 }
 
+#include "file_id64.h"
+
 // ---- Files. Their handles are numbers of 32 bits, which all of WXE's are.
 static int opened(uintptr_t file) { return file == UINTPTR_MAX ? FILE_ERROR : (int)file; }
 static uintptr_t handle(int file) { return (uintptr_t)(intptr_t)file; }

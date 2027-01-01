@@ -394,7 +394,7 @@ fn record_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool, narrow: bool, owner
             return linux_err(EAGAIN);
         }
         if crate::task::scheduler::current_signal_interrupts_io() {
-            return linux_err(EINTR);
+            return linux_err(ERESTARTSYS);
         }
         handlers::sys_sleep(2);
     }
@@ -475,7 +475,7 @@ pub(super) fn linux_flock(fd: u32, operation: u64) -> u64 {
             Ok(false) => {}
         }
         if crate::task::scheduler::current_has_pending_signal() {
-            return linux_err(EINTR);
+            return linux_err(ERESTARTSYS);
         }
         handlers::sys_sleep(2);
     }

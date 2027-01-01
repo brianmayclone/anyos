@@ -6,3 +6,4 @@ AddDllDirectory=forward:kernelbase.dll!AddDllDirectory
 RemoveDllDirectory=forward:kernelbase.dll!RemoveDllDirectory
 LoadLibraryExW=forward:kernelbase.dll!LoadLibraryExW
 LoadLibraryExA=forward:kernelbase.dll!LoadLibraryExA
+LoadStringA=forward:user32.dll!LoadStringA

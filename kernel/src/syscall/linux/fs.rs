@@ -1161,6 +1161,7 @@ fn linux_renameat_impl(
         Ok(()) => {
             change.commit();
             socket::unix::covered(&new_path);
+            socket::unix::moved_folder(&old_path, &new_path);
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
             replaced.keep();
@@ -1420,6 +1421,7 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
     let _names = NameChange::begin(&[path, &resolved]);
     match crate::fs::vfs::mkdir_with_mode(&resolved, Some(creation_mode(mode, true))) {
         Ok(()) => {
+            socket::unix::new_folder(&resolved);
             linux_resolve_cache_invalidate_path(path);
             if resolved != path {
                 linux_resolve_cache_invalidate_path(&resolved);
@@ -1511,7 +1513,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
     if let Some(result) = fifo::unlink(path, remove_dir) {
         return result;
     }
-    if remove_dir && fifo::busy(path) {
+    if remove_dir && (fifo::busy(path) || !socket::unix::children(path).is_empty()) {
         return linux_err(39); // ENOTEMPTY
     }
     let regular = match crate::fs::vfs::lstat(path) {

@@ -833,6 +833,7 @@ pub(crate) fn repair_rootfs_runtime(rootfs: &str) {
 /// archive bootstrap does not run update-alternatives. Keep explicit choices
 /// and existing alternatives intact, including symlinks.
 pub(crate) fn repair_tool_links(rootfs: &str) {
+    helpers::list_shells(rootfs);
     // Debian normally registers BLAS and LAPACK via update-alternatives.
     // GEGL loads the SONAMEs from the multiarch directory.
     let lib = linux_path_in_rootfs(rootfs, "/usr/lib/x86_64-linux-gnu");

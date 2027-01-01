@@ -1374,7 +1374,7 @@ fn pair_read_bounded(rx: u32, ptr: u64, n: usize, nonblock: bool, info: &mut Opt
     }
     let mut bytes = alloc::vec![0; n];
     let actual = anon_pipe::read_with_info(rx, &mut bytes, nonblock, true, info);
-    if actual == anon_pipe::INTERRUPTED { return linux_err(EINTR); }
+    if actual == anon_pipe::INTERRUPTED { return linux_err(ERESTARTSYS); }
     if actual == u32::MAX {
         return linux_err(EAGAIN);
     }
@@ -1427,7 +1427,7 @@ pub(super) fn pair_send_data(tx: u32, packet: bool, data: Payload, len: u64, non
         if !packet { return 0; }
         return match anon_pipe::write_with_info(tx, &[], nonblock, true, info, nosignal) {
             anon_pipe::FULL => linux_err(EAGAIN),
-            anon_pipe::INTERRUPTED => linux_err(EINTR),
+            anon_pipe::INTERRUPTED => linux_err(ERESTARTSYS),
             u32::MAX => linux_err(32),
             _ => 0,
         };
@@ -1445,7 +1445,7 @@ pub(super) fn pair_send_data(tx: u32, packet: bool, data: Payload, len: u64, non
         return linux_err(EFAULT);
     };
     match anon_pipe::write_with_info(tx, &bytes, nonblock, true, info, nosignal) {
-        anon_pipe::INTERRUPTED => linux_err(EINTR),
+        anon_pipe::INTERRUPTED => linux_err(ERESTARTSYS),
         u32::MAX => linux_err(32), // EPIPE
         0 => linux_err(EAGAIN),
         n => n as u64,

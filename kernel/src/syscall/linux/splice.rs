@@ -70,7 +70,7 @@ pub(super) fn transfer(src: u32, dst: u32, len: u64, flags: u32, keep: bool, off
             return linux_err(EAGAIN);
         }
         if scheduler::current_signal_interrupts_io() {
-            return linux_err(EINTR);
+            return linux_err(ERESTARTSYS);
         }
         if let Some((waiter, registered)) = &waiting {
             data_wait::sleep_for(waiter, *registered, None);

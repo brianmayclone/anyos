@@ -6,7 +6,9 @@ use crate::sync::spinlock::Spinlock;
 use alloc::format;
 
 pub(crate) const DISK: u8 = 29;
-const HEAP: u32 = 32;
+/// As in the volumes of anyOS, with unused sectors before it.
+pub(super) const FAT: u32 = 32;
+pub(super) const HEAP: u32 = 40;
 const CLUSTERS: u32 = 500;
 const SECTORS: u32 = HEAP + CLUSTERS * 8;
 const FILES: usize = 6;
@@ -76,11 +78,11 @@ pub(crate) fn format() {
     let mut image = vec![0u8; SECTORS as usize * 512];
     image[..11].copy_from_slice(b"\xeb\x76\x90EXFAT   ");
     image[72..80].copy_from_slice(&(SECTORS as u64).to_le_bytes());
-    for (at, value) in [(80, 24u32), (84, 4), (88, HEAP), (92, CLUSTERS), (96, 3), (100, 7)] {
+    for (at, value) in [(80, FAT), (84, 4), (88, HEAP), (92, CLUSTERS), (96, 3), (100, 7)] {
         image[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
     image[108..111].copy_from_slice(&[9, 3, 1]);
-    for i in 0..4 { image[24 * 512 + i * 4..][..4].fill(0xff); }
+    for i in 0..4 { image[FAT as usize * 512 + i * 4..][..4].fill(0xff); }
     image[HEAP as usize * 512] = 3; // Clusters 2 (bitmap) and 3 (root).
     let root = (HEAP as usize + 8) * 512;
     image[root] = 0x81;

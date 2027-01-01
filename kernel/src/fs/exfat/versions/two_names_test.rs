@@ -6,7 +6,6 @@ const OLD: &str = "old";
 const NEW: &str = "new-name-that-is-much-longer-than-the-old-one";
 
 #[test]
-#[ignore = "#2445 is not fixed here yet"]
 fn one_of_two_names_can_go() {
     let (mut both, mut damaged) = (0, [0; 2]);
     for seed in 1..40u64 {
@@ -44,4 +43,49 @@ fn one_of_two_names_can_go() {
     }
     println!("{both} times both names, damaged by deleting: {}, by renaming: {}", damaged[0], damaged[1]);
     assert_eq!(damaged, [0, 0]);
+}
+
+/// The same while it replaces a file with versions. Its name can change case,
+/// so that every sector of the entry is different.
+#[test]
+fn an_interrupted_replacement_keeps_the_history() {
+    let (mut cut, mut lost) = (0, Vec::new());
+    for seed in 1..40u64 {
+        for (way, new) in ["A-REPORT-WITH-A-LONG-NAME-FOR-TWO-SECTORS.TXT", "a-report-with-a-long-name-for-two-sectors.txt"].into_iter().enumerate() {
+            let (id, mut fs) = new_volume(1000, seed);
+            let root = fs.root_cluster;
+            let old = "a-report-with-a-long-name-for-two-sectors.txt";
+            for filler in 0..seed { fs.create_file(root, &format!("filler{filler}")).unwrap(); }
+            create(&mut fs, root, old, &content(1, 0), 5);
+            wait(100);
+            save_by_rename(&mut fs, root, old, &content(1, 1), 5);
+            wait(100);
+            create(&mut fs, root, "new.tmp", &content(1, 2), 5);
+            settle(&mut fs);
+            host_disk::flush(id);
+            disk(id).as_mut().unwrap().cut_every = 1;
+            fs.keeping(true, |fs| fs.rename_entry(root, "new.tmp", root, new)).unwrap();
+            for _ in 0..3 { host_disk::pass(id); host_disk::flush(id); }
+            let cuts = std::mem::take(&mut disk(id).as_mut().unwrap().cuts);
+            host_disk::detach(id);
+            for (at, (_, image)) in cuts.into_iter().enumerate() {
+                cut += 1;
+                let id = host_disk::attach(image, 1);
+                let mut fs = mount(id);
+                fs.enable_versions().unwrap();
+                let state = match fs.lookup_in_dir(root, old) {
+                    Ok((inode, _, size, ..)) => {
+                        let now = which(&read(&fs, inode, size));
+                        (now, versions(&fs, root, old), fs.place(root, "new.tmp").is_ok())
+                    }
+                    Err(e) => (Err(format!("{e:?}")), Ok(Vec::new()), fs.place(root, "new.tmp").is_ok()),
+                };
+                let whole = state == (Ok((1, 1)), Ok(vec![(1, 0)]), true) || state == (Ok((1, 2)), Ok(vec![(1, 0), (1, 1)]), false);
+                if !whole || check_clusters(&fs).is_err() { lost.push((seed, way, at, state)); }
+                host_disk::detach(id);
+            }
+        }
+    }
+    println!("{cut} interrupted replacements, {} wrong: {:?}", lost.len(), &lost[..lost.len().min(6)]);
+    assert!(lost.is_empty());
 }

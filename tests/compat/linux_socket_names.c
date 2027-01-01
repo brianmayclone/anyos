@@ -1,6 +1,7 @@
 /* A bound Unix socket is an entry of its directory until it is unlinked. */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -112,6 +113,67 @@ static void check(const char *where)
     CHECK(!rmdir(base));
 }
 
+/* The name stays after the socket is closed, until somebody removes it. */
+static void check_closed(const char *where)
+{
+    char base[64], path[160], moved[80];
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    struct stat st;
+    int fd, other, i;
+
+    snprintf(base, sizeof base, "%s/sockleftXXXXXX", where);
+    CHECK(mkdtemp(base));
+    snprintf(path, sizeof path, "%s/a.sock", base);
+    CHECK((fd = bound(path)) >= 0);
+    CHECK(!listen(fd, 1));
+    close(fd);
+    CHECK(!lstat(path, &st) && S_ISSOCK(st.st_mode));
+    CHECK(listed(base, "a.sock", 0, 0) == 1);
+    errno = 0;
+    CHECK(bound(path) < 0 && errno == EADDRINUSE);
+    other = socket(AF_UNIX, SOCK_STREAM, 0);
+    strcpy(a.sun_path, path);
+    errno = 0;
+    CHECK(connect(other, (struct sockaddr *)&a, sizeof a) && errno == ECONNREFUSED);
+    close(other);
+    errno = 0;
+    CHECK(rmdir(base) && errno == ENOTEMPTY);
+
+    /* It goes with its folder. */
+    snprintf(moved, sizeof moved, "%s-moved", base);
+    CHECK(!rename(base, moved));
+    CHECK(lstat(path, &st) && errno == ENOENT);
+    snprintf(path, sizeof path, "%s/a.sock", moved);
+    CHECK(!lstat(path, &st) && S_ISSOCK(st.st_mode));
+    CHECK(!unlink(path));
+    errno = 0;
+    CHECK(unlink(path) && errno == ENOENT);
+
+    /* The usual start of a server that found an old name */
+    for (i = 0; i < 3; i++) {
+        CHECK((fd = bound(path)) >= 0);
+        CHECK(!listen(fd, 1));
+        other = socket(AF_UNIX, SOCK_STREAM, 0);
+        strcpy(a.sun_path, path);
+        CHECK(!connect(other, (struct sockaddr *)&a, sizeof a));
+        close(other);
+        close(fd);
+        CHECK(!unlink(path));
+    }
+
+    /* Nobody gets a message to the name of a closed socket. */
+    fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    other = socket(AF_UNIX, SOCK_DGRAM, 0);
+    CHECK(!bind(fd, (struct sockaddr *)&a, sizeof a));
+    CHECK(sendto(other, "x", 1, 0, (struct sockaddr *)&a, sizeof a) == 1);
+    close(fd);
+    errno = 0;
+    CHECK(sendto(other, "x", 1, 0, (struct sockaddr *)&a, sizeof a) == -1 && errno == ECONNREFUSED);
+    close(other);
+    CHECK(!unlink(path));
+    CHECK(!rmdir(moved));
+}
+
 /* A name without a file belongs to no directory. */
 static void check_abstract(void)
 {
@@ -127,6 +189,8 @@ int main(void)
     check("/tmp");
     check("/var/tmp");
     check("/dev/shm");
+    check_closed("/tmp");
+    check_closed("/var/tmp");
     check_abstract();
     puts(failed ? "linux_socket_names: FAIL" : "linux_socket_names: PASS");
     return failed;

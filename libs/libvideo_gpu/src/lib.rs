@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: MIT
-//! Vulkan Video session discovery and explicit single-frame diagnostics.
+//! Vulkan Video session discovery and explicit frame and clip diagnostics.
 //! Discovery never submits a bitstream or enables application playback.
 #![no_std]
 extern crate alloc;
 use alloc::{vec, vec::Vec};
 use ash::khr;
 // Public video callbacks use these exact Vulkan ABI types.
-pub use ash::vk;
+pub use ash::{vk, Device, Instance};
 use core::{ffi::CStr, ptr};
 
 pub mod config;
 mod decode;
 pub use decode::serial::{HevcRecorder, HevcResources};
-pub use decode::{verify_avc, verify_idr, Proof};
+pub use decode::{verify_avc, verify_hevc_clip, verify_idr, HevcComparison, HevcQueue, Proof};
 #[cfg(target_os = "none")]
-pub use decode::{verify_native_avc, verify_native_idr};
+pub use decode::{verify_native_avc, verify_native_hevc_clip, verify_native_idr};
 mod images;
 mod input;
 pub mod packet;
@@ -403,12 +403,8 @@ unsafe fn check(
         &[3, 0x26, 1, 0x80]
     };
     let (sample, width) = frame.map_or((sample, 1), |f| (f.sample, f.length_size));
-    let packet = packet::Packet::from_mp4(
-        codec,
-        sample,
-        width,
-        caps.min_bitstream_buffer_size_alignment,
-    )?;
+    let alignment = caps.min_bitstream_buffer_size_alignment;
+    let packet = packet::Packet::from_mp4(codec, sample, width, alignment)?;
     let header = caps.std_header_version;
     match parameters {
         Some(Parameters::Avc(pair))
@@ -466,21 +462,23 @@ unsafe fn check(
             })
             && pictures.supports(instance, card, usage, layers)
     };
-    let pictures =
-        if common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE) && supports(dst | dpb, slots) {
-            pictures
-        } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
-            && supports(dpb, slots)
-            && supports(dst, 1)
-        {
-            images::Plan {
-                references: dpb,
-                output: Some(dst),
-                ..pictures
-            }
-        } else {
-            return Err("no readable output and reference format");
-        };
+    let pictures = if !frame.is_some_and(|f| f.clip.is_some())
+        && common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE)
+        && supports(dst | dpb, slots)
+    {
+        pictures
+    } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
+        && supports(dpb, slots)
+        && supports(dst, 1)
+    {
+        images::Plan {
+            references: dpb,
+            output: Some(dst),
+            ..pictures
+        }
+    } else {
+        return Err("no readable output and reference format");
+    };
     let info = vk::VideoSessionCreateInfoKHR::default()
         .queue_family_index(family)
         .video_profile(&profile)
@@ -491,7 +489,7 @@ unsafe fn check(
         .max_active_reference_pictures(active)
         .std_header_version(&header);
     session(
-        instance, card, family, &names, &info, &pictures, &packet, parameters, frame,
+        instance, card, family, &names, &info, &pictures, &packet, alignment, parameters, frame,
     )?;
     Ok(family)
 }
@@ -504,6 +502,7 @@ unsafe fn session(
     info: &vk::VideoSessionCreateInfoKHR<'_>,
     pictures: &images::Plan<'_>,
     packet: &packet::Packet,
+    alignment: u64,
     parameters: Option<Parameters<'_>>,
     frame: Option<&decode::Frame<'_>>,
 ) -> Result<()> {
@@ -576,18 +575,20 @@ unsafe fn session(
             }
             let memory = instance.get_physical_device_memory_properties(card);
             let images = pictures.allocate(&device, &memory)?;
-            let input = input::Input::upload(&device, &memory, pictures.profile, packet)?;
+            let input = if let Some(clip) = frame.and_then(|f| f.clip.as_ref()) {
+                input::Input::allocate(
+                    &device,
+                    &memory,
+                    pictures.profile,
+                    clip.capacity(alignment)?,
+                )?
+            } else {
+                input::Input::upload(&device, &memory, pictures.profile, packet)?
+            };
             if let Some(frame) = frame {
                 let result = frame.execute(
-                    instance,
-                    &device,
-                    family,
-                    &memory,
-                    &session,
-                    &images,
-                    pictures,
-                    input.buffer,
-                    packet,
+                    instance, &device, family, &memory, &session, &images, pictures, &input,
+                    alignment, packet,
                 );
                 if frame.pending.get() {
                     // A fence timeout does not cancel the driver's work.

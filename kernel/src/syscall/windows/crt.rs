@@ -551,6 +551,9 @@ pub(super) fn module_filename_of(pd: u64, module: u64, buf: u64, size: usize, wi
     if !crate::syscall::handlers::helpers::copy_to_user_bytes(buf, &bytes, bytes.len()) {
         return 0;
     }
+    if len >= size {
+        super::write_user_u32(super::last_error_address(), 122); // ERROR_INSUFFICIENT_BUFFER
+    }
     len.min(size) as u64
 }
 

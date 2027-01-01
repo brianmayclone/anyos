@@ -1,5 +1,6 @@
 UuidToStringA=forward:wxegdi.dll!UuidToStringA
 UuidCreate=forward:wxegdi.dll!UuidCreate
+UuidCreateSequential=forward:wxegdi.dll!UuidCreateSequential
 UuidFromStringA=forward:wxegdi.dll!UuidFromStringA
 UuidFromStringW=forward:wxegdi.dll!UuidFromStringW
 UuidToStringW=forward:wxegdi.dll!UuidToStringW

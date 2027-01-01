@@ -3,11 +3,12 @@
 #![no_main]
 use anyos_std::{format, fs, println, process, Vec};
 anyos_std::entry!(main);
+mod queue;
 
 use libvideo_gpu::{
     config::Config,
     packet::Packet,
-    readback::{Error, Layout},
+    readback::{Error, FrameComparison, Layout},
     sequence::{AvcParameters, HevcOrder, HevcParameters, HevcStream, Sequence},
     vk::{self, Handle},
     Adapter, Profile,
@@ -69,8 +70,21 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         .map_err(|_| "missing HEVC reference sets")?;
     let mut refs = reference_bytes.as_slice();
     let mut slots = [None; 16];
+    let mut model = queue::Model::default();
     let mut recorder = libvideo_gpu::HevcRecorder::new();
     let layout = Layout::new(&params.sequence())?;
+    let planar = fs::read_to_vec(&format!("/System/bin/{name}.planar"))
+        .map_err(|_| "missing planar clip")?;
+    let planes = fs::read_to_vec(&format!("/System/bin/{name}.planes"))
+        .map_err(|_| "missing two-plane clip")?;
+    let mut comparison = FrameComparison::new(&layout, &reference, &planar)?;
+    let (device, memory) = queue::comparison_device();
+    // SAFETY: this device resolves only local mock staging and queue operations.
+    let mut staged = unsafe {
+        libvideo_gpu::HevcComparison::new(&device, &memory, &layout, &reference, &planar)?
+    };
+    let mut copies = planes.chunks_exact(layout.len());
+    let mut samples = 0usize;
     let mut full_order = HevcOrder::new(&params);
     let mut seek_order = HevcOrder::new(&params);
     let mut eos_order = HevcOrder::new(&params);
@@ -221,6 +235,13 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
                 Ok(())
             },
         )?;
+        let copy = copies.next().ok_or("missing two-plane frame")?;
+        // SAFETY: staged uses only comparison_device() above.
+        unsafe { queue::compare_frame(&mut staged, &resources, &plan, copy, tag)? };
+        model.check(&resources, &plan, &layout, || {
+            samples += comparison.compare(copy)?;
+            Ok(())
+        })?;
         let seek_plan = seek_order.plan(&after_seek, tag, |t| seek_tags.push(t))?;
         let described = seek_plan.with_coding_scope(
             session,
@@ -239,6 +260,24 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         suppressed += usize::from(after_seek.suppress_rasl);
         input = tail;
     }
+    println!(
+        "VIDEO queue model {} consumed={} timeout=stopped decoded=0",
+        name, model.consumed
+    );
+    if copies.next().is_some() || !copies.remainder().is_empty() {
+        return Err("unused two-plane clip data");
+    }
+    println!(
+        "VIDEO comparison model {} frames={} samples={} decoded=0",
+        name,
+        comparison.finish()?,
+        samples
+    );
+    println!(
+        "VIDEO staging model {} frames={} decoded=0",
+        name,
+        staged.finish()?
+    );
     if !refs.is_empty() {
         return Err("unused HEVC reference records");
     }
@@ -471,6 +510,47 @@ fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Pr
     let device = u32::from_str_radix(device, 16).map_err(|_| "invalid device")?;
     let load = |ext: &str| fs::read_to_vec(&format!("/System/bin/{name}.{ext}"));
     let cfg = load("cfg").map_err(|_| "missing configuration")?;
+    if matches!(name, "og8" | "og10") {
+        const FRAMES: usize = 13;
+        const SAMPLES: usize = FRAMES * 128 * 96 * 3 / 2;
+        let data = load("gop").map_err(|_| "missing GOP")?;
+        let order = load("order").map_err(|_| "missing frame order")?;
+        let planar = load("planar").map_err(|_| "missing planar clip")?;
+        let bytes = if profile == Profile::HevcMain10 { 2 } else { 1 };
+        if order.len() != FRAMES || planar.len() != SAMPLES * bytes {
+            return Err("wrong HEVC reference length");
+        }
+        let mut input = data.as_slice();
+        let mut samples = Vec::with_capacity(FRAMES);
+        for _ in 0..FRAMES {
+            // The first two bytes annotate NAL type and seek suppression
+            // for the model. Hardware receives only the encoded sample.
+            let [_, _, a, b, c, d, rest @ ..] = input else {
+                return Err("truncated GOP header");
+            };
+            let len = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+            let (sample, tail) = rest.split_at_checked(len).ok_or("truncated GOP sample")?;
+            if sample.is_empty() {
+                return Err("empty GOP sample");
+            }
+            samples.push(sample);
+            input = tail;
+        }
+        if !input.is_empty() {
+            return Err("trailing GOP data");
+        }
+        // SAFETY: explicit isolated hardware probe with generated inputs.
+        // Only the planar reference is available to the comparison path.
+        let proof = unsafe {
+            libvideo_gpu::verify_native_hevc_clip(
+                profile, vendor, device, &cfg, &samples, &order, &planar,
+            )?
+        };
+        if proof.samples != SAMPLES || (proof.vendor, proof.device) != (vendor, device) {
+            return Err("incomplete or mismatched HEVC clip proof");
+        }
+        return Ok(proof);
+    }
     let nal = load("nal").map_err(|_| "missing IDR")?;
     let reference = load("yuv").map_err(|_| "missing planar reference")?;
     // SAFETY: this isolated test uses only generated fixtures injected
@@ -490,8 +570,8 @@ fn main() {
         };
         let profile = match name {
             "avc" => Profile::AvcHigh,
-            "hevc" => Profile::HevcMain,
-            "main10" => Profile::HevcMain10,
+            "hevc" | "og8" => Profile::HevcMain,
+            "main10" | "og10" => Profile::HevcMain10,
             _ => process::exit(1),
         };
         match verify(name, profile, target) {
@@ -500,7 +580,8 @@ fn main() {
                     "PROOF {} card \"{}\" {:04x}:{:04x}",
                     name, p.name, p.vendor, p.device
                 );
-                println!("PROOF {} matched={} decoded=1", name, p.samples);
+                let frames = if matches!(name, "og8" | "og10") { 13 } else { 1 };
+                println!("PROOF {} matched={} decoded={}", name, p.samples, frames);
                 println!("PROOF {} PASS", name);
             }
             Err(reason) => {

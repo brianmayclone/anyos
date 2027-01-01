@@ -8,6 +8,14 @@ use super::{
 };
 use ash::vk;
 use core::cell::Cell;
+mod clip;
+pub use clip::verify_hevc_clip;
+#[cfg(target_os = "none")]
+pub use clip::verify_native_hevc_clip;
+mod comparison;
+pub use comparison::HevcComparison;
+mod queue;
+pub use queue::HevcQueue;
 mod record;
 pub(crate) mod serial;
 #[cfg(test)]
@@ -61,6 +69,7 @@ enum Picture {
 }
 
 pub(super) struct Frame<'a> {
+    pub clip: Option<clip::Clip<'a>>,
     pub sample: &'a [u8],
     pub length_size: usize,
     pub reference: &'a [u8],
@@ -112,6 +121,21 @@ pub unsafe fn verify_idr(
     sample: &[u8],
     reference: &[u8],
 ) -> Result<Proof> {
+    verify(
+        entry, profile, vendor, device, record, sample, reference, None,
+    )
+}
+
+unsafe fn verify(
+    entry: &ash::Entry,
+    profile: Profile,
+    vendor: u32,
+    device: u32,
+    record: &[u8],
+    sample: &[u8],
+    reference: &[u8],
+    sequence: Option<(&[&[u8]], &[u8])>,
+) -> Result<Proof> {
     let config = match profile {
         Profile::AvcHigh => Config::avcc(record)?,
         _ => Config::hvcc(record)?,
@@ -137,11 +161,21 @@ pub unsafe fn verify_idr(
     let seq = idr.sequence;
     let layout = Layout::new(&seq)?;
     let pixels = seq.width as usize * seq.height as usize;
-    let samples = pixels + pixels / 2;
+    let clip = match (sequence, parameters) {
+        (Some((units, order)), Parameters::Hevc(triple)) => Some(clip::Clip::prepare(
+            &config, triple, units, order, &layout, reference,
+        )?),
+        (Some(_), _) => return Err("HEVC clip required"),
+        (None, _) => None,
+    };
+    let samples = (pixels + pixels / 2)
+        .checked_mul(clip.as_ref().map_or(1, |c| c.order.len()))
+        .ok_or("reference sample count overflow")?;
     if reference.len() != samples * if seq.bit_depth == 10 { 2 } else { 1 } {
         return Err("wrong IDR reference length");
     }
     let frame = Frame {
+        clip,
         sample,
         length_size: config.length_size,
         reference,
@@ -298,12 +332,17 @@ impl Frame<'_> {
         session: &super::session::Session<'_>,
         images: &super::images::Pictures<'_>,
         plan: &super::images::Plan<'_>,
-        input: vk::Buffer,
+        input: &crate::input::Input<'_>,
+        alignment: u64,
         packet: &super::packet::Packet,
     ) -> Result<()> {
         let [(dpb, dpb_view), (output, output_view)] = images.handles()?;
         let parameters = session.parameters.ok_or("no parameters")?;
-        let staging = Staging::new(device, memory, &self.layout)?;
+        let staging = if self.clip.is_none() {
+            Some(Staging::new(device, memory, &self.layout)?)
+        } else {
+            None
+        };
         // Reuse the exact profile chain from session creation, including
         // codec-specific profile and both component depths. It remains live
         // through the synchronous query pool creation.
@@ -328,23 +367,48 @@ impl Frame<'_> {
                 return Err("decode status pool failed");
             }
         };
-        let job = Job {
-            query,
-            session: session.handle,
-            parameters,
-            dpb,
-            dpb_view,
-            output,
-            output_view,
-            extent: plan.extent,
-            input,
-            range: packet.bytes.len() as u64,
-            offsets: &packet.offsets,
-            picture: &self.picture,
-            staging: staging.buffer,
-            layout: &self.layout,
-        };
         let result = (|| {
+            if let Some(clip) = &self.clip {
+                return clip.execute(
+                    self,
+                    instance,
+                    device,
+                    memory,
+                    queue,
+                    pool,
+                    input,
+                    alignment,
+                    serial::HevcResources {
+                        query,
+                        session: session.handle,
+                        parameters,
+                        dpb,
+                        dpb_view,
+                        output,
+                        output_view,
+                        input: input.buffer,
+                        staging: vk::Buffer::null(),
+                        layers: plan.slots,
+                    },
+                );
+            }
+            let staging = staging.as_ref().ok_or("missing IDR staging")?;
+            let job = Job {
+                query,
+                session: session.handle,
+                parameters,
+                dpb,
+                dpb_view,
+                output,
+                output_view,
+                extent: plan.extent,
+                input: input.buffer,
+                range: packet.bytes.len() as u64,
+                offsets: &packet.offsets,
+                picture: &self.picture,
+                staging: staging.buffer,
+                layout: &self.layout,
+            };
             let cmd = device
                 .allocate_command_buffers(
                     &vk::CommandBufferAllocateInfo::default()
@@ -364,28 +428,14 @@ impl Frame<'_> {
             device
                 .end_command_buffer(cmd)
                 .map_err(|_| "end decode failed")?;
-            let fence = device
-                .create_fence(&vk::FenceCreateInfo::default(), None)
-                .map_err(|_| "decode fence failed")?;
-            let submit = vk::SubmitInfo::default().command_buffers(core::slice::from_ref(&cmd));
-            submit_and_wait(
+            queue::submit_checked(
+                device,
+                queue,
+                cmd,
+                query,
                 &self.pending,
-                device.queue_submit(queue, &[submit], fence),
-                |timeout| device.wait_for_fences(&[fence], true, timeout),
-                || device.destroy_fence(fence, None),
+                "decoder rejected IDR",
             )?;
-            let mut status = [vk::QueryResultStatusKHR::NOT_READY];
-            device
-                .get_query_pool_results(
-                    query,
-                    0,
-                    &mut status,
-                    vk::QueryResultFlags::WITH_STATUS_KHR,
-                )
-                .map_err(|_| "missing decode result")?;
-            if status[0] != vk::QueryResultStatusKHR::COMPLETE {
-                return Err("decoder rejected IDR");
-            }
             staging.compare(&self.layout, self.reference)?;
             Ok(())
         })();

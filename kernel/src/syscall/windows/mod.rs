@@ -43,6 +43,9 @@ pub(crate) mod elevate;
 mod tools;
 mod event;
 pub(crate) mod waits;
+mod allocation;
+use allocation::{nt_allocate_virtual_memory, nt_free_virtual_memory};
+mod placeholders;
 mod handles;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use handles::inherit_handles;
@@ -92,6 +95,7 @@ mod object_security;
 mod activation;
 mod rpc;
 mod mailslot;
+mod create_file;
 mod named_pipe;
 mod queue_output;
 mod pipe_files;
@@ -1007,8 +1011,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             } as u64;
         }
         0x02fe => return release_module(a1),
-        WXE_PRIV_CREATE_FILE_A => return wxe_create_file(regs, a1, a2, false),
-        WXE_PRIV_CREATE_FILE_W => return wxe_create_file(regs, a1, a2, true),
+        WXE_PRIV_CREATE_FILE_A => return create_file::wxe_create_file(regs, a1, a2, false),
+        WXE_PRIV_CREATE_FILE_W => return create_file::wxe_create_file(regs, a1, a2, true),
         #[cfg(target_arch = "x86_64")]
         0x029e => {
             let Some((kernel, user)) = crate::task::scheduler::current_cpu_times() else {
@@ -1349,6 +1353,10 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
                 0
             });
         }
+        #[cfg(target_arch = "x86_64")]
+        sections::MAP_REPLACE => return sections::map_ex(regs, stack_arg(regs, 6).unwrap_or(1), true).unwrap_or(0),
+        #[cfg(target_arch = "x86_64")]
+        sections::UNMAP_PRESERVE => return sections::unmap_ex(a1, true),
         #[cfg(target_arch = "x86_64")]
         sections::MAP => return sections::map(regs, 0).unwrap_or(0),
         #[cfg(target_arch = "x86_64")]
@@ -1768,119 +1776,6 @@ fn page_protection(value: u32) -> u32 {
     if value & TARGETS != 0 && matches!(value & !TARGETS, 0x10 | 0x20 | 0x40) { value & !TARGETS } else { value }
 }
 
-fn nt_allocate_virtual_memory(
-    regs: &SyscallRegs,
-    process_handle: u64,
-    base_address_ptr: u64,
-    _zero_bits: u64,
-    region_size_ptr: u64,
-) -> u32 {
-    if process_handle != 0 && process_handle != NT_CURRENT_PROCESS {
-        return STATUS_INVALID_HANDLE;
-    }
-    use crate::memory::vma::reservation;
-    let kind = stack_arg(regs, 5).unwrap_or(0) as u32;
-    let protect = page_protection(stack_arg(regs, 6).unwrap_or(0) as u32);
-    let (Some(base), Some(size)) = (read_user_u64(base_address_ptr), read_user_u64(region_size_ptr)) else {
-        return STATUS_ACCESS_VIOLATION;
-    };
-    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
-    let narrow = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
-    if narrow && (base > u32::MAX as u64 || size > (1u64 << 32) - base) {
-        return STATUS_INVALID_PARAMETER;
-    }
-    // A null address leaves placement to the OS. A commit without an
-    // address therefore creates a fresh reservation, never a recommit.
-    let top_down = kind & 0x10_0000 != 0; // MEM_TOP_DOWN: placement only
-    let kind = kind & !0x10_0000;
-    let kind = if base == 0 && kind == 0x1000 { 0x3000 } else { kind };
-    if kind == 0x80000 && !top_down { // MEM_RESET is mutually exclusive with allocation flags.
-        if !matches!(protect, 1 | 2 | 4 | 8 | 0x10 | 0x20 | 0x40 | 0x80) {
-            return STATUS_INVALID_PARAMETER;
-        }
-        let Some((start, length)) = reservation::reset(pd, base, size) else {
-            return STATUS_INVALID_PARAMETER;
-        };
-        return if write_user_u64(base_address_ptr, start) && write_user_u64(region_size_ptr, length) {
-            STATUS_SUCCESS
-        } else { STATUS_ACCESS_VIOLATION };
-    }
-    // Runtimes seal initialized private pages by re-committing them as
-    // PAGE_READONLY, and compilers of both widths need pages for code. The
-    // reservation layer updates both resident page permissions and the policy
-    // used on subsequent demand faults. PAGE_WRITECOPY belongs to mapped
-    // views, not to private memory.
-    let supported = matches!(protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40);
-    if restrict::code_blocked(protect) {
-        return STATUS_DYNAMIC_CODE_BLOCKED;
-    }
-    if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) || !supported {
-        return STATUS_INVALID_PARAMETER;
-    }
-    let start = if kind & 0x2000 != 0 { base & !0xffff } else { base & !(PAGE_SIZE - 1) };
-    let Some(limit) = base.checked_add(size).and_then(|v| v.checked_add(PAGE_SIZE - 1)) else {
-        return STATUS_INVALID_PARAMETER;
-    };
-    let aligned = (limit & !(PAGE_SIZE - 1)) - start;
-    let new_allocation = base == 0 || kind & 0x2000 != 0;
-    let addr = if new_allocation {
-        let preferred = (base != 0).then_some(start);
-        if preferred.is_some() {
-            let Some(proc_pd) = current_process_pd() else { return STATUS_INVALID_HANDLE };
-            let table = WXE_PROCESSES.lock();
-            let Some(proc) = table.iter().find(|p| p.pd == proc_pd) else { return STATUS_INVALID_HANDLE };
-            if proc.modules.iter().any(|m| m.base < start + aligned && start < m.base + m.size as u64) {
-                return STATUS_INVALID_PARAMETER;
-            }
-        }
-        let Some(addr) = reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0, narrow, top_down) else {
-            // Programs ask for a place near their code and then for any other.
-            let taken = preferred.is_some() && !reservation::over_limit(pd, start, start + aligned);
-            return if taken { STATUS_CONFLICTING_ADDRESSES } else { STATUS_NO_MEMORY };
-        };
-        addr
-    } else if kind == 0x1000 && reservation::commit(pd, start, start + aligned, protect) {
-        start
-    } else if kind == 0x1000 && reservation::over_limit(pd, start, start + aligned) {
-        return STATUS_NO_MEMORY;
-    } else {
-        return STATUS_INVALID_PARAMETER;
-    };
-    if !write_user_u64(base_address_ptr, addr) || !write_user_u64(region_size_ptr, aligned) {
-        if new_allocation { reservation::release(pd, addr); }
-        return STATUS_ACCESS_VIOLATION;
-    }
-    STATUS_SUCCESS
-}
-
-fn nt_free_virtual_memory(
-    process_handle: u64,
-    base_address_ptr: u64,
-    region_size_ptr: u64,
-    free_type: u64,
-) -> u32 {
-    if process_handle != 0 && process_handle != NT_CURRENT_PROCESS {
-        return STATUS_INVALID_HANDLE;
-    }
-    let (Some(base), Some(size)) = (read_user_u64(base_address_ptr), read_user_u64(region_size_ptr)) else {
-        return STATUS_ACCESS_VIOLATION;
-    };
-    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
-    use crate::memory::vma::reservation;
-    let (address, length) = match free_type as u32 {
-        0x8000 if size == 0 && reservation::release(pd, base) => (0, 0),
-        0x4000 => match reservation::decommit(pd, base, size) {
-            Some(range) => range,
-            None => return STATUS_INVALID_PARAMETER,
-        },
-        _ => return STATUS_INVALID_PARAMETER,
-    };
-    if !write_user_u64(base_address_ptr, address) || !write_user_u64(region_size_ptr, length) {
-        return STATUS_ACCESS_VIOLATION;
-    }
-    STATUS_SUCCESS
-}
-
 /// VirtualQuery for mapped PE images. The loader owns allocation boundaries.
 /// Derive current protection from the user mapping, never from a caller's PE.
 fn image_region(pd: u64, address: u64) -> Option<(u64, u64)> {
@@ -2183,14 +2078,14 @@ fn nt_protect_virtual_memory(
                     return status;
                 }
             }
-        } else if let Some((_, _, _, _, false)) = reservation::query(pd, start) {
+        } else if reservation::query(pd, start).is_some() {
             if size == 0 || !matches!(new_protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40) {
                 return STATUS_INVALID_PARAMETER;
             }
-            if bad_pointer(old_protect_ptr, 4, true) {
-                return STATUS_ACCESS_VIOLATION;
-            }
+            if bad_pointer(old_protect_ptr, 4, true) { return STATUS_ACCESS_VIOLATION; }
+            // Shared reservations have fixed rights. Never report a change without applying it.
             let Some(old) = reservation::protect(pd, start, align_up(end, PAGE_SIZE), new_protect as u32) else {
+                write_user_u32(last_error_address(), 5);
                 return STATUS_ACCESS_DENIED;
             };
             if !write_user_u32(old_protect_ptr, old) {
@@ -2659,95 +2554,6 @@ fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
 }
 
 const DELETE_ACCESS: u64 = 0x1_0000;
-
-fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide: bool) -> u64 {
-    let Some(name) = read_wxe_string(name_ptr, wide) else {
-        return INVALID_HANDLE_VALUE;
-    };
-    // Win64 arguments occupy eight-byte slots, but dwCreationDisposition
-    // is a DWORD. The compiler may leave the upper half of the slot stale.
-    let Some(creation) = stack_arg(regs, 5).map(|n| n as u32 as u64) else {
-        return INVALID_HANDLE_VALUE;
-    };
-    if !(CREATE_NEW..=TRUNCATE_EXISTING).contains(&creation) {
-        return INVALID_HANDLE_VALUE;
-    }
-    let overlapped = stack_arg(regs, 6).unwrap_or(0) & 0x4000_0000 != 0;
-    // FILE_FLAG_DELETE_ON_CLOSE asks for DELETE access by itself.
-    let temporary = stack_arg(regs, 6).unwrap_or(0) & 0x0400_0000 != 0;
-    let desired_access = if temporary { desired_access | DELETE_ACCESS } else { desired_access };
-    if mailslot::local(&name) {
-        let flags = stack_arg(regs, 6).unwrap_or(0) as u32;
-        return mailslot::client(&name, desired_access as u32, creation, flags).unwrap_or_else(|error| {
-            write_user_u32(last_error_address(), error);
-            INVALID_HANDLE_VALUE
-        });
-    }
-    if named_pipe::local(&name) {
-        let opened = pipe_files::open(&name, creation).unwrap_or_else(|| {
-            named_pipe::client(&name, desired_access as u32, creation, stack_arg(regs, 6).unwrap_or(0) as u32)
-        });
-        return opened.unwrap_or_else(|error| {
-            named_pipe::refused(&name, error);
-            write_user_u32(last_error_address(), error);
-            INVALID_HANDLE_VALUE
-        });
-    }
-    // The attributes that belong to a new file from the start.
-    let marks = stack_arg(regs, 6).unwrap_or(0) as u32 & 0x27;
-    // Nobody could remove a new read-only file that is to go with its handle.
-    let stuck = temporary && marks & 1 != 0 && creation != OPEN_EXISTING && creation != TRUNCATE_EXISTING
-        && files::file_attributes(name_ptr, wide).is_err();
-    if stuck || creation == CREATE_ALWAYS && files::would_unhide(name_ptr, marks, wide) {
-        trace::answered("open", &name, 5);
-        write_user_u32(last_error_address(), 5); // ERROR_ACCESS_DENIED
-        return INVALID_HANDLE_VALUE;
-    }
-    // FILE_FLAG_OPEN_REPARSE_POINT addresses a link instead of its target.
-    let link = if creation == OPEN_EXISTING && stack_arg(regs, 6).unwrap_or(0) & 0x0020_0000 != 0 {
-        files::open_reparse_point(&name, desired_access, regs.r8 as u32)
-    } else {
-        None
-    };
-    let opened = match link {
-        Some(link) => link.map(|handle| (handle, FILE_OPENED)),
-        None => open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32, overlapped),
-    };
-    match opened {
-        Ok((handle, info)) => {
-            // Only for a new file. This handle keeps the access it was opened with.
-            if info == FILE_CREATED && marks & 7 != 0 {
-                if let Err(error) = files::set_attributes(name_ptr, marks, wide) {
-                    trace::answered("attributes of the new", &name, error);
-                }
-            }
-            if temporary {
-                sharing::delete_on_close(handle);
-            }
-            if matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS) {
-                write_user_u32(last_error_address(), if info == FILE_CREATED { 0 } else { 183 });
-            }
-            trace::answered("open", &name, 0);
-            handle
-        }
-        Err(status) => {
-            let error = match status {
-                STATUS_OBJECT_NAME_INVALID => 123,
-                STATUS_OBJECT_NAME_NOT_FOUND => 2,
-                STATUS_OBJECT_PATH_NOT_FOUND => 3,
-                STATUS_OBJECT_NAME_COLLISION => 80,
-                sharing::VIOLATION => 32,
-                STATUS_USER_MAPPED_FILE => 1224,
-                STATUS_INVALID_PARAMETER => 87,
-                STATUS_NO_MEMORY => 8,
-                _ => 5,
-            };
-            trace::answered("open", &name, error);
-            write_user_u32(last_error_address(), error);
-            INVALID_HANDLE_VALUE
-        }
-    }
-}
 
 fn wxe_get_file_attributes(name_ptr: u64, wide: bool) -> u64 {
     files::file_attributes(name_ptr, wide).unwrap_or_else(|error| {

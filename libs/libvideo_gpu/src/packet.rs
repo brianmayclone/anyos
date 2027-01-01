@@ -6,7 +6,7 @@ use super::{Profile, Result};
 use alloc::vec::Vec;
 
 // Per-picture resource limits, including skipped NALs and final padding.
-const MAX_BYTES: usize = 16 << 20;
+pub(super) const MAX_BYTES: usize = 16 << 20;
 const MAX_NALS: usize = 4096;
 // Vulkan Video H.264 and H.265 profile limits. VUIDs 07138/07139
 // require multiples of the reported alignments, including non-powers of two.

@@ -25,11 +25,9 @@ static void control(unsigned i) {
         Handle h = FindFirstFileW(pattern, data);
         CHECK(h != -1);
         CHECK((((uint64_t)data[6] << 32) | data[5]) == ticks);
-        if (!wildcard) {
-            // WXE uses the write time as a substitute for creation.
-            CHECK((((uint64_t)data[2] << 32) | data[1]) == ticks);
-            CHECK((((uint64_t)data[4] << 32) | data[3]) == access);
-        }
+        // WXE uses the write time as a substitute for creation.
+        CHECK((((uint64_t)data[2] << 32) | data[1]) == ticks);
+        CHECK((((uint64_t)data[4] << 32) | data[3]) == access);
         CHECK(FindClose(h));
     }
 }

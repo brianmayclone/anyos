@@ -4,6 +4,8 @@
 use crate::{sequence::Sequence, Profile};
 use ash::vk;
 pub(crate) mod buffer;
+mod sequence;
+pub use sequence::FrameComparison;
 
 #[cfg(test)]
 mod tests;

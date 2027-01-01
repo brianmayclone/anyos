@@ -316,8 +316,9 @@ def open_gop(work):
             "-show_frames", "-show_entries", "frame=pkt_pos", "-of", "json", clip,
         ]))["frames"]
         positions = {int(p["pos"]): i for i, p in enumerate(packets[:index])}
-        order = bytes(positions[pos] for frame in frames
-                      if (pos := int(frame["pkt_pos"])) in positions)
+        selected = [(display, positions[pos]) for display, frame in enumerate(frames)
+                    if (pos := int(frame["pkt_pos"])) in positions]
+        order = bytes(decode for _, decode in selected)
         if (index != 13 or sorted(order) != list(range(index))
                 or order == bytes(range(index))):
             raise ValueError(f"Expected 13 reordered frames in {clip.name}, got {list(order)}")
@@ -326,7 +327,28 @@ def open_gop(work):
             raise ValueError(f"Unexpected CRA presentation order in {clip.name}")
         print(f"{name} open GOP packets={index} suppressed={suppressed} seek={seek}", flush=True)
         refs = reference_pocs(clip, order)
-        for suffix, payload in (("cfg", cfg), ("gop", gop), ("order", order), ("refs", refs)):
+        # Decode the entire clip in presentation order. The packet preceding
+        # a CRA need not correspond to the last displayed frame before it.
+        frame_bytes = 128 * 96 * 3 // 2 * (2 if pixels == "yuv420p10le" else 1)
+
+        def raw_frames(fmt):
+            raw = subprocess.check_output([
+                "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
+                "-threads", "1", "-i", clip, "-map", "0:v:0", "-fps_mode", "passthrough",
+                "-pix_fmt", fmt, "-threads", "1", "-f", "rawvideo", "pipe:1",
+            ])
+            if len(frames) != 21 or len(raw) != len(frames) * frame_bytes:
+                raise ValueError(f"Unexpected {fmt} frame count or size in {clip.name}")
+            return [raw[i:i + frame_bytes] for i in range(0, len(raw), frame_bytes)]
+
+        visible = raw_frames(pixels)
+        converted = raw_frames("p010le" if pixels == "yuv420p10le" else "nv12")
+        planar = b"".join(visible[display] for display, _ in selected)
+        planes = b"".join(converted[display] for display, _ in sorted(selected, key=lambda p: p[1]))
+        if len(planar) != 13 * frame_bytes or len(planes) != len(planar):
+            raise ValueError(f"Unexpected comparison fixture length in {clip.name}")
+        for suffix, payload in (("cfg", cfg), ("gop", gop), ("order", order), ("refs", refs),
+                                ("planar", planar), ("planes", planes)):
             path = work / f"{name}.{suffix}"
             path.write_bytes(payload)
             files.append((path, "/System/bin/" + path.name))

@@ -65,8 +65,30 @@ OSStatus LocaleRefFromLocaleString(const char *n, void **out) { if (!n || !out) 
 OSStatus UCCreateCollator(void *l, UInt32 v, UInt32 o, void **out) { UErrorCode e = U_ZERO_ERROR; UCollator *c = ucol_open(l ? [(NSString *)l UTF8String] : NULL, &e); if (U_FAILURE(e)) return -50; if (o & 1 << 16) ucol_setAttribute(c, UCOL_NUMERIC_COLLATION, UCOL_ON, &e); ucol_setStrength(c, o & 4 ? UCOL_SECONDARY : UCOL_TERTIARY); if (!(o & 1 << 9)) ucol_setAttribute(c, UCOL_ALTERNATE_HANDLING, UCOL_NON_IGNORABLE, &e); *out = c; return 0; }
 OSStatus UCDisposeCollator(void **c) { if (c && *c) { ucol_close(*c); *c = NULL; } return 0; }
 OSStatus UCCompareText(void *c, const UniChar *a, unsigned long n, const UniChar *b, unsigned long m, Boolean *same, SInt32 *order) { if (!c) return -50; int r = ucol_strcoll(c, (const UChar *)a, (int32_t)n, (const UChar *)b, (int32_t)m); if (same) *same = r == 0; if (order) *order = r; return 0; }
-OSStatus UCGetCollationKey(void *c, const UniChar *t, unsigned long n, unsigned long room, unsigned long *used, UInt32 *out) { if (!c) return -50; int32_t k = ucol_getSortKey(c, (const UChar *)t, (int32_t)n, NULL, 0); unsigned long words = ((unsigned long)k + 3) / 4; if (used) *used = words; if (words > room || !out) return -25340; uint8_t *b = calloc(words, 4); ucol_getSortKey(c, (const UChar *)t, (int32_t)n, b, k); for (unsigned long i = 0; i < words; i++) out[i] = (UInt32)b[i * 4] << 24 | (UInt32)b[i * 4 + 1] << 16 | (UInt32)b[i * 4 + 2] << 8 | b[i * 4 + 3]; free(b); return 0; }
-OSStatus UCCompareCollationKeys(const UInt32 *a, unsigned long n, const UInt32 *b, unsigned long m, Boolean *same, SInt32 *order) { SInt32 r = 0; for (unsigned long i = 0; !r && i < n && i < m; i++) r = a[i] < b[i] ? -1 : a[i] > b[i]; if (!r) r = n < m ? -1 : n > m; if (same) *same = !r; if (order) *order = r; return 0; }
+// A key is two numbers, the options and the size of everything in bytes, and then
+// weights that memcmp can compare. GLib takes it apart by itself.
+struct key { unsigned long options, bytes; uint8_t weights[]; };
+OSStatus UCGetCollationKey(void *c, const UniChar *t, unsigned long n, unsigned long room, unsigned long *used, UInt32 *out) {
+  if (!c) return -50;
+  int32_t weights = ucol_getSortKey(c, (const UChar *)t, (int32_t)n, NULL, 0);
+  unsigned long words = (sizeof(struct key) + (unsigned long)weights + 3) / 4;
+  if (used) *used = words;
+  if (words > room || !out) return -25340;
+  memset(out, 0, words * 4);
+  struct key head = {0, words * 4};
+  memcpy(out, &head, sizeof head);
+  ucol_getSortKey(c, (const UChar *)t, (int32_t)n, (uint8_t *)out + sizeof head, weights);
+  return 0;
+}
+OSStatus UCCompareCollationKeys(const UInt32 *a, unsigned long n, const UInt32 *b, unsigned long m, Boolean *same, SInt32 *order) {
+  const unsigned long head = sizeof(struct key) / 4;
+  if (!a || !b || n < head || m < head) return -50;
+  int r = memcmp(a + head, b + head, (MIN(n, m) - head) * 4);
+  if (!r) r = n < m ? -1 : n > m;
+  if (same) *same = !r;
+  if (order) *order = r < 0 ? -1 : r > 0;
+  return 0;
+}
 CFDictionaryRef UTTypeCopyDeclaration(CFStringRef t) { return NULL; } OSStatus LSGetExtensionInfo(unsigned long n, const UniChar *t, unsigned long *at) { if (!at) return -50; *at = (unsigned long)-1; for (unsigned long i = n; i-- > 0;) { if (t[i] == '/') break; if (t[i] == '.') { if (i && i + 1 < n) *at = i + 1; break; } } return 0; }
 CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef s) { return NULL; } CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef s) { return NULL; } CFArrayRef LSCopyAllRoleHandlersForContentType(CFStringRef t, UInt32 r) { return NULL; }
 CFArrayRef LSCopyApplicationURLsForBundleIdentifier(CFStringRef i, CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, -10814, NULL); return NULL; }

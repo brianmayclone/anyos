@@ -192,6 +192,9 @@ WIN(VirtualAllocExNuma, 24) void *VirtualAllocExNuma(uintptr_t process, void *ad
     }
     return VirtualAllocEx(process, address, size, kind, protect);
 }
+#ifndef _M_IX86
+#include "app_alloc.h"
+#endif
 size_t WIN(GetLargePageMinimum, 0) GetLargePageMinimum(void) { return 0; } // not supported
 int WIN(VirtualUnlock, 8) VirtualUnlock(void *address, size_t size) {
     (void)address;

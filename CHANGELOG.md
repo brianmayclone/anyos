@@ -59,6 +59,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Kernel
 
+- On exFAT volumes with room for rename records, anyOS finishes interrupted renames at mount so deleting one name cannot damage the other file. (#2445)
+
 - A download that begins right after waking up waits for the network address. Before, it could hang for good. (#2713)
 - After waking up or plugging in a cable, the network address is there sooner if the router or switch needs a moment. (#2713)
 - The kernel's log no longer holds up programs while it goes out to a serial port. Much of it could stop the desktop for almost half a second, in virtual machines above all. (#3169)
@@ -98,6 +100,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The setup names a single device without a name as one, "Graphics card" and not "Display adapters". The sign-in screen writes dates in French and Italian with a small month and "1er" or "1º". (#3068)
 - The pictures of the light and dark design and the accent colours can be chosen with the keyboard, also in the first setup. The uptime on the overview reads like "2 h 5 min". (#3068)
 - The arrows on the Software Update page have smooth edges while they turn. (#3071)
+- At 200 percent on a small screen, the pages have one scroll bar instead of two next to each other. (#3068)
 
 ### Surf
 
@@ -132,10 +135,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Blender 3.6 for Mac can save and reopen a scene in background mode. Its window gets past Metal pipeline creation but still stops when drawing the viewport. (#3191, #3190, #3195)
 - Linux worker threads can keep running when the main thread exits with `SYS_exit` (#3185).
+- Inkscape for Mac no longer crashes when you browse for a file to open from its welcome screen. (#3047)
 - Mac programs can query the character set of an explicit locale with nl_langinfo_l. Blender now gets past this startup check. (#3186)
+- Linux programs that wait for a pipe, a local socket, a FIFO or a file lock go on waiting after a signal if they asked for that (`SA_RESTART`). Before, the call ended with an error. (#2434)
 - In Zotero for Mac, choosing Book or Journal Article from the New Item toolbar menu now creates the entry. (#2985)
 - Linux programs can collect a child’s exit status with waitid using a process descriptor (#3171).
 - Linux programs such as `ionice` can query the default I/O priority of a thread (#3170).
+- The name of a UNIX socket stays in its folder until a Linux program removes it, as on Linux. Before, it was gone as soon as the socket was closed, and programs that then removed it reported an error. (#2413)
 - Linux programs now see an empty list when they ask for IPv4 options on a connection without any. Previously LXE returned four zero bytes on x86-64 and an error on i386. (#2433)
 - Linux programs such as Python can move data between two pipes with splice or copy it with tee (#3130).
 - Linux programs can query the scheduling interval with sched_rr_get_interval on x86-64 and i386 (#3128).
@@ -185,7 +191,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
-- File searches in 64-bit Windows C programs now report available modification times. (#2629)
+- Windows programs that list a folder see when a file was created and last used, instead of the year 1601 or no date. (#2628, #2629)
+- A Windows program that asks for its own path with too little room is told so, and does not go on with a shortened path. (#2605)
+- Files that a 64-bit Windows program opens no longer stay open in the programs it starts, unless it asks for that. Opening a folder like a file fails as on Windows. (#2467)
+- Windows programs that wait for changes in a folder with an event, with a routine or in a thread of their own are told about them. Before, only those with a completion port were. (#3150)
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
 - Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)

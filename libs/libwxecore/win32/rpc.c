@@ -112,6 +112,9 @@ static u32 compose(const u16 *ep, u16 **out) {
     *out = s;
     return 0;
 }
+#ifndef _M_IX86
+#include "uuid_sequence64.h"
+#endif
 u32 WIN(UuidCreate, 4) UuidCreate(void *out) {
     if (!out)
         return INVALID;

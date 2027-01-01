@@ -38,6 +38,7 @@ pub mod fs {
         #[derive(Debug, Clone)]
         pub struct DirEntry {
             pub dos_attrs: u8,
+            pub atime: u32,
             pub mtime: u32,
             pub mtime_nsec: u32,
             pub name: String,
@@ -71,6 +72,7 @@ pub mod fs {
         pub fn begin(disk: u8) -> u64 { order::begin(disk) }
         pub fn written(disk: u8, number: u64) { order::written(disk, number) }
         pub fn init() {}
+        pub fn write_range_allows(_: u8, _: u32, _: u32) -> bool { true }
         pub fn invalidate_disk(disk: u8) { crate::host_disk::invalidate(disk) }
         pub fn writeback_flush(disk: u8) -> u32 { crate::host_disk::pass(disk); 0 }
         pub fn invalidate(_: u8, _: u32, _: u32) {}
@@ -142,6 +144,7 @@ pub mod drivers {
         use crate::{fs::blockcache::order::When, host_disk};
         pub fn read_sectors_on_disk(d: u8, lba: u32, n: u32, out: &mut [u8]) -> bool { host_disk::read(d, lba, n, out) }
         pub fn read_swap_sectors(d: u8, lba: u32, n: u32, out: &mut [u8]) -> bool { host_disk::read(d, lba, n, out) }
+        pub fn read_only(_: u8) -> bool { false }
         pub fn prefetch_sectors_on_disk(_: u8, _: u32, _: u32) {}
         pub fn write_sectors_on_disk(d: u8, lba: u32, n: u32, data: &[u8]) -> bool { host_disk::write(d, lba, n, data, When::First) }
         pub fn write_sectors_direct_on_disk(d: u8, lba: u32, n: u32, data: &[u8]) -> bool { host_disk::write_direct(d, lba, n, data) }

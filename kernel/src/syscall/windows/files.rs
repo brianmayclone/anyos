@@ -191,6 +191,13 @@ pub(super) fn redirected(slot: u32) -> bool {
     scheduler::current_thread_pty_id() != 0 || pipe() != 0
 }
 
+pub(super) fn is_folder(handle: u64) -> bool {
+    use crate::fs::{fd_table::FdKind, file::FileType, vfs};
+    let entry = map_fd_handle(handle).and_then(crate::task::scheduler::current_fd_get);
+    matches!(entry.map(|e| e.kind), Some(FdKind::File { global_id })
+        if matches!(vfs::fstat(global_id), Ok((FileType::Directory, ..))))
+}
+
 pub(super) fn file_type(handle: u64) -> Option<u64> {
     use crate::fs::fd_table::FdKind;
     let slot = map_fd_handle(handle)?;
@@ -695,6 +702,7 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
         for name in [".", ".."] {
             if matches_name(pattern, name) && !entries.iter().any(|e| e.name == name) {
                 entries.push(crate::fs::file::DirEntry {
+                    atime: 0,
                     mtime_nsec: 0,
                     mtime: 0,
                     dos_attrs: 0,
@@ -735,14 +743,18 @@ fn write_find_data(attrs: &[u8; 36], title: &str, out: u64) -> Option<()> {
     helpers::copy_to_user_bytes(out, &data, data.len()).then_some(())
 }
 
+/// The times of a listed file. One without an own access time counts as used
+/// when it was written.
+fn entry_times(entry: &crate::fs::file::DirEntry) -> crate::fs::timestamps::FileTimes {
+    let atime = if entry.atime != 0 { entry.atime } else { entry.mtime };
+    crate::fs::timestamps::FileTimes { atime, mtime: entry.mtime, mtime_nsec: entry.mtime_nsec }
+}
+
 fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
     let mut attrs = [0u8; 36];
     let flags = if entry.is_symlink { 0x400 } else { flags(entry.file_type, entry.mode, entry.dos_attrs) };
     attrs[..4].copy_from_slice(&flags.to_le_bytes());
-    if entry.mtime != 0 {
-        let ticks = (entry.mtime as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ + entry.mtime_nsec as u64 / 100;
-        attrs[20..28].copy_from_slice(&ticks.to_le_bytes());
-    }
+    attrs[4..28].copy_from_slice(&file_times(&entry_times(entry)));
     attrs[28..32].copy_from_slice(&((entry.size >> 32) as u32).to_le_bytes());
     attrs[32..36].copy_from_slice(&(entry.size as u32).to_le_bytes());
     write_find_data(&attrs, &entry.name, out)

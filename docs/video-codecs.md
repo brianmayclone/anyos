@@ -42,8 +42,8 @@ Bild kann deshalb länger als zehn Sekunden stehen bleiben, während der
 Ton weiterläuft. Für
 Aufrufer ohne Ereignisschleife bleibt `next_frame` blockierend verfügbar.
 
-Es wird kein GPU-Modul installiert. Der Einzelbildversuch mit
-`libvideo_gpu` bleibt wegen seiner Anforderungen an Eingabe und
+Es wird kein GPU-Modul installiert. Die Einzelbild- und Cliptests mit
+`libvideo_gpu` bleiben wegen ihrer Anforderungen an Eingabe und
 Prozessende vom Abspieler getrennt. Es fehlt ein für laufende Filme
 geeigneter Anbieter mit Demux, Referenzbildern und sicherer Behandlung
 ausstehender Aufträge. **Keine Hardwarewiedergabe belegt.**
@@ -343,11 +343,43 @@ Nur das erste Bild setzt die Sitzung zurück. Die Referenzbilder bleiben
 im selben Layout. Der Hosttest prüft die Vulkan-Aufrufe für ein IDR und
 ein Folgebild über eine simulierte Funktionstabelle. Der VGA-Gast prüft
 mit `with_frame` die Barrieren und Referenzen für Main und Main10.
-Die Übergabe der Bildfolge an die Warteschlange fehlt noch. Vor jeder
-Wiederverwendung muss der Aufrufer den Abschluss mit Frist und den
-Dekodierstatus prüfen sowie die Kopie auslesen. Bei einem Fehler darf
-er den vorgemerkten Zustand nicht weiterverwenden. Hardwarewiedergabe
-ist damit weiterhin nicht belegt.
+
+`HevcQueue::execute` reicht jeweils einen Auftrag auf derselben
+Warteschlange ein. Nur nach bestätigtem Abschluss und Dekodierstatus
+`COMPLETE` ruft es die Auswertung der Kopie auf. Jeder Fehler sperrt
+die Bildfolge dauerhaft. Die Frist von zwei Sekunden gilt nur für das
+Warten auf die Fence. Bleibt die Einreichung oder der Abschluss ungewiss,
+meldet `pending()` weiter laufende Arbeit als möglich. Der isolierte
+Testprozess muss dann enden, ohne Fence oder Ressourcen freizugeben.
+
+Die Hosttests simulieren Geräteverlust, Fristablauf und Fehler beim
+Dekodieren und Auslesen. Der Gast prüft beide Profile mit einer lokalen
+Vulkan-Funktionstabelle, einmal mit Erfolgsmeldungen und einmal mit
+Fristablauf beim ersten Auftrag. Der Rückruf im Erfolgsfall vergleicht
+für Main und Main10 jeweils 13 Bilder mit je 18.432 sichtbaren YUV-Werten.
+Beide Bildfolgen stammen aus FFmpeg. Ein Lauf erzeugt planare Referenzen
+in Anzeigereihenfolge, der zweite NV12 oder P010 für die simulierte
+Rückgabe in Dekodierreihenfolge. Die Paketpositionen aus ffprobe
+verbinden beide Reihenfolgen.
+
+`FrameComparison` akzeptiert bis zu 256 Bilder mit genau einem sichtbaren
+Bild pro Paket. Fehlende, zusätzliche oder vertauschte Bilder mit
+abweichenden Werten verhindern einen erfolgreichen Abschluss. Der Test
+prüft die Zuordnung und alle sichtbaren Komponenten.
+
+`HevcComparison` verbindet diesen Vergleich mit dem Vulkan-Ausgabepuffer.
+Vor jedem Auftrag füllt es den Puffer so, dass mindestens der erste
+sichtbare Helligkeitswert vom Sollwert abweicht. Eine ausgebliebene Kopie
+fällt damit auch bei wiederholten Bildern auf. Erst nach bestätigtem
+Abschluss und erfolgreichem Dekodierstatus liest es den Puffer aus.
+Bei nicht kohärentem Speicher schreibt es vor dem Auftrag die Änderungen
+zurück und invalidiert vor dem Lesen den CPU-Cache für die Zuordnung.
+Bleibt der Abschluss ungewiss, bleibt der Puffer bis zum Prozessende
+reserviert. Der Aufrufer muss auch die übrigen Ressourcen erhalten.
+
+Im Gast simuliert eine lokale Vulkan-Funktionstabelle Speicher und Kopie
+mit den FFmpeg-Testbildern. Ein Vergleich mit dem Ausgabepuffer einer
+echten Karte steht aus. Hardwarewiedergabe ist weiterhin nicht belegt.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge
@@ -395,6 +427,27 @@ die vom Gerät verlangte [Ausrichtung](https://docs.vulkan.org/spec/latest/chapt
 Die Probe akzeptiert Werte von 1 bis 4096 Byte, auch 96 Byte. Bei nicht kohärentem Speicher macht
 die Probe die Schreibzugriffe vor dem Aufheben der Abbildung sichtbar.
 Sie reicht keinen dieser Testdatenblöcke zur Decodierung ein.
+
+### HEVC-Clipprüfung für Main und Main10
+
+`videodecode --verify-og8 VENDOR:DEVICE` und
+`videodecode --verify-og10 VENDOR:DEVICE` prüfen jeweils 13 Bilder in
+einer Sitzung. Die gleichen Auswahl- und Prozessregeln wie beim
+Einzelbildtest gelten. Zusätzlich müssen Referenzen und Ausgabe in
+getrennten Bildern liegen. Vor der Geräteauswahl prüft die Probe alle
+Pakete und die Anzeigereihenfolge. Sie verwendet einen Eingabepuffer
+für das größte ausgerichtete Paket. Nach jedem bestätigten Auftrag
+vergleicht sie die Ausgabe, bevor sie den Puffer erneut beschreibt.
+Nur wenn alle 239.616 Komponentenwerte übereinstimmen, meldet sie
+`matched=239616 decoded=13`. Die Fence-Frist gilt je Bild.
+
+`tests/graphics/video_decode.py --package` mit einem neuen Zielordner
+sichert das getestete Programm, die Einzelbilddaten, die Clipdateien
+`.cfg`, `.gop`, `.order` und `.planar` sowie SHA-256-Prüfsummen.
+Die Hardwareprobe liest keine `.planes`-Dateien. Nur die erzeugten,
+vertrauenswürdigen Testclips in einem isolierten Prozess verwenden.
+Der Standard-VGA-Gast prüft die Ablehnung des Softwareadapters. Ein
+positiver Durchlauf auf einem Herstellertreiber steht aus.
 
 ### Einzelbildprüfung für AVC High, HEVC Main und Main10
 
@@ -468,7 +521,7 @@ in der richtigen Komponente finden. `source=fixture` bezeichnet diese
 Testdaten. Der Einzelbildversuch liest die Datei `.planes` nie.
 Die Standard-VGA-VM prüft außerdem, dass auch bei expliziter Auswahl
 des Softwareadapters kein Auftrag eingereicht wird. Die Ausgaben stehen
-in `native.log`, den drei `*-negative.log` und `wxe.log` im Ausgabeordner.
+in `native.log`, den fünf `*-negative.log` und `wxe.log` im Ausgabeordner.
 
 Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
 einen Datenstrom verarbeiten. Das Warten auf den GPU-Auftrag muss zeitlich

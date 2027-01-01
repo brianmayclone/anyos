@@ -13058,7 +13058,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Import inventory and host ABI test only. For 1002:13C0, u0200157.inf lists revisions C1, C2, C5–C7, C9–CB, D1–D3 and E1–EA. C3, C4, CC and CD require one board named there. Special APCs are disabled at APC level and above. No hardware run. Basic registry enumeration returns direct children. Host tests check per-thread nesting of critical regions and KeAreApcsDisabled independently of the IRQL-based special APC check. APC delivery is not implemented. Source review confirms that PsIsSystemThread reports true for all exposed thread objects, including the control worker carrying a synchronous caller PID. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading.",
+    "scope": "Import inventory, host ABI and synthetic guest tests. For 1002:13C0, u0200157.inf lists revisions C1, C2, C5–C7, C9–CB, D1–D3 and E1–EA. C3, C4, CC and CD require one board named there. Special APCs are disabled at APC level and above. No hardware run. Basic registry enumeration returns direct children. Host tests check per-thread nesting of critical regions and KeAreApcsDisabled independently of the IRQL-based special APC check. APC delivery is not implemented. Source review confirms that PsIsSystemThread reports true for all exposed thread objects, including the control worker carrying a synchronous caller PID. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading. AMD Vulkan PE64 model probe (1002:13C0) loaded amdvlk64.dll but reached an unresolved VirtualAlloc2FromApp during allocator startup. Host fixtures test constrained local allocations, file identity rechecks and sequential UUIDs. OpenFileById covers the reference file only. The PE64 import probe passed in the guest after flushing the first buffered write before querying the exFAT file ID. In a separate AMD 1002:13C0 model run, amdvlk64.dll negotiated interface 5 and created a Vulkan instance. The probe reported a Vulkan 1.4 device ready after 698 ms. The first compute readback failed at index 0 after queue submission and fence wait, before pixel validation. This run does not verify physical acceleration or the integrated placeholder changes. WXE PE64 extended allocation and pagefile placeholders have host tests for address selection and call routing. On clean guest 5647ae911dbe the same PE64 placeholder probe went from exit 93 to 0. The protection probe went from 57 to 0 and passed again with compact shared-page metadata. It covers unchanged permissions on a 129 MiB view, partial commitment and rejected copy-on-write replacement. PE32/PE64 section rights controls also exited 0. These checks do not demonstrate hardware rendering or ray tracing.",
     "source": "drivers/nt/wddm/guards.rs",
     "evidence": [
       "drivers/nt/context/critical.rs",
@@ -13066,7 +13066,13 @@
       "docs/windows-drivers.md",
       "tests/drivers/nt/wddm_keys.rs",
       "tests/drivers/nt/etw.rs",
-      "tests/drivers/nt/wddm_unload.rs"
+      "tests/drivers/nt/wddm_unload.rs",
+      "tests/compat/windows_app_alloc_host.c",
+      "tests/compat/windows_file_id_host.c",
+      "tests/compat/windows_uuid_sequence_host.c",
+      "tests/compat/windows_amd_icd_imports.c",
+      "tests/graphics/vulkan_probe/probe.c",
+      "tests/compat/windows_placeholders.c"
     ],
     "basis": "windows",
     "shipped": false,
@@ -13089,7 +13095,7 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Import inventory and synchronous PCI forwarding against a host fixture. For 10DE:2B85, nv_dispi.inf in 621.47 lists the device without a subsystem restriction and nvae.inf in 617.68 requires SUBSYS_A7611025. Version 621.47 runs unmodified on a physical RTX 5090 (10DE:2B85) given to a VM: start, clean stop, and 3D for Windows programs (Vulkan, OpenGL, Direct3D 11) and Linux programs (Vulkan, OpenGL). Three later runs failed, the cause is open. On the RTX 5090 (subsystem 1458:4199), x86_64 and ARM64 macOS Metal probes each verified four pixels and 32 compute results through nvoglv64.dll. The driver stop timed out in this run (#3105). Not checked: Direct3D 12, a monitor at the card, other NVIDIA cards. 617.68 was only inventoried. Registry enumeration returns the current package and driver-created values. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading.",
+    "scope": "Import inventory and synchronous PCI forwarding against a host fixture. For 10DE:2B85, nv_dispi.inf in 621.47 lists the device without a subsystem restriction and nvae.inf in 617.68 requires SUBSYS_A7611025. Version 621.47 runs unmodified on a physical RTX 5090 (10DE:2B85) given to a VM: start, clean stop, and 3D for Windows programs (Vulkan, OpenGL, Direct3D 11) and Linux programs (Vulkan, OpenGL). Three later runs failed, the cause is open. On the RTX 5090 (subsystem 1458:4199), x86_64 and ARM64 macOS Metal probes each verified four pixels and 32 compute results through nvoglv64.dll. The driver stop timed out in this run (#3105). Not checked: Direct3D 12, a monitor at the card, other NVIDIA cards. 617.68 was only inventoried. Registry enumeration returns the current package and driver-created values. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading. WXE PE64 extended allocation and pagefile placeholders have host tests for address selection and call routing. On clean guest 5647ae911dbe the same PE64 placeholder probe went from exit 93 to 0. The protection probe went from 57 to 0 and passed again with compact shared-page metadata. It covers unchanged permissions on a 129 MiB view, partial commitment and rejected copy-on-write replacement. PE32/PE64 section rights controls also exited 0. These checks do not demonstrate hardware rendering or ray tracing.",
     "source": "drivers/nt/wddm/forward.rs",
     "evidence": [
       "tests/drivers/nt/wddm_forward.rs",
@@ -13099,7 +13105,9 @@
       "tests/compat/mxe_graphics_card.py",
       "tests/compat/test_mxe_graphics_card.py",
       "tests/mxe/metal.m",
-      "tests/drivers/nt/wddm_unload.rs"
+      "tests/drivers/nt/wddm_unload.rs",
+      "tests/compat/windows_app_alloc_host.c",
+      "tests/compat/windows_placeholders.c"
     ],
     "basis": "windows",
     "shipped": false,

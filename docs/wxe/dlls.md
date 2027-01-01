@@ -189,8 +189,8 @@ group covers the explicit image base. The expected exit is zero (#2605).
 At capacity one the wide call returned one with only a NUL in the buffer.
 A caller retrying only on error 122 can therefore accept an empty path.
 
-The kernel's `module_filename_of` truncates and returns the smaller of
-length and capacity without setting the error. PE32 `ansi_kernel32.c`
+The kernel's `module_filename_of` truncated and returned the smaller of
+length and capacity without setting the error. Since then it sets 122. PE32 `ansi_kernel32.c`
 sets 122 in its own conversion path. The probe did not trace The Powder
 Toy (#2584), test arbitrary DLL handles or exercise shell activation.
 
@@ -1271,8 +1271,9 @@ independently of directory order. Mixed results, other time values,
 incorrect search termination and close failures have separate exits
 above 256. All PE32+ records lacked the write time. The combined run failed.
 
-In that build the Win64 CRT path in `files/crt_search.rs` filled bytes
-8–31 with FF even when the directory entry had a write time. The `times` mode scores only
+Until then the Win64 CRT path in `files/crt_search.rs` filled bytes 8–31
+with FF even when the directory entry had a write time. Now it reports the
+times of the entry, and −1 only for an unknown one. The `times` mode scores only
 the write field. The Win32 wildcard issue (#2628) concerns creation and
 access times. No application behavior was measured.
 
@@ -2351,3 +2352,68 @@ shared drive are trusted this way, because changing them or their times needs
 the permission to maintain Windows programs. For all others the content counts
 at every start. The code is in
 `libs/libwxecore/src/runtime_files.rs`.
+
+## AMD Vulkan PE64 startup imports
+
+The AMD model first loaded amdvlk64.dll and called an unresolved
+VirtualAlloc2FromApp while setting up its thread-local allocator. The
+import inventory covered 298 eager entries and two delay imports. The
+loader also looked up FlsGetValue2 dynamically. The model run describes
+the failure before the changes below.
+
+* VirtualAlloc2FromApp supports the current process, non-executable
+  private pages and one address requirement. The upper bound is
+  inclusive. Explicit reservations go through VirtualAlloc and never
+  overwrite a live mapping. Placeholder replacement requires an exact
+  vacant range. A constrained search stops after 4096
+  queries. Constrained top-down allocation and NUMA remain
+  unsupported. With verbose serial output, the first eight failures
+  report size, allocation type, protection, parameter count, whether a
+  base was specified, and the error in hexadecimal.
+* OpenFileById can reopen the exFAT reference file with a matching
+  FileId or ExtendedFileId. It compares both the volume and the file
+  identity after opening. Looking up other files by ID needs a volume
+  index. GetFinalPathNameByHandleA measures the converted byte count.
+* UuidCreateSequential uses a process-local random multicast node and
+  monotonically increasing UUIDv1 timestamps. It reports local scope.
+* The library-loader contract forwards LoadStringA to USER32.
+  FlsGetValue2 preserves the caller's last error.
+
+Build the standalone probe with
+`tests/compat/build-pe-amd-icd-imports.sh OUT.exe`. Run the resulting
+PE64 file in a fresh guest with write access to C:\Users\Public.
+Exit zero covers the API calls, with file identity conditional on
+FileIdInfo support. The probe does not load a vendor driver.
+
+## PE64 extended memory reservations
+
+VirtualAlloc2, VirtualAlloc2FromApp and NtAllocateVirtualMemoryEx share
+the same search for a suitable free region. Only the current process is
+supported. The native call rounds the size up to whole pages. For a
+nonzero address requirement the upper bound is inclusive and the alignment
+must be a power of two of at least 64 KiB. FromApp rejects executable
+protection. The other paths retain the process policy on dynamic code.
+
+A placeholder is a PAGE_NOACCESS reservation. VirtualFree can split a
+proper subrange with MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER and merge
+adjacent vacant placeholders with MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS.
+Replacement requires the exact interval. The VMA remains occupied during
+replacement and restoration. VirtualFree restores private replacements,
+UnmapViewOfFile2 restores pagefile views. Both reject preservation on
+ordinary allocations or views.
+
+MapViewOfFile3 supports read or read/write pagefile replacements, with
+page-aligned offsets and addresses. Copy-on-write replacement returns
+ERROR_NOT_SUPPORTED. VirtualProtect accepts unchanged shared permissions
+only if the entire requested range is committed within one reservation.
+It reports the current protection. File and image replacement, changing
+protection of a shared reservation, large pages, NUMA requests and
+constrained top-down placement are unsupported. Ordinary views use the
+existing mapping checks. Extended allocation does not establish support
+for a specific GPU or ray tracing.
+
+Run `tests/compat/build-pe-placeholders.sh OUT.exe` and start the PE64
+probe with WXE. Exit zero checks address selection, private replacement,
+two aliases of one section after handle closure, preservation and release.
+The test also checks that invalid output pointers and failed protection
+changes leave the reservation intact.
