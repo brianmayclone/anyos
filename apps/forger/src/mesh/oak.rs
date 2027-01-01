@@ -183,10 +183,6 @@ fn fine(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [i3
     .build(out, sprays, reach);
 }
 
-/// Whether leaves hang at the side of a tree where no bough gets to them.
-pub fn beside(world: &World, [x, y, z]: [i32; 3]) -> bool {
-    (0..49).any(|i| crown(world, x + i % 7 - 3, y, z + i / 7 - 3, true).is_some())
-}
 
 fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [i32; 3], far: bool, bare: bool) {
     let [x, y, z] = at;

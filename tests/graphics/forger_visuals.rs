@@ -1959,6 +1959,31 @@ fn fine_trees_keep_their_cells_and_distant_shape() {
         }
         assert!(spread[0] > 1.5 && spread[1] < spread[0] - 0.25, "{id}: {spread:?}");
     }
+    // Natural leaves cut off from the oak, touching a spruce. A planted
+    // hedge at that very spot must still have its old surface and blades.
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    chunk.set(7, 9, 8, block::NEEDLES);
+    chunk.set(8, 9, 8, block::LEAVES);
+    scene.chunks.insert((0, 0), chunk);
+    let blades = |scene: &world::World| foliage::leaves(scene, 0, 0, 1).chunks_exact(N)
+        .filter(|v| v[9] == block::translucency(block::LEAVES)).count();
+    let old = blades(&scene);
+    assert_eq!(old, 5 * foliage::CORNERS);
+    let bare = mesh::chunk_mesh(&scene, 0, 0, true).vertices;
+    foliage::with_fine_trees(true);
+    assert_eq!(blades(&scene), 0);
+    assert!(mesh::chunk_mesh(&scene, 0, 0, true).vertices == bare);
+    let twigs = |scene: &world::World| mesh::chunk_mesh(scene, 0, 0, false).vertices.chunks_exact(N)
+        .filter(|v| v[3] < -2. && (0.5..0.75).contains(&v[4])).count();
+    assert!(twigs(&scene) >= 5 * 2 * 12);
+    scene.set_block(8, 9, 8, block::AIR);
+    assert_eq!(twigs(&scene), 0);
+    scene.set_block(8, 9, 8, block::LEAVES);
+    assert_eq!(twigs(&scene), 0);
+    assert_eq!(blades(&scene), old);
+    foliage::with_fine_trees(false);
+
     // Two adjacent oaks and the same cells after replacing a single log.
     // Slice below the first fork, clear of the root flare and the foliage.
     let mut scene = world::World::new(0);

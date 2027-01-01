@@ -38,6 +38,7 @@ pub const CORNERS: usize = 18;
 /// spread evenly over all crowns. `rounds` is how many each face gets.
 pub fn leaves(world: &World, cx: i32, cz: i32, rounds: usize) -> Vec<f32> {
     let Some(chunk) = world.chunks.get(&(cx, cz)) else { return Vec::new() };
+    let detailed = fine() && !bare();
     let mut faces = Vec::new();
     for y in 1..=chunk.max_y {
         for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
@@ -45,7 +46,8 @@ pub fn leaves(world: &World, cx: i32, cz: i32, rounds: usize) -> Vec<f32> {
             if !block::is_leaves(id) { continue; }
             let at = [cx * 16 + x as i32, y as i32, cz * 16 + z as i32];
             if (id == block::NEEDLES && super::spruce::grown(world, at))
-                || (id == block::LEAVES && (super::oak::grown(world, at) || super::cove::old_crown(world, at))) {
+                || (id == block::LEAVES && ((detailed && !world.modifications.contains_key(&(at[0], at[1], at[2])))
+                    || super::oak::grown(world, at) || super::cove::old_crown(world, at))) {
                 continue;
             }
             for (face, (dx, dy, dz)) in FACE_DIRS.into_iter().enumerate() {
@@ -300,6 +302,33 @@ pub(super) fn bloom(out: &mut Vec<f32>, centre: V3, outward: V3, seed: u32, far:
 pub(super) struct Sprays {
     pub main: Vec<f32>,
     pub close: Vec<f32>,
+}
+
+/// A spruce or a cut can separate leaves from their oak. Grow a fan from
+/// each exposed patch so that the next cut takes just its own twigs away.
+pub(super) fn remnant(out: &mut Vec<f32>, cards: &mut Sprays, corners: [(V3, V3, f32); 4], seed: u32, flowers: bool) {
+    let centre = scale(corners.iter().fold([0.; 3], |p, c| add(p, c.0)), 0.25);
+    let n = normalize(corners.iter().fold([0.; 3], |p, c| add(p, c.1)));
+    let light = corners.iter().map(|c| c.2).sum::<f32>() * 0.25;
+    let u = normalize(cross(n, if n[1].abs() < 0.9 { [0., 1., 0.] } else { [1., 0., 0.] }));
+    let v = cross(n, u);
+    let root = sub(centre, scale(n, 0.42));
+    for i in 0..3 {
+        let own = hash(seed as i32, i, 723);
+        let (s, c) = sin_cos(unit(seed, 8) * 6.28 + i as f32 * 2.4);
+        let side = add(scale(u, -s), scale(v, c));
+        let axis = add(scale(n, 0.59 + unit(own, 8) * 0.22), scale(add(scale(u, c), scale(v, s)), 0.52));
+        let mid = add(add(root, scale(axis, 0.5)), scale(n, 0.09));
+        let tip = add(root, axis);
+        let dst = if i < 2 { &mut cards.main } else { &mut cards.close };
+        bent(dst, [root, mid, tip], scale(side, 0.44), n, own, 0.64, light);
+        if i < 2 {
+            shade(out, root, scale(axis, 0.95), scale(side, 0.29), block::LEAVES, light);
+        }
+        if flowers && i == 0 && (seed >> 8) % 3 == 0 {
+            bloom(out, tip, n, seed, false);
+        }
+    }
 }
 
 /// The tree is lit as a rounded mass, with a second curve around each

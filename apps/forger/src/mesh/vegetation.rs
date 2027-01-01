@@ -129,13 +129,11 @@ impl<'a> Plants<'a> {
                 super::cove::shoots(&mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z), block::NEEDLES, false, self.far || self.bare);
                 return None;
             }
-            block::LEAVES
-                if !self.far && !self.bare && super::foliage::fine()
-                    && !world.modifications.contains_key(&(x, y, z))
-                    && super::oak::beside(world, [x, y, z]) =>
-            {
+            block::LEAVES if !self.far && !self.bare && super::foliage::fine()
+                && !world.modifications.contains_key(&(x, y, z)) => {
                 let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
-                super::cove::shoots(&mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z), block::LEAVES, world.in_flower(x, z), false);
+                super::foliage::remnant(&mut self.trees, &mut self.sprays, corners,
+                    hash(x, y * 6 + face as i32, z), world.in_flower(x, z));
                 return None;
             }
             block::LEAVES | block::NEEDLES => {
