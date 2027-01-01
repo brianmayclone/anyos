@@ -13,12 +13,14 @@ mod replaced;
 mod space;
 mod store;
 mod thinning;
+mod update;
 #[cfg(test)]
 mod test;
 
 pub(super) use hand_over::{mark_of, set_mark, Mark};
 pub(crate) use index::Id;
 pub(crate) use reading::{path_of, Usage, ROOT};
+pub(crate) use update::kept_path;
 
 pub(crate) const STORE: &str = ".anyos-versions";
 const FOLDERS: usize = 16;

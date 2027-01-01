@@ -256,7 +256,7 @@ a device. Bit 0 of flags identifies a symlink.
 | 133 | `tcp_accept` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Accept connection. Writes to result_ptr: [socket_id:u32, ip:u8[4], port:u16, pad:u16] |
 | 134 | `tcp_list` | buf_ptr, max_entries | entry_count | List all active TCP connections. Each entry: 16 bytes [local_ip:4, local_port:u16, remote_ip:4, remote_port:u16, state:u8, owner_tid_low:u8, recv_buf_len:u16] |
 | 751 | `tcp_list_ext` | buf_ptr, max_entries, entry_size | entry_count | Same connections and visibility as 134. Each 20-byte record contains the original 16 bytes followed by the full little-endian owner TID (u32). Other entry sizes return u32::MAX without writing. |
-| 752 | `file_versions` | op, a, b, c | depends on op | Earlier versions of a file. Update copies (7 to 9) are not in the kernel yet. See [File versions](filesystem-versions.md#interface) |
+| 752 | `file_versions` | op, a, b, c | depends on op | Earlier versions of a file. 7 to 9: copies for an update. See [File versions](filesystem-versions.md#interface) |
 | 136 | `tcp_accept_nowait` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Non-blocking accept. Returns immediately: connection if pending, or 0xFFFFFFFF if none ready. Same result format as `tcp_accept` |
 | 163 | `tcp_connect_v6` | params_ptr | socket_id or 0xFFFFFFFF | Connect over IPv6. Params: 24 bytes [ip6:16, port:u16, pad:u16, timeout:u32] |
 | 165 | `tcp_accept_v6` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Accept an IPv6 connection. Result: 24 bytes [socket_id:u32, ip6:16, port:u16, pad:u16] |

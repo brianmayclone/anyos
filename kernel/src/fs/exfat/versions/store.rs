@@ -56,7 +56,7 @@ impl ExFatFs {
         created
     }
 
-    fn hide_store(&mut self) -> Result<(), FsError> {
+    pub(super) fn hide_store(&mut self) -> Result<(), FsError> {
         self.patch_metadata(STORE, |entry, _| {
             entry[4] |= 0x06; // Hidden, system
             entry[6..10].fill(0);

@@ -10,6 +10,9 @@ const RESTORE: u64 = 3;
 const DELETE: u64 = 4;
 const SETTINGS: u64 = 5;
 const USAGE: u64 = 6;
+const KEEP: u64 = 7;
+const PUT_BACK: u64 = 8;
+const DROP: u64 = 9;
 const RECORD: usize = 32;
 
 pub fn sys_file_versions(op: u64, a: u64, b: u64, c: u64) -> u32 {
@@ -25,6 +28,8 @@ pub fn sys_file_versions(op: u64, a: u64, b: u64, c: u64) -> u32 {
         DELETE => path(a).and_then(|path| versions::delete(&path, if b == 0 { None } else { Some(id(b)?) })).map(|()| 0),
         SETTINGS => configure(a, b),
         USAGE => usage(a, b),
+        KEEP | PUT_BACK => keep(a, b, c, op == PUT_BACK),
+        DROP => drop_group(a, b),
         _ => Err(FsError::NotSupported),
     };
     result.unwrap_or_else(fs_err)
@@ -64,11 +69,35 @@ fn open(name: u64, version: u64) -> Result<u32, FsError> {
     })
 }
 
-fn configure(ptr: u64, bytes: u64) -> Result<u32, FsError> {
+/// For the system itself: root without a restriction, and not from Linux
+fn system_only() -> Result<(), FsError> {
     let (uid, _, restriction) = crate::task::scheduler::current_thread_credentials();
     if uid != 0 || !restriction.is_none() || crate::task::scheduler::current_thread_abi().is_linux() {
         return Err(FsError::PermissionDenied);
     }
+    Ok(())
+}
+
+fn number(value: u64) -> Result<u32, FsError> {
+    u32::try_from(value).map_err(|_| FsError::InvalidPath)
+}
+
+fn keep(name: u64, group: u64, index: u64, back: bool) -> Result<u32, FsError> {
+    system_only()?;
+    let path = path(name)?;
+    versions::update::keep(&path, number(group)?, number(index)?, back)?;
+    crate::syscall::linux::invalidate_native_paths(&[&path]);
+    Ok(0)
+}
+
+fn drop_group(name: u64, group: u64) -> Result<u32, FsError> {
+    system_only()?;
+    versions::update::drop_group(&path(name)?, number(group)?)?;
+    Ok(0)
+}
+
+fn configure(ptr: u64, bytes: u64) -> Result<u32, FsError> {
+    system_only()?;
     let data: [u8; 16] = read_user_array(ptr).filter(|_| bytes >= 16).ok_or(FsError::InvalidPath)?;
     let word = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
     versions::configure(word(0) != 0, Settings {

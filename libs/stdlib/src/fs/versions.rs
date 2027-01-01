@@ -10,6 +10,9 @@ const RESTORE: u64 = 3;
 const DELETE: u64 = 4;
 const SETTINGS: u64 = 5;
 const USAGE: u64 = 6;
+const KEEP: u64 = 7;
+const PUT_BACK: u64 = 8;
+const DROP: u64 = 9;
 const RECORD: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,4 +125,23 @@ pub fn configure(settings: &Settings) -> error::Result<()> {
     data[8..].copy_from_slice(&settings.largest_file.to_le_bytes());
     let result = syscall4(SYS_FILE_VERSIONS, SETTINGS, data.as_ptr() as u64, data.len() as u64, 0);
     error::Error::from_syscall(result).map(|_| ())
+}
+
+/// Move a system file into the copy `group` of an update, as number `index`.
+/// It is on the disk when this returns, and repeating it does nothing. After
+/// an interruption repeat it for all files before `drop_group`. The three
+/// functions are for the update only, which runs as root.
+pub fn keep(path: &str, group: u32, index: u32) -> error::Result<()> {
+    call(KEEP, path, group.into(), index.into()).map(|_| ())
+}
+
+/// Move it back over what is at `path` now. `NotFound` if the copy does not
+/// have it, which is so as well when it is back already.
+pub fn put_back(path: &str, group: u32, index: u32) -> error::Result<()> {
+    call(PUT_BACK, path, group.into(), index.into()).map(|_| ())
+}
+
+/// Remove the whole copy on the volume of `path`. Fine if there is none.
+pub fn drop_group(path: &str, group: u32) -> error::Result<()> {
+    call(DROP, path, group.into(), 0).map(|_| ())
 }

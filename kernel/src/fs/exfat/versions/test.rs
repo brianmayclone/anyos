@@ -732,3 +732,5 @@ fn a_loss_of_power_while_a_backup_is_deleted_harms_nothing() {
 mod fault_test;
 #[path = "limit_test.rs"]
 mod limit_test;
+#[path = "update_test.rs"]
+mod update_test;

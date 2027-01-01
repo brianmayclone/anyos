@@ -106,13 +106,14 @@ One system call, `SYS_FILE_VERSIONS(op, a, b, c)` (752); Rust: `anyos_std::fs::v
 | 4 DELETE | path, pointer to id (0: all) | |
 | 5 SETTINGS | pointer, bytes | Unrestricted native root. `enabled u32, merge_seconds u32, largest_file u64` |
 | 6 USAGE | path on the volume, pointer | `reclaimable u64, fixed u64, versions u64` in bytes, bytes, number |
-| 7 KEEP | path, group, index | Root. Move this file into the update copy |
-| 8 PUT_BACK | path, group, index | Root. Move it back over `path`, atomically |
-| 9 DROP | path on the volume, group | Root. Remove the copy. Repeating it is fine |
+| 7 KEEP | path, group, index | Unrestricted native root. Move this file into the update copy. Repeating it is fine |
+| 8 PUT_BACK | path, group, index | The same. Move it back over `path`, atomically. `NotFound` if the copy does not have it, so also when it is repeated |
+| 9 DROP | path on the volume, group | The same. Remove the copy. Repeating it is fine |
 
 Update copies are `/.anyos-versions/u/GGGGGGGG/IIIIIIII`. The journal of `libupdate` knows which path has which index and which files were
 new. `publish` calls KEEP where it deletes `.au-old` today; the confirmed start calls DROP; recovery calls PUT_BACK. All
-three are single renames or removals, so the journal can repeat them. Groups belong to the volume of `path`, so the offline update uses the same calls below its mount point. A group stays over restarts
+three can be repeated by the journal. KEEP and PUT_BACK are one rename each, and on the medium when they return. After an interruption KEEP has to be repeated before DROP:
+until then a file can have both names (#2445), and DROP would release its clusters. Groups belong to the volume of `path`, so the offline update uses the same calls below its mount point. A group stays over restarts
 until DROP. Its state and the list of new files are a durable file of `libupdate`. The update checks the space for the new files before it begins. The kernel on
 the boot volume (FAT) keeps its own backup.
 

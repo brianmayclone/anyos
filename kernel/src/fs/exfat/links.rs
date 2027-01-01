@@ -193,7 +193,7 @@ impl ExFatFs {
         Ok(())
     }
 
-    fn child_dir(&self, parent: u32, name: &str) -> Result<Option<u32>, FsError> {
+    pub(super) fn child_dir(&self, parent: u32, name: &str) -> Result<Option<u32>, FsError> {
         match self.lookup_in_dir(parent, name) {
             Ok((inode, FileType::Directory, ..)) => Ok(Some(decode_inode(inode).0)),
             Ok(_) | Err(FsError::HardLink(_)) => Err(FsError::NotADirectory),

@@ -95,7 +95,7 @@ impl ExFatFs {
         let bytes = u64::from(self.cluster_size());
         Usage {
             reclaimable: self.versions.clusters() * bytes,
-            fixed: self.versions.index.pinned_clusters() * bytes,
+            fixed: (self.versions.index.pinned_clusters() + self.kept_clusters().unwrap_or(0)) * bytes,
             versions: self.versions.index.len() as u64,
         }
     }
