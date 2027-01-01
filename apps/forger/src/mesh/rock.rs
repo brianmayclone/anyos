@@ -22,7 +22,7 @@ const ROUGH: f32 = 0.16;
 /// than `post::NEAR` is drawn.
 const MOST: f32 = 0.28;
 const OUT: f32 = 0.12;
-const DOWN: f32 = 0.03;
+const DOWN: f32 = 0.0;
 /// Part of a tile at its edge that is left out, as in `FS_BLOCK`. Without it the
 /// tile next to it shows.
 const EDGE: f32 = 1.0 / 128.0;
@@ -340,5 +340,5 @@ fn no_eye_gets_behind_worn_rock() {
             }
         }
     }
-    assert!(places > 1000 && close > 0.12, "{places} places, {close}");
+    assert!(places > 1000 && close > 0.17, "{places} places, {close}");
 }
