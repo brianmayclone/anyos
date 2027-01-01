@@ -705,7 +705,8 @@ pub(super) fn linux_mremap(
         copied += chunk_len as u64;
     }
 
-    if let Some(mapping) = shared_file {
+    let mut writing = None;
+    if let Some(mapping) = &shared_file {
         if new_aligned > old_aligned {
             let Some(global) = crate::fs::vfs::pin_file_mapping(mapping.cookie()) else {
                 let _ = linux_munmap(target, new_aligned);
@@ -740,6 +741,9 @@ pub(super) fn linux_mremap(
         // Copying dirties the target. Preserve only actual source dirtiness
         // to avoid writing back read-only pages or extending past EOF.
         use crate::memory::{address::VirtAddr, virtual_mem};
+        // A write-back under way has noted pages as unchanged that it has yet
+        // to copy, and finds them at the old address only.
+        writing = Some(mapping.writing());
         for off in (0..copy_len).step_by(4096) {
             if virtual_mem::pte_is_dirty(VirtAddr::new(old_addr + off)) == Some(false) {
                 let _ = virtual_mem::clear_pte_dirty(VirtAddr::new(target + off));
@@ -751,6 +755,8 @@ pub(super) fn linux_mremap(
     // the old range is unmapped — linux_munmap would otherwise write back
     // and drop the entry, losing write-back for the moved mapping.
     super::shared_mmap::mremap_update(old_addr, target, new_aligned);
+    // The unmap below writes back itself.
+    drop(writing);
 
     if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
         crate::memory::vma::edit_maps(pd, |maps| {
