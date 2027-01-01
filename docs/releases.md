@@ -85,7 +85,8 @@ focus in the first line, for example "Focus: Stabilize".
 | 0.6.9171 (2026-12-29) | Stabilize and Optimize |
 | 0.6.10009 (2026-12-30) | Extend |
 | 0.7.10701 (2026-12-31) | Stabilize |
-| Next Stable | Optimize |
+| 0.7.12302 (2027-01-02) | Extend |
+| Next Stable | Stabilize |
 
 Test results that name 0.6.9436 come from an internal build of the same day. It was not
 published, 0.6.10009 replaced it.

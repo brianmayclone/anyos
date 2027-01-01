@@ -2,7 +2,7 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## Next version
+## 0.7.12302 (2027-01-02)
 
 ### Network
 
@@ -26,6 +26,24 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Pasting a long line into a Windows text field with a character limit no longer slows down the window. (#3194)
 - The touchpad key of notebooks switches the touchpad off and on, and the screen shows which. This works for touchpads on I²C, most of those since about 2016. After a restart the touchpad is on. Checked with emulated touchpads only. (#3074)
 - What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, what follows is dropped until you pause for 0.6 seconds, so that the rest of a word does not end up in another window. (#3184)
+- Two programs can paste at the same time even when one asks for more text or a different format. (#3136)
+- The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten. Archives above 256 MB can be read too (#3112).
+- In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
+- The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
+- A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).
+- While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
+- A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
+- The button for another display shows the same number as the settings. (#2183)
+- Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
+- The print dialog shows the whole state of the printer in every language. (#2183)
+- With two screens, the title of the calculator is no longer cut off. (#2183)
+- A window that is dragged when a question for a password comes up no longer sticks to the pointer afterwards. (#2183)
+- An open Finder window draws its symbols anew when the scaling changes. (#2183)
+- Remote Driver Assistance has a name in every language. (#2034)
+- Menus and lists fade in. Windows also fade with two displays. (#2179)
+- A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
+- In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
+- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
 
 ### Files
 
@@ -163,6 +181,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Chinese and Japanese text can use a shared fallback font when the selected font lacks Han or kana glyphs. (#2822)
 - Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
 - Links without a colour of their own can be read on dark pages. (#2170)
+- Background images that arrive late now also show on parts of a page that were drawn before. (#2170)
 
 ### Android
 
@@ -213,27 +232,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Icons in DBeaver have the right size, their small buttons are no longer blue squares, and texts that were black on dark grey are readable. (#3100)
 - Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).
 - `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
-
-### Desktop
-
-- Two programs can paste at the same time even when one asks for more text or a different format. (#3136)
-- The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten. Archives above 256 MB can be read too (#3112).
-- In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
-- The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
-- A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).
-- While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
-- A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
-- The button for another display shows the same number as the settings. (#2183)
-- Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
-- The print dialog shows the whole state of the printer in every language. (#2183)
-- With two screens, the title of the calculator is no longer cut off. (#2183)
-- A window that is dragged when a question for a password comes up no longer sticks to the pointer afterwards. (#2183)
-- An open Finder window draws its symbols anew when the scaling changes. (#2183)
-- Remote Driver Assistance has a name in every language. (#2034)
-- Menus and lists fade in. Windows also fade with two displays. (#2179)
-- A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
-- In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
-- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
 
 ### App Store
 
@@ -348,10 +346,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Pits and low land without water nearby no longer look wet and dark. Only shores still do. (#2303)
 - Snow does not stay on trees for good: in the thaw it slides off the boughs in lumps and drips, a strong wind blows it away as powder, and the first blow at a trunk shakes all of it down. (#2303)
 - With a 3D card, snow also lies on the inner twigs of trees. Before, smooth green diamonds showed there. (#2303)
-
-### Surf
-
-- Background images that arrive late now also show on parts of a page that were drawn before. (#2170)
 
 ## 0.7.10701 (2026-12-31)
 
