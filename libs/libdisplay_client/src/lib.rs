@@ -100,7 +100,7 @@ pub fn notify_mode_change() {
 }
 
 /// Per-output settings as persisted in confd. Marshalled to displayd
-/// via SHM (96 bytes), see CMD_SET_OUTPUT_CONFIG.
+/// via SHM (104 bytes), see CMD_SET_OUTPUT_CONFIG.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OutputConfig {
@@ -373,14 +373,17 @@ impl DisplaydClient {
         }
     }
 
-    /// Save the layout that is being tried. `Some(0)` if it is saved. After
-    /// any other answer the former layout is back.
+    /// Save the layout that is being tried. `Some(0)` if it is saved. Any
+    /// other status means that it is not saved, but not that the former
+    /// layout is back. Without an answer it may be saved.
     pub fn keep(&self, token: u32) -> Option<u32> {
         ipc::evt_chan_emit(self.chan, &[CMD_KEEP, self.sub, token, 0, 0]);
         self.wait_for(EVT_KEEP, MODE_TIMEOUT_MS).map(|e| e[1])
     }
 
-    /// Go back to the former layout. `Some(1)` if displayd already did so.
+    /// Go back to the former layout. Only `Some(0)` confirms that it is back:
+    /// another status stands for an old token as well as for a failure. Use
+    /// [`reapply_layout`](Self::reapply_layout) then.
     pub fn cancel(&self, token: u32) -> Option<u32> {
         ipc::evt_chan_emit(self.chan, &[CMD_CANCEL, self.sub, token, 0, 0]);
         self.wait_for(EVT_CANCEL, MODE_TIMEOUT_MS).map(|e| e[1])

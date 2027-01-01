@@ -431,16 +431,43 @@ pub(crate) fn rollback_pending() {
     let Some(pending) = close_confirm() else {
         return;
     };
-    let status = displayd::DisplaydClient::connect().and_then(|client| {
-        let status = client.cancel(pending.token);
-        client.disconnect();
-        status
-    });
-    // 1: displayd was faster, because of its own time limit or other displays.
-    let restored = matches!(status, Some(0 | 1));
-    restore_controls(&pending.previous_outputs, &pending.previous_global);
-    set_status(if restored {
-        i18n::t("Display changes were reverted.")
+    if finish(|client| client.cancel(pending.token)) == Some(0) {
+        restore_controls(&pending.previous_outputs, &pending.previous_global);
+        set_status(i18n::t("Display changes were reverted."));
+    } else {
+        settle(i18n::t("Display changes were reverted."));
+    }
+}
+
+fn finish(ask: impl FnOnce(&displayd::DisplaydClient) -> Option<u32>) -> Option<u32> {
+    let client = displayd::DisplaydClient::connect()?;
+    let status = ask(&client);
+    client.disconnect();
+    status
+}
+
+/// The trial ended without a clear answer. Show the layout that displayd has
+/// saved, whichever it is, and read the page from it. `done` is only said
+/// once that layout is really there.
+fn settle(done: &str) {
+    let status = finish(|client| client.reapply_layout());
+    // With other displays than before, `follow` builds the page again.
+    if same_displays() {
+        let state = st();
+        for live in display::list(16) {
+            if let Some(info) = state.infos.iter_mut().find(|info| info.id == live.id) {
+                *info = live;
+            }
+        }
+        init_layout_x();
+        st().initial_layout_x = st().layout_x.clone();
+        restore_controls(&capture_current_configs(), &current_global_config());
+        arrange();
+        st().initial_layout_x = st().layout_x.clone();
+        draw();
+    }
+    set_status(if status == Some(0) {
+        done
     } else {
         i18n::t("Could not restore the previous display settings.")
     });
@@ -450,19 +477,11 @@ fn confirm_pending() {
     let Some(pending) = close_confirm() else {
         return;
     };
-    let status = displayd::DisplaydClient::connect().and_then(|client| {
-        let status = client.keep(pending.token);
-        client.disconnect();
-        status
-    });
+    let status = finish(|client| client.keep(pending.token));
     if status != Some(0) {
-        anyos_std::println!("settings: display change not saved: {:?}", status);
-        restore_controls(&pending.previous_outputs, &pending.previous_global);
-        set_status(if status == Some(1) {
-            i18n::t("Display changes were reverted.")
-        } else {
-            i18n::t("Could not apply display settings.")
-        });
+        anyos_std::println!("settings: display change not confirmed: {:?}", status);
+        // Without any answer it may be saved. The page then shows what is.
+        settle(if status.is_some() { i18n::t("Display changes were reverted.") } else { "" });
         return;
     }
     let state = st();
