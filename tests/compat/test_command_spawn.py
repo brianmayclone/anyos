@@ -6,7 +6,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 from run import Guest
-from serial_exit import launcher
 
 
 COMMAND = "live_start stop /System/gfx/order-live"
@@ -91,12 +90,39 @@ class CommandSpawn(unittest.TestCase):
                 self.replay(before + report, command=cmd, expected=1,
                             typed=cmd + '; /System/bin/sh -c "exit $?"')
 
-    def test_shell_stage_is_not_the_final_marker(self):
-        for path in ("sh", '"/System/bin/sh"', "/System/bin/SH", "helper.sh"):
-            cmd = f"{path} -c true; false"
-            line, name = launcher(cmd)
-            self.assertEqual(name, "/System/bin/sh")
-            self.assertEqual(line, f"/System/bin/sh -c '{cmd}'")
+    def reject_before_enter(self, command):
+        guest = Guest.__new__(Guest)
+        guest.done = rb"lxe exit: tid=\d+ parent=13976 code=0 "
+        guest._skip_unread = Mock()
+        guest.enter = Mock(side_effect=AssertionError("submitted an ambiguous command"))
+        with self.assertRaises(ValueError):
+            guest.command(command)
+        guest.enter.assert_not_called()
+
+    def test_reject_background_before_enter(self):
+        for cmd in ("A & B", "A&B"):
+            with self.subTest(cmd=cmd):
+                self.reject_before_enter(cmd)
+
+    def test_background_without_following_command(self):
+        for cmd in ("live_start &", "live_start&"):
+            with self.subTest(cmd=cmd):
+                output = self.replay(SPAWN + OLD, EXIT, command=cmd)
+                self.assertIn(b"tid=13985 parent=13976 code=0 ", output)
+
+    def test_reject_shell_stage_before_enter(self):
+        for cmd in ("cd /tmp && sh -c true", "sh -c true; false", '"/System/bin/sh" -c true; false',
+                    "/System/bin/SH -c true; false", "helper.sh; sync", "sync || ./helper.sh",
+                    "ls | /System/bin/sh"):
+            with self.subTest(cmd=cmd):
+                self.reject_before_enter(cmd)
+
+    def test_redirect_and_quoted_operators_preserve_input(self):
+        for cmd in ("live_start 2>&1", 'live_start "&"', "live_start '&'",
+                    'live_start --label="a & b"', "live_start --label='a && b'",
+                    'live_start "a \'&\' b"', "live_start 'a \"&\" b'"):
+            with self.subTest(cmd=cmd):
+                self.replay(SPAWN + EXIT, command=cmd)
 
     def test_quoted_operators_and_blocks(self):
         for cmd in ('/System/bin/sh -c "exit 17"', "sh -c 'a && b'", "sh -c ';'",

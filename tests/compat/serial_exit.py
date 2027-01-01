@@ -62,22 +62,39 @@ _BUILTINS = frozenset("""
 _BLOCKS = {"for", "while", "until", "if", "case"}
 
 
+# Match quoted parts and redirections before looking for actual separators.
+# shlex with punctuation_chars alone also splits 2>&1 and x="a&b".
+_PARTS = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|>&[12]|&>|(&&|\|\||[;&|])""")
+
+
 def launcher(command):
     """Return the line to submit and the program whose exit reports its status."""
-    lexer = shlex.shlex(command, posix=False, punctuation_chars=";&|")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    words = list(lexer)
-    name = words[0].strip("'\"")
+    stages = []
+    start, end = 0, len(command)
+    for part in _PARTS.finditer(command):
+        if not part[1]:
+            continue
+        if part[1] == "&":
+            if stages or command[part.end():].strip():
+                raise ValueError("ambiguous background command: submit each command separately")
+            end = part.start()  # A lone background program has its own TID.
+            break
+        stages.append(command[start:part.start()])
+        start = part.end()
+    stages.append(command[start:end])
+    names = [shlex.split(stage)[0] for stage in stages if stage.strip()]
+    if not names:
+        raise ValueError("missing launch command")
+    name = names[0]
     if name in _BLOCKS:
         return command, "sh"
-    operators = {"&&", "||", ";", "|"}
-    if any(word in operators for word in words):
-        # If sh itself is a stage, a trailing sh would be ambiguous. Make
-        # the chain a single child instead. Quoted arguments stay together.
-        names = (word.strip('\'"').lower().rsplit("/", 1)[-1] for word in words)
-        if any(part == "sh" or part.endswith(".sh") for part in names):
-            return "/System/bin/sh -c " + shlex.quote(command), "/System/bin/sh"
+    if len(stages) > 1:
+        # A shell stage could be mistaken for our status reporter. Wrapping
+        # the chain in another shell would lose Terminal's cd and exports.
+        for stage in names:
+            program = re.split("[<>]", stage, 1)[0].lower().rsplit("/", 1)[-1]
+            if program == "sh" or program.endswith(".sh") or stage in _BLOCKS:
+                raise ValueError("ambiguous shell chain: submit each command separately")
     elif name not in _BUILTINS and not re.match(r"^[A-Za-z_]\w*=", name):
         return command, executable(name)
     # Terminal keeps the changed directory or environment, handles skipped
