@@ -7,6 +7,7 @@ pub(crate) use calm::{calm, Calm};
 pub(crate) mod confined;
 pub(crate) mod enter;
 pub(crate) mod protected;
+mod removal;
 pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
@@ -5592,25 +5593,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
-    sync_open_exfat_path(path, Reach::Others)?;
-    if let Some(plan) = prepare_detached_delete(path)? {
-        let exfat = matches!(&plan.backend, DetachedDeleteBackend::ExFat(_));
-        let _gate = extent::gate(path);
-        #[cfg(target_arch = "x86_64")]
-        let _leaving = shm::content_leaves(path);
-        execute_detached_delete(plan)?;
-        if exfat {
-            #[cfg(target_arch = "x86_64")]
-            file_pages::removed(path);
-            if let Some(state) = vfs_lock().as_mut() {
-                for file in state.open_files.iter_mut().flatten() {
-                    if extent::same_name(file, path) {
-                        file.path_retired = true;
-                    }
-                }
-                links::name_deleted(state, path);
-            }
-        }
+    if removal::on_exfat(path)? {
         return Ok(());
     }
     let mut vfs = vfs_lock();
