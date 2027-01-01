@@ -165,15 +165,17 @@ impl Panel {
         }
         self.style.show(self.styles.borrow().iter().position(|s| Some(*s) == now.style));
 
+        // Text of a file that names no font is shown in the first one.
+        let font = now.letters.font.as_deref().map(|f| if f.is_empty() { FONTS[0] } else { f });
         let mut fonts: Vec<String> = FONTS.iter().map(|f| String::from(*f)).collect();
-        if let Some(own) = now.letters.font.as_ref().filter(|f| !f.is_empty() && !FONTS.contains(&&***f)) {
-            fonts.push(String::from(&**own));
+        if let Some(own) = font.filter(|f| !FONTS.contains(f)) {
+            fonts.push(String::from(own));
         }
         if *self.fonts.borrow() != fonts {
             self.font.set_items(&fonts.join("|").replace('\n', " "));
             self.fonts.replace(fonts);
         }
-        self.font.show(self.fonts.borrow().iter().position(|f| now.letters.font.as_deref() == Some(f.as_str())));
+        self.font.show(self.fonts.borrow().iter().position(|f| font == Some(f.as_str())));
 
         let mut sizes: Vec<u16> = SIZES.iter().map(|s| s * 2).collect();
         if let Some(own) = now.letters.size {
