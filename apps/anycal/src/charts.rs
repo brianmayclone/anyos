@@ -35,6 +35,9 @@ pub fn choose(chart: Option<usize>) {
     if a.board.chart != chart {
         crate::chart_panel::finish();
         a.board.chart = chart;
+        if chart.is_some() {
+            a.board.picture = None;
+        }
         moved();
     }
 }
@@ -149,7 +152,7 @@ pub fn take(cut: bool) {
         ui::clipboard_set_html(&alloc::format!("<img width=\"{}\" height=\"{}\" src=\"{}\">", points(size.width()), points(size.height()), crate::picture::data_uri(width as u32, height as u32, &pixels)));
     }
     (a.clip, a.board.copied) = (None, None);
-    a.chart_clip = Some((chart, ui::clipboard_sequence()));
+    (a.chart_clip, a.picture_clip) = (Some((chart, ui::clipboard_sequence())), None);
     if cut {
         delete();
     }

@@ -52,6 +52,8 @@ pub struct Extras {
     pub pictures: Arc<Vec<Option<Arc<crate::Bitmap>>>>,
     /// The chart that is selected, and where it is while it is pulled
     pub chart: Option<(usize, Option<Box2>)>,
+    /// The same for the selected picture
+    pub picture: Option<(usize, Option<Box2>)>,
     /// The new edge of a column (`true`) or row while it is pulled
     pub guide: Option<(bool, i32)>,
 }
@@ -412,7 +414,7 @@ fn marks(frame: &mut Frame, view: &View, sheet: &Sheet, colours: &Colours, extra
         frame.tint(b.common(&clip), *colour, 28);
         frame.outline(b, clip, one, *colour);
     }
-    if let Some(selection) = extras.selection.as_ref().filter(|_| extras.chart.is_none()) {
+    if let Some(selection) = extras.selection.as_ref().filter(|_| extras.chart.is_none() && extras.picture.is_none()) {
         let active = sheet.merged_at(selection.active).unwrap_or(Area::cell(selection.active));
         let several = selection.areas.len() > 1 || selection.last() != active;
         if several {

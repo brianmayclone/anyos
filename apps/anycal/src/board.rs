@@ -35,6 +35,8 @@ pub struct Board {
     pub store: crate::pictures::Pictures,
     /// The selected chart, and where it is while it is pulled
     pub chart: Option<usize>,
+    /// The same for pictures, never both at once
+    pub picture: Option<usize>,
     pub pulled: Option<Box2>,
     /// Paint again
     pub dirty: bool,
@@ -110,6 +112,7 @@ impl Board {
             pictures: Default::default(),
             store: Default::default(),
             chart: None,
+            picture: None,
             pulled: None,
             dirty: true,
             stale: true,
@@ -161,6 +164,7 @@ impl Board {
         self.charts = crate::charts::read();
         self.pictures = crate::pictures::read();
         self.chart = self.chart.filter(|&n| n < self.charts.len());
+        self.picture = self.picture.filter(|&n| n < self.pictures.len());
         self.stale = false;
         self.scroll_to(scroll);
     }
@@ -251,7 +255,7 @@ impl Board {
             zoom: to.zoom.clamp(ZOOM[0], ZOOM[ZOOM.len() - 1]),
         });
         self.selection = left.selection;
-        self.chart = None;
+        (self.chart, self.picture) = (None, None);
         self.zoom = left.zoom;
         self.view.scroll = left.scroll;
         self.stale = true;
@@ -259,7 +263,7 @@ impl Board {
     /// For another workbook.
     pub fn forget(&mut self) {
         self.left.clear();
-        self.chart = None;
+        (self.chart, self.picture) = (None, None);
         self.copied = None;
     }
 }
@@ -294,6 +298,7 @@ pub fn paint() {
         charts: board.charts.clone(),
         pictures: board.pictures.clone(),
         chart: board.chart.map(|n| (n, board.pulled)),
+        picture: board.picture.map(|n| (n, board.pulled)),
     };
     let mut pixels = core::mem::take(&mut board.frame);
     pixels.clear();

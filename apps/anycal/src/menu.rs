@@ -49,6 +49,7 @@ pub const FIND: u32 = 18;
 pub const GRID: u32 = 65;
 pub const FIT_PAGE: u32 = 7;
 pub const PRINT: u32 = 6;
+pub const PICTURE: u32 = 69;
 /// The first of [`charts::KINDS`]
 pub const CHART: u32 = 70;
 
@@ -103,9 +104,11 @@ pub fn build() -> MenuBarBuilder {
         .separator()
         .item(ADD_SHEET, t("New Sheet"), 0)
         .end_menu()
-        .menu(t("Chart"));
+        .menu(t("Insert"));
     let bar = charts::KINDS.iter().enumerate().fold(bar, |bar, (n, kind)| bar.item(CHART + n as u32, t(kind.1), 0));
-    bar.end_menu()
+    bar.separator()
+        .item(PICTURE, t("Picture…"), 0)
+        .end_menu()
         .menu(t("Format"))
         .item_with_keys(BOLD, t("Bold"), &keys("Ctrl+B"), 0)
         .item_with_keys(ITALIC, t("Italic"), &keys("Ctrl+I"), 0)

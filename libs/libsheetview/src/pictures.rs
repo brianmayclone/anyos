@@ -1,7 +1,7 @@
 //! The pictures of a sheet over its cells.
 use crate::{frame::{mix, Box2, Face, Frame}, paint::{Colours, Extras}, view::{Part, View}};
-use alloc::{vec, vec::Vec};
-use libsheet::Sheet;
+use alloc::{sync::Arc, vec, vec::Vec};
+use libsheet::{picture::Picture, Sheet};
 
 /// A picture as pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,22 +98,29 @@ impl Bitmap {
 }
 
 pub(crate) fn paint(frame: &mut Frame, view: &View, sheet: &Sheet, colours: &Colours, extras: &Extras, part: &Part) {
-    let line = view.point();
     for (n, one) in sheet.pictures.iter().enumerate() {
-        let b = view.lies(&one.first, &one.last, part);
+        let chosen = extras.picture.filter(|c| c.0 == n);
+        let b = chosen.and_then(|c| c.1).unwrap_or_else(|| view.picture(one, part));
         let clip = b.common(&part.clip);
         if clip.is_empty() {
             continue;
         }
-        if let Some(bitmap) = extras.pictures.get(n).and_then(Option::as_ref) {
-            frame.picture(b, clip, one.crop, bitmap);
-            continue;
+        show(frame, view, one, extras.pictures.get(n).and_then(Option::as_ref), colours, b, part);
+        if chosen.is_some() {
+            crate::charts::mark(frame, view, b, colours, part);
         }
-        // Not yet read, or of a kind that nobody here can read
-        frame.fill(clip, mix(colours.paper, colours.ink, 16));
-        frame.outline(b, part.clip, line, colours.grid);
-        let face = Face { name: "", size: (view.unit() * 1200.0) as u32, bold: false, italic: false };
-        let gap = view.gap();
-        frame.text((b.left + gap, b.top + gap), clip.common(&b.grown(-gap)), colours.quiet, face, &one.name);
     }
+}
+
+fn show(frame: &mut Frame, view: &View, one: &Picture, bitmap: Option<&Arc<Bitmap>>, colours: &Colours, b: Box2, part: &Part) {
+    let clip = b.common(&part.clip);
+    if let Some(bitmap) = bitmap {
+        return frame.picture(b, clip, one.crop, bitmap);
+    }
+    // Not yet read, or of a kind that nobody here can read
+    frame.fill(clip, mix(colours.paper, colours.ink, 16));
+    frame.outline(b, part.clip, view.point(), colours.grid);
+    let face = Face { name: "", size: (view.unit() * 1200.0) as u32, bold: false, italic: false };
+    let gap = view.gap();
+    frame.text((b.left + gap, b.top + gap), clip.common(&b.grown(-gap)), colours.quiet, face, &one.name);
 }

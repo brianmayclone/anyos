@@ -1,5 +1,5 @@
 //! What the menus, buttons and keys do.
-use crate::{app, board, changed, charts, clip, files, filters, finding, menu::*, moved, printing, question, rules, tabs, ui, writing};
+use crate::{app, board, changed, charts, clip, files, filters, finding, menu::*, moved, pictures, printing, question, rules, tabs, ui, writing};
 use anyos_std::i18n::t;
 use libsheet::{edit::Clear, formula::Words, place::{COLUMNS, ROWS}, style::Underline, Area, At, Style, Value};
 use libsheetview::Selection;
@@ -25,6 +25,8 @@ pub fn run(id: u32) {
         PASTE => return clip::paste(false),
         PASTE_VALUES => return clip::paste(true),
         CLEAR if a.board.chart.is_some() => charts::delete(),
+        CLEAR if a.board.picture.is_some() => pictures::delete(),
+        PICTURE => pictures::insert(),
         CLEAR => a.doc.clear(sheet, &a.board.selection.areas, Clear::Contents),
         CLEAR_LOOKS => a.doc.clear(sheet, &a.board.selection.areas, Clear::Looks),
         SELECT_ALL => {

@@ -89,7 +89,7 @@ fn cells(k: &KeyEvent) {
     if a.writing.is_some() {
         return field(k);
     }
-    if shortcut(k) || crate::charts::key(k) {
+    if shortcut(k) || crate::charts::key(k) || crate::pictures::key(k) {
         return;
     }
     if ctrl {

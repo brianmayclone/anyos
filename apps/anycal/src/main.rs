@@ -65,6 +65,7 @@ pub struct App {
     pub clip: Option<clip::Taken>,
     /// A copied chart, while the clipboard has this number
     pub chart_clip: Option<(libsheet::chart::Chart, Option<u32>)>,
+    pub picture_clip: Option<(libsheet::picture::Picture, Option<u32>)>,
     pub drag: pointer::Drag,
     /// Bars, tabs and title do not show the newest state yet.
     pub bars_stale: bool,
@@ -175,6 +176,7 @@ fn main() {
             writing: None,
             clip: None,
             chart_clip: None,
+            picture_clip: None,
             drag: pointer::Drag::None,
             bars_stale: true,
         });

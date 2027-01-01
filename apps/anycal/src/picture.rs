@@ -8,6 +8,13 @@ pub fn data_uri(width: u32, height: u32, pixels: &[u32]) -> String {
     out
 }
 
+/// The same of a file as it is.
+pub fn file_uri(kind: &str, data: &[u8]) -> String {
+    let mut out = alloc::format!("data:{kind};base64,");
+    base64(data, &mut out);
+    out
+}
+
 fn png(width: u32, height: u32, pixels: &[u32]) -> Vec<u8> {
     let mut rows = Vec::with_capacity(pixels.len() * 3 + height as usize);
     for row in pixels.chunks_exact(width.max(1) as usize) {
