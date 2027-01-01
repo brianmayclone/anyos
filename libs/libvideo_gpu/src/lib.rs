@@ -9,9 +9,9 @@ use core::{ffi::CStr, ptr};
 
 pub mod config;
 mod decode;
-pub use decode::verify_avc;
+pub use decode::{verify_avc, verify_idr, Proof};
 #[cfg(target_os = "none")]
-pub use decode::verify_native_avc;
+pub use decode::{verify_native_avc, verify_native_idr};
 mod images;
 mod input;
 pub mod packet;
@@ -582,7 +582,7 @@ unsafe fn session(
                     &memory,
                     &session,
                     &images,
-                    pictures.extent,
+                    pictures,
                     input.buffer,
                     packet,
                 );

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! One progressive AVC IDR and a two-plane readback on the same queue.
-use super::Job;
+//! One progressive AVC or HEVC IDR and a two-plane readback on the same queue.
+use super::{Job, Picture};
 use ash::{khr, vk};
 use vk::{AccessFlags2 as Access, ImageLayout, PipelineStageFlags2 as Stage};
 
@@ -92,33 +92,55 @@ pub(super) unsafe fn record(
         vk::VideoCodingControlInfoKHR::default().flags(vk::VideoCodingControlFlagsKHR::RESET);
     (video.fp().cmd_control_video_coding_khr)(cmd, &reset);
 
-    // Both field flags clear denote a complete progressive frame.
-    let reference = vk::native::StdVideoDecodeH264ReferenceInfo {
-        flags: vk::native::StdVideoDecodeH264ReferenceInfoFlags {
-            _bitfield_align_1: [],
-            _bitfield_1: vk::native::__BindgenBitfieldUnit::new([0]),
-            __bindgen_padding_0: [0; 3],
-        },
-        FrameNum: job.picture.frame_num,
-        reserved: 0,
-        PicOrderCnt: job.picture.PicOrderCnt,
-    };
-    let mut slot_info = vk::VideoDecodeH264DpbSlotInfoKHR::default().std_reference_info(&reference);
     let setup = vk::VideoReferenceSlotInfoKHR::default()
         .slot_index(0)
-        .picture_resource(&dpb)
-        .push_next(&mut slot_info);
-    let mut picture = vk::VideoDecodeH264PictureInfoKHR::default()
-        .std_picture_info(job.picture)
-        .slice_offsets(job.offsets);
+        .picture_resource(&dpb);
     let info = vk::VideoDecodeInfoKHR::default()
         .src_buffer(job.input)
         .src_buffer_range(job.range)
-        .dst_picture_resource(resource(job.output_view))
-        .setup_reference_slot(&setup)
-        .push_next(&mut picture);
+        .dst_picture_resource(resource(job.output_view));
     device.cmd_begin_query(cmd, job.query, 0, vk::QueryControlFlags::empty());
-    (decode.fp().cmd_decode_video_khr)(cmd, &info);
+    match job.picture {
+        Picture::Avc(pic) => {
+            // Both field flags clear denote a complete progressive frame.
+            let reference = vk::native::StdVideoDecodeH264ReferenceInfo {
+                flags: vk::native::StdVideoDecodeH264ReferenceInfoFlags {
+                    _bitfield_align_1: [],
+                    _bitfield_1: Default::default(),
+                    __bindgen_padding_0: [0; 3],
+                },
+                FrameNum: pic.frame_num,
+                reserved: 0,
+                PicOrderCnt: pic.PicOrderCnt,
+            };
+            let mut slot =
+                vk::VideoDecodeH264DpbSlotInfoKHR::default().std_reference_info(&reference);
+            let setup = setup.push_next(&mut slot);
+            let mut picture = vk::VideoDecodeH264PictureInfoKHR::default()
+                .std_picture_info(pic)
+                .slice_offsets(job.offsets);
+            let info = info.setup_reference_slot(&setup).push_next(&mut picture);
+            (decode.fp().cmd_decode_video_khr)(cmd, &info);
+        }
+        Picture::Hevc(pic) => {
+            let reference = vk::native::StdVideoDecodeH265ReferenceInfo {
+                flags: vk::native::StdVideoDecodeH265ReferenceInfoFlags {
+                    _bitfield_align_1: [],
+                    _bitfield_1: Default::default(),
+                    __bindgen_padding_0: [0; 3],
+                },
+                PicOrderCntVal: pic.PicOrderCntVal,
+            };
+            let mut slot =
+                vk::VideoDecodeH265DpbSlotInfoKHR::default().std_reference_info(&reference);
+            let setup = setup.push_next(&mut slot);
+            let mut picture = vk::VideoDecodeH265PictureInfoKHR::default()
+                .std_picture_info(pic)
+                .slice_segment_offsets(job.offsets);
+            let info = info.setup_reference_slot(&setup).push_next(&mut picture);
+            (decode.fp().cmd_decode_video_khr)(cmd, &info);
+        }
+    }
     device.cmd_end_query(cmd, job.query, 0);
     (video.fp().cmd_end_video_coding_khr)(cmd, &vk::VideoEndCodingInfoKHR::default());
 

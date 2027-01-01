@@ -257,7 +257,7 @@ die Freigabe nach einem fehlgeschlagenen Update.
 Die Übergabe unterstützt eine Bildschicht und eine zeitliche Ebene.
 HRD, Kacheln, Skalierungslisten, PCM, Referenzbildsätze im SPS,
 Halbbildfolgen und Parametersatzerweiterungen lehnt die Probe ab.
-Für HEVC fehlt der Dekodierauftrag noch.
+Der Einzelbildversuch lehnt außerdem Wellenfrontverarbeitung (WPP) und abhängige Segmente ab.
 Die Probe lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
 
@@ -268,15 +268,17 @@ Die Probe akzeptiert Werte von 1 bis 4096 Byte, auch 96 Byte. Bei nicht kohären
 die Probe die Schreibzugriffe vor dem Aufheben der Abbildung sichtbar.
 Sie reicht keinen dieser Testdatenblöcke zur Decodierung ein.
 
-### Einzelbildprüfung für AVC
+### Einzelbildprüfung für AVC High, HEVC Main und Main10
 
-Nur `videodecode --verify-avc VENDOR:DEVICE` führt den separaten
-Einzelbildversuch aus. Die hexadezimalen Kennungen müssen genau eine
+Die Optionen `--verify-avc`, `--verify-hevc` und `--verify-main10` von
+`videodecode` erwarten jeweils `VENDOR:DEVICE`. Die hexadezimalen Kennungen müssen genau eine
 integrierte oder diskrete GPU ergeben. Der Versuch läuft als eigener
-Prozess im privaten Testgast mit den erzeugten Dateien `avc.cfg`,
-`avc.nal` und `avc.yuv`. Nur vertrauenswürdige Testdaten verwenden.
+Prozess im privaten Testgast mit den erzeugten Dateien `.cfg`,
+`.nal` und `.yuv` zum jeweiligen Profil (`avc`, `hevc`, `main10`). Nur vertrauenswürdige Testdaten verwenden.
 Der Parser prüft die Slice-Köpfe des ersten progressiven Referenz-IDR
-mit Bildnummer und Bildreihenfolge null. Er validiert keine Makroblockdaten.
+mit Bildreihenfolge null. HEVC akzeptiert unabhängige I-Segmente
+der IDR-Typen 19 und 20 in aufsteigender Reihenfolge ohne frühere
+Referenzen. Der Parser validiert keine komprimierten Blockdaten.
 
 Die Probe verlangt Vulkan 1.3, Synchronization2 und eine gemeinsame
 Warteschlange für Videodekodierung und Transfer mit Statusabfragen.
@@ -284,11 +286,14 @@ Sie lädt den echten IDR mit der vom Gerät verlangten Ausrichtung,
 setzt die Sitzung zurück und zeichnet einen Dekodierauftrag für Platz
 null auf. Nach dem Wechsel in das Transferlayout kopiert sie beide
 Ebenen in einen eigenen Puffer und synchronisiert den Hostzugriff.
-Die Fence-Frist beträgt zwei Sekunden. Bleibt der Abschluss unbestätigt,
+Die Fence-Frist beträgt zwei Sekunden. Bei Geräteverlust während
+`vkQueueSubmit` gilt der Auftrag für die Ressourcenverwaltung
+[als eingereicht](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device).
+Nur bei einer eindeutigen Speicherablehnung darf die Probe sofort aufräumen. Bleibt der Abschluss unbestätigt,
 endet der Testprozess ohne Freigabe der möglicherweise noch benutzten
 Vulkan-Objekte. Eine solche Sitzung darf nicht weiterverwendet werden.
-Die Frist begrenzt das Warten auf die Fence, nicht blockierende
-Treiberaufrufe vor der Rückkehr aus der Einreichung.
+Die Frist begrenzt nur das Warten auf die Fence. Ein blockierender
+Treiberaufruf braucht zusätzlich eine äußere Frist.
 
 Nur bei erfolgreicher Statusabfrage und exakter Übereinstimmung aller
 sichtbaren Y-, U- und V-Werte mit der planaren FFmpeg-Referenz meldet
@@ -335,7 +340,7 @@ in der richtigen Komponente finden. `source=fixture` bezeichnet diese
 Testdaten. Der Einzelbildversuch liest die Datei `.planes` nie.
 Die Standard-VGA-VM prüft außerdem, dass auch bei expliziter Auswahl
 des Softwareadapters kein Auftrag eingereicht wird. Die Ausgaben stehen
-in `native.log`, `avc-negative.log` und `wxe.log` im Ausgabeordner.
+in `native.log`, den drei `*-negative.log` und `wxe.log` im Ausgabeordner.
 
 Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
 einen Datenstrom verarbeiten. Das Warten auf den GPU-Auftrag muss zeitlich

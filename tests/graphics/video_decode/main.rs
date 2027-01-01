@@ -96,6 +96,7 @@ fn sample(
         *avc = Some(pair);
     } else {
         let triple = idr.hevc_parameters()?;
+        idr.hevc_picture(&triple)?;
         let vui = triple.vui().ok_or("missing HEVC sample VUI")?;
         triple.with_records(|_, sps, pps| {
             println!(
@@ -199,17 +200,17 @@ fn compare_fixture(name: &str, seq: &Sequence) -> Result<(), &'static str> {
 }
 
 // Separate entry point. Never feed .planes to the hardware verification path.
-fn verify(target: &str) -> Result<usize, &'static str> {
+fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Proof, &'static str> {
     let (vendor, device) = target.split_once(':').ok_or("expected vendor:device")?;
     let vendor = u32::from_str_radix(vendor, 16).map_err(|_| "invalid vendor")?;
     let device = u32::from_str_radix(device, 16).map_err(|_| "invalid device")?;
-    let cfg = fs::read_to_vec("/System/bin/avc.cfg").map_err(|_| "missing avcC")?;
-    let nal = fs::read_to_vec("/System/bin/avc.nal").map_err(|_| "missing IDR")?;
-    let reference =
-        fs::read_to_vec("/System/bin/avc.yuv").map_err(|_| "missing planar reference")?;
-    // SAFETY: this isolated test uses only the generated x264 fixture
-    // injected in the private overlay. The process exits on every result.
-    unsafe { libvideo_gpu::verify_native_avc(vendor, device, &cfg, &nal, &reference) }
+    let load = |ext: &str| fs::read_to_vec(&format!("/System/bin/{name}.{ext}"));
+    let cfg = load("cfg").map_err(|_| "missing configuration")?;
+    let nal = load("nal").map_err(|_| "missing IDR")?;
+    let reference = load("yuv").map_err(|_| "missing planar reference")?;
+    // SAFETY: this isolated test uses only generated fixtures injected
+    // in the private overlay. The process exits on every result.
+    unsafe { libvideo_gpu::verify_native_idr(profile, vendor, device, &cfg, &nal, &reference) }
 }
 
 fn main() {
@@ -218,11 +219,28 @@ fn main() {
     let mut hevc = Vec::new();
     let mut args = [0; process::ARGS_MAX];
     let command = process::args(&mut args).trim();
-    if let Some(target) = command.strip_prefix("--verify-avc ") {
-        match verify(target) {
-            Ok(samples) => println!("VIDEO AVC adapter={} matched={} decoded=1", target, samples),
+    if let Some(request) = command.strip_prefix("--verify-") {
+        let Some((name, target)) = request.split_once(' ') else {
+            process::exit(1)
+        };
+        let profile = match name {
+            "avc" => Profile::AvcHigh,
+            "hevc" => Profile::HevcMain,
+            "main10" => Profile::HevcMain10,
+            _ => process::exit(1),
+        };
+        match verify(name, profile, target) {
+            Ok(p) => {
+                println!(
+                    "PROOF {} card \"{}\" {:04x}:{:04x}",
+                    name, p.name, p.vendor, p.device
+                );
+                println!("PROOF {} matched={} decoded=1", name, p.samples);
+                println!("PROOF {} PASS", name);
+            }
             Err(reason) => {
-                println!("VIDEO AVC failed {} decoded=0", reason);
+                println!("PROOF {} error={} decoded=0", name, reason);
+                println!("PROOF {} FAIL", name);
                 process::exit(1);
             }
         }

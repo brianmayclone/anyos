@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Route the real recording code through ash dispatch without a Vulkan driver.
 extern crate std;
-use super::{record, Job};
+use super::{record, Job, Picture};
 use crate::{readback::Layout, sequence::Sequence, Profile};
 use ash::vk::{
     self, AccessFlags2 as Access, Handle, ImageLayout as LayoutVk, PipelineStageFlags2 as Stage,
@@ -22,10 +22,17 @@ const OUTPUT: u64 = 11;
 const STAGING: u64 = 20;
 const INPUT: u64 = 21;
 const QUERY: u64 = 22;
-const LUMA: u64 = 128 * 96;
+fn luma_bytes() -> u64 {
+    if PROFILE.with(Cell::get) == Profile::HevcMain10 {
+        128 * 96 * 2
+    } else {
+        128 * 96
+    }
+}
 type Cmd = vk::CommandBuffer;
 
 std::thread_local! {
+    static PROFILE: Cell<Profile> = const { Cell::new(Profile::AvcHigh) };
     static DEST: Cell<u64> = const { Cell::new(DPB) };
     static LOG: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
@@ -100,7 +107,7 @@ unsafe extern "system" fn barrier(cmd: Cmd, info: *const vk::DependencyInfo) {
                 cmd,
                 "host",
                 b.buffer.as_raw() == STAGING
-                    && b.size == LUMA * 3 / 2
+                    && b.size == luma_bytes() * 3 / 2
                     && b.src_stage_mask == Stage::COPY
                     && b.src_access_mask == Access::TRANSFER_WRITE
                     && b.dst_stage_mask == Stage::HOST
@@ -163,6 +170,64 @@ unsafe extern "system" fn control(cmd: Cmd, info: *const vk::VideoCodingControlI
     );
 }
 
+unsafe fn codec_info(slot: *const c_void, picture: *const c_void) -> bool {
+    if slot.is_null() || picture.is_null() {
+        return false;
+    }
+    // Inspect the common header before interpreting either codec-specific chain.
+    let slot_type = (*slot.cast::<vk::BaseInStructure>()).s_type;
+    let picture_type = (*picture.cast::<vk::BaseInStructure>()).s_type;
+    if PROFILE.with(Cell::get) == Profile::AvcHigh {
+        if slot_type != vk::StructureType::VIDEO_DECODE_H264_DPB_SLOT_INFO_KHR
+            || picture_type != vk::StructureType::VIDEO_DECODE_H264_PICTURE_INFO_KHR
+        {
+            return false;
+        }
+        let reference = &*slot.cast::<vk::VideoDecodeH264DpbSlotInfoKHR>();
+        let info = &*picture.cast::<vk::VideoDecodeH264PictureInfoKHR>();
+        reference
+            .p_std_reference_info
+            .as_ref()
+            .is_some_and(|r| r.FrameNum == 0 && r.PicOrderCnt == [0, 0])
+            && info.slice_count == 2
+            && !info.p_slice_offsets.is_null()
+            && core::slice::from_raw_parts(info.p_slice_offsets, 2) == [0, 96]
+            && info.p_std_picture_info.as_ref().is_some_and(|p| {
+                p.flags.IdrPicFlag() == 1
+                    && p.seq_parameter_set_id == 3
+                    && p.pic_parameter_set_id == 11
+            })
+    } else {
+        if slot_type != vk::StructureType::VIDEO_DECODE_H265_DPB_SLOT_INFO_KHR
+            || picture_type != vk::StructureType::VIDEO_DECODE_H265_PICTURE_INFO_KHR
+        {
+            return false;
+        }
+        let reference = &*slot.cast::<vk::VideoDecodeH265DpbSlotInfoKHR>();
+        let info = &*picture.cast::<vk::VideoDecodeH265PictureInfoKHR>();
+        reference.p_std_reference_info.as_ref().is_some_and(|r| {
+            r.PicOrderCntVal == 0
+                && r.flags.used_for_long_term_reference() == 0
+                && r.flags.unused_for_reference() == 0
+        }) && info.slice_segment_count == 3
+            && !info.p_slice_segment_offsets.is_null()
+            && core::slice::from_raw_parts(info.p_slice_segment_offsets, 3) == [0, 64, 160]
+            && info.p_std_picture_info.as_ref().is_some_and(|p| {
+                p.flags.IrapPicFlag() == 1
+                    && p.flags.IdrPicFlag() == 1
+                    && p.flags.IsReference() == 1
+                    && p.flags.short_term_ref_pic_set_sps_flag() == 0
+                    && p.PicOrderCntVal == 0
+                    && p.sps_video_parameter_set_id == 0
+                    && p.pps_seq_parameter_set_id == 5
+                    && p.pps_pic_parameter_set_id == 9
+                    && p.RefPicSetStCurrBefore == [0xff; 8]
+                    && p.RefPicSetStCurrAfter == [0xff; 8]
+                    && p.RefPicSetLtCurr == [0xff; 8]
+            })
+    }
+}
+
 unsafe extern "system" fn decode(cmd: Cmd, info: *const vk::VideoDecodeInfoKHR) {
     let d = &*info;
     let setup = d.p_setup_reference_slot.as_ref().is_some_and(|s| {
@@ -170,35 +235,12 @@ unsafe extern "system" fn decode(cmd: Cmd, info: *const vk::VideoDecodeInfoKHR) 
             && s.p_picture_resource
                 .as_ref()
                 .is_some_and(|p| picture(p, DPB))
-            && s.p_next
-                .cast::<vk::VideoDecodeH264DpbSlotInfoKHR>()
-                .as_ref()
-                .is_some_and(|slot| {
-                    slot.s_type == vk::StructureType::VIDEO_DECODE_H264_DPB_SLOT_INFO_KHR
-                        && slot
-                            .p_std_reference_info
-                            .as_ref()
-                            .is_some_and(|r| r.FrameNum == 0 && r.PicOrderCnt == [0, 0])
-                })
+            && codec_info(s.p_next, d.p_next)
     });
-    let avc = d
-        .p_next
-        .cast::<vk::VideoDecodeH264PictureInfoKHR>()
-        .as_ref()
-        .is_some_and(|p| {
-            p.s_type == vk::StructureType::VIDEO_DECODE_H264_PICTURE_INFO_KHR
-                && p.slice_count == 2
-                && !p.p_slice_offsets.is_null()
-                && core::slice::from_raw_parts(p.p_slice_offsets, 2) == [0, 96]
-                && p.p_std_picture_info.as_ref().is_some_and(|pic| {
-                    pic.flags.IdrPicFlag() == 1 && pic.pic_parameter_set_id == 11
-                })
-        });
     event(
         cmd,
         "decode",
         setup
-            && avc
             && d.reference_slot_count == 0
             && d.src_buffer.as_raw() == INPUT
             && d.src_buffer_offset == 0
@@ -243,7 +285,7 @@ unsafe extern "system" fn copy(
             && plane(
                 &*regions.add(1),
                 vk::ImageAspectFlags::PLANE_1,
-                LUMA,
+                luma_bytes(),
                 64,
                 48,
             ),
@@ -279,63 +321,85 @@ unsafe extern "system" fn get_proc(_: vk::Device, name: *const c_char) -> vk::PF
 fn records_one_queried_idr_and_two_plane_copy_for_both_layouts() {
     let instance = unsafe { ash::Instance::load_with(load, vk::Instance::from_raw(4)) };
     let device = unsafe { ash::Device::load_with(load, vk::Device::from_raw(5)) };
-    let layout = Layout::new(&Sequence {
-        profile: Profile::AvcHigh,
-        min_block_size: 16,
-        id: 3,
-        vps_id: None,
-        coded_width: 128,
-        coded_height: 96,
-        width: 126,
-        height: 94,
-        left: 0,
-        top: 0,
-        bit_depth: 8,
-    })
-    .unwrap();
-    // StdVideo picture contains only integer fields and flag bits.
-    let mut picture: vk::native::StdVideoDecodeH264PictureInfo = unsafe { mem::zeroed() };
-    picture.flags.set_IdrPicFlag(1);
-    picture.flags.set_is_reference(1);
-    picture.flags.set_is_intra(1);
-    picture.seq_parameter_set_id = 3;
-    picture.pic_parameter_set_id = 11;
-    for output in [DPB, OUTPUT] {
-        DEST.with(|v| v.set(output));
-        let job = Job {
-            query: vk::QueryPool::from_raw(QUERY),
-            session: vk::VideoSessionKHR::from_raw(2),
-            parameters: vk::VideoSessionParametersKHR::from_raw(3),
-            dpb: vk::Image::from_raw(DPB),
-            dpb_view: vk::ImageView::from_raw(DPB + 100),
-            output: vk::Image::from_raw(output),
-            output_view: vk::ImageView::from_raw(output + 100),
-            extent: EXTENT,
-            input: vk::Buffer::from_raw(INPUT),
-            range: 256,
-            offsets: &[0, 96],
-            picture: &picture,
-            staging: vk::Buffer::from_raw(STAGING),
-            layout: &layout,
+    for profile in [Profile::AvcHigh, Profile::HevcMain, Profile::HevcMain10] {
+        PROFILE.with(|v| v.set(profile));
+        let avc = profile == Profile::AvcHigh;
+        let layout = Layout::new(&Sequence {
+            profile,
+            min_block_size: if avc { 16 } else { 8 },
+            id: if avc { 3 } else { 5 },
+            vps_id: (!avc).then_some(0),
+            coded_width: 128,
+            coded_height: 96,
+            width: 126,
+            height: 94,
+            left: 0,
+            top: 0,
+            bit_depth: if profile == Profile::HevcMain10 {
+                10
+            } else {
+                8
+            },
+        })
+        .unwrap();
+        // StdVideo pictures contain only integer fields and flag bits.
+        let picture = if avc {
+            let mut p: vk::native::StdVideoDecodeH264PictureInfo = unsafe { mem::zeroed() };
+            p.flags.set_IdrPicFlag(1);
+            p.flags.set_is_reference(1);
+            p.flags.set_is_intra(1);
+            p.seq_parameter_set_id = 3;
+            p.pic_parameter_set_id = 11;
+            Picture::Avc(p)
+        } else {
+            let mut p: vk::native::StdVideoDecodeH265PictureInfo = unsafe { mem::zeroed() };
+            p.flags.set_IrapPicFlag(1);
+            p.flags.set_IdrPicFlag(1);
+            p.flags.set_IsReference(1);
+            p.pps_seq_parameter_set_id = 5;
+            p.pps_pic_parameter_set_id = 9;
+            p.RefPicSetStCurrBefore = [0xff; 8];
+            p.RefPicSetStCurrAfter = [0xff; 8];
+            p.RefPicSetLtCurr = [0xff; 8];
+            Picture::Hevc(p)
         };
-        unsafe { record::record(&device, &instance, Cmd::from_raw(1), &job) };
-        let calls = LOG.with(|log| mem::take(&mut *log.borrow_mut()));
-        assert_eq!(
-            calls.as_slice(),
-            [
-                "prepare",
-                "reset query",
-                "begin coding",
-                "reset coding",
-                "begin query",
-                "decode",
-                "end query",
-                "end coding",
-                "transfer",
-                "copy",
-                "host"
-            ],
-            "output {output}"
-        );
+        for output in [DPB, OUTPUT] {
+            DEST.with(|v| v.set(output));
+            let job = Job {
+                query: vk::QueryPool::from_raw(QUERY),
+                session: vk::VideoSessionKHR::from_raw(2),
+                parameters: vk::VideoSessionParametersKHR::from_raw(3),
+                dpb: vk::Image::from_raw(DPB),
+                dpb_view: vk::ImageView::from_raw(DPB + 100),
+                output: vk::Image::from_raw(output),
+                output_view: vk::ImageView::from_raw(output + 100),
+                extent: EXTENT,
+                input: vk::Buffer::from_raw(INPUT),
+                range: 256,
+                offsets: if avc { &[0, 96] } else { &[0, 64, 160] },
+                picture: &picture,
+                staging: vk::Buffer::from_raw(STAGING),
+                layout: &layout,
+            };
+            unsafe { record::record(&device, &instance, Cmd::from_raw(1), &job) };
+            let calls = LOG.with(|log| mem::take(&mut *log.borrow_mut()));
+            assert_eq!(
+                calls.as_slice(),
+                [
+                    "prepare",
+                    "reset query",
+                    "begin coding",
+                    "reset coding",
+                    "begin query",
+                    "decode",
+                    "end query",
+                    "end coding",
+                    "transfer",
+                    "copy",
+                    "host"
+                ],
+                "{profile:?} output {output}"
+            );
+        }
     }
 }

@@ -25,11 +25,45 @@ pub unsafe fn verify_native_avc(
     verify_avc(&super::loader()?, vendor, device, record, sample, reference)
 }
 
+#[cfg(target_os = "none")]
+/// # Safety
+/// Same fixture and process lifetime requirements as [verify_idr].
+pub unsafe fn verify_native_idr(
+    profile: Profile,
+    vendor: u32,
+    device: u32,
+    record: &[u8],
+    sample: &[u8],
+    reference: &[u8],
+) -> Result<Proof> {
+    verify_idr(
+        &super::loader()?,
+        profile,
+        vendor,
+        device,
+        record,
+        sample,
+        reference,
+    )
+}
+
+pub struct Proof {
+    pub name: alloc::string::String,
+    pub vendor: u32,
+    pub device: u32,
+    pub samples: usize,
+}
+
+enum Picture {
+    Avc(vk::native::StdVideoDecodeH264PictureInfo),
+    Hevc(vk::native::StdVideoDecodeH265PictureInfo),
+}
+
 pub(super) struct Frame<'a> {
     pub sample: &'a [u8],
     pub length_size: usize,
     pub reference: &'a [u8],
-    pub picture: vk::native::StdVideoDecodeH264PictureInfo,
+    picture: Picture,
     pub layout: Layout,
     pub pending: Cell<bool>,
 }
@@ -50,21 +84,67 @@ pub unsafe fn verify_avc(
     sample: &[u8],
     reference: &[u8],
 ) -> Result<usize> {
-    let config = Config::avcc(record)?;
+    verify_idr(
+        entry,
+        Profile::AvcHigh,
+        vendor,
+        device,
+        record,
+        sample,
+        reference,
+    )
+    .map(|p| p.samples)
+}
+
+/// Compare one explicitly selected IDR against a tight planar 4:2:0 reference.
+///
+/// # Safety
+/// Use only trusted generated fixtures matching the supplied avcC/hvcC.
+/// Slice payloads are opaque. Keep the loader alive and exit the isolated
+/// process after this call, including on an unconfirmed fence result.
+pub unsafe fn verify_idr(
+    entry: &ash::Entry,
+    profile: Profile,
+    vendor: u32,
+    device: u32,
+    record: &[u8],
+    sample: &[u8],
+    reference: &[u8],
+) -> Result<Proof> {
+    let config = match profile {
+        Profile::AvcHigh => Config::avcc(record)?,
+        _ => Config::hvcc(record)?,
+    };
+    if config.profile != profile {
+        return Err("unexpected IDR profile");
+    }
     let idr = config.idr(sample, 1)?;
-    let pair = idr.avc_parameters()?;
+    let (avc, hevc);
+    let (parameters, picture) = match profile {
+        Profile::AvcHigh => {
+            avc = idr.avc_parameters()?;
+            (Parameters::Avc(&avc), Picture::Avc(idr.avc_picture(&avc)?))
+        }
+        _ => {
+            hevc = idr.hevc_parameters()?;
+            (
+                Parameters::Hevc(&hevc),
+                Picture::Hevc(idr.hevc_picture(&hevc)?),
+            )
+        }
+    };
     let seq = idr.sequence;
     let layout = Layout::new(&seq)?;
     let pixels = seq.width as usize * seq.height as usize;
     let samples = pixels + pixels / 2;
-    if reference.len() != samples {
-        return Err("wrong AVC reference length");
+    if reference.len() != samples * if seq.bit_depth == 10 { 2 } else { 1 } {
+        return Err("wrong IDR reference length");
     }
     let frame = Frame {
         sample,
         length_size: config.length_size,
         reference,
-        picture: idr.avc_picture(&pair)?,
+        picture,
         layout,
         pending: Cell::new(false),
     };
@@ -91,12 +171,26 @@ pub unsafe fn verify_avc(
                                 | vk::PhysicalDeviceType::INTEGRATED_GPU
                         )
                     {
-                        if selected.replace((card, p.api_version)).is_some() {
+                        if selected.replace((card, p)).is_some() {
                             return Err("ambiguous decoder adapter");
                         }
                     }
                 }
-                let (card, api) = selected.ok_or("no matching hardware adapter")?;
+                let (card, properties) = selected.ok_or("no matching hardware adapter")?;
+                let api = properties.api_version;
+                let name = properties
+                    .device_name_as_c_str()
+                    .map_err(|_| "invalid device name")?
+                    .to_string_lossy()
+                    .chars()
+                    .map(|ch| {
+                        if ch.is_control() || ch == '"' {
+                            '_'
+                        } else {
+                            ch
+                        }
+                    })
+                    .collect();
                 if api < vk::API_VERSION_1_3
                     || entry
                         .get_instance_proc_addr(
@@ -120,15 +214,20 @@ pub unsafe fn verify_avc(
                     &instance,
                     card,
                     api,
-                    Profile::AvcHigh,
+                    profile,
                     vk::Extent2D {
                         width: seq.coded_width,
                         height: seq.coded_height,
                     },
-                    Some(Parameters::Avc(&pair)),
+                    Some(parameters),
                     Some(&frame),
                 )?;
-                Ok(samples)
+                Ok(Proof {
+                    name,
+                    vendor: properties.vendor_id,
+                    device: properties.device_id,
+                    samples,
+                })
             });
         if !frame.pending.get() {
             instance.destroy_instance(None);
@@ -183,7 +282,7 @@ struct Job<'a> {
     input: vk::Buffer,
     range: u64,
     offsets: &'a [u32],
-    picture: &'a vk::native::StdVideoDecodeH264PictureInfo,
+    picture: &'a Picture,
     staging: vk::Buffer,
     layout: &'a Layout,
 }
@@ -197,22 +296,20 @@ impl Frame<'_> {
         memory: &vk::PhysicalDeviceMemoryProperties,
         session: &super::session::Session<'_>,
         images: &super::images::Pictures<'_>,
-        extent: vk::Extent2D,
+        plan: &super::images::Plan<'_>,
         input: vk::Buffer,
         packet: &super::packet::Packet,
     ) -> Result<()> {
         let [(dpb, dpb_view), (output, output_view)] = images.handles()?;
         let parameters = session.parameters.ok_or("no parameters")?;
         let staging = Staging::new(device, memory, &self.layout)?;
-        let mut h264 = vk::VideoDecodeH264ProfileInfoKHR::default()
-            .std_profile_idc(100)
-            .picture_layout(vk::VideoDecodeH264PictureLayoutFlagsKHR::PROGRESSIVE);
-        let mut profile = vk::VideoProfileInfoKHR::default()
-            .video_codec_operation(vk::VideoCodecOperationFlagsKHR::DECODE_H264)
-            .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
-            .luma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
-            .chroma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
-            .push_next(&mut h264);
+        // Reuse the exact profile chain from session creation, including
+        // codec-specific profile and both component depths. It remains live
+        // through the synchronous query pool creation.
+        let mut query_info = vk::QueryPoolCreateInfo::default()
+            .query_type(vk::QueryType::RESULT_STATUS_ONLY_KHR)
+            .query_count(1);
+        query_info.p_next = core::ptr::from_ref(plan.profile).cast();
         let queue = device.get_device_queue(family, 0);
         if queue == vk::Queue::null() {
             return Err("missing decode queue");
@@ -223,13 +320,7 @@ impl Frame<'_> {
                 None,
             )
             .map_err(|_| "decode command pool failed")?;
-        let query = match device.create_query_pool(
-            &vk::QueryPoolCreateInfo::default()
-                .query_type(vk::QueryType::RESULT_STATUS_ONLY_KHR)
-                .query_count(1)
-                .push_next(&mut profile),
-            None,
-        ) {
+        let query = match device.create_query_pool(&query_info, None) {
             Ok(q) => q,
             Err(_) => {
                 device.destroy_command_pool(pool, None);
@@ -244,7 +335,7 @@ impl Frame<'_> {
             dpb_view,
             output,
             output_view,
-            extent,
+            extent: plan.extent,
             input,
             range: packet.bytes.len() as u64,
             offsets: &packet.offsets,
@@ -276,14 +367,12 @@ impl Frame<'_> {
                 .create_fence(&vk::FenceCreateInfo::default(), None)
                 .map_err(|_| "decode fence failed")?;
             let submit = vk::SubmitInfo::default().command_buffers(core::slice::from_ref(&cmd));
-            if device.queue_submit(queue, &[submit], fence).is_err() {
-                device.destroy_fence(fence, None);
-                return Err("decode submission failed");
-            }
-            confirm_completion(&self.pending, |timeout| {
-                device.wait_for_fences(&[fence], true, timeout)
-            })?;
-            device.destroy_fence(fence, None);
+            submit_and_wait(
+                &self.pending,
+                device.queue_submit(queue, &[submit], fence),
+                |timeout| device.wait_for_fences(&[fence], true, timeout),
+                || device.destroy_fence(fence, None),
+            )?;
             let mut status = [vk::QueryResultStatusKHR::NOT_READY];
             device
                 .get_query_pool_results(
@@ -309,16 +398,50 @@ impl Frame<'_> {
     }
 }
 
-// A failed wait does not imply cancellation. Keep all owners alive until
-// the isolated process exits, including on an error other than TIMEOUT.
-fn confirm_completion(
+// Vulkan's Lost Device rules count DEVICE_LOST as submitted for resource
+// lifetime. Only explicit rejection or a successful wait permits cleanup.
+fn submit_and_wait(
     pending: &Cell<bool>,
+    submitted: core::result::Result<(), vk::Result>,
     wait: impl FnOnce(u64) -> core::result::Result<(), vk::Result>,
+    destroy_fence: impl FnOnce(),
 ) -> Result<()> {
-    pending.set(true);
+    match submitted {
+        Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY | vk::Result::ERROR_OUT_OF_HOST_MEMORY) => {
+            destroy_fence();
+            return Err("decode submission rejected");
+        }
+        Err(_) => {
+            pending.set(true);
+            return Err("decode submission unconfirmed, terminate probe");
+        }
+        Ok(()) => pending.set(true),
+    }
     wait(2_000_000_000).map_err(|_| "decode completion unconfirmed, terminate probe")?;
     pending.set(false);
+    destroy_fence();
     Ok(())
+}
+
+#[test]
+fn submission_loss_keeps_fence_and_owners_while_rejection_releases_them() {
+    for (error, retained) in [
+        (vk::Result::ERROR_DEVICE_LOST, true),
+        (vk::Result::ERROR_OUT_OF_DEVICE_MEMORY, false),
+        (vk::Result::ERROR_OUT_OF_HOST_MEMORY, false),
+    ] {
+        let pending = Cell::new(false);
+        let mut destroyed = false;
+        let done = submit_and_wait(
+            &pending,
+            Err(error),
+            |_| panic!("wait after failed submit"),
+            || destroyed = true,
+        );
+        assert!(done.is_err());
+        assert_eq!(pending.get(), retained);
+        assert_eq!(destroyed, !retained);
+    }
 }
 
 #[test]
@@ -329,12 +452,19 @@ fn failed_fence_wait_keeps_resources_in_flight() {
         Err(vk::Result::ERROR_DEVICE_LOST),
     ] {
         let pending = Cell::new(false);
-        let done = confirm_completion(&pending, |timeout| {
-            assert!(pending.get());
-            assert_eq!(timeout, 2_000_000_000);
-            result
-        });
+        let mut destroyed = false;
+        let done = submit_and_wait(
+            &pending,
+            Ok(()),
+            |timeout| {
+                assert!(pending.get());
+                assert_eq!(timeout, 2_000_000_000);
+                result
+            },
+            || destroyed = true,
+        );
         assert_eq!(done.is_ok(), result.is_ok());
         assert_eq!(pending.get(), result.is_err());
+        assert_eq!(destroyed, result.is_ok());
     }
 }

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Check native and WXE video decoder discovery in one standard VGA guest."""
 import argparse
+import hashlib
+import shutil
 import json
 import os
 from pathlib import Path
@@ -48,10 +50,13 @@ def run(args, work):
     with boot(args, disk, fresh=True, cpus=2) as guest:
         inventory = guest.command("videodecode --samples")
         (args.output / "native.log").write_bytes(inventory)
-        rejected = guest.command("videodecode --verify-avc 10005:0001", expected_status=1)
-        (args.output / "avc-negative.log").write_bytes(rejected)
-        check(b"VIDEO AVC failed no matching hardware adapter decoded=0" in rejected
-              and b"decoded=1" not in rejected, "AVC submission did not reject software")
+        for name in ("avc", "hevc", "main10"):
+            rejected = guest.command(f"videodecode --verify-{name} 10005:0001", expected_status=1)
+            (args.output / f"{name}-negative.log").write_bytes(rejected)
+            check(f"PROOF {name} error=no matching hardware adapter decoded=0".encode() in rejected
+                  and f"PROOF {name} FAIL".encode() in rejected
+                  and b"decoded=1" not in rejected and b" PASS" not in rejected,
+                  f"{name} submission did not reject software")
         guest.command("wxe setup")
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
         (args.output / "wxe.log").write_bytes(d3d)
@@ -93,12 +98,26 @@ def run(args, work):
     diagnostics = guest_diagnostics(guest.log.read_bytes())
     check(not diagnostics, f"Guest diagnostics {diagnostics!r}")
     print("PASS standard VGA reports no native or WXE decoder session")
+    if args.package:
+        # Keep the exact executable and fixtures tested in the guest. The
+        # comparison inputs in .planes never belong to a hardware run.
+        folder = args.package
+        folder.mkdir(parents=True, exist_ok=False)
+        sources = [native] + [path for path, _ in files if path.suffix in (".cfg", ".nal", ".yuv")]
+        hashes = []
+        for source in sources:
+            path = folder / source.name
+            shutil.copy2(source, path)
+            hashes.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}")
+        (folder / "SHA256SUMS").write_text("\n".join(hashes) + "\n")
+        print("Verified guest inputs", folder)
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--package", type=Path, help="new directory for the tested native program and IDR fixtures")
     cli.add_argument("--qemu", default="qemu-system-x86_64")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     with tempfile.TemporaryDirectory() as tmp:
