@@ -58,11 +58,12 @@ impl Session {
     /// New land higher or lower. At the limit the wheel stops at once.
     pub(super) fn lift(&mut self, by: i8) {
         let at = self.below().map(|to| (self.pulled.unwrap_or(to), to));
-        let level = |rise: i8| at.and_then(|(from, to)| self.world.reclaiming(from, to, rise).ok()).map(|p| p.level);
-        let next = (self.rise + by).clamp(-(TOP as i8), TOP as i8);
-        if level(next).is_none_or(|l| level(self.rise) != Some(l)) {
-            self.rise = next;
-        }
+        // A different shore or a different island can put the old selection
+        // beyond the limit. Start from the height actually shown in the preview.
+        let actual = |rise: i8| at.and_then(|(from, to)| self.world.reclaiming(from, to, rise).ok())
+            .map(|p| p.level as i8 - p.fill.shore as i8);
+        let next = (actual(self.rise).unwrap_or(self.rise) + by).clamp(-(TOP as i8), TOP as i8);
+        self.rise = actual(next).unwrap_or(next);
     }
 
     fn filling(&self, from: [i32; 2], to: [i32; 2]) -> Sketch {
@@ -107,7 +108,10 @@ impl Session {
         let there = |good: Good| w.stock[good as usize];
         s.words.push(say!("Im Lager: {} Stein, {} Erde und {} Abraum", there(Good::Stone), there(Good::Soil), there(Good::Spoil)));
         s.words.push(say!("Die Insel wiegt dann {} von {} t", plan.tons[0], plan.tons[1]));
-        s.words.push(self.duration(w.digging_time(Kind::Digger, fill.steps())));
+        let level = w.digger_level();
+        let model = crate::rules::haul::spec(level);
+        s.words.push(say!("Ab Tal: -{} bis +{} Stufen · Baggerhof {}", model.depth, model.rise, level));
+        s.words.push(say!("Baggerzeit ohne Lieferwege: {}", super::panels::clock(u64::from(w.digging_time_at(Kind::Digger, fill.steps(), fill.required)) * 1000)));
         s.why = if plan.tons[0] > plan.tons[1] { Some(Refused::Weight) } else if w.count(Kind::Digger) == 0 { Some(Refused::NoDigger) } else if w.digs.len() >= JOBS { Some(Refused::Swamped) } else { None };
         if s.why.is_some() {
             s.marks.iter_mut().for_each(|m| m.2 = HELD);

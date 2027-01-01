@@ -318,7 +318,7 @@ fn steam_ignores_storms_and_current_does_not() {
     let feed = |w: &mut World| {
         for (x, y) in [(4, 4), (8, 4)] {
             let n = w.field(x, y).building as usize - 1;
-            w.buildings[n].as_mut().unwrap().has = [500, 500];
+            w.buildings[n].as_mut().unwrap().has = [500, 500, 0];
         }
         w.run(Command::Road { x: 20, y: 20 }).unwrap();
         w.run(Command::Clear { x: 20, y: 20 }).unwrap();

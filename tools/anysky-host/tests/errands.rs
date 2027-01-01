@@ -66,7 +66,7 @@ fn two() -> World {
         let _ = w.run(Command::Pipe { x: 10, y: y + 1 });
     }
     for b in w.buildings.iter_mut().flatten().filter(|b| b.kind == Kind::Boiler) {
-        b.has = [1000, 1000];
+        b.has = [1000, 1000, 0];
     }
     w.advance(20 * SECOND);
     fill(&mut w);
@@ -154,6 +154,34 @@ fn the_crane_carries_a_machine_and_its_plan_between_isles() {
 }
 
 #[test]
+fn a_crane_moves_the_refitted_excavator_and_its_full_purchase_value() {
+    let mut w = two();
+    w.run(Command::Ship { class: Class::Crane, to: 1 }).unwrap();
+    w.advance(3 * MINUTE);
+    let yard = build(&mut w, Kind::Digger, 40, 40);
+    for _ in 1..4 {
+        w.run(Command::UpgradeDigger(yard)).unwrap();
+    }
+    let paid = (1_000_000 - w.crowns, w.stock.map(|left| 400 - left));
+    w.run(Command::Hoist { ship: 0, building: yard }).unwrap();
+    let mut w = save::read(&save::write(&mut w)).unwrap();
+    let kit = w.ship(0).unwrap().kit.unwrap();
+    assert_eq!(kit.level, 4);
+    let (crowns, goods) = kit.value(&w);
+    let mut parts = [0; goods::COUNT];
+    for (g, n) in goods {
+        parts[g as usize] += i32::from(n);
+    }
+    assert_eq!((crowns, parts), paid);
+    w.advance(5 * MINUTE);
+    w.visit(1);
+    let (x, y) = (0..SIDE * SIDE).map(|i| (i % SIDE, i / SIDE))
+        .find(|&(x, y)| w.can_build(Kind::Digger, x, y, 0).is_ok()).unwrap();
+    w.run(Command::SetDown { ship: 0, x, y, turn: 0 }).unwrap();
+    assert_eq!(w.building(w.field(x, y).building - 1).unwrap().level, 4);
+}
+
+#[test]
 fn an_old_crane_ship_gives_back_what_hangs_below() {
     let mut w = two();
     w.run(Command::Ship { class: Class::Crane, to: 1 }).unwrap();
@@ -234,7 +262,7 @@ fn the_omnibus_saves_the_way_to_work() {
     w.advance(10 * SECOND);
     let before = w.hands[0];
     let yard = build(&mut w, Kind::BusYard, 20, 30);
-    w.buildings[yard as usize].as_mut().unwrap().has = [4, 0];
+    w.buildings[yard as usize].as_mut().unwrap().has = [4, 0, 0];
     w.run(Command::Switch { building: yard }).unwrap();
     w.run(Command::Switch { building: yard }).unwrap();
     w.advance(6 * SECOND);

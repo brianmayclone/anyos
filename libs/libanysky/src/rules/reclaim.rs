@@ -21,9 +21,6 @@ pub const STONE: u8 = 2;
 pub const SOIL: u8 = 1;
 /// What it weighs.
 pub const TONS: i32 = 1;
-/// Steps above and below the valley that new land can have. A higher or lower
-/// shore may go on at its own height.
-pub const REACH: u8 = 2;
 
 /// Land that is being filled.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -36,6 +33,11 @@ pub struct Fill {
     pub shore: u8,
     /// Loads that lie in the first field already.
     pub spent: u8,
+    /// Smallest yard that can shape this order, even if that yard is sold.
+    pub required: u8,
+    /// Stone, spoil and soil unloaded at the site, not yet put in the field.
+    pub delivered: [u16; 3],
+    pub trucks: Vec<super::haul::Truck>,
 }
 
 /// What filling would mean.
@@ -94,7 +96,9 @@ impl Fill {
         all
     }
     pub fn steps(&self) -> u32 {
-        self.needs().iter().map(|n| n.1).sum()
+        // The last stroke lays all the spoil and the soil. Older files
+        // may have put part of the spoil in the field already.
+        self.plots.len() as u32 * u32::from(STONE + SOIL) - u32::from(self.spent.min(STONE))
     }
     /// Whether a file tells the truth about it.
     pub(super) fn sound(&self) -> bool {
@@ -169,7 +173,8 @@ impl World {
             Some((*c, i32::from(self.shore_at(*c).or_else(planned)?)))
         }).collect();
         let bound = |v: u8, pick: fn(i32, i32) -> i32| fixed.iter().fold(i32::from(v), |a, f| pick(a, f.1));
-        let (least, most) = (bound(BASE - REACH, i32::min), bound(BASE + REACH, i32::max));
+        let machine = super::haul::spec(self.digger_level());
+        let (least, most) = (bound(BASE - machine.depth, i32::min), bound(BASE + machine.rise, i32::max));
         let level = (i32::from(shore) + i32::from(rise)).clamp(least, most);
         // One step a field at most, so that one gets up there.
         let heights = corners.iter().map(|c| {
@@ -184,7 +189,11 @@ impl World {
             (*c as u16, if low > high { (low + high) / 2 } else { level.clamp(low, high) } as u8)
         }).collect();
 
-        let mut fill = Fill { plots: list.iter().map(|i| (*i as u16, None)).collect(), corners: heights, shore, spent: 0 };
+        let required = (1..=4).find(|&n| {
+            let m = super::haul::spec(n);
+            (bound(BASE - m.depth, i32::min)..=bound(BASE + m.rise, i32::max)).contains(&level)
+        }).unwrap_or(4);
+        let mut fill = Fill { plots: list.iter().map(|i| (*i as u16, None)).collect(), corners: heights, shore, required, ..Fill::default() };
         self.lead_on(&mut fill, &ordered)?;
         let all: Vec<Plot> = ordered.iter().chain(&fill.plots).copied().collect();
         self.berths(&filled(&self.fields, &all))?;
@@ -259,20 +268,35 @@ impl World {
         let p = fill.plots[self.next_plot(fill)?];
         Some((p.0, if fill.spent > 0 { fill.next()? } else { Good::Stone }))
     }
-    /// One load goes into the sky. Returns whether a stream found a new way.
+    /// Whether one stroke can be made with what is lying at the site.
+    /// The bucket places the two stones separately, then caps the field.
+    pub(super) fn waiting_for(&self, fill: &Fill) -> Option<Good> {
+        if fill.spent < STONE {
+            return (fill.delivered[0] == 0).then_some(Good::Stone);
+        }
+        let spoil = fill.bill(fill.plots.first()?)[1].1.saturating_sub(fill.spent - STONE);
+        if fill.delivered[1] < u16::from(spoil) { return Some(Good::Spoil); }
+        (fill.delivered[2] == 0).then_some(Good::Soil)
+    }
+    /// One step goes into the sky. Returns whether a stream found a new way.
     pub(super) fn fill_up(&mut self, fill: &mut Fill) -> bool {
         let Some(k) = self.next_plot(fill) else { return false };
         fill.plots[..=k].rotate_right(1);
-        let (Some(good), plot) = (fill.next(), fill.plots[0]) else { return false };
-        self.stock[good as usize] -= 1;
-        fill.spent += 1;
-        if fill.spent < fill.loads(&plot) {
+        let plot = fill.plots[0];
+        if fill.spent < STONE {
+            fill.delivered[0] -= 1;
+            fill.spent += 1;
             return false;
         }
+        let loads = fill.loads(&plot);
+        fill.delivered[1] -= u16::from(loads - SOIL - fill.spent);
+        fill.delivered[2] -= u16::from(SOIL);
+        fill.spent = loads;
         if self.stays_open(&[plot]).is_err() {
             // Somebody built a dock here in the meantime.
-            self.take_back(fill);
+            self.refund_plot(fill);
             fill.plots.remove(0);
+            self.trim_loads(fill);
             return false;
         }
         let i = usize::from(plot.0);
@@ -292,6 +316,11 @@ impl World {
     }
     /// What lies in a field that will not be finished comes back.
     pub(super) fn take_back(&mut self, fill: &mut Fill) {
+        self.refund_plot(fill);
+        fill.plots.clear();
+        self.trim_loads(fill);
+    }
+    fn refund_plot(&mut self, fill: &mut Fill) {
         while fill.spent > 0 {
             fill.spent -= 1;
             if let Some(good) = fill.next() {
@@ -319,9 +348,13 @@ impl World {
             }
         }
         if fill.plots.first().is_some_and(|p| !kept[usize::from(p.0)]) {
-            self.take_back(fill);
+            self.refund_plot(fill);
         }
+        let before = fill.plots.len();
         fill.plots.retain(|p| kept[usize::from(p.0)]);
+        if fill.plots.len() != before || fill.plots.is_empty() {
+            self.trim_loads(fill);
+        }
         !fill.plots.is_empty()
     }
 

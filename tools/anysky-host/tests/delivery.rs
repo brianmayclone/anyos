@@ -28,7 +28,7 @@ fn street(w: &mut World) -> (u16, u16) {
     w.stock = [100; goods::COUNT];
     w.paper.press_on = true;
     let boiler = build(w, Kind::Boiler, 1, 4);
-    w.buildings[boiler as usize].as_mut().unwrap().has = [100, 100];
+    w.buildings[boiler as usize].as_mut().unwrap().has = [100, 100, 0];
     let press = build(w, Kind::Printworks, 4, 4);
     w.run(Command::Pipe { x: 3, y: 4 }).unwrap();
     for x in 6..=17 {
@@ -115,7 +115,7 @@ fn the_nearer_press_serves_each_box_just_once() {
     let (first, reader) = street(&mut w);
     let other = build(&mut w, Kind::ReadingBox, 9, 5);
     let boiler = build(&mut w, Kind::Boiler, 12, 2);
-    w.buildings[boiler as usize].as_mut().unwrap().has = [100, 100];
+    w.buildings[boiler as usize].as_mut().unwrap().has = [100, 100, 0];
     let second = build(&mut w, Kind::Printworks, 15, 2);
     w.run(Command::Pipe { x: 14, y: 2 }).unwrap();
     for y in [4, 5] {

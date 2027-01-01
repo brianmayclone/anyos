@@ -53,7 +53,7 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::SynthHall => Spot::Synths,
         Kind::Lab => Spot::Lab,
         Kind::Station => Spot::Station,
-        Kind::Paver | Kind::TractorYard | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger => Spot::Engine,
+        Kind::Paver | Kind::TractorYard | Kind::BusYard | Kind::TipperShed | Kind::Digger | Kind::Miller | Kind::Dredger => Spot::Engine,
         Kind::Acre => Spot::Field,
         Kind::Greenhouse => Spot::Garden,
         Kind::Drones => Spot::Drones,
@@ -85,7 +85,7 @@ impl Session {
     /// The sound of something that was done to the world.
     pub(super) fn done(&mut self, command: Command) {
         self.sound.play(match command {
-            Command::Build { .. } | Command::BuildPlan { .. } | Command::SetDown { .. } | Command::Upgrade { .. } | Command::UpgradeDrone { .. } | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
+            Command::Build { .. } | Command::BuildPlan { .. } | Command::SetDown { .. } | Command::Upgrade { .. } | Command::UpgradeDrone { .. } | Command::UpgradeDigger(_) | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
             Command::Road { .. } | Command::SteamRoad { .. } | Command::Pylon { .. } | Command::Mast { .. } | Command::Substation { .. } | Command::Belt { .. } | Command::Splitter { .. } | Command::Pipe { .. } | Command::Cable { .. } | Command::Rail { .. } => Effect::Lay,
             Command::Clear { .. } | Command::SellTrain { .. } | Command::SellShip { .. } => Effect::Remove,
             Command::Grant => Effect::Coin,

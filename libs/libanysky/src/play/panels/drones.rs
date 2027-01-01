@@ -89,7 +89,7 @@ impl Draw<'_> {
             self.cost(x, line(25.0), next.crowns, next.goods, false);
             let button = area(450.0, y + 46.0, 244.0, 26.0);
             if level >= w.drone_level() {
-                self.button(button, Act::DroneResearch(next.topic), false, "Zur Forschung");
+                self.button(button, Act::ResearchAt(next.topic), false, "Zur Forschung");
             } else {
                 let action = Act::Do(Command::UpgradeDrone { building: n, slot });
                 self.deed(

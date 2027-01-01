@@ -459,6 +459,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
         Kind::Puncher | Kind::Reader | Kind::SmallReader => super::cardroom::model(s, kind),
         k if k.digs() || matches!(k, Kind::Weir | Kind::Screw) => super::earthworks::model(s, k),
         Kind::Grabber | Kind::Crusher | Kind::Composter => super::quarry::model(s, kind),
+        Kind::TipperShed => super::tipper::shed(s),
         Kind::House if level >= 3 => super::works::home(s, level, look),
         _ => super::works::model(s, kind),
     }

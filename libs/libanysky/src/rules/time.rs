@@ -32,6 +32,10 @@ pub enum Event {
     Raised(u16),
     /// Hand the newspaper to this reading box.
     Paper(u16),
+    /// A steam truck of this yard unloads or comes home.
+    Truck(u16, u8),
+    /// A cart that made room for a large dump truck goes on.
+    Way(u16, u8),
 }
 
 #[derive(Default)]

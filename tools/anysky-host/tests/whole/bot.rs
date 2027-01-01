@@ -353,6 +353,9 @@ impl Bot {
     }
 
     fn buy(&mut self, good: Good, n: i32) {
+        if !good.traded() {
+            return;
+        }
         // Not more than half of what is there.
         let most = (self.w.crowns / 2 / (2 * good.price())) as i32 + self.w.stock[good as usize];
         let level = n.min(most).max(0) as u16;
@@ -469,7 +472,7 @@ impl Bot {
         let orbit = self.w.site == Site::Orbit;
         // Sell what is plenty, but only what nobody waits for.
         if !orbit {
-            for good in goods::ALL {
+            for good in goods::ALL.into_iter().filter(|good| good.traded()) {
                 let g = good as usize;
                 let keep = 140.min(self.w.room() * 2 / 3);
                 if self.w.stock[g] > keep {
@@ -589,7 +592,7 @@ impl Bot {
         let Some(kind) = producer(good).filter(|k| k.spec().needs.is_none_or(|t| self.w.knows(t)) && k.spec().only.is_none_or(|s| s == self.w.site)) else {
             return false;
         };
-        if self.w.crowns > 3000 && good.price() < 60 {
+        if self.w.crowns > 3000 && good.traded() && good.price() < 60 {
             let short = self.w.orders[good as usize].deal == Deal::Buy && self.w.stock[good as usize] < 20;
             self.buy(good, 100 + kept);
             // A ship brings 40 pieces and comes every three minutes.

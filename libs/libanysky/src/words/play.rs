@@ -1,6 +1,6 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 531] = [
+pub static WORDS: [(&str, &str); 530] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 8", "1 to 8"),
@@ -383,7 +383,6 @@ pub static WORDS: [(&str, &str); 531] = [
     ("Verteiler", "Splitter"),
     ("Viadukt", "Viaduct"),
     ("Voll ausgebaut", "Fully improved"),
-    ("Vom Ufer aus eine Fläche über dem Himmel aufziehen. Das Mausrad stellt die Höhe ein. Der Dampfbagger füllt sie mit Stein und Erde.", "Pull an area over the sky from the shore. The mouse wheel sets the height. The steam excavator fills it with stone and soil."),
     ("Vom Wasser bis zum Rand oder zu anderem Wasser ziehen. Der Kanalbagger gräbt immer bergab. Mit Abreißen wird ein Bett wieder zugeschüttet.", "Draw from water to the edge or to other water. The dredger always digs downhill. Demolish fills a bed in again."),
     ("Vom ersten zum letzten Feld ziehen: Dazwischen entsteht eine gerade Rampe für Straßen und Gleise.", "Draw from the first to the last field: a straight ramp for roads and track appears in between."),
     ("Von LOTSE angehalten", "Stopped by LOTSE"),

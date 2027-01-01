@@ -21,7 +21,6 @@ use super::memory;
 use super::people::NEED;
 use super::pleas::{Feast, Plea, WISHES};
 use super::rails::Train;
-use super::reclaim::Fill;
 use super::research;
 use super::ships::{clean_name, Class, Ship, CLASSES, CRESTS, MOST as SHIPS, NAME, PAINTS};
 use super::sites::{self, Isle, Site};
@@ -30,8 +29,14 @@ use super::time::{Calendar, Event};
 use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
+mod haul;
+
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 17;
+pub const VERSION: u16 = 19;
+/// Large dump trucks, for which carts make room, and their sheds.
+const SHEDS: u16 = 19;
+/// Construction companies and the stock in their trucks and at their sites.
+const TRUCKS: u16 = 18;
 /// Land that was filled in.
 const RECLAIM: u16 = 17;
 /// Printworks, reading boxes and their delivery schedule.
@@ -74,6 +79,8 @@ const THIRTEENTH: [usize; 5] = [29, 9, 64, 36, 9];
 const FOURTEENTH: [usize; 5] = [30, 9, 69, 42, 9];
 const FIFTEENTH: [usize; 5] = [30, 9, 69, 43, 9];
 const SIXTEENTH: [usize; 5] = [30, 9, 71, 43, 9];
+const SEVENTEENTH: [usize; 5] = [32, 9, 74, 44, 9];
+const EIGHTEENTH: [usize; 5] = [32, 9, 74, 47, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -240,7 +247,7 @@ fn write_isle(o: &mut Out, w: &World) {
             }
             Task::Fill(fill) => {
                 o.num(4);
-                write_fill(o, fill);
+                haul::write_fill(o, fill);
                 continue;
             }
         };
@@ -502,6 +509,8 @@ pub fn write(w: &mut World) -> Vec<u8> {
             Event::Think => (12, 0, 0),
             Event::Raised(n) => (13, n, 0),
             Event::Paper(n) => (14, n, 0),
+            Event::Truck(n, c) => (15, n, u32::from(c)),
+            Event::Way(n, c) => (16, n, u32::from(c)),
         };
         [kind, u64::from(a), u64::from(b)].iter().for_each(|v| o.num(*v));
     }
@@ -518,7 +527,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else if version < TRUCKS { SEVENTEENTH } else if version < SHEDS { EIGHTEENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -796,30 +805,6 @@ fn read_fields(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     read_digs(i, w, version)
 }
 
-fn write_fill(o: &mut Out, f: &Fill) {
-    [u64::from(f.shore), u64::from(f.spent), f.plots.len() as u64].iter().for_each(|v| o.num(*v));
-    for (at, bed) in &f.plots {
-        o.num(u64::from(*at));
-        o.num(bed.map_or(0, |l| u64::from(l) + 1));
-    }
-    o.num(f.corners.len() as u64);
-    for (at, level) in &f.corners {
-        o.num(u64::from(*at));
-        o.num(u64::from(*level));
-    }
-}
-fn read_fill(i: &mut In, w: &World) -> Option<Fill> {
-    let (fields, corners, top) = (w.fields.len() as u64, w.land.len() as u64, u64::from(land::TOP));
-    let mut f = Fill { shore: i.upto(top)? as u8, spent: i.upto(255)? as u8, ..Fill::default() };
-    for _ in 0..i.upto(fields)? {
-        f.plots.push((i.small(fields - 1)?, i.upto(top + 1)?.checked_sub(1).map(|l| l as u8)));
-    }
-    for _ in 0..i.upto(corners)? {
-        f.corners.push((i.small(corners - 1)?, i.upto(top)? as u8));
-    }
-    f.sound().then_some(f)
-}
-
 /// Links and what the excavators still have to do.
 fn read_digs(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     for _ in 0..i.upto(1000)? {
@@ -832,7 +817,7 @@ fn read_digs(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     for _ in 0..i.upto(earth::JOBS as u64)? {
         let whole = i.upto(u64::from(u16::MAX))? as u32;
         let task = match i.upto(if version < RECLAIM { 3 } else { 4 })? {
-            4 => Task::Fill(read_fill(i, w)?),
+            4 => Task::Fill(haul::read_fill(i, w, version)?),
             3 => Task::Tunnel(read_link(i, w)?, i.small(1000)?),
             kind => {
                 let most = if kind == 2 { w.fields.len() } else { w.land.len() } as u64;
@@ -860,7 +845,8 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         let side = island::SIDE as u64 - 1;
         let mut b = Building::new(Kind::from(kind as u8 - 1)?, i.upto(side)? as i32, i.upto(side)? as i32, i.upto(3)? as u8);
         b.on = i.upto(1)? == 1;
-        for n in b.has.iter_mut().chain(b.done.iter_mut()) {
+        let kinds = if version < SHEDS { 2 } else { b.has.len() };
+        for n in b.has.iter_mut().take(kinds).chain(b.done.iter_mut().take(kinds)) {
             *n = i.small(1000)?;
         }
         b.stamp = i.upto(u64::from(u32::MAX))? as u32;
@@ -870,6 +856,7 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         let (some, left, since, rate) = (i.upto(1)?, i.upto(1_000_000_000)?, i.upto(w.now)?, i.small(top_rate)?);
         b.work = (some == 1).then_some(Work { left, since, rate });
         b.level = i.upto(4)?.max(1) as u8;
+        if b.kind == Kind::Digger { haul::check_level(w, b.level)?; }
         b.people = i.small(u64::from(beds(b.level)))?;
         b.content = i.upto((1 << i.1[1]) - 1)? as u16;
         for n in b.hunger.iter_mut().take(i.1[1]) {
@@ -955,10 +942,11 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
 fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<()> {
     let isles = w.isles.len();
     let (mut ticks, mut minutes, mut thoughts) = ([0; sites::COUNT], [0; sites::COUNT], 0);
+    let mut trucks = haul::scheduled(w)?;
     for _ in 0..i.upto(1_000_000)? {
         let at = i.num().filter(|t| (w.now..=LATEST).contains(t))?;
         let isle = if old { 0 } else { i.upto(isles as u64 - 1)? as u8 };
-        let (kind, a, b) = (i.upto(if old { 8 } else if version < DELIVERY { 13 } else { 14 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
+        let (kind, a, b) = (i.upto(if old { 8 } else if version < DELIVERY { 13 } else if version < TRUCKS { 14 } else if version < SHEDS { 15 } else { 16 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
         let small = u8::try_from(a).unwrap_or(u8::MAX);
         w.calendar.push(at, isle, match kind {
             0 => Event::Done(a, b),
@@ -975,11 +963,17 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<(
             11 => Event::Flight(small),
             12 => { thoughts += 1; Event::Think }
             13 => Event::Raised(a),
-            _ => Event::Paper(a),
+            14 => Event::Paper(a),
+            16 => Event::Way(a, u8::try_from(b).ok()?),
+            _ => {
+                let slot = u8::try_from(b).ok()?;
+                if trucks.remove(&(isle, a, slot))? != at { return None; }
+                Event::Truck(a, slot)
+            }
         });
     }
     let once = |list: &[i32; sites::COUNT]| list.iter().enumerate().all(|(k, n)| *n == i32::from(k < isles));
-    (once(&ticks) && once(&minutes) && thoughts == i32::from(!old)).then_some(())
+    (trucks.is_empty() && once(&ticks) && once(&minutes) && thoughts == i32::from(!old)).then_some(())
 }
 
 fn read_trains(i: &mut In, w: &mut World, none: bool) -> Option<()> {
@@ -1042,6 +1036,7 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             let (kind, level, people) = (i.upto(i.1[2] as u64)? as u8, i.upto(4)?.max(1) as u8, i.small(100)?);
             if kind > 0 {
                 let kind = Kind::from(kind - 1).filter(|k| k.lifts() && s.class == Class::Crane)?;
+                if kind == Kind::Digger { haul::check_level(w, level)?; }
                 let plan = if version > STANDARD { read_plan(i, w, kind)? } else { None };
                 let (attachment, service_mode, electric) = if version > PRE_SEASONS {
                     (i.upto(3)? as u8, i.upto(2)? as u8, i.upto(1)? == 1)

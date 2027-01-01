@@ -31,6 +31,7 @@ use crate::words;
 mod bar;
 mod crops;
 mod drones;
+mod digger;
 mod maintenance;
 mod observatory;
 mod paper;
@@ -88,6 +89,7 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
     match s.window {
         Some(Window::Crops(n)) => d.crops(n),
         Some(Window::Drones(n)) => d.drones(n),
+        Some(Window::Digger(n)) => d.digger(n),
         Some(Window::Maintenance(n)) => d.maintenance(n),
         Some(Window::Observatory(n)) => d.observatory(n),
         Some(Window::Paper) => d.paper(),
@@ -129,7 +131,7 @@ fn number(n: i64) -> String {
     let text = if a >= 1_000_000 { format!("{}{dot}{:03}{dot}{:03}", a / 1_000_000, a / 1000 % 1000, a % 1000) } else if a >= 1000 { format!("{}{dot}{:03}", a / 1000, a % 1000) } else { format!("{a}") };
     if n < 0 { format!("-{text}") } else { text }
 }
-fn clock(ms: u64) -> String {
+pub(super) fn clock(ms: u64) -> String {
     let s = ms / 1000;
     if s >= 3600 { format!("{} h {:02} min", s / 3600, s / 60 % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }

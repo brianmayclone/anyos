@@ -67,6 +67,15 @@ pub struct Survey {
 impl World {
     /// Seconds the machines of this isle need for so many steps.
     pub fn digging_time(&self, kind: Kind, steps: u32) -> u32 {
+        self.digging_time_at(kind, steps, 1)
+    }
+
+    /// Working time of the machines that can reach this height, without haulage.
+    pub fn digging_time_at(&self, kind: Kind, steps: u32, required: u8) -> u32 {
+        if kind == Kind::Digger {
+            let speed: u32 = self.all().filter(|(_, b)| b.kind == kind && b.level >= required).map(|(_, b)| super::haul::spec(b.level).steps).sum();
+            return (steps * 60).div_ceil(speed.max(30));
+        }
         let ms = kind.spec().recipe.as_ref().map_or(0, |r| r.ms) / if kind == Kind::Dredger { 1 } else { STEPS };
         steps * ms / 1000 / (self.count(kind) as u32).max(1)
     }
@@ -275,6 +284,9 @@ impl World {
     /// Where a machine of this kind works next: the job and its corner or
     /// field. First it digs, so that there is something to fill with.
     pub fn next_dig(&self, kind: Kind) -> Option<(usize, u16)> {
+        self.next_for(kind, u8::MAX)
+    }
+    pub(super) fn next_for(&self, kind: Kind, level: u8) -> Option<(usize, u16)> {
         let spoil = self.stock[Good::Spoil as usize] > 0;
         self.digs.iter().enumerate().filter(|(_, d)| d.task.machine() == kind).find_map(|(n, d)| {
             let at = match &d.task {
@@ -284,7 +296,10 @@ impl World {
                 }
                 Task::Canal(fields) => fields.last()?.0,
                 Task::Tunnel(link, _) => link.from,
-                Task::Fill(fill) => self.next_load(fill).filter(|(_, good)| self.stock[*good as usize] > 0)?.0,
+                Task::Fill(fill) => {
+                    if level < fill.required || self.waiting_for(fill).is_some() { return None; }
+                    self.next_load(fill)?.0
+                }
             };
             Some((n, at))
         })
@@ -296,7 +311,11 @@ impl World {
         }
         self.digs.iter().filter(|d| d.task.machine() == kind).find_map(|d| match &d.task {
             Task::Ground { .. } => Some(Good::Spoil),
-            Task::Fill(fill) => self.next_load(fill).map(|l| l.1),
+            Task::Fill(fill) => self.waiting_for(fill).filter(|g| {
+                self.stock[*g as usize] <= 0 && !fill.trucks.iter().any(|t| {
+                    super::haul::MATERIAL.into_iter().zip(t.load).any(|(item, qty)| item == *g && qty > 0)
+                })
+            }),
             _ => None,
         })
     }
@@ -304,7 +323,14 @@ impl World {
     /// The place in the picture where a machine of this kind works, and to
     /// which side of `AROUND` it has to look, if that matters.
     pub fn dig_site(&self, kind: Kind) -> Option<([f32; 2], Option<u8>)> {
-        let (n, at) = self.next_dig(kind)?;
+        self.site_for(kind, u8::MAX)
+    }
+    pub fn dig_site_at(&self, yard: u16) -> Option<([f32; 2], Option<u8>)> {
+        let b = self.building(yard)?;
+        self.site_for(b.kind, b.level)
+    }
+    fn site_for(&self, kind: Kind, level: u8) -> Option<([f32; 2], Option<u8>)> {
+        let (n, at) = self.next_for(kind, level)?;
         Some(match &self.digs[n].task {
             Task::Ground { .. } => ([f32::from(at % ROW as u16), f32::from(at / ROW as u16)], None),
             Task::Canal(_) => (place(usize::from(at)).map(|v| v as f32 + 0.5), None),
@@ -331,9 +357,17 @@ impl World {
     }
 
     /// A machine has done one round.
-    pub(super) fn dig(&mut self, kind: Kind) {
-        for _ in 0..if kind == Kind::Dredger { 1 } else { STEPS } {
-            let Some((n, at)) = self.next_dig(kind) else { return };
+    pub(super) fn dig(&mut self, yard: u16, kind: Kind) {
+        let Some(b) = self.building(yard) else { return };
+        let level = b.level;
+        let steps = match kind {
+            // A round takes eight seconds, 7.5 rounds a minute.
+            Kind::Digger => super::haul::spec(level).steps * 8 / 60,
+            Kind::Dredger => 1,
+            _ => STEPS,
+        };
+        for _ in 0..steps {
+            let Some((n, at)) = self.next_for(kind, level) else { return };
             let mut dig = self.digs.remove(n);
             let mut laid = true;
             match &mut dig.task {
@@ -389,6 +423,7 @@ impl World {
         if self.digs.is_empty() {
             return;
         }
+        self.send_trucks();
         for n in 0..self.buildings.len() as u16 {
             if self.building(n).is_some_and(|b| b.kind.digs()) {
                 self.begin(n);

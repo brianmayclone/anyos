@@ -98,6 +98,8 @@ Host tests for [individual drone upgrades](roadmaps/anysky.md#drohnen-im-drohnen
 
 The [Alt + `anysky` world](roadmaps/anysky.md#testen) has eight inhabited rocky islands and an orbital platform. Holding left Alt and typing `anysky` at the Linux desktop game's title screen created a new nine-island save. Host tests load the embedded world and check depot routes to buildings, repair crews for machines and network equipment, and open-sky approaches to the docks. They follow the rack railway, trace cart routes through the tunnel and over the viaduct and lift, and check the spring's drainage and powered waterworks. At both the one-hour and two-hour marks, all 181 homes had food and water.
 
+Host tests for the [anySky construction yard](roadmaps/anysky-landgewinnung.md#das-bauunternehmen) cover upgrades of single yards, steam trucks carrying stone, spoil and soil, and orders called off or games reloaded during a trip. Nothing was lost or counted twice. The largest dump truck fills both lanes, so carts turn back, take another road or wait, and a second road beside the first carried two trucks at once. Carts also stocked a transfer shed near the shore where that truck then loaded. A version 17 save loaded with its yards at level I. One older host test still fails: at 225% size the picture of the load gauge overlaps another one in the texture of the interface. Guest verification is pending.
+
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |

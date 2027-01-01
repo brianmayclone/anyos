@@ -28,6 +28,7 @@ impl Draw<'_> {
         // A door to the window that belongs to it.
         let door = match b.kind {
             Kind::Drones => Some((Window::Drones(n), "Drohnen ausbauen")),
+            Kind::Digger => Some((Window::Digger(n), "Bauunternehmen")),
             Kind::Observatory => Some((Window::Observatory(n), "Sternwarte")),
             Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
             Kind::RepairShop => Some((Window::Maintenance(n), "Wartung")),

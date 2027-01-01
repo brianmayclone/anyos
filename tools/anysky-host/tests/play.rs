@@ -559,7 +559,7 @@ fn the_tower_opens_the_right_research_page_and_upgrades_one_slot() {
     t.s.chosen = Some(n);
     t.frame();
     t.press(Act::Open(Window::Drones(n)));
-    t.press(Act::DroneResearch(Topic::DroneLift));
+    t.press(Act::ResearchAt(Topic::DroneLift));
     assert_eq!(t.s.window, Some(Window::Research));
     assert!(t.s.spots.iter().any(|s| s.1 == Act::Do(Command::Study(Topic::DroneLift))));
     t.press(Act::Close);
@@ -571,6 +571,72 @@ fn the_tower_opens_the_right_research_page_and_upgrades_one_slot() {
     t.press(Act::Do(Command::UpgradeDrone { building: n, slot: 1 }));
     let levels: Vec<_> = t.s.world.building(n).unwrap().carts.iter().map(|c| c.drone_level).collect();
     assert_eq!(levels, [1, 2, 1, 1]);
+}
+
+#[test]
+fn the_yard_opens_research_and_its_own_upgrades_raise_the_preview_limit() {
+    use libanysky::rules::{goods, island::index, land::BASE, research::Topic, Command};
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    let w = &mut t.s.world;
+    w.anywhere = true;
+    w.stock = [150; goods::COUNT];
+    w.run(Command::Build { kind: Kind::Digger, x: 26, y: 35, turn: 0 }).unwrap();
+    let n = w.field(26, 35).building - 1;
+    w.known &= !(1 << Topic::Bucket as u32);
+    t.s.chosen = Some(n);
+    t.frame();
+    t.press(Act::Open(Window::Digger(n)));
+    all_inside(&t, size, "excavator yard");
+    t.press(Act::ResearchAt(Topic::Bucket));
+    assert!(t.s.spots.iter().any(|s| s.1 == Act::Do(Command::Study(Topic::Bucket))));
+    t.press(Act::Close);
+    t.s.world.known |= 1 << Topic::Bucket as u32;
+
+    // Drag a strip of sky from a flat shore. The wheel must stop at the
+    // installed level even though every model has been researched. Nothing
+    // is left behind the strip, the mouse would point at its cliff.
+    for x in 0..=43 {
+        for y in 0..=29 {
+            t.s.world.fields[index(x, y)].ground = Ground::Sky;
+        }
+    }
+    t.s.world.fields[index(44, 28)].ground = Ground::Rock;
+    for level in 1..=4 {
+        t.s.chosen = Some(n);
+        t.frame();
+        t.press(Act::Open(Window::Digger(n)));
+        if level > 1 {
+            t.press(Act::Do(Command::UpgradeDigger(n)));
+        }
+        assert_eq!(t.s.world.building(n).unwrap().level, level);
+        assert_eq!(t.s.spots.iter().any(|s| s.1 == Act::Do(Command::UpgradeDigger(n))), level < 4);
+        t.press(Act::Close);
+        t.s.chosen = None;
+        t.s.tool = Some(Tool::Reclaim);
+        t.frame();
+        t.over(43, 28);
+        t.s.input(Input::Press(Button::Left));
+        t.over(28, 28);
+        for _ in 0..20 {
+            t.s.input(Input::Wheel(1.0));
+        }
+        let sketch = t.s.sketch().unwrap();
+        let reach = 1 << level;
+        assert_eq!(t.s.rise, reach);
+        assert_eq!(sketch.why, None);
+        assert_eq!(sketch.command, Command::Reclaim { from: [43, 28], to: [28, 28], rise: reach });
+        let plan = t.s.world.reclaiming([43, 28], [28, 28], reach).unwrap();
+        assert_eq!(plan.level, BASE + reach as u8);
+        t.s.input(Input::Key(Key::Char('-'), true));
+        t.s.input(Input::Key(Key::Char('-'), false));
+        assert_eq!(t.s.rise, reach - 1);
+        t.s.input(Input::Key(Key::Escape, true));
+        t.s.input(Input::Key(Key::Escape, false));
+        t.s.input(Input::Release(Button::Left));
+        t.s.tool = None;
+        assert!(t.s.world.digs.is_empty());
+    }
 }
 
 #[test]
@@ -593,7 +659,7 @@ fn the_box_opens_its_delivered_issue_and_the_ad_finds_the_house() {
         w.field(x, y).building - 1
     };
     let boiler = build(w, Kind::Boiler, 22, 24);
-    w.buildings[boiler as usize].as_mut().unwrap().has = [100, 100];
+    w.buildings[boiler as usize].as_mut().unwrap().has = [100, 100, 0];
     let press = build(w, Kind::Printworks, 25, 24);
     w.stock[libanysky::rules::Good::Cloth as usize] = 1;
     w.run(Command::Pipe { x: 24, y: 24 }).unwrap();

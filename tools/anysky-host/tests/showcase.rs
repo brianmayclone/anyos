@@ -71,6 +71,10 @@ fn every_isle_building_and_ship_is_there() {
         assert!(w.ships.iter().flatten().any(|s| s.class == class), "no {class:?}");
     }
     assert!((1..=4).all(|l| w.everyone().any(|b| b.kind == Kind::House && b.level == l)));
+    for (site, level) in [(Site::Archive, 1), (Site::Wreck, 4)] {
+        visit(&mut w, site);
+        assert!(w.all().any(|(_, b)| b.kind == Kind::Digger && b.level == level));
+    }
     let (idle, all, list) = idle(&mut w);
     assert!(idle * 20 < all, "{idle} of {all}:\n{}", list.join("\n"));
 }

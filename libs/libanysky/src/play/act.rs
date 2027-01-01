@@ -58,6 +58,7 @@ pub enum Window {
     Observatory(u16),
     Maintenance(u16),
     Drones(u16),
+    Digger(u16),
     Research,
     Trade,
     Report,
@@ -97,7 +98,7 @@ impl Window {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     Crop(u16,u8),
-    DroneResearch(crate::rules::research::Topic),
+    ResearchAt(Topic),
     Repair(u16,u8),
     /// Only keeps the click from reaching the island.
     Nothing,
@@ -196,7 +197,7 @@ pub static GROUPS: [Group; 8] = [
     Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable, Mast(0), Substation(MEDIUM), Mast(MEDIUM), Substation(HIGH), Mast(HIGH)] },
     Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage), Build(Kind::Puncher), Build(Kind::Reader), Build(Kind::SmallReader)] },
     Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },
-    Group { name: "Gelände", icon: TOOL_ICONS + 17, tools: &[Reclaim, Strip, Shape(Shaping::Level), Shape(Shaping::Ramp), Shape(Shaping::Raise), Shape(Shaping::Lower), Canal, Tool::Span(Span::Lift), Tool::Span(Span::Viaduct), Tool::Span(Span::Tunnel), Build(Kind::Grabber), Build(Kind::Crusher), Build(Kind::Composter), Build(Kind::Digger), Build(Kind::Miller), Build(Kind::Dredger), Build(Kind::Weir), Build(Kind::Screw)] },
+    Group { name: "Gelände", icon: TOOL_ICONS + 17, tools: &[Reclaim, Strip, Shape(Shaping::Level), Shape(Shaping::Ramp), Shape(Shaping::Raise), Shape(Shaping::Lower), Canal, Tool::Span(Span::Lift), Tool::Span(Span::Viaduct), Tool::Span(Span::Tunnel), Build(Kind::Grabber), Build(Kind::Crusher), Build(Kind::Composter), Build(Kind::Digger), Build(Kind::TipperShed), Build(Kind::Miller), Build(Kind::Dredger), Build(Kind::Weir), Build(Kind::Screw)] },
 ];
 
 impl Tool {
@@ -279,7 +280,7 @@ impl Tool {
             Shape(Shaping::Ramp) => "Vom ersten zum letzten Feld ziehen: Dazwischen entsteht eine gerade Rampe für Straßen und Gleise.",
             Shape(Shaping::Raise) => "Fläche aufziehen: Sie wird um eine Stufe höher. Dafür braucht es Abraum.",
             Shape(Shaping::Lower) => "Fläche aufziehen: Sie wird um eine Stufe tiefer. Der Abraum kommt ins Lager.",
-            Reclaim => "Vom Ufer aus eine Fläche über dem Himmel aufziehen. Das Mausrad stellt die Höhe ein. Der Dampfbagger füllt sie mit Stein und Erde.",
+            Reclaim => "Vom Ufer aus eine Fläche aufziehen. Mausrad oder + und - ändern die Höhe. Für höhere Ufer den Baggerhof ausbauen.",
             Strip => "Fläche aufziehen: Freies, angeschüttetes Land am Rand verschwindet wieder. Stein und Erde kommen ins Lager.",
             Canal => "Vom Wasser bis zum Rand oder zu anderem Wasser ziehen. Der Kanalbagger gräbt immer bergab. Mit Abreißen wird ein Bett wieder zugeschüttet.",
             Tool::Span(Span::Lift) => "Zieht Karren über jeden Hang und jede Felswand. Bis zu 12 Felder in gerader Linie.",

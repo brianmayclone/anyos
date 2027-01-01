@@ -173,7 +173,7 @@ fn upgrading_a_road_is_atomic_and_keeps_the_surface() {
 fn street(detour: bool, kitchen_x: i32) -> (World, u16, u16) {
     let mut w = island();
     let boiler = build(&mut w, Kind::Boiler, 11, 6);
-    w.buildings[boiler as usize].as_mut().unwrap().has = [900, 900];
+    w.buildings[boiler as usize].as_mut().unwrap().has = [900, 900, 0];
     let foundry = build(&mut w, Kind::Foundry, 11, 11);
     for y in [8, 10] {
         w.run(Command::Pipe { x: 11, y }).unwrap();
@@ -239,7 +239,7 @@ fn a_queue_keeps_its_cargo_through_a_save_and_moves_again_after_repairs() {
     assert!(positions.windows(2).all(|p| p[1] - p[0] > 0.6), "overlap: {positions:?}");
     assert_eq!(street.lost, 0);
     assert_eq!(w.building(kitchen).unwrap().coming, reserved);
-    assert_eq!(w.building(kitchen).unwrap().has, [0, 0]);
+    assert_eq!(w.building(kitchen).unwrap().has, [0, 0, 0]);
     let mut loaded = save::read(&save::write(&mut w)).unwrap();
     assert!(loaded.road_closed(11, 9));
     assert_eq!(loaded.building(kitchen).unwrap().coming, reserved);
@@ -248,7 +248,7 @@ fn a_queue_keeps_its_cargo_through_a_save_and_moves_again_after_repairs() {
     loaded.advance(80_000);
     for game in [&w, &loaded] {
         assert!(!game.road_closed(11, 9));
-        assert_eq!(game.building(kitchen).unwrap().coming, [0, 0]);
+        assert_eq!(game.building(kitchen).unwrap().coming, [0, 0, 0]);
         assert!(game.building(kitchen).unwrap().has[0] > 0);
     }
     assert_eq!(w.stock, loaded.stock);
@@ -284,7 +284,7 @@ fn other_gate(side_by_side: bool) {
     assert!(w.road_closed(11, 9));
     let queue = street.movers.iter().find(|m| m.out && matches!(m.who, Who::Cart(n, _) if n == depot) && m.at[0] > 9.5).expect("cart waiting at the barrier");
     let (who, before) = (queue.who, queue.at);
-    assert_eq!(w.building(kitchen).unwrap().has, [0, 0]);
+    assert_eq!(w.building(kitchen).unwrap().has, [0, 0, 0]);
     if side_by_side {
         for x in 7..=12 {
             w.run(Command::Road { x, y: 8 }).unwrap();

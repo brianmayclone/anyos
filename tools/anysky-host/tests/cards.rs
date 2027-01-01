@@ -41,7 +41,7 @@ fn rich(w: &mut World) {
     w.crowns = 1_000_000;
     w.stock = [150; COUNT];
     for b in w.buildings.iter_mut().flatten().filter(|b| b.kind == Kind::Boiler) {
-        b.has = [900, 900];
+        b.has = [900, 900, 0];
     }
 }
 /// Seconds in which nothing runs out.

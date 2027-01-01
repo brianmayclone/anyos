@@ -1,7 +1,7 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 566] = [
+pub static WORDS: [(&str, &str); 564] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
     ("10 Felder und Umspannwerke für Signaltechniker", "10 fields and substations for signal technicians"),
     ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
@@ -373,7 +373,6 @@ pub static WORDS: [(&str, &str); 566] = [
     ("Nahrung", "Food"),
     ("Nahrung kochen", "Cook food"),
     ("Neues Land", "New land"),
-    ("Neues Land aus Stein und Erde, so hoch du willst", "New land of stone and earth, as high as you like"),
     ("Neujahr: Das Glas ist blind, aber alle sind in Sicherheit.", "New Year: the glass is blind, but everybody is safe."),
     ("Neunte Stunde: Ich brauche jede Röhre, auch die zum Reden.", "Ninth hour: I need every tube, even those for talking."),
     ("Neunzehn Leute von Bord. Ladung: egal.", "Nineteen people off the ship. Cargo: never mind."),
@@ -437,7 +436,6 @@ pub static WORDS: [(&str, &str); 566] = [
     ("Schrägaufzüge", "Inclined lifts"),
     ("Schwebekern", "Hover core"),
     ("Sechste Stunde: Der Strom ist weg. Der Dampf hält durch.", "Sixth hour: the power is gone. The steam holds out."),
-    ("Sein Dampfbagger formt das Gelände, wie du es mit den Werkzeugen unter Gelände zeichnest.", "Its steam excavator shapes the ground as you draw it with the tools under Terrain."),
     ("Sein Glühkopfschlepper bestellt bis zu 6 Äcker im Umkreis von 10 Feldern.", "Its hot-bulb tractor tills up to 6 fields within 10 fields."),
     ("Sein Greifer angelt treibende Felsbrocken und macht Abraum daraus. Braucht den Inselrand, aber keine Energie.", "Its claw fishes drifting boulders and turns them into spoil. Needs the island's rim, but no energy."),
     ("Sein Kran versorgt alles im Umkreis von 3 Feldern per Zug. Gehört an ein Gleis.", "Its crane supplies everything within 3 fields by train. Belongs beside a track."),

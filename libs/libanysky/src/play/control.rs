@@ -18,7 +18,7 @@ impl Session {
         match act {
             Act::Nothing => {}
             Act::Slide => self.slides = true,
-            Act::DroneResearch(topic) => {
+            Act::ResearchAt(topic) => {
                 self.open_window(Window::Research);
                 self.plan_at = super::panels::research::around(topic, self.cam.size, self.scale);
             }

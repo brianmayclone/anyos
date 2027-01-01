@@ -98,7 +98,7 @@ impl World {
     }
 
     /// Milliseconds for the first `steps` fields of a way, without loading.
-    fn drive_time(&self, route: &[u16], steps: usize) -> u64 {
+    pub(super) fn drive_time(&self, route: &[u16], steps: usize) -> u64 {
         // The way back takes as long as the way there, so a ramp costs half more both ways.
         let slow = |x: i32, y: i32| if matches!(self.lie(x, y), Lie::Ramp(_)) { 3 } else { 2 };
         let on = self.links_of(route);
@@ -318,28 +318,8 @@ impl World {
         None
     }
 
-    /// A stopped cart has no delivery event. It retains the load, its
-    /// reservation at the customer and the length of road already travelled.
-    fn reconsider(&mut self, n: u16, c: usize) {
-        let Some(old) = self.building(n).and_then(|b| b.carts.get(c)) else { return };
-        if old.trip == Trip::Idle { return; }
-        let removed = old.waiting.is_some() && old.trip == Trip::Out && self.building(old.other).is_none();
-        if !removed && !old.route.is_empty() && old.waiting.is_none() && self.blocked(&old.route, 0).is_none() {
-            return;
-        }
-        let mut cart = old.clone();
-        // Saves before roadworks only recorded the destination and time.
-        if cart.route.is_empty() {
-            let Some(route) = self.route_to(n, cart.other) else { return };
-            cart.route = route;
-            if cart.trip == Trip::Back { cart.route.reverse(); }
-        }
-        let mut elapsed = self.now.saturating_sub(cart.since);
-        if let Some(step) = cart.waiting {
-            let stop = LOADING + self.drive_time(&cart.route, step);
-            elapsed = elapsed.min(stop);
-            cart.since = self.now - elapsed;
-        }
+    /// Steps a cart has behind it after so long.
+    pub(super) fn steps_done(&self, cart: &Cart, elapsed: u64) -> usize {
         // Count completed steps by the same clock as the delivery event.
         let mut passed = 0;
         let mut end = cart.route.len();
@@ -356,6 +336,39 @@ impl World {
         while passed > 0 && passed < cart.route.len() && on.get(passed - 1).is_some_and(Option::is_some) {
             passed += 1;
         }
+        passed
+    }
+
+    /// A stopped cart has no delivery event. It retains the load, its
+    /// reservation at the customer and the length of road already travelled.
+    pub(super) fn reconsider(&mut self, n: u16, c: usize) {
+        self.reroute(n, c);
+        self.give_way(n, c);
+    }
+
+    fn reroute(&mut self, n: u16, c: usize) {
+        let Some(old) = self.building(n).and_then(|b| b.carts.get(c)) else { return };
+        if old.trip == Trip::Idle { return; }
+        let removed = old.waiting.is_some() && old.trip == Trip::Out && self.building(old.other).is_none();
+        if old.waiting.is_some() && !removed && self.stands_aside(n, c) { return; }
+        if !removed && !old.route.is_empty() && old.waiting.is_none() && self.blocked(&old.route, 0).is_none() {
+            return;
+        }
+        let mut cart = old.clone();
+        // Saves before roadworks only recorded the destination and time.
+        if cart.route.is_empty() {
+            let Some(route) = self.route_to(n, cart.other) else { return };
+            cart.route = route;
+            if cart.trip == Trip::Back { cart.route.reverse(); }
+        }
+        let mut elapsed = self.now.saturating_sub(cart.since);
+        if let Some(step) = cart.waiting {
+            let stop = LOADING + self.drive_time(&cart.route, step);
+            elapsed = elapsed.min(stop);
+            cart.since = self.now - elapsed;
+        }
+        let mut passed = self.steps_done(&cart, elapsed);
+        let on = self.links_of(&cart.route);
         // Where a bridge was taken away below the cart, it goes on from the road before it.
         while passed > 1 && !self.fields[usize::from(cart.route[passed - 1])].top.road() && on.get(passed - 1).is_none_or(Option::is_none) {
             passed -= 1;
@@ -422,6 +435,12 @@ impl World {
                 let mut far = cart.until.saturating_sub(cart.since);
                 if !drone {
                     cart.route.reverse();
+                    // Who had to turn back does not drive all of that again.
+                    if let Some(mut route) = self.route_to(n, cart.other).filter(|r| r.len() < cart.route.len() && self.blocked(r, 0).is_none()) {
+                        route.reverse();
+                        cart.route = route;
+                        far = LOADING + self.drive_time(&cart.route, cart.route.len());
+                    }
                     cart.waiting = self.blocked(&cart.route, 0);
                     if cart.waiting.is_some() {
                         if let Some(mut route) = self.route_to(n, cart.other).filter(|r| self.blocked(r, 0).is_none()) {
@@ -456,6 +475,9 @@ impl World {
             if !waiting {
                 self.at(until, Event::Cart(n, c));
             }
+        }
+        if !drone {
+            self.give_way(n, usize::from(c));
         }
     }
 
@@ -501,6 +523,7 @@ impl World {
             if drones && i32::from(*far) > radius { continue; }
             let Some(b) = self.building(*other) else { continue };
             let Some(r) = self.recipe(*other) else { continue };
+            if b.kind == Kind::TipperShed && !self.filling() { continue; }
             // Others that are already on their way there.
             let busy = depot.carts.iter().filter(|c| c.trip == Trip::Out && c.other == *other && c.load.is_none()).count() as i32;
             let mut offer = |score: i32, load| {

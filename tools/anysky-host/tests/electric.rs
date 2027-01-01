@@ -26,7 +26,7 @@ fn build(w: &mut World, kind: Kind, x: i32, y: i32) -> u16 {
     w.stock = [400; goods::COUNT];
     w.run(Command::Build { kind, x, y, turn: 0 }).unwrap_or_else(|e| panic!("{kind:?} at {x},{y}: {e:?}"));
     let n = w.field(x, y).building - 1;
-    w.buildings[n as usize].as_mut().unwrap().has = [500, 500];
+    w.buildings[n as usize].as_mut().unwrap().has = [500, 500, 0];
     // Something changes, so everybody looks at what has arrived.
     w.run(Command::Road { x: 50, y: 50 }).unwrap();
     w.run(Command::Clear { x: 50, y: 50 }).unwrap();

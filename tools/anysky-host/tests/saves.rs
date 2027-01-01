@@ -1,7 +1,7 @@
 //! Worlds that were saved long ago.
 
 use libanysky::rules::land::BASE;
-use libanysky::rules::{save, Kind};
+use libanysky::rules::{save, Command, Kind};
 
 /// `v1.save` is from before the railway, `v2.save` from before the other isles,
 /// `v3.save` from before crane ships, `v4.save` from before moods and wishes,
@@ -105,4 +105,30 @@ fn earthworks_outlive_the_coming_of_new_land() {
     w.advance(3_600_000);
     again.advance(3_600_000);
     assert!(save::write(&mut w) == save::write(&mut again));
+}
+
+/// `v17.save` has a yard in the middle of new land, from before the trucks.
+#[test]
+fn an_excavator_yard_becomes_a_construction_company_of_level_one() {
+    use libanysky::rules::{earth::Task, haul::MATERIAL};
+    let mut w = save::read(include_bytes!("saves/v17.save")).expect("version 17");
+    assert!(w.count(Kind::Digger) > 0 && w.all().all(|(_, b)| b.kind != Kind::Digger || b.level == 1));
+    let fill = w.digs.iter().find_map(|d| if let Task::Fill(f) = &d.task { Some(f.clone()) } else { None }).expect("an order for land");
+    assert!(fill.trucks.is_empty() && fill.delivered == [0; 3]);
+    let mut again = save::read(&save::write(&mut w)).expect("readable");
+    assert_eq!(again.digs, w.digs);
+    // What lay in the first field already comes back once.
+    let before = MATERIAL.map(|g| w.stock[g as usize]);
+    let n = w.digs.iter().position(|d| matches!(d.task, Task::Fill(_))).unwrap();
+    w.run(Command::DropDig(n as u8)).unwrap();
+    let back: i32 = MATERIAL.iter().zip(before).map(|(g, b)| w.stock[*g as usize] - b).sum();
+    assert_eq!(back, i32::from(fill.spent));
+    // It waited for soil. Once there is some, trucks bring the rest.
+    again.stock[libanysky::rules::Good::Soil as usize] = 100;
+    let (before, needs) = (MATERIAL.map(|g| again.stock[g as usize]), fill.needs());
+    again.advance(600_000);
+    assert!(again.digs.is_empty() && again.fields.iter().filter(|f| f.made).count() == fill.plots.len());
+    for ((g, n), b) in needs.into_iter().zip(before) {
+        assert_eq!(b - again.stock[g as usize], n as i32, "{g:?}");
+    }
 }

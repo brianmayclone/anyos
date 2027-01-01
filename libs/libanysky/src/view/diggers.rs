@@ -46,8 +46,8 @@ impl Fleet {
         }
         self.rigs.retain(|r| world.building(r.shed).is_some_and(|b| b.kind == r.kind));
         for kind in [Kind::Digger, Kind::Miller, Kind::Dredger] {
-            let site = world.dig_site(kind);
             for (i, (n, b)) in world.all().filter(|(_, b)| b.kind == kind).enumerate() {
+                let site = world.dig_site_at(n);
                 let m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
                 let home = point(&m, [0.35, 0.1, 0.62]);
                 let rest = -f32::from(b.turn) * PI / 2.0;
@@ -87,13 +87,15 @@ impl Fleet {
                 rig.turn += off.clamp(-2.0 * dt, 2.0 * dt);
                 let busy = goal.is_some() && far < 0.8;
                 rig.work = (rig.work + if busy { dt } else { -dt } * 1.5).clamp(0.0, 1.0);
-                rig.clock += dt * rig.work;
+                let pace = if kind == Kind::Digger { crate::rules::haul::spec(b.level).steps as f32 / 30.0 } else { 1.0 };
+                rig.clock += dt * rig.work * pace;
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, below]: [&mut Sprites; 2], face: Face, t: f32, plain: bool, light: V3) {
+        super::haulers::draw(world, by, s, [smoke, below], face, t, plain, light);
         for r in &self.rigs {
             let Some(b) = world.building(r.shed) else { continue };
             // In its yard it stands on the floor of the shed.
@@ -107,7 +109,7 @@ impl Fleet {
             let flat = mul(&moved(at), &turned(1, r.turn));
             m[1] = m[1].clamp(flat[1] - 0.45, flat[1] + 0.45);
             s.within(m, |s| match r.kind {
-                Kind::Digger => digger(s, r.clock, r.work, r.roll),
+                Kind::Digger => digger(s, b.level, r.clock, r.work, r.roll),
                 Kind::Miller => miller(s, r.clock, r.work, r.roll),
                 _ => dredger(s, r.clock, r.work, r.roll),
             });
@@ -184,9 +186,58 @@ fn cabin(s: &mut Shape, at: V3, [w, h, d]: V3) {
     s.within(mul(&moved([at[0], at[1] + h * 0.18, at[2]]), &sized([0.85; 3])), |s| super::actors::person(s, 1, 412, 0.0));
 }
 
-/// The excavator: tracks, a house that turns, boom, dipper and bucket.
-pub(super) fn digger(s: &mut Shape, t: f32, work: f32, roll: f32) {
-    tracks(s, 0.72, 0.25, roll);
+/// The four corners of the walking excavator lift in diagonal pairs.
+fn feet(s: &mut Shape, roll: f32) {
+    s.paint(IRON).block([0.0, 0.14, 0.0], [0.56, 0.08, 0.50]);
+    for x in [-1.0, 1.0] {
+        for z in [-1.0, 1.0] {
+            let a = roll * 8.0 + if x == z { 0.0 } else { PI };
+            let hip = [x * 0.21, 0.19, z * 0.20];
+            let knee = [x * 0.38 + 0.06 * cos(a), 0.29, z * 0.28];
+            let foot = [x * 0.37 + 0.14 * cos(a), 0.05 + 0.13 * sin(a).max(0.0), z * 0.32];
+            s.paint(BOILER).tube(hip, knee, 0.08, 0.065, 8);
+            s.paint(STEEL).tube(knee, foot, 0.045, 0.055, 8);
+            s.paint(BRASS).ball(knee, [0.07; 3], 7);
+            s.paint(IRON).taper(sub(foot, [0.0, 0.05, 0.0]), [0.30, 0.06, 0.19], 0.72);
+            s.paint(GREEN_LIGHT).ball(add(knee, [0.0, 0.0, z * 0.055]), [0.025; 3], 6);
+        }
+    }
+}
+
+/// The wheel empties into the sloping belt under the boom.
+fn buckets(s: &mut Shape, head: V3, t: f32, work: f32) {
+    let tail = [-0.66, 0.48, head[2]];
+    for z in [-0.09, 0.09] {
+        let edge = [0.0, 0.0, z];
+        s.paint(BRASS).tube(add(head, edge), add(tail, edge), 0.024, 0.024, 6);
+        s.paint(IRON).tube([0.18, 0.04, z + head[2]], add(head, edge), 0.035, 0.035, 6);
+    }
+    s.paint(COAL).tube(head, tail, 0.11, 0.11, 4);
+    if work > 0.4 {
+        for i in 0..5 {
+            let p = mix3(head, tail, fract(t * 0.6 + i as f32 / 5.0));
+            s.paint(STONE).of(ROCK).ball(add(p, [0.0, 0.10, 0.0]), [0.07, 0.06, 0.08], 5);
+        }
+    }
+    s.within(mul(&moved(head), &turned(2, -t * 1.2)), |s| {
+        s.paint(IRON).wheel(0.27, 0.06, 8);
+        for i in 0..8 {
+            s.within(turned(2, i as f32 * TAU / 8.0), |s| {
+                s.paint(BRASS).of(PLATE).taper([0.275, -0.075, 0.0], [0.13, 0.15, 0.20], 1.22);
+                s.paint(STEEL).block([0.34, -0.08, 0.0], [0.04, 0.035, 0.22]);
+            });
+        }
+        s.paint(COPPER).tube([0.0, 0.0, -0.15], [0.0, 0.0, 0.15], 0.07, 0.07, 8);
+    });
+}
+
+/// The excavator: tracks or feet, a house that turns, boom and bucket.
+fn digger(s: &mut Shape, level: u8, t: f32, work: f32, roll: f32) {
+    if level == 4 {
+        feet(s, roll);
+    } else {
+        tracks(s, 0.72, 0.25, roll);
+    }
     s.paint(IRON).post([0.0, 0.20, 0.0], 0.05, 0.24, 14).paint(BRASS).ring([0.0, 0.25, 0.0], 0.24, 0.016, 18);
     // One round: down into the earth, up, to the side, empty, back.
     let k = fract(t / 4.0);
@@ -200,6 +251,10 @@ pub(super) fn digger(s: &mut Shape, t: f32, work: f32, roll: f32) {
         s.paint(IRON).block([-0.46, 0.05, 0.0], [0.14, 0.20, 0.46]).paint(BRASS).block([-0.46, 0.24, 0.0], [0.15, 0.02, 0.47]);
         s.within(mul(&moved([-0.02, 0.16, -0.17]), &turned(2, -t * 5.0 * work)), |s| { s.paint(BRASS).gear(0.10, 0.03, 12); });
         s.within(mul(&moved([-0.12, 0.10, -0.19]), &turned(2, t * 8.0 * work)), |s| { s.paint(COPPER).gear(0.055, 0.03, 8); });
+        if level == 3 {
+            buckets(s, [0.81, 0.31 - down * 0.23, -0.14], t, work);
+            return;
+        }
         // The boom, from its foot up to its head.
         let (foot, head) = ([0.24, 0.10, -0.05], [0.66, 0.66 - 0.16 * down, -0.05]);
         s.paint(IRON);
@@ -210,7 +265,18 @@ pub(super) fn digger(s: &mut Shape, t: f32, work: f32, roll: f32) {
             let p = mix3(foot, head, i as f32 / 5.0);
             s.paint(BRASS).tube([p[0], p[1], p[2] - 0.05], [p[0], p[1], p[2] + 0.05], 0.010, 0.010, 5);
         }
-        s.paint(COAL).tube([-0.18, 0.56, -0.05], head, 0.007, 0.007, 4).paint(IRON).tube([-0.18, 0.05, -0.05], [-0.18, 0.57, -0.05], 0.02, 0.015, 6);
+        if level >= 2 {
+            for z in [-0.15, 0.05] {
+                let a = [0.39, 0.04, z];
+                let b = [head[0], head[1], z];
+                let piston = mix3(a, b, 0.56);
+                s.paint(COPPER).tube(a, piston, 0.045, 0.045, 8);
+                s.paint(STEEL).tube(piston, b, 0.021, 0.021, 6);
+                s.paint(BRASS).tube(b, head, 0.03, 0.03, 6);
+            }
+        } else {
+            s.paint(COAL).tube([-0.18, 0.56, -0.05], head, 0.007, 0.007, 4).paint(IRON).tube([-0.18, 0.05, -0.05], [-0.18, 0.57, -0.05], 0.02, 0.015, 6);
+        }
         s.paint(BRASS).tube([head[0], head[1], head[2] - 0.07], [head[0], head[1], head[2] + 0.07], 0.045, 0.045, 10);
         // The dipper hangs in the middle of the boom.
         let hinge = mix3(foot, head, 0.62);
@@ -218,7 +284,9 @@ pub(super) fn digger(s: &mut Shape, t: f32, work: f32, roll: f32) {
         let back = sub(hinge, scale(normalize(sub(hand, hinge)), 0.20));
         s.paint(WOOD).tube(back, hand, 0.028, 0.028, 6).paint(BRASS).ball(hinge, [0.05; 3], 8);
         s.paint(COAL).tube(head, [hand[0], hand[1] + 0.08, hand[2]], 0.007, 0.007, 4);
-        s.within(mul(&moved(hand), &turned(2, 0.5 * down - 1.5 * tip)), |s| {
+        let angle = turned(2, 0.5 * down - 1.5 * tip);
+        let size = if level >= 2 { 1.28 } else { 1.0 };
+        s.within(mul(&moved(hand), &mul(&angle, &sized([size; 3]))), |s| {
             s.paint(BRASS).of(PLATE).taper([0.02, -0.12, 0.0], [0.17, 0.19, 0.22], 1.18);
             s.paint(IRON).ring([0.02, 0.07, 0.0], 0.10, 0.012, 10);
             for z in [-0.08, -0.027, 0.027, 0.08] {

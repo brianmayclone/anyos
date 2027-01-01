@@ -115,7 +115,7 @@ fn a_custom_gear_shop_finishes_first_and_keeps_its_plan() {
     }
     // Both shops and the boiler start with enough material for several rounds.
     for b in w.buildings.iter_mut().flatten().filter(|b| b.y == 28) {
-        b.has = [8, 8];
+        b.has = [8, 8, 0];
     }
     w.run(Command::Road { x: 36, y: 27 }).unwrap();
     let (fast, plain) = (w.field(28, 28).building - 1, w.field(31, 28).building - 1);

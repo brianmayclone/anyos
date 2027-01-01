@@ -1,6 +1,6 @@
 # anySky: Neues Land, Quellen und Müllabfuhr
 
-Stand: 2027-01-01. Fertig: Nummer 0 und 1. Der Rest ist geplant. Ergänzt [anysky.md](anysky.md) und baut auf [anysky-gelaende.md](anysky-gelaende.md) auf.
+Stand: 2027-01-02. Fertig: Nummer 0 bis 2. Der Rest ist geplant. Ergänzt [anysky.md](anysky.md) und baut auf [anysky-gelaende.md](anysky-gelaende.md) auf.
 Spielwerte sind Startwerte für Spieltests. Gemessenes ist als gemessen gekennzeichnet.
 
 ## Ziel
@@ -21,7 +21,7 @@ und die Verwaltung hält Straßen und Plätze sauber.
 | Baggerhof, Felsfräse, Kanalbagger mit Aufträgen und Vorschau | Sie formen nur vorhandenen Boden, über dem Himmel geht nichts |
 | Höhen von 4 Stufen unter bis 16 Stufen über dem Tal | Höhen auf neuem Land |
 | Bachbett, Stauwerk, Wasserschnecke | Ein Bett muss an vorhandenem Wasser beginnen. Fünf von acht Inseln haben keines (gemessen) |
-| Abraum als Ware | Abraum ist nur Füllmaterial, Lastwagen gibt es nicht |
+| Abraum als Ware | Abraum ist nur Füllmaterial |
 
 **Platz** (gemessen, Mittel aus 200 Startwerten, ohne Orbitalstation): Die Inseln haben 1077 bis 1507 Felder Land. Im heutigen
 Raster sind weitere 1628 bis 2058 Felder bebaubar. Jede Insel kann also mindestens doppelt so groß werden, ohne dass das Raster wächst.
@@ -68,7 +68,6 @@ die Mündungen überbaut waren, und jeder von 50 Häfen ließ sich ganz einschli
   Vom Ufer steigt das Land eine Stufe je Feld an, so kommt man ohne Aufzug hinauf.
 - Anschütten muss am vorhandenen Boden beginnen, nicht an einer Fläche, die erst bestellt ist. Bestelltes Land zählt schon beim Gewicht.
 - Beim Abtragen kommen Stein und Erde zurück, der Abraum für die Höhe nicht.
-- Bis es Lastwagen gibt (Nummer 2), nimmt der Bagger das Material direkt aus dem Lager.
 - Tempo (gemessen, Software-Grafik auf dem Entwicklungsrechner, ganze Insel im Bild): 34 ms je Bild vorher, 41 ms mit voll ausgebautem Raster.
 
 ## Das Bauunternehmen
@@ -87,7 +86,7 @@ Ein Feld Land braucht drei Schritte: zweimal Stein, einmal Erde. Nach unten sind
 Die Höhengrenze gilt nur für neues Land. Vorhandene Werkzeuge behalten ihren Umfang.
 
 **Dampflastwagen:** stehender Kessel hinter dem Fahrerhaus, Kippmulde aus genietetem Blech, Kettenantrieb, Speichenräder.
-Stufe II bekommt einen Messingkühler, Stufe III drei Achsen und zwei Schornsteine. Alle holen Material im Lager, fahren über Straßen so schnell wie Karren
+Stufe II bekommt einen Messingkühler, Stufe III drei Achsen und zwei Schornsteine. Alle holen Material im Lager (Stufe IV auch im Kipperschuppen), fahren über Straßen so schnell wie Karren
 und das letzte Stück querfeldein halb so schnell. Auf 20 Feldern Straße schafft Stufe I etwa 40 Waren pro Minute, auf 40 Feldern nur noch 22.
 Dann bremst der Weg den Bagger: Ein Lager an der Baustelle lohnt sich.
 
@@ -103,14 +102,33 @@ Der größte Lastwagen des Bauunternehmens kommt mit Stufe IV und ist ihr Blickf
 | Fahrerhaus | Messingkabine mit Bogenfenstern und Kuppeldach, davor Manometer, Glasröhren und Laternen |
 | Vorbau | Umlaufende Galerie mit Geländer, schräge Treppe, Kühlergitter, runde Doppelscheinwerfer |
 | Räder | Übermannshoch mit groben Stollen und Messingspeichen, in den Naben offene Zahnräder. Hinten Zwillingsreifen |
-| Antrieb | Feuerbüchse mit Glut zwischen den Achsen, Handräder und Rohre. Oben eine Reihe Schornsteine mit Kronen |
+| Antrieb | Feuerbüchse mit Glut zwischen den Achsen, Handräder und Rohre. Zwei kurze Auspuffrohre mit Kronen zwischen den Rädern, die Ladefläche bleibt frei |
 
-- **Bewegung:** Die Zahnräder in den Naben drehen sich mit den Rädern. Beladen dampft er stärker, und aus dem größten Schornstein sprühen Funken.
+- **Bewegung:** Die Zahnräder in den Naben drehen sich mit den Rädern. Beladen dampft er stärker, und aus einem Auspuff sprühen Funken.
   Beim Abladen kippt die Mulde samt Vordach nach hinten, und Staub steigt auf.
 - **Ladung:** In der Mulde liegt sichtbar, was er bringt: Stein, Erde oder Abraum.
-- **Größe:** Er überragt jeden Karren deutlich, bleibt aber schmal genug für eine Straße von einem Feld Breite.
-- **Von weitem und ohne 3D-Karte** entfallen Geländer, Nieten und Nabenzahnräder. Vordach, große Räder und Schornsteinreihe bleiben erkennbar.
+- **Größe:** Er überragt jeden Karren deutlich und braucht beide Fahrstreifen einer Straße.
+- **Von weitem und ohne 3D-Karte** entfallen Geländer, Nieten und Nabenzahnräder. Vordach, große Räder und Mulde bleiben erkennbar.
 - Mulde, Räder und Kabine sind eigene Bauteile. Die kleineren Lastwagen benutzen einfachere Fassungen davon, so wirkt die Flotte wie aus einer Werkstatt.
+
+### Beide Fahrstreifen und der Kipperschuppen
+
+- **Straße:** Der große Muldenkipper hält seinen Fahrplan ein, alle anderen richten sich nach ihm. Ein Karren, der ihm begegnen würde,
+  nimmt einen Umweg, kehrt um oder wartet. Gibt es keine Ausweichstrecke, entsteht ein Stau. Der Omnibus meidet diese Straßen.
+- **Doppelte Straße:** Zwei Straßen nebeneinander tragen zwei Kipper zugleich. Auf einer einzelnen wartet der zweite im Hof, bis ihm unterwegs keiner entgegenkommt,
+  oder er fährt querfeldein. Im Test mit vier Küchen an der Strecke standen Karren mit der zweiten Straße rund ein Viertel so oft.
+- **Kipperschuppen** (Gelände, nach Schreitwerk): 3 × 2 Felder, 400 Kronen, 18 Stahl, 6 Getriebe. Karren füllen ihn mit Stein, Abraum und Erde,
+  solange Land angeschüttet wird. Große Kipper laden dann dort statt im Lager und fahren los, sobald kein Karren mehr wesentlich Nachschub bringt.
+  Der Schuppen braucht einen Weg zu einem Lager. Beim Abriss kommt sein Inhalt zurück.
+
+### So ist es gebaut (Nummer 2)
+
+- Ladungen gehören ab der Abfahrt zum Auftrag. Beim Absagen, beim Abriss oder Umzug des Hofs kommt jede noch nicht verbaute Ware genau einmal zurück.
+- Jeder Kipper speichert Weg und Fahrzeiten. Ein geladener Spielstand geht deshalb mitten in der Fahrt gleich weiter, auch nach Umbauten an der Straße.
+- Bäche durchfahren die Lastwagen in einer Furt, viermal so langsam wie auf der Straße. Ist ein Ufer rundum bebaut, fahren sie im Schritt durch die Höfe.
+- Ein Auftrag merkt sich die nötige Stufe. Ist jeder Hof zu klein oder fehlt ein Weg vom Lager, sagt das Fenster es.
+- Spielstand-Version 18 enthält Stufen, Lastwagen und gelieferte Waren, Version 19 den Kipperschuppen und wartende Karren. Ältere Höfe laden als Stufe I.
+- Im Bild weichen Karren an den Straßenrand aus, wenn der Kipper vorbeifährt. In der engen Ausfahrt eines Lagers berühren sie sich gelegentlich noch.
 
 ## Woher das Material kommt
 
@@ -222,13 +240,13 @@ Hier entsteht ihre erste Fassung, nur mit dem Bauhof. Das Kehren ist Daueraufgab
 | Landgewinnung | Erdbau | Land anschütten, Brockenfänger, Steinbrecher, Kompostwerk |
 | Löffelbagger | Landgewinnung | Stufe II |
 | Schaufelrad | Löffelbagger | Stufe III |
-| Schreitwerk | Schaufelrad | Stufe IV |
+| Schreitwerk | Schaufelrad | Stufe IV, Kipperschuppen |
 | Wünschelrute | Wasserbau | Rutengänger, Suche nach Wasseradern |
 | Quellbohrung | Wünschelrute | Balancierpumpe, Bewässerung |
 | Stadtreinigung | Mechaniker | Müllhof, Bioabfall im Kompostwerk |
 | Müllkraftwerk | Stadtreinigung | Strom aus Restmüll |
 
-Der Spielstand fasst 64 Themen. Heute sind es 43, danach 51.
+Der Spielstand fasst 64 Themen. Heute sind es 47, danach 51.
 
 ## Weitere Ideen
 
@@ -253,7 +271,7 @@ Nicht Teil der Schritte unten, nach erwartetem Nutzen sortiert:
 | --- | --- |
 | `rules/shore.rs`, `rules/reclaim.rs` (neu) | Schutz von Rand und Mündungen, auch für Plattformen. Land anschütten und abtragen: Prüfung, Vorschau, Arbeit |
 | `rules/earth.rs` | Neue Aufgabe neben Boden, Bachbett und Tunnel. Gemeinsame Warteschlange |
-| `rules/haul.rs` (neu) | Lastwagen und Müllwagen mit Wegen aus `carts.rs`. Material wird beim Beladen genau einmal abgebucht |
+| `rules/haul.rs`, `rules/wide.rs` (neu) | Lastwagen, ihre Wege und Ladungen. Material wird beim Beladen genau einmal abgebucht. Vorfahrt der großen Kipper, Umkehren und Stau. Müllwagen folgen in Nummer 4 |
 | `rules/springs.rs` (neu) | Wasseradern aus dem Startwert, Suche, Fördermenge, welcher Bach gerade fließt |
 | `rules/water.rs`, `land.rs`, `energy.rs` | Ein Bett darf an einer Quelle beginnen. Grenze für Räder an gepumpten Bächen |
 | `rules/waste.rs` (neu) | Müll je Haus, Haufen, Abfuhr, Trennung |
@@ -272,7 +290,7 @@ Neues Land ist für alle übrigen Regeln gewöhnlicher Fels mit Eckhöhen. Gebä
 | --- | --- | --- |
 | 0 | **Schutz am Rand** für Plattformen (fertig) | Auf 100 Startwerten bleibt kein Bach ohne Abfluss und kein Hafen ohne Himmel |
 | 1 | **Neues Land** (fertig, Spieltest steht aus): Werkzeug, drei Gebäude, Höhen, vorhandener Bagger ohne Lastwagen | Ein Acker und ein Haus stehen auf neuem Land zwei Stufen über dem Ufer. **Hier entscheiden wir, ob es Spaß macht** |
-| 2 | **Bauunternehmen:** Lastwagen und Stufen II bis IV | Abbrechen und Laden während einer Fahrt verdoppelt oder verliert keine Ware |
+| 2 | **Bauunternehmen** (fertig, Spieltest steht aus): Lastwagen, Stufen II bis IV, Kipperschuppen | Abbrechen und Laden während einer Fahrt verdoppelt oder verliert keine Ware |
 | 3 | **Quellen:** Wünschelrute, Balancierpumpe, versiegender Bach, Bewässerung | Auf 100 Startwerten führt die Suche auf jeder Insel zu mindestens drei Adern. Auf der Glasbank wächst Getreide an einem gepumpten Bach. Pumpe und Räder erzeugen zusammen nie Strom |
 | 4 | **Müllabfuhr:** Müllhof, Müllkraftwerk, Bioabfall | 300 Bewohner liefern 60 kW und 7,5 Erde pro Minute |
 | 5 | **Verwaltung:** Gemeindebüro, Rathaus, Straßenkehrer, Haufen, Abzug bei der Zufriedenheit | Ein Dorf mit 60 Bewohnern bleibt allein mit dem Gemeindebüro sauber. Ohne jede Abfuhr verliert kein Haus mehr als 12 Punkte |
@@ -296,5 +314,7 @@ Den Abzug gibt es erst in Nummer 5, zusammen mit der Abhilfe. Jede Nummer ist f�
 - Der Baggerhof wird zum Bauunternehmen ausgebaut, vorhandene Höfe sind Stufe I. Felsfräse und Kanalbagger bleiben eigene Gebäude.
 - Der große Muldenkipper nach der Vorlage ist die höchste Ausbaustufe der Lastwagen im Bauunternehmen (Stufe IV).
 - Die Balancierpumpe läuft mit Dampf.
+
+Am 2. Januar 2027: Der große Muldenkipper belegt beide Fahrstreifen. Ein Kipperschuppen nahe der Baustelle dient ihm als Umschlagplatz. Auf der Ladefläche liegt nur Ladung.
 - Das Raster bleibt bei 64 × 64 Feldern.
 - Liegen gebliebener Müll macht unzufrieden und sammelt sich auf öffentlichen Flächen. Die Verwaltung räumt ihn weg.

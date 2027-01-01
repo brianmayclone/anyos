@@ -11,6 +11,7 @@ mod farm;
 mod hands;
 mod meet;
 mod ways;
+mod wide;
 mod works;
 
 use alloc::rc::Rc;
@@ -59,6 +60,8 @@ const NOBODY: u16 = 0;
 const THING: u16 = u16::MAX;
 /// A repair closes both lanes until the crew leaves.
 const WORKS: u16 = u16::MAX - 2;
+/// A large dump truck comes along here.
+const LARGE: u16 = u16::MAX - 3;
 /// Waits for cells in the name of all who walk.
 const CROWD: u16 = u16::MAX - 1;
 
@@ -83,6 +86,8 @@ struct Errand {
     /// What it brings back, once that is known.
     back: Option<(Good, u16)>,
     rest: f32,
+    /// The route of the rules that was looked at last.
+    route: u32,
 }
 
 pub struct Mover {
@@ -100,7 +105,8 @@ pub struct Mover {
     pub out: bool,
     /// What somebody on foot does who stands.
     pub busy: Option<Busy>,
-    /// How far somebody on foot is beside the line, to get past others.
+    /// How far it is beside the line: on foot to get past others, on wheels
+    /// to let a large truck through.
     pub beside: [f32; 2],
     /// On the shoulder of somebody on the way to a field: a hoe, or a scythe.
     pub tool: Option<bool>,
@@ -152,15 +158,19 @@ pub struct Street {
     pub hands: Vec<Hand>,
     pub tractors: Vec<Tractor>,
     hired: u64,
+    /// Fields that large trucks use for the land being filled. No omnibus there.
+    hauled: Vec<[i32; 2]>,
     /// How many gave up on their way. For tests.
     pub lost: u32,
+    /// How often a large truck touched somebody. For tests.
+    pub caught: u32,
 }
 
 impl Default for Street {
     fn default() -> Street {
         let all = CELLS * CELLS;
         let grid = Grid { cars: vec![NOBODY; all], feet: vec![0; all], claims: vec![NOBODY; all], claimed: Vec::new(), trains: Vec::new(), closed: Vec::new() };
-        Street { movers: Vec::new(), grid, now: None, seen: 0, looked: 0, ids: 0, things: Vec::new(), sights: Vec::new(), hands: Vec::new(), tractors: Vec::new(), hired: 0, lost: 0 }
+        Street { movers: Vec::new(), grid, now: None, seen: 0, looked: 0, ids: 0, things: Vec::new(), sights: Vec::new(), hands: Vec::new(), tractors: Vec::new(), hired: 0, hauled: Vec::new(), lost: 0, caught: 0 }
     }
 }
 
@@ -283,7 +293,7 @@ impl Mover {
 
     /// From its own place to the world, leaning with the road.
     pub fn place(&self) -> M4 {
-        let mut m = mul(&moved(self.at), &turned(1, self.turn));
+        let mut m = mul(&moved([self.at[0] + self.beside[0], self.at[1], self.at[2] + self.beside[1]]), &turned(1, self.turn));
         m[1] += self.rise;
         m
     }
@@ -320,11 +330,13 @@ impl Mover {
         grid.release(self);
         (self.stop, self.busy) = (None, None);
         (self.path, self.errand, self.out, self.load, self.speed, self.wait) = (None, None, false, None, 0.0, 0.0);
+        self.beside = [0.0; 2];
     }
 
     /// Get a cart to do what the rules say. False: it stays in the yard.
     fn errand(&mut self, world: &World, grid: &mut Grid, cart: &Cart, jumped: bool) {
         let Who::Cart(depot, c) = self.who else { return };
+        self.turn_back(world, grid, cart);
         if let Some(e) = &mut self.errand {
             if cart.trip == Trip::Back && cart.other == e.other && cart.since >= e.until && cart.since < e.until + 50 {
                 e.back = cart.load.map(|l| (l.0, l.1));
@@ -370,7 +382,7 @@ impl Mover {
             let back = cart.trip == Trip::Back;
             self.errand = Some(Errand {
                 other: cart.other, until: if back { cart.since } else { cart.until }, pace: way.len() as f32 * 1000.0 / whole as f32,
-                back: cart.load.filter(|_| back).map(|l| (l.0, l.1)), rest: if back { 0.0 } else { UNLOAD },
+                back: cart.load.filter(|_| back).map(|l| (l.0, l.1)), rest: if back { 0.0 } else { UNLOAD }, route: wide::sign(&cart.route),
             });
             self.load = cart.load.map(|l| l.0);
         }
@@ -476,6 +488,9 @@ impl Mover {
                 limit = limit.min(stop);
             }
         }
+        if let Some(halt) = cart.and_then(|c| self.aside(grid, &path, c)) {
+            limit = limit.min(halt);
+        }
         if let Some(halt) = self.halt {
             limit = limit.min(halt);
         }
@@ -507,7 +522,7 @@ impl Mover {
             self.go_home(grid);
         }
         // A queue lasts exactly as long as the repair, even on a dead end.
-        !walks && self.wait > LOST && grid.closed.is_empty()
+        !walks && self.wait > LOST && self.by != LARGE && grid.closed.is_empty()
     }
 
     /// Everybody keeps a little to the right, so that two who meet do not walk
@@ -582,6 +597,7 @@ impl Street {
             self.muster(world, share, night);
         }
         self.trains(world);
+        let large = self.make_room(world);
         let mut left = if jumped { 0.0 } else { past.unwrap_or(0) as f32 / 1000.0 };
         self.errands(world, jumped);
         let whole = left;
@@ -590,6 +606,7 @@ impl Street {
             left -= dt;
             self.tick(world, dt);
         }
+        self.squeeze(&large, whole);
         self.tend(world, looks);
         self.plough(world, looks, whole);
         for c in self.things.drain(..) {
@@ -705,7 +722,7 @@ impl Street {
             }));
         }
         // The omnibus drives along the longest road there is.
-        let longest = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.2.len() > 3 && walks(world, &r.2)).max_by_key(|r| r.2.len());
+        let longest = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.2.len() > 3 && walks(world, &r.2) && !r.2.iter().any(|f| self.hauled.contains(f))).max_by_key(|r| r.2.len());
         if let Some((_, _, way)) = longest {
             wanted.extend(world.all().filter(|(_, b)| b.kind == Kind::BusYard && b.on && b.work.is_some()).take(2).map(|(n, _)| (Who::Bus(n), Some(way), n)));
         }
@@ -726,7 +743,7 @@ impl Street {
         self.movers = movers;
         let mut last: Option<(u16, Rc<Path>)> = None;
         for ((who, way, to), _) in wanted.into_iter().zip(found).filter(|w| !w.1) {
-            self.ids = if self.ids >= WORKS - 1 { 1 } else { self.ids + 1 };
+            self.ids = if self.ids >= LARGE - 1 { 1 } else { self.ids + 1 };
             let body = match who { Who::Cart(_, 1) | Who::Farm(_) => TRACTOR, Who::Cart(..) => WAGON, Who::Bus(_) => OMNIBUS, Who::Walker(..) => PERSON };
             let mut m = Mover::new(who, self.ids, body);
             if let (Who::Bus(n), Some(way)) = (who, way) {

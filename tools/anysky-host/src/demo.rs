@@ -362,7 +362,7 @@ pub fn sky() -> World {
                 b.people = libanysky::rules::people::beds(b.level);
             }
             if matches!(b.kind, Boiler | TractorYard | Acre) {
-                b.has = [900, 900];
+                b.has = [900, 900, 0];
             }
         }
     };

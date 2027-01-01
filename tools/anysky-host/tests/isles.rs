@@ -69,7 +69,7 @@ fn two() -> World {
         let _ = w.run(Command::Pipe { x: 10, y: y + 1 });
     }
     for b in w.buildings.iter_mut().flatten().filter(|b| b.kind == Kind::Boiler) {
-        b.has = [1000, 1000];
+        b.has = [1000, 1000, 0];
     }
     w.advance(20 * SECOND);
     fill(&mut w);
@@ -87,14 +87,14 @@ fn stores_carry_a_net_through_a_calm() {
     let boiler = build(&mut w, Kind::Boiler, 7, 4);
     let user = build(&mut w, Kind::Foundry, 10, 4);
     lines(&mut w, 4, 12, 6);
-    w.buildings[boiler as usize].as_mut().unwrap().has = [500, 500];
-    w.buildings[user as usize].as_mut().unwrap().has = [500, 0];
+    w.buildings[boiler as usize].as_mut().unwrap().has = [500, 500, 0];
+    w.buildings[user as usize].as_mut().unwrap().has = [500, 0, 0];
     w.run(Command::Road { x: 30, y: 30 }).unwrap();
     w.advance(3 * MINUTE);
     let full = w.building(store).unwrap().charge;
     assert_eq!(full, 8000);
     // The fire goes out, the foundry does not notice.
-    w.buildings[boiler as usize].as_mut().unwrap().has = [0; 2];
+    w.buildings[boiler as usize].as_mut().unwrap().has = [0; 3];
     w.run(Command::Clear { x: 7, y: 4 }).unwrap();
     w.advance(MINUTE);
     let left = w.building(store).unwrap().charge;
@@ -128,11 +128,11 @@ fn a_field_needs_a_tractor_with_fuel() {
     let acre = build(&mut w, Kind::Acre, 25, 20);
     let far = build(&mut w, Kind::Acre, 45, 20);
     for n in [acre, far] {
-        w.buildings[n as usize].as_mut().unwrap().has = [500, 0];
+        w.buildings[n as usize].as_mut().unwrap().has = [500, 0, 0];
     }
     w.advance(MINUTE);
     assert_eq!(w.building(acre).unwrap().done[0], 0, "no fuel");
-    w.buildings[yard as usize].as_mut().unwrap().has = [100, 0];
+    w.buildings[yard as usize].as_mut().unwrap().has = [100, 0, 0];
     w.run(Command::Road { x: 30, y: 30 }).unwrap();
     w.advance(5 * MINUTE);
     assert!(w.building(acre).unwrap().done[0] >= 9);
@@ -160,7 +160,7 @@ fn drones_need_no_road_and_land_in_a_storm() {
     let tank = build(&mut w, Kind::Tank, 45, 12);
     let boiler = build(&mut w, Kind::Boiler, 34, 10);
     build(&mut w, Kind::Turbine, 37, 10);
-    w.buildings[boiler as usize].as_mut().unwrap().has = [5000, 5000];
+    w.buildings[boiler as usize].as_mut().unwrap().has = [5000, 5000, 0];
     lines(&mut w, 34, 42, 12);
     w.known &= !(1 << Topic::Shield as u32);
     while w.storm < 2 {
@@ -260,9 +260,9 @@ fn lotse_works_a_day_without_ruining_anybody() {
     for k in 0..4 {
         build(&mut w, Kind::Turbine, 20 + 3 * k, 8);
         let b = build(&mut w, Kind::Boiler, 20 + 3 * k, 11);
-        w.buildings[b as usize].as_mut().unwrap().has = [60_000, 60_000];
+        w.buildings[b as usize].as_mut().unwrap().has = [60_000, 60_000, 0];
         let b = build(&mut w, Kind::Boiler, 32 + 3 * k, 11);
-        w.buildings[b as usize].as_mut().unwrap().has = [60_000, 60_000];
+        w.buildings[b as usize].as_mut().unwrap().has = [60_000, 60_000, 0];
     }
     for y in [6, 7, 10] {
         lines(&mut w, 18, 46, y);
@@ -314,7 +314,7 @@ fn fusion_with_load(w: &mut World) -> u16 {
     // LOTSE's own cores control the chamber even when the grid goes dark.
     w.lotse.own = 10;
     let chamber = build(w, Kind::Fusion, 34, 4);
-    w.buildings[chamber as usize].as_mut().unwrap().has = [400, 400];
+    w.buildings[chamber as usize].as_mut().unwrap().has = [400, 400, 0];
     build(w, Kind::Drones, 40, 6);
     lines(w, 34, 42, 8);
     chamber

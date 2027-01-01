@@ -163,7 +163,7 @@ impl World {
         let p = self.plot(n);
         let mode = if kind == Kind::Pharmacy && self.medicine_needed() { 0 } else { p.current };
         if p.active != mode {
-            if b.work.is_some() || b.done != [0; 2] || b.coming != [0; 2] { return None; }
+            if b.work.is_some() || b.done != [0; 3] || b.coming != [0; 3] { return None; }
             let has = b.has;
             let old = self.recipe(n);
             let next = if mode == 0 { kind.spec().recipe } else { alternatives(kind).get(usize::from(mode - 1)).copied() };

@@ -15,6 +15,8 @@ pub mod carts;
 pub mod drones;
 pub mod command;
 pub mod earth;
+pub mod haul;
+pub mod wide;
 pub mod energy;
 pub mod errands;
 pub mod farms;

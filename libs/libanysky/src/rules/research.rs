@@ -5,7 +5,7 @@ use super::time::Event;
 use super::world::World;
 use super::{Kind, Refused};
 
-pub const COUNT: usize = 44;
+pub const COUNT: usize = 47;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -15,7 +15,7 @@ pub enum Topic {
     Cards, SmallCards,
     LowVoltage, MediumVoltage, HighVoltage,
     DroneLift, DroneRotor, DroneNav,
-    Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim,
+    Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim, Bucket, Wheel, Walking,
 }
 
 pub struct Entry {
@@ -75,12 +75,15 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Brückenbau", "Viadukte über Täler, Bäche und Straßen", 900, &[(Steel, 40), (Brass, 12)], 150, Some(Topic::Rails)),
     entry("Zahnradbahn", "Züge klettern auch Rampen ohne Absatz hinauf", 1400, &[(Gear, 24), (Tool, 10)], 180, Some(Topic::LargeEngine)),
     entry("Dampfstraße", "Dampfrohre unter neuen und bestehenden Straßen verlegen", 400, &[(Brass, 12), (Gear, 4)], 90, Some(Topic::Paving)),
-    entry("Landgewinnung", "Neues Land aus Stein und Erde, so hoch du willst", 800, &[(Steel, 30), (Tool, 6)], 150, Some(Topic::Earth)),
+    entry("Landgewinnung", "Dampflastwagen bringen Stein und Erde für neues Land", 800, &[(Steel, 30), (Tool, 6)], 150, Some(Topic::Earth)),
+    entry("Löffelbagger", "Baggerhof II mit zwei Lastwagen, bis 4 Stufen über und unter dem Tal", 1200, &[(Gear, 18), (Steel, 24)], 150, Some(Topic::Reclaim)),
+    entry("Schaufelrad", "Baggerhof III mit Förderband, bis 8 Stufen über dem Tal", 2400, &[(Tube, 14), (Tool, 12)], 210, Some(Topic::Bucket)),
+    entry("Schreitwerk", "Baggerhof IV mit großen Muldenkippern, bis 16 Stufen über dem Tal", 4200, &[(Core, 2), (Tube, 18)], 300, Some(Topic::Wheel)),
 ];
 
 pub fn topic(n: u8) -> Option<Topic> {
     use Topic::*;
-    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, LowVoltage, MediumVoltage, HighVoltage, DroneLift, DroneRotor, DroneNav, Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim].get(n as usize).copied()
+    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, LowVoltage, MediumVoltage, HighVoltage, DroneLift, DroneRotor, DroneNav, Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim, Bucket, Wheel, Walking].get(n as usize).copied()
 }
 
 impl World {

@@ -90,6 +90,15 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
             return Some(("Zu wenig Rechenleistung", None));
         }
     }
+    if b.kind == Kind::TipperShed {
+        if !world.all().any(|(_, b)| b.kind == Kind::Digger && b.level >= super::wide::WIDE) {
+            return Some(("Braucht einen Baggerhof der Stufe 4", None));
+        }
+        if world.way_to_depot(n).is_none() {
+            return Some(("Keine Straße zum Lager", None));
+        }
+        return (!world.filling()).then_some(("Kein Auftrag im Gelände", None));
+    }
     if b.kind == Kind::Station {
         let Some(line) = world.line_of(n) else { return Some(("Kein Gleis am Bahnhof", None)) };
         let Some(train) = line.train.and_then(|t| world.train(t)) else { return Some(("Kein Zug auf diesem Gleis", None)) };
@@ -140,6 +149,9 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
                 Kind::Fusion => return Some(("Kein Kabel oder kein Verbraucher", None)),
                 Kind::Paver => return Some(("Alle Straßen sind fest", None)),
                 k if k.digs() && world.dig_lacks(k).is_some() => return Some(("Zum Aufschütten fehlt", world.dig_lacks(k))),
+                Kind::Digger if world.too_small(b.level) => return Some(("Der Auftrag braucht eine höhere Ausbaustufe", None)),
+                Kind::Digger if world.cut_off() => return Some(("Kein Weg vom Lager zur Baustelle", None)),
+                Kind::Digger if world.trucks().next().is_some() => return Some(("Wartet auf die Lastwagen", None)),
                 k if k.digs() => return Some(("Kein Auftrag im Gelände", None)),
                 Kind::TractorYard => return Some(("Kein Acker im Umkreis von 10 Feldern", None)),
                 _ => {}

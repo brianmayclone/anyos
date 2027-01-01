@@ -18,6 +18,8 @@ mod earthworks;
 mod quarry;
 pub mod gl;
 pub mod ground;
+mod haulers;
+mod tipper;
 mod heart;
 mod lanes;
 pub mod leaks;

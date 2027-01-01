@@ -91,7 +91,7 @@ fn the_same_field_can_recover_without_medicine_or_a_new_tractor() {
         assert!(w.building(field).unwrap().done[0] > 0);
         assert_eq!(w.crop_status(field).yield_percent, percent);
         for n in [field, other] {
-            w.buildings[n as usize].as_mut().unwrap().done = [0; 2];
+            w.buildings[n as usize].as_mut().unwrap().done = [0; 3];
         }
         if season == 2 {
             let before = w.stock[Good::Spray as usize];

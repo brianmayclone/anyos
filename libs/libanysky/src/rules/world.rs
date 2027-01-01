@@ -42,15 +42,15 @@ pub struct Building {
     pub turn: u8,
     pub on: bool,
     /// Material and finished goods in the order of the recipe.
-    pub has: [u16; 2],
-    pub done: [u16; 2],
+    pub has: [u16; 3],
+    pub done: [u16; 3],
     /// On the way here by cart.
-    pub coming: [u16; 2],
+    pub coming: [u16; 3],
     pub work: Option<Work>,
     pub stamp: u32,
     /// Speed it would run at now, 0 to 1000.
     pub rate: u16,
-    /// Residents, only in houses.
+    /// House level or excavator model, starting at one.
     pub level: u8,
     /// Since when and until when it is rebuilt for the next level.
     pub raise: Option<(u64, u64)>,
@@ -84,7 +84,7 @@ pub struct Building {
 impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
-            kind, plan: None, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1, raise: None,
+            kind, plan: None, x, y, turn, on: true, has: [0; 3], done: [0; 3], coming: [0; 3], work: None, stamp: 0, rate: 0, level: 1, raise: None,
             people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), fall: 0, pool: 0, visit: None, charge: 0, paused: 0, relay: None,
         }
     }
@@ -409,6 +409,8 @@ impl World {
                 Event::Done(n, stamp) => self.finish(n, stamp),
                 Event::Belt(i) => self.belt_end(i as usize),
                 Event::Cart(n, c) => self.cart(n, c),
+                Event::Truck(n, c) => self.truck(n, c),
+                Event::Way(n, c) => self.reconsider(n, usize::from(c)),
                 Event::House(n) => self.live(n),
                 Event::Raised(n) => self.raised(n),
                 Event::Paper(n) => self.hand_over(n),
@@ -477,7 +479,9 @@ impl World {
 
     /// Start a round if material, room and speed are there.
     pub(super) fn begin(&mut self, n: u16) {
-        let wanted = self.building(n).is_some_and(|b| b.work.is_none()) && self.wanted(n);
+        let wanted = self.building(n).is_some_and(|b| b.work.is_none()) && self.building(n).is_some_and(|b| {
+            if b.kind == Kind::Digger { self.next_for(b.kind, b.level).is_some() } else { self.wanted(n) }
+        });
         let now = self.now;
         if !wanted || !self.building(n).is_some_and(|b| b.on) { return; }
         let Some(r) = self.next_recipe(n) else { return };
@@ -549,7 +553,7 @@ impl World {
             self.spark(n);
         }
         if kind.digs() {
-            self.dig(kind);
+            self.dig(n, kind);
         }
         if refresh { self.share_energy(); }
         self.push_out(n);

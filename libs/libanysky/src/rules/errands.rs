@@ -48,22 +48,33 @@ impl Kit {
         let s = self.kind.spec();
         let mut crowns = s.crowns;
         let mut goods = self.plan.map_or_else(|| s.goods.to_vec(), |p| world.plans[usize::from(p)].design.price());
-        for (more, list, _) in (1..self.level).filter_map(upgrade) {
-            crowns += more;
-            goods.extend(list);
+        if self.kind == Kind::House {
+            for (more, list, _) in (1..self.level).filter_map(upgrade) {
+                crowns += more;
+                goods.extend(list);
+            }
+        }
+        let mut add_refit = |price: i64, parts: &[(Good, u16)]| {
+            crowns += price;
+            for &(good, count) in parts {
+                if let Some(item) = goods.iter_mut().find(|item| item.0 == good) {
+                    item.1 += count;
+                } else {
+                    goods.push((good, count));
+                }
+            }
+        };
+        if self.kind == Kind::Digger {
+            for stage in 2..=self.level {
+                let model = super::haul::spec(stage);
+                add_refit(model.crowns, model.goods);
+            }
         }
         if self.kind == Kind::Drones {
             for level in self.drone_levels {
                 for stage in 2..=level {
                     let model = super::drones::spec(stage);
-                    crowns += model.crowns;
-                    for &(good, count) in model.goods {
-                        if let Some(item) = goods.iter_mut().find(|item| item.0 == good) {
-                            item.1 += count;
-                        } else {
-                            goods.push((good, count));
-                        }
-                    }
+                    add_refit(model.crowns, model.goods);
                 }
             }
         }
@@ -222,6 +233,9 @@ impl World {
         self.farm_remove(n);
         self.maintenance_remove(n);
         self.observatory_remove(n);
+        if b.kind == Kind::Digger {
+            self.recall_trucks(n);
+        }
         self.buildings[n as usize] = None;
         // Its place may be used again, so its old events must go.
         let here = self.here;

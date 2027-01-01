@@ -78,6 +78,12 @@ pub(super) fn prepare(w: &mut World) {
     w.paper.press_on = true;
     for k in 0..w.isles.len() as u8 {
         w.visit(k);
+        if w.site == Site::Wreck {
+            let yard = first(w, Digger);
+            for _ in 1..4 {
+                must(w, Command::UpgradeDigger(yard));
+            }
+        }
         // Preventive maintenance, including lines and wind turbines.
         for building in buildings(w, RepairShop) {
             for action in [3, 4] {
