@@ -157,6 +157,12 @@ fn name_at(ptr: u64) -> Result<String, u32> {
     Ok(name.to_uppercase())
 }
 
+/// Programs may report the types of an own and a shared process together, with
+/// the flags for the desktop and for a user.
+pub(super) fn service_type(kind: u32) -> bool {
+    kind & 0x30 != 0 && kind & !0x1f0 == 0
+}
+
 fn send_status(addr: u64, status: [u32; 9], count: usize) -> Result<(), u32> {
     let mut bytes = [0; 36];
     for (dst, field) in bytes.chunks_exact_mut(4).zip(status) {
@@ -409,7 +415,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         for (field, bytes) in status.iter_mut().zip(data.chunks_exact(4)) {
             *field = u32::from_le_bytes(bytes.try_into().unwrap());
         }
-        if status[0] != 16 || !(1..=7).contains(&status[1]) {
+        if !service_type(status[0]) || !(1..=7).contains(&status[1]) {
             return Err(13);
         }
         let mut list = SERVICES.lock();
@@ -420,6 +426,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         if s.status[1] == STOPPED {
             return Err(NOT_ACTIVE);
         }
+        status[0] = s.status[0]; // the registered type stays
         s.status = status;
         return Ok(());
     }

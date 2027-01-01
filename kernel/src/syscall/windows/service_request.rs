@@ -208,6 +208,9 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     ] {
         ctx.expect_true(run(good, 3, Some(granted(0x10, 0, sid)), "").is_ok() == may, why);
     }
+    for (kind, fine) in [(0x10, true), (0x20, true), (0x30, true), (0x110, true), (0xd0, true), (0, false), (1, false), (0x100, false), (0x1010, false)] {
+        ctx.expect_true(super::services::service_type(kind) == fine, "the type that a service reports");
+    }
     ctx.expect_true(split("C:\\A b\\c.exe -x \"y\"") == Some(("C:\\A b\\c.exe", "-x \"y\"")), "a program without quotes");
     ctx.expect_true(part("STEAM CLIENT-1") == "STEAM~0020CLIENT-1", "names as the registry stores them");
 }
