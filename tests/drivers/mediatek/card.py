@@ -33,6 +33,7 @@ class MediaTek(Card):
         self.put(0x40200, self.chip)  # 0x70010200 through the window for other addresses
         self.put(VERSION, VERSIONS[self.chip])  # the maker's drivers wait for it after waking the radio part
         self.put(OWNER, 4)
+        self.put(STATE, 1)  # the code in ROM runs and takes firmware
 
     def reading(self, bar, at, size):
         if at == IDENTITY:

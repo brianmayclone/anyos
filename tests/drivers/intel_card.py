@@ -94,7 +94,9 @@ class Intel9260(Card):
             return self.inner.get(place, 0) | self.inner.get(place + 4, 0) << 32
         at = self.received % 512
         entry = struct.unpack("<Q", self.dma_read(table(FREE) + 8 * at, 8))[0]
-        self.dma_write(entry & ~0xfff, struct.pack("<IBBH", 4 + len(body), number, group, sequence) + body)
+        message = struct.pack("<IBBH", 4 + len(body), number, group, sequence) + body
+        message += bytes(-len(message) % 64) + struct.pack("<I", 0x55550000)  # no further one in this buffer
+        self.dma_write(entry & ~0xfff, message)
         self.dma_write(table(USED) + 4 * at, struct.pack("<I", entry & 0xfff))
         self.received += 1
         self.dma_write(table(COUNT), struct.pack("<H", self.received & 0xfff))
