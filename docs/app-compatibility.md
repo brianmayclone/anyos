@@ -1,5 +1,7 @@
 # App compatibility on anyOS
 
+**Native video playback ([#3124](https://github.com/brianmayclone/anyos/issues/3124))** · On standard VGA with the [model provider](video-codecs.md) declining playback, Video Player showed all 25 frames of each AVC and HEVC clip through FFmpeg. The final timestamp was 960 ms. The shared decoder tests cover Surf’s input path. Browser playback and GPU acceleration remain unverified in this run. These checks are separate from the app totals.
+
 The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals. A [separate check on a fresh 0.6.10007 installation](everyday-80.md#stichprobe-auf-frischer-installation-0610007) covered twelve applications. The [in-place update to 0.6.10009](everyday-80.md#nachtest-auf-derselben-installation) preserved the Blender scene. Geany and Inkscape worked after the next Linux package installation.
 **Windows console commands** · On an offline development guest with a personal account, [ten command utilities](wxe/console-utilities.md) passed their PE32 and PE32+ probes. These covered literal search, file copies, local queries, choice defaults and termination of a test child. Both command processors also ran the full batch regression with the expected status 42. (#3160, #3165)
 

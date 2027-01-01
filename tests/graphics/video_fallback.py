@@ -51,12 +51,25 @@ def run(args, work):
                         "-c:v", codec, "-bf", "2", "-g", "24", *extra,
                         "-movflags", "+faststart", clip], check=True)
         files.append((clip, f"/v{index}"))
+    long_clip = work / "long.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=320x240:rate=60", "-frames:v", "300", "-threads", "2",
+                    "-c:v", "libx264", "-bf", "2", "-g", "300", "-sc_threshold", "0",
+                    "-movflags", "+faststart", long_clip], check=True)
+    frames = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "frame=key_frame", "-of", "json", long_clip]))["frames"]
+    check([f["key_frame"] for f in frames] == [1] + [0] * 299, "Expected one 300-frame GOP")
+    files.append((long_clip, "/v2"))
     disk = work / "video.qcow2"
     overlay(base, disk, files)
     with boot(args, disk, fresh=True, cpus=2) as guest:
         result = guest.command("vfallback")
         (args.output / "model.log").write_bytes(result)
         check(b"VIDEO fallback PASS" in result, "libvideo recovery failed")
+        replay = re.search(rb"VIDEO long GOP pending=(\d+) matched=20", result)
+        check(replay and int(replay[1]) >= 18, "Missing incremental long GOP recovery")
+        print(replay[0].decode(), flush=True)
         for index in range(2):
             result = guest.command(f"vtest --bench /v{index}")
             (args.output / f"player{index}.log").write_bytes(result)

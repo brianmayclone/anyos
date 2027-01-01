@@ -26,9 +26,19 @@ Decoder aktiv. Bei einem Fehler schließt die Bibliothek den zweiten
 Anbieter für diesen Film. Nach einem Sprung wiederholt sie ihn beim
 ursprünglichen Decoder. Nach bereits ausgegebenen Bildern sucht sie
 den letzten Zeitstempel vom vorherigen Schlüsselbild aus und liefert
-erst das nächste Bild mit größerem Zeitstempel. Scheitert die Suche
-innerhalb von 256 Bildern, erfordert die Fortsetzung einen erfolgreichen
-expliziten Sprung. Der Pixelpuffer ist nur bei `Ok(Some(pts))` gültig.
+erst das nächste Bild mit größerem Zeitstempel.
+
+Surf und Video Player fragen mit `poll_frame` nach dem nächsten Bild.
+`Pending` verschiebt die Suche auf einen weiteren Aufruf. Währenddessen
+bleibt der sichtbare Puffer erhalten. Erst `Ready(Some(pts))` gibt den
+neuen Puffer zur Anzeige frei. Die Bibliothek prüft nach jedem Bild, ob
+vier Millisekunden vergangen sind. Spätestens nach 16 Bildern gibt sie
+die Kontrolle zurück und rechnet mindestens eine Millisekunde an.
+Einen einzelnen synchronen Aufruf
+kann sie dabei nicht unterbrechen. Nach zehn Sekunden Suchzeit oder bei
+fehlendem Zielzeitstempel erfordert die Fortsetzung einen erfolgreichen
+expliziten Sprung. Zeiten zwischen Aufrufen zählen nicht mit. Für
+Aufrufer ohne Ereignisschleife bleibt `next_frame` blockierend verfügbar.
 
 Es wird kein GPU-Modul installiert. Der Einzelbildversuch mit
 `libvideo_gpu` bleibt wegen seiner Anforderungen an Eingabe und
@@ -41,7 +51,10 @@ verwendet ein Modell nur im privaten Gast-Overlay. Bei einer älteren
 UI-Schnittstelle der Basis ergänzt `--anyui <Pfad zu libanyui.so>` die zum
 Client passende Bibliothek im Overlay. Der Test vergleicht
 Zeitstempel und Pixelprüfwerte nach dem Wechsel mit dem installierten
-FFmpeg-Modul. Er prüft auch den Video Player mit AVC und HEVC. Für Surf
+FFmpeg-Modul. Ein AVC-Clip enthält 300 Bilder bei 60 Bildern pro Sekunde
+und nur ein Schlüsselbild. Nach 280 Modellbildern muss FFmpeg die
+restlichen 20 Bilder liefern. Der Test prüft auch den Video Player
+mit AVC und HEVC. Für Surf
 deckt er die Eingabeschnittstelle ab. Die Browseroberfläche und die
 Synchronisation mit Ton sind nicht Teil dieses Tests.
 

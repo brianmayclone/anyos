@@ -5,6 +5,7 @@
 
 use alloc::{sync::Arc, vec, vec::Vec};
 use anyos_std::{fs, println, process};
+use core::task::Poll;
 use libvideo::Decoder;
 anyos_std::entry!(main);
 
@@ -142,6 +143,74 @@ fn check(
     Ok(())
 }
 
+// /v2 has a single GOP. Recovery must replay more than the old 256-frame
+// limit without presenting any of the pictures that have already been shown.
+fn long_gop(model: &Model, pixels: &mut [u32]) -> Result<()> {
+    const TOTAL: usize = 300;
+    const SWITCH: usize = 280;
+    let mut tail = [(0u64, 0u64); TOTAL - SWITCH];
+    for mode in [0, 8] {
+        (model.mode)(mode);
+        let file = fs::File::open("/v2").map_err(|_| "long GOP file")?;
+        let mut decoder = Decoder::open(file).ok_or("long GOP decoder")?;
+        if (
+            decoder.width(),
+            decoder.height(),
+            decoder.fps_milli(),
+            decoder.duration_ms(),
+        ) != (320, 240, 60_000, 5000)
+        {
+            return Err("long GOP metadata");
+        }
+        let mut pending = 0;
+        for frame in 0..TOTAL {
+            let pts = loop {
+                pixels.fill(0);
+                match decoder.poll_frame(pixels).map_err(|_| "long GOP decode")? {
+                    Poll::Ready(Some(pts)) => break pts,
+                    Poll::Ready(None) => return Err("early long GOP EOF"),
+                    Poll::Pending => {
+                        pending += 1;
+                        // One yield after seek, then at most one per replayed frame.
+                        if mode != 8 || frame != SWITCH || pending > SWITCH + 1 {
+                            return Err("unexpected or unbounded long GOP replay");
+                        }
+                    }
+                }
+            };
+            if pts != (frame as u64 * 1000 + 30) / 60 {
+                println!("VIDEO long GOP mode={} frame={} pts={}", mode, frame, pts);
+                return Err("long GOP timestamp");
+            }
+            if frame >= SWITCH {
+                let actual = (pts, fingerprint(pixels));
+                if mode == 0 {
+                    tail[frame - SWITCH] = actual;
+                } else if tail[frame - SWITCH] != actual {
+                    return Err("long GOP software frame mismatch");
+                }
+            } else if mode == 8 && !pixels.iter().all(|&pixel| pixel == MODEL) {
+                return Err("long GOP missing model frame");
+            }
+        }
+        if decoder.poll_frame(pixels) != Ok(Poll::Ready(None)) {
+            return Err("long GOP expected EOF");
+        }
+        drop(decoder);
+        let expected = if mode == 0 { 1 } else { 1 + 281 * 100 + 10_000 };
+        if (model.counts)() != expected {
+            return Err("long GOP provider calls");
+        }
+        if mode == 8 {
+            if pending < 1 + SWITCH / 16 {
+                return Err("long GOP replay did not yield");
+            }
+            println!("VIDEO long GOP pending={} matched={}", pending, tail.len());
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let model = Model::load()?;
     let bytes = Arc::new(fs::read_to_vec(CLIP).map_err(|_| "read clip")?);
@@ -161,7 +230,7 @@ fn run() -> Result<()> {
             }
         }
     }
-    Ok(())
+    long_gop(&model, &mut pixels)
 }
 
 fn main() {

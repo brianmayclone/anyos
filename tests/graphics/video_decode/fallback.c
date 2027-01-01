@@ -28,9 +28,9 @@ static void *model_open(const VideoSource *source, VideoInfo *out) {
     if (mode == 0) return 0;
     out->width = mode == 1 ? WIDTH + 1 : WIDTH;
     out->height = HEIGHT;
-    out->fps_milli = 25000;
+    out->fps_milli = mode == 8 ? 60000 : 25000;
     out->reserved = 0;
-    out->duration_ms = 1000;
+    out->duration_ms = mode == 8 ? 5000 : 1000;
     frame = 0;
     return &frame;
 }
@@ -39,7 +39,7 @@ static int model_next(void *ctx, uint32_t *pixels, uint64_t capacity, uint64_t *
     counts += 100;
     if (ctx != &frame || !pixels || !pts_ms || capacity < PIXELS) return -1;
     if (mode == 5 && frame == 2) return 0;
-    if (mode == 2 || mode == 6 || frame == 2) {
+    if (mode == 2 || mode == 6 || frame == (mode == 8 ? 280u : 2u)) {
         /* Neither the partial image nor its timestamp should escape fallback. */
         pixels[0] = 0xffbadbad;
         pixels[PIXELS - 1] = 0xffbadbad;
@@ -47,7 +47,8 @@ static int model_next(void *ctx, uint32_t *pixels, uint64_t capacity, uint64_t *
         return -1;
     }
     for (unsigned i = 0; i < PIXELS; ++i) pixels[i] = 0xff123456;
-    *pts_ms = 40 * frame++;
+    *pts_ms = mode == 8 ? (frame * 1000 + 30) / 60 : 40 * frame;
+    ++frame;
     if (mode == 7) *pts_ms += 1; /* No such timestamp in the real clip. */
     return 1;
 }

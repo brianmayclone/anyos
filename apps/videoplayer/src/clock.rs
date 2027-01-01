@@ -4,6 +4,8 @@
 //! Two reusable decode slots. The decoder returns frames in presentation
 //! order, including delayed B-frames when the input packets are exhausted.
 
+use core::task::Poll;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Update {
     Wait,
@@ -114,13 +116,22 @@ impl Playback {
         !self.priming && self.pts.is_some()
     }
 
-    /// Decode into the slot which is not on screen. Keep a future frame
-    /// without presenting it early. Work is bounded per UI callback, even
-    /// when a long GOP must be decoded after a seek.
+    /// Compatibility entry for decoders that complete every request immediately.
+    #[allow(dead_code)]
     pub fn tick(
         &mut self,
         now: u32,
         mut next: impl FnMut(usize) -> Result<Option<u64>, ()>,
+    ) -> Result<Update, ()> {
+        self.tick_poll(now, |slot| next(slot).map(Poll::Ready))
+    }
+
+    /// Decode into the back slot. Retain future frames and yield on Pending
+    /// so the UI can handle input before trying the same slot again.
+    pub fn tick_poll(
+        &mut self,
+        now: u32,
+        mut next: impl FnMut(usize) -> Result<Poll<Option<u64>>, ()>,
     ) -> Result<Update, ()> {
         self.advance(now);
         if self.ended || (!self.playing && !self.priming) {
@@ -132,9 +143,16 @@ impl Playback {
                 break;
             }
             if self.pending.is_none() {
-                let Some(raw) = next(1 - self.front)? else {
-                    self.eof = true;
-                    break;
+                let raw = match next(1 - self.front)? {
+                    Poll::Ready(Some(raw)) => raw,
+                    Poll::Ready(None) => {
+                        self.eof = true;
+                        break;
+                    }
+                    // During seek, the most recent slot may still be preroll.
+                    Poll::Pending if self.priming => return Ok(Update::Wait),
+                    // A catch-up frame already selected this tick is presentable.
+                    Poll::Pending => break,
                 };
                 // Some containers, especially MPEG program streams, begin
                 // with a non-zero timestamp. Keep the offset across seeks.
