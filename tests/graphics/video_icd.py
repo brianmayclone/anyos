@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Build a diagnostic Windows graphics service for the standard VGA test."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -44,6 +45,18 @@ opt-level="s"
     return work / "graphics-service.exe"
 
 
+def cpu_fixture(work):
+    """Only for the private overlay. Never package this DLL with the probe."""
+    dll = work / "cpu.dll"
+    manifest = work / "cpu.json"
+    subprocess.run([*service.compiler(), "-shared", "-static", "-O2", "-s",
+                    "-I", work / "virglrenderer/src/venus", HERE / "video_icd/cpu.c",
+                    "-o", dll], check=True)
+    manifest.write_text(json.dumps({"file_format_version": "1.0.0", "ICD": {
+        "library_path": r".\cpu.dll", "api_version": "1.3.0"}}))
+    return [(path, "/System/var/wxe/drive_c/video-test/" + path.name) for path in (manifest, dll)]
+
+
 def check_guest(guest, output, exe):
     command = "wxe run /system/bin/graphics-video.exe "
     model = guest.command(command + "/video-check")
@@ -58,6 +71,15 @@ def check_guest(guest, output, exe):
     unknown = guest.command(command + "/video avcx 1234:5678 bad.json", expected_status=1)
     check(b"VIDEO invalid profile" in unknown and b"PROOF" not in unknown,
           "Unknown profile reached the manifest loader")
+    for name in ("avc", "og10"):
+        result = guest.command(command + f"/video {name} 1234:5678 C:/video-test/cpu.json",
+                               expected_status=1)
+        (output / f"service-cpu-{name}.log").write_bytes(result)
+        check(f"ICD {name} selected 1234:5678".encode() in result
+              and b"VIDEO fixture CPU inspected and instance destroyed" in result
+              and b"ICD FAIL no matching hardware adapter" in result and b"PROOF" not in result,
+              f"{name} did not reject and release the CPU through the manifest loader")
+    print("PASS service manifest, ICD negotiation, matching CPU rejection and cleanup")
     shutil.copyfile(exe, output / "graphics-video.exe")
     shutil.copyfile(exe.parent / "virglrenderer.txt", output / "virglrenderer.txt")
     digest = hashlib.sha256(exe.read_bytes()).hexdigest()

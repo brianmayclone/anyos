@@ -478,6 +478,10 @@ ein lokales Git-Repository mit dem festgelegten virglrenderer-Tag.
 Der Standard-VGA-Gast ruft `graphics-video.exe /video-check` mit einer
 lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft alle fünf Eingaben
 sowie die Ablehnung unbekannter Profile und relativer Manifestpfade ohne Treiberzugriff.
+Anschließend lädt der Dienst für `avc` und `og10` über ein JSON-Manifest
+eine lokal gebaute Test-DLL. Sie meldet einen CPU-Adapter mit der angeforderten
+Kennung `1234:5678`. Der Test verlangt die Abfrage der Geräteart, die Ablehnung
+und die Freigabe der Instanz. Die DLL bleibt im temporären Gast.
 Das Zielverzeichnis erhält das Programm und `service.sha256`.
 
 Nur nach Freigabe im isolierten Test mit vertrauenswürdigem installiertem

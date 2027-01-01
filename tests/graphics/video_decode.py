@@ -51,6 +51,7 @@ def run(args, work):
     if args.service:
         import video_icd
         diagnostic = video_icd.build(work / "service", work)
+        extra.extend(video_icd.cpu_fixture(diagnostic.parent))
         extra.append((diagnostic, "/System/bin/graphics-video.exe"))
     overlay(base, disk, [*extra, (native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
                          *files, *parser_only, *clips])
