@@ -625,8 +625,16 @@ Die Referenzliste und alle drei Referenzmengen enthalten nur ungültige
 Indizes (`0xff`). Es gelten die Grenzen des HEVC-Parsers, darunter nur
 eine zeitliche Ebene, keine Tiles und keine Skalierungslisten. Das Modell
 vergleicht beide Parameterblöcke mit unabhängig aus `trace_headers`
-erzeugten Referenzen. Die Übergabe der Testbilder an einen D3D11-Treiber
-steht noch aus.
+erzeugten Referenzen.
+
+Im Diagnosedienst führt `/video-check` die drei Schlüsselbilder durch
+die D3D11-Pufferübergabe an einen simulierten Videokontext. Dieser prüft
+bei der Rückgabe jedes Puffers dessen Inhalt gegen die Hostreferenz und
+bei der Übergabe die Deskriptoren. AVC verwendet vier Puffer, HEVC drei.
+Im zweiten Durchlauf fehlt dem Bitstrom-Puffer ein Byte. Er muss unverändert
+zurückgegeben werden und das Bild muss ohne `SubmitDecoderBuffers` enden.
+Die Obergrenze von 64 KiB pro Puffer gilt nur für dieses Modell. Die
+Übergabe der Testbilder an einen D3D11-Treiber steht noch aus.
 
 Nur das Modell prüft bislang das Zurücklesen einer einzelnen Ausgabefläche
 über eine Staging-Textur. Es vergleicht Y und die verschachtelten U/V-Werte

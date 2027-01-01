@@ -4,12 +4,20 @@
 
 // Synthetic ID3D11VideoContext. Exercise failures on the second buffer so
 // cleanup must distinguish a previously released buffer from a live one.
-enum SubmitCase { SM_OK, SM_BUSY, SM_GET, SM_NULL, SM_SHORT, SM_RELEASE, SM_SUBMIT, SM_END };
+enum SubmitCase { SM_OK, SM_BUSY, SM_GET, SM_NULL, SM_SHORT, SM_RELEASE, SM_SUBMIT, SM_END, SM_SHORT_FINAL };
 static Obj sm_ctx,sm_decoder,sm_view;
 static const Payload *sm_input;
 static U sm_count,sm_index,sm_case,sm_bad;
 static Q sm_trace;
-static unsigned char sm_bytes[16];
+#ifndef SM_CAPACITY
+#define SM_CAPACITY 16
+#endif
+static unsigned char sm_bytes[SM_CAPACITY];
+
+static int sm_short(U index) {
+    return (sm_case==SM_SHORT && index==1) ||
+           (sm_case==SM_SHORT_FINAL && index+1==sm_count);
+}
 
 static int sm_begin(Obj *self,Obj *decoder,Obj *view,U key_size,const void *key) {
     sm_trace=sm_trace*10+1;
@@ -25,8 +33,11 @@ static int sm_get(Obj *self,Obj *decoder,U type,U *size,void **data) {
         return -1;
     }
     if (sm_index==1 && sm_case==SM_GET) return -1;
-    for (U i=0;i<sizeof(sm_bytes);i++) sm_bytes[i]=0xa5;
-    *size=sm_index==1 && sm_case==SM_SHORT ? sm_input[sm_index].size-1 : sizeof(sm_bytes);
+    const Payload *p=&sm_input[sm_index];
+    // Ensure every expected byte, including zero padding, must be written.
+    for (U i=0;i<sizeof(sm_bytes);i++)
+        sm_bytes[i]=i<p->size ? (unsigned char)~p->data[i] : 0xa5;
+    *size=sm_short(sm_index) ? p->size-1 : sizeof(sm_bytes);
     *data=sm_index==1 && sm_case==SM_NULL ? 0 : sm_bytes;
     return 0;
 }
@@ -40,9 +51,12 @@ static int sm_release(Obj *self,Obj *decoder,U type) {
     }
     U index=sm_index++;
     const Payload *p=&sm_input[index];
-    U copied=index==1 && (sm_case==SM_NULL || sm_case==SM_SHORT) ? 0 : p->size;
-    for (U i=0;i<sizeof(sm_bytes);i++)
-        if (sm_bytes[i]!=(i<copied ? p->data[i] : 0xa5)) sm_bad=1;
+    int untouched=sm_short(index) || (index==1 && sm_case==SM_NULL);
+    for (U i=0;i<sizeof(sm_bytes);i++) {
+        unsigned char want=i<p->size ? p->data[i] : 0xa5;
+        if (untouched && i<p->size) want=(unsigned char)~want;
+        if (sm_bytes[i]!=want) sm_bad=1;
+    }
     return index==1 && sm_case==SM_RELEASE ? -1 : 0;
 }
 
@@ -68,17 +82,23 @@ static int sm_end(Obj *self,Obj *decoder) {
     return sm_case==SM_END ? -1 : 0;
 }
 
-static int sm_run(const Payload *input,U count,U fault,Q trace_wanted) {
-    sm_input=input;
+static int sm_check(const Payload *input,const Payload *expected,U count,U fault,Q trace_wanted) {
+    static void *methods[12]={[7]=sm_get,[8]=sm_release,[9]=sm_begin,[10]=sm_end,[11]=sm_submit};
+    sm_ctx.vt=methods;
+    sm_input=expected;
     sm_count=count;
     sm_case=fault;
     sm_trace=sm_bad=sm_index=0;
     int result=submit_picture(&sm_ctx,&sm_decoder,&sm_view,input,count);
+    sm_input=0;
     return !sm_bad && sm_trace==trace_wanted && result==(fault==SM_OK && trace_wanted!=0);
 }
 
+static int sm_run(const Payload *input,U count,U fault,Q trace_wanted) {
+    return sm_check(input,input,count,fault,trace_wanted);
+}
+
 static int submit_model(void) {
-    static void *methods[12]={[7]=sm_get,[8]=sm_release,[9]=sm_begin,[10]=sm_end,[11]=sm_submit};
     static const unsigned char bytes[]={0x11,0,0x33,0x45,0x56,0x67,0x78,0x89,0x9a};
     static const Payload full[]={{0,bytes,2},{4,bytes+1,3},{5,bytes+2,4},{6,bytes+3,6}};
     static const Payload brief[]={{0,bytes,2},{5,bytes+2,4},{6,bytes+3,6}};
@@ -87,7 +107,6 @@ static int submit_model(void) {
     static const Payload missing[]={{0,bytes,2},{5,0,4},{6,bytes+3,6}};
     // Trace digits: Begin, Get, Release, Submit, End are 1 through 5.
     static const Q traces[]={12323232345ULL,1,12325,123235,123235,123235,12323232345ULL,12323232345ULL};
-    sm_ctx.vt=methods;
     if (!sm_run(brief,3,SM_OK,123232345) || !sm_run(wrong,3,SM_OK,0)) return 0;
     if (!sm_run(empty,3,SM_OK,0) || !sm_run(missing,3,SM_OK,0)) return 0;
     for (U i=SM_OK;i<=SM_END;i++) {

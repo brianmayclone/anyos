@@ -172,8 +172,15 @@ opt-level="s"
                     "--manifest-path", work / "Cargo.toml", "--target-dir", work / "target",
                     "-Zbuild-std=core,alloc", "-Zbuild-std-features=compiler-builtins-mem"],
                    check=True, cwd=ROOT, env=env)
+    # Add the COM model to a private copy, leaving Cargo's cached archive untouched.
+    archive = work / "diagnostic.lib"
+    shutil.copyfile(work / "target" / target / "release/videoicd.lib", archive)
+    obj = work / "submit.obj"
+    subprocess.run([*service.compiler(), "-std=c11", "-Os", "-Wall", "-Wextra", "-Werror",
+                    "-Wno-unused-function", "-c", HERE / "video_icd/submit.c", "-o", obj], check=True)
+    subprocess.run(["llvm-ar", "rcs", archive, obj], check=True)
     service.program(service.compiler(), 4, work, work,
-                    video_probe=work / "target" / target / "release/videoicd.lib",
+                    video_probe=archive,
                     local_source=os.environ.get("ANYOS_VIRGL_SOURCE"))
     return work / "graphics-service.exe"
 
@@ -199,6 +206,8 @@ def check_guest(guest, output, exe):
     for name in ("avc", "hevc", "main10"):
         marker = f"ICD model {name} DXVA bytes=matched controls=matched decoded=0"
         check(marker.encode() in model, f"Missing DXVA packet comparison for {name}")
+        marker = f"ICD model {name} D3D11 submission=matched short=aborted decoded=0"
+        check(marker.encode() in model, f"Missing D3D11 transfer or cleanup check for {name}")
     for name in ("hevc", "main10"):
         marker = f"ICD model {name} DXVA picture=232 matched decoded=0"
         check(marker.encode() in model, f"Missing HEVC DXVA picture comparison for {name}")

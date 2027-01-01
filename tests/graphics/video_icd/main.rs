@@ -8,6 +8,7 @@ use libvideo_gpu::packet::DxvaPacket;
 use libvideo_gpu::{verify_avc_clip, verify_hevc_clip, verify_idr, Profile, Proof};
 use windows::print;
 mod model;
+mod submit;
 mod windows;
 
 type Result<T> = core::result::Result<T, &'static str>;
@@ -184,33 +185,47 @@ unsafe fn run(
                     "ICD model {} DXVA bytes=matched controls=matched decoded=0\n",
                     clip.name
                 ));
-            }
-            if clip.profile == Profile::AvcHigh && matches!(clip.kind, Input::Idr { .. }) {
-                let picture = Config::avcc(clip.config)?
-                    .idr(clip.input, 1)?
-                    .dxva_avc_picture(0, 1)?;
-                if &picture.parameters != fixture!("avc", ".picture") {
-                    return Err("DXVA AVC picture differs from FFmpeg reference");
-                }
-                if picture.matrix != [16; 224] {
-                    return Err("DXVA AVC matrix is not flat");
-                }
-                print("ICD model avc DXVA picture=1040 matrix=224 matched decoded=0\n");
-            }
-            if clip.profile != Profile::AvcHigh && matches!(clip.kind, Input::Idr { .. }) {
-                let expected = match clip.profile {
-                    Profile::HevcMain => fixture!("hevc", ".picture"),
-                    Profile::HevcMain10 => fixture!("main10", ".picture"),
-                    _ => return Err("unsupported HEVC fixture"),
-                };
-                let picture = Config::hvcc(clip.config)?
-                    .idr(clip.input, 1)?
-                    .dxva_hevc_picture(0, 1)?;
-                if &picture != expected {
-                    return Err("DXVA HEVC picture differs from FFmpeg reference");
+                if clip.profile == Profile::AvcHigh {
+                    let picture = Config::avcc(clip.config)?
+                        .idr(clip.input, 1)?
+                        .dxva_avc_picture(0, 1)?;
+                    if &picture.parameters != fixture!("avc", ".picture") {
+                        return Err("DXVA AVC picture differs from FFmpeg reference");
+                    }
+                    if picture.matrix != [16; 224] {
+                        return Err("DXVA AVC matrix is not flat");
+                    }
+                    submit::check([
+                        (0, &picture.parameters, fixture!("avc", ".picture")),
+                        (4, &picture.matrix, &[16; 224]),
+                        (5, &packet.controls, controls),
+                        (6, &packet.bytes, bytes),
+                    ])?;
+                    print("ICD model avc DXVA picture=1040 matrix=224 matched decoded=0\n");
+                } else {
+                    let expected = match clip.profile {
+                        Profile::HevcMain => fixture!("hevc", ".picture"),
+                        Profile::HevcMain10 => fixture!("main10", ".picture"),
+                        _ => return Err("unsupported HEVC fixture"),
+                    };
+                    let picture = Config::hvcc(clip.config)?
+                        .idr(clip.input, 1)?
+                        .dxva_hevc_picture(0, 1)?;
+                    if &picture != expected {
+                        return Err("DXVA HEVC picture differs from FFmpeg reference");
+                    }
+                    submit::check([
+                        (0, &picture, expected),
+                        (5, &packet.controls, controls),
+                        (6, &packet.bytes, bytes),
+                    ])?;
+                    print(&format!(
+                        "ICD model {} DXVA picture=232 matched decoded=0\n",
+                        clip.name
+                    ));
                 }
                 print(&format!(
-                    "ICD model {} DXVA picture=232 matched decoded=0\n",
+                    "ICD model {} D3D11 submission=matched short=aborted decoded=0\n",
                     clip.name
                 ));
             }
