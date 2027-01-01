@@ -5,6 +5,21 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import time
+
+
+def _wait_for_kvm(path="/dev/kvm", *, quiet=.5, longest=10):
+    """Each start and end of any VM makes udev set the rights of the device again. Without
+    the group kvm the user has none for up to two seconds. Wait until they stay."""
+    end = time.monotonic() + longest
+    since = time.monotonic()
+    while time.monotonic() < end:
+        if not os.access(path, os.R_OK | os.W_OK):
+            since = time.monotonic()
+        elif time.monotonic() - since >= quiet:
+            return True
+        time.sleep(.02)
+    return False    # QEMU says what is wrong.
 
 
 def _exec_linux(parent, command):
@@ -21,6 +36,10 @@ def _exec_linux(parent, command):
     # Death before prctl does not deliver a signal. Refuse to start orphaned.
     if os.getppid() != parent:
         raise SystemExit("VM launcher exited before exec")
+    if "-enable-kvm" in command:
+        _wait_for_kvm()
+        if os.getppid() != parent:
+            raise SystemExit("VM launcher exited before exec")
     # Undo the signal dispositions installed by this Python interpreter.
     for name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
         if hasattr(signal, name):

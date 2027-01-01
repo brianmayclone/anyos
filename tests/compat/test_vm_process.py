@@ -8,10 +8,11 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+import threading
 import unittest
 from unittest.mock import patch
 
-from vm_process import vm_process
+from vm_process import _wait_for_kvm, vm_process
 
 HERE = Path(__file__).resolve().parent
 SLEEPER = """
@@ -99,6 +100,25 @@ with vm_process(sys.argv[1:]) as child:
                     self.fail("guest survived its launcher")
             finally:
                 runner.kill()
+
+
+class KvmRightsTest(unittest.TestCase):
+    def test_waits_until_the_rights_stay(self):
+        with tempfile.NamedTemporaryFile() as device:
+            def gap():
+                time.sleep(.2)
+                os.chmod(device.name, 0)
+                time.sleep(.6)
+                os.chmod(device.name, 0o600)
+            thread = threading.Thread(target=gap)
+            start = time.monotonic()
+            thread.start()
+            self.assertTrue(_wait_for_kvm(device.name))
+            thread.join()
+            self.assertGreaterEqual(time.monotonic() - start, 1.25)
+
+    def test_gives_up_without_rights(self):
+        self.assertFalse(_wait_for_kvm("/nowhere/kvm", longest=.2))
 
 
 if __name__ == "__main__":
