@@ -4,8 +4,8 @@
 
 ## Stand am 01.01.2027
 
-200 Produkte ausgewählt. Einzelversuche für 19 Produkte (R001–017, R021 und R038),
-davon 17 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
+200 Produkte ausgewählt. Einzelversuche für 20 Produkte (R001–017, R021, R038 und R050),
+davon 18 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
 40 zusätzlichen Firefox-Prüfungen sind offen. Die [gemeinsame Alltagsreihe](../everyday-80.md)
 zählt getrennt und verwendet eine einzige fortlaufende Installation.
 
@@ -33,6 +33,24 @@ zählt getrennt und verwendet eine einzige fortlaufende Installation.
 | R017 | admin | Surf | CutePDF Writer 4.0, PE32 EXE | ja | nein | ? | ? | ? | CuteWriter.exe, 7813952 Bytes. ShellExecuteEx verweigert Zugriff mit Code 5 [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 | R021 | admin | Surf | VS Code User x64 1.151.1 | ja | ? | ? | ? | ? | 261851472 Bytes. Lizenzdialog zeigt RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). |
 | R038 | admin | Surf | gVim 9.2.1600 x64, PE32-Setup | ja | ? | ? | ? | ? | 0.7.10701, im Finder geöffnet. Englisch gewählt, am Lizenzdialog abgebrochen. ZIP separat geprüft. |
+| R050 | admin | Surf | SumatraPDF 3.6.1 x64 EXE | ja | ja | ja | ja | ja | 0.7.10701. Beim zweiten Start war die PDF wieder offen. Nach dem Entfernen blieben der Programmordner und eine temporäre Batchdatei. |
+
+**R050 auf 0.7.10701.** Surf lud den Installer von der Herstellerseite
+(11 075 960 Bytes, SHA-256
+`1eee71cccd2ea6e94d5bcea54ee2f759844da3e1a0ee2f6045035b1d17b94381`).
+Nach der Installation aus dem Finder öffnete das Programm die
+[Testdatei des W3C](https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf)
+aus Downloads. Nach Schließen und erneutem Start über das Appmenü war
+„Dummy PDF file“ schon vor Strg+O sichtbar. Auch die erneute Auswahl
+derselben Datei gelang. Beide Programmstarts endeten mit Status 0.
+Seiten- und Suchfeld blieben schwarz ([#3022](https://github.com/brianmayclone/anyos/issues/3022)).
+
+Nach der Deinstallation über die Einstellungen fand die App-Suche
+keinen Treffer. Auf der ausgeschalteten Platte fehlten beide Starter,
+die EXE und die drei geprüften DLLs. Der Programmordner und
+`sumatra-self-del.bat` (123 Bytes) blieben zurück. Das Skript endete
+mit Status 1. Der [Nachtest mit neuerer WXE](README.md#removing-sumatrapdf-from-settings)
+zählt getrennt.
 
 R038, [offizielle Ausgabe 9.2.1600](https://github.com/vim/vim-win32-installer/releases/tag/v9.2.1600).
 Surf hat die beiden Dateien über die direkten Projektlinks geladen. Nach dem Herunterfahren
