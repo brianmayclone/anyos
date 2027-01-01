@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Exercise the probe's COM calls without creating a device or decoding pixels.
 #include "windows_video_output.h"
-#include "windows_video_readback.h"
+#include "windows_video_idr.h"
 
 enum Scenario {
     READY, TEXTURE_FAILED, TEXTURE_NULL, VIEW_FAILED, VIEW_NULL
@@ -97,6 +97,7 @@ enum ReadCase { MATCH, BAD_Y, BAD_U, BAD_V, BUSY, SHORT_PITCH, NULL_DATA,
                 CROP, CROP_BAD, TRANSIENT, PERMANENT, MAP_ERROR, ARRAY_LAYER };
 static Obj read_device,context,source,staging;
 static U read_case,steps,unit,maps,pauses,flushes,source_layer,creates;
+static U array_pitch=16;
 static unsigned char padded[6*16],tight[6*8];
 
 static int stage_create(Obj *self,const Texture *t,const void *data,Obj **out) {
@@ -144,7 +145,7 @@ static int stage_map(Obj *self,Obj *resource,U sub,U mode,U flags,Mapped *out) {
         return (int)0x887a000a;
     if (read_case==MAP_ERROR) return (int)0x887a0005;
     out->data=read_case==NULL_DATA ? 0 : padded;
-    out->row_pitch=read_case==SHORT_PITCH ? 4*unit-1 : 16;
+    out->row_pitch=read_case==SHORT_PITCH ? 4*unit-1 : array_pitch;
     out->depth_pitch=sizeof(padded);
     return 0;
 }
@@ -203,6 +204,126 @@ static int array_model(const Desc *desc) {
     return 1;
 }
 
+// Exercise non-alternating reconstruction layers, including the last
+// representable DPB surface. The source remains a 4x4 coded array.
+static int hevc_array_model(void) {
+    const Codec *codec=&codecs[unit];
+    Desc desc={codec->id,4,4,codec->format};
+    static const U layers[][2]={{4,0},{4,3},{4,1},{4,2},{4,0},{16,15},{16,16},{17,0},{0,0}};
+    read_case=ARRAY_LAYER;
+    for (U i=0;i<sizeof(layers)/sizeof(*layers);i++) {
+        U count=layers[i][0];
+        source_layer=layers[i][1];
+        steps=maps=pauses=flushes=creates=0;
+        int ok=check_layer(&read_device,&context,&source,&desc,tight,24*unit,
+                           4,4,stage_pause,count,source_layer);
+        if (count>16 || source_layer>=count) {
+            if (ok || creates || steps || maps || pauses || flushes) return 0;
+        } else if (ok!=1 || creates!=1 || steps!=5 || maps!=1 || pauses || flushes!=1) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// A 2x2 crop needs four bytes per visible row, but the coded P010 row
+// still requires eight. Even an invalid pitch describes matching visible
+// bytes here, so pixel mismatch cannot conceal a missing pitch check.
+static int p010_pitch_model(void) {
+    Desc desc={codecs[2].id,4,4,104};
+    static const U pitches[]={6,8,9,10,14};
+    static const unsigned char pixels[]={0,1,64,2,128,3,192,4,0,5,64,6};
+    read_case=ARRAY_LAYER;
+    source_layer=3;
+    for (U i=0;i<sizeof(pitches)/sizeof(*pitches);i++) {
+        array_pitch=pitches[i];
+        for (U b=0;b<sizeof(padded);b++) padded[b]=0xad;
+        for (U row=0;row<3;row++) {
+            U offset=(row==2 ? 4 : row)*array_pitch;
+            for (U b=0;b<4;b++)
+                padded[offset+b]=pixels[row*4+b] | (b%2 ? 0 : 63);
+        }
+        steps=maps=pauses=flushes=creates=0;
+        int ok=check_layer(&read_device,&context,&source,&desc,pixels,sizeof(pixels),
+                           2,2,stage_pause,4,source_layer);
+        if (ok!=(array_pitch>=8 && !(array_pitch&1)) || creates!=1 || steps!=5 ||
+            maps!=1 || pauses || flushes!=1) {
+            VALUE("P010 pitch model failed",array_pitch);
+            return 0;
+        }
+    }
+    array_pitch=16;
+    return 1;
+}
+
+static int hevc_payload_model(void) {
+    static unsigned char picture[232], stream[128]={0,0,1,38,1};
+    unsigned char controls[10]={0,0,0,0,128};
+    Payload parts[]={{0,picture,sizeof(picture)},{5,controls,10},{6,stream,sizeof(stream)}};
+    if (!valid_picture(parts,3)) return 0;
+    for (U i=0;i<sizeof(controls);i++) {
+        controls[i]^=1;
+        if (valid_picture(parts,3)) return 0;
+        controls[i]^=1;
+    }
+    parts[2].size--;
+    return !valid_picture(parts,3);
+}
+
+// Feed the layer validator packed picture descriptors only. A compact
+// reference-set index of zero can point at any previously written layer.
+static int hevc_reference_model(void) {
+    static unsigned char pictures[13][232];
+    static Payload input[13*3];
+    static const unsigned char layer[13]={0,3,1,2,0,2,3,1,2,3,0,1,3};
+    U count=0;
+    for (U i=0;i<13;i++) {
+        unsigned char *p=pictures[i];
+        p[6]=layer[i];
+        p[7]=3;
+        p[120]=(unsigned char)i;
+        for (U j=124;j<139;j++) p[j]=0xff;
+        for (U j=200;j<224;j++) p[j]=0xff;
+        if (i) {
+            p[124]=layer[i-1];
+            p[140]=(unsigned char)(i-1);
+            p[200]=0;
+        }
+        input[3*i].type=0;
+        input[3*i].size=232;
+        input[3*i].data=p;
+    }
+    if (!hevc_layers(input,&count) || count!=4) return 0;
+    // Keep POC 0 inactive in the second picture, then use it from index 1.
+    pictures[1][200]=0xff;
+    pictures[2][125]=0;
+    pictures[2][201]=1;
+    if (!hevc_layers(input,&count) || count!=4) return 0;
+    pictures[1][200]=0;
+    pictures[2][125]=pictures[2][201]=0xff;
+    // Change one field at a time: unknown layer, stale POC after reuse,
+    // inconsistent array extent, bad reconstruction or reference-set index.
+    static const unsigned char bad[][3]={
+        {1,124,2},{5,140,0},{5,143,1},{12,7,2},{12,6,4},{12,124,4},
+        {2,200,3},{2,208,1},{2,208,0},{2,216,0},{1,125,0},{1,6,0}
+    };
+    for (U i=0;i<sizeof(bad)/sizeof(*bad);i++) {
+        unsigned char *value=&pictures[bad[i][0]][bad[i][1]];
+        unsigned char saved=*value;
+        *value=bad[i][2];
+        if (hevc_layers(input,&count)) {
+            VALUE("HEVC invalid layer case accepted",i);
+            return 0;
+        }
+        *value=saved;
+    }
+    input[36].size=231;
+    if (hevc_layers(input,&count)) return 0;
+    input[36].size=232;
+    input[36].type=5;
+    return !hevc_layers(input,&count);
+}
+
 static int readback_model(void) {
     static void *dev[6]={[5]=stage_create};
     static void *ctx[112]={[14]=stage_map,[15]=stage_unmap,[46]=stage_region,
@@ -241,7 +362,8 @@ static int readback_model(void) {
             VALUE("array model failed layer",source_layer);
             return 0;
         }
-        if (!cropped_model(&desc)) return 0;
+        if (!hevc_array_model() || !cropped_model(&desc)) return 0;
+        if (unit==2 && !p010_pitch_model()) return 0;
     }
     return 1;
 }
@@ -288,6 +410,12 @@ void mainCRTStartup(void) {
     }
     LOG("readback model PASS decoded=0");
     LOG("array model PASS decoded=0");
+    if (!hevc_payload_model() || !hevc_reference_model()) {
+        LOG("HEVC reference model failed");
+        ExitProcess(1);
+        return;
+    }
+    LOG("HEVC array and P010 pitch model PASS decoded=0");
     if (!submit_model()) {
         LOG("submission model failed");
         ExitProcess(1);

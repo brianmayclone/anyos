@@ -643,8 +643,7 @@ die Texturebenen und Bildordnungswerte in `RefPicList` und
 auf diese Tabelle. Sie enthält auch Bilder, die erst später wieder benötigt
 werden. Nach einem Sprung entfällt der Auftrag für unterdrückte RASL-Bilder.
 Der native Gasttest prüft die Tabellen für `og8` und `og10` mit je 13 Bildern
-gegen die Referenzwerte des Hosts. Er übergibt diese Folgen noch keinem
-D3D11-Gerät.
+gegen die Referenzwerte des Hosts.
 
 Im Diagnosedienst führt `/video-check` die drei Schlüsselbilder durch
 die D3D11-Pufferübergabe an einen simulierten Videokontext. Dieser prüft
@@ -675,6 +674,19 @@ Ein Fehler beendet den Versuch. Für einen erfolgreichen Lauf müssen
 `frames=19 matched=350208 decoded=1` und der Rückgabewert 0 vorliegen.
 Das Modell prüft die Kopieraufrufe für beide Ebenen und lehnt einen
 ungültigen Index vor dem Anlegen der Staging-Textur ab.
+
+Für HEVC Main und Main10 gibt es im selben Diagnosedienst die Aufrufe
+`graphics-video.exe /video-d3d11 og8 10de:2b85` und
+`graphics-video.exe /video-d3d11 og10 10de:2b85` in getrennten Prozessen.
+Vor der Adapterwahl prüft der Dienst alle 39 Puffer, die Referenzebenen
+und die Anzeigereihenfolge. Die FFmpeg-Referenzen in NV12 oder P010
+liegen in Dekodierreihenfolge vor. Der Dienst gleicht sie anhand der
+Bildnummern mit den planaren Bildern in Anzeigereihenfolge ab.
+Nach jedem Auftrag liest er die aktuelle Ebene der Textur zurück und
+vergleicht alle sichtbaren Werte. Erfolg erfordert Rückgabewert 0 und
+`frames=13 matched=239616 decoded=1`. Das Modell prüft zusätzlich
+veraltete Referenzen, zu kurze Puffer und ungültige Zeilenabstände.
+Es meldet immer `decoded=0`.
 
 Der Einzelbildvergleich liest die 128 × 96 große Textur über eine Staging-Textur
 zurück. Er vergleicht alle 17 766 sichtbaren Y-, U- und V-Werte im

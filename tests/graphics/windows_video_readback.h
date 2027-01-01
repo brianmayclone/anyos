@@ -2,6 +2,7 @@
 #pragma once
 #include "windows_video_output.h"
 
+enum { MAX_VIDEO_LAYERS=16 };
 typedef struct { void *data; U row_pitch,depth_pitch; } Mapped;
 _Static_assert(sizeof(Mapped)==16, "Win64 D3D11_MAPPED_SUBRESOURCE");
 
@@ -32,7 +33,7 @@ static int check_layer(Obj *device,Obj *context,Obj *source,const Desc *desc,
                           U layers,U layer) {
     if (!device || !context || !source || !desc || !reference ||
         !width || !height || ((width|height)&1) || width>desc->width || height>desc->height ||
-        ((desc->width|desc->height)&1) || layer>=layers || layers>2 ||
+        ((desc->width|desc->height)&1) || layer>=layers || layers>MAX_VIDEO_LAYERS ||
         desc->width>16384 || desc->height>16384 ||
         (desc->format!=103 && desc->format!=104)) return 0;
     U step=desc->format==104 ? 2 : 1;

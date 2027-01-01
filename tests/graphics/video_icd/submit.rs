@@ -6,6 +6,8 @@ use alloc::{format, vec::Vec};
 use core::marker::PhantomData;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+pub(super) mod hevc;
+
 static IN_USE: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
@@ -206,20 +208,29 @@ fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32) -> Result
 #[no_mangle]
 pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32) -> i32 {
     let selected = selector.checked_sub(1).and_then(|i| CLIPS.get(i as usize));
-    let Some(clip) = selected.filter(|clip| !matches!(clip.kind, Input::Hevc(_))) else {
+    let Some(clip) = selected else {
         print("D3D11 invalid fixture\nD3D11 FAIL decoded=0\n");
         return 1;
     };
-    let result = if let Input::AvcChain(reference) = clip.kind {
-        test_chain(clip, reference, vendor, device)
-    } else {
-        test(clip, vendor, device)
+    let result = match clip.kind {
+        Input::Hevc(order, planes) => hevc::run(clip, order, planes, Some((vendor, device))),
+        Input::AvcChain(reference) => test_chain(clip, reference, vendor, device),
+        Input::Idr { .. } => test(clip, vendor, device),
     };
     if let Err(reason) = result {
         print(&format!("D3D11 error={}\nD3D11 FAIL decoded=0\n", reason));
         return 1;
     }
-    if matches!(clip.kind, Input::AvcChain(_)) {
+    if matches!(clip.kind, Input::Hevc(..)) {
+        print(&format!(
+            "D3D11 PROOF {} {:04x}:{:04x} frames={} matched={} decoded=1\n",
+            clip.name,
+            vendor,
+            device,
+            hevc::FRAMES,
+            hevc::SAMPLES
+        ));
+    } else if matches!(clip.kind, Input::AvcChain(_)) {
         print(&format!(
             "D3D11 PROOF {} {:04x}:{:04x} frames={} matched={} decoded=1\n",
             clip.name, vendor, device, CHAIN_FRAMES, CHAIN_SAMPLES

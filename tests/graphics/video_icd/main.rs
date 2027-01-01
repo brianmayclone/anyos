@@ -43,7 +43,7 @@ enum Input {
         controls: &'static [u8],
         tight: &'static [u8],
     },
-    Hevc(&'static [u8]),
+    Hevc(&'static [u8], &'static [u8]),
     AvcChain(&'static [u8]),
 }
 
@@ -91,7 +91,7 @@ macro_rules! clip {
             $profile,
             ".gop",
             ".planar",
-            Input::Hevc(fixture!($name, ".order"))
+            Input::Hevc(fixture!($name, ".order"), fixture!($name, ".planes"))
         )
     };
 }
@@ -154,7 +154,7 @@ impl Clip {
                 self.planar,
             ),
             // Only the HEVC fixtures prefix lengths with NAL type and RASL metadata.
-            Input::Hevc(order) => verify_hevc_clip(
+            Input::Hevc(order, _) => verify_hevc_clip(
                 entry,
                 self.profile,
                 vendor,
@@ -240,6 +240,13 @@ unsafe fn run(
                     clip.name
                 ));
             }
+            if let Input::Hevc(order, planes) = clip.kind {
+                submit::hevc::run(clip, order, planes, None)?;
+                print(&format!(
+                    "ICD model {} D3D11 frames=13 order=matched short=aborted decoded=0\n",
+                    clip.name
+                ));
+            }
             if matches!(clip.kind, Input::AvcChain(_)) {
                 // Remove frame 15 before the wrap. Even a loader with no
                 // adapters must see a framing error before enumeration.
@@ -278,7 +285,7 @@ unsafe fn run(
         .ok_or("invalid clip")?;
     let (frames, samples) = match clip.kind {
         Input::Idr { .. } => (1, 126 * 94 * 3 / 2),
-        Input::Hevc(_) => (13, 13 * 128 * 96 * 3 / 2),
+        Input::Hevc(..) => (13, 13 * 128 * 96 * 3 / 2),
         Input::AvcChain(_) => (19, 19 * 128 * 96 * 3 / 2),
     };
     let name = clip.name;
