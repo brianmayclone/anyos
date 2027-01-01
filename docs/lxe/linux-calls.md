@@ -1,6 +1,6 @@
 # Linux calls missing from LXE
 
-Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 272 entries, 113 missing entries.
+Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 274 entries, 111 missing entries.
 Two more calls always return `ENOSYS`. An entry only counts a route through
 `dispatch_checked`. Individual arguments, flags and restrictions may still change
 the result. This count excludes i386, x32 and the private LXE extensions.
@@ -77,6 +77,16 @@ The restricted namespace keeps its existing syscall filter.
 `tests/compat/linux_readahead.c` checks descriptor errors, contents and file
 position. The `vfs_readahead` kernel tests cover range selection.
 
+## Pipe transfers
+
+`splice` and `tee` transfer a prefix between two Linux stream pipes or FIFOs.
+Only `splice` removes the transferred bytes from the input. A single call
+can return a short count, up to 64 KiB. Pipe offsets return `ESPIPE`.
+File and socket splice and packet pipes still return `ENOSYS`.
+Run `tests/compat/linux_i386.py` to check both ABIs with `linux_splice.c`.
+With Python 3.10 or later, run `linux_splice_python.py` inside LXE to check
+`os.splice` with short reads, a nonblocking destination and end of input.
+
 ## Scheduling interval
 
 `sched_rr_get_interval` reports one scheduler tick for OTHER and BATCH.
@@ -101,7 +111,7 @@ numbers still assigned in the headers.
 |---|---|---|
 | Processes by descriptor | `pidfd_send_signal` (424), `pidfd_getfd` (438), `process_madvise` (440), `process_mrelease` (448) | pidfd_open now supports polling for exit and reap |
 | Paths | `name_to_handle_at` (303), `open_by_handle_at` (304) | File handles still missing |
-| Moving data | `splice` (275), `tee` (276), `vmsplice` (278), `cachestat` (451) | File and pipe operations |
+| Moving data | `vmsplice` (278), `cachestat` (451) | File and pipe operations |
 | Waiting | `futex_waitv` (449), `futex_wake` (454), `futex_wait` (455), `futex_requeue` (456) | For games |
 | Asynchronous files | `io_setup` (206), `io_destroy` (207), `io_getevents` (208), `io_submit` (209), `io_cancel` (210), `io_pgetevents` (333), `io_uring_setup` (425), `io_uring_enter` (426), `io_uring_register` (427) | Needs a separate design |
 | Debugging | `ptrace` (101), `perf_event_open` (298), `kcmp` (312), `uretprobe` (335), `uprobe` (336) | Separate design for ptrace |

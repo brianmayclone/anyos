@@ -101,6 +101,8 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_SYNC => "sync",
         LINUX_SYS_SWAPON => "swapon",
         LINUX_SYS_SWAPOFF => "swapoff",
+        LINUX_SYS_SPLICE => "splice",
+        LINUX_SYS_TEE => "tee",
         LINUX_SYS_SYNC_FILE_RANGE => "sync_file_range",
         LINUX_SYS_FALLOCATE => "fallocate",
         LINUX_SYS_SYNCFS => "syncfs",

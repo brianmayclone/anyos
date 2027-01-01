@@ -9,6 +9,8 @@
 //!   `PIPES`, matching the TCP receive path's missed-wakeup fix.
 //! - Never hold the lock during `serial_println!` or `schedule()`.
 
+pub(crate) mod transfer;
+
 use super::watch::{notify, Source};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, collections::VecDeque, sync::Arc, vec::Vec};
