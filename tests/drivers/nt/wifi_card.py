@@ -13,6 +13,7 @@ import argparse
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,15 +33,28 @@ MEMORY = 3072
 CARDS = {"mt7921": (lambda t: MediaTek(0x7961, t), "14C3:7961"),
          "mt7922": (lambda t: MediaTek(0x7922, t), "14C3:7922"),
          "ac9260": (Intel9260, "8086:2526")}
-NOTED = re.compile(rb"NT driver|NT |PANIC|panicked|EXCEPTION|driver stays|\[wlan|wifi", re.I)
+NOTED = re.compile(rb"NT driver|NT |PANIC|panicked|EXCEPTION|FATAL|WLAN|mt79|wifi", re.I)
+
+
+def settings(inf, config, work):
+    """What an installation from the INF file sets for this card, read by the same library as in anyOS."""
+    library, reader = work / "liblibinf.rlib", work / "inf_values"
+    build = ["rustc", "--edition", "2021", "-O"]
+    subprocess.run([*build, "--crate-type", "rlib", "--crate-name", "libinf", "-o", library,
+                    HERE.parents[2] / "libs/libinf/src/lib.rs"], check=True)
+    subprocess.run([*build, "--extern", f"libinf={library}", "-o", reader, HERE / "inf_values.rs"], check=True)
+    numbers = struct.unpack_from("<HH", config) + struct.unpack_from("<HH", config, 0x2c) + (config[8],)
+    text = subprocess.run([reader, inf, *(f"{n:x}" for n in numbers)], check=True, capture_output=True, text=True).stdout
+    return "".join(line + "\n" for line in text.splitlines() if line.startswith("value="))
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--card", choices=CARDS, required=True)
-    cli.add_argument("--package", type=Path, required=True)
-    cli.add_argument("--image", required=True)
+    cli.add_argument("--package", type=Path, required=True, help="folder with the driver and its firmware")
+    cli.add_argument("--image", help="the driver; without it the one of anyOS gets the files")
     cli.add_argument("--files", default="*.bin", help="what the driver loads from its folder")
+    cli.add_argument("--inf", type=Path, help="INF file whose settings the driver gets")
     cli.add_argument("--base", type=Path, required=True)
     cli.add_argument("--kernel", type=Path, required=True)
     cli.add_argument("--output", type=Path, required=True)
@@ -51,15 +65,19 @@ def main():
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
     make, ids = CARDS[args.card]
-    (work / "driver.conf").write_text(
-        f"service={args.card}\nimage={args.image}\nclass=ndis\nreplace=yes\ntrace={args.trace}\nmatch={ids}\n")
-    folder = f"/System/Drivers/nt/{args.card}/"
-    wanted = [args.package / args.image, *sorted(args.package.glob(args.files))]
+    wanted = sorted(args.package.glob(args.files))
+    folder = "/System/Drivers/wifi/"
+    if args.image:
+        (work / "driver.conf").write_text(
+            f"service={args.card}\nimage={args.image}\nclass=ndis\nreplace=yes\ntrace={args.trace}\nmatch={ids}\n"
+            + (settings(args.inf, make(None).config, work) if args.inf else ""))
+        folder = f"/System/Drivers/nt/{args.card}/"
+        wanted += [args.package / args.image, work / "driver.conf"]
     flat, disk, log = work / "kernel.bin", work / "vm.qcow2", work / "guest.log"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     disk.unlink(missing_ok=True)
     base = args.base.resolve(strict=True)
-    overlay(base, disk, [(work / "driver.conf", folder + "driver.conf"), (flat, "/System/kernel.bin"),
+    overlay(base, disk, [(flat, "/System/kernel.bin"),
                          *((f, folder + f.name) for f in wanted)])
     inject_esp_kernel(base / DISK, disk, flat)
     short = Path(tempfile.mkdtemp())
