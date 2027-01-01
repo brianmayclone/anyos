@@ -409,6 +409,7 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     TlsChain *built = tls_find(chain, 1);
     if (built) return chain_policy(built, (u32)policy, flags, out);
     int valid = 0, root_kind = AUTH_VENDOR;
+    u32 root = 0;
     lock();
     for (u32 i = 0; i < MAX_STATES; i++) {
         const State *state = &states[i];
@@ -416,8 +417,11 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
         if (v && chain == &v->chain) {
             u8 digest[32];
             view_hash(state, digest);
-            root_kind = state->root_kind;
             valid = !memcmp(state->digest, digest, sizeof digest);
+            if (valid) {
+                root_kind = state->root_kind;
+                root = v->simple.count - 1;
+            }
             break;
         }
     }
@@ -429,7 +433,7 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     // CHECK_APPLICATION_ROOT asks for Microsoft Root CA 2011 instead.
     // The function result signals whether the policy could be evaluated.
     if (policy == 7 && root_kind != (flags & 0x20000u ? AUTH_MICROSOFT_2011 : AUTH_MICROSOFT))
-        *out = (PolicyResult){out->size, AUTH_UNTRUSTED_ROOT, 0, 2, 0};
+        *out = (PolicyResult){out->size, AUTH_UNTRUSTED_ROOT, 0, root, 0};
     else
         *out = (PolicyResult){out->size, 0, UINT32_MAX, UINT32_MAX, 0};
     return 1;

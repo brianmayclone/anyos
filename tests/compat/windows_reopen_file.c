@@ -56,6 +56,7 @@ void start(void) {
     CHECK(ReadFile(reader, text, 8, &n, 0) && n == 7 && text[0] == 'c' && text[6] == 't');
     CHECK(ReOpenFile(reader, WRITE, 3, 0) == NONE && GetLastError() == 32);
     CHECK(ReOpenFile(reader, READ, 3, 1) == NONE && GetLastError() == 87);
+    CHECK(ReOpenFile(reader, 0x10000, 7, 0x04000000) == NONE && GetLastError() == 50);
     CHECK(CloseHandle(reader));
 
     // It is the same file under its new name.
@@ -65,7 +66,12 @@ void start(void) {
     CHECK(other != NONE && CloseHandle(other));
     H again = ReOpenFile(reader, READ, 7, 0);
     CHECK(again != NONE && ReadFile(again, text, 8, &n, 0) && n == 7);
-    CHECK(CloseHandle(again) && CloseHandle(reader) && DeleteFileW(PATH) && DeleteFileW(MOVED));
+    CHECK(CloseHandle(again) && CloseHandle(reader));
+
+    // A deleted file has no name any more. Another one in its place is not it.
+    reader = CreateFileW(MOVED, READ, 7, 0, 3, 0, 0);
+    CHECK(reader != NONE && DeleteFileW(MOVED) && MoveFileExW(PATH, MOVED, 0));
+    CHECK(ReOpenFile(reader, READ, 7, 0) == NONE && CloseHandle(reader) && DeleteFileW(MOVED));
     CHECK(ReOpenFile((H)(uintptr_t)0x7ffc, READ, 3, 0) == NONE && GetLastError() == 6);
     ExitProcess(0);
 }
