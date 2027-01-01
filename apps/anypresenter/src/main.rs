@@ -22,6 +22,7 @@ mod paint;
 mod play;
 mod safety;
 mod show;
+mod speaker;
 mod start;
 
 use alloc::string::String;

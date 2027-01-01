@@ -26,7 +26,7 @@ numbered! {
     BOLD ITALIC UNDERLINE STRIKE LEFT CENTRE RIGHT JUSTIFY BULLETS NUMBERS INDENT OUTDENT
     FRONT FORWARD BACKWARD BACK GROUP UNGROUP
     ALIGN_LEFT ALIGN_CENTRE ALIGN_RIGHT ALIGN_TOP ALIGN_MIDDLE ALIGN_BOTTOM SPREAD_ACROSS SPREAD_DOWN
-    SHOW SHOW_HERE
+    SHOW SHOW_HERE SPEAKER
     LIST NOTES INSPECTOR ZOOM_IN ZOOM_OUT FULL_SIZE FIT
 }
 
@@ -58,7 +58,7 @@ pub fn menu(win: &ui::Window) -> ui::MenuBar {
             (ALIGN_LEFT, "Align Left Edges", ""), (ALIGN_CENTRE, "Align Centers", ""), (ALIGN_RIGHT, "Align Right Edges", ""), (ALIGN_TOP, "Align Top Edges", ""),
             (ALIGN_MIDDLE, "Align Middles", ""), (ALIGN_BOTTOM, "Align Bottom Edges", ""), LINE, (SPREAD_ACROSS, "Distribute Horizontally", ""),
             (SPREAD_DOWN, "Distribute Vertically", ""), LINE, (GROUP, "Group", "Ctrl+G"), (UNGROUP, "Ungroup", "Ctrl+Shift+G")]),
-        ("Slide Show", &[(SHOW, "From Beginning", "F5"), (SHOW_HERE, "From Current Slide", "Shift+F5")]),
+        ("Slide Show", &[(SHOW, "From Beginning", "F5"), (SHOW_HERE, "From Current Slide", "Shift+F5"), (SPEAKER, "With Speaker View", "Alt+F5")]),
         ("View", &[(LIST, "Show or Hide Slides", ""), (NOTES, "Show or Hide Notes", ""), (INSPECTOR, "Show or Hide Inspector", ""), LINE, (ZOOM_IN, "Zoom In", "Ctrl++"),
             (ZOOM_OUT, "Zoom Out", "Ctrl+-"), (FULL_SIZE, "Actual Size", "Ctrl+0"), (FIT, "Fit Slide", "Ctrl+9")]),
     ];
@@ -127,8 +127,9 @@ pub fn run(id: u32) {
         PRINT => return files::print(),
         QUIT => return files::unless_unsaved(crate::safety::quit),
         PICTURE => return insert::picture(),
-        SHOW => return show::begin(0),
-        SHOW_HERE => return show::begin(a.desk.place()),
+        SHOW => return show::begin(0, false),
+        SHOW_HERE => return show::begin(a.desk.place(), false),
+        SPEAKER => return show::begin(a.desk.place(), true),
         LIST => a.list.toggle(),
         NOTES => a.notes.toggle(),
         INSPECTOR => a.inspector.toggle(),
@@ -261,7 +262,7 @@ fn zoom(larger: bool) {
 pub fn of_key(e: &ui::KeyEvent, slide: bool) -> Option<u32> {
     let letter = char::from_u32(e.char_code).unwrap_or(' ').to_ascii_lowercase();
     if e.keycode == ui::KEY_F5 {
-        return Some(if e.shift() { SHOW_HERE } else { SHOW });
+        return Some(if e.alt() { SPEAKER } else if e.shift() { SHOW_HERE } else { SHOW });
     }
     if !e.ctrl() || e.alt() {
         return Some(DELETE).filter(|_| slide && matches!(e.keycode, ui::KEY_BACKSPACE | ui::KEY_DELETE));

@@ -12,6 +12,7 @@ use libslides::{change, Desk, Transition};
 use libtypeset::slides::Slides;
 
 use crate::play::Running;
+use crate::speaker::Speaker;
 use crate::{app, changed, paint};
 
 /// The pointer goes away after this time without a move.
@@ -37,7 +38,11 @@ struct Coming {
 }
 
 pub struct Show {
+    /// Has the keys and fills the first display.
     win: ui::Window,
+    /// The second display, for the audience.
+    stage: Option<ui::Window>,
+    speaker: Option<Speaker>,
     canvas: ui::Canvas,
     /// Places of the slides that are not skipped.
     order: Vec<usize>,
@@ -57,6 +62,8 @@ pub struct Show {
     clicks: usize,
     running: Option<Running>,
     size: (usize, usize),
+    /// The place whose notes the speaker sees.
+    told: Option<usize>,
     /// Digits of the number of a slide.
     number: usize,
     moved: (i32, i32, u32),
@@ -65,7 +72,18 @@ pub struct Show {
     over: bool,
 }
 
-pub fn begin(from: usize) {
+/// A window for the audience beside the display of the speaker. It never gets the keys,
+/// as another active window ends full screen.
+fn stage(screen: &ui::Screen) -> ui::Window {
+    let flags = ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_ACTIVATE | ui::WIN_FLAG_NO_FOCUS_ON_CLICK | ui::WIN_FLAG_SKIP_TASKBAR;
+    let win = ui::Window::new_with_flags(crate::NAME, screen.virtual_x, screen.virtual_y, screen.width, screen.height, flags);
+    win.set_color(BLACK);
+    win
+}
+
+/// Shows the slides from this one on. With a second display the first one is for the
+/// speaker, otherwise only if `practice` asks for it.
+pub fn begin(from: usize, practice: bool) {
     let a = app();
     if a.show.is_some() {
         return;
@@ -78,12 +96,23 @@ pub fn begin(from: usize) {
     }
     let at = order.iter().position(|n| *n >= from).unwrap_or(order.len() - 1);
     let (w, h) = ui::screen_size();
+    let second = ui::Screen::list().into_iter().find(|s| !s.primary);
+    let stage = second.as_ref().map(stage);
     let win = ui::Window::new_with_flags(crate::NAME, 0, 0, w, h, ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE);
     win.set_color(BLACK);
-    let canvas = ui::Canvas::new(w, h);
-    canvas.set_dock(ui::DOCK_FILL);
-    canvas.set_interactive(true);
-    win.add(&canvas);
+    let deck = a.desk.deck();
+    let speaker = (practice || stage.is_some()).then(|| Speaker::new(&win, (w, h), (deck.width, deck.height)));
+    let canvas = match (&stage, &speaker) {
+        (None, Some(speaker)) => speaker.now,
+        _ => {
+            let (to, w, h) = second.as_ref().zip(stage.as_ref()).map_or((&win, w, h), |(s, stage)| (stage, s.width, s.height));
+            let canvas = ui::Canvas::new(w, h);
+            canvas.set_dock(ui::DOCK_FILL);
+            canvas.set_interactive(true);
+            to.add(&canvas);
+            canvas
+        }
+    };
     win.on_key_down(|e| key(e));
     canvas.on_mouse_down(|_, _, button| with(|show| match button {
         2 => show.go(-1),
@@ -106,11 +135,11 @@ pub fn begin(from: usize) {
     win.on_fullscreen_exit(|_| with(|show| show.over = true));
     win.on_close_request(|_| with(|show| show.over = true));
     win.enter_fullscreen_with_escape();
-    win.set_cursor_visible(false);
-    canvas.focus();
+    win.set_cursor_visible(speaker.is_some());
+    speaker.as_ref().map_or(canvas, |s| s.now).focus();
     a.show = Some(Show {
-        win, canvas, order, at, seen: Seen::Slide(at), drawn: None, ready: BTreeMap::new(),
-        clicks: 0, running: None,
+        win, stage, speaker, canvas, order, at, seen: Seen::Slide(at), drawn: None, ready: BTreeMap::new(),
+        clicks: 0, running: None, told: None,
         frame: Vec::new(), coming: None, forward: false, rests: 0, size: (0, 0), number: 0,
         moved: (0, 0, 0), pointer: false, over: false,
     });
@@ -139,6 +168,9 @@ fn end() {
     show.win.set_cursor_visible(true);
     show.win.exit_fullscreen();
     show.win.destroy();
+    if let Some(stage) = &show.stage {
+        stage.destroy();
+    }
     a.list.choose(Vec::new());
     changed();
     a.focus();
@@ -256,11 +288,19 @@ impl Show {
         self.forward = true;
     }
 
+    /// Brings the frame to the audience and to the speaker.
+    fn put(&self) {
+        self.canvas.copy_pixels_from(&self.frame);
+        if let (Some(speaker), true) = (&self.speaker, self.stage.is_some()) {
+            speaker.mirror(&self.frame, self.size);
+        }
+    }
+
     /// Shows the slide that is coming in at once.
     fn arrive(&mut self) {
         if let Some(coming) = self.coming.take() {
             self.frame = coming.after;
-            self.canvas.copy_pixels_from(&self.frame);
+            self.put();
             self.rests = anyos_std::sys::uptime_ms();
         }
     }
@@ -273,11 +313,14 @@ impl Show {
             return self.arrive();
         }
         change::mix(coming.how.effect, step, &coming.before, &coming.after, &mut self.frame, self.size.0);
-        self.canvas.copy_pixels_from(&self.frame);
+        self.put();
     }
 
     fn tick(&mut self, desk: &Desk, supply: &mut Slides) {
-        if self.pointer && anyos_std::sys::uptime_ms().wrapping_sub(self.moved.2) > IDLE {
+        if let Some(speaker) = &mut self.speaker {
+            speaker.tick();
+        }
+        if self.pointer && self.speaker.is_none() && anyos_std::sys::uptime_ms().wrapping_sub(self.moved.2) > IDLE {
             self.pointer = false;
             self.win.set_cursor_visible(false);
         }
@@ -298,6 +341,11 @@ impl Show {
             }
             self.drawn = Some((self.seen, self.clicks, size));
             self.present();
+            if let Some(speaker) = self.speaker.as_ref().filter(|_| self.told != Some(self.at)) {
+                let next = self.order.get(self.at + 1).or(self.order.first().filter(|_| desk.deck().repeat));
+                speaker.turn(desk, self.order[self.at], next.copied(), supply);
+                self.told = Some(self.at);
+            }
             return;
         }
         if self.coming.is_some() {
@@ -357,7 +405,7 @@ impl Show {
         }
         let (pw, ph) = running.size();
         libpages::pixels::copy(&mut self.frame, (w, h), &running.picture, pw, ph, (w - pw) as i32 / 2, (h - ph) as i32 / 2);
-        self.canvas.copy_pixels_from(&self.frame);
+        self.put();
     }
 
     fn present(&mut self) {
@@ -378,8 +426,8 @@ impl Show {
             self.coming = Some(Coming { how, before: self.frame.clone(), after: frame, since: now });
             return;
         }
-        self.canvas.copy_pixels_from(&frame);
         self.frame = frame;
+        self.put();
         self.rests = now;
         if self.seen == Seen::End {
             let text = t("End of the show. Click to leave it.");
