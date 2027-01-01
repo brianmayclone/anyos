@@ -66,6 +66,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - On pages without a doctype, Surf drops the default top margin of the first body block. Margins set by the page still apply. (#2696)
 - Surf checks each email address against a form’s pattern. An empty pattern allows only an empty value. Invalid patterns are ignored. (#3126, #3163)
 - Arabic and Hebrew text within a single run reads from right to left. Copying preserves the original character order. (#2409)
+- Surf joins Arabic letters within words and orders adjacent styled text and links on right-to-left lines while keeping digits in reading order. (#2409)
 - Submitting an incomplete form now focuses the first unhandled invalid field and keeps the page open for corrections. (#3126)
 - Chinese and Japanese text can use a shared fallback font when the selected font lacks Han or kana glyphs. (#2822)
 - Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)

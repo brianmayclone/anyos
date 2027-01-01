@@ -26,6 +26,8 @@ Native [Surf first block](../tests/browser/guest_first_margin.py) · 1 January 2
 
 Native [Surf start page](../tests/browser/guest_start_page.py) · 30 December 2026 · Surf 0.6.9193 on the clean x86-64 guest a71286e53c96. Local waiting pages, a challenge header and HTTP 503 left three existing tiles unchanged. Moving, removing and reopening tiles worked across restart. This native check is outside the platform totals.
 
+Native Surf · 1 January 2027 · On clean x86-64 guest 5647ae911dbe, Surf 0.7.11515 matched the host renderer pixel for pixel on nine local text rows. The [inline test](../tests/browser/guest_bidi_fragments.py) checked styled Hebrew, digits, a Latin control and both link targets with the DOM order intact. With updated libfont, [five Arabic samples](../tests/browser/guest_arabic.py) matched explicit presentation forms, including lam-alef and a zero-width non-joiner. The tests cover joining within one text run. Joining across markup and caret positions inside ligatures remain unverified. (#2409)
+
 Native [Surf browser identification](../tests/browser/surf-agent-comparison.md) · 30 December 2026 · A Surf 0.6.9202 test build on a71286e53c96 received matching initial HTTP statuses with two Surf identifiers on 15 public sites. Canva requested a browser update with both. This comparison covered main documents with JavaScript off.
 
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
