@@ -30,8 +30,8 @@ impl Pen for Blank {
     fn draw(&mut self, _: bool, _: u16, _: &str, _: &mut [u32], _: usize, _: [i32; 2]) {}
 }
 
-fn opened(size: [f32; 2], known: u32) -> Session {
-    let mut w = World::new(1);
+fn opened(size: [f32; 2], known: u64) -> Session {
+    let mut w = World::plain(1);
     w.known = known;
     w.crowns = 1_000_000;
     w.stock = [500; libanysky::rules::goods::COUNT];
@@ -95,7 +95,7 @@ fn every_card_can_be_reached_in_every_window() {
         for t in (0..COUNT as u8).filter_map(topic) {
             // All but this one are known, so it is where the plan begins.
             s.act(Act::Close);
-            s.world.known = ((1 << COUNT) - 1) & !(1 << t as u32);
+            s.world.known = ((1u64 << COUNT) - 1) & !(1u64 << t as u32);
             s.act(Act::Open(Window::Research));
             frame(&mut s);
             let a = spot(&s, Act::Do(Command::Study(t))).unwrap_or_else(|| panic!("{t:?} in {size:?}"));

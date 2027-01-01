@@ -243,7 +243,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "study" => stage.session.act(Act::Do(Command::Study(topic(TOPICS.iter().position(|t| t.name.starts_with(word(1))).expect("no such topic") as u8).unwrap()))),
             "known" => {
-                stage.session.world.known = words[1..].iter().map(|n| 1 << TOPICS.iter().position(|t| t.name.starts_with(n)).expect("no such topic")).sum();
+                stage.session.world.known = words[1..].iter().map(|n| 1u64 << TOPICS.iter().position(|t| t.name.starts_with(n)).expect("no such topic")).sum();
             }
             "sell" => {
                 let good = *goods::ALL.iter().find(|g| format!("{g:?}") == word(1)).expect("no such good");

@@ -19,11 +19,12 @@ const fn of(kind: Kind) -> usize {
 /// Column, row and picture of every topic, in their order. Each one stands one
 /// column behind what it needs, and pipes of different topics never cross.
 pub const PLACES: [([u8; 2], usize); COUNT] = [
-    ([0, 1], TOOL_ICONS + 1), ([0, 5], of(Weaver)), ([1, 5], Good::Tool as usize), ([0, 8], of(Lifter)), ([1, 0], of(Depot)), ([2, 0], of(Dock)),
-    ([2, 2], of(Turbine)), ([2, 3], of(Wind)), ([2, 5], of(TubeShop)), ([3, 4], of(Solar)), ([3, 2], of(Battery)), ([2, 8], of(GearShop)), ([3, 5], Good::Core as usize),
-    ([1, 1], TOOL_ICONS + 7), ([2, 1], of(Station)), ([3, 3], of(SteamTank)), ([2, 4], of(WaterWheel)), ([2, 6], of(TractorYard)), ([1, 2], of(Paver)),
-    ([2, 7], of(Yard)), ([3, 7], of(RadioShop)), ([4, 7], of(Drones)), ([4, 5], of(Computer)), ([4, 8], Good::Medicine as usize), ([4, 6], of(Pad)),
-    ([5, 6], Good::Suit as usize), ([5, 5], of(SynthHall)), ([6, 6], of(Fusion)), ([2, 9], of(Reader)), ([4, 9], of(SmallReader)),
+    ([0, 1], TOOL_ICONS + 1), ([0, 8], of(Weaver)), ([1, 8], Good::Tool as usize), ([0, 10], of(Lifter)), ([1, 0], of(Depot)), ([2, 0], of(Dock)),
+    ([2, 4], of(Turbine)), ([2, 5], of(Wind)), ([2, 8], of(TubeShop)), ([3, 9], of(Solar)), ([3, 4], of(Battery)), ([2, 10], of(GearShop)), ([3, 7], Good::Core as usize),
+    ([1, 1], TOOL_ICONS + 7), ([2, 1], of(Station)), ([3, 5], of(SteamTank)), ([2, 6], of(WaterWheel)), ([2, 7], of(TractorYard)), ([1, 3], of(Paver)),
+    ([2, 9], of(Yard)), ([3, 8], of(RadioShop)), ([4, 9], of(Drones)), ([4, 7], of(Computer)), ([4, 10], Good::Medicine as usize), ([4, 8], of(Pad)),
+    ([5, 8], Good::Suit as usize), ([5, 7], of(SynthHall)), ([6, 8], of(Fusion)), ([2, 11], of(Reader)), ([4, 11], of(SmallReader)),
+    ([2, 3], of(Digger)), ([3, 3], of(Miller)), ([3, 6], of(Dredger)), ([3, 2], TOOL_ICONS + 13), ([2, 2], TOOL_ICONS + 14), ([3, 1], Good::Gear as usize),
 ];
 
 /// How large the whole plan is.
@@ -91,23 +92,23 @@ impl Draw<'_> {
         let all = || (0..COUNT as u8).filter_map(topic);
         let over = all().find(|t| self.hot(plan) && self.hot(card(*t)));
         // Everything the card under the mouse builds on, back to the beginning.
-        let mut path = 0u32;
+        let mut path = 0u64;
         let mut next = over;
         while let Some(t) = next {
-            path |= 1 << t as u32;
+            path |= 1u64 << t as u32;
             next = TOPICS[t as usize].after;
         }
 
         self.spots.push((plan, Act::Slide));
         let since = self.p.v.len();
         // The brighter pipe lies above where two share a way.
-        let mut pipes: Vec<(bool, State, Topic, Topic)> = all().filter_map(|t| Some((path & 1 << t as u32 != 0, self.state(t), TOPICS[t as usize].after?, t))).collect();
+        let mut pipes: Vec<(bool, State, Topic, Topic)> = all().filter_map(|t| Some((path & 1u64 << t as u32 != 0, self.state(t), TOPICS[t as usize].after?, t))).collect();
         pipes.sort_by_key(|p| (p.0, p.1));
         for (lit, state, a, b) in pipes {
             self.pipe(card(a), card(b), state, lit);
         }
         for t in all() {
-            self.topic(card(t), t, over == Some(t), path & 1 << t as u32 != 0);
+            self.topic(card(t), t, over == Some(t), path & 1u64 << t as u32 != 0);
         }
         self.p.clip(since, plan);
         for t in all() {
