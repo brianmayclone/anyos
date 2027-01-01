@@ -66,6 +66,7 @@ struct PendingConfirm {
     win_id: u32,
     label_id: u32,
     seconds_left: u32,
+    token: u32,
     previous_outputs: Vec<displayd::OutputConfig>,
     previous_global: displayd::GlobalConfig,
 }
@@ -372,25 +373,15 @@ fn set_status(text: &str) {
     }
 }
 
-fn apply_configs(outputs: &[displayd::OutputConfig], global: &displayd::GlobalConfig) -> bool {
-    let Some(client) = displayd::DisplaydClient::connect() else {
-        return false;
-    };
-    let mut ok = true;
-    for cfg in outputs {
-        let status = client.set_output_config(cfg);
-        if status != Some(0) {
-            anyos_std::println!("settings: display change refused: {:?}", status);
-            ok = false;
-        }
-    }
-    let status = client.set_global_config(global);
-    if status != Some(0) {
-        anyos_std::println!("settings: display mode refused: {:?}", status);
-        ok = false;
-    }
+/// Show a layout. Nothing is saved before the user keeps it.
+fn try_configs(outputs: &[displayd::OutputConfig], global: &displayd::GlobalConfig) -> Option<u32> {
+    let client = displayd::DisplaydClient::connect()?;
+    let answer = client.preview(global, outputs);
     client.disconnect();
-    ok
+    if let Err(status) = answer {
+        anyos_std::println!("settings: display change refused: {}", status);
+    }
+    answer.ok()
 }
 
 /// Keep the widgets and drag layout aligned with the actual rollback, so
@@ -427,15 +418,27 @@ fn restore_controls(outputs: &[displayd::OutputConfig], global: &displayd::Globa
     draw();
 }
 
+/// Close the question. What was shown before it, and the token of the trial.
+fn close_confirm() -> Option<PendingConfirm> {
+    let pending = st().pending_confirm.take()?;
+    ui::kill_timer(pending.timer_id);
+    ui::Window::from_id(pending.win_id).destroy();
+    Some(pending)
+}
+
 pub(crate) fn rollback_pending() {
     if unsafe { STATE.is_none() } { return; }
-    let Some(pending) = st().pending_confirm.take() else {
+    let Some(pending) = close_confirm() else {
         return;
     };
-    ui::kill_timer(pending.timer_id);
-    let restored = apply_configs(&pending.previous_outputs, &pending.previous_global);
-    ui::Window::from_id(pending.win_id).destroy();
-    if restored { restore_controls(&pending.previous_outputs, &pending.previous_global); }
+    let status = displayd::DisplaydClient::connect().and_then(|client| {
+        let status = client.cancel(pending.token);
+        client.disconnect();
+        status
+    });
+    // 1: displayd was faster, because of its own time limit or other displays.
+    let restored = matches!(status, Some(0 | 1));
+    restore_controls(&pending.previous_outputs, &pending.previous_global);
     set_status(if restored {
         i18n::t("Display changes were reverted.")
     } else {
@@ -444,11 +447,24 @@ pub(crate) fn rollback_pending() {
 }
 
 fn confirm_pending() {
-    let Some(pending) = st().pending_confirm.take() else {
+    let Some(pending) = close_confirm() else {
         return;
     };
-    ui::kill_timer(pending.timer_id);
-    ui::Window::from_id(pending.win_id).destroy();
+    let status = displayd::DisplaydClient::connect().and_then(|client| {
+        let status = client.keep(pending.token);
+        client.disconnect();
+        status
+    });
+    if status != Some(0) {
+        anyos_std::println!("settings: display change not saved: {:?}", status);
+        restore_controls(&pending.previous_outputs, &pending.previous_global);
+        set_status(if status == Some(1) {
+            i18n::t("Display changes were reverted.")
+        } else {
+            i18n::t("Could not apply display settings.")
+        });
+        return;
+    }
     let state = st();
     state.initial_layout_x.clone_from(&state.layout_x);
     for live in display::list(16) {
@@ -470,6 +486,7 @@ extern "C" fn confirm_keep_clicked(_control_id: u32, _event_type: u32, _userdata
 }
 
 fn show_confirm_window(
+    token: u32,
     previous_outputs: Vec<displayd::OutputConfig>,
     previous_global: displayd::GlobalConfig,
 ) {
@@ -538,6 +555,7 @@ fn show_confirm_window(
         win_id: win.id(),
         label_id,
         seconds_left: 10,
+        token,
         previous_outputs,
         previous_global,
     });
@@ -569,14 +587,12 @@ fn apply_pending_settings() {
     } else if let Some(first) = st().infos.iter().find(|info| info.is_connected()) {
         global.primary_edid_hash = first.edid_hash;
     }
-    if apply_configs(&outputs, &global) {
+    if let Some(token) = try_configs(&outputs, &global) {
         set_status(i18n::t("Confirm the display change."));
-        show_confirm_window(previous_outputs, previous_global);
+        show_confirm_window(token, previous_outputs, previous_global);
     } else {
-        // Some outputs may have succeeded before a later request failed.
-        if apply_configs(&previous_outputs, &previous_global) {
-            restore_controls(&previous_outputs, &previous_global);
-        }
+        // displayd takes a layout as a whole or leaves everything as it was.
+        restore_controls(&previous_outputs, &previous_global);
         set_status(i18n::t("Could not apply display settings."));
     }
 }
@@ -731,9 +747,10 @@ pub(crate) fn follow() -> bool {
         }
     }
     state.ticks = state.ticks.wrapping_add(1);
-    if state.ticks % 4 != 0 || state.pending_confirm.is_some() || same_displays() {
+    if state.ticks % 4 != 0 || same_displays() {
         return false;
     }
+    // This also closes an open question: its displays are others now.
     crate::invalidate_all_pages();
     true
 }
