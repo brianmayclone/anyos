@@ -10,13 +10,17 @@ pub const SHAFTS: u32 = 1;
 pub const CLOUDS: u32 = 2;
 pub const CONTACT: u32 = 4;
 pub const HEAT: u32 = 8;
+pub const BLOWN: u32 = 16;
+pub const SHEER: u32 = 32;
 
 /// What the settings show: a bit, its name and what it does.
-pub const ALL: [(u32, &str, &str); 4] = [
+pub const ALL: [(u32, &str, &str); 6] = [
     (SHAFTS, "Sunbeams", "Light falls through leaves, windows and dust"),
     (CLOUDS, "Shadows of clouds", "They wander over the land below the clouds"),
     (CONTACT, "Fine shadows", "Right below feet, stones and blades"),
     (HEAT, "Hot air", "Trembles over sand in the sun"),
+    (BLOWN, "Carried by the wind", "Leaves, sand, embers and dust in the light"),
+    (SHEER, "Glowing leaves", "The sun shines through them from behind"),
 ];
 
 /// Pictures per second below which there is less of it, and how long.
@@ -52,8 +56,8 @@ impl Splendour {
     }
 
     pub fn has(&self, what: u32) -> bool {
-        // Shadows of clouds and hot air cost next to nothing.
-        self.wished & what != 0 && (self.step < 2 || what & (CLOUDS | HEAT) != 0)
+        // The others cost next to nothing.
+        self.wished & what != 0 && (self.step < 2 || what & (CLOUDS | HEAT | SHEER) != 0)
     }
 
     /// Looks along a ray, half as many where it is tight.
@@ -85,6 +89,17 @@ pub fn below_clouds(source: &str) -> String {
     let (head, body) = source.split_once(main).unwrap();
     // One look per point, whoever asks for the sun gets what is left of it.
     alloc::format!("{head}{sampler}{CLOUDY}\n    vec3 sunlight = uSunLight * cloudy(vWorld);{}", body.replace("uSunLight", "sunlight"))
+}
+
+/// Leaves and needles with the sun behind them, in the green of light that
+/// has gone through.
+pub fn sheer(sprays: &str) -> String {
+    sprays.replace("uniform vec2 uGround;", "uniform vec2 uGround;\nuniform float uSheer;").replace(
+        "    vec3 bumped = n;",
+        "    float through = uSheer * leaf * sunlit * back * back * (0.25 + 0.75 * clamp(0.3 - dot(n, uSunDir), 0.0, 1.0));
+    rgb += pigment * vSurface.x * vec3(1.25, 1.12, 0.30) * uSunLight * through * 1.5;
+    vec3 bumped = n;",
+    )
 }
 
 /// Shadow right below things, where the map of the sun is too coarse: walk a

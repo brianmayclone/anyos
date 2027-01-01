@@ -182,7 +182,7 @@ pub(super) struct Branches {
 impl Branches {
     pub fn new(image: &[u8], mighty: bool) -> Option<Self> {
         use super::{gpu_shaders, program};
-        let fs = if mighty { super::splendour::below_clouds(gpu_shaders::FS_SPRAYS) } else { gpu_shaders::FS_SPRAYS.into() };
+        let fs = if mighty { super::splendour::below_clouds(&super::splendour::sheer(gpu_shaders::FS_SPRAYS)) } else { gpu_shaders::FS_SPRAYS.into() };
         let program = program::compile_program(gpu_shaders::VS_TERRAIN, &fs);
         if !gl::get_program_link_status(program) {
             return None;
@@ -230,6 +230,8 @@ impl Branches {
         wind(at("uWind"), turn(now), scene.weather.fall);
         scene.lamps.set_for(self.program, 2);
         scene.drift(self.program);
+        let sheer = scene.splendour.is_some_and(|own| own.has(super::splendour::SHEER));
+        gl::uniform1f(gl::get_uniform_location(self.program, "uSheer"), sheer as u8 as f32);
         gl::disable(gl::GL_CULL_FACE);
         for a in self.attributes {
             gl::enable_vertex_attrib_array(a);

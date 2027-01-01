@@ -628,6 +628,12 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     }
     fires.extend(s.renderer.torches(&s.sim.world, eye).into_iter().map(|p| (p, 0.03, 0.16)));
     s.renderer.smoke.burn(&fires, eye, wind);
+    if let Some(blown) = &mut s.renderer.blown {
+        let w = &s.sim.weather;
+        let autumn = (1.0 - (w.season - 2.5).abs()).clamp(0.0, 1.0);
+        let sand = s.renderer.air.sand() * (1.0 - w.wet);
+        blown.step(&s.sim.world, &crate::render::blown::Air { eye, wind, tone: w.tones()[1], autumn, sand, fires: &fires }, now);
+    }
     for (&cell, &(id, done)) in &s.sim.hearths.spits {
         let id = if done > 0.6 { crate::hearth::roasted(id).unwrap_or(id) } else { id };
         s.renderer.movers.mark(crate::render::motion::Whose::Cell(2, cell));

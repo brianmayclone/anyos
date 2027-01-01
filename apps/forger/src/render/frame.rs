@@ -93,6 +93,9 @@ impl Renderer {
         self.draw_glass(&frame, &terrain.mvp);
         self.phases.mark(5);
         self.draw_particles(&frame, &terrain.mvp);
+        if let Some(light) = &terrain.rich {
+            self.draw_blown(&frame, &terrain.mvp, light);
+        }
         self.phases.mark(6);
         self.finish_frame(&frame, &terrain, window);
     }
@@ -631,6 +634,15 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_light as u32);
         gl::disable_vertex_attrib_array(self.a_normal as u32);
         gl::disable_vertex_attrib_array(self.a_translucency as u32);
+    }
+
+    /// What the wind carries, lit by the same sun as the land.
+    fn draw_blown(&self, frame: &Frame, mvp: &Mat4, (dir, _, light): &RichLight) {
+        let Some((blown, own)) = self.blown.as_ref().zip(self.splendour).filter(|b| b.1.has(super::splendour::BLOWN) && !self.under) else { return };
+        let post::Lens { right, up, .. } = frame.lens;
+        let dust = if own.has(super::splendour::SHAFTS) { 0.5 * frame.sun.visible_opacity * (1.0 - self.weather.fall) } else { 0.0 };
+        let view = super::blown::View { mvp, light_mvp: &frame.light_mvp, shadows: frame.shadows_ready, eye: frame.eye, right, up, sun_dir: *dir, sun: light[0], sky: light[1] };
+        blown.draw(&view, self.weather.tones()[1], dust);
     }
 
     fn draw_particles(&mut self, frame: &Frame, mvp: &Mat4) {

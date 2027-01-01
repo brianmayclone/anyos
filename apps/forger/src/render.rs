@@ -58,6 +58,8 @@ mod shaders;
 mod tint;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
+#[path = "render/blown.rs"]
+pub mod blown;
 #[path = "render/splendour.rs"]
 pub mod splendour;
 #[path = "render/basin.rs"]
@@ -196,6 +198,7 @@ pub struct Renderer {
     strain: Option<strain::Strain>,
     /// What only a strong card shows, `None` elsewhere.
     pub splendour: Option<splendour::Splendour>,
+    pub blown: Option<blown::Blown>,
     /// See `uDrift` in `splendour.rs`.
     drifting: [f32; 3],
     pub focus: focus::Focus,
@@ -341,7 +344,7 @@ pub struct Renderer {
     pub bubbles: bubbles::Bubbles,
     pub fireworks: fireworks::Fireworks,
     pub spray: spray::Spray,
-    air: air::Air,
+    pub air: air::Air,
     pub target_fog_distance: f32,
     /// Chosen by the player.
     sight: Option<f32>,
