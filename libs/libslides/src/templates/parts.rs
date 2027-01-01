@@ -76,7 +76,9 @@ pub fn first(size: u16, ink: Option<Ink>, align: Option<Align>) -> Rc<Levels> {
 /// The same without a bullet.
 pub fn plain(size: u16, ink: Option<Ink>, align: Option<Align>) -> Rc<Levels> {
     let mut all = first(size, ink, align);
-    Rc::make_mut(&mut all)[0].para.item = Some(None);
+    let para = &mut Rc::make_mut(&mut all)[0].para;
+    // Without a bullet the second line begins below the first one.
+    (para.item, para.left, para.first) = (Some(None), Some(0), Some(0));
     all
 }
 

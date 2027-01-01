@@ -11,7 +11,7 @@ use crate::model::{Deck, LayoutId, Master, Slide};
 use crate::whole::fresh;
 
 /// Names in English. The program translates them.
-pub const NAMES: [&str; 6] = ["Clear", "Night", "Paper", "Colour", "Horizon", "Blueprint"];
+pub const NAMES: [&str; 6] = ["Plain White", "Night", "Paper", "Vivid", "Horizon", "Blueprint"];
 
 /// A presentation with its first slide.
 pub fn deck(number: usize) -> Deck {

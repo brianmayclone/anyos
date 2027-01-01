@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
-//! Draws every template and a slide with shapes, for a look at them:
+//! Draws every template and a slide with shapes, for a look at them, and says how many
+//! points differ after the presentation was saved and opened again:
 //! `cargo run --release -- FONTS FOLDER`
 extern crate libfont;
 
@@ -79,6 +80,18 @@ fn shapes() -> Deck {
     deck
 }
 
+const WIDTH: usize = 560;
+
+fn paint(deck: &Deck, number: usize, supply: &mut Slides, width: usize) -> Vec<u32> {
+    let height = width * 9 / 16;
+    let mut commands = Vec::new();
+    slide(deck, number, supply, &mut commands);
+    let mut pixels = vec![0xFFFF_FFFFu32; width * height];
+    let scale = width as f64 / points(deck.width);
+    libpdfraster::paint(&commands, [scale, 0., 0., scale, 0., 0.], &mut libpdfraster::Surface { pixels: &mut pixels, width, height });
+    pixels
+}
+
 fn save(deck: &Deck, supply: &mut Slides, columns: usize, width: usize, path: &str) {
     let height = width * 9 / 16;
     let rows = deck.slides.len().div_ceil(columns);
@@ -86,13 +99,8 @@ fn save(deck: &Deck, supply: &mut Slides, columns: usize, width: usize, path: &s
     let mut all = vec![0xFF9C_A3AFu32; all_w * all_h];
     for number in 0..deck.slides.len() {
         let start = std::time::Instant::now();
-        let mut commands = Vec::new();
-        slide(deck, number, supply, &mut commands);
-        let drawn = start.elapsed();
-        let mut pixels = vec![0xFFFF_FFFFu32; width * height];
-        let scale = width as f64 / points(deck.width);
-        libpdfraster::paint(&commands, [scale, 0., 0., scale, 0., 0.], &mut libpdfraster::Surface { pixels: &mut pixels, width, height });
-        println!("{path} {number}: {} commands in {drawn:?}, painted after {:?}", commands.len(), start.elapsed());
+        let pixels = paint(deck, number, supply, width);
+        println!("{path} {number}: {:?}", start.elapsed());
         let (x, y) = (number % columns * (width + 10), number / columns * (height + 10));
         for row in 0..height {
             all[(y + row) * all_w + x..][..width].copy_from_slice(&pixels[row * width..][..width]);
@@ -103,15 +111,30 @@ fn save(deck: &Deck, supply: &mut Slides, columns: usize, width: usize, path: &s
     std::fs::write(path, out).unwrap();
 }
 
+/// Saves, opens and compares.
+fn again(deck: &Deck, supply: &mut Slides, path: &str) {
+    let file = libpptx::write(deck, None).expect("write");
+    let (back, _) = libpptx::read(&file).expect("read");
+    std::fs::write(format!("{path}.pptx"), file).unwrap();
+    let differ: Vec<usize> = (0..deck.slides.len()).map(|n| {
+        let (a, b) = (paint(deck, n, supply, WIDTH), paint(&back, n, supply, WIDTH));
+        a.iter().zip(&b).filter(|(a, b)| [16, 8, 0].iter().any(|s| (*a >> s & 255).abs_diff(*b >> s & 255) > 24)).count()
+    }).collect();
+    println!("{path}: points that differ after saving {differ:?}, losses {:?}", libpptx::losses(deck));
+    save(&back, supply, 3, WIDTH, &format!("{path}-again.ppm"));
+}
+
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
     let folder = &arguments[2];
     let mut supply = Slides::new(Fonts::with(system(&arguments[1])), |_| Some(Bitmap { width: 1, height: 1, pixels: vec![0xFF80_8080] }));
     for (number, name) in templates::NAMES.iter().enumerate() {
         let deck = filled(number);
-        save(&deck, &mut supply, 3, 560, &format!("{folder}/{name}.ppm"));
+        save(&deck, &mut supply, 3, WIDTH, &format!("{folder}/{name}.ppm"));
+        again(&deck, &mut supply, &format!("{folder}/{name}"));
         let file = libtypeset::slides::pdf(name, &deck, 0..6, &mut supply).unwrap();
         std::fs::write(format!("{folder}/{name}.pdf"), file).unwrap();
     }
     save(&shapes(), &mut supply, 1, 1600, &format!("{folder}/shapes.ppm"));
+    again(&shapes(), &mut supply, &format!("{folder}/shapes"));
 }

@@ -9,6 +9,7 @@ libdocument = { path = "../../libs/libdocument" }
 libfont = { path = "../../libs/libfont", features = ["host"] }
 libfont_client = { path = "../../libs/libfont_client", features = ["host"] }
 libpdfraster = { path = "../../libs/libpdfraster", features = ["host"] }
+libpptx = { path = "../../libs/libpptx" }
 libslides = { path = "../../libs/libslides" }
 libtypeset = { path = "../../libs/libtypeset", features = ["host", "slides"] }
 

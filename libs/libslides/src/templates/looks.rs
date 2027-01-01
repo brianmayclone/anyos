@@ -115,7 +115,7 @@ fn gradient(turn: Option<i32>, stops: &[(u16, Ink)]) -> Fill {
 /// White, large black titles, one short line in the first colour.
 fn clear() -> Look {
     Look {
-        name: "Clear",
+        name: "Plain White",
         colours: [0x1D1D1F, 0xFFFFFF, 0x3A3F47, 0xF4F5F7, 0x257DE0, 0xF47230, 0x00B894, 0xF2A600, 0x6A4CE2, 0xEC4647, 0x0B57D0, 0x6A4CE2],
         heading: "Inter",
         body: "Inter",
@@ -204,7 +204,7 @@ fn paper() -> Look {
 /// Large plain areas in strong colours.
 fn colour() -> Look {
     Look {
-        name: "Colour",
+        name: "Vivid",
         colours: [0x1B1B2F, 0xFFFFFF, 0x46465E, 0xFFF4E8, 0xFF5A5F, 0x1B9AAA, 0xFFC43D, 0x06A77D, 0x5F4BB6, 0xEF476F, 0xC8323A, 0x5F4BB6],
         heading: "Inter",
         body: "Inter",
