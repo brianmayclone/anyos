@@ -5,6 +5,7 @@ typedef uintptr_t (*DataProc)(uintptr_t, unsigned, uintptr_t, uintptr_t);
 static uintptr_t (*read_field)(uintptr_t, int);
 static uintptr_t (*write_field)(uintptr_t, int, uintptr_t);
 static uintptr_t (*call_previous)(DataProc, uintptr_t, unsigned, uintptr_t, uintptr_t);
+static DataProc default_ansi;
 static int (*valid_window)(uintptr_t);
 static const uintptr_t field_value = 0x1234567887654321ull;
 static unsigned data_events;
@@ -12,6 +13,9 @@ static unsigned dialog_dispatches, dialog_commands;
 static uintptr_t dialog_source;
 static DataProc previous_proc;
 static uintptr_t subclass_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) {
+    // SetWindowLongPtrA installs an ANSI subclass even on a Unicode class.
+    // Let USER32 store the new title in the encoding delivered here.
+    if (msg == 0x0c) return default_ansi(h, msg, w, l);
     if (msg == 1 && read_field(h, -21) == field_value)
         data_events |= 2;
     if (msg == 0x402 && call_previous(previous_proc, h, msg, w, l) == field_value + 1)
@@ -338,10 +342,11 @@ static int test_window_data(int visible) {
     read_field = GetProcAddress(user, "GetWindowLongPtrW");
     write_field = GetProcAddress(user, "SetWindowLongPtrA");
     call_previous = GetProcAddress(user, "CallWindowProcW");
+    default_ansi = GetProcAddress(user, "DefWindowProcA");
     valid_window = GetProcAddress(user, "IsWindow");
     int (*read32)(uintptr_t, int) = GetProcAddress(user, "GetWindowLongA");
     int (*write32)(uintptr_t, int, int) = GetProcAddress(user, "SetWindowLongW");
-    if (!read_field || !write_field || !read32 || !write32 || !call_previous || !valid_window)
+    if (!read_field || !write_field || !read32 || !write32 || !call_previous || !default_ansi || !valid_window)
         return 0;
     uintptr_t (*foreground)(void) = GetProcAddress(user, "GetForegroundWindow");
     uintptr_t (*active)(void) = GetProcAddress(user, "GetActiveWindow");
