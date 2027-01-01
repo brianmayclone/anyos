@@ -62,17 +62,19 @@ impl Bole {
         let mid = self.middle(y);
         let radius = self.radius(y);
         let phase = unit(self.seed, 4) * TAU;
-        let spread = if self.spruce { 0.32 } else { 0.36 };
-        let shoulder = if self.spruce { 0.19 } else { 0.34 };
         let flare = 1.0 / (1.0 + 3.8 * over * over);
         core::array::from_fn(|i| {
             let angle = phase + i as f32 * TAU / SIDES as f32;
             let (s, c) = sin_cos(angle);
-            let rib = unit(hash(self.seed as i32, i as i32, 111), 8);
-            let reach = 0.84 + 0.16 * sin_cos(angle + unit(self.seed, 12) * TAU).0;
             let knots = sin_cos(angle * 2.0 + over * 1.9).0 * 0.045
                 + sin_cos(angle * 3.0 - over * 2.7).0 * 0.03;
-            let r = radius * (1.0 + knots + flare * (shoulder + spread * rib * rib * reach));
+            let r = if self.spruce {
+                radius * (1.0 + knots * 0.35 + flare * 0.12)
+            } else {
+                let rib = unit(hash(self.seed as i32, i as i32, 111), 8);
+                let reach = 0.84 + 0.16 * sin_cos(angle + unit(self.seed, 12) * TAU).0;
+                radius * (1.0 + knots + flare * (0.34 + 0.36 * rib * rib * reach))
+            };
             // Keep the basal flare inside the trunk cell beside a cut.
             let shift = (mid[0] - self.foot[0]).abs().max((mid[2] - self.foot[2]).abs());
             let r = if meadow || level > 1 { r } else { r.min(0.49 - shift) };
@@ -85,6 +87,72 @@ impl Bole {
             let around = sub(ring[(i + 1) % SIDES], ring[(i + SIDES - 1) % SIDES]);
             normalize(cross(sub(above[i], below[i]), around))
         })
+    }
+
+    /// A spruce widens into one smooth collar, with twice as many sides
+    /// just where the silhouette meets the ground. Fit each rim point to
+    /// its own triangle, then return to the upright trunk over half a metre.
+    fn collar(&self, out: &mut Vec<f32>, world: &World, deep: f32, stem: &Ring, next: &Ring) -> Ring {
+        const N: usize = SIDES * 2;
+        let [x, y, z] = cell(self.foot);
+        let slope = Slope::of(world, x, z).filter(|s| s.cell == y - 1);
+        let radius = self.radius(self.foot[1]);
+        let phase = unit(self.seed, 4) * TAU;
+        let (u, v, s, t) = textures::block_uv(textures::PINE_BARK);
+        let mid = (v + t) * 0.5;
+        let mut rim = [[0.; 3]; N];
+        let mut under = rim;
+        let mut shoulder = rim;
+        for i in 0..N {
+            let (dz, dx) = sin_cos(phase + i as f32 * TAU / N as f32);
+            // A slight oval rather than separate buttresses. Stay inside
+            // this cell even beside an excavated block.
+            let spread = [dx * radius * 1.36, 0.0, dz * radius * 1.31];
+            let mut p = add(self.foot, spread);
+            let floor = slope.map_or(y as f32, |tile| tile.at(p[0] - x as f32, p[2] - z as f32));
+            p[1] = (floor + 0.025).min(y as f32 + 0.12);
+            rim[i] = p;
+            under[i] = [p[0], floor.min(p[1]) - deep.min(0.35), p[2]];
+            let shift = sub(self.middle(y as f32 + 0.18), self.foot);
+            let mut q = add(add(self.foot, shift), scale(spread, 0.84));
+            q[1] = p[1] + (y as f32 + 0.5 - p[1]) * 0.38;
+            shoulder[i] = q;
+        }
+        let below = core::array::from_fn(|i| shoulder[i * 2]);
+        let normals = Self::normals(&below, stem, next);
+        let uv = |i: usize| {
+            let k = i % (N / 2);
+            -(u + (s - u) * (k.min(N / 2 - k) as f32 / (N / 4) as f32))
+        };
+        let rows = [under, rim, shoulder];
+        let strip = core::array::from_fn::<_, 3, _>(|j| {
+            core::array::from_fn::<_, N, _>(|i| {
+                let around = sub(rows[j][(i + 1) % N], rows[j][(i + N - 1) % N]);
+                let above = if j < 2 { rows[j + 1][i] } else if i % 2 == 0 { stem[i / 2] }
+                    else { scale(add(stem[i / 2], stem[(i / 2 + 1) % SIDES]), 0.5) };
+                let normal = normalize(cross(sub(above, rows[j.saturating_sub(1)][i]), around));
+                (rows[j][i], (uv(i), [mid, t, t + (mid - t) * 0.38][j]), normal)
+            })
+        });
+        let mut emit = |(p, uv, n)| push_vertex(out, p, uv, 0.98, n, 0.0);
+        for pair in strip.windows(2) {
+            for i in 0..N {
+                let k = (i + 1) % N;
+                for vert in [pair[0][i], pair[1][i], pair[1][k], pair[0][i], pair[1][k], pair[0][k]] {
+                    emit(vert);
+                }
+            }
+        }
+        // Three triangles per pair of edges, no T-junction at the transition.
+        let upper = |i: usize| (stem[i], (uv(i * 2), mid), normals[i]);
+        for i in 0..SIDES {
+            let k = (i + 1) % SIDES;
+            let [a, b, c] = [2 * i, 2 * i + 1, 2 * k].map(|j| strip[2][j]);
+            for vert in [a, upper(i), b, b, upper(i), upper(k), b, upper(k), c] {
+                emit(vert);
+            }
+        }
+        normals
     }
 
     /// One patch across chunk boundaries. A missing tile blocks only roots
@@ -230,7 +298,7 @@ impl Bole {
                 self.roots(out, &tiles, (u0, v0, u1, v1));
             }
         }
-        let low = -(deep * RINGS as f32) as i32;
+        let low = if self.spruce { 1 } else { -(deep * RINGS as f32) as i32 };
         let high = if self.spruce {
             (self.height * RINGS as f32) as i32
         } else {
@@ -249,7 +317,11 @@ impl Bole {
         // normals across both triangles and the following strip.
         let mut bottom = self.ring(low, meadow);
         let mut top = self.ring(low + 1, meadow);
-        let mut normals = Self::normals(&bottom, &bottom, &top);
+        let mut normals = if self.spruce {
+            self.collar(out, world, deep, &bottom, &top)
+        } else {
+            Self::normals(&bottom, &bottom, &top)
+        };
         for level in low..high {
             let part = level.rem_euclid(RINGS);
             let (a, b) = (v(part), v(part + 1));
@@ -412,11 +484,40 @@ fn the_spruce_stops_at_its_collar_on_snow_and_grass() {
     let mut grass = Vec::new();
     tree.build(&mut grass, 1.0, &scene);
     assert!(!mesh.is_empty() && mesh == grass);
-    let mut width = 0.0f32;
+    let mut rim = Vec::new();
     for p in mesh.chunks_exact(super::FLOATS_PER_VERTEX) {
-        if (4.0..4.5).contains(&p[1]) {
-            width = width.max(length([p[0] - 8.5, 0.0, p[2] - 8.5]));
+        let xz = [p[0] - 8.5, 0.0, p[2] - 8.5];
+        if (p[1] - 4.025).abs() < 0.001 && !rim.contains(&xz) {
+            rim.push(xz);
         }
     }
-    assert!((0.20..0.51).contains(&width), "snow line radius {width}");
+    assert_eq!(rim.len(), SIDES * 2);
+    let radius = tree.radius(4.0);
+    assert!(rim.iter().all(|&p| (1.30..1.37).contains(&(length(p) / radius))));
+
+    // The lower edge must be buried on both sides of a sloping snow line.
+    let chunk = scene.chunks.get_mut(&(0, 0)).unwrap();
+    for x in 6..=10 {
+        for z in 6..=10 {
+            let h = if x < 8 { 2 } else { 3 };
+            chunk.set(x, 3, z, block::AIR);
+            chunk.set(x, h, z, block::SNOW);
+        }
+    }
+    chunk.survey();
+    let slope = Slope::of(&scene, 8, 8).unwrap();
+    mesh.clear();
+    tree.build(&mut mesh, 1.0, &scene);
+    for [dx, _, dz] in rim {
+        let ground = slope.at(dx + 0.5, dz + 0.5);
+        let mut below = false;
+        let mut above = false;
+        for p in mesh.chunks_exact(super::FLOATS_PER_VERTEX) {
+            if p[0] - 8.5 == dx && p[2] - 8.5 == dz {
+                below |= p[1] < ground - 0.1;
+                above |= p[1] > ground;
+            }
+        }
+        assert!(below && above);
+    }
 }
