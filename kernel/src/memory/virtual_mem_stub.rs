@@ -774,3 +774,48 @@ pub fn count_mapped_pages_in_pd(pd_phys: PhysAddr, start: VirtAddr, end: VirtAdd
     }
     count
 }
+
+/// Complete a batch of changes to the pages of a program.
+pub(crate) fn flush_user_translations() {
+    // SAFETY: only drops cached translations, on all processors.
+    unsafe {
+        core::arch::asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb", options(nostack));
+    }
+}
+
+/// Whether a page may have been changed, None if it is not there.
+pub fn pte_is_dirty(virt: VirtAddr) -> Option<bool> {
+    shared_dirty::clean(virt.as_u64())
+}
+
+/// There is no note to clear. Answers the same as before it.
+pub fn clear_pte_dirty(virt: VirtAddr) -> Option<bool> {
+    pte_is_dirty(virt)
+}
+
+/// Changed pages of shared file mappings. This port notes no stores, so every
+/// page that the program may write counts as changed.
+pub(crate) mod shared_dirty {
+    use super::*;
+
+    fn entry(page: u64) -> Option<u64> {
+        let entry = read_pte(VirtAddr::new(page));
+        is_valid(entry).then_some(entry)
+    }
+
+    pub(crate) fn clean(page: u64) -> Option<bool> {
+        entry(page).map(desc_is_writable)
+    }
+
+    pub(crate) fn mark(_page: u64) {}
+
+    /// Copy the start of the page. False if it is gone.
+    pub(crate) fn copy(page: u64, out: &mut [u8]) -> bool {
+        let Some(entry) = entry(page) else { return false };
+        let len = out.len().min(FRAME_SIZE);
+        // SAFETY: the caller holds the registry of mappings, which keeps the
+        // page. All memory is mapped for the kernel, and len is at most a page.
+        unsafe { core::ptr::copy_nonoverlapping(phys_to_virt_ptr(desc_addr(entry)) as *const u8, out.as_mut_ptr(), len) };
+        true
+    }
+}
