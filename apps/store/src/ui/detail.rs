@@ -28,6 +28,7 @@ pub struct Page {
 struct Panels {
     page: ui::View,
     pictures: ui::View,
+    photos: sections::Photos,
     description: ui::View,
     license: ui::View,
     layout: Layout,
@@ -37,9 +38,8 @@ struct Panels {
 }
 
 impl Panels {
-    fn update(&self, state: &AppState) {
-        self.pictures.clear();
-        let photos = sections::picture(state, &self.pictures, &self.layout, 0);
+    fn update(&mut self, gallery: &Gallery) {
+        let photos = self.photos.append(gallery, &self.pictures, &self.layout);
         let width = self.layout.x as u32 + self.layout.left;
         self.pictures.set_size(width, photos as u32);
         self.pictures.set_visible(photos > 0);
@@ -53,9 +53,9 @@ impl Panels {
 }
 
 impl Page {
-    pub fn update_photos(&self, state: &AppState) {
-        if let Some(panels) = &self.panels {
-            panels.update(state);
+    pub fn update_photos(&mut self) {
+        if let Some(panels) = &mut self.panels {
+            panels.update(&self.gallery);
         }
     }
 
@@ -300,10 +300,11 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
     license.set_size(width, license_height as u32);
     license.set_visible(license_height > 0);
     page.add(&license);
-    let panels = Panels {
+    let mut panels = Panels {
+        photos: sections::Photos::default(),
         page, pictures, description: view, license, layout: l, top, right_bottom: right, height,
     };
-    panels.update(state);
+    panels.update(&state.edition_page.gallery);
     let full = panels.page.get_size().1;
     scroll.set_scroll_offsets(0, state.edition_page.offset.min((full - height) as i32));
     state.edition_page.panels = Some(panels);

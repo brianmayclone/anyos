@@ -450,7 +450,7 @@ fn poll() {
     if state.market_dirty && state.detail.is_none(){
         state.filter();
     }
-    if state.edition_page.gallery.poll() { state.edition_page.update_photos(state); }
+    if state.edition_page.gallery.poll() { state.edition_page.update_photos(); }
     // Present the initial window before scanning package databases.
     if state.starting {
         state.starting = false;
