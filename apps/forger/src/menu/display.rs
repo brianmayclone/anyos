@@ -62,9 +62,10 @@ pub(super) fn draw(v: &mut View, s: &GameState, c: &mut GameSettings, [x, w]: [i
                 changed = true;
             }
         }
-        let mut at = LIMITS.iter().position(|n| *n == c.most).unwrap_or(0) as u32;
-        if v.choice(x, next(), w, t("Frame limit"), t("Monitor|30|60|120"), &mut at) {
-            c.most = LIMITS[at as usize % LIMITS.len()];
+        let names = LIMITS.map(|n| if n == 0 { String::from(t("As the monitor")) } else { format!("{}", n) });
+        let mut at = LIMITS.iter().position(|n| *n == c.most).unwrap_or(0);
+        if v.pick(x, next(), w, t("Frame limit"), &names, &mut at) {
+            c.most = LIMITS[at];
             changed = true;
         }
     }
