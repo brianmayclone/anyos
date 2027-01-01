@@ -48,13 +48,16 @@ def check_guest(guest, output, exe):
     command = "wxe run /system/bin/graphics-video.exe "
     model = guest.command(command + "/video-check")
     (output / "service-model.log").write_bytes(model)
-    for name in ("og8", "og10"):
+    for name in ("avc", "hevc", "main10", "og8", "og10"):
         check(f"ICD model {name} rejected decoded=0".encode() in model, "Missing model rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
     bad = guest.command(command + "/video og8 1234:5678 bad.json", expected_status=1)
     (output / "service-reject.log").write_bytes(bad)
     check(b"VIDEO invalid ICD manifest or library path" in bad and b"PROOF" not in bad,
           "Expected path rejection")
+    unknown = guest.command(command + "/video avcx 1234:5678 bad.json", expected_status=1)
+    check(b"VIDEO invalid profile" in unknown and b"PROOF" not in unknown,
+          "Unknown profile reached the manifest loader")
     shutil.copyfile(exe, output / "graphics-video.exe")
     shutil.copyfile(exe.parent / "virglrenderer.txt", output / "virglrenderer.txt")
     digest = hashlib.sha256(exe.read_bytes()).hexdigest()

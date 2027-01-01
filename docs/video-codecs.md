@@ -468,21 +468,24 @@ positiver Durchlauf auf einem Herstellertreiber steht aus.
 ### Clipprüfung im Windows-Grafikdienst
 
 `tests/graphics/video_decode.py --service --output ZIEL` baut zusätzlich
-eine Diagnosefassung des Grafikdienstes mit zwei lokal erzeugten Clips.
+eine Diagnosefassung des Grafikdienstes mit zwei lokal erzeugten Clips
+und drei Einzelbildern. Diese Fassung darf nie ins Release-Abbild.
 Sie nutzt den ICD-Lader des Dienstes direkt. Venus bleibt unverändert.
 Der reguläre Dienst enthält weder Testdaten noch Videooptionen.
 `MINGW_CC` wählt den Compiler. Optional nennt `ANYOS_VIRGL_SOURCE`
 ein lokales Git-Repository mit dem festgelegten virglrenderer-Tag.
 
 Der Standard-VGA-Gast ruft `graphics-video.exe /video-check` mit einer
-lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft beide Profile
-und die Ablehnung eines relativen Manifestpfads ohne Treiberzugriff.
+lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft alle fünf Eingaben
+sowie die Ablehnung unbekannter Profile und relativer Manifestpfade ohne Treiberzugriff.
 Das Zielverzeichnis erhält das Programm und `service.sha256`.
 
 Nur nach Freigabe im isolierten Test mit vertrauenswürdigem installiertem
 Herstellertreiber je Profil einen eigenen Prozess starten. Die Form ist
 `graphics-video.exe /video og8 VVVV:DDDD ABSOLUTER_JSON_PFAD`,
-für Main10 mit `og10`. Die Kennungen haben je vier Hexziffern.
+für Main10 mit `og10`. Die Einzelbildvarianten `avc`, `hevc` und `main10`
+prüfen jeweils das erste IDR-Bild gegen FFmpeg. Bei Erfolg melden sie
+`matched=17766 decoded=1`. Die Kennungen haben je vier Hexziffern.
 Manifest und aufgelöster DLL-Pfad brauchen einen Windows-Laufwerksbuchstaben
 und einen absoluten Pfad. Der Manifestpfad steht zuletzt ohne Anführungszeichen.
 Ein positives Ergebnis belegt nur den Bildvergleich im Dienstprozess.

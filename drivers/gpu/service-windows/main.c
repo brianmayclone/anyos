@@ -229,7 +229,8 @@ static bool open_icd(const char *path, bool early)
 
 #ifdef ANYOS_VIDEO_DIAGNOSTIC
 /* Isolated test process. No registration, worker jobs or client input. */
-extern int anyos_video_clip(PFN_vkGetInstanceProcAddr get, unsigned depth, unsigned vendor, unsigned device);
+extern unsigned anyos_video_select(const char *name, size_t len);
+extern int anyos_video_clip(PFN_vkGetInstanceProcAddr get, unsigned selector, unsigned vendor, unsigned device);
 
 static bool absolute_file(const char *path, const char *suffix)
 {
@@ -242,10 +243,15 @@ static bool absolute_file(const char *path, const char *suffix)
 
 static int video(const char *args)
 {
-   const unsigned depth = !strncmp(args, "og8 ", 4) ? 8 : !strncmp(args, "og10 ", 5) ? 10 : 0;
-   if (!depth)
+   const char *space = strchr(args, ' ');
+   if (!space)
       return 1;
-   const char *id = args + (depth == 8 ? 4 : 5);
+   const unsigned selector = anyos_video_select(args, (size_t)(space - args));
+   if (!selector) {
+      puts("VIDEO invalid profile");
+      return 1;
+   }
+   const char *id = space + 1;
    const char *hex = "0123456789abcdefABCDEF";
    if (strspn(id, hex) != 4 || id[4] != ':' || strspn(id + 5, hex) != 4 || id[9] != ' ')
       return 1;
@@ -258,7 +264,7 @@ static int video(const char *args)
    }
    if (!open_icd(path, false))
       return 1;
-   return anyos_video_clip(driver, depth, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16));
+   return anyos_video_clip(driver, selector, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16));
 }
 #endif
 
@@ -480,7 +486,6 @@ static int service(const char *description)
 
 int main(void)
 {
-   door = (Door)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "WxeGraphicsWorker");
    /* The description comes last and may have spaces. */
    const char *line = GetCommandLineA();
    line = *line == '"' ? strchr(line + 1, '"') : strchr(line, ' ');
@@ -494,6 +499,7 @@ int main(void)
    if (!strncmp(line, "/video ", 7))
       return video(line + 7);
 #endif
+   door = (Door)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "WxeGraphicsWorker");
    if (!door)
       return 1;
    if (!strncmp(line, "/caps ", 6)) {
