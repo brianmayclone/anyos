@@ -161,11 +161,13 @@ fn show_dialog(
         let x = w - 16 + 10 - (btn_w + 10) * (count - i as u32);
         btn.set_position(x as i32, 12);
         btn.set_size(btn_w, 32);
-        if id == default {
-            btn.set_color(tc.accent);
-        }
         btn.on_click(move |_| finish(id));
         footer.add(&btn);
+        if id == default {
+            btn.set_color(tc.accent);
+            // Start Tab traversal at the default, even when it isn't the first button.
+            btn.focus();
+        }
     }
     let body = anyui::ScrollView::new();
     body.set_dock(anyui::DOCK_FILL);
