@@ -228,7 +228,7 @@ pub(super) fn transfer(end: Arc<End>, handle: u64, buffer: u64, len: u32, write:
                 if user_retirement_requested() {
                     return Err(995);
                 }
-                {
+                let read = super::queue_output::Output::run(buffer, |out| {
                     let reader = lookup(handle).filter(|h| Arc::as_ptr(h) == expected.as_ptr()).ok_or(995u32)?;
                     let End::Reader(slot) = &*reader else { return Err(995) };
                     let mut queue = slot.queue.lock();
@@ -236,13 +236,15 @@ pub(super) fn transfer(end: Arc<End>, handle: u64, buffer: u64, len: u32, write:
                         if message.len() > len as usize {
                             return Err(122);
                         }
-                        if !copy_to_user_bytes(buffer, message, CAPACITY) {
-                            return Err(998);
-                        }
+                        out.copy(message, CAPACITY)?;
                         let n = message.len();
                         queue.pop_front();
-                        return Ok(n as u32);
+                        return Ok(Some(n as u32));
                     }
+                    Ok(None)
+                })?;
+                if let Some(n) = read {
+                    return Ok(n);
                 }
                 let left = waits::pause(start, timeout).ok_or(121u32)?;
                 sleeper.rest(left);

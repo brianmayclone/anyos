@@ -206,6 +206,14 @@ Use `tests/compat/build-pe-mailslot.sh OUT32 OUT64` and
 Each takes no arguments for the local check. The mailslot probe also accepts
 `listen`, `foreign` and `send` for a separate, concurrent two-account check.
 
+For a pipe read, pipe peek or mailslot read, prepare the destination pages
+outside the queue lock. The initial check uses the bytes to be copied,
+which can be fewer than the caller's capacity. After preparing the pages,
+check the queue again. A failed copy leaves the pending data in place.
+Run both outputs of `tests/compat/build-pe-queue-output.sh OUT64 OUT32`
+to exercise those three operations on separate pages of a private file view
+and of the program image.
+
 ## Tests
 
 | Test | What it checks |

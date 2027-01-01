@@ -2,6 +2,7 @@
 //! peer references are weak, so closing the last handle retires that end.
 use super::{
     handles::{self, Object},
+    queue_output::Output,
     read_user_utf16_z, security,
     waits::{self, News, Sleeper},
     Spinlock,
@@ -757,7 +758,7 @@ impl End {
     /// One step without waiting; 232 when there is no data or no room. A write
     /// to a byte pipe may take only the first part.
     pub(super) fn transfer(self: &Arc<Self>, buffer: u64, len: u32, write: bool) -> Result<(u32, bool), u32> {
-        let result = self.exchange(buffer, len, write);
+        let result = Output::run(buffer, |out| self.exchange(buffer, len, write, out));
         if result.is_ok() {
             if let Ok(server) = self.owner() {
                 server.changed();
@@ -771,6 +772,7 @@ impl End {
         buffer: u64,
         len: u32,
         write: bool,
+        out: &mut Output,
     ) -> Result<(u32, bool), u32> {
         if self.direction & if write { 2 } else { 1 } == 0 {
             return Err(5);
@@ -778,7 +780,7 @@ impl End {
         if !write {
             let mut rest = self.delivered.lock();
             if !rest.is_empty() {
-                return self.take(&mut rest, buffer, len);
+                return self.take(&mut rest, out, len);
             }
         }
         let server = self.owner()?;
@@ -830,7 +832,7 @@ impl End {
             }
             return Ok((n as u32, false));
         }
-        self.take(&mut ch.queue[side], buffer, len)
+        self.take(&mut ch.queue[side], out, len)
     }
 
     /// PeekNamedPipe: copy without taking. Returns the bytes copied, all bytes
@@ -839,12 +841,14 @@ impl End {
         if self.direction & 1 == 0 {
             return Err(5);
         }
-        let look = |queue: &VecDeque<Chunk>| {
+        Output::run(buffer, |out| self.peek_ready(out, room))
+    }
+
+    fn peek_ready(self: &Arc<Self>, out: &mut Output, room: u32) -> Result<[u32; 3], u32> {
+        let mut look = |queue: &VecDeque<Chunk>| {
             let Some(first) = queue.front().map(Chunk::rest) else { return Ok([0; 3]) };
             let n = first.len().min(room as usize);
-            if n != 0 && !copy_to_user_bytes(buffer, &first[..n], MAX_MESSAGE) {
-                return Err(998);
-            }
+            out.copy(&first[..n], MAX_MESSAGE)?;
             let left = if self.byte_stream { 0 } else { first.len() - n };
             Ok([n as u32, waiting_bytes(queue) as u32, left as u32])
         };
@@ -865,13 +869,11 @@ impl End {
     }
 
     // A read of no bytes waits for data like any other and takes none.
-    fn take(&self, queue: &mut VecDeque<Chunk>, buffer: u64, len: u32) -> Result<(u32, bool), u32> {
+    fn take(&self, queue: &mut VecDeque<Chunk>, out: &mut Output, len: u32) -> Result<(u32, bool), u32> {
         let msg = queue.front_mut().ok_or(232u32)?;
         let rest = msg.rest();
         let n = rest.len().min(len as usize);
-        if n != 0 && !copy_to_user_bytes(buffer, &rest[..n], MAX_MESSAGE) {
-            return Err(998);
-        }
+        out.copy(&rest[..n], MAX_MESSAGE)?;
         let more = n < rest.len();
         if more {
             msg.read += n;

@@ -90,6 +90,7 @@ mod activation;
 mod rpc;
 mod mailslot;
 mod named_pipe;
+mod queue_output;
 mod pipe_files;
 mod pipe_handles;
 mod security;

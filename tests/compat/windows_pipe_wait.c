@@ -12,6 +12,9 @@ typedef uint16_t W;
 typedef struct { uintptr_t status, bytes; U offset, high; H event; } Overlapped;
 I __declspec(noreturn) void API ExitProcess(U);
 I U API GetLastError(void);
+I void *API VirtualAlloc(void *, H, U, U);
+I int API VirtualProtect(void *, H, U, U *);
+I int API VirtualFree(void *, H, U);
 I H API CreateNamedPipeW(const W *, U, U, U, U, U, U, void *);
 I int API ConnectNamedPipe(H, Overlapped *);
 I int API DisconnectNamedPipe(H);
@@ -98,6 +101,20 @@ void entry(void) {
     CHECK(11, PeekNamedPipe(server, text, 2, &n, &all, &left) && n == 2 && all == 6 && text[1] == 'b');
     CHECK(12, ReadFile(server, text, 4, &n, 0) && n == 4 && text[3] == 'd');
     CHECK(13, ReadFile(server, text, 4, &n, 0) && n == 2 && text[1] == 'f');
+    // Only the bytes that are actually copied must be writable. A failed
+    // copy across a protected page must leave the entire message queued.
+    char *pages = VirtualAlloc(0, 8192, 0x3000, 4);
+    U previous;
+    CHECK(110, pages && VirtualProtect(pages + 4096, 4096, 1, &previous));
+    char *edge = pages + 4095;
+    CHECK(111, WriteFile(client, "xy", 2, &n, 0) && n == 2);
+    CHECK(112, !PeekNamedPipe(server, edge, 2, &n, &all, &left) && GetLastError() == 998);
+    CHECK(113, !ReadFile(server, edge, 2, &n, 0) && GetLastError() == 998);
+    CHECK(114, ReadFile(server, text, 1, &n, 0) && n == 1 && text[0] == 'x');
+    CHECK(115, PeekNamedPipe(server, edge, 2, &n, &all, &left) && n == 1 && all == 1 && *edge == 'y');
+    *edge = 0;
+    CHECK(116, ReadFile(server, edge, 2, &n, 0) && n == 1 && *edge == 'y');
+    CHECK(117, VirtualFree(pages, 0, 0x8000));
     CHECK(14, CloseHandle(client));
     CHECK(15, !ReadFile(server, text, 4, &n, 0) && GetLastError() == 109);
     CHECK(16, CloseHandle(server));
