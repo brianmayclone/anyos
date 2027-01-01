@@ -3,8 +3,9 @@
 //! it has locked. Whoever calls this puts the pages into the program and takes
 //! them out again before it gives them back here.
 use super::{
+    jobs::Wait,
     super::memory::PAGE,
-    books::Fence,
+    books::{Block, Fence},
     changes,
     watches,
     history::History,
@@ -15,6 +16,10 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Each takes a page.
 const MOST_FENCES: usize = 4096;
+/// Pages that the card gets to know at once
+const BLOCK: u64 = 16;
+/// Pages of fences that are gone, but that older work of the program may still write
+const MOST_USED: usize = MOST_FENCES;
 
 /// Where locked memory lies
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,40 +38,99 @@ impl<G: Ground> Engine<G> {
         if self.fences.values().filter(|f| f.owner == program).count() >= MOST_FENCES {
             return Err(NO_SPACE);
         }
-        let (page, at) = self.lend_pages(program, PAGE, |page| number(page).store(value, Ordering::Release))?;
+        let (block, index) = self.fence_page_of(program)?;
+        let b = self.fence_blocks.get_mut(&block).ok_or(INVALID)?;
+        let (page, at) = (b.pages.address() as u64 + index * PAGE, b.at + index * PAGE);
+        // SAFETY: the page belongs to the block, and no fence has it now.
+        unsafe { (page as *mut u8).write_bytes(0, PAGE as usize) };
+        number(page).store(value, Ordering::Release);
         match self.add_fence(value) {
             Ok(id) => {
-                self.fences.insert(id, Fence { owner: program, page, at, told: value });
+                self.fences.insert(id, Fence { owner: program, block, index, page, told: value });
                 Ok((id, at))
             }
             Err(why) => {
-                self.take_pages(program, page, at, PAGE);
+                if let Some(b) = self.fence_blocks.get_mut(&block) {
+                    b.free.push(index);
+                }
                 Err(why)
             }
         }
     }
+    /// A page that the card knows already, if there is one. Showing it a new one takes work
+    /// of the card, and programs make hundreds of fences when they start.
+    fn fence_page_of(&mut self, program: u32) -> Result<(u32, u64)> {
+        let free = |e: &mut Self| {
+            let own = e.fence_blocks.iter_mut().filter(|(_, b)| b.owner == program);
+            own.into_iter().find_map(|(&id, b)| Some((id, b.free.pop()?)))
+        };
+        if let Some(found) = free(self) {
+            return Ok(found);
+        }
+        // Numbers only grow, so nothing before this one is left.
+        let oldest = self.oldest_job(program);
+        let mut left = 0;
+        for b in self.fence_blocks.values_mut().filter(|b| b.owner == program) {
+            let free = &mut b.free;
+            b.used.retain(|&(index, since)| {
+                let wait = since > oldest;
+                if !wait {
+                    free.push(index);
+                }
+                wait
+            });
+            left += b.used.len();
+        }
+        if let Some(found) = free(self) {
+            return Ok(found);
+        }
+        if left >= MOST_USED {
+            return Err(NO_SPACE);
+        }
+        let id = self.next;
+        self.next = id.checked_add(1).ok_or(NO_SPACE)?;
+        let bytes = BLOCK * PAGE;
+        let (pages, at, bytes) = match self.lend_pages(program, bytes, |_| {}) {
+            Ok((pages, at)) => (pages, at, bytes),
+            Err(NO_SPACE) => {
+                let (pages, at) = self.lend_pages(program, PAGE, |_| {})?;
+                (pages, at, PAGE)
+            }
+            Err(why) => return Err(why),
+        };
+        let free = (1..bytes / PAGE).rev().collect();
+        self.fence_blocks.insert(id, Block { owner: program, pages, at, bytes, free, used: Vec::new() });
+        Ok((id, 0))
+    }
     /// The page whose first eight bytes are its value
     pub fn fence_page(&self, program: u32, id: u32) -> Option<u64> {
-        self.fences.get(&id).filter(|f| f.owner == program).map(|f| f.page.physical())
+        let fence = self.fences.get(&id).filter(|f| f.owner == program)?;
+        Some(self.fence_blocks.get(&fence.block)?.pages.physical() + fence.index * PAGE)
     }
 
     pub(super) fn drop_seen(&mut self, id: u32) {
         if let Some(fence) = self.fences.remove(&id) {
             // Its last value counts for those who wait.
-            let _ = self.scheduler.signal(id, number(&fence.page).load(Ordering::Acquire));
-            self.take_pages(fence.owner, fence.page, fence.at, PAGE);
+            let _ = self.scheduler.signal(id, number(fence.page).load(Ordering::Acquire));
+            if let Some(b) = self.fence_blocks.get_mut(&fence.block) {
+                b.used.push((fence.index, self.next_job));
+            }
             self.end_watches(id);
         }
     }
     /// All of a program whose addresses the card has forgotten already
     pub(super) fn end_seen(&mut self, program: u32) {
         let own: Vec<u32> = self.fences.iter().filter(|(_, f)| f.owner == program).map(|(&id, _)| id).collect();
+        own.into_iter().for_each(|id| self.remove_fence(id));
+        self.fence_blocks.retain(|_, b| b.owner != program);
+    }
+    /// The same for one whose addresses the card still knows. Its fences are gone.
+    pub(super) fn end_blocks(&mut self, program: u32) {
+        let own: Vec<u32> = self.fence_blocks.iter().filter(|(_, b)| b.owner == program).map(|(&id, _)| id).collect();
         for id in own {
-            if let Some(fence) = self.fences.remove(&id) {
-                let _ = self.scheduler.signal(id, number(&fence.page).load(Ordering::Acquire));
-                self.end_watches(id);
+            if let Some(Block { pages, at, bytes, .. }) = self.fence_blocks.remove(&id) {
+                self.take_pages(program, pages, at, bytes);
             }
-            self.scheduler.remove_fence(id);
         }
     }
     /// The highest value of all, which says that the card has lost its work
@@ -82,13 +146,13 @@ impl<G: Ground> Engine<G> {
     pub(super) fn compare(&mut self) {
         for (&id, fence) in &mut self.fences {
             let Some(known) = self.scheduler.fence(id) else { continue };
-            let page = number(&fence.page);
+            let page = number(fence.page);
             // A card that is gone stays gone.
             if let Some(highest) = self.scheduler.went_back(id).filter(|_| known != u64::MAX) {
                 let highest = highest.max(fence.told);
                 changes::reached(&mut self.changes, id, highest, &self.scheduler);
                 // SAFETY: the page lives as long as the fence.
-                unsafe { History::of(fence.page.address() as u64) }.note(highest);
+                unsafe { History::of(fence.page) }.note(highest);
                 // What the card has written since the last look is the newer one.
                 let now = page.compare_exchange(fence.told, known, Ordering::AcqRel, Ordering::Acquire);
                 fence.told = now.map_or_else(|there| there, |_| known);
@@ -127,7 +191,14 @@ impl<G: Ground> Engine<G> {
             self.want(program, id)?;
         }
         self.memory.hold(id)?;
-        let seen = self.look(id);
+        let mut seen = self.look(id);
+        if seen.is_err() && !bring && self.memory.place(id).is_some() {
+            // The card has no address left in which the processor could see it.
+            self.memory.unhold(id)?;
+            let moved = self.into_computer(program, id);
+            self.memory.hold(id)?;
+            seen = moved.and_then(|()| self.look(id));
+        }
         if bring {
             self.memory.release(id)?;
         }
@@ -136,6 +207,17 @@ impl<G: Ground> Engine<G> {
             self.steps(&steps)?;
         }
         seen
+    }
+    /// Its content moves into pages of the computer, and the card goes on with it there.
+    fn into_computer(&mut self, program: u32, id: u32) -> Result<()> {
+        // An output knows the place of its picture and not the page tables.
+        if self.memory.held(id) || self.books.allocations.get(&id).is_none_or(|a| a.physical || a.inner) {
+            return Err(CONFLICT);
+        }
+        self.wait(Wait::Program(program), &[])?;
+        self.program(program)?;
+        let steps = self.with_room(|e| e.memory.into_aperture(id).map_err(super::Error::from))?;
+        self.steps(&steps)
     }
     fn look(&mut self, id: u32) -> Result<Seen> {
         let a = self.books.allocations.get_mut(&id).ok_or(INVALID)?;
@@ -181,7 +263,8 @@ impl<G: Ground> Engine<G> {
     }
 }
 
-fn number(page: &impl Pages) -> &AtomicU64 {
-    // It is aligned, and lives as long as the page.
-    unsafe { &*(page.address() as *const AtomicU64) }
+/// Of a page that a block has
+fn number<'a>(page: u64) -> &'a AtomicU64 {
+    // SAFETY: it is aligned, and nobody keeps it longer than the block is there.
+    unsafe { &*(page as *const AtomicU64) }
 }

@@ -53,6 +53,8 @@ pub(super) mod keys;
 #[allow(dead_code)] // for programs, #3105
 mod memory;
 mod methods;
+mod edid_modes;
+mod monitor_modes;
 mod monitors;
 mod objects;
 mod output;
@@ -72,6 +74,7 @@ mod requests;
 #[allow(dead_code)] // for programs, #3105
 mod schedule;
 mod services;
+mod settings;
 mod setup;
 mod shares;
 mod sharing;

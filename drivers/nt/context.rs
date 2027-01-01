@@ -78,10 +78,15 @@ pub(super) struct Context {
     trap: UnsafeCell<seh::Trap>,
     /// Where it goes on in the driver after the others had their turn
     resume: AtomicU64,
+    /// From `join`, so the next thread of the domain may have it
+    joined: bool,
 }
 // SAFETY: only the thread of a context touches `trap`, the rest is atomic.
 unsafe impl Sync for Context {}
 static THREADS: Spinlock<Vec<(u32, &'static Context)>> = Spinlock::new(Vec::new());
+/// Those whose thread has ended. A driver may start a hundred threads in a second. They stay
+/// with their domain and are never freed, as `watch` may still look at one.
+static SPARE: Spinlock<Vec<&'static Context>> = Spinlock::new(Vec::new());
 
 /// Those that ever had a thread. They stay for good.
 static DOMAINS: Spinlock<Vec<&'static Domain>> = Spinlock::new(Vec::new());
@@ -138,7 +143,18 @@ pub(super) fn replace(context: &'static Context) {
 pub(super) fn leave() {
     super::memory::be(0);
     let tid = scheduler::current_tid();
-    THREADS.lock().retain(|(t, _)| *t != tid);
+    let mut former = None;
+    THREADS.lock().retain(|(t, c)| {
+        let own = *t == tid;
+        if own {
+            former = Some(*c);
+        }
+        !own
+    });
+    // Nothing of this thread touches it from here on.
+    if let Some(context) = former.filter(|c| c.joined) {
+        SPARE.lock().push(context);
+    }
 }
 pub(super) fn caller() -> Option<&'static super::executive::process::Caller> {
     current().map(|c| &c.caller)
@@ -174,12 +190,34 @@ impl Context {
             entry: AtomicU64::new(0),
             trap: UnsafeCell::new(seh::Trap::new(unwind::Registers::EMPTY, 0)),
             resume: AtomicU64::new(0),
+            joined: false,
         }
+    }
+    /// One of a thread that has ended, as if it were new, or a new one
+    fn for_thread(domain: &'static Domain) -> &'static Context {
+        let spare = {
+            let mut all = SPARE.lock();
+            let place = all.iter().position(|c| c.domain.is_some_and(|d| core::ptr::eq(d, domain)));
+            place.map(|i| all.swap_remove(i))
+        };
+        let Some(c) = spare else {
+            return Box::leak(Box::new(Self { domain: Some(domain), joined: true, ..Self::new() }));
+        };
+        // The former thread may have ended in the middle of anything.
+        c.caller.forget();
+        c.irql.store(0, Ordering::Relaxed);
+        c.critical.store(0, Ordering::Relaxed);
+        c.stalled.store(0, Ordering::Relaxed);
+        c.moving.iter().for_each(|m| m.store(0, Ordering::Relaxed));
+        c.entry.store(0, Ordering::Relaxed);
+        c.resume.store(0, Ordering::Relaxed);
+        // SAFETY: only its thread touches `trap`, and that is this one now.
+        unsafe { *c.trap.get() = seh::Trap::new(unwind::Registers::EMPTY, 0) };
+        c
     }
     /// Join a domain and enter its gate.
     pub(super) fn join(domain: &'static Domain) -> &'static Context {
-        let context: &'static Context =
-            Box::leak(Box::new(Self { domain: Some(domain), ..Self::new() }));
+        let context = Self::for_thread(domain);
         replace(context);
         let mut all = DOMAINS.lock();
         if !all.iter().any(|d| core::ptr::eq(*d, domain)) {
@@ -525,30 +563,46 @@ pub(super) fn pause(ticks: u32) {
 }
 
 /// A thread that sleeps until somebody has something for it. The pause of a tick stays as
-/// a safety net, so a call that comes just before the sleep costs no more than that.
-pub(super) struct Sleeper(Spinlock<u32>);
+/// a safety net. Who sleeps, and whether somebody called since it lay down.
+pub(super) struct Sleeper(Spinlock<u32>, AtomicBool);
 impl Sleeper {
     pub(super) const fn new() -> Self {
-        Self(Spinlock::new(0))
+        Self(Spinlock::new(0), AtomicBool::new(false))
     }
     /// Sleeps for a tick at most, unless `ready` holds already.
     pub(super) fn sleep(&self, ready: impl FnOnce() -> bool) {
+        self.1.store(false, Ordering::SeqCst);
         *self.0.lock() = scheduler::current_tid();
-        if !ready() {
-            pause(1);
+        // A call between this look and the sleep finds nobody to wake, so it leaves a note,
+        // which is read under the lock that waking needs.
+        if !ready() && scheduler::block_unless(pit::get_ticks().wrapping_add(1), |_| self.1.load(Ordering::SeqCst)) {
+            scheduler::schedule();
         }
         *self.0.lock() = 0;
     }
     /// Wakes it only out of `sleep`: the lock keeps it in there, so it never leaves another
-    /// wait too early. With the scheduler busy the end of the tick has to do, because a later
-    /// wake could find the thread in a pause of its driver. Also from a routine for interrupts.
+    /// wait too early. Others have the scheduler for some millionths of a second, and the
+    /// thread itself while it lies down, so this tries for about that long. Then the end of
+    /// the tick has to do, because a later wake could find the thread in a pause of its
+    /// driver. Also from a routine for interrupts.
     pub(super) fn wake(&self) {
+        const TRIES: u32 = 500;
+        self.1.store(true, Ordering::SeqCst);
         let sleeping = self.0.lock();
-        if *sleeping != 0 {
-            let _ = scheduler::try_wake_thread(*sleeping);
+        if *sleeping == 0 {
+            return;
         }
+        for _ in 0..TRIES {
+            if scheduler::try_wake_thread(*sleeping) {
+                return;
+            }
+            core::hint::spin_loop();
+        }
+        MISSED.fetch_add(1, Ordering::Relaxed);
     }
 }
+/// How often a sleeper was not woken, because others had the scheduler for too long
+pub(super) static MISSED: AtomicU32 = AtomicU32::new(0);
 
 /// For a driver, outside the gate. One that is stopped meanwhile does not sleep to the end,
 /// so that its card soon gets another driver.
@@ -896,4 +950,4 @@ pub(crate) fn uses_fpu(rip: u64) -> bool {
 #[path = "crash_test.rs"]
 mod crash_test;
 #[cfg(feature = "kunit")]
-pub(crate) use crash_test::{test_crashes, test_loop_beside_programs, test_new_thread, test_thread_objects, test_turns, test_work_items};
+pub(crate) use crash_test::{test_crashes, test_loop_beside_programs, test_new_thread, test_spare, test_thread_objects, test_turns, test_work_items};

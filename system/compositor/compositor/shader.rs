@@ -7,6 +7,9 @@ pub fn compile() {
     println!("cargo:rerun-if-changed=../../../libs/libgl/src/types.rs");
     println!("cargo:rerun-if-changed=src/surface.vert");
     println!("cargo:rerun-if-changed=src/surface.frag");
+    for file in ["box", "halve", "expand"] {
+        println!("cargo:rerun-if-changed=src/{file}.frag");
+    }
     let program = shader::fragment(include_str!("src/glass.frag"));
     let (slots, count) = shader::sampler_uniforms(&program);
     assert_eq!(count, 2);
@@ -21,8 +24,27 @@ pub fn compile() {
     let vertex = shader::vertex(include_str!("src/surface.vert"));
     write("surface.vert.rs", &vertex, true);
     let surface = shader::fragment(include_str!("src/surface.frag"));
-    for (name, mut fragment) in [("surface.frag.rs", surface), ("glass.frag.rs", program)] {
+    let fragment = |name: &str, mut fragment: shader::Program| {
         shader::link(&vertex, &mut fragment);
         write(name, &fragment, false);
+    };
+    fragment("surface.frag.rs", surface);
+    fragment("glass.frag.rs", program);
+    fragment(
+        "halve.frag.rs",
+        shader::fragment(include_str!("src/halve.frag")),
+    );
+    fragment(
+        "expand.frag.rs",
+        shader::fragment(include_str!("src/expand.frag")),
+    );
+    // The shared compiler does not yet lower dynamic loops. Specialize the
+    // maximum tap count so common small lenses avoid the large kernel.
+    for taps in [8, 18, 32] {
+        let pairs = (1..=taps).map(|i| format!(
+            "total = total + (texture2D(image, uv - delta * {i}.0).rgb + texture2D(image, uv + delta * {i}.0).rgb) * clamp(radius - {}.0, 0.0, 1.0);\n", i - 1
+        )).collect::<String>();
+        let source = include_str!("src/box.frag").replace("// PAIRS", &pairs);
+        fragment(&format!("box{taps}.frag.rs"), shader::fragment(&source));
     }
 }

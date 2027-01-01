@@ -184,16 +184,47 @@ index 6e4e12e..01fb4c3 100644
     uint64_t allocation_size;
     uint32_t memory_type_index;
 diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
-index ea72d7b..fed0a09 100644
+index ea72d7b..ad2a52e 100644
 --- a/src/venus/vkr_physical_device.c
 +++ b/src/venus/vkr_physical_device.c
-@@ -227,8 +227,13 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
+@@ -163,6 +163,28 @@ vkr_physical_device_init_id_properties(struct vkr_physical_device *physical_dev)
+    vk->GetPhysicalDeviceProperties2(handle, &props2);
+ }
+ 
++/* anyOS: memory from here is never on a card of its own. Such a type would be refused at each
++ * request, so it is offered as what it still can be: memory that only the card reaches. A card
++ * that shares all memory with the processor has no other type and keeps it. */
++static void
++vkr_physical_device_hide_mappable(const struct vkr_physical_device *physical_dev,
++                                  VkPhysicalDeviceMemoryProperties *all)
++{
++   const VkMemoryPropertyFlags both =
++      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
++   bool other = false;
++   if (!physical_dev->use_host_pointer)
++      return;
++   for (uint32_t i = 0; i < all->memoryTypeCount; i++)
++      other |= (all->memoryTypes[i].propertyFlags & both) == VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
++   for (uint32_t i = 0; other && i < all->memoryTypeCount; i++) {
++      if ((all->memoryTypes[i].propertyFlags & both) == both)
++         all->memoryTypes[i].propertyFlags &=
++            ~(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
++              VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
++   }
++}
++
+ static void
+ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_dev)
+ {
+@@ -227,8 +249,15 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
            VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
     }
  
 +   /* anyOS: a driver without dma-buf gets memory that can be shared from here. */
 +   physical_dev->use_host_pointer =
 +      physical_dev->EXT_external_memory_host && !physical_dev->is_dma_buf_fd_export_supported;
++
++   vkr_physical_device_hide_mappable(physical_dev, &physical_dev->memory_properties);
 +
     /* fallback to gbm allocation with dma-buf import */
 -   if (!physical_dev->is_dma_buf_fd_export_supported &&
@@ -202,7 +233,7 @@ index ea72d7b..fed0a09 100644
         !physical_dev->is_opaque_fd_export_supported &&
         physical_dev->EXT_external_memory_dma_buf)
        physical_dev->gbm_device = vkr_physical_device_get_gbm_device();
-@@ -242,6 +247,26 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
+@@ -242,6 +271,26 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
     }
  }
  
@@ -229,7 +260,7 @@ index ea72d7b..fed0a09 100644
  static void
  vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
  {
-@@ -273,11 +298,15 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+@@ -273,11 +322,15 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
           physical_dev->KHR_external_memory_fd = true;
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
           physical_dev->EXT_external_memory_dma_buf = true;
@@ -246,7 +277,7 @@ index ea72d7b..fed0a09 100644
           if (props->specVersion > spec_ver)
              props->specVersion = spec_ver;
           exts[advertised_count++] = exts[i];
-@@ -298,6 +327,33 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+@@ -298,6 +351,33 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
           physical_dev->KHR_external_fence_fd = false;
     }
  
@@ -280,7 +311,15 @@ index ea72d7b..fed0a09 100644
     physical_dev->extensions = realloc(exts, sizeof(*exts) * advertised_count);
     physical_dev->extension_count = advertised_count;
  }
-@@ -758,6 +814,11 @@ vkr_dispatch_vkGetPhysicalDeviceExternalSemaphoreProperties(
+@@ -686,6 +766,7 @@ vkr_dispatch_vkGetPhysicalDeviceMemoryProperties2(
+       vn_replace_vkGetPhysicalDeviceMemoryProperties2_args_handle(args);
+       vk->GetPhysicalDeviceMemoryProperties2(args->physicalDevice,
+                                              args->pMemoryProperties);
++      vkr_physical_device_hide_mappable(physical_dev, &args->pMemoryProperties->memoryProperties);
+    }
+ }
+ 
+@@ -758,6 +839,11 @@ vkr_dispatch_vkGetPhysicalDeviceExternalSemaphoreProperties(
     vk->GetPhysicalDeviceExternalSemaphoreProperties(args->physicalDevice,
                                                      args->pExternalSemaphoreInfo,
                                                      args->pExternalSemaphoreProperties);

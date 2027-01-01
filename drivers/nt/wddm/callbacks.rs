@@ -4,7 +4,7 @@
 use super::{
     abi::{self, interface as at},
     adapter::{self, Adapter},
-    post, requests, vidpn,
+    monitor_modes, post, requests, vidpn,
 };
 use super::super::{border, calls, context, objects, storport::set, wdf::call};
 use crate::drivers::{pci, pci_msi};
@@ -47,6 +47,14 @@ unsafe extern "win64" fn query_vidpn(network: u64, version: u32, out: *mut *cons
     let status = vidpn::query(network, version, out);
     if status != OK {
         crate::serial_println!("NT display: modes in version {} are refused with {:#x}", version, status);
+    }
+    status
+}
+unsafe extern "win64" fn query_monitor(handle: u64, version: u32, out: *mut *const monitor_modes::Interface) -> u32 {
+    adapter(handle);
+    let status = monitor_modes::query(version, out);
+    if status != OK {
+        crate::serial_println!("NT display: monitors in version {} are refused with {:#x}", version, status);
     }
     status
 }
@@ -215,6 +223,7 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     place(at::NOTIFY_INTERRUPT, notify_interrupt as *const ());
     place(at::NOTIFY_DPC, notify_dpc as *const ());
     place(at::QUERY_VIDPN, query_vidpn as *const ());
+    place(at::QUERY_MONITOR, query_monitor as *const ());
     place(at::ACQUIRE_POST_DISPLAY_2, acquire_post_display_2 as *const ());
     place(at::ACQUIRE_POST_DISPLAY, acquire_post_display as *const ());
     super::services::fill(&place);

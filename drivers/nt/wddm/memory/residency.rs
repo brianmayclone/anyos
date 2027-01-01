@@ -109,6 +109,23 @@ impl Memory {
         Ok(steps)
     }
 
+    /// The same after a reset, for what has to come back exactly where it was. Before all
+    /// others: memory that somebody still looks at may leave a smaller gap that fits better.
+    pub fn want_again(&mut self, id: u32, place: Place) -> Result<()> {
+        let a = self.live(id)?;
+        let count = a.wanted.checked_add(1).ok_or(Error::Invalid)?;
+        if a.place.is_some() || !a.segments.contains(&place.segment) {
+            return Err(Error::Conflict);
+        }
+        let size = a.size;
+        self.segments[place.segment as usize].heap.claim(place.offset, size)?;
+        self.clock += 1;
+        let used = self.clock;
+        let a = self.live(id)?;
+        (a.place, a.wanted, a.used) = (Some(place), count, used);
+        Ok(())
+    }
+
     /// Takes one request back. It stays where it is until the room is needed.
     /// Only after the card has finished all work that uses it, as with `end`.
     pub fn release(&mut self, id: u32) -> Result<()> {
@@ -124,6 +141,8 @@ impl Memory {
     pub fn hold(&mut self, id: u32) -> Result<()> {
         let a = self.live(id)?;
         a.held = a.held.checked_add(1).ok_or(Error::Invalid)?;
+        // Who looks at it now writes to its pages of the computer. They come along later.
+        a.saved |= a.place.is_none();
         Ok(())
     }
 
@@ -138,6 +157,31 @@ impl Memory {
             }
         }
         Ok(if a.ended && a.held == 0 { self.remove(id) } else { Vec::new() })
+    }
+
+    /// From the card into an aperture, with its content, for somebody who wants to look at
+    /// it and cannot do so on the card. Whoever asked for it still has it. Only after the
+    /// card has finished all work that uses it.
+    pub fn into_aperture(&mut self, id: u32) -> Result<Vec<Step>> {
+        let a = self.live(id)?;
+        let (size, align, from) = (a.size, a.align, a.place.ok_or(Error::Conflict)?);
+        if a.held != 0 {
+            return Err(Error::Conflict);
+        }
+        let wished = a.segments.clone();
+        let aperture = |s: &u32| self.segments[*s as usize].aperture;
+        if aperture(&from.segment) {
+            return Err(Error::Conflict);
+        }
+        let wished: Vec<u32> = wished.into_iter().filter(aperture).collect();
+        let (to, mut steps) = wished.iter().find_map(|&s| self.make_room(s, size, align)).ok_or(Error::NoSpace)?;
+        steps.extend(self.leave(id, true));
+        let done = self.segments[from.segment as usize].heap.give(from.offset, size);
+        debug_assert!(done.is_ok());
+        steps.push(Step::Attach { allocation: id, to });
+        steps.push(Step::Show { allocation: id, at: to });
+        self.live(id)?.place = Some(to);
+        Ok(steps)
     }
 
     /// No new use from now on. Whoever still holds it keeps the memory. Work that

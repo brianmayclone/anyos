@@ -54,6 +54,23 @@ struct Left {
 }
 
 impl<G: Ground> Engine<G> {
+    /// Work that waits, and for what, for tests. The same twice in a row: it is stuck.
+    #[cfg(feature = "display-real-card-test")]
+    pub fn stands(&self) -> Vec<alloc::string::String> {
+        let mut all = Vec::new();
+        for (context, node, item, now, behind) in self.scheduler.stands() {
+            let program = self.books.programs.iter().find(|(_, p)| p.contexts.contains_key(&context)).map(|(id, _)| *id);
+            all.push(alloc::format!("context {context} of program {program:?} on node {node} stands at {item:?}, now {now:?}, {behind} in line"));
+        }
+        for r in &self.running {
+            all.push(alloc::format!("node {} works, job {}", r.1, r.3));
+        }
+        for w in &self.changes {
+            let now = self.scheduler.fence(w.fence);
+            all.push(alloc::format!("a change of addresses of program {} waits for fence {} to be {}, now {now:?}", w.program, w.fence, w.value));
+        }
+        all
+    }
     /// Addresses without memory. `at` is free, or the program has it already.
     pub fn set_aside(&mut self, program: u32, bytes: u64, at: (u64, u64, u64), zero: bool, protection: u64) -> Result<u64> {
         self.program(program)?;

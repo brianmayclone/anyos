@@ -26,6 +26,7 @@ mod glx;
 mod indirect;
 #[path = "x11/indirect/software.rs"]
 mod software;
+mod pace;
 mod present;
 mod protocol;
 mod record;
@@ -1597,6 +1598,7 @@ impl Display {
             self.shared.pull(xid, &mut self.tree);
         }
         self.execute(fd, b, requester, owner, peers)?;
+        self.count_picture(b);
         if b[0] != 73 {
             // Of two drawables, only the second is written to.
             self.shared.push(if b[0] < 64 { used[1] } else { used[0] }, &self.tree);

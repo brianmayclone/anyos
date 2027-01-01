@@ -182,6 +182,8 @@ pub fn render_thread_entry() {
                 // normal frame cadence. Sleeping happens after release_lock.
                 let retry = frame.is_none();
                 let gpu_us = desktop.compositor.gpu_frame_us();
+                #[cfg(feature = "desktop-proof")]
+                let composition = desktop.compositor.card_switched().then(|| desktop.compositor.card_composed());
                 let transformed = desktop.transforming();
 
                 // ── Drain under lock ────────────────────────────────────────────────
@@ -238,7 +240,7 @@ pub fn render_thread_entry() {
                 if had_damage || has_animations || retry {
                     let elapsed = sys::uptime_ms().wrapping_sub(t0);
                     #[cfg(feature = "desktop-proof")]
-                    times.record(t0, elapsed, frame, gpu_us.is_some());
+                    times.record(t0, elapsed, frame, composition);
                     if had_damage {
                         previous_frame = Some((gpu_us, elapsed, transformed));
                     }

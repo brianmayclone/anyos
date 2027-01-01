@@ -42,6 +42,8 @@ impl Limits {
 pub(super) struct Changes {
     pub resized: Rc<Cell<bool>>,
     pub maximized: Rc<Cell<Option<bool>>>,
+    /// How fast the program draws
+    pub pace: super::pace::Pace,
     /// The window got a size that its program refused. It returns to the
     /// nearest allowed one when the user has let go.
     settle: Cell<Option<u32>>,

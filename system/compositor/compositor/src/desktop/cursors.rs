@@ -417,6 +417,11 @@ impl Desktop {
         Rect::new(self.mouse_x - s.hot_x as i32, self.mouse_y - s.hot_y as i32, s.width, s.height)
     }
 
+    #[cfg(not(test))]
+    pub(super) fn cursor_overlay(&self) -> Option<(Rect, &'static [u32])> {
+        (!self.compositor.has_hw_cursor()).then(|| (self.cursor_rect(), self.cursor_image().data()))
+    }
+
     pub(super) fn draw_sw_cursor(&mut self) -> Rect {
         let s = self.cursor_image();
         let bounds = self.cursor_rect();

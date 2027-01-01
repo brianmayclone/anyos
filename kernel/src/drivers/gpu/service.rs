@@ -637,8 +637,13 @@ pub fn join(creator: Option<u32>) -> bool {
 }
 
 pub fn is_worker() -> bool {
-    let Some(owner) = space() else { return false };
-    SERVICE.lock().as_ref().is_some_and(|s| s.workers.iter().any(|w| w.owner == owner))
+    worker().is_some()
+}
+
+/// The address space of this program if it is a worker.
+pub fn worker() -> Option<u64> {
+    let owner = space()?;
+    SERVICE.lock().as_ref()?.workers.iter().any(|w| w.owner == owner).then_some(owner)
 }
 
 /// Remember memory that this worker has mapped at `at` and may hand out.

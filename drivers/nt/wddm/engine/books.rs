@@ -27,6 +27,8 @@ pub(super) struct Allocation<P> {
     pub(super) opened: u64,
     /// The driver asked for it itself, and ends it as well.
     pub(super) inner: bool,
+    /// Its program has given it up, see `retired.rs`.
+    pub(super) retired: bool,
     /// It has the address that the system knows in the space of its program as well,
     /// because the driver wants that.
     pub(super) both: bool,
@@ -184,12 +186,28 @@ pub(super) struct Bell {
 }
 
 /// A fence whose value lies in memory that the program and the card see
-pub(super) struct Fence<P> {
+pub(super) struct Fence {
     pub(super) owner: u32,
-    pub(super) page: P,
-    pub(super) at: u64,
+    /// Its page: the block and the place in there
+    pub(super) block: u32,
+    pub(super) index: u64,
+    /// Where the kernel sees the page, as long as the block is there
+    pub(super) page: u64,
     /// What the page had when it was last compared with the books
     pub(super) told: u64,
+}
+
+/// Pages for the fences of one program, which the card knows until the program ends
+pub(super) struct Block<P> {
+    pub(super) owner: u32,
+    pub(super) pages: P,
+    pub(super) at: u64,
+    pub(super) bytes: u64,
+    /// Those that nobody has
+    pub(super) free: Vec<u64>,
+    /// Those whose fence is gone, each with the number of the first job after that. Older
+    /// work of the program may still write there, also if it has not started yet.
+    pub(super) used: Vec<(u64, u64)>,
 }
 
 /// Bytes that the work of one program may take in the kernel

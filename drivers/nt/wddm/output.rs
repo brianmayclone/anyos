@@ -49,6 +49,8 @@ struct Turns {
     failed: u32,
     /// Pictures that the driver reported by their number
     named: u64,
+    /// The picture with this number is read back.
+    checked: u64,
 }
 /// So long a picture waits for the report that it is seen.
 const TURN_MS: u64 = 50;
@@ -56,7 +58,7 @@ const TURN_MS: u64 = 50;
 const FAILURES: u32 = 3;
 /// So many pictures come between two lines of the log.
 const TOLD: u64 = 3600;
-/// This one is read back, and in tests with a real card one for each line of the log
+/// So many pictures after a start one is read back, and in tests with a real card one for each line of the log
 const CHECKED: u64 = 30;
 
 fn now() -> u64 {
@@ -192,9 +194,40 @@ impl Output {
         let made = adapter.engine.with(|e| e.take_turns(&mut card.borrow_mut()));
         crate::serial_println!("NT display: two pictures take turns: {:?}", made);
         if let Some(Ok(())) = made {
-            self.turns = Some(Cell::new(Turns { step: Step::Ready, number: 1, silent: 0, longest: 0, failed: 0, named: 0 }));
+            self.turns = Some(Cell::new(Turns { step: Step::Ready, number: 1, silent: 0, longest: 0, failed: 0, named: 0, checked: CHECKED }));
         }
     }
+    /// A reset of the card takes the picture with it, but the driver goes on. So the output
+    /// gets a new picture and the mode once more. True if it did. How often a card may hang
+    /// is up to the engine, which is off after that.
+    pub(super) fn renew(&mut self, adapter: &Adapter) -> Result<bool, String> {
+        let Some(card) = &self.card else { return Ok(false) };
+        let lost = |e: &mut Engine<Kernel>| !e.off() && matches!(e.scanout(&card.borrow()), Err(engine::Error::Lost));
+        if adapter.engine.with(lost) != Some(true) {
+            return Ok(false);
+        }
+        // Who watches this thread gives it the whole time once more: a card may need seconds.
+        adapter.beat.fetch_add(1, Ordering::Relaxed);
+        let began = now();
+        let (source, target) = self.shown.ends();
+        let mut new = Self::start(adapter, source, target, (self.width, self.height))?;
+        let same = (new.width, new.height) == (self.width, self.height);
+        if self.turns.is_some() {
+            new.take_turns(adapter);
+        }
+        if let (Some(new), Some(old)) = (&new.turns, &self.turns) {
+            // The numbers of the pictures only grow.
+            let number = old.get().number;
+            new.set(Turns { number, checked: number + CHECKED, ..new.get() });
+        }
+        // The output reads the new picture now.
+        if let Some(old) = core::mem::replace(self, new).card {
+            adapter.engine.with(|e| e.remove_screen(old.into_inner()));
+        }
+        crate::serial_println!("NT display: the card was reset, the desktop has a new picture on it after {} ms", now() - began);
+        if same { Ok(true) } else { Err("the output has another size after a reset".into()) }
+    }
+
     /// One step of the picture that is on its way. True if the next one may come.
     pub(super) fn step(&self, adapter: &Adapter) -> Result<bool, String> {
         let (Some(turns), Some(card)) = (&self.turns, &self.card) else { return Ok(true) };
@@ -243,7 +276,7 @@ impl Output {
                 t.silent += u64::from(!seen && !passed);
                 t.named += u64::from(seen);
                 t.step = Step::Ready;
-                if t.number == CHECKED || cfg!(feature = "display-real-card-test") && t.number % TOLD == 0 {
+                if t.number == t.checked || cfg!(feature = "display-real-card-test") && t.number % TOLD == 0 {
                     let began = now();
                     let wrong = adapter.engine.with(|e| e.wrong_points(&mut card.borrow_mut()));
                     crate::serial_println!(

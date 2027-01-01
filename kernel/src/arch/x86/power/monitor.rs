@@ -82,6 +82,10 @@ pub(super) fn request(profile: PowerProfile) -> (PowerProfile, bool) {
     if adaptive() { decision(profile, INPUT.load(Acquire)) } else { (profile, false) }
 }
 
+pub(super) fn on_battery() -> bool {
+    INPUT.load(Acquire) & 3 == 2
+}
+
 pub(crate) fn status() -> [u32; 10] {
     let input = INPUT.load(Acquire);
     let load = (input >> 8) as u8;

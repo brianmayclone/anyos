@@ -8,6 +8,7 @@ use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 mod aspm;
+mod awake;
 
 /// PCI configuration address port (write bus/device/function/register here).
 const PCI_CONFIG_ADDRESS: u16 = 0x0CF8;
@@ -315,6 +316,28 @@ pub(crate) fn capability(p: &PciDevice, wanted: u8) -> Option<u8> {
     }
     None
 }
+/// Wake a function that the firmware or another system has left asleep. True if it is awake
+/// afterwards, or cannot sleep.
+pub(crate) fn awake(p: &PciDevice, wait: impl Fn(u32)) -> bool {
+    let Some(at) = capability(p, 1) else { return true };
+    let access = |o, w, v| config_access(p.bus, p.device, p.function, o, w, v);
+    let (before, now) = awake::wake(at, access, wait);
+    if before != 0 {
+        // After such a sleep a card may answer hundreds of times slower until its bus is reset.
+        const READS: u64 = 64;
+        let since = crate::arch::x86::pit::elapsed_100ns();
+        for _ in 0..READS {
+            access(0, 4, None);
+        }
+        let each = crate::arch::x86::pit::elapsed_100ns().saturating_sub(since) * 100 / READS;
+        crate::serial_println!(
+            "PCI: {:02x}:{:02x}.{} was asleep in D{}, now D{}, {} ns for each look at it",
+            p.bus, p.device, p.function, before, now, each
+        );
+    }
+    now == 0
+}
+
 /// Bring a function back to its state after power-on, whatever its driver or
 /// firmware did. Nothing may use the function meanwhile. `wait` sleeps for a
 /// number of milliseconds. False if the function has no way to do that or
@@ -326,13 +349,7 @@ pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
     let power = capability(p, 1);
     let advanced = capability(p, 0x13);
     // Awake, and without memory access of its own
-    if let Some(at) = power {
-        let state = read(at + 4, 2);
-        if state & 3 != 0 {
-            access(at + 4, 2, Some(state & !0x8003));
-            wait(20);
-        }
-    }
+    awake(p, &wait);
     let command = read(4, 2);
     access(4, 2, Some((command | 0x400) & !7));
     // Messages of the last driver, also where no reset follows
@@ -342,10 +359,7 @@ pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
     if let Some(at) = capability(p, 0x11) {
         access(at + 2, 2, Some(read(at + 2, 2) & !0x8000));
     }
-    let kept: Vec<(u8, u32)> = [0x0c, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x30, 0x3c]
-        .into_iter()
-        .map(|o| (o, read(o, 4)))
-        .collect();
+    let kept = awake::PLACES.map(|o| (o, read(o, 4)));
     let control = express.map(|at| (at, read(at + 8, 2), read(at + 0x10, 2), read(at + 0x28, 2)));
     let by_function = express.filter(|at| read(at + 4, 4) & 1 << 28 != 0);
     let by_feature = advanced.filter(|at| read(at + 3, 1) & 2 != 0);

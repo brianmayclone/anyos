@@ -157,6 +157,7 @@ impl<G: Ground> Engine<G> {
         if self.deaf() {
             self.reset(&[]);
         }
+        self.bury_ready();
         core::mem::take(&mut self.ended)
     }
 
@@ -326,7 +327,7 @@ impl<G: Ground> Engine<G> {
     }
     /// Nothing of this program is on the card afterwards. What waits in its queues
     /// does not start before the control thread is free again.
-    pub(super) fn quiet(&mut self, program: u32) {
+    pub fn quiet(&mut self, program: u32) {
         // After a reset nothing of it is there either.
         let _ = self.wait(Wait::Program(program), &[]);
     }
@@ -356,7 +357,7 @@ impl<G: Ground> Engine<G> {
         self.end_fences();
         self.ring_all(None);
         // The tables of the system come back at the same place.
-        let same = self.tables.iter().all(|&(id, place)| self.memory.want(id).is_ok() && self.memory.place(id) == Some(place));
+        let same = self.tables.iter().all(|&(id, place)| self.memory.want_again(id, place).is_ok());
         self.off = status != 0 || !again || !same;
         if !self.off {
             self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0

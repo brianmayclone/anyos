@@ -296,8 +296,7 @@ fn retire(p: &PciDevice) {
             *PACKAGES.lock() = None;
             return;
         }
-        crate::serial_println!("NT display: the driver did not stop its card, it is cut off");
-        return halt(p);
+        return cut_off(p);
     }
     // Its last thread resets the card. Nobody may use it before that.
     if !context::within(5000, || !serves(p)) {
@@ -305,6 +304,11 @@ fn retire(p: &PciDevice) {
     }
     emptied(p, domain);
     *PACKAGES.lock() = None;
+}
+/// Its driver does not stop this card.
+pub(super) fn cut_off(p: &PciDevice) {
+    crate::serial_println!("NT display: the driver did not stop its card, it is cut off");
+    halt(p);
 }
 /// End the driver of a card without the desktop. If one of its threads does not
 /// leave it, the card stays out of use, without access to the memory.

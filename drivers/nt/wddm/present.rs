@@ -168,6 +168,11 @@ impl Screen {
         Plan::new(driver, source, target, wanted)?.start(driver, None)
     }
 
+    /// Its source and its target
+    pub fn ends(&self) -> (u32, u32) {
+        (self.source, self.target)
+    }
+
     /// The picture has the size of the screen, and the changes are inside.
     pub fn check(&self, picture: &Picture, changed: &[Rect]) -> Result<(), String> {
         let points = u64::from(picture.width) * u64::from(picture.height);

@@ -308,6 +308,9 @@ pub fn find(name: &str) -> Option<u64> {
         "IoGetDeviceAttachmentBaseRef" => super::stack::base_reference as *const () as usize,
         "IoGetLowerDeviceObject" => super::stack::lower_reference as *const () as usize,
         "IoGetDeviceProperty" => pcilist::property as *const () as usize,
+        "PoRegisterPowerSettingCallback" => super::settings::register as *const () as usize,
+        "PoUnregisterPowerSettingCallback" => super::settings::unregister as *const () as usize,
+        "ZwPowerInformation" => super::settings::information as *const () as usize,
         _ => return {
             return executive::events::find(name)
                 .or_else(|| keys::find(name))

@@ -92,6 +92,7 @@ pub mod interface {
     pub const NOTIFY_INTERRUPT: usize = 14;
     pub const NOTIFY_DPC: usize = 15;
     pub const QUERY_VIDPN: usize = 16;
+    pub const QUERY_MONITOR: usize = 17;
     pub const ACQUIRE_POST_DISPLAY: usize = 25;
     // See services.rs
     pub const QUERY_SERVICES: usize = 5;

@@ -7,6 +7,7 @@ enum Case {
     DeviceLost,
     Timeout,
     BadStatus,
+    QueryFailure,
     ConsumeError,
 }
 
@@ -116,6 +117,9 @@ unsafe extern "system" fn status(
         && !data.is_null()
         && flags == vk::QueryResultFlags::WITH_STATUS_KHR;
     check("status", valid);
+    if CASE.with(Cell::get) == Case::QueryFailure {
+        return vk::Result::ERROR_OUT_OF_HOST_MEMORY;
+    }
     if valid {
         data.cast::<vk::QueryResultStatusKHR>()
             .write(if CASE.with(Cell::get) == Case::BadStatus {
@@ -141,14 +145,20 @@ fn dispatch(name: &CStr) -> *const c_void {
 }
 
 fn exercise(case: Case) {
+    exercise_frames([case; 2]);
+}
+
+fn exercise_frames(cases: [Case; 2]) {
     let instance = unsafe { ash::Instance::load_with(dispatch, vk::Instance::from_raw(4)) };
     let device = unsafe { ash::Device::load_with(dispatch, vk::Device::from_raw(5)) };
     let (r, layout) = fixture();
     let mut q = crate::HevcQueue::new();
     assert!(!q.pending());
-    CASE.with(|v| v.set(case));
+    assert_eq!(q.last_query(), None);
     for (idx, plan) in crate::sequence::test_plans().iter().enumerate() {
         let second = idx == 1;
+        let case = cases[idx];
+        CASE.with(|v| v.set(case));
         INTER.with(|v| v.set(Some(second)));
         let result = unsafe {
             q.execute(
@@ -181,10 +191,23 @@ fn exercise(case: Case) {
             matches!(case, Case::Timeout | Case::DeviceLost),
             "{case:?} frame {idx}"
         );
-        if second && case != Case::Success {
+        if second && cases[0] != Case::Success {
             assert!(calls.is_empty(), "{case:?} dispatched {calls:?}");
             continue;
         }
+        let query = match case {
+            Case::Timeout | Case::DeviceLost => None,
+            Case::QueryFailure => Some((vk::Result::ERROR_OUT_OF_HOST_MEMORY.as_raw(), None)),
+            Case::BadStatus => Some((
+                vk::Result::SUCCESS.as_raw(),
+                Some(vk::QueryResultStatusKHR::ERROR.as_raw()),
+            )),
+            Case::Success | Case::ConsumeError => Some((
+                vk::Result::SUCCESS.as_raw(),
+                Some(vk::QueryResultStatusKHR::COMPLETE.as_raw()),
+            )),
+        };
+        assert_eq!(q.last_query(), query, "{case:?} frame {idx}");
         let mut expected = std::vec!["start"];
         expected.extend(recording(second));
         expected.extend(["finish", "create", "submit"]);
@@ -193,7 +216,7 @@ fn exercise(case: Case) {
         }
         if !matches!(case, Case::DeviceLost | Case::Timeout) {
             expected.extend(["destroy", "status"]);
-            if case != Case::BadStatus {
+            if !matches!(case, Case::BadStatus | Case::QueryFailure) {
                 expected.push("consume");
             }
         }
@@ -216,6 +239,18 @@ fn uncertain_completion_keeps_fence_and_blocks_next_frame() {
 fn rejected_decode_or_readback_blocks_next_frame_after_cleanup() {
     exercise(Case::BadStatus);
     exercise(Case::ConsumeError);
+}
+
+#[test]
+fn previous_query_never_leaks_into_failed_frame() {
+    for case in [
+        Case::DeviceLost,
+        Case::Timeout,
+        Case::QueryFailure,
+        Case::BadStatus,
+    ] {
+        exercise_frames([Case::Success, case]);
+    }
 }
 
 mod buffer;

@@ -65,6 +65,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "threads_of_windows_drivers_use_records_again",
+            run: crate::drivers::nt::test_spare,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "new_threads_of_windows_drivers",
             run: crate::drivers::nt::test_new_thread,
         },

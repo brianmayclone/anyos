@@ -109,7 +109,7 @@ impl Compositor {
             mapped: self.back_buffer.direct() && self.back_buffer.as_ptr() == self.fb_ptr.cast_const(),
             pitch: self.fb_pitch,
             card,
-            surface: card.is_some() && self.gpu_frame_us().is_some(),
+            surface: card.is_some() && self.card_composed(),
             glass: card.is_some() && self.photo.glass,
         };
         if disk::queue_photo(image) {

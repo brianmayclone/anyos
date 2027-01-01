@@ -148,9 +148,12 @@ impl GraphicsProgram {
             );
             return None;
         }
+        Self::link(drv, include!(concat!(env!("OUT_DIR"), "/glass.frag.rs")))
+    }
+
+    fn link(drv: GpuDrv, fragment: &[u32]) -> Option<Self> {
         let (vs, fs) = if drv.spirv {
             let vertex = super::card::VERTEX;
-            let fragment: &[u32] = include!(concat!(env!("OUT_DIR"), "/glass.frag.rs"));
             let create = |stage, words: &[u32]| {
                 (drv.drv_create_shader)(
                     stage,
@@ -189,6 +192,134 @@ impl GraphicsProgram {
         Some(p)
     }
 
+    fn quad(g: &GpuDrv) {
+        let vertices = [
+            -1f32, 1., 0., 0., 1., 1., 1., 0., -1., -1., 0., 1., 1., -1., 1., 1.,
+        ];
+        let attributes = [0, 1].map(|i| DrvAttrib {
+            location: i,
+            components: 2,
+            attr_type: 0x1406,
+            offset: i * 8,
+            normalized: 0,
+        });
+        (g.drv_draw_arrays)(
+            5,
+            0,
+            4,
+            vertices.as_ptr().cast(),
+            16,
+            attributes.as_ptr(),
+            2,
+        );
+    }
+
+    pub(super) fn blur(
+        filters: &mut [Option<Self>; 5],
+        device: &mut Device2d,
+        pixels: &mut [u32],
+        w: u32,
+        h: u32,
+        radius: u32,
+    ) -> bool {
+        // Use the glass scratch names only while this job owns the device.
+        // On any failure forget intermediate targets before returning.
+        let result = Self::filter(filters, device, pixels, w, h, radius);
+        device.release(1);
+        device.release(2);
+        result.is_some()
+    }
+
+    fn filter(
+        filters: &mut [Option<Self>; 5],
+        device: &mut Device2d,
+        pixels: &mut [u32],
+        w: u32,
+        h: u32,
+        radius: u32,
+    ) -> Option<()> {
+        const SOURCES: [&[u32]; 5] = [
+            include!(concat!(env!("OUT_DIR"), "/box8.frag.rs")),
+            include!(concat!(env!("OUT_DIR"), "/box18.frag.rs")),
+            include!(concat!(env!("OUT_DIR"), "/box32.frag.rs")),
+            include!(concat!(env!("OUT_DIR"), "/halve.frag.rs")),
+            include!(concat!(env!("OUT_DIR"), "/expand.frag.rs")),
+        ];
+        let half = radius >= 8 && pixels.len() >= 240_000;
+        let (x, y, r) = if half {
+            (w.div_ceil(2), h.div_ceil(2), radius.div_ceil(2))
+        } else {
+            (w, h, radius)
+        };
+        let r = r.min(x.max(y));
+        let kernel = match r {
+            1..=8 => 0,
+            9..=18 => 1,
+            19..=32 => 2,
+            _ => return None,
+        };
+        for i in [kernel, 3, 4].into_iter().take(if half { 3 } else { 1 }) {
+            if filters[i].is_none() {
+                let drv = device.graphics()?;
+                if !drv.spirv {
+                    return None;
+                }
+                filters[i] = Some(Self::link(drv, SOURCES[i])?);
+            }
+        }
+        let g = &filters[kernel].as_ref()?.drv;
+        let create = g.drv_target_create?;
+        let aim = g.drv_target_bind?;
+        let bind = g.drv_bind_sampler_v2?;
+        let read = g.drv_readback?;
+        if !device.resize(w, h) {
+            return None;
+        }
+        (g.drv_set_blend)(0, 1, 0);
+        (g.drv_set_depth_test)(0, 0x0207);
+        let pass = |program: usize, input: u32, dst: u32, params: [f32; 4]| -> Option<()> {
+            let (width, height) = if dst == 0 { (w, h) } else { (x, y) };
+            if input == 0 || aim(dst, 0) != 1 || bind(0, input, 0x2600, 0x2600, 0x812f, 0x812f) != 1
+            {
+                return None;
+            }
+            (g.drv_set_viewport)(0, 0, width, height);
+            (g.drv_use_program)(filters[program].as_ref()?.handle);
+            (g.drv_set_uniform_f32)(0, 1, params.as_ptr());
+            Self::quad(g);
+            Some(())
+        };
+        // Target binding uses names. Sampling uses their driver handles.
+        let empty = core::ptr::null();
+        let a = create(1, w, h, 0, pixels.as_ptr());
+        let b = create(2, x, y, 0, empty);
+        if a == 0 || b == 0 {
+            return None;
+        }
+        let (src, tmp, first, second) = if half {
+            pass(3, a, 2, [w as f32, h as f32, x as f32, y as f32])?;
+            device.release(1);
+            let small = create(1, x, y, 0, empty);
+            if small == 0 {
+                return None;
+            }
+            (b, small, 2, 1)
+        } else {
+            (a, b, 1, 2)
+        };
+        let rows = [1.0 / x as f32, 0., r as f32, 0.];
+        let cols = [0., 1.0 / y as f32, r as f32, 0.];
+        pass(kernel, src, second, rows)?;
+        pass(kernel, tmp, first, cols)?;
+        pass(kernel, src, second, rows)?;
+        pass(kernel, tmp, if half { first } else { 0 }, cols)?;
+        if half {
+            pass(4, src, 0, [x as f32, y as f32, w as f32, h as f32])?;
+        }
+        (read(pixels.as_mut_ptr().cast(), w * h * 4) == 0 && pixels.iter().all(|p| p >> 24 == 255))
+            .then_some(())
+    }
+
     pub(super) fn render(
         &self,
         device: &mut Device2d,
@@ -225,25 +356,7 @@ impl GraphicsProgram {
             bind(0, sharp, 0x2601, 0x2601);
             bind(1, frost, 0x2601, 0x2601);
             (g.drv_set_uniform_f32)(0, 3, params.as_ptr());
-            let vertices = [
-                -1f32, 1., 0., 0., 1., 1., 1., 0., -1., -1., 0., 1., 1., -1., 1., 1.,
-            ];
-            let attributes = [0, 1].map(|i| DrvAttrib {
-                location: i,
-                components: 2,
-                attr_type: 0x1406,
-                offset: i * 8,
-                normalized: 0,
-            });
-            (g.drv_draw_arrays)(
-                5,
-                0,
-                4,
-                vertices.as_ptr().cast(),
-                16,
-                attributes.as_ptr(),
-                2,
-            );
+            Self::quad(g);
             let code = g.drv_readback.unwrap()(pixels.as_mut_ptr().cast(), w * h * 4);
             if code != 0 {
                 Err(ProbeFailure::Readback(code))
@@ -518,6 +631,16 @@ impl Compositor {
     }
 
     pub(super) fn draw_glass(&mut self, idx: usize, area: Rect, pixels: &mut [u32]) -> bool {
+        self.draw_glass_from(idx, area, pixels, None)
+    }
+
+    pub(super) fn draw_glass_from(
+        &mut self,
+        idx: usize,
+        area: Rect,
+        pixels: &mut [u32],
+        source: Option<&[u32]>,
+    ) -> bool {
         let g = &mut self.glass;
         let w = area.width as usize;
         let h = area.height as usize;
@@ -533,10 +656,14 @@ impl Compositor {
             g.revoke(&mut self.layers);
             return false;
         }
-        for y in 0..h {
-            let start = (area.y as usize + y) * self.fb_width as usize + area.x as usize;
-            g.original
-                .extend_from_slice(&self.back_buffer[start..start + w]);
+        if let Some(input) = source {
+            g.original.extend_from_slice(input);
+        } else {
+            for y in 0..h {
+                let start = (area.y as usize + y) * self.fb_width as usize + area.x as usize;
+                g.original
+                    .extend_from_slice(&self.back_buffer[start..start + w]);
+            }
         }
         let params = [
             w as f32,
@@ -577,8 +704,12 @@ impl Compositor {
                 for row in [y, h - 1 - y] {
                     for col in [x, w - 1 - x] {
                         let i = row * w + col;
-                        pixels[i] =
-                            alpha_blend((pixels[i] & 0xffffff) | (alpha << 24), g.original[i]);
+                        let sample = (pixels[i] & 0xffffff) | (alpha << 24);
+                        pixels[i] = if source.is_some() {
+                            sample
+                        } else {
+                            alpha_blend(sample, g.original[i])
+                        };
                     }
                 }
             }

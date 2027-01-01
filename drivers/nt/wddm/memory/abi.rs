@@ -3,10 +3,12 @@
 //! Microsoft's public description of d3dkmddi.h, and d3dukmdt.h (MIT License).
 //! Plain data: addresses stay numbers here.
 use super::tables::Place;
+use alloc::vec::Vec;
 
 /// DXGK_QUERYADAPTERINFOTYPE
 pub mod query {
     pub const DRIVER_CAPS: u32 = 1;
+    pub const POWER_COMPONENTS: u32 = 6;
     pub const SEGMENTS: u32 = 11;
     pub const GPU_MMU_CAPS: u32 = 13;
     pub const PAGE_TABLE_LEVEL: u32 = 14;
@@ -126,6 +128,23 @@ pub struct AllocationInfo {
     pub hint: u64,
     pub priority: u32,
     pub flags2: u32,
+}
+
+impl AllocationInfo {
+    /// The segments that are allowed, as `Place` counts them: first those that the driver
+    /// prefers, the best one first, then the others. One may be fast memory of the card
+    /// and another one an aperture, so the order decides how fast the card works.
+    pub fn allowed(&self) -> Vec<u32> {
+        // DXGK_SEGMENTPREFERENCE: five times the number of a segment and a direction.
+        let wished = (0..5).filter_map(|i| (self.preferred >> (6 * i) & 31).checked_sub(1));
+        let mut all = Vec::new();
+        for i in wished.chain(0..32) {
+            if self.segments & 1 << i != 0 && !all.contains(&i) {
+                all.push(i);
+            }
+        }
+        all
+    }
 }
 
 /// DXGK_CREATECONTEXTALLOCATIONFLAGS: MapGpuVirtualAddress

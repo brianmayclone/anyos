@@ -4,9 +4,9 @@
 //! preserve delayed display images separately before reusing a slot.
 use super::{Bits, Result};
 mod bindings;
+mod command;
 #[cfg(test)]
 mod dxva_tests;
-mod command;
 pub(crate) use bindings::reference;
 pub(super) use command::Command;
 
@@ -27,6 +27,13 @@ pub struct HevcReferences {
     pub after: [u8; 8],
     /// Number of RBSP bits in the explicit short_term_ref_pic_set().
     pub set_bits: u16,
+}
+
+impl HevcReferences {
+    /// Includes temporary surfaces for non-reference pictures.
+    pub fn reconstruction_slot(&self) -> Option<u8> {
+        self.reconstruction
+    }
 }
 
 impl Dpb {

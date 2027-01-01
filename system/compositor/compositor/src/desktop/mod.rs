@@ -958,6 +958,8 @@ impl Desktop {
             }
         }
         let can_hold = self.session && !self.locked() && self.approval.is_none();
+        #[cfg(not(test))]
+        self.compositor.prepare_pointer(self.mouse_x, self.mouse_y, self.cursor_overlay());
         let frame = self.compositor.compose_primary(can_hold);
 
         // The other screens have their own changes. Do not make them wait
@@ -968,27 +970,22 @@ impl Desktop {
         }
 
         let had_damage = frame?;
+        let overlays_drawn = had_damage && self.compositor.card_composed();
 
-        // Now blend the drag image at the current cursor position on top
-        // of the freshly composited layers and flush that rect.
-        if self.compositor.drag_image.is_some() {
-            let (img_w, img_h, hot_x, hot_y, pixels_ptr) = {
-                let img = self.compositor.drag_image.as_ref().unwrap();
-                (img.image_w, img.image_h, img.hot_x, img.hot_y, img.pixels)
-            };
-            let new_x = self.mouse_x - hot_x;
-            let new_y = self.mouse_y - hot_y;
-            self.compositor
-                .blend_drag_image(pixels_ptr, img_w, img_h, new_x, new_y);
-            let rect = Rect::new(new_x, new_y, img_w, img_h)
-                .clip_to_screen(self.screen_width, self.screen_height);
-            if !rect.is_empty() {
-                self.compositor.flush_cursor_region(&rect);
-            }
-            if let Some(img) = self.compositor.drag_image.as_mut() {
-                img.last_x = new_x;
-                img.last_y = new_y;
-                img.last_drawn = true;
+        // A successful card frame already includes the drag image and
+        // software cursor. Both paths remember their *published* bounds.
+        if let Some(img) = self.compositor.drag_image.as_mut() {
+            let r = img.bounds(self.mouse_x, self.mouse_y);
+            let pixels = img.pixels;
+            img.last_x = r.x;
+            img.last_y = r.y;
+            img.last_drawn = true;
+            if !overlays_drawn {
+                self.compositor.blend_drag_image(pixels, r.width, r.height, r.x, r.y);
+                let visible = r.clip_to_screen(self.screen_width, self.screen_height);
+                if !visible.is_empty() {
+                    self.compositor.flush_cursor_region(&visible);
+                }
             }
         }
 
@@ -996,7 +993,9 @@ impl Desktop {
             // Only redraw + flush SW cursor if something changed:
             // cursor moved, or compositing updated the back buffer
             let bounds = self.cursor_rect().clip_to_screen(self.screen_width, self.screen_height);
-            if had_damage || bounds.x != self.prev_cursor_rect.x || bounds.y != self.prev_cursor_rect.y {
+            if overlays_drawn {
+                self.prev_cursor_rect = bounds;
+            } else if had_damage || bounds.x != self.prev_cursor_rect.x || bounds.y != self.prev_cursor_rect.y {
                 let rect = self.draw_sw_cursor();
                 if !rect.is_empty() {
                     self.compositor.flush_cursor_region(&rect);

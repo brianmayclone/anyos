@@ -10,7 +10,7 @@ mod cng;
 mod border;
 mod context;
 #[cfg(feature = "kunit")]
-pub(crate) use context::{test_crashes, test_loop_beside_programs, test_new_thread, test_thread_objects, test_turns, test_work_items};
+pub(crate) use context::{test_crashes, test_loop_beside_programs, test_new_thread, test_spare, test_thread_objects, test_turns, test_work_items};
 #[cfg(feature = "kunit")]
 pub(crate) use turns::test_line;
 mod cx;
@@ -268,16 +268,21 @@ pub(crate) fn leaving() {
 /// so that the firmware and the next start find them at rest. No program runs any more.
 /// True if there was one.
 pub(crate) fn stop_cards() -> bool {
-    /// That of a large card needs about seven seconds.
+    /// On a real card with its monitor the driver of NVIDIA never comes back from this, and
+    /// without one it needs half a second. So whoever switches off does not wait for long:
+    /// the card is reset as after a crash, and then again by the computer.
     /// A test waits longer, to see whether a card hangs or is only slow.
-    const MOST_MS: u32 = if cfg!(feature = "display-sleep-test") { 45_000 } else { 10_000 };
+    const MOST_MS: u32 = if cfg!(feature = "display-sleep-test") { 45_000 } else { 4_000 };
     let cards = wddm::leave_all();
     if cards.is_empty() {
         return false;
     }
     crate::serial_println!("NT display: {} cards stop before the computer does", cards.len());
     // The last thread of a driver resets its card.
-    let done = context::within(MOST_MS, || !cards.iter().any(serves));
+    if !context::within(MOST_MS, || !cards.iter().any(serves)) {
+        cards.iter().filter(|p| serves(p)).for_each(cards::cut_off);
+    }
+    let done = !cards.iter().any(serves);
     crate::serial_println!("NT display: {}", if done { "all cards are at rest" } else { "a card did not stop in time" });
     for p in cards.iter().filter(|_| !done) {
         pci::bus_master(p, false);
