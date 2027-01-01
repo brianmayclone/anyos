@@ -641,6 +641,16 @@ Der Dateizugriff der Mac-Version von Firefox wurde dabei nicht geprüft.
 | M13 | In DBeaver ohne Datenbankverbindung ein SQL-Skript schreiben, speichern und wieder öffnen (#2987). |
 | M20 | In Zotero über File → New Item → Book einen lokalen Eintrag anlegen (#2977). Über die Werkzeugleiste Book und Journal Article getrennt versuchen (#2985). Jeweils einen eigenen Titel verwenden und nach Neustart einzeln suchen. |
 
+## Nachtest am 1. Januar 2027
+
+Entwicklungsstand nach 0.7.11207, normales Konto. Die Erstwertung oben bleibt.
+Laden mit Surf, dann installieren, benutzen und über die Einstellungen entfernen.
+
+| Nummer | Programm | Laden | Installieren | Start | Aufgabe | Entfernen | Beobachtung |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| R046 | Everything 1.4.1.1032 x64 | ja | ja | ja | ja | ja | Lizenz angenommen. Ordner in den Optionen ergänzt und darin eine Datei gefunden. Das Setup wartete vorher eine Minute ([#3141](https://github.com/brianmayclone/anyos/issues/3141)), drei Auswahlpunkte fehlten ([#3142](https://github.com/brianmayclone/anyos/issues/3142)). Offen: flaches Suchfeld ([#2512](https://github.com/brianmayclone/anyos/issues/2512)), neue Dateien erscheinen nicht von selbst ([#3150](https://github.com/brianmayclone/anyos/issues/3150)), das Programm läuft nach dem Entfernen weiter ([#3151](https://github.com/brianmayclone/anyos/issues/3151)). |
+| R027 | PuTTY 0.85 x64 MSI | ja | ja | ja | ja | ja | Telnet zu einem eigenen Testserver, SSH bis zur Rückfrage zum Schlüssel, ohne Anmeldung. [#2964](https://github.com/brianmayclone/anyos/issues/2964) tritt nicht mehr auf. |
+
 ## Wiederholen
 
 Für einen neuen Durchgang eine eigene Serienkennung und eine eigenständige,
