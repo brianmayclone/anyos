@@ -143,15 +143,52 @@ def files(args):
         shot("pdf", 6)
 
 
+def moves(args):
+    """The panel for transitions, and single steps of one in the show."""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("moves-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        begin(guest)
+        time.sleep(5)
+        guest.key("right")
+        guest.key("ret")
+        time.sleep(1)
+        guest.key("ctrl-m")
+        mouse.drag(905, 165)
+        shot("panel")
+        mouse.drag(845, 482)
+        shot("effects")
+        for _ in range(3):
+            guest.key("down")
+        guest.key("ret")
+        shot("chosen")
+        guest.key("home")
+        guest.key("f5")
+        shot("first", 3)
+        guest.key("right")
+        for number in range(6):
+            shot(f"step-{number}", 0)
+        shot("second", 2)
+        guest.key("esc")
+        shot("back")
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
     parser.add_argument("--crash", action="store_true", help="end the program hard and restore its copy")
     parser.add_argument("--large", action="store_true", help="a display of 1920x1080, with keys only")
     parser.add_argument("--words", action="store_true", help="the texts of an image in another language, light")
+    parser.add_argument("--moves", action="store_true", help="transitions")
     parser.add_argument("--files", action="store_true", help="insert a picture, print and write a PDF file")
     parser.add_argument("--picture", default="/media/wallpapers/waves.png", help="a picture in the guest")
     args = parser.parse_args()
+    if args.moves:
+        return moves(args)
     if args.files:
         return files(args)
     if args.large:
