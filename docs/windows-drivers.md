@@ -737,13 +737,17 @@ machine. Only the last row had a monitor at the card. Still open on this card:
   Without such a picture the driver sets up an output itself, and the desktop is visible. What the log reads back is the
   memory of the card and not what the monitor shows. `display-head-test` logs which output is in use.
 - The driver does not stop its card in time while a monitor is connected. anyOS then cuts it off and resets the card.
-  In one run the next driver drew right pictures after that in the same running system, and the card was at rest
-  4.4 s after the restart of the computer was asked for.
+  The next driver then draws right pictures in the same running system, and the card was at rest 4.4 s after the
+  restart of the computer was asked for. This works twice. Each cut leaves the image of the driver in memory, and after
+  the third one anyOS starts this driver only after a restart of the computer. A test with twelve starts did not pass.
 - In the first run of 30 minutes the processor still drew the desktop, and two programs were ended, because their
   addresses could not be changed. In a later one the card drew all 69104 pictures of the desktop with the glass effect,
   for more than 30 minutes and without a fault, while seventeen programs for Windows, Linux and macOS took turns and
-  drew correctly 50 times. At its end the driver did not stop the card within ten seconds, Forger reached only 7 to 16
-  pictures per second, and nobody looked at the monitor.
+  drew correctly 50 times. At its end the driver did not stop the card within ten seconds, and nobody looked at the monitor.
+- Forger for Windows reached only 7 to 16 pictures per second in that run. Mesa asked for new memory for every picture.
+  Since it uses its memory again, Forger draws 42 to 44 per second, though on a less busy computer. Forger as a program
+  of anyOS stood still at its start, because one submission held 2101 copies into textures. Our Vulkan driver now
+  submits after 128 of them, and Forger draws 60 pictures per second in 1280x720.
 - The test program for Direct3D 12 found no device in the earlier runs. In the run with the visible desktop it drew.
 - In three earlier runs the card drew wrong points, hung or did not answer at the start.
 

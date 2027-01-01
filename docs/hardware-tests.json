@@ -726,5 +726,27 @@
       "docs/windows-drivers.md",
       "tests/drivers/nt/card.py"
     ]
+  },
+  {
+    "id": "rtx5090-restarts-20270101",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-01",
+    "version": "0.7.10701",
+    "commit": "313aa8088e6e5e527b4b0bfa3fd375fb4365619f",
+    "results": {
+      "start": "partly"
+    },
+    "notes": "Development build with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. The driver was to be replaced again and again in the same running system, for twelve starts. **It did not pass.** The driver never stopped its card by itself, so anyOS cut it off each time. The first start and two replacements drew right pictures. After the third cut anyOS refused a fourth start, because three images of the driver had stayed in memory, and asked for a restart of the computer. The system itself went on. In a run before this one, a single replacement drew right pictures, and the card was at rest 4.4 s after the restart of the computer was asked for (#3105, #3129).",
+    "evidence": [
+      "docs/windows-drivers.md",
+      "tests/drivers/nt/card.py"
+    ]
   }
 ]

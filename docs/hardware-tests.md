@@ -73,7 +73,7 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
-<details><summary>Older tests: 5</summary>
+<details><summary>Older tests: 6</summary>
 
 **2027-01-01: Driver starts ✓, Screen output ✗, 3D acceleration ◐**
 
@@ -127,6 +127,17 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Owner** Computer of the project
 - **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
 - **Build** 0.7.10701, `bfb55e000c`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+**2027-01-01: Driver starts ◐**
+
+Development build with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. The driver was to be replaced again and again in the same running system, for twelve starts. **It did not pass.** The driver never stopped its card by itself, so anyOS cut it off each time. The first start and two replacements drew right pictures. After the third cut anyOS refused a fourth start, because three images of the driver had stayed in memory, and asked for a restart of the computer. The system itself went on. In a run before this one, a single replacement drew right pictures, and the card was at rest 4.4 s after the restart of the computer was asked for (#3105, #3129).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.10701, `313aa8088e`, tested on 2027-01-01
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
