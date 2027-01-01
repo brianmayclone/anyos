@@ -27,14 +27,14 @@ pub struct Plain {
     pub windows_lines: bool,
 }
 
-/// Nothing if the file is no text.
+/// Nothing if the file is no text, or is damaged so that saving would change it.
 pub fn read(data: &[u8]) -> Option<Plain> {
     let (text, encoding) = if let Some(rest) = data.strip_prefix(b"\xef\xbb\xbf") {
-        (String::from_utf8_lossy(rest).into_owned(), Encoding::Utf8Mark)
+        (String::from(core::str::from_utf8(rest).ok()?), Encoding::Utf8Mark)
     } else if let Some(rest) = data.strip_prefix(b"\xff\xfe") {
-        (wide(rest, u16::from_le_bytes), Encoding::Utf16Little)
+        (wide(rest, u16::from_le_bytes)?, Encoding::Utf16Little)
     } else if let Some(rest) = data.strip_prefix(b"\xfe\xff") {
-        (wide(rest, u16::from_be_bytes), Encoding::Utf16Big)
+        (wide(rest, u16::from_be_bytes)?, Encoding::Utf16Big)
     } else if data.contains(&0) {
         return None;
     } else {
@@ -48,9 +48,12 @@ pub fn read(data: &[u8]) -> Option<Plain> {
     Some(Plain { text, encoding, windows_lines })
 }
 
-fn wide(data: &[u8], join: fn([u8; 2]) -> u16) -> String {
-    let units = data.chunks_exact(2).map(|pair| join([pair[0], pair[1]]));
-    char::decode_utf16(units).map(|c| c.unwrap_or('\u{fffd}')).collect()
+fn wide(data: &[u8], join: fn([u8; 2]) -> u16) -> Option<String> {
+    let pairs = data.chunks_exact(2);
+    if !pairs.remainder().is_empty() {
+        return None;
+    }
+    char::decode_utf16(pairs.map(|pair| join([pair[0], pair[1]]))).collect::<Result<_, _>>().ok()
 }
 
 /// A text that Windows-1252 has no letters for is written as UTF-8 instead.

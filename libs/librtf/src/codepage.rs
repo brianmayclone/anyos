@@ -22,7 +22,8 @@ pub fn encode(page: u16, letter: char) -> Option<u8> {
     }
     let table = table(page)?;
     let unit = u16::try_from(letter as u32).ok()?;
-    table.iter().position(|&u| u == unit).map(|at| at as u8 + 128)
+    // `decode` leaves a byte without a letter as it is, so it has its way back.
+    table.iter().zip(128..).find(|&(&u, byte)| u == unit || (u == 0 && byte == unit)).map(|(_, byte)| byte as u8)
 }
 
 pub fn known(page: u16) -> bool {
