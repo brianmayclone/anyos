@@ -5,12 +5,14 @@ mod filter;
 mod find;
 pub(crate) use filter::fits;
 pub use find::{find, Query};
+mod rules;
 mod sort;
 mod structure;
 
 pub use cells::Clear;
 pub(crate) use cells::{meaning, Meaning};
 pub use copy::{Clip, What};
+pub use rules::{corner, operand};
 
 use crate::{calc::Place, place::{Area, At}, sheet::{Cell, Row, Sheet, SheetId}, workbook::{Name, Workbook}};
 use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
