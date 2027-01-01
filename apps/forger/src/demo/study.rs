@@ -1,4 +1,4 @@
-//! --showcase --figure-study. Only this scene uses the two study models.
+//! --showcase --figure-study. The game shares the stag with this comparison scene.
 //! --twenty repeats the same pair for timing, --previous draws the old skins.
 use super::pasture::Meadow;
 use super::{camera, Demo, Scene};

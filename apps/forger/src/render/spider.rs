@@ -69,7 +69,7 @@ impl Movers {
                 let hip = out(0.1, 0.22 + up * 0.08);
                 let knee = mix(mix(out(0.3, 0.41 + lift * 0.6), out(0.24, 0.52), up), out(0.25, 0.12), curl);
                 let shin = mix(mix(out(0.46, 0.2 + lift), out(0.34, 0.72), up), out(0.17, -0.06), curl);
-                let foot = mix(mix(out(0.56, 0.015 + lift), out(0.36, 0.86), up), out(0.05, -0.08), curl);
+                let foot = mix(mix(out(0.56, 0.0065 + lift), out(0.36, 0.86), up), out(0.05, -0.08), curl);
                 let between = mix(hip, knee, 0.8);
                 self.tube(on, &[(hip, 0.045, 0.045), (between, 0.043, 0.043), (knee, 0.04, 0.04)], dark, 0.012);
                 self.tube(on, &[(between, 0.047, 0.047), (mix(knee, shin, 0.18), 0.042, 0.042)], knees, 0.012);

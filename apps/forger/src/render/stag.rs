@@ -1,4 +1,4 @@
-//! Original procedural stag for the portrait. The contours and walk below are
+//! Original procedural deer for the herd and portrait. The contours and walk are
 //! hand-authored in metres, using Forger's own ring surfaces and atlas.
 //! Origin between the hooves, forward along -Z.
 
@@ -22,9 +22,22 @@ fn hoof(cycle: f32, walking: f32) -> (f32, f32) {
     (walking * 1.10 * (t - 0.29 - sweep), walking * arch * arch)
 }
 
+pub(super) struct Deer {
+    pub antlers: bool,
+    /// One at birth, fading to zero as the fawn grows.
+    pub young: f32,
+    pub alert: bool,
+}
+
 impl Movers {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn stag(&mut self, on: &Stand, seconds: f32, stride: f32, walking: f32, graze: f32, wet: f32, wind: f32, ground: &super::stance::Ground<'_>) {
+        let buck = Deer { antlers: true, young: 0.0, alert: false };
+        self.deer_model(on, seconds, stride, walking, graze, wet, wind, ground, buck);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn deer_model(&mut self, on: &Stand, seconds: f32, stride: f32, walking: f32, graze: f32, wet: f32, wind: f32, ground: &super::stance::Ground<'_>, deer: Deer) {
         let g = graze * graze * (3.0 - 2.0 * graze);
         let body = ground.back(on, 0.9);
         // Hooves step along the slope below hips and shoulders.
@@ -71,7 +84,7 @@ impl Movers {
             PALE,
             0.01,
         );
-        let flick = ((wave(seconds * 2.1) - 0.78) * 4.5).max(0.0);
+        let flick = if deer.alert { 1.0 } else { ((wave(seconds * 2.1) - 0.78) * 4.5).max(0.0) };
         self.model_tube(
             on,
             &[
@@ -104,7 +117,7 @@ impl Movers {
                 let z = if hind { 0.39 } else { -0.34 };
                 let x = s * 0.111;
                 let toe = z + sweep;
-                let y = lift * 0.129;
+                let y = lift * if deer.alert { 0.18 } else { 0.129 };
                 let mut sole = ground.foot(&below, [x, 0.0, toe - 0.013]);
                 // A planted hoof settles through the grass as the stag lowers
                 // its head. Move the ankle with it, vertically even on a bank.
@@ -152,10 +165,13 @@ impl Movers {
             }
         }
 
+        // A fawn has a proportionally larger head. Lift the poll by the
+        // extra reach of its muzzle while grazing.
+        let large = 1.0 + 0.16 * deer.young;
         let chew = wave(seconds * 6.1) * g;
         let mut poll = [
             roll + 0.021 * wave(seconds * 1.17),
-            1.425 - 1.099 * g + bob * (1.0 - g) + 0.006 * chew,
+            1.425 - (1.099 - 0.26 * (large - 1.0)) * g + bob * (1.0 - g) + 0.006 * chew,
             -0.623 - 0.158 * g - 0.173 * wave(g * core::f32::consts::PI),
         ];
         // The muzzle grazes beyond the forefeet. On a rising bank the
@@ -194,7 +210,10 @@ impl Movers {
             }
         }
         let (sn, cs) = sin_cos(-0.15 - 0.90 * g + 0.035 * wave(seconds * 1.42) + 0.018 * chew);
-        let head = |x, y, z| add(poll, [x, cs * y - sn * z, sn * y + cs * z]);
+        // Keep the poll fixed while scaling the eyes, ears and jaw together.
+        let skull = Stand { size: on.size * large, ..*on };
+        let on = &skull;
+        let head = |x, y, z| add(scale(poll, 1.0 / large), [x, cs * y - sn * z, sn * y + cs * z]);
         self.model_tube(
             on,
             &[
@@ -248,6 +267,7 @@ impl Movers {
             } else {
                 self.model_bead(on, eye, [0.014, 0.013 * blink, 0.019], PUPIL);
             }
+            if !deer.antlers { continue; }
             // Swept beams, brow tine and the fork of the crown.
             self.model_tube(
                 on,

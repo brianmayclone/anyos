@@ -264,7 +264,7 @@ impl Movers {
         }
         for (x, late) in [(-0.052, 0.0), (0.052, core::f32::consts::PI)] {
             let (s, co) = sin_cos(a.phase * 1.4 + late);
-            let (foot, up) = (-s * 0.07, (co * 0.05).max(0.0));
+            let (foot, up) = (-s * 0.07, (co * 0.05).max(0.0) * a.step);
             self.tube(on, &[([x, 0.19, 0.02], 0.026, 0.03), ([x, 0.12, 0.035], 0.012, 0.012), ([x, 0.02 + up, foot], 0.01, 0.01)], YELLOW, 0.0);
             for toe in [-0.035, 0.0, 0.035] {
                 self.tube(on, &[([x, 0.014 + up, foot + 0.012], 0.009, 0.009), ([x + toe, 0.008 + up, foot - 0.055], 0.005, 0.005)], YELLOW, 0.0);

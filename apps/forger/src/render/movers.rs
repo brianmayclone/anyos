@@ -5,6 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::bowmen::Bowman;
+use super::support::Support;
 use super::motion::{Marks, Whose};
 use crate::angling::Angling;
 use crate::block;
@@ -173,7 +174,7 @@ impl Movers {
                     self.low.push((c.pos, first as i32, count as i32));
                 }
             } else {
-                self.creature(c, now);
+                self.walker(world, c, now);
             }
         }
         for p in people {
@@ -186,7 +187,15 @@ impl Movers {
                 continue;
             }
             let pull = archery.pull(p.id);
-            self.person(p, pull, crate::angling::dives(world, p.pos), now);
+            let swims = crate::angling::dives(world, p.pos);
+            let start = self.vertices.len();
+            self.person(p, pull, swims, now);
+            if !swims && !self.bench.is_some_and(|c| c.sits(p.pos).is_some()) {
+                if let Some(ground) = Support::new(world, p.pos, self.eye) {
+                    let hands = pull > 0.0 || rods.iter().any(|r| r.0 == p.id);
+                    ground.dress(&mut self.vertices[start..], None, hands);
+                }
+            }
         }
         if self.low.len() > 2 {
             let distance = |pos| { let d = sub(pos, self.eye); dot(d, d) };

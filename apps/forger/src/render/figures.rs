@@ -130,7 +130,7 @@ impl Movers {
             let swing = -step * side * if swims { 0.3 } else { 0.55 };
             let forward = lift * -side * 0.9 * (step.abs() < 0.98) as u8 as f32;
             let (swing, forward) = if let Pose::Sits = pose { (1.42 + side * 0.03, 1.36) } else { (swing, forward) };
-            self.leg(&on, [0.095 * side, 0.86, 0.0], 0.8, [0.092, 0.068, 0.056], swing, if let Pose::Sits = pose { forward } else if stride > 0.0 && !swims { forward } else { 0.0 }, [trousers, DARK]);
+            self.leg(&on, [0.095 * side, 0.86, 0.0], if matches!(pose, Pose::Walks | Pose::Aims(..)) { 0.86 } else { 0.8 }, [0.092, 0.068, 0.056], swing, if let Pose::Sits = pose { forward } else if stride > 0.0 && !swims { forward } else { 0.0 }, [trousers, DARK]);
             if let Pose::Swims(_, true) = pose {
                 // A fin lags behind the beat of its leg.
                 let (s, c) = sin_cos(swing);
