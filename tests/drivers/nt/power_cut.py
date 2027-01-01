@@ -253,8 +253,10 @@ def two(machine):
         for slot in ("00-08-0", "00-09-0"):
             text = b"\n".join(machine.record(guest, slot))
             linux_gui.check(b" failed" in text, f"two: {slot}: {text!r}")
-        out = guest.command("live_start two /System/gfx/order /System/gfx/order9", 60)
-        linux_gui.check(out.count(b"attempt: Failed") == 2 and not machine.count(LOADED), f"tried again: {out!r}")
+        # Without a new yes, which would allow another try
+        for order in ("order", "order9"):
+            out = guest.command(f"live_start card /System/gfx/{order}", 60)
+            linux_gui.check(b"attempt: Failed" in out and not machine.count(LOADED), f"{order}: tried again: {out!r}")
         guest.command("sync", 20)
     machine.quiet_starts(b" failed")
 
