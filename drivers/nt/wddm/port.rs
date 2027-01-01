@@ -42,7 +42,8 @@ impl Table {
     /// the driver has none.
     pub(super) fn at(&self, i: usize) -> u64 {
         let place = match self {
-            Self::Display(all) => return all[i],
+            // Newer functions have numbers behind this table.
+            Self::Display(all) => return all.get(i).copied().unwrap_or(0),
             Self::Full(all) if i <= abi::ddi::ADAPTER_INFO => return all.first(i),
             Self::Full(_) => match i {
                 abi::ddi::VIDPN_SUPPORTED => Place::IsSupportedVidPn,
