@@ -157,7 +157,15 @@ mod render {
                     let up = body.turn.0[1];
                     assert!((up[1] - degrees.to_radians().cos()).abs() < 0.0001);
                     assert!((dot(up, on.turn.0[axis]) + slope * up[1]).abs() < 0.0001);
-                    for (name, feet, graze) in [("tailor", 2, 0.0), ("stag", 4, 0.0), ("stag", 4, 1.0)] {
+                    for (name, feet, graze, turf, depth) in [
+                        ("tailor", 2, 0.0, true, 0.0),
+                        ("stag", 4, 0.0, true, 0.0),
+                        ("stag", 4, 1.0, false, 0.0),
+                        ("stag", 4, 0.5, true, 0.010),
+                        ("stag", 4, 1.0, true, 0.020),
+                    ] {
+                        let mut ground = Ground::sample(&on, &plane);
+                        ground.turf = turf;
                         m.vertices.clear();
                         m.grains.clear();
                         let tone = if feet == 2 {
@@ -181,20 +189,20 @@ mod render {
                                 continue;
                             }
                             let foot = (x > 0.0) as usize + 2 * (feet == 4 && z > 0.0) as usize;
-                            let gap = v[1] - plane(v[0], v[2]);
+                            let gap = v[1] - plane(v[0], v[2]) + depth;
                             assert!(gap.is_finite());
                             gaps[foot] = gaps[foot].min(gap);
                         }
                         for gap in &gaps[..feet] {
                             worst = worst.max(gap.abs());
                             assert!(gap.abs() < 0.001,
-                                "{name} sides={sides} axis={axis} degrees={degrees} graze={graze} gaps={gaps:?}");
+                                "{name} sides={sides} axis={axis} degrees={degrees} graze={graze} turf={turf} gaps={gaps:?}");
                         }
                     }
                 }
             }
         }
-        println!("108 poses on slopes, largest vertical contact error {worst:.6} m");
+        println!("180 poses on slopes, largest vertical contact error {worst:.6} m");
     }
 
     #[test]

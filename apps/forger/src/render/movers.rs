@@ -400,7 +400,8 @@ impl Movers {
             let far = length(sub(pos, self.eye));
             let sides = if frame.simple || far > 15.0 { 5 } else if far > 6.0 { 8 } else { 12 };
             let on = super::skin::Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt: false, sides };
-            let ground = super::stance::Ground::sample(&on, &height);
+            let mut ground = super::stance::Ground::sample(&on, &height);
+            ground.turf = frame.meadow.is_some();
             if human {
                 self.tailor(&on, time, stride, walk, sin_cos(time * 0.64).0, frame.mouth, frame.wet, frame.wind, &ground);
             } else {

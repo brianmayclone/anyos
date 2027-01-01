@@ -6,6 +6,8 @@ use crate::math::*;
 pub(super) struct Ground<'a> {
     /// Rise per metre to the right and back in the unpitched frame.
     pub grade: [f32; 2],
+    /// Soft turf under the feet, never a hard floor.
+    pub turf: bool,
     height: &'a dyn Fn(f32, f32) -> f32,
 }
 
@@ -22,7 +24,7 @@ impl<'a> Ground<'a> {
             ((b - a) + (d - c)) / (4.0 * w),
             ((c - a) + (d - b)) / (4.0 * l),
         ];
-        Self { grade, height }
+        Self { grade, height, turf: false }
     }
 
     pub fn body(&self, on: &Stand) -> Stand {

@@ -25,6 +25,7 @@ fn hoof(cycle: f32, walking: f32) -> (f32, f32) {
 impl Movers {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn stag(&mut self, on: &Stand, seconds: f32, stride: f32, walking: f32, graze: f32, wet: f32, wind: f32, ground: &super::stance::Ground<'_>) {
+        let g = graze * graze * (3.0 - 2.0 * graze);
         let body = ground.back(on, 0.9);
         // Hooves step along the slope below hips and shoulders.
         let below = Stand { pos: on.pos, ..body };
@@ -104,7 +105,12 @@ impl Movers {
                 let x = s * 0.111;
                 let toe = z + sweep;
                 let y = lift * 0.129;
-                let sole = ground.foot(&below, [x, 0.0, toe - 0.013]);
+                let mut sole = ground.foot(&below, [x, 0.0, toe - 0.013]);
+                // A planted hoof settles through the grass as the stag lowers
+                // its head. Move the ankle with it, vertically even on a bank.
+                if ground.turf {
+                    sole.pos[1] -= 0.020 * g * (1.0 - lift) * sole.size;
+                }
                 let ankle = |h: f32, dz: f32| local(&sole, [0.0, y + h, dz + 0.013]);
                 let shift = sub(ankle(0.056, 0.0), [x, y + 0.056, toe]);
                 let root = x + if hind { -roll } else { roll };
@@ -146,7 +152,6 @@ impl Movers {
             }
         }
 
-        let g = graze * graze * (3.0 - 2.0 * graze);
         let chew = wave(seconds * 6.1) * g;
         let mut poll = [
             roll + 0.021 * wave(seconds * 1.17),
