@@ -382,6 +382,10 @@ fn pictures_lie_on_the_cells() {
     assert_eq!((with[spot("B3", 1)], with[spot("B3", 7)]), (0xffff_0000, 0xffff_0000));
     assert_eq!(with[spot("C3", 4)], without[spot("C3", 4)], "clear");
     assert_eq!(with[spot("B9", 4)], without[spot("B9", 4)], "the red half is cut off");
+    // Nothing of what was cut off shines through at the edge
+    let b = view.place(Area::parse("B9").unwrap());
+    let edge = (b.top * 800 + b.left) as usize;
+    assert_eq!(with[edge], without[edge]);
     assert_ne!(with[spot("B15", 4)], without[spot("B15", 4)], "an empty frame");
     assert_eq!(with[spot("B20", 4)], without[spot("B20", 4)]);
 }

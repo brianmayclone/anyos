@@ -1,4 +1,5 @@
 //! The bar of commands, and below it the name of the cell and its formula.
+use core::sync::atomic::{AtomicBool, Ordering};
 use crate::{app, commands, menu, question, ui, writing};
 use alloc::{string::{String, ToString}, vec::Vec};
 use anyos_std::i18n::t;
@@ -93,9 +94,26 @@ impl Bar {
     }
 }
 
+/// The field for the cell just got the keys.
+static ENTERED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn entered(_: u32, _: u32, _: u64) {
+    ENTERED.store(true, Ordering::Relaxed);
+}
+/// The first click selects everything, so that typing replaces it. What was selected with the
+/// mouse stays.
+extern "C" fn clicked(_: u32, _: u32, _: u64) {
+    let name = &app().bar.name;
+    if ENTERED.swap(false, Ordering::Relaxed) && name.selection().is_none_or(|(start, end)| start == end) {
+        name.select_all();
+    }
+}
+
 pub fn connect() {
     let a = app();
     a.bar.name.on_submit(|_| go());
+    a.bar.name.on_focus_raw(entered, 0);
+    a.bar.name.on_mouse_up_raw(clicked, 0);
     a.bar.formula.on_text_changed(|_| writing::typed(true));
     a.board.field.on_text_changed(|_| writing::typed(false));
 }

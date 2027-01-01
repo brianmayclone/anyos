@@ -120,12 +120,13 @@ fn pictures_are_on_paper() {
     sheet.pictures = vec![Picture { name: "Logo".into(), first: corner(2, 1), last: corner(6, 3), stays: Default::default(), crop: [0, 0, 50_000, 0], data: (*b"x").into(), kept: None }];
     let pages = pages(&book, id);
     assert_eq!(pages.count(), 1);
-    let bitmap = std::sync::Arc::new(libsheetview::Bitmap { width: 1, height: 1, pixels: vec![0xffff_0000] });
+    let bitmap = std::sync::Arc::new(libsheetview::Bitmap { width: 4, height: 2, pixels: vec![1, 2, 3, 4, 5, 6, 7, 8] });
     let shown = libsheetview::Extras { pictures: vec![Some(bitmap)].into(), ..Default::default() };
     let sheet = book.sheet(id).unwrap();
     let ops: Vec<Op> = pages.paint(0, sheet, &book.styles, &Words(sheet), &shown, &Half).into_iter().flat_map(|b| b.ops).collect();
-    let found: Vec<_> = ops.iter().filter_map(|op| match op { Op::Picture { whole, clip, .. } => Some((whole, clip)), _ => None }).collect();
-    let [(whole, clip)] = found[..] else { panic!("{}", found.len()) };
-    // Its right half is cut off
-    assert_eq!((whole[0] as i32, whole[1] as i32, whole[2] as i32), (clip.left, clip.top, clip.width() * 2));
+    let found: Vec<_> = ops.iter().filter_map(|op| match op { Op::Picture { whole, clip, bitmap } => Some((whole, clip, bitmap)), _ => None }).collect();
+    let [(whole, clip, bitmap)] = found[..] else { panic!("{}", found.len()) };
+    // Its right half is cut off, and not in the file
+    assert_eq!((whole[0] as i32, whole[1] as i32, whole[2] as i32), (clip.left, clip.top, clip.width()));
+    assert_eq!((bitmap.width, bitmap.height, &bitmap.pixels[..]), (2, 2, &[1, 2, 5, 6][..]));
 }

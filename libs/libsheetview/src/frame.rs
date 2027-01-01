@@ -62,7 +62,7 @@ pub enum Op {
     Polygon { points: Vec<[f64; 2]>, clip: Box2, colour: u32, alpha: u8 },
     /// `at` is the left end of the foot line. `size` in pixels.
     Text { at: [f64; 2], clip: Box2, colour: u32, name: String, size: f64, bold: bool, italic: bool, width: i32, text: String },
-    /// `whole` is left, top, width and height of the picture before it is cut.
+    /// `whole` is left, top, width and height of the picture.
     Picture { whole: [f64; 4], clip: Box2, bitmap: Arc<Bitmap> },
 }
 
@@ -207,6 +207,7 @@ impl<'a> Frame<'a> {
     /// A picture that fills `area` after its sides were cut by 1/100000 parts of it.
     pub fn picture(&mut self, area: Box2, clip: Box2, crop: [u32; 4], bitmap: &Arc<Bitmap>) {
         let clip = clip.common(&area).common(&self.all());
+        let parts = crop;
         let crop = crop.map(|side| side as f64 / 100_000.0);
         let (across, down) = (1.0 - crop[0] - crop[2], 1.0 - crop[1] - crop[3]);
         if clip.is_empty() || across <= 0.0 || down <= 0.0 {
@@ -215,8 +216,13 @@ impl<'a> Frame<'a> {
         let (width, height) = (area.width() as f64 / across, area.height() as f64 / down);
         let whole = [area.left as f64 - crop[0] * width, area.top as f64 - crop[1] * height, width, height];
         match &mut self.record {
+            // The part that was cut off does not belong into a file for others
+            Some(record) if crop != [0.0; 4] => {
+                let whole = [area.left, area.top, area.width(), area.height()].map(f64::from);
+                record.push(Op::Picture { whole, clip, bitmap: Arc::new(bitmap.cut(parts)) });
+            }
             Some(record) => record.push(Op::Picture { whole, clip, bitmap: bitmap.clone() }),
-            None => bitmap.draw(self.pixels, self.width, whole, clip),
+            None => bitmap.draw(self.pixels, self.width, whole, area, clip),
         }
     }
     /// Text whose left top corner is at a place, cut at a box.

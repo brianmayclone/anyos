@@ -168,8 +168,11 @@ fn sample(canvas: &ui::Canvas, when: &When, look: &Look) {
         When::Bar { colour, .. } => canvas.fill_rect(0, 3, w * 2 / 3, h - 6, opaque(colour.rgb)),
         _ => {
             let bold = look.bold.unwrap_or(false) as u16;
+            // As the cells show it: black on a bright filling
+            let bright = look.fill.is_some_and(|c| libsheetview::frame::brightness(c.rgb) > 140);
+            let usual = if bright { 0xFF1A_1A1A } else { tc.text };
             let (width, _) = ui::measure_text("123", bold, 13);
-            canvas.draw_text((w.saturating_sub(width) / 2) as i32, h as i32 / 2 - 8, look.colour.map_or(tc.text, |c| opaque(c.rgb)), bold as u32, 13, "123");
+            canvas.draw_text((w.saturating_sub(width) / 2) as i32, h as i32 / 2 - 8, look.colour.map_or(usual, |c| opaque(c.rgb)), bold as u32, 13, "123");
         }
     }
 }

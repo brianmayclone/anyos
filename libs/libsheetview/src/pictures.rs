@@ -46,15 +46,27 @@ impl Bitmap {
         }
         Bitmap { width, height, pixels }
     }
+    /// Without what was cut off, by 1/100000 parts of its sides.
+    pub fn cut(&self, crop: [u32; 4]) -> Bitmap {
+        let part = |side: u32, size: usize| (side as u64 * size as u64 / 100_000) as usize;
+        let keep = |first: u32, last: u32, size: usize| {
+            let from = part(first, size).min(size.saturating_sub(1));
+            from..(size - part(last, size).min(size)).max(from + 1).min(size)
+        };
+        let (across, down) = (keep(crop[0], crop[2], self.width), keep(crop[1], crop[3], self.height));
+        let pixels = down.clone().flat_map(|y| &self.pixels[y * self.width + across.start..y * self.width + across.end]).copied().collect();
+        Bitmap { width: across.len(), height: down.len(), pixels }
+    }
     /// The colour around a place, from 0 to 1, where a pixel of the window covers `step` pixels.
-    fn at(&self, place: [f64; 2], step: [f64; 2]) -> u32 {
+    /// Only pixels between `from` and `to` count, others were cut off.
+    fn at(&self, place: [f64; 2], step: [f64; 2], from: [f64; 2], to: [f64; 2]) -> u32 {
         // Large ones are looked at in a few places, small ones between four pixels
         let fine = [0, 1].map(|n| (step[n] as i32).clamp(1, 4));
         let size = [self.width as f64, self.height as f64];
         let one = |n: usize, k: i32| place[n] * size[n] + ((k as f64 + 0.5) / fine[n] as f64 - 0.5) * step[n] - 0.5;
         let spots = (0..fine[1]).flat_map(|j| (0..fine[0]).map(move |i| (i, j)));
         mean(spots.flat_map(|(i, j)| {
-            let (x, y) = (one(0, i).clamp(0.0, size[0] - 1.0), one(1, j).clamp(0.0, size[1] - 1.0));
+            let (x, y) = (one(0, i).clamp(from[0], to[0]), one(1, j).clamp(from[1], to[1]));
             let (left, top) = (x as usize, y as usize);
             let (a, b) = (((x - left as f64) * 16.0) as u32, ((y - top as f64) * 16.0) as u32);
             let (right, low) = ((left + 1).min(self.width - 1), (top + 1).min(self.height - 1));
@@ -62,16 +74,22 @@ impl Bitmap {
             [(pixel(left, top), (16 - a) * (16 - b)), (pixel(right, top), a * (16 - b)), (pixel(left, low), (16 - a) * b), (pixel(right, low), a * b)]
         }))
     }
-    pub(crate) fn draw(&self, out: &mut [u32], width: i32, whole: [f64; 4], clip: Box2) {
+    pub(crate) fn draw(&self, out: &mut [u32], width: i32, whole: [f64; 4], area: Box2, clip: Box2) {
         if self.width == 0 || self.height == 0 || self.pixels.len() < self.width * self.height {
             return;
         }
         let step = [self.width as f64 / whole[2], self.height as f64 / whole[3]];
+        let size = [self.width as f64, self.height as f64];
+        let edge = |n: usize, place: i32| ((place as f64 - whole[n]) / whole[n + 2] * size[n]).clamp(0.0, size[n]);
+        // The first and last pixel that are at least half inside
+        let from = [edge(0, area.left), edge(1, area.top)].map(|e| (e + 0.5) as usize as f64);
+        let ends = [edge(0, area.right), edge(1, area.bottom)];
+        let (from, to) = ([0, 1].map(|n| from[n].min(size[n] - 1.0)), [0, 1].map(|n| ((ends[n] + 0.5) as usize as f64 - 1.0).max(from[n].min(size[n] - 1.0))));
         for y in clip.top..clip.bottom {
             let down = (y as f64 + 0.5 - whole[1]) / whole[3];
             let row = y as usize * width as usize;
             for x in clip.left..clip.right {
-                let colour = self.at([(x as f64 + 0.5 - whole[0]) / whole[2], down], step);
+                let colour = self.at([(x as f64 + 0.5 - whole[0]) / whole[2], down], step, from, to);
                 let pixel = &mut out[row + x as usize];
                 *pixel = mix(*pixel, colour, colour >> 24);
             }
