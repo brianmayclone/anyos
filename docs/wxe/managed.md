@@ -53,7 +53,7 @@ is supported.
 A WPF window with text, gradients, a text box, a check box, a button and a
 progress bar was built and used in a guest: the button counts clicks and the
 check box changes. Keys reach the text box, but what they typed has not been
-seen on screen yet. Windows Forms does not start because GDI+ fonts are missing.
+seen on screen yet. Windows Forms has not been checked with .NET 10.
 
 `tests/compat/windows_coreclr.c` checks the Windows services behind this:
 function tables from callbacks, unwinding from prologues and epilogues, leaving
@@ -93,8 +93,15 @@ unload application domains and calculate with `decimal`. HTTPS works through
 wrong name, an expired or an unknown certificate.
 
 64-bit WPF programs open windows, react to clicks and may draw their own title
-bar with `WindowChrome`. 32-bit programs have no TLS through SSPI yet. Windows
-Forms has not been checked.
+bar with `WindowChrome`. 32-bit programs have no TLS through SSPI yet.
+
+64-bit Windows Forms programs show menus, tool bars, tabs, labels, check
+boxes, lists and tooltips, and save through the file dialog. They were checked
+with KeePass 2.61. Drop-down lists are missing on a page that
+did not exist yet when the program filled them. In 32-bit programs labels and
+check boxes that the program draws itself are still missing (#3202). A double click on the setup of .NET
+Framework 4.8 does not install it, because anyOS reports a Windows version
+that contains it. Use the command above, with `sudo` from a normal account.
 
 Installers order native images of their assemblies from .NET Framework.
 Without these images .NET compiles the assemblies anew at every start.
