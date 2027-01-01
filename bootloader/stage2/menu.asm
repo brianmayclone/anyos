@@ -161,6 +161,9 @@ show_menu:
     jmp .redraw
 
 .key_log:
+    ; Only installer media append verbose. Ignore L on installed systems.
+    cmp byte [installer_media], 0
+    je .wait_key
     ; Start the entry with all messages on the serial port
     mov byte [menu_log], 1
 .key_enter:
