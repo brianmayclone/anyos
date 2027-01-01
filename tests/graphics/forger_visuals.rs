@@ -21,6 +21,8 @@ mod physics;
 mod mesh;
 #[path = "../../libs/libforger/src/noise.rs"]
 mod noise;
+#[path = "../../apps/forger/src/render/cracks.rs"]
+mod cracks;
 #[path = "../../apps/forger/src/render/detail.rs"]
 mod detail;
 #[path = "../../apps/forger/src/render/glow.rs"]
@@ -1711,4 +1713,37 @@ fn a_pillar_of_logs_in_a_house_of_logs_stays_dark() {
     let sides = solid.chunks_exact(3 * FLOATS_PER_VERTEX).filter(|t| t.chunks_exact(FLOATS_PER_VERTEX).all(pillar) && t[7].abs() < 0.1);
     let light: Vec<_> = sides.map(|t| t[5].rem_euclid(8.0)).collect();
     assert!(!light.is_empty() && light.iter().all(|l| *l <= 0.6), "{light:?}");
+}
+
+#[test]
+fn cracks_lie_on_the_worn_rock_of_caves() {
+    let mut scene = world::World::with_land(42, 9);
+    scene.ensure_chunks_around(8, 8, 2);
+    let (mut met, mut opened) = (0, 0);
+    for (cx, cz) in [(0, 0), (1, 0), (0, 1), (-1, -1)] {
+        let mesh = mesh::build_chunk_mesh(&scene, cx, cz);
+        for (x, y, z) in (1..15).flat_map(|x| (12..50).flat_map(move |y| (1..15).map(move |z| (cx * 16 + x, y, cz * 16 + z)))) {
+            if scene.get_block(x, y, z) != block::AIR {
+                continue;
+            }
+            for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
+                let cell = [x + d[0], y + d[1], z + d[2]];
+                if scene.get_block(cell[0], cell[1], cell[2]) != block::STONE || cell[0] >> 4 != cx || cell[2] >> 4 != cz {
+                    continue;
+                }
+                met += 1;
+                let look = d.map(|v| v as f32);
+                let Some(on) = cracks::Surface::new(&mesh.vertices, cell, [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5], look) else { continue };
+                let mut some = false;
+                on.open(0.9, |t, n| {
+                    some = true;
+                    assert!(math::dot(n, look) < 0.0);
+                    assert!(t.iter().flatten().zip(cell.iter().cycle()).all(|(v, c)| (*c as f32 - 0.32..*c as f32 + 1.32).contains(v)));
+                });
+                opened += some as u32;
+            }
+        }
+    }
+    // Something may hang before the rock, hardly ever more.
+    assert!(met > 200 && opened * 100 > met * 97, "{opened} of {met}");
 }

@@ -494,24 +494,6 @@ fn draw_mining_overlay(
 
     let cx = canvas_w as i32 / 2;
     let cy = canvas_h as i32 / 2;
-    let crack_stage = ((mining_progress.clamp(0.0, 0.999) * 3.0) as u32).min(2) + 1;
-    let box_size = 46i32;
-    let x = cx - box_size / 2;
-    let y = cy - box_size / 2;
-
-    if crack_stage >= 1 {
-        canvas.draw_line(x + 8, y + 8, x + 38, y + 36, 0xCCFFFFFF);
-        canvas.draw_line(x + 18, y + 10, x + 12, y + 30, 0xCCFFFFFF);
-    }
-    if crack_stage >= 2 {
-        canvas.draw_line(x + 30, y + 10, x + 16, y + 36, 0xCCFFFFFF);
-        canvas.draw_line(x + 8, y + 24, x + 36, y + 20, 0xCCFFFFFF);
-    }
-    if crack_stage >= 3 {
-        canvas.draw_line(x + 10, y + 38, x + 34, y + 8, 0xCCFFFFFF);
-        canvas.draw_line(x + 22, y + 8, x + 24, y + 38, 0xCCFFFFFF);
-    }
-
     let bar_w = 120i32;
     let bar_h = 8i32;
     let bar_x = cx - bar_w / 2;

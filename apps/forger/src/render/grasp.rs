@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 
+use super::cracks::Surface;
 use super::flesh::Stand;
 use super::limb::{self, Corner, Limb, Reach};
 use super::movers::Movers;
@@ -13,6 +14,9 @@ use crate::math::*;
 use crate::survival::Outfit;
 use crate::textures::{self, DARK, HAND, METAL, SHIRT, SKIN};
 use crate::world::World;
+
+/// Part of the work after which a block has cracks.
+const SOON: f32 = 0.12;
 
 struct Chip {
     pos: V3,
@@ -34,6 +38,9 @@ pub struct Grasp {
     pub id: block::Id,
     pub cell: [i32; 3],
     pub broke: bool,
+    /// Part of the work on the cell that is done, and the cracks it has.
+    pub progress: f32,
+    cracked: Option<([i32; 3], Option<Surface>)>,
     /// An open hand and a fist, made for the first picture.
     limbs: Vec<Limb>,
     chips: Vec<Chip>,
@@ -45,7 +52,7 @@ impl Grasp {
     /// See `Swing::dig`.
     pub fn dig(&mut self, cell: [i32; 3], id: block::Id, tool: block::ToolKind, seconds: f32, progress: f32) {
         self.id = if block::material_kind(id) == block::MaterialKind::Liquid { block::CAVE_ICE } else { id };
-        (self.cell, self.broke) = (cell, progress >= 1.0);
+        (self.cell, self.broke, self.progress) = (cell, progress >= 1.0, progress);
         self.swing.dig(cell, id, tool, seconds, progress);
     }
 
@@ -111,6 +118,7 @@ impl Movers {
             }
         }
         self.mark(super::motion::Whose::Group(8));
+        self.cracks(&mut own, world);
         for c in &own.chips {
             let (s, cos) = sin_cos(c.age * 14.0 + c.vel[0] * 9.0);
             let turn = Turn([[cos, s, 0.0], [-s, cos, 0.0], [0.0, 0.0, 1.0]]);
@@ -118,6 +126,25 @@ impl Movers {
             self.cuboid(c.pos, &turn, [r, r * 0.7, r], c.id, 0.2, 0x3F);
         }
         self.grasp = own;
+    }
+
+    /// Cracks in what is hard, from soon after the first blow on.
+    fn cracks(&mut self, own: &mut Grasp, world: &World) {
+        let hard = matches!(block::material_kind(own.id), block::MaterialKind::Stone | block::MaterialKind::Metal | block::MaterialKind::Wood) || block::is_glass(own.id);
+        if own.progress <= 0.0 || own.cracked.as_ref().is_some_and(|c| c.0 != own.cell) {
+            own.cracked = None;
+        }
+        let Some(look) = own.look.filter(|_| hard && own.progress > SOON) else { return };
+        // The mesh of the chunk is made once more, as only the card has it.
+        let (_, on) = own.cracked.get_or_insert_with(|| {
+            let mesh = crate::mesh::build_chunk_mesh(world, own.cell[0] >> 4, own.cell[2] >> 4);
+            (own.cell, Surface::new(&mesh.vertices, own.cell, self.eye, look))
+        });
+        let (u0, v0, u1, v1) = textures::block_uv(DARK);
+        let uv = [-(u0 + u1) * 0.5, (v0 + v1) * 0.5];
+        if let Some(on) = on {
+            on.open((own.progress - SOON) / (1.0 - SOON), |t, n| t.iter().for_each(|p| self.vertex(*p, uv, 0.5, n, 0.0)));
+        }
     }
 
     fn reach(&self, view: &Turn, world: &World, points: &[V3]) -> f32 {

@@ -35,6 +35,7 @@ pub fn reset_mining(s: &mut crate::state::GameState) {
     s.mining_target = None;
     s.mining_progress = 0.0;
     s.renderer.movers.grasp.swing.rest();
+    s.renderer.movers.grasp.progress = 0.0;
 }
 
 pub fn update_canvas_size(s: &mut crate::state::GameState) {

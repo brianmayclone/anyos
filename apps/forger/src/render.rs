@@ -91,6 +91,8 @@ mod skin;
 mod flesh;
 #[path = "render/beasts.rs"]
 mod beasts;
+#[path = "render/cracks.rs"]
+mod cracks;
 #[path = "render/dents.rs"]
 mod dents;
 #[path = "render/beckon.rs"]
