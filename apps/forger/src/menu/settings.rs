@@ -25,7 +25,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     }
     let mut y = top + TABS;
     // Low pictures have the rows closer together, above the buttons.
-    let rows = if m.part == 3 { 2 * crate::render::splendour::ALL.len() as i32 } else if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { 7 + 2 * crate::touch::on() as i32 };
+    let rows = if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { 7 + 2 * crate::touch::on() as i32 };
     let step = ((foot - 6 - y) / rows).clamp(30, ROW);
     let mut next = || {
         y += step;
@@ -80,13 +80,19 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         }
         changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
     } else if m.part == 3 {
-        for (bit, name, about) in crate::render::splendour::ALL {
+        let all = crate::render::splendour::ALL;
+        let high = ((foot - 6 - top - TABS) / all.len() as i32).clamp(30, 2 * ROW);
+        for (at, (bit, name, about)) in all.into_iter().enumerate() {
+            let y = top + TABS + at as i32 * high;
             let mut on = c.effects_off & bit == 0;
-            if v.switch(x, next(), w, t(name), &mut on) {
+            if v.switch(x, y, w, t(name), &mut on) {
                 c.effects_off ^= bit;
                 changed = true;
             }
-            v.p.text(x + 24, next() + 1, 12, crate::paint::QUIET, t(about));
+            // A low picture has no room to say what it does.
+            if high >= 46 {
+                v.p.text(x + 12, y + 30, 12, crate::paint::QUIET, t(about));
+            }
         }
     } else if m.part == 1 {
         let mut day = c.day_length as u32;

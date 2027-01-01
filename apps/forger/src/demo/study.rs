@@ -89,7 +89,8 @@ pub fn scene(s: &mut GameState, twenty: bool, previous: bool, slope: bool) -> De
             aim_at[1] += offset;
             eye_at[1] += offset;
             if seconds < 4.0 {
-                eye_at = add(at, yaw.apply([-0.55, 1.64, -3.4]));
+                eye_at = add(at, yaw.apply([-0.55, 1.9, -5.0]));
+                aim_at[1] += 0.35;
             }
         }
         camera::look(s, sub(eye_at, [0.0, 1.6, 0.0]), aim_at);

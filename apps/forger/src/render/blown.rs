@@ -136,7 +136,9 @@ impl Blown {
                 self.bits.push(Bit { kind: Kind::Leaf, pos: [at[0], y as f32 - 0.1, at[2]], vel: [0.0; 3], age: 0.0, life: 14.0, size, own, lies: false });
             }
         }
-        if air.sand > 0.3 && force > 0.12 && self.count(Kind::Sand) < (GRAINS as f32 * (air.sand * force * 2.2).min(1.0)) as usize {
+        let most = if air.sand > 0.3 && force > 0.12 { (GRAINS as f32 * (air.sand * force * 2.2).min(1.0)) as usize } else { 0 };
+        let wanted = (dt * 55.0 + self.random.unit()) as usize;
+        for _ in 0..wanted.min(most.saturating_sub(self.count(Kind::Sand))) {
             let (x, z) = (eye[0] + self.random.around(15.0), eye[2] + self.random.around(15.0));
             let [cx, _, cz] = cell([x, 0.0, z]);
             let top = world.top(cx, cz);
@@ -185,7 +187,7 @@ impl Blown {
                 Kind::Sand => {
                     // Long in the direction it flies, as a veil and not as grains.
                     let ahead = normalize(b.vel);
-                    quad(b.pos, scale(ahead, b.size * 2.6), scale(v.up, b.size * 0.33), 1.0, fade * 0.16, [0.62, 0.48, 0.30]);
+                    quad(b.pos, scale(ahead, b.size * 3.0), scale(v.up, b.size * 0.42), 1.0, fade * 0.34, [0.84, 0.70, 0.49]);
                 }
                 Kind::Ember => {
                     let left = 1.0 - b.age / b.life;
