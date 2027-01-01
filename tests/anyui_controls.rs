@@ -48,6 +48,8 @@ mod tree_drop_tests;
 mod timeline;
 #[path = "../libs/libanyui/src/controls/text_columns.rs"]
 mod text_columns;
+#[path = "../libs/libanyui/src/controls/textarea_single.rs"]
+mod textarea_single;
 /// Patterns need libregex, which rustc alone does not find.
 mod text_pattern {
     pub struct Pattern;

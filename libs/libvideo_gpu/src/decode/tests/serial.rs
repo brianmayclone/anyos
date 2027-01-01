@@ -151,6 +151,15 @@ fn recording(second: bool) -> Vec<&'static str> {
 
 #[test]
 fn hevc_recording_preserves_the_idr_across_coding_scopes() {
+    record_pair(false);
+}
+
+#[test]
+fn coincident_output_restores_each_reconstructed_layer_before_host_read() {
+    record_pair(true);
+}
+
+fn record_pair(coincident: bool) {
     let instance = unsafe { ash::Instance::load_with(load, vk::Instance::from_raw(4)) };
     let device = unsafe { ash::Device::load_with(load, vk::Device::from_raw(5)) };
     let (mut r, layout) = fixture();
@@ -167,17 +176,29 @@ fn hevc_recording_preserves_the_idr_across_coding_scopes() {
         )
     };
     assert!(emit(&r, &inter).is_err());
-    r.output = r.dpb;
-    r.output_view = r.dpb_view;
-    assert!(emit(&r, &idr).is_err());
+    // Image and view handles must agree on whether output shares the DPB.
+    let shared_image = crate::HevcResources { output: r.dpb, ..r };
+    let shared_view = crate::HevcResources {
+        output_view: r.dpb_view,
+        ..r
+    };
+    assert!(emit(&shared_image, &idr).is_err());
+    assert!(emit(&shared_view, &idr).is_err());
     assert!(LOG.with(|log| log.borrow().is_empty()));
-    r.output = vk::Image::from_raw(OUTPUT);
-    r.output_view = vk::ImageView::from_raw(OUTPUT + 100);
+    if coincident {
+        r.output = r.dpb;
+        r.output_view = r.dpb_view;
+        DEST.with(|v| v.set(DPB));
+    }
     for (second, plan) in [(false, &idr), (true, &inter)] {
         INTER.with(|v| v.set(Some(second)));
         emit(&r, plan).unwrap();
         INTER.with(|v| v.set(None));
         let calls = LOG.with(|log| mem::take(&mut *log.borrow_mut()));
-        assert_eq!(calls, recording(second));
+        let mut expected = recording(second);
+        if coincident {
+            expected.insert(expected.len() - 1, "restore");
+        }
+        assert_eq!(calls, expected);
     }
 }

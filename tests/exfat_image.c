@@ -6,6 +6,7 @@
 #include "../buildsystem/mkimage/src/mkimage.c"
 #undef main
 #include "../buildsystem/mkimage/src/exfat.c"
+#include "../buildsystem/mkimage/src/exfat_layout.c"
 
 static void filename_limits(void) {
     char name[3 * 255 + 1], decoded[sizeof(name)];

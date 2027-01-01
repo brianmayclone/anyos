@@ -29,7 +29,9 @@ mod kernel;
 mod library;
 mod memory;
 #[cfg(feature = "kunit")]
-pub(crate) use memory::{test_blocks, test_copies};
+pub(crate) use wddm::messages::test_switches;
+#[cfg(feature = "kunit")]
+pub(crate) use memory::{test_blocks, test_copies, test_ranges};
 mod ndis;
 mod objects;
 mod parameters;
@@ -62,6 +64,8 @@ mod wdisae;
 pub(crate) use context::{brings, intercept, leave_loop, uses_fpu};
 #[cfg(feature = "display-disguise-intel-test")]
 pub(crate) use context::missing_register;
+#[cfg(feature = "display-real-card-test")]
+pub(crate) use delay::stood;
 pub(crate) use memory::tick;
 pub(crate) use storport::flush;
 
@@ -265,7 +269,8 @@ pub(crate) fn leaving() {
 /// True if there was one.
 pub(crate) fn stop_cards() -> bool {
     /// That of a large card needs about seven seconds.
-    const MOST_MS: u32 = 10_000;
+    /// A test waits longer, to see whether a card hangs or is only slow.
+    const MOST_MS: u32 = if cfg!(feature = "display-sleep-test") { 45_000 } else { 10_000 };
     let cards = wddm::leave_all();
     if cards.is_empty() {
         return false;

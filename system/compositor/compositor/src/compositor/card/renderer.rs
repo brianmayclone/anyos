@@ -251,6 +251,12 @@ impl Context {
         self.glass.is_some()
     }
 
+    pub(super) fn clear_textures(&mut self) {
+        for t in self.textures.drain(..) {
+            self.device.release(t.key);
+        }
+    }
+
     fn apply(&mut self, change: Change) -> Option<()> {
         match change {
             Change::Upload(key, w, h, pixels) => {

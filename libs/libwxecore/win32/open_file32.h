@@ -3,6 +3,7 @@
 // layout, so widen the structure and copy the results back.
 #pragma once
 #include "dialog_owner.h"
+#include "file_hook.h"
 typedef struct {
     u32 size, owner, instance, filters, custom, custom_capacity, index, file, capacity, title_buffer,
         title_capacity, initial_dir, title, flags;
@@ -19,14 +20,22 @@ static int choose_file(u32 service, OpenName32 *n) {
                          n->custom_capacity | (uint64_t)n->index << 32, n->file, n->capacity, n->title_buffer,
                          n->title_capacity, n->initial_dir, n->title, n->flags, n->default_extension};
     choose_error = 0;
-    const u32 chosen = wxe_call(service, U(wide), 0, 0, 0);
-    if (!chosen) choose_error = wxe_call(0x138, 0, 0, 0, 0);
+    FileHook hook;
+    wxe_file_hook_start(&hook, n, n->flags, (FileHookProc)n->hook, (u32)wide[1]);
+    u32 chosen;
+    do {
+        chosen = wxe_call(service, U(wide), 0, 0, 0);
+        if (!chosen) {
+            choose_error = wxe_call(0x138, 0, 0, 0, 0);
+            break;
+        }
+        n->index = wide[5] >> 32;
+        n->offset = wide[12] >> 32;
+        n->extension_offset = wide[12] >> 48;
+    } while (!wxe_file_hook_accepts(&hook));
+    wxe_file_hook_end(&hook);
     wxe_dialog_owner_done(&owner);
-    if (!chosen) return 0;
-    n->index = wide[5] >> 32;
-    n->offset = wide[12] >> 32;
-    n->extension_offset = wide[12] >> 48;
-    return 1;
+    return chosen != 0;
 }
 int WIN(GetOpenFileNameW, 4) GetOpenFileNameW(OpenName32 *n) { return choose_file(0x136, n); }
 int WIN(GetSaveFileNameW, 4) GetSaveFileNameW(OpenName32 *n) { return choose_file(0x137, n); }

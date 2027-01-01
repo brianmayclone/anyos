@@ -11,10 +11,15 @@ use core::{ffi::CStr, ptr};
 
 pub mod config;
 mod decode;
-pub use decode::serial::{HevcRecorder, HevcResources};
-pub use decode::{verify_avc, verify_hevc_clip, verify_idr, HevcComparison, HevcQueue, Proof};
+pub use decode::serial::{AvcRecorder, HevcRecorder, HevcResources, VideoResources};
+pub use decode::{
+    verify_avc, verify_avc_clip, verify_hevc_clip, verify_idr, AvcComparison, AvcQueue,
+    HevcComparison, HevcQueue, Proof,
+};
 #[cfg(target_os = "none")]
-pub use decode::{verify_native_avc, verify_native_hevc_clip, verify_native_idr};
+pub use decode::{
+    verify_native_avc, verify_native_avc_clip, verify_native_hevc_clip, verify_native_idr,
+};
 mod images;
 mod input;
 pub mod packet;
@@ -462,23 +467,21 @@ unsafe fn check(
             })
             && pictures.supports(instance, card, usage, layers)
     };
-    let pictures = if !frame.is_some_and(|f| f.clip.is_some())
-        && common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE)
-        && supports(dst | dpb, slots)
-    {
-        pictures
-    } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
-        && supports(dpb, slots)
-        && supports(dst, 1)
-    {
-        images::Plan {
-            references: dpb,
-            output: Some(dst),
-            ..pictures
-        }
-    } else {
-        return Err("no readable output and reference format");
-    };
+    let pictures =
+        if common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE) && supports(dst | dpb, slots) {
+            pictures
+        } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
+            && supports(dpb, slots)
+            && supports(dst, 1)
+        {
+            images::Plan {
+                references: dpb,
+                output: Some(dst),
+                ..pictures
+            }
+        } else {
+            return Err("no readable output and reference format");
+        };
     let info = vk::VideoSessionCreateInfoKHR::default()
         .queue_family_index(family)
         .video_profile(&profile)

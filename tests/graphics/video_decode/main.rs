@@ -3,6 +3,7 @@
 #![no_main]
 use anyos_std::{format, fs, println, process, Vec};
 anyos_std::entry!(main);
+mod avc_chain;
 mod queue;
 
 use libvideo_gpu::{
@@ -80,9 +81,11 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     let mut comparison = FrameComparison::new(&layout, &reference, &planar)?;
     let (device, memory) = queue::comparison_device();
     // SAFETY: this device resolves only local mock staging and queue operations.
-    let mut staged = unsafe {
-        libvideo_gpu::HevcComparison::new(&device, &memory, &layout, &reference, &planar)?
+    let comparison_model = || unsafe {
+        libvideo_gpu::HevcComparison::new(&device, &memory, &layout, &reference, &planar)
     };
+    let mut staged = comparison_model()?;
+    let mut coincident = comparison_model()?;
     let mut copies = planes.chunks_exact(layout.len());
     let mut samples = 0usize;
     let mut full_order = HevcOrder::new(&params);
@@ -139,6 +142,21 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
             .split_at_checked(usize::from(*count) * 4)
             .ok_or("truncated HEVC reference record")?;
         refs = remaining;
+        let feedback = tag as u32 + 1;
+        let dxva = plan.dxva_picture(&params, feedback)?;
+        let flags = match *kind {
+            19 | 20 => 7,
+            21 => 5,
+            _ => 0,
+        };
+        if dxva[30] != flags
+            || dxva[20..22] != plan.set_bits.to_le_bytes()
+            || i32::from_le_bytes(dxva[120..124].try_into().unwrap()) != plan.poc
+            || dxva[228..232] != feedback.to_le_bytes()
+            || dxva[216..224] != [0xff; 8]
+        {
+            return Err("HEVC DXVA current picture mismatch");
+        }
         // This sentinel view never enters a driver call. Exercise the same
         // typed slot construction on the guest as in the host pointer tests.
         let extent = vk::Extent2D {
@@ -151,7 +169,8 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
             extent,
             layers,
             |setup, active| {
-                active.len() == usize::from(*count)
+                i32::from(dxva[6]) == setup.slot_index
+                    && active.len() == usize::from(*count)
                     && active.iter().all(|s| s.slot_index != setup.slot_index)
                     && plan.setup.is_none_or(|s| i32::from(s) == setup.slot_index)
                     && active.iter().map(|s| s.slot_index).eq(plan
@@ -166,21 +185,52 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
             return Err("HEVC Vulkan slot model mismatch");
         }
         let mut targets = expected_refs.chunks_exact(4);
-        for slot in plan
-            .before
-            .into_iter()
-            .chain(plan.after)
-            .filter(|&s| s != 0xff)
-        {
+        // DXVA short-term sets index RefPicList, not the DPB directly.
+        // Match each entry to its active layer and the host's signed POC.
+        let mut used = [false; 15];
+        let sets = plan.before.into_iter().chain(plan.after);
+        for (slot, &index) in sets.zip(&dxva[200..216]) {
+            if slot == 0xff {
+                if index != 0xff {
+                    return Err("extra HEVC DXVA reference index");
+                }
+                continue;
+            }
+            let index = usize::from(index);
+            if index >= used.len() || used[index] || dxva[124 + index] != slot {
+                return Err("invalid HEVC DXVA reference index");
+            }
+            used[index] = true;
+            let offset = 140 + 4 * index;
+            let poc = i32::from_le_bytes(dxva[offset..offset + 4].try_into().unwrap());
             let bytes = targets.next().ok_or("extra HEVC reference")?;
             let target = i32::from_le_bytes(bytes.try_into().unwrap());
-            if Some(slot) == plan.setup
+            if poc != target
+                || Some(slot) == plan.setup
                 || plan.reference_poc(slot) != Some(target)
                 || slots.get(usize::from(slot)) != Some(&Some(target))
             {
                 return Err("HEVC reference slot mismatch");
             }
         }
+        // A picture can stay in RefPicList without being used by this
+        // slice. Carry only the listed layers forward so that a later
+        // reference cannot silently recover a previously dropped picture.
+        let mut retained = [None; 16];
+        for (&slot, bytes) in dxva[124..139].iter().zip(dxva[140..200].chunks_exact(4)) {
+            if slot == 0xff {
+                continue;
+            }
+            let poc = i32::from_le_bytes(bytes.try_into().unwrap());
+            let layer = usize::from(slot);
+            if slot == dxva[6]
+                || slots.get(layer) != Some(&Some(poc))
+                || retained[layer].replace(poc).is_some()
+            {
+                return Err("invalid retained HEVC DXVA surface");
+            }
+        }
+        slots = retained;
         if targets.next().is_some() {
             return Err("missing active HEVC reference");
         }
@@ -236,8 +286,17 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
             },
         )?;
         let copy = copies.next().ok_or("missing two-plane frame")?;
-        // SAFETY: staged uses only comparison_device() above.
-        unsafe { queue::compare_frame(&mut staged, &resources, &plan, copy, tag)? };
+        let shared = libvideo_gpu::HevcResources {
+            output: resources.dpb,
+            output_view: resources.dpb_view,
+            ..resources
+        };
+        // SAFETY: both comparisons use comparison_device() above and own
+        // independent staging allocations and recording histories.
+        unsafe {
+            queue::compare_frame(&mut staged, &resources, &plan, copy, tag)?;
+            queue::compare_frame(&mut coincident, &shared, &plan, copy, tag)?;
+        }
         model.check(&resources, &plan, &layout, || {
             samples += comparison.compare(copy)?;
             Ok(())
@@ -252,6 +311,9 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
             layers,
             |_, _| (),
         );
+        if seek_plan.dxva_picture(&params, feedback).is_ok() == after_seek.suppress_rasl {
+            return Err("HEVC DXVA unexpected picture after seek");
+        }
         if described.is_ok() == after_seek.suppress_rasl {
             return Err("HEVC unexpected decode after seek");
         }
@@ -277,6 +339,11 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         "VIDEO staging model {} frames={} decoded=0",
         name,
         staged.finish()?
+    );
+    println!(
+        "VIDEO coincident model {} frames={} decoded=0",
+        name,
+        coincident.finish()?
     );
     if !refs.is_empty() {
         return Err("unused HEVC reference records");
@@ -313,6 +380,7 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     if suppressed == 0 {
         return Err("missing HEVC leading pictures");
     }
+    println!("VIDEO DXVA HEVC {} refs=matched decoded=0", name);
     println!(
         "VIDEO GOP {} continuous=0 seek={} eos={} decoded=0",
         name, suppressed, suppressed
@@ -503,6 +571,14 @@ fn compare_fixture(name: &str, seq: &Sequence) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn frame_count(name: &str) -> usize {
+    match name {
+        "avcp" => 19,
+        "og8" | "og10" => 13,
+        _ => 1,
+    }
+}
+
 // Separate entry point. Never feed .planes to the hardware verification path.
 fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Proof, &'static str> {
     let (vendor, device) = target.split_once(':').ok_or("expected vendor:device")?;
@@ -510,22 +586,23 @@ fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Pr
     let device = u32::from_str_radix(device, 16).map_err(|_| "invalid device")?;
     let load = |ext: &str| fs::read_to_vec(&format!("/System/bin/{name}.{ext}"));
     let cfg = load("cfg").map_err(|_| "missing configuration")?;
-    if matches!(name, "og8" | "og10") {
-        const FRAMES: usize = 13;
-        const SAMPLES: usize = FRAMES * 128 * 96 * 3 / 2;
+    let frames = frame_count(name);
+    if frames > 1 {
+        let expected = frames * 128 * 96 * 3 / 2;
         let data = load("gop").map_err(|_| "missing GOP")?;
-        let order = load("order").map_err(|_| "missing frame order")?;
         let planar = load("planar").map_err(|_| "missing planar clip")?;
         let bytes = if profile == Profile::HevcMain10 { 2 } else { 1 };
-        if order.len() != FRAMES || planar.len() != SAMPLES * bytes {
-            return Err("wrong HEVC reference length");
+        if planar.len() != expected * bytes {
+            return Err("wrong planar reference length");
         }
         let mut input = data.as_slice();
-        let mut samples = Vec::with_capacity(FRAMES);
-        for _ in 0..FRAMES {
-            // The first two bytes annotate NAL type and seek suppression
-            // for the model. Hardware receives only the encoded sample.
-            let [_, _, a, b, c, d, rest @ ..] = input else {
+        let mut samples = Vec::with_capacity(frames);
+        for _ in 0..frames {
+            // HEVC fixtures prefix the length with NAL type and seek suppression.
+            if name != "avcp" {
+                input = input.get(2..).ok_or("truncated GOP annotations")?;
+            }
+            let [a, b, c, d, rest @ ..] = input else {
                 return Err("truncated GOP header");
             };
             let len = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
@@ -541,13 +618,23 @@ fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Pr
         }
         // SAFETY: explicit isolated hardware probe with generated inputs.
         // Only the planar reference is available to the comparison path.
-        let proof = unsafe {
-            libvideo_gpu::verify_native_hevc_clip(
-                profile, vendor, device, &cfg, &samples, &order, &planar,
-            )?
+        let proof = if name == "avcp" {
+            unsafe {
+                libvideo_gpu::verify_native_avc_clip(vendor, device, &cfg, &samples, &planar)?
+            }
+        } else {
+            let order = load("order").map_err(|_| "missing frame order")?;
+            if order.len() != frames {
+                return Err("wrong HEVC frame order length");
+            }
+            unsafe {
+                libvideo_gpu::verify_native_hevc_clip(
+                    profile, vendor, device, &cfg, &samples, &order, &planar,
+                )?
+            }
         };
-        if proof.samples != SAMPLES || (proof.vendor, proof.device) != (vendor, device) {
-            return Err("incomplete or mismatched HEVC clip proof");
+        if proof.samples != expected || (proof.vendor, proof.device) != (vendor, device) {
+            return Err("incomplete or mismatched clip proof");
         }
         return Ok(proof);
     }
@@ -569,7 +656,7 @@ fn main() {
             process::exit(1)
         };
         let profile = match name {
-            "avc" => Profile::AvcHigh,
+            "avc" | "avcp" => Profile::AvcHigh,
             "hevc" | "og8" => Profile::HevcMain,
             "main10" | "og10" => Profile::HevcMain10,
             _ => process::exit(1),
@@ -580,7 +667,7 @@ fn main() {
                     "PROOF {} card \"{}\" {:04x}:{:04x}",
                     name, p.name, p.vendor, p.device
                 );
-                let frames = if matches!(name, "og8" | "og10") { 13 } else { 1 };
+                let frames = frame_count(name);
                 println!("PROOF {} matched={} decoded={}", name, p.samples, frames);
                 println!("PROOF {} PASS", name);
             }
@@ -593,6 +680,10 @@ fn main() {
         return;
     }
     if command == "--samples" {
+        if let Err(reason) = avc_chain::check() {
+            println!("VIDEO AVC chain failed {}", reason);
+            process::exit(1);
+        }
         for (name, profile) in [
             ("avc", Profile::AvcHigh),
             ("hevc", Profile::HevcMain),

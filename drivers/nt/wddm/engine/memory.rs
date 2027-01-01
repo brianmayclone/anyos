@@ -309,6 +309,7 @@ impl<G: Ground> Engine<G> {
         if let Some(p) = self.books.programs.get_mut(&program) {
             p.give_up(at, end);
         }
+        self.forget_range(program, at, end);
         Ok(())
     }
 

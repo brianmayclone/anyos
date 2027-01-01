@@ -266,3 +266,67 @@ pub(crate) fn recover(ended: impl Fn(u32) -> bool) -> usize {
     rx.control.retain(|tid| !gone.contains(tid));
     gone.len()
 }
+
+#[cfg(feature = "kunit")]
+pub(crate) mod check {
+    use super::*;
+    use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
+    use crate::task::scheduler;
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    static HOLDER: AtomicU32 = AtomicU32::new(0);
+
+    /// Takes the turn, also for replies of neighbours, and keeps it.
+    extern "C" fn hold() {
+        {
+            let mut rx = RX.lock();
+            let me = current_tid();
+            rx.dispatcher = Some(me);
+            rx.control.push(me);
+            // Too short for a frame, so nobody else handles it.
+            rx.pending.push((None, alloc::vec![0; 8]));
+            HOLDER.store(me, Ordering::Release);
+        }
+        loop {
+            scheduler::sleep_until(timer_current_ticks().wrapping_add(1));
+        }
+    }
+
+    fn wait(ticks: u32, done: impl Fn() -> bool) -> bool {
+        let start = timer_current_ticks();
+        while !done() {
+            if timer_current_ticks().wrapping_sub(start) > ticks {
+                return false;
+            }
+            scheduler::sleep_until(timer_current_ticks().wrapping_add(1));
+        }
+        true
+    }
+
+    /// A program ends while one of its threads delivers frames.
+    pub(crate) fn ended_dispatcher(ctx: &mut crate::kunit::TestContext) {
+        let second = timer_frequency_hz() as u32;
+        scheduler::spawn(hold, 100, "kunit/net_hold");
+        ctx.expect_true(wait(2 * second, || HOLDER.load(Ordering::Acquire) != 0), "the thread has the turn");
+        let holder = HOLDER.load(Ordering::Acquire);
+        let holds = || RX.lock().dispatcher == Some(holder);
+        // What the receive worker does, which may run beside this test.
+        let turn = || {
+            recover(scheduler::has_ended);
+            poll_primary_rx();
+        };
+        wait(second / 2, || {
+            turn();
+            !holds()
+        });
+        ctx.expect_true(holds(), "and keeps it as long as it lives");
+        scheduler::kill_thread(holder);
+        let left = || RX.lock().pending.iter().any(|(_, frame)| frame.len() == 8);
+        let free = wait(2 * second, || {
+            turn();
+            !holds() && !left()
+        });
+        ctx.expect_true(free, "others go on after its end and deliver what it left");
+        ctx.expect_true(!RX.lock().control.contains(&holder), "it is no helper any more");
+    }
+}

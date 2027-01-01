@@ -142,13 +142,13 @@ _Static_assert(sizeof(ProviderCert) == 88 && sizeof(ProviderSigner) == 64 &&
 typedef struct {
     Provider provider;
     ProviderSigner signer;
-    ProviderCert certs[3];
+    ProviderCert certs[AUTH_CHAIN];
     Chain chain;
     const Simple *first;
     Simple simple;
-    const Element *list[3];
-    Element elements[3];
-    WxeCertContext contexts[3];
+    const Element *list[AUTH_CHAIN];
+    Element elements[AUTH_CHAIN];
+    WxeCertContext contexts[AUTH_CHAIN];
     u8 records[];
 } View;
 
@@ -160,7 +160,7 @@ typedef struct {
     u32 size;
     View *view;
     u8 digest[32];
-    int application_root;
+    int root_kind;
 } State;
 static State states[MAX_STATES];
 static unsigned char busy;
@@ -194,13 +194,14 @@ int wxe_auth_time(AuthTime at, WxeFileTime *out) {
     return 1;
 }
 
-static int record(void *context, const AuthCertificate *const chain[3],
-                  const Signer *signer, AuthTime at, int application_root) {
+static int record(void *context, const AuthCertificate *const chain[AUTH_CHAIN],
+                  const Signer *signer, AuthTime at, int root_kind) {
     State *state = context;
-    u32 size = wxe_auth_records(chain, signer, NULL, NULL);
+    u32 count = 0, size = wxe_auth_records(chain, signer, NULL, NULL);
+    while (count < AUTH_CHAIN && chain[count]) ++count;
     if (!size || size > 2 * 1024 * 1024)
         return 0;
-    state->application_root = application_root;
+    state->root_kind = root_kind;
     state->size = sizeof(View) + size;
     View *v = malloc(state->size);
     if (!v)
@@ -218,7 +219,7 @@ static int record(void *context, const AuthCertificate *const chain[3],
     v->provider.signers = &v->signer;
     v->provider.flags = 0x00040000; // CPD_REVOCATION_CHECK_CHAIN
     v->signer.size = sizeof(ProviderSigner);
-    v->signer.count = 3;
+    v->signer.count = count;
     v->signer.certs = v->certs;
     v->signer.signer = v->records;
     v->signer.chain = &v->chain;
@@ -227,16 +228,16 @@ static int record(void *context, const AuthCertificate *const chain[3],
     v->chain.chains = &v->first;
     v->first = &v->simple;
     v->simple.size = sizeof(Simple);
-    v->simple.count = 3;
+    v->simple.count = count;
     v->simple.elements = v->list;
-    for (u32 i = 0; i < 3; i++) {
+    for (u32 i = 0; i < count; i++) {
         v->list[i] = &v->elements[i];
         v->elements[i].size = sizeof(Element);
         v->elements[i].cert = &v->contexts[i];
         v->certs[i].size = sizeof(ProviderCert);
         v->certs[i].cert = &v->contexts[i];
         v->certs[i].element = v->list[i];
-        v->certs[i].trusted_root = v->certs[i].self_signed = i == 2;
+        v->certs[i].trusted_root = v->certs[i].self_signed = i == count - 1;
         v->certs[i].confidence = 0x11000000; // CERT_CONFIDENCE_SIG | CERT_CONFIDENCE_TIME
     }
     state->view = v;
@@ -322,7 +323,7 @@ CertHandle WIN(WTHelperGetProvCertFromChain, 8) WTHelperGetProvCertFromChain(con
     lock();
     for (u32 i = 0; signer && i < MAX_STATES; i++) {
         View *v = states[i].view;
-        if (v && signer == &v->signer && index < sizeof v->certs / sizeof *v->certs) result = &v->certs[index];
+        if (v && signer == &v->signer && index < v->signer.count) result = &v->certs[index];
     }
     unlock();
 #ifdef _WIN64
@@ -407,7 +408,8 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     }
     TlsChain *built = tls_find(chain, 1);
     if (built) return chain_policy(built, (u32)policy, flags, out);
-    int valid = 0, application_root = 0;
+    int valid = 0, root_kind = AUTH_VENDOR;
+    u32 root = 0;
     lock();
     for (u32 i = 0; i < MAX_STATES; i++) {
         const State *state = &states[i];
@@ -415,8 +417,11 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
         if (v && chain == &v->chain) {
             u8 digest[32];
             view_hash(state, digest);
-            application_root = state->application_root;
             valid = !memcmp(state->digest, digest, sizeof digest);
+            if (valid) {
+                root_kind = state->root_kind;
+                root = v->simple.count - 1;
+            }
             break;
         }
     }
@@ -427,8 +432,8 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     }
     // CHECK_APPLICATION_ROOT asks for Microsoft Root CA 2011 instead.
     // The function result signals whether the policy could be evaluated.
-    if (policy == 7 && !!(flags & 0x20000u) != application_root)
-        *out = (PolicyResult){out->size, AUTH_UNTRUSTED_ROOT, 0, 2, 0};
+    if (policy == 7 && root_kind != (flags & 0x20000u ? AUTH_MICROSOFT_2011 : AUTH_MICROSOFT))
+        *out = (PolicyResult){out->size, AUTH_UNTRUSTED_ROOT, 0, root, 0};
     else
         *out = (PolicyResult){out->size, 0, UINT32_MAX, UINT32_MAX, 0};
     return 1;
@@ -470,7 +475,7 @@ typedef struct {
     u16 *name;
     u32 units;
 } SignerName;
-static int signer_name(void *context, const AuthCertificate *const chain[3], const Signer *signer, AuthTime at, int other) {
+static int signer_name(void *context, const AuthCertificate *const chain[AUTH_CHAIN], const Signer *signer, AuthTime at, int other) {
     (void)signer, (void)at, (void)other;
     SignerName *out = context;
     struct { u32 count; const u8 *data; } name = {chain[0]->subject.n, chain[0]->subject.p};

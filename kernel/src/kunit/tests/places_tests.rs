@@ -1,6 +1,6 @@
 //! Where the paths of Windows programs lead.
 use crate::kunit::{TestCase, TestContext, TestSuite};
-use crate::syscall::windows::places::{leads, of_a_driver, on_drive, same_native_path};
+use crate::syscall::windows::places::{is_profile, leads, of_a_driver, on_drive, same_native_path};
 use alloc::format;
 use libuserdirs::Account;
 
@@ -10,6 +10,7 @@ pub static SUITE: TestSuite = TestSuite {
     name: "windows::places",
     cases: &[
         TestCase { name: "folders of the user", run: folders },
+        TestCase { name: "profile folder of the account", run: profile },
         TestCase { name: "clipboard drive root", run: clipboard },
         TestCase { name: "libraries of driver packages", run: drivers },
         TestCase { name: "what a locked graphics worker sees", run: worker },
@@ -40,6 +41,17 @@ fn folders(ctx: &mut TestContext) {
     let service = leads(format!("{DRIVE}/Users/Default/Desktop"), || None);
     ctx.expect_true(on_drive(&service) == Some("/Users/Default/Desktop"), "a service keeps its own profile");
     ctx.expect_true(leads("/Users/anna/x".into(), anna) == "/Users/anna/x", "a path of anyOS");
+}
+
+fn profile(ctx: &mut TestContext) {
+    let root = || Account::new(0, "");
+    ctx.expect_true(is_profile(&format!("{DRIVE}/Users/root"), root), "of root");
+    ctx.expect_true(is_profile(&format!("{DRIVE}/Users/Anna"), || Account::new(1000, "/Users/anna")), "of a user");
+    for other in ["/Users/anna", "/Users/root/AppData", "/Users", "/Windows/root", ""] {
+        ctx.expect_true(!is_profile(&format!("{DRIVE}{other}"), root), other);
+    }
+    ctx.expect_true(!is_profile("/Users/root", root), "the home folder");
+    ctx.expect_true(!is_profile(&format!("{DRIVE}/Users/Default"), || None), "a service");
 }
 
 fn drivers(ctx: &mut TestContext) {

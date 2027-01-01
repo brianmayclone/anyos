@@ -331,8 +331,47 @@ pub(super) struct Run {
 unsafe impl Send for Run {}
 impl Run {
     pub(super) fn new(bytes: usize) -> Option<Self> {
+        Self::from(bytes, |pages| physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::Any))
+    }
+    /// For devices that cannot address more than 4 GiB
+    fn low(bytes: usize) -> Option<Self> {
+        Self::from(bytes, physical::alloc_contiguous_below_4g)
+    }
+    /// From `lowest` to `highest`, and not across a multiple of `boundary` unless that is zero
+    pub(super) fn within(bytes: usize, lowest: u64, highest: u64, boundary: u64) -> Option<Self> {
+        /// How many pieces in the wrong place are put aside until one fits
+        const MOST: usize = 8;
+        let length = bytes.max(1) as u64;
+        let fits = |run: &Self| {
+            let first = run.physical();
+            let last = first + (length - 1);
+            first >= lowest && last <= highest && (boundary == 0 || first / boundary == last / boundary)
+        };
+        // None can fit.
+        if length - 1 > highest || boundary != 0 && length > boundary {
+            return None;
+        }
+        // While they are kept, the next one is somewhere else.
+        let mut wrong = Vec::new();
+        for low in [false, true] {
+            for _ in 0..MOST {
+                let Some(run) = (if low { Self::low(bytes) } else { Self::new(bytes) }) else { break };
+                if fits(&run) {
+                    return Some(run);
+                }
+                let above = run.physical() + (length - 1) > highest;
+                wrong.push(run);
+                if above && !low {
+                    break;
+                }
+            }
+        }
+        // For devices with less than 32 bits: the scarce lowest memory
+        Self::from(bytes, |pages| physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::LowIdentity)).filter(fits)
+    }
+    fn from(bytes: usize, find: impl Fn(usize) -> Option<PhysAddr>) -> Option<Self> {
         let pages = bytes.div_ceil(FRAME_SIZE).max(1);
-        let base = physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::Any)?;
+        let base = find(pages)?;
         let last = PhysAddr::new(base.as_u64() + (pages * FRAME_SIZE) as u64 - 1);
         let run = physmap::phys_to_virt(last).and_then(|_| physmap::phys_to_virt(base));
         let Some(ptr) = run else {
@@ -379,6 +418,23 @@ pub(crate) fn test_copies(ctx: &mut crate::kunit::TestContext) {
         free(source);
         free(target);
     }
+}
+
+/// A device gets memory where it can reach it, or none.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_ranges(ctx: &mut crate::kunit::TestContext) {
+    const LOW: u64 = (1 << 32) - 1;
+    for (bytes, highest, boundary) in [(0x1000, LOW, 0), (0x2000, LOW >> 2, 0), (0x3000, LOW, 0x4000), (0x1_0000, LOW, 0x1_0000), (0x5000, u64::MAX, 0)] {
+        let run = Run::within(bytes, 0, highest, boundary);
+        let (first, last) = run.as_ref().map_or((1, 0), |r| (r.physical(), r.physical() + bytes as u64 - 1));
+        ctx.expect_true(first < last && last <= highest, "within the limits");
+        ctx.expect_true(boundary == 0 || first / boundary == last / boundary, "not across the boundary");
+    }
+    let before = physical::free_frame_count();
+    for (bytes, lowest, highest, boundary) in [(0x2000, 0, 0xfff, 0), (0x2000, 0, LOW, 0x1000), (0x1000, u64::MAX - 0xffff, u64::MAX, 0)] {
+        ctx.expect_true(Run::within(bytes, lowest, highest, boundary).is_none(), "nothing where nothing fits");
+    }
+    ctx.expect_true(physical::free_frame_count() + 8 > before, "pieces in the wrong place are given back");
 }
 
 /// Devices get the addresses that the page tables hold, for every size.

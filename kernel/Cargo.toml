@@ -41,6 +41,8 @@ display-first-processor-test = []
 display-firmware-picture-test = []
 # Leave threads of a stopped driver in their loops, as if nothing could end them.
 display-held-test = []
+# The card sleeps before its driver stops, to find out what a driver waits for
+display-sleep-test = []
 # A graphics card with 3D draws without a pause after its self test. Never in a release.
 display-endurance-test = []
 # Send the log to the serial port without a limit, also beside programs. Only to find

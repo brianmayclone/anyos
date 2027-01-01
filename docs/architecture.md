@@ -1411,7 +1411,7 @@ Creates bootable disk images from bootloader, kernel ELF, and sysroot directory 
 |------|------|--------|------------|
 | BIOS | *(default)* | MBR + kernel sectors + filesystem partition | exFAT |
 | UEFI | `--uefi` | GPT + EFI System Partition (FAT16) + data partition | exFAT |
-| ISO | `--iso` | ISO 9660 + El Torito boot catalog | ISO 9660 |
+| ISO | `--iso` | ISO 9660 + El Torito boot catalog, with `--iso-live` also the volume of the [live system](live-system.md) | ISO 9660, exFAT |
 
 **Usage:**
 ```

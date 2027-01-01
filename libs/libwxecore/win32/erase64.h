@@ -15,9 +15,22 @@ static void set_erased(uintptr_t h, int erased) {
     if (b) b->erased = erased;
     leave();
 }
+DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
+DISPATCH_IMPORT int ScreenToClient(uintptr_t, void *);
+// A button that the program draws is painted together with its parent.
+static int invalidate_own_button(uintptr_t h) {
+    enter();
+    const Window64 *b = h ? binding(h) : NULL;
+    const uintptr_t parent = b && b->owner_button && b->front && !b->drawing ? b->parent : 0;
+    leave();
+    int r[4];
+    return parent && GetWindowRect(h, r) && ScreenToClient(parent, r) && ScreenToClient(parent, r + 2) &&
+           WxeInvalidateRect(parent, r, 0);
+}
 int WIN(InvalidateRect, 12) InvalidateRect(uintptr_t h, const void *rect, int erase) {
     if (erase) set_erased(h, 0);
-    return WxeInvalidateRect(h, rect, erase);
+    const int own = invalidate_own_button(h);
+    return WxeInvalidateRect(h, rect, erase) || own;
 }
 // The pixels are lost, or graphics drawn past GDI are the content now.
 void wxe_window_erased(uintptr_t h, int erased) { set_erased(h, erased); }

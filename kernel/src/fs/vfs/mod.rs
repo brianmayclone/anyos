@@ -2080,6 +2080,15 @@ impl VfsState {
             self.pending_exfat.remove(i);
             self.open_files[i] = None;
             self.free_slots.push(idx);
+            self.reclaim_overlay();
+        }
+    }
+
+    /// Give back the memory of files that are deleted and closed.
+    fn reclaim_overlay(&mut self) {
+        if let Some(overlay) = self.overlay_fs.as_mut().filter(|overlay| overlay.has_unlinked()) {
+            let open = self.open_files.iter().flatten().filter(|file| file.fs_id == 7);
+            overlay.reclaim(open.map(|file| (file.inode, file.path.as_str())));
         }
     }
 }
@@ -2332,6 +2341,13 @@ pub fn mount(path: &str, fs_type: FsType, device_id: u32) {
     });
 }
 
+/// Memory that changes to the installer medium may take. It comes from the
+/// kernel heap, which everything else needs, too.
+fn overlay_limit() -> usize {
+    (crate::memory::physical::free_frames() * crate::memory::FRAME_SIZE / 4)
+        .min(crate::memory::heap::HEAP_MAX_SIZE / 2)
+}
+
 /// Mount a raw installer ISO as root and report its whole-disk device to userspace.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn mount_installer_disk(dev: &crate::drivers::storage::blockdev::BlockDevice) -> Result<(), FsError> {
@@ -2342,7 +2358,7 @@ pub(crate) fn mount_installer_disk(dev: &crate::drivers::storage::blockdev::Bloc
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     state.iso9660_fs = Some(iso);
-    state.overlay_fs = Some(OverlayFs::new());
+    state.overlay_fs = Some(OverlayFs::new(overlay_limit()));
     set_root_blockdev_id(dev.id);
     crate::drivers::storage::blockdev::protect_installer_disk(dev.id);
     state.mount_points.push(MountPoint {
@@ -2430,7 +2446,7 @@ pub fn enable_overlay() {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().expect("VFS not initialized");
     if state.iso9660_fs.is_some() && state.overlay_fs.is_none() {
-        state.overlay_fs = Some(OverlayFs::new());
+        state.overlay_fs = Some(OverlayFs::new(overlay_limit()));
         crate::serial_println!("[VFS] OverlayFS enabled (RAM overlay over ISO 9660)");
     }
 }
@@ -4527,16 +4543,15 @@ fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsErr
 
     // --- OverlayFS file (RAM + ISO 9660) ---
     if file.fs_id == 7 {
-        if file.position >= file.size {
-            return Ok(0);
-        }
-        let remaining = (file.size - file.position) as usize;
-        let to_read = buf.len().min(remaining);
-        let file_inode = file.inode;
-        let file_position = file.position;
-        let file_size = file.size;
         let iso = state.iso9660_fs.as_ref().ok_or(FsError::IoError)?;
         let overlay = state.overlay_fs.as_ref().ok_or(FsError::IoError)?;
+        // Another handle may have changed the file.
+        let (file_inode, file_size) = overlay.current(file.inode, &file.path, file.size);
+        let file_position = file.position;
+        if file_position >= file_size {
+            return Ok(0);
+        }
+        let to_read = buf.len().min((file_size - file_position) as usize);
         let bytes_read = overlay.read_file(
             iso,
             file_inode,
@@ -4549,6 +4564,7 @@ fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsErr
             .get_mut(slot_id as usize)
             .and_then(|e| e.as_mut())
             .ok_or(FsError::BadFd)?;
+        (file.inode, file.size) = (file_inode, file_size);
         file.position += bytes_read as u64;
         return Ok(bytes_read);
     }
@@ -4684,16 +4700,19 @@ fn try_read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Res
         if extent::lost(file) {
             return Err(FsError::BadFd);
         }
-        if matches!(file.fs_id, 2 | 7) {
+        if file.fs_id == 7 {
+            let iso = state.iso9660_fs.as_ref().ok_or(FsError::IoError)?;
+            let overlay = state.overlay_fs.as_ref().ok_or(FsError::IoError)?;
+            let (inode, size) = overlay.current(file.inode, &file.path, file.size);
+            let len = (buf.len() as u64).min(size.saturating_sub(offset)) as usize;
+            return overlay.read_file(iso, inode, offset, &mut buf[..len], size);
+        }
+        if file.fs_id == 2 {
             if offset >= file.size {
                 return Ok(0);
             }
             let len = buf.len().min((file.size - offset).min(usize::MAX as u64) as usize);
             let iso = state.iso9660_fs.as_ref().ok_or(FsError::IoError)?;
-            if file.fs_id == 7 {
-                let overlay = state.overlay_fs.as_ref().ok_or(FsError::IoError)?;
-                return overlay.read_file(iso, file.inode, offset, &mut buf[..len], file.size);
-            }
             return iso.read_file(file.inode, offset as u32, &mut buf[..len], file.size as u32);
         }
     }
@@ -4801,6 +4820,8 @@ pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Res
 
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
     #[cfg(target_arch = "x86_64")]
+    check_live_room(slot_id, buf.len())?;
+    #[cfg(target_arch = "x86_64")]
     let start = mapped::position(slot_id);
     let n = write_back(slot_id, buf)?;
     #[cfg(target_arch = "x86_64")]
@@ -4811,6 +4832,27 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
         file_pages::written(slot_id, None, &buf[..n]);
     }
     Ok(n)
+}
+
+/// In the live system even a change of an existing file needs space, and it
+/// may be known only when the data goes to the disk that there is none. A
+/// program has to learn that before.
+#[cfg(target_arch = "x86_64")]
+fn check_live_room(slot_id: FileDescriptor, bytes: usize) -> Result<(), FsError> {
+    use crate::drivers::storage::live;
+    if !live::is_active() {
+        return Ok(());
+    }
+    let Some(disk) = root_blockdev_id().and_then(crate::drivers::storage::blockdev::get_device) else { return Ok(()) };
+    if live::has_room(disk.disk_id, bytes as u64) || tmpfs::get(slot_id).is_some() {
+        return Ok(());
+    }
+    let vfs = vfs_lock();
+    let file = vfs.as_ref().and_then(|state| state.open_files.get(slot_id as usize)?.as_ref());
+    if file.is_some_and(|file| file.fs_id == 3 && file.file_type == FileType::Regular) {
+        return Err(FsError::NoSpace);
+    }
+    Ok(())
 }
 
 /// Write without telling shared mappings of the file, for what comes from one.
@@ -4882,6 +4924,8 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
 /// Write at `offset`. The position of the file neither matters nor changes,
 /// so several of these can go on at once through one description.
 pub(crate) fn write_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) -> Result<usize, FsError> {
+    #[cfg(target_arch = "x86_64")]
+    check_live_room(slot_id, buf.len())?;
     // Like Linux, append no matter where the caller wants the data.
     if tmpfs::get(slot_id).is_none() && get_fd_flags(slot_id)?.append {
         let position = lseek(slot_id, 0, 1)?;
@@ -4993,8 +5037,12 @@ fn write_locked(
         let file_path = file.path.clone();
         let iso = state.iso9660_fs.as_ref().ok_or(FsError::IoError)?;
         let overlay = state.overlay_fs.as_mut().ok_or(FsError::IoError)?;
-        let (new_inode, new_size) =
-            overlay.write_file(iso, old_inode, position, buf, old_size, &file_path)?;
+        let written = overlay.write_file(iso, old_inode, position, buf, old_size, &file_path);
+        if written.is_err() {
+            // A copy that did not fit
+            state.reclaim_overlay();
+        }
+        let (new_inode, new_size) = written?;
         let file = state
             .open_files
             .get_mut(slot_id as usize)
@@ -5648,7 +5696,9 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     if state.overlay_fs.is_some() && state.iso9660_fs.is_some() {
         let iso = state.iso9660_fs.as_ref().ok_or(FsError::IoError)?;
         let overlay = state.overlay_fs.as_mut().ok_or(FsError::IoError)?;
-        return overlay.delete(iso, path);
+        overlay.delete(iso, path)?;
+        state.reclaim_overlay();
+        return Ok(());
     }
 
     // --- Generic root-FS dispatch via Filesystem trait (Phase 6 Step 6). ---
@@ -5758,7 +5808,9 @@ fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str, rep
     if state.overlay_fs.is_some() && state.iso9660_fs.is_some() {
         let iso = state.iso9660_fs.as_ref().ok_or(FsError::IoError)?;
         let overlay = state.overlay_fs.as_mut().ok_or(FsError::IoError)?;
-        overlay.rename(iso, old_path, new_path)?;
+        let renamed = overlay.rename(iso, old_path, new_path);
+        state.reclaim_overlay();
+        renamed?;
         drop(vfs);
         retarget_open_exfat_paths_after_rename(old_path, new_path);
         return Ok(());
@@ -5843,8 +5895,9 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
 
     // --- OverlayFS mkdir (writable RAM overlay) ---
     if state.overlay_fs.is_some() {
+        let iso = state.iso9660_fs.as_ref().ok_or(FsError::IoError)?;
         let overlay = state.overlay_fs.as_mut().ok_or(FsError::IoError)?;
-        return overlay.mkdir(path);
+        return overlay.mkdir(iso, path);
     }
 
     // --- Generic root-FS dispatch via Filesystem trait (Phase 6 Step 6).

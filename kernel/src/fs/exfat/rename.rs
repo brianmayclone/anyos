@@ -228,6 +228,10 @@ impl ExFatFs {
             // An interruption can leave both names. The next mount counts them.
             self.begin_link_change()?;
             source = self.place(old_parent, old_name)?;
+            // The barrier can publish a grown folder's size in the target buffer too.
+            if target.is_some() {
+                target = Some(self.place(new_parent, new_name)?);
+            }
         }
 
         // Two steps, between which the file has both names

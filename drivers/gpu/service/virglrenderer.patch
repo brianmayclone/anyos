@@ -184,7 +184,7 @@ index 6e4e12e..01fb4c3 100644
     uint64_t allocation_size;
     uint32_t memory_type_index;
 diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
-index ea72d7b..e88ae35 100644
+index ea72d7b..fed0a09 100644
 --- a/src/venus/vkr_physical_device.c
 +++ b/src/venus/vkr_physical_device.c
 @@ -227,8 +227,13 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
@@ -202,7 +202,34 @@ index ea72d7b..e88ae35 100644
         !physical_dev->is_opaque_fd_export_supported &&
         physical_dev->EXT_external_memory_dma_buf)
        physical_dev->gbm_device = vkr_physical_device_get_gbm_device();
-@@ -273,8 +278,12 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+@@ -242,6 +247,26 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
+    }
+ }
+ 
++/* anyOS: see vkr_physical_device.h */
++bool (*vkr_ray_tracing_works)(void);
++
++static bool
++vkr_physical_device_refuses(const char *extension)
++{
++   static const char *const ray_tracing[] = {
++      "VK_KHR_acceleration_structure",    "VK_KHR_ray_query",
++      "VK_KHR_ray_tracing_maintenance1",  "VK_KHR_ray_tracing_pipeline",
++      "VK_KHR_ray_tracing_position_fetch",
++   };
++   if (!vkr_ray_tracing_works)
++      return false;
++   for (uint32_t i = 0; i < ARRAY_SIZE(ray_tracing); i++) {
++      if (!strcmp(extension, ray_tracing[i]))
++         return !vkr_ray_tracing_works();
++   }
++   return false;
++}
++
+ static void
+ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+ {
+@@ -273,11 +298,15 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
           physical_dev->KHR_external_memory_fd = true;
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
           physical_dev->EXT_external_memory_dma_buf = true;
@@ -214,8 +241,12 @@ index ea72d7b..e88ae35 100644
 +         physical_dev->KHR_external_semaphore_fd = true;
  
        const uint32_t spec_ver = vkr_extension_get_spec_version(props->extensionName);
-       if (spec_ver) {
-@@ -298,6 +307,33 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+-      if (spec_ver) {
++      if (spec_ver && !vkr_physical_device_refuses(props->extensionName)) {
+          if (props->specVersion > spec_ver)
+             props->specVersion = spec_ver;
+          exts[advertised_count++] = exts[i];
+@@ -298,6 +327,33 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
           physical_dev->KHR_external_fence_fd = false;
     }
  
@@ -249,7 +280,7 @@ index ea72d7b..e88ae35 100644
     physical_dev->extensions = realloc(exts, sizeof(*exts) * advertised_count);
     physical_dev->extension_count = advertised_count;
  }
-@@ -758,6 +794,11 @@ vkr_dispatch_vkGetPhysicalDeviceExternalSemaphoreProperties(
+@@ -758,6 +814,11 @@ vkr_dispatch_vkGetPhysicalDeviceExternalSemaphoreProperties(
     vk->GetPhysicalDeviceExternalSemaphoreProperties(args->physicalDevice,
                                                      args->pExternalSemaphoreInfo,
                                                      args->pExternalSemaphoreProperties);
@@ -262,7 +293,7 @@ index ea72d7b..e88ae35 100644
  
  static void
 diff --git a/src/venus/vkr_physical_device.h b/src/venus/vkr_physical_device.h
-index b0b6691..a8da229 100644
+index b0b6691..5a4e0f7 100644
 --- a/src/venus/vkr_physical_device.h
 +++ b/src/venus/vkr_physical_device.h
 @@ -23,9 +23,13 @@ struct vkr_physical_device {
@@ -279,8 +310,18 @@ index b0b6691..a8da229 100644
  
     VkPhysicalDeviceMemoryProperties memory_properties;
     VkPhysicalDeviceIDProperties id_properties;
+@@ -48,4 +52,9 @@ void
+ vkr_physical_device_destroy(struct vkr_context *ctx,
+                             struct vkr_physical_device *physical_dev);
+ 
++/* anyOS: a driver may offer ray tracing and then make no device with it. If this is
++ * set and says no, programs do not see these extensions.
++ */
++extern bool (*vkr_ray_tracing_works)(void);
++
+ #endif /* VKR_PHYSICAL_DEVICE_H */
 diff --git a/src/venus/vkr_queue.c b/src/venus/vkr_queue.c
-index 61b94be..457d940 100644
+index 61b94be..e2fd210 100644
 --- a/src/venus/vkr_queue.c
 +++ b/src/venus/vkr_queue.c
 @@ -5,6 +5,8 @@
@@ -468,7 +509,52 @@ index 61b94be..457d940 100644
  }
  
  static void
-@@ -586,6 +743,29 @@ vkr_dispatch_vkImportSemaphoreResourceMESA(
+@@ -521,6 +678,31 @@ vkr_dispatch_vkGetSemaphoreCounterValue(UNUSED struct vn_dispatch_context *dispa
+    args->ret = vk->GetSemaphoreCounterValue(args->device, args->semaphore, args->pValue);
+ }
+ 
++/* anyOS: Some drivers take 2 ms to answer a wait even if it is over already, and zink
++ * asks several times for each picture without wanting to wait. The counters tell it at
++ * once. VK_NOT_READY means that only the driver can wait for the rest, and VK_INCOMPLETE
++ * that it has to answer itself: a lost device may leave the highest value behind.
++ */
++static VkResult
++vkr_semaphores_reached(struct vn_device_proc_table *vk,
++                       VkDevice device,
++                       const VkSemaphoreWaitInfo *info)
++{
++   const bool any = info->flags & VK_SEMAPHORE_WAIT_ANY_BIT;
++   uint32_t reached = 0;
++   for (uint32_t i = 0; i < info->semaphoreCount; i++) {
++      uint64_t counter;
++      const VkResult result =
++         vk->GetSemaphoreCounterValue(device, info->pSemaphores[i], &counter);
++      if (result != VK_SUCCESS)
++         return result;
++      if (counter == UINT64_MAX)
++         return VK_INCOMPLETE;
++      reached += counter >= info->pValues[i];
++   }
++   return reached && (any || reached == info->semaphoreCount) ? VK_SUCCESS : VK_NOT_READY;
++}
++
+ static void
+ vkr_dispatch_vkWaitSemaphores(UNUSED struct vn_dispatch_context *dispatch,
+                               struct vn_command_vkWaitSemaphores *args)
+@@ -529,7 +711,11 @@ vkr_dispatch_vkWaitSemaphores(UNUSED struct vn_dispatch_context *dispatch,
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
+    vn_replace_vkWaitSemaphores_args_handle(args);
+-   args->ret = vk->WaitSemaphores(args->device, args->pWaitInfo, args->timeout);
++   args->ret = vkr_semaphores_reached(vk, args->device, args->pWaitInfo);
++   if (args->ret == VK_NOT_READY && !args->timeout)
++      args->ret = VK_TIMEOUT;
++   else if (args->ret == VK_NOT_READY || args->ret == VK_INCOMPLETE)
++      args->ret = vk->WaitSemaphores(args->device, args->pWaitInfo, args->timeout);
+ }
+ 
+ static void
+@@ -586,6 +772,29 @@ vkr_dispatch_vkImportSemaphoreResourceMESA(
     /* resourceId 0 is for importing a signaled payload to sync_fd fence */
     assert(!res_info->resourceId);
  

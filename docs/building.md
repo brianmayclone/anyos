@@ -79,7 +79,7 @@ Han extension, regional variant or Korean syllable.
 | Command | Result |
 | --- | --- |
 | `scripts/build.sh --from-source` | Compiles LLVM, Mesa and Direct3D here instead of downloading finished parts |
-| `scripts/build.sh --iso` | UEFI image and installer, `build/anyos.iso` |
+| `scripts/build.sh --iso` | UEFI image and installer, `build/anyos.iso`. It also starts [without installation](live-system.md) |
 | `scripts/build.sh --iso-only` | Only the installer, without writing the disk image again |
 | `scripts/build.sh --all` | UEFI and BIOS images and installer |
 | `scripts/build.sh --basic` | Quick build without the Android and macOS runtimes, Direct3D, AMD's graphics driver, the graphics service, the local AI model and the offline Debian base. Takes minutes instead of an hour. `scripts/setup_toolchain.sh --install --basic` installs its tools |

@@ -59,6 +59,9 @@ pub fn set(s: &mut GameState, opts: &str) {
     }
     #[cfg(feature = "scenes")]
     demo::more::journeys(s, opts);
+    if has(opts, "--figure-study") {
+        s.demo = Some(demo::study::scene(s, has(opts, "--twenty"), has(opts, "--previous"), has(opts, "--figure-slope")));
+    }
     s.renderer.bare = has(opts, "--bare");
     #[cfg(feature = "scenes")]
     demo::more::collisions(s, opts);

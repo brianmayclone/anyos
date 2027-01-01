@@ -74,6 +74,15 @@ pub fn t(english: &'static str) -> &'static str {
         "Up and Down to choose, Enter to start, Esc for the normal start" => {
             "Auf und Ab zum Auswählen, Eingabe zum Starten, Esc für den normalen Start"
         }
+        "Up and Down to choose, Enter to start, Esc for more options" => {
+            "Auf und Ab zum Auswählen, Eingabe zum Starten, Esc für weitere Optionen"
+        }
+        "Welcome to anyOS" => "Willkommen bei anyOS",
+        "Install anyOS" => "anyOS installieren",
+        "Try anyOS without installing" => "anyOS ohne Installation ausprobieren",
+        "anyOS with saved data" => "anyOS mit gespeicherten Daten",
+        "The installation starts in " => "Die Installation startet in ",
+        " seconds" => " Sekunden",
         "anyOS could not start" => "anyOS konnte nicht starten",
         "Turn the computer off and on again" => "Schalte den Computer aus und wieder ein",
         "anyOS was not found on this drive" => "anyOS wurde auf diesem Laufwerk nicht gefunden",

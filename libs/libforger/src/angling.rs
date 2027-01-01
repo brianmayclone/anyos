@@ -206,7 +206,10 @@ impl Angling {
     /// Fish and lines of everybody. What happened comes with the place.
     pub fn step(&mut self, world: &World, people: &[Person], dt: f32) -> Vec<(u32, News, V3)> {
         let mut news = Vec::new();
-        let baits: Vec<(V3, u32)> = self.lines.iter().filter(|l| l.state == State::Waiting).filter_map(|l| Some((hook(world, l.float), l.fish?))).collect();
+        // While the float dips the fish still belongs to the line, even
+        // though the angler has not struck yet.
+        let baits: Vec<(V3, u32)> = self.lines.iter().filter(|l| matches!(l.state, State::Waiting | State::Bite(_)))
+            .filter_map(|l| Some((hook(world, l.float), l.fish?))).collect();
         let places: Vec<V3> = people.iter().map(|p| p.pos).collect();
         self.shoal.step(world, &places, &baits, dt);
         let mut lines = core::mem::take(&mut self.lines);
@@ -281,7 +284,7 @@ impl Angling {
                     l.float = to;
                 }
                 let bait = hook(world, l.float);
-                let near = l.fish.and_then(|id| self.shoal.get(id)).map(|f| (length(sub(f.pos, bait)), f.wary <= 0.0));
+                let near = l.fish.and_then(|id| self.shoal.get(id)).map(|f| (length(sub(f.pos, bait)), f.wary <= 0.0 && f.allowed(world, bait)));
                 match near {
                     Some((gap, true)) if gap < 0.45 && l.since > 1.0 => {
                         (l.state, l.reels) = (State::Bite(BITE), false);
@@ -295,7 +298,7 @@ impl Angling {
                         // It takes a while until one looks this way.
                         let hatch = self.hatch.iter().any(|h| length(sub(*h, l.float)) < HATCH);
                         if l.since > 2.0 && self.random.unit() < dt * if hatch { 1.1 } else { 0.35 } {
-                            l.fish = self.shoal.curious(bait);
+                            l.fish = self.shoal.curious(world, bait);
                         }
                     }
                 }
@@ -366,6 +369,12 @@ impl Angling {
         let rise = (top - 0.5 - f.pos[1]).clamp(-0.6, 0.6);
         let want = add(scale(level, goal), [-level[2] * side, rise, level[0] * side]);
         f.vel = add(f.vel, scale(sub(want, f.vel), (dt * 6.0).min(1.0)));
+        // A protected water boundary is not a bank where a fish can be
+        // landed. Release the line instead of pulling against it forever.
+        if !f.allowed(world, add(f.pos, scale(f.vel, dt))) {
+            news.push((l.person, News::Escaped, f.pos));
+            return false;
+        }
         let free = swim(world, f, dt);
         // Dragged along, the mouth points to the line.
         l.float = add(f.pos, scale(f.ahead, f.long() * 0.5));

@@ -82,6 +82,7 @@ mod threads;
 mod forward;
 mod tokens;
 mod unload;
+pub(super) mod messages;
 pub(super) use tokens::caller;
 
 /// Program identity follows a synchronous request, never work deferred by
@@ -97,6 +98,7 @@ mod trial_engine;
 mod post;
 mod progress;
 mod proof;
+mod timeline;
 mod ranges;
 mod reports;
 mod user;

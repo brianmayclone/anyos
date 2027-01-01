@@ -146,9 +146,9 @@ fn cra_retains_idr_for_non_reference_leading_picture() {
 }
 
 #[test]
-fn rejects_missing_input_or_views_and_coincident_output() {
+fn rejects_missing_input_or_views() {
     let (_, refs) = plan(Dpb::default(), 0, 20, "");
-    for (input, output, dpb) in [(0, 11, 12), (10, 0, 12), (10, 11, 0), (10, 12, 12)] {
+    for (input, output, dpb) in [(0, 11, 12), (10, 0, 12), (10, 11, 0), (10, 0, 0)] {
         let result = refs.with_decode_info(
             vk::Buffer::from_raw(input),
             vk::ImageView::from_raw(output),
@@ -157,6 +157,30 @@ fn rejects_missing_input_or_views_and_coincident_output() {
             |_| -> () { panic!("invalid resources reached callback") },
         );
         assert!(result.is_err());
+    }
+}
+
+#[test]
+fn coincident_destination_follows_the_setup_slot() {
+    let (dpb, idr) = plan(Dpb::default(), 0, 20, "");
+    let (_, inter) = plan(dpb, 1, 1, "0010111");
+    let view = vk::ImageView::from_raw(12);
+    for (layer, refs) in [(0, idr), (1, inter)] {
+        refs.with_decode_info(vk::Buffer::from_raw(10), view, view, 3, |d| {
+            assert!(d.dst_picture_resource.image_view_binding == view);
+            assert_eq!(d.dst_picture_resource.base_array_layer, layer);
+            assert!(d.dst_picture_resource.coded_extent == EXTENT);
+            // The setup record and its nested pointers are live in this callback.
+            unsafe {
+                check_slot(
+                    d.p_setup_reference_slot.as_ref().unwrap(),
+                    layer as i32,
+                    refs.poc,
+                    false,
+                );
+            }
+        })
+        .unwrap();
     }
 }
 

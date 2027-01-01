@@ -9,6 +9,8 @@
 
 #[path = "../../../../drivers/storage/ahci/mod.rs"]
 pub mod ahci;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod live;
 #[path = "../../../../drivers/storage/vmd.rs"]
 pub(crate) mod vmd;
 pub mod async_io;
@@ -655,6 +657,11 @@ fn primary_serialized() -> bool {
 fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
     // Each network session has its own yielding mutex and private buffers.
     if network_block::owns(disk_id) {return false;}
+    // It takes the lock of the disk below itself.
+    #[cfg(target_arch = "x86_64")]
+    if live::owns(disk_id) {
+        return false;
+    }
     // Every processor has its own queue there.
     if nvme::owns(disk_id) {
         return false;
@@ -1413,6 +1420,10 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
 
 fn flush_disk_now(attachment: Attachment) -> bool {
     let disk_id = attachment.disk;
+    #[cfg(target_arch = "x86_64")]
+    if live::owns(disk_id) {
+        return live::flush(disk_id);
+    }
     if network_block::owns(disk_id){return network_block::flush(disk_id);}
     #[cfg(all(target_arch = "x86_64", not(test)))]
     if let Some(done) = crate::drivers::nt::flush(disk_id) {

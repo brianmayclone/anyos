@@ -274,6 +274,14 @@ pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, seek: &mut Seek
     inventory.craft(recipe, bench, known).then_some(recipe)
 }
 
+/// The right button on a recipe: what it makes goes to the chosen slot, if
+/// there is any in the bag.
+pub fn to_slot(inventory: &mut Inventory, page: u8, seek: &Seek, table: &Table, x: i32, y: i32) -> bool {
+    let shown = seek.shown();
+    let recipe = table.at(x, y, shown.len()).filter(|_| page > 0).and_then(|i| on_page(page == 2).nth(shown[i]));
+    recipe.is_some_and(|r| inventory.bind(RECIPES[r].product))
+}
+
 /// The search and the choice of what is shown. Returns where they end.
 fn draw_seek(p: &Painter, table: &Table, page: u8, seek: &Seek, age: u32) -> i32 {
     let [(x, wide), shows @ ..] = seek_places(table, page);

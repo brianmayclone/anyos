@@ -20,6 +20,7 @@ mod root_certificates;
 mod routes;
 mod anchors;
 mod service_starter;
+mod system_programs;
 mod xinput;
 
 fn main() {
@@ -465,7 +466,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "LockFile UnlockFile CreateFileA GetLongPathNameW GetVolumeInformationW GetOverlappedResult SetFileTime ExitThread CreateToolhelp32Snapshot Process32FirstW Process32NextW Thread32First Thread32Next SetFileInformationByHandle WxePeers WxeDesktopLanguage WxeProcessQuery WxeProcessTimes WxeSuspend WxeDebug WxeStackGuard WxeListDirectory WxeFileInformation WxeSystemTimes WxeConsoleScreen WxeConsoleOpen WxeConsoleClose WxeConsoleKeys WxeConsoleLine GetConsoleMode WxeConsoleBytes WxeConsoleProcesses WxeConsoleEvents GetConsoleOutputCP WriteConsoleW SetStdHandle GetDiskFreeSpaceExW AcquireSRWLockExclusive ReleaseSRWLockExclusive VirtualProtect WxeResumeThread WxeRemoteMemory WxePriorityClass WxeRestrict VirtualFree ReleaseSemaphore ReleaseMutex OpenThread HeapDestroy CreateMutexW WxeLookupAddress WxeObjectInfo WxeEnvironmentBlock GetFinalPathNameByHandleW GetProcessId DuplicateHandle VirtualAlloc VirtualFree PostQueuedCompletionStatus WaitForMultipleObjectsEx GetLogicalDrives GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource WxeFindResourceLanguage IsBadReadPtr GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte WxeToWide WxeFromWide SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW WxeMoveFile DeleteFileW RemoveDirectoryW GetTempFileNameW GetTempPathW GetCurrentDirectoryW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRawAlloc WxeRawFree WxeRawSize WxeRawNext WxeRawRealloc WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW SetFileAttributesW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeBoundFile WxeActivation InitializeCriticalSectionEx DeleteCriticalSection WxeNamedPrincipal WxeMakeDirectory WxeFileRights WxeObjectSecurity WxeCurrentProcessQuery WxeProcessPrincipal WxeNativeExitCode OpenProcess WxeNativeProcessId WxeNativeDuplicate WxeExpandProfileEnvironment WxeRandomStrong WxeCpuAffinity WxeMapViewAt IsBadWritePtr WxeReplaceView WxePreserveView CreateFileMappingW OpenFileMappingW SetCurrentDirectoryW SetEnvironmentVariableW WxeMemoryStats WxeSmbios WxePowerQuery WxeUserKey LocalFree WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter QueryPerformanceFrequency GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeOpenPage WxeElevate WxeNetworkInfo ExpandEnvironmentStringsW GetStartupInfoW GetThreadTimes WxeSpawnChild WxeLoadLibraryA WxeLoadLibraryW WxeFreeLibrary WxePollIdle WxePollChild WxeTerminateChild WxeMsiStart WxePipe WxeNamedPipe WxeDescriptor WxePeek WxeReadFile WxeWriteFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeWaitAny WxeWaitNews WxeRegistryWatch WxeRegistryStore WxeWaitWord WxeWakeWord WxeTell WxeLookupAddress WxeInetCall GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary SwitchToThread LoadLibraryExW GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA Module32FirstW Module32NextW WxeSnapshotHeap WxePower CreateSemaphoreW GetThreadPriority SetThreadPriority WxePseudoConsole WxeDisplayDriver",
+            "LockFile UnlockFile CreateFileA GetLongPathNameW GetVolumeInformationW GetOverlappedResult SetFileTime ExitThread CreateToolhelp32Snapshot Process32FirstW Process32NextW Thread32First Thread32Next SetFileInformationByHandle WxePeers WxeDesktopLanguage WxeProcessQuery WxeProcessTimes WxeSuspend WxeDebug WxeStackGuard WxeListDirectory WxeFileInformation WxeSystemTimes WxeConsoleScreen WxeConsoleOpen WxeConsoleClose WxeConsoleKeys WxeConsoleLine GetConsoleMode WxeConsoleBytes WxeConsoleProcesses WxeConsoleEvents GetConsoleOutputCP WriteConsoleW SetStdHandle GetDiskFreeSpaceExW AcquireSRWLockExclusive ReleaseSRWLockExclusive VirtualProtect WxeResumeThread WxeRemoteMemory WxePriorityClass WxeRestrict VirtualFree ReleaseSemaphore ReleaseMutex OpenThread HeapDestroy CreateMutexW WxeLookupAddress WxeObjectInfo WxeEnvironmentBlock GetFinalPathNameByHandleW GetProcessId DuplicateHandle VirtualAlloc VirtualFree PostQueuedCompletionStatus WaitForMultipleObjectsEx GetLogicalDrives GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource WxeFindResourceLanguage IsBadReadPtr GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte WxeToWide WxeFromWide SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW WxeMoveFile DeleteFileW RemoveDirectoryW GetTempFileNameW GetTempPathW GetCurrentDirectoryW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRawAlloc WxeRawFree WxeRawSize WxeRawNext WxeRawRealloc WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW SetFileAttributesW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeBoundFile WxeActivation InitializeCriticalSectionEx DeleteCriticalSection WxeNamedPrincipal WxeMakeDirectory WxeFileRights WxeObjectSecurity WxeCurrentProcessQuery WxeProcessPrincipal WxeNativeExitCode OpenProcess WxeNativeProcessId WxeNativeDuplicate WxeExpandProfileEnvironment WxeRandomStrong WxeCpuAffinity WxeMapViewAt IsBadWritePtr ReplaceFileW WxeReplaceView WxePreserveView CreateFileMappingW OpenFileMappingW SetCurrentDirectoryW SetEnvironmentVariableW WxeMemoryStats WxeSmbios WxePowerQuery WxeUserKey LocalFree WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter QueryPerformanceFrequency GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeOpenPage WxeElevate WxeNetworkInfo ExpandEnvironmentStringsW GetStartupInfoW GetThreadTimes WxeSpawnChild WxeLoadLibraryA WxeLoadLibraryW WxeFreeLibrary WxePollIdle WxePollChild WxeTerminateChild WxeMsiStart WxePipe WxeNamedPipe WxeDescriptor WxePeek WxeReadFile WxeWriteFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeWaitAny WxeWaitNews WxeRegistryWatch WxeRegistryStore WxeWaitWord WxeWakeWord WxeTell WxeLookupAddress WxeInetCall GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary SwitchToThread LoadLibraryExW GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA Module32FirstW Module32NextW WxeSnapshotHeap WxePower CreateSemaphoreW GetThreadPriority SetThreadPriority WxePseudoConsole WxeDisplayDriver",
         ),
         ("user32", "RegisterClipboardFormatW WxeNativeSetTextW WxeNativeSetTextA WxeNativeGetTextW WxeNativeGetTextA WxeNativeTextLengthW WxeNativeTextLengthA AddClipboardFormatListener RemoveClipboardFormatListener WxeNativeClientRect WxeNativeWindowRect WxeNativeClientToScreen WxeNativeScreenToClient MessageBoxW GetDpiForWindow SetWindowTextW SetWindowTextA GetWindowTextW GetWindowTextA GetWindowTextLengthW GetWindowTextLengthA WxeRelatedWindow LoadStringW GetClipboardFormatNameW LoadAcceleratorsW GetSysColor GetForegroundWindow GetCursorPos WxeNativeCursorPos WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW WxeGetParent WxeGetKeyState GetNextDlgTabItem WxeGetFocus WxeSetFocus GetDlgItem WxeClipboardSequenceNumber WxeClipboardText WxeEnableWindow WxeShowWindow WxeDeviceChange WxeIsWindowEnabled WxeSendMessageA WxeSendMessageW WxeStreamIn WxeEditLoadFailed WxeControlFont WxeTranslateMessage WxeDispatchMessageA WxeDispatchMessageW WxePrimaryInsets WxeClientFrame IsProcessDPIAware SetProcessDpiAwarenessContext GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi WxeGetSurface ClientToScreen ScreenToClient GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeVenusCaps WxeWindowRegion WxeChildLayer WxeChildSprites WxeSvgRender WxeWindowIcon WxeWindowMenu WxeWindowStyle WxeWindowRelation WxeLayerPixels WxeWindowProgress WxeControlPixels WxeReparentChild WxeTranslateResourceAcceleratorW WxeInvalidateRect WxeNotifyIcon"),
         ("ntdll", "WxeNtQueryInformationProcess WxeNtQuerySystemInformation NtTerminateProcess RtlGetVersion RtlGetCurrentPeb WxeNtClose WxeNtCreateFile WxeNtQueryInformationFile NtOpenKeyEx NtCreateKey NtClose NtDeleteKey NtFlushKey NtSetValueKey NtDeleteValueKey NtQueryValueKey NtQueryKey NtEnumerateValueKey NtEnumerateKey NtNotifyChangeKey"),
@@ -589,6 +590,7 @@ fn build_graphics() {
         "print_window",
         "folder_dialog",
         "dialog_owner",
+        "file_hook",
         "priority_boost",
         "dialog_controls",
         "print_dialogs",
@@ -721,6 +723,7 @@ fn build_graphics() {
         "recent_documents",
         "crt64",
         "system64",
+        "compute_calls64",
         "legacy_files64",
         "open_file",
         "attributes_ansi",
@@ -1005,11 +1008,11 @@ fn build_graphics() {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "event_log" | "sddl_text" | "nls" | "crt_checked" | "ldr" | "draw_state" | "hid" | "driver_install" | "file_protection" | "find" | "cabinet" | "setup_inf" | "setup_hinf" | "calendar" | "version"
             | "glyph_text" | "resource" | "actctx" | "program_manifest" | "icons" | "icon_bits" | "png" | "gdiplus" | "gdiplus_window" | "gdiplus_font" | "gdiplus_format" | "gdiplus_text" | "crypt_text" | "pipes" | "children" | "http" | "stream" | "adapter" | "address_pairs" | "tcp_table" | "netlist" | "url_zones" | "pipe_identity" | "shell_link" | "link_properties" | "propvariant" | "property_convert" | "file_info" | "shell_ansi64" | "tabbed_text64" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "package_manager" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format" | "autocomplete"
-            | "private_profile" | "delayed_move" | "scroll_state" | "tree_view" | "header_control" | "combo_ex" | "rebar" | "print_window" | "folder_dialog" | "dialog_controls" | "print_dialogs" | "network_places" | "console_line" | "image_list_stream" | "clipboard_chain" | "font_families64" | "drag_image" | "color_dialog" | "font_dialog" | "status_bar" | "static_box" | "std_images" | "tool_bar" | "list_view" | "pointer" | "input_method" | "message_beep64" | "caret64" | "departing" | "window_text" | "device_callback" | "text_services" | "text_context" | "text_compartment" | "app_activation" | "text_profiles" | "decimal" | "scroll_control" | "shell_text" | "dialog_owner" | "priority_boost"
+            | "private_profile" | "delayed_move" | "scroll_state" | "tree_view" | "header_control" | "combo_ex" | "rebar" | "print_window" | "folder_dialog" | "dialog_controls" | "print_dialogs" | "network_places" | "console_line" | "image_list_stream" | "clipboard_chain" | "font_families64" | "drag_image" | "color_dialog" | "font_dialog" | "status_bar" | "static_box" | "std_images" | "tool_bar" | "list_view" | "pointer" | "input_method" | "message_beep64" | "caret64" | "departing" | "window_text" | "device_callback" | "text_services" | "text_context" | "text_compartment" | "app_activation" | "text_profiles" | "decimal" | "scroll_control" | "shell_text" | "dialog_owner" | "file_hook" | "priority_boost"
             | "embedded_opentype" | "font_embedding" | "crypt" | "cert_usage" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "event_trace" | "msdelta" | "bcrypt" | "bcrypt_ecdsa" | "cng_functions" | "bcrypt_rsa"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl" | "access_check" | "property_keys" | "property_description"
             | "window_station"
-            | "toolhelp" | "display_driver" | "display_registry" | "multimedia_tasks" | "video_capture" | "media_foundation" | "text_cache" | "paths_ansi" | "wave_out" | "multimedia_timers" | "indirect_string" | "keyboard_dll" | "key_map" | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "debugging64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console" | "console_window" | "directory64" | "nls_search64" | "nls_search" | "async64" | "math_hyperbolic" | "crt_numbers" | "crt_time32" | "program_files64" | "mlang" | "webbrowser" | "debug_event" | "ole_embed" | "ole_create" | "ole_data" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "system_times" | "mime_types" | "smart_card" | "crt64" | "system64" | "legacy_files64" | "open_file" | "attributes_ansi" | "nt_information" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "msvcrt_names64" | "msvcrt_class64" | "query_debug64" | "crt_files64" | "fibers" | "input64" | "core_audio" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "crt_status64" | "crt_multibyte64" | "crt_exec64" | "crt_stream64" | "remote_thread64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gdi_drawing64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "persist_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_proxy" | "typelib_record" | "resource_write" | "placeholder" | "safer" | "file_rights" | "privileges" | "object_list" | "console_input" | "console_events" | "error_report" | "buffered_paint" | "dib_mirror" | "theme_queries" | "flat_scrollbars" | "session_windows" | "stock_icon_info" | "image_list_object" | "path_prepare" | "path_cch" | "kernel_calls64" | "property_memory" | "uia_lookup" | "auth_identity" | "gdi_calls64" | "user_calls64" | "file_assoc64" | "url_features64" | "account_calls64" | "optional_services64" | "credential_prompt64" | "media_type" | "hlink_text" | "hlink" | "hlink_browse" | "hlink_calls" | "rpc_names64" | "media_calls64" | "uri" | "uri_parts" | "item_array" | "normalize" | "item_lists" | "text_scripts" | "pe_resources" | "resource_update" | "edit_lines" | "text_extents64" | "ansi_dialogs64" | "serial_port64" | "file_changes" | "file_streams" | "scattered_files" | "binary_type" | "hardware_profile" | "path_spec" | "region_drawing" | "registry_hive" | "display_mode" | "audio_compression" | "mbs_text" | "pseudo_console" => {
+            | "toolhelp" | "display_driver" | "display_registry" | "multimedia_tasks" | "video_capture" | "media_foundation" | "text_cache" | "paths_ansi" | "wave_out" | "multimedia_timers" | "indirect_string" | "keyboard_dll" | "key_map" | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "debugging64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console" | "console_window" | "directory64" | "nls_search64" | "nls_search" | "async64" | "math_hyperbolic" | "crt_numbers" | "crt_time32" | "program_files64" | "mlang" | "webbrowser" | "debug_event" | "ole_embed" | "ole_create" | "ole_data" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "system_times" | "mime_types" | "smart_card" | "crt64" | "system64" | "compute_calls64" | "legacy_files64" | "open_file" | "attributes_ansi" | "nt_information" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "msvcrt_names64" | "msvcrt_class64" | "query_debug64" | "crt_files64" | "fibers" | "input64" | "core_audio" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "crt_status64" | "crt_multibyte64" | "crt_exec64" | "crt_stream64" | "remote_thread64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gdi_drawing64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "persist_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_proxy" | "typelib_record" | "resource_write" | "placeholder" | "safer" | "file_rights" | "privileges" | "object_list" | "console_input" | "console_events" | "error_report" | "buffered_paint" | "dib_mirror" | "theme_queries" | "flat_scrollbars" | "session_windows" | "stock_icon_info" | "image_list_object" | "path_prepare" | "path_cch" | "kernel_calls64" | "property_memory" | "uia_lookup" | "auth_identity" | "gdi_calls64" | "user_calls64" | "file_assoc64" | "url_features64" | "account_calls64" | "optional_services64" | "credential_prompt64" | "media_type" | "hlink_text" | "hlink" | "hlink_browse" | "hlink_calls" | "rpc_names64" | "media_calls64" | "uri" | "uri_parts" | "item_array" | "normalize" | "item_lists" | "text_scripts" | "pe_resources" | "resource_update" | "edit_lines" | "text_extents64" | "ansi_dialogs64" | "serial_port64" | "file_changes" | "file_streams" | "scattered_files" | "binary_type" | "hardware_profile" | "path_spec" | "region_drawing" | "registry_hive" | "display_mode" | "audio_compression" | "mbs_text" | "pseudo_console" => {
                 format!("win32/{source}.c")
             }
             name if ["storage/", "winrt/", "gdiplus/", "metafile/"].iter().any(|dir| name.starts_with(dir)) => format!("win32/{source}.c"),
@@ -1147,10 +1150,10 @@ fn build_graphics() {
     build_msi_service(&dir);
     build_programs(&dir);
     service_starter::build(&dir);
-    build_native_images(&dir);
-    build_package_installer(&dir);
-    build_dism(&dir);
-    build_powershell(&dir);
+    system_programs::native_images(&dir);
+    system_programs::package_installer(&dir);
+    system_programs::dism(&dir);
+    system_programs::powershell(&dir);
     build_mscoree(&dir);
     xinput::build(&dir);
     // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
@@ -1392,108 +1395,4 @@ fn build_mscoree(dir: &std::path::Path) {
             .status().expect("compiling runtime shim").success());
         assert!(link.status().expect("linking runtime shim").success());
     }
-}
-
-fn build_dism(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/dism.c");
-    println!("cargo:rerun-if-changed=win32/cbs_xml.h");
-    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    let mut args = vec![String::from("dism.obj")];
-    for (dll, names) in [
-        ("kernel32", "GetCommandLineW GetStdHandle WriteFile ReadFile CreateFileW CloseHandle GetFileSizeEx SetFilePointer MoveFileExW CopyFileW DeleteFileW CreateDirectoryW RemoveDirectoryW GetFileAttributesW SetFileAttributesW GetWindowsDirectoryW GetCurrentProcessId GetLastError VirtualAlloc MultiByteToWideChar WideCharToMultiByte ExitProcess"),
-        ("advapi32", "RegCreateKeyExW RegOpenKeyExW RegSetValueExW RegQueryValueExW RegDeleteValueW RegDeleteKeyExW RegCloseKey"),
-        ("setupapi", "SetupIterateCabinetW"),
-        ("wintrust", "WinVerifyTrust"),
-        ("bcrypt", "BCryptOpenAlgorithmProvider BCryptCreateHash BCryptHashData BCryptFinishHash BCryptDestroyHash"),
-        ("ntdll", "RtlGetVersion"),
-    ] {
-        let def = format!("dism-{dll}.def");
-        std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n"))).unwrap();
-        assert!(Command::new(&linker).current_dir(dir)
-            .args(["/lib", "/machine:x64", &format!("/def:{def}"), &format!("/out:dism-{dll}.lib")])
-            .status().expect("linking package installer imports").success());
-        args.push(format!("dism-{dll}.lib"));
-    }
-    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
-               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
-               "-c", "win32/dism.c", "-o"])
-        .arg(dir.join("dism.obj"))
-        .status().expect("compiling package installer").success());
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
-               "/timestamp:0", "/out:dism.exe"])
-        .args(&args)
-        .status().expect("linking package installer").success());
-}
-
-fn build_powershell(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/powershell.c");
-    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    let mut args = vec![String::from("powershell.obj")];
-    for (dll, names) in [
-        ("kernel32", "GetCommandLineW GetStdHandle WriteFile GetFileAttributesW GetEnvironmentVariableW SetEnvironmentVariableW GetStartupInfoW CreateProcessW WaitForSingleObject GetExitCodeProcess CloseHandle ExitProcess"),
-        ("user32", "MessageBoxW"),
-    ] {
-        let def = format!("powershell-{dll}.def");
-        std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n"))).unwrap();
-        assert!(Command::new(&linker).current_dir(dir)
-            .args(["/lib", "/machine:x64", &format!("/def:{def}"), &format!("/out:powershell-{dll}.lib")])
-            .status().expect("linking the PowerShell starter imports").success());
-        args.push(format!("powershell-{dll}.lib"));
-    }
-    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
-               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
-               "-c", "win32/powershell.c", "-o"])
-        .arg(dir.join("powershell.obj"))
-        .status().expect("compiling the PowerShell starter").success());
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
-               "/timestamp:0", "/out:powershell.exe"])
-        .args(&args)
-        .status().expect("linking the PowerShell starter").success());
-}
-
-fn build_native_images(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/native_images.c");
-    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    for (name, library, exports) in [
-        ("images-advapi32", "advapi32", "RegOpenKeyExW\nRegQueryValueExW\nRegCloseKey\n"),
-        ("images-kernel32", "kernel32", "GetCurrentProcess\nSetPriorityClass\nGetWindowsDirectoryW\nGetFileAttributesW\nCreateProcessW\nWaitForSingleObject\nGetExitCodeProcess\nCloseHandle\nExitProcess\n"),
-    ] {
-        std::fs::write(dir.join(format!("{name}.def")), format!("LIBRARY {library}.dll\nEXPORTS\n{exports}")).unwrap();
-        assert!(Command::new(&linker).current_dir(dir)
-            .args(["/lib", "/machine:x64", &format!("/def:{name}.def"), &format!("/out:{name}.lib")])
-            .status().expect("linking the imports of nativeimages").success());
-    }
-    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
-               "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
-               "-c", "win32/native_images.c", "-o"])
-        .arg(dir.join("nativeimages.obj"))
-        .status().expect("compiling nativeimages").success());
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console", "/timestamp:0",
-               "/out:nativeimages.exe", "nativeimages.obj", "images-advapi32.lib", "images-kernel32.lib"])
-        .status().expect("linking nativeimages").success());
-}
-
-fn build_package_installer(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/appxdeploy.c");
-    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    std::fs::write(dir.join("appxdeploy.def"), "LIBRARY wxegdi.dll\nEXPORTS\nWxeDescribePackage\nWxeAddPackage\nWxeRemovePackage\n").unwrap();
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/lib", "/machine:x64", "/def:appxdeploy.def", "/out:appxdeploy.lib"])
-        .status().expect("linking MSIX installer imports").success());
-    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
-               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
-               "-c", "win32/appxdeploy.c", "-o"])
-        .arg(dir.join("appxdeploy.obj"))
-        .status().expect("compiling MSIX installer").success());
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
-               "/timestamp:0", "/out:appxdeploy.exe", "appxdeploy.obj", "appxdeploy.lib", "kernel32.lib"])
-        .status().expect("linking MSIX installer").success());
 }

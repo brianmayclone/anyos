@@ -1212,6 +1212,35 @@ fn desktop_reports_work_area_separately_from_geometry() {
 }
 
 #[test]
+fn a_program_that_only_asks_for_the_border_hints_can_drop_its_border() {
+    let mut s = State::default();
+    s.set_desktop((1024, 768), (0, 25, 1024, 661));
+    let hints = intern(&mut s, b"_MOTIF_WM_HINTS", true);
+    assert_ne!(hints, 0);
+    assert!(!s.borderless(7));
+}
+
+#[test]
+fn the_background_of_a_file_manager_is_told_from_other_windows() {
+    let mut s = State::default();
+    s.set_desktop((1024, 768), (0, 25, 1024, 661));
+    let kind = intern(&mut s, b"_NET_WM_WINDOW_TYPE", true);
+    let normal = intern(&mut s, b"_NET_WM_WINDOW_TYPE_NORMAL", true);
+    let background = intern(&mut s, b"_NET_WM_WINDOW_TYPE_DESKTOP", false);
+    assert!(!s.is_background(7));
+    for (value, expected) in [(normal, false), (background, true)] {
+        let mut request = property(0, &value.to_le_bytes());
+        put32(&mut request, 8, kind);
+        put32(&mut request, 12, 4);
+        request[16] = 32;
+        put32(&mut request, 20, 1);
+        s.handle(2, &request).unwrap();
+        assert_eq!(s.is_background(7), expected);
+        assert!(!s.is_splash(7));
+    }
+}
+
+#[test]
 fn window_manager_identifies_itself_to_toolkits() {
     let mut state = State::default();
     state.set_desktop((1024, 768), (0, 25, 1024, 661));

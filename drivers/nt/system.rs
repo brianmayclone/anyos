@@ -111,17 +111,27 @@ pub(super) struct Timer {
     argument: u64,
     due: u64,
     period: u64,
+    /// Its key is an object that threads wait for
+    object: bool,
 }
 fn with_timer<T>(key: u64, f: impl FnOnce(&mut Timer) -> T) -> Option<T> {
     let domain = context::domain()?;
     let mut timers = domain.timers.lock();
     timers.iter_mut().find(|t| t.key == key).map(f)
 }
-extern "win64" fn timer_allocate(run: u64, argument: u64, _attributes: u32) -> u64 {
-    let key = memory::allocate(16) as u64;
-    if let (Some(domain), true) = (context::domain(), key != 0) {
-        domain.timers.lock().push(Timer { key, run, argument, due: 0, period: 0 });
+/// `run` may be zero: then a thread of the driver waits for the timer itself.
+extern "win64" fn timer_allocate(run: u64, argument: u64, attributes: u32) -> u64 {
+    const NOTIFICATION: u32 = 1 << 31;
+    const SIZE: usize = 0x40; // as of a KTIMER
+    let Some(domain) = context::domain() else { return 0 };
+    let key = memory::allocate(SIZE);
+    if key.is_null() {
+        return 0;
     }
+    // One for notification stays signaled, the other kind lets one thread go on.
+    unsafe { kernel::object(key, if attributes & NOTIFICATION != 0 { 8 } else { 9 }, SIZE, 0) };
+    let key = key as u64;
+    domain.timers.lock().push(Timer { key, run, argument, due: 0, period: 0, object: true });
     key
 }
 extern "win64" fn timer_set(key: u64, due: i64, period: i64, _: u64) -> u8 {
@@ -133,6 +143,7 @@ extern "win64" fn timer_set(key: u64, due: i64, period: i64, _: u64) -> u8 {
     };
     let was = with_timer(key, |t| {
         t.period = period.max(0) as u64;
+        unsafe { kernel::reset_event(key as *mut u8) };
         core::mem::replace(&mut t.due, due.max(1)) != 0
     });
     if let Some(domain) = context::domain() {
@@ -157,7 +168,7 @@ extern "win64" fn device_timer(device: u64, run: u64, argument: u64) -> u32 {
     let Some(domain) = context::domain() else { return INVALID };
     let mut timers = domain.timers.lock();
     timers.retain(|t| t.key != device);
-    timers.push(Timer { key: device, run, argument, due: 0, period: SECOND });
+    timers.push(Timer { key: device, run, argument, due: 0, period: SECOND, object: false });
     OK
 }
 extern "win64" fn device_timer_start(device: u64) {
@@ -173,12 +184,16 @@ pub(super) unsafe fn run_timers(domain: &Domain, context: &Context) -> bool {
         let mut timers = domain.timers.lock();
         let due = timers.iter_mut().filter(|t| t.due != 0 && t.due <= now);
         due.map(|t| {
+            // Under the lock: nobody deletes it meanwhile.
+            if t.object {
+                unsafe { kernel::set_event(t.key as *mut u8) };
+            }
             t.due = if t.period != 0 { now + t.period } else { 0 };
             *t
         })
         .collect()
     };
-    for t in &ready {
+    for t in ready.iter().filter(|t| t.run != 0) {
         domain.routine(|| context.at(2, || call!(t.run, t.key, t.argument)));
     }
     !ready.is_empty()
@@ -220,7 +235,7 @@ fn submit(item: work::Item) {
 }
 
 /// On another thread of the driver, which holds no lock of the caller
-fn later(routine: unsafe extern "win64" fn(u64)) {
+pub(super) fn later(routine: unsafe extern "win64" fn(u64)) {
     submit(work::Item::own(routine));
 }
 
@@ -250,23 +265,18 @@ pub(super) fn runs_given() -> alloc::string::String {
 }
 pub(super) unsafe extern "win64" fn contiguous(
     bytes: usize,
-    _lowest: u64,
+    lowest: u64,
     highest: u64,
     boundary: u64,
     cache: u32,
 ) -> u64 {
     WISHES[cache.min(3) as usize].fetch_add(1, Ordering::Relaxed);
-    let Some(run) = Run::new(bytes) else {
-        crate::serial_println!("NT driver: no {:#x} bytes of memory in one piece", bytes);
+    let Some(run) = Run::within(bytes, lowest, highest, boundary) else {
+        crate::serial_println!(
+            "NT driver: no {:#x} bytes of memory in one piece from {:#x} to {:#x}, boundary {:#x}", bytes, lowest, highest, boundary
+        );
         return 0;
     };
-    let first = run.physical();
-    let last = first + bytes as u64 - 1;
-    let crossed = boundary != 0 && first / boundary != last / boundary;
-    if last > highest || crossed {
-        crate::serial_println!("NT driver: no memory below {:#x}", highest);
-        return 0;
-    }
     let address = run.ptr as u64;
     RUNS.lock().push(Given { run, held: 0, ended: false });
     address
@@ -655,8 +665,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "IoReportInterruptInactive"
         | "IoDisconnectInterrupt"
         | "IoDisconnectInterruptEx"
-        | "PoStartNextPowerIrp"
-        | "ObDereferenceObjectDeferDelete" => zero as *const () as usize,
+        | "PoStartNextPowerIrp" => zero as *const () as usize,
         _ => return notifications::find(name)
             .or_else(|| super::library::find(name))
             .or_else(|| super::support::find(name))

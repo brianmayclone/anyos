@@ -120,7 +120,7 @@ def dispatch(g, mouse, line):
 
 
 def drive(g, mouse, stream):
-    g.delay = .07
+    # Keep Guest.key pacing. Shorter delays can leave keys queued at the next click.
     shots = {"desktop"}
     g.screenshot("desktop")
     while g.process.poll() is None:

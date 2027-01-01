@@ -2,6 +2,27 @@
 //! Optional entry points and correct pixels are both required to use 2D.
 use super::{resolve, Adapter, Draw2d, Strip, Vertex, SOURCE_OVER};
 
+macro_rules! diagnostic {
+    ($fmt:literal $(, $arg:expr)* $(,)?) => {{
+        #[cfg(not(test))]
+        libsyscall::serial_println!(concat!("[libgpu] 2D ", $fmt) $(, $arg)*);
+        #[cfg(test)]
+        {
+            extern crate std;
+            std::println!(concat!("[libgpu] 2D ", $fmt) $(, $arg)*);
+        }
+    }};
+}
+#[allow(unused_imports)]
+pub(super) use diagnostic;
+
+fn required<T>(entry: Option<T>, name: &str) -> Option<T> {
+    if entry.is_none() {
+        diagnostic!("missing {}", name);
+    }
+    entry
+}
+
 mod strips;
 mod target;
 pub use target::CompositionTarget;
@@ -86,15 +107,18 @@ impl Device2d {
         fragment: &[u32],
     ) -> Option<Self> {
         let drv = target.driver()?;
-        let resize = drv.drv_resize?;
-        let readback = drv.drv_readback?;
-        let upload = drv.drv_upload_texture?;
-        let release = drv.drv_release_texture?;
+        let resize = required(drv.drv_resize, "drv_resize")?;
+        let readback = required(drv.drv_readback, "drv_readback")?;
+        let upload = required(drv.drv_upload_texture, "drv_upload_texture")?;
+        let release = required(drv.drv_release_texture, "drv_release_texture")?;
         let stop = drv.drv_deinit;
         let update = drv.drv_replace_rect;
+        diagnostic!("starting drv_init(1,1) target={:x?}", target);
         if (drv.drv_init)(1, 1) == 0 {
+            diagnostic!("drv_init(1,1) failed");
             return None;
         }
+        diagnostic!("checking opened card");
         if !target.matches_opened(
             |name| unsafe { resolve(&drv._handle, name) },
             CompositionTarget::current,
@@ -103,6 +127,7 @@ impl Device2d {
             stop();
             return None;
         }
+        diagnostic!("creating strip shaders");
         let Some(renderer) = strips::Strips::new(drv, vertex, fragment) else {
             stop();
             return None;
@@ -148,7 +173,12 @@ impl Device2d {
             paints: 0,
         };
         // Include a resize in the probe. It must preserve the viewport origin.
-        if !ready || !dev.resize(4, 2) || !dev.probe() {
+        if !ready {
+            diagnostic!("drv_init_2d failed");
+            return None;
+        }
+        diagnostic!("starting pixel probe");
+        if !dev.resize(4, 2) || !dev.probe() {
             return None;
         }
         Some(dev)
@@ -176,6 +206,7 @@ impl Device2d {
             0xffff0000, 0x8000ff00, 0x0000ffff, 0xff0000ff, 0x40000000, 0xc0ffffff, 0xffcc8030,
             0xff234567,
         ];
+        diagnostic!("probe upload 4x2");
         let a = self.upload(1, &bottom, 4, 2);
         let b = self.upload(2, &top, 4, 2);
         let strips = [
@@ -208,6 +239,10 @@ impl Device2d {
         // Retain both textures across a resize. Every scaled sample must
         // still use the same nearest texel, including both sides of the strip seam.
         let mut scaled = [0; 32];
+        if a == 0 || b == 0 {
+            diagnostic!("probe upload failed bottom={} top={}", a, b);
+        }
+        diagnostic!("probe source-over and scale");
         let ok = a != 0
             && b != 0
             && self.render(&strips, &vertices, &mut out)
@@ -217,6 +252,7 @@ impl Device2d {
         // A nonzero offset and unrelated surrounding source pixels catch
         // origin, stride, channel and accidental full-texture writes.
         if ok && self.supports_updates() {
+            diagnostic!("probe partial upload");
             let mut source = [0xff112233; 8];
             source[6] = 0xff0a57b2;
             let mut expected = bottom;
@@ -230,28 +266,41 @@ impl Device2d {
                 h: 1,
             };
             let mut after = [0; 8];
-            if !self.replace_rect(a, &source, &rect)
-                || !self.render(&strips[..1], &vertices[..4], &mut after)
-                || after != expected
-            {
-                #[cfg(not(test))]
-                libsyscall::serial_println!("[libgpu] partial upload disabled");
+            let replaced = self.replace_rect(a, &source, &rect);
+            if !replaced {
+                diagnostic!("probe drv_replace_rect failed");
+            }
+            if !replaced || !self.render(&strips[..1], &vertices[..4], &mut after) {
+                self.api.update = None;
+            } else if let Some(i) = (0..8).find(|&i| after[i] != expected[i]) {
+                diagnostic!(
+                    "probe patch pixel={} expected={:08x} actual={:08x}",
+                    i,
+                    expected[i],
+                    after[i]
+                );
                 self.api.update = None;
             }
         }
         self.release(1);
         self.release(2);
-        if !ok || (self.api.replace.is_none() && !self.supports_updates()) {
+        if !ok {
             return false;
         }
-        for (i, &pixel) in out.iter().chain(&scaled).enumerate() {
-            let i = if i < 8 {
-                i
+        if self.api.replace.is_none() && !self.supports_updates() {
+            diagnostic!("no verified full upload");
+            return false;
+        }
+        for (index, &pixel) in out.iter().chain(&scaled).enumerate() {
+            let i = if index < 8 {
+                index
             } else {
-                let pos = i - 8;
+                let pos = index - 8;
                 (pos / 16) * 4 + (pos % 8) / 2
             };
             let alpha = top[i] >> 24;
+            let mut reference = 0u32;
+            let mut wrong = false;
             for shift in [0, 8, 16, 24] {
                 let src = if shift == 24 {
                     255
@@ -259,15 +308,23 @@ impl Device2d {
                     (top[i] >> shift) & 255
                 };
                 let expected = (src * alpha + ((bottom[i] >> shift) & 255) * (255 - alpha)) / 255;
-                if ((pixel >> shift) & 255).abs_diff(expected) > 1 {
-                    #[cfg(not(test))]
-                    libsyscall::serial_println!(
-                        "[libgpu] 2D probe failed at texel {}: {:08x}",
-                        i,
-                        pixel
-                    );
-                    return false;
-                }
+                reference |= expected << shift;
+                wrong |= ((pixel >> shift) & 255).abs_diff(expected) > 1;
+            }
+            if wrong {
+                let (stage, pos) = if index < 8 {
+                    ("4x2", index)
+                } else {
+                    ("8x4", index - 8)
+                };
+                diagnostic!(
+                    "probe {} pixel={} expected={:08x} actual={:08x}",
+                    stage,
+                    pos,
+                    reference,
+                    pixel
+                );
+                return false;
             }
         }
         true
@@ -278,6 +335,7 @@ impl Device2d {
             return true;
         }
         if w == 0 || h == 0 || (self.api.resize)(w, h) == 0 {
+            diagnostic!("resize {}x{} failed", w, h);
             return false;
         }
         self.width = w;
@@ -351,6 +409,7 @@ impl Device2d {
             .checked_mul(self.height)
             .and_then(|n| n.checked_mul(4))
         else {
+            diagnostic!("readback size overflow {}x{}", self.width, self.height);
             return false;
         };
         if out.len() != bytes as usize / 4
@@ -364,6 +423,14 @@ impl Device2d {
             || strips.len() > u32::MAX as usize
             || vertices.len() > u32::MAX as usize
         {
+            diagnostic!(
+                "invalid draw {}x{} strips={} vertices={} pixels={}",
+                self.width,
+                self.height,
+                strips.len(),
+                vertices.len(),
+                out.len()
+            );
             return false;
         }
         let drawn = match &self.api.draw {
@@ -377,7 +444,26 @@ impl Device2d {
                 ) != 0
             },
         };
-        drawn && (self.api.readback)(out.as_mut_ptr().cast(), bytes) == 0
+        if !drawn {
+            diagnostic!(
+                "draw {}x{} strips={} failed",
+                self.width,
+                self.height,
+                strips.len()
+            );
+            return false;
+        }
+        let status = (self.api.readback)(out.as_mut_ptr().cast(), bytes);
+        if status != 0 {
+            diagnostic!(
+                "readback {}x{} strips={} status={}",
+                self.width,
+                self.height,
+                strips.len(),
+                status
+            );
+        }
+        status == 0
     }
 }
 

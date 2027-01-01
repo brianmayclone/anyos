@@ -1056,6 +1056,18 @@ its local URL to this file.
 | app1.apk | io.github.dlbeswick.kreuungching | 1.19 | f92585044655 | WebView error for `https://localhost/index.html` |
 | app2.apk | com.orgzlyrevived | 1.26.0 | 784dbc823a0a | What's New dialog |
 
+In an offline UID 1000 guest based on the same image, LinCal displayed
+its change log after the welcome dialog. Closing the change log and
+pressing **+** opened **Add Calendar**. Enter dismissed the file warning.
+The calendar path was still empty. The window closed with status 0.
+
+The guest used the development AXE Java archive and WebView service
+with their matching `libfont.so`. With the base font library the same
+service could not start because `font_system_count` was missing. With
+the matching library, the [WebView text test](webview-text/README.md)
+also passed in both app processes. The second process drew the PNG and
+JPEG with 900 and 1,200 colored pixels respectively.
+
 In a separate offline test with UID 1000 on the same base, we installed
 Orgzly Revived 1.26.0 with a development AXE Java archive and WebView
 service. Dismiss **What's New**, close the navigation drawer and choose

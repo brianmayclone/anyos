@@ -180,16 +180,32 @@ pub(super) struct Branches {
 }
 
 impl Branches {
-    pub fn new(image: &[u8]) -> Option<Self> {
+    pub fn new(image: &[u8], mighty: bool) -> Option<Self> {
         use super::{gpu_shaders, program};
-        let program = program::compile_program(gpu_shaders::VS_TERRAIN, gpu_shaders::FS_SPRAYS);
+        let fs = if mighty {
+            // Their smaller pictures keep the gaps, see `sprays::smaller`.
+            let sprays = super::splendour::sheer(gpu_shaders::FS_SPRAYS).replace(
+                "float cut = mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));",
+                "float cut = vTexCoord.y > 0.5 ? 0.5 : mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));",
+            );
+            super::splendour::below_clouds(&sprays)
+        } else {
+            gpu_shaders::FS_SPRAYS.into()
+        };
+        let program = program::compile_program(gpu_shaders::VS_TERRAIN, &fs);
         if !gl::get_program_link_status(program) {
             return None;
         }
         let attributes =
             ["aPosition", "aTexCoord", "aLight", "aNormal", "aTranslucency"].map(|name| gl::get_attrib_location(program, name) as u32);
-        let side = crate::textures::sprays::SIDE;
-        Some(Self { program, attributes, texture: program::tiles(side, side, image, 5) })
+        let (side, high) = (crate::textures::sprays::SIDE, crate::textures::sprays::HIGH);
+        // The ordinary cards only use the original two rows.
+        let texture = if mighty {
+            program::levels(side, high, image, &crate::textures::sprays::smaller(image, 5))
+        } else {
+            program::tiles(side, side, &image[..side * side * 4], 5)
+        };
+        Some(Self { program, attributes, texture })
     }
 
     pub fn draw(
@@ -228,6 +244,9 @@ impl Branches {
         gl::uniform4f(at("uFoliage"), r, g, b, a);
         wind(at("uWind"), turn(now), scene.weather.fall);
         scene.lamps.set_for(self.program, 2);
+        scene.drift(self.program);
+        let sheer = scene.splendour.is_some_and(|own| own.has(super::splendour::SHEER));
+        gl::uniform1f(gl::get_uniform_location(self.program, "uSheer"), sheer as u8 as f32);
         gl::disable(gl::GL_CULL_FACE);
         for a in self.attributes {
             gl::enable_vertex_attrib_array(a);

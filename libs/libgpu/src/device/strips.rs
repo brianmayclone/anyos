@@ -17,22 +17,46 @@ pub(super) struct Strips {
 
 impl Strips {
     pub(super) fn new(drv: GpuDrv, vertex: &[u32], fragment: &[u32]) -> Option<Self> {
-        if !drv.spirv {
+        let missing = if !drv.spirv {
+            Some("SPIR-V")
+        } else if drv.drv_bind_sampler_v2.is_none() {
+            Some("drv_bind_sampler_v2")
+        } else if drv.drv_set_blend_separate.is_none() {
+            Some("drv_set_blend_separate")
+        } else if drv.drv_replace_rect.is_none() {
+            Some("drv_replace_rect")
+        } else {
+            None
+        };
+        if let Some(_name) = missing {
+            #[cfg(not(test))]
+            libsyscall::serial_println!("[libgpu] 2D strips missing {}", _name);
             return None;
         }
-        drv.drv_bind_sampler_v2?;
-        drv.drv_set_blend_separate?;
-        drv.drv_replace_rect?;
         let shader = |stage, words: &[u32]| {
-            let bytes = u32::try_from(core::mem::size_of_val(words)).ok()?;
-            if bytes == 0 {
-                return None;
+            let bytes = u32::try_from(core::mem::size_of_val(words)).unwrap_or(0);
+            let id = if bytes == 0 {
+                0
+            } else {
+                (drv.drv_create_shader)(stage, 0, words.as_ptr().cast(), bytes)
+            };
+            if id == 0 {
+                #[cfg(not(test))]
+                libsyscall::serial_println!(
+                    "[libgpu] 2D strip shader stage={} bytes={} failed",
+                    stage,
+                    bytes
+                );
             }
-            let id = (drv.drv_create_shader)(stage, 0, words.as_ptr().cast(), bytes);
             (id != 0).then_some(id)
         };
         let program = (drv.drv_link_program)(shader(0, vertex)?, shader(1, fragment)?, 0);
-        (program != 0).then_some(Self { drv, program })
+        if program == 0 {
+            #[cfg(not(test))]
+            libsyscall::serial_println!("[libgpu] 2D strip program link failed");
+            return None;
+        }
+        Some(Self { drv, program })
     }
 
     pub(super) fn draw(

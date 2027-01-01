@@ -94,8 +94,8 @@ static int find_leaf(Message *msg, int timestamp) {
             !der(&tbs, 0x30, NULL, &issuer))
             return 0;
         if (equal(issuer, msg->signer.issuer) && equal(serial, msg->signer.serial)) {
-            if (msg->leaf.n)
-                return 0;
+            if (msg->leaf.n && !(msg->several && equal(msg->leaf, encoded)))
+                return 0; // The same bytes twice, as in files of other vendors, name one key
             msg->leaf = encoded;
         } else if (!msg->several) {
             if (msg->issuer.n)
@@ -761,8 +761,8 @@ static uint32_t microsoft_message(Bytes signature, const uint8_t digest[32], con
     if (clock == (uint32_t)AUTH_OFFLINE)
         clock = revocation(store->timestamp2010_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL);
     status = auth_both(status, clock);
-    const Certificate *chain[] = {&signing.signer, &signing.issuer, anchor};
-    if (!status && store->record && !store->record(store->context, chain, &msg.signer, at, anchor != &root))
+    const Certificate *chain[AUTH_CHAIN] = {&signing.signer, &signing.issuer, anchor};
+    if (!status && store->record && !store->record(store->context, chain, &msg.signer, at, anchor != &root ? AUTH_MICROSOFT_2011 : AUTH_MICROSOFT))
         return AUTH_NO_MEMORY;
     return status;
 }

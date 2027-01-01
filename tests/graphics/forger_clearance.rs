@@ -3,6 +3,8 @@
 //! Add --cfg before to measure the old poses on a tree without make_room.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../libs/libforger/src/angling.rs"]
+mod angling;
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/land.rs"]
@@ -37,11 +39,45 @@ mod render {
     mod faces;
     mod figures;
     mod flesh;
+    mod living;
     mod footing;
     mod skin;
     mod sleepers;
     mod spider;
+    #[cfg(not(before))]
+    pub(crate) mod stance;
+    #[cfg(not(before))]
+    mod support;
+    #[cfg(not(before))]
+    mod finishes;
+    #[cfg(not(before))]
+    mod stag;
+    #[cfg(not(before))]
+    mod stag_live;
     mod wildlife;
+    mod tackle;
+
+    #[test]
+    fn pike_turn_upwards_without_losing_their_width() {
+        use crate::angling::fish::{Fish, Kind};
+        let mut mesh = movers::Movers::default();
+        let mut fish = Fish::new(1, Kind::Pike, 4.0, [0.; 3]);
+        let mut counts = Vec::new();
+        for distance in [2., 9., 16.] {
+            mesh.eye = [0., 0., distance];
+            for dy in [-1., 1.] {
+                fish.ahead = [if dy < 0. { 1e-8 } else { 0. }, dy, 0.];
+                mesh.vertices.clear();
+                mesh.fish(&fish);
+                assert!(mesh.vertices.iter().all(|n| n.is_finite()));
+                for axis in [0, 2] {
+                    assert!(mesh.vertices.chunks_exact(10).any(|p| p[axis].abs() > 0.03));
+                }
+            }
+            counts.push(mesh.vertices.len());
+        }
+        assert!(counts[0] > counts[1] && counts[1] > counts[2], "{counts:?}");
+    }
 
     // Keep the real skin and foot animation. No gear, loads or floating hearts.
     pub mod movers {
@@ -49,12 +85,18 @@ mod render {
         #[derive(Default)]
         pub struct Movers {
             pub vertices: Vec<f32>,
+            pub(crate) grains: super::living::Grains,
             pub eye: V3,
+            pub sky: crate::prints::Sky,
+            pub wind: [f32; 2],
             pub(super) skin: super::skin::Skin,
             pub(super) footing: super::footing::Footing,
             pub(super) bench: Option<crate::land::cove::Cove>,
         }
         impl Movers {
+            pub fn vertex(&mut self, p: V3, uv: [f32; 2], light: f32, n: V3, through: f32) {
+                self.vertices.extend_from_slice(&[p[0], p[1], p[2], uv[0], uv[1], light, n[0], n[1], n[2], through]);
+            }
             pub fn cuboid(&mut self, _: V3, _: &Turn, _: V3, _: crate::block::Id, _: f32, _: u8) {
                 unreachable!()
             }
@@ -68,13 +110,18 @@ mod render {
     }
 }
 
-// Unused player, bed and rope paths in the same rendering modules.
+// Bed and rope paths stay unused. The player stands without equipment.
 mod mesh {
+    pub const FLOATS_PER_VERTEX: usize = 10;
+    pub fn beam(_: &mut Vec<f32>, _: crate::math::V3, _: crate::math::V3, _: f32, _: f32, _: crate::block::Id) {
+        unreachable!()
+    }
     pub fn rope(_: &mut Vec<f32>, _: crate::math::V3, _: crate::math::V3) {
         unreachable!()
     }
 }
 mod sim {
+    pub mod pair { pub const RESTS: u32 = u32::MAX; }
     pub mod beds {
         #[derive(Clone, Copy)]
         pub struct Berth {
@@ -104,8 +151,9 @@ mod session {
 }
 mod net {
     pub mod server {
-        pub fn turned(_: f32) -> crate::math::V3 {
-            unreachable!()
+        pub fn turned(yaw: f32) -> crate::math::V3 {
+            let (s, c) = crate::math::sin_cos(yaw);
+            [s, 0.0, -c]
         }
     }
 }
@@ -151,7 +199,7 @@ fn two_blocks_between_stone_walls() {
                     c.pose(if step == 0 { 1.0 } else { 0.2 });
                     #[cfg(not(before))]
                     c.make_room(&world);
-                    let depth = overlap(&mut mesh, &c, 1000 + step * 200);
+                    let depth = overlap(&world, &mut mesh, &c, 1000 + step * 200);
                     worst = worst.max(depth);
                     bad += (depth > 0.0001) as usize;
                 }
@@ -163,8 +211,12 @@ fn two_blocks_between_stone_walls() {
     assert_eq!(failures, 0);
 }
 
-fn overlap(mesh: &mut Movers, c: &Creature, now: u32) -> f32 {
+fn overlap(world: &World, mesh: &mut Movers, c: &Creature, now: u32) -> f32 {
     mesh.vertices.clear();
+    mesh.grains.clear();
+    #[cfg(not(before))]
+    mesh.walker(world, c, now);
+    #[cfg(before)]
     mesh.creature(c, now);
     assert!(!mesh.vertices.is_empty());
     assert_eq!(mesh.vertices.len() % 30, 0);
@@ -211,7 +263,7 @@ fn turns_and_grazing() {
             #[cfg(not(before))]
             c.make_room(&world);
             if frame % 6 == 0 {
-                let depth = overlap(&mut mesh, &c, frame * 1000 / 60);
+                let depth = overlap(&world, &mut mesh, &c, frame * 1000 / 60);
                 worst = worst.max(depth);
                 bad += (depth > 0.0001) as usize;
             }
@@ -267,7 +319,7 @@ fn live_gorge() {
                 #[cfg(not(before))]
                 let c = pose.as_ref();
                 mesh.eye = math::add(c.pos, [0.0, 1.0, 2.0]);
-                let depth = overlap(&mut mesh, c, frame * 1000 / 60);
+                let depth = overlap(&world, &mut mesh, c, frame * 1000 / 60);
                 let end = mesh.vertices.chunks_exact(10).any(|v| (151.0..156.0).contains(&v[1]) && (v[2] < -5.0001 || v[2] > 6.0001));
                 bad += (depth > 0.0001 || end) as usize;
             }
@@ -275,5 +327,113 @@ fn live_gorge() {
         println!("{species:?} live clipped {bad}/600, travel {distance:.3}");
         failures += bad;
     }
+    assert_eq!(failures, 0);
+}
+
+/// Sample each foot independently. A single minimum could hide a floating
+/// uphill foot. Identify the feet on the flat mesh before applying the slope.
+#[test]
+fn resting_feet_on_slopes() {
+    let origin = [1.25, 151.0, -0.75];
+    let mut mesh = Movers::default();
+    mesh.eye = math::add(origin, [0.0, 1.5, 2.0]);
+    let check = |label: &str, flat: &[f32], hip: Option<f32>, feet: usize, size: f32| {
+        assert!(!flat.is_empty() && flat.len() % 30 == 0);
+        let mut sole = vec![f32::INFINITY; feet];
+        let foot = |v: &[f32]| {
+            let z = (v[2] - origin[2]) / size;
+            let row = match feet {
+                8 => [-0.38, 0.0, 0.26].iter().filter(|&&edge| z > edge).count(),
+                4 => usize::from(z > 0.0),
+                _ => 0,
+            };
+            2 * row + usize::from(v[0] > origin[0])
+        };
+        let mut top = 0.0_f32;
+        for v in flat.chunks_exact(10) {
+            let y = v[1] - origin[1];
+            top = top.max(y);
+            let i = foot(v);
+            sole[i] = sole[i].min(y);
+        }
+        assert!(sole.iter().all(|h| h.abs() < 0.02), "{label} soles {sole:?}");
+        let mut worst = 0.0_f32;
+        let mut absolute = 0.0_f32;
+        for degrees in [-40_f32, -25., -10., 10., 25., 40.] {
+            let slope = degrees.to_radians().tan();
+            for [dx, dz] in [[slope, 0.0], [0.0, slope]] {
+                let height = |x: f32, z: f32| origin[1] + dx * (x - origin[0]) + dz * (z - origin[2]);
+                #[cfg(before)]
+                let fitted = flat;
+                #[cfg(not(before))]
+                let fitted = {
+                    let mut vertices = flat.to_vec();
+                    render::stance::fit(&mut vertices, origin, hip, &height);
+                    vertices
+                };
+                let mut gaps = vec![f32::INFINITY; feet];
+                let mut high = 0.0_f32;
+                for (v, p) in flat.chunks_exact(10).zip(fitted.chunks_exact(10)) {
+                    assert!(p.iter().all(|n| n.is_finite()), "{label}");
+                    // Animals follow the surface normal, bipeds stay upright.
+                    let h = if let Some(pivot) = hip.filter(|_| !cfg!(before)) {
+                        (p[1] - height(p[0], p[2]) - pivot) * degrees.to_radians().cos() + pivot
+                    } else { p[1] - origin[1] };
+                    high = high.max(h);
+                    let i = foot(v);
+                    if v[1] - origin[1] <= sole[i] + 0.015 * size {
+                        gaps[i] = gaps[i].min(p[1] - height(p[0], p[2]));
+                    }
+                }
+                assert!((0.98 * top..1.02 * top).contains(&high), "{label} height {top} -> {high}");
+                for (gap, base) in gaps.iter().zip(&sole) {
+                    worst = worst.max((gap - base).abs());
+                    absolute = absolute.max(gap.abs());
+                }
+            }
+        }
+        println!("{label} {feet} feet, max gap {absolute:.5} m, worst change {worst:.5} m");
+        usize::from(worst > 0.01 * size || absolute > 0.005)
+    };
+    let mut failures = 0;
+    for species in (0..=u8::MAX).filter_map(Species::from_u8) {
+        // Desert creatures use their own floor samples in beasts/sun.rs.
+        if species.is_adrift() || species.is_desert() {
+            continue;
+        }
+        let human = !species.is_animal();
+        let feet = match species {
+            Species::Spider => 8,
+            Species::Hen => 2,
+            _ if human => 2,
+            _ => 4,
+        };
+        for young in [false, true] {
+            if human && young {
+                continue;
+            }
+            let mut c = Creature::shown(1, species, origin);
+            c.grounded = true;
+            c.still = 1.0;
+            c.ahead = [0.0, 0.0, -1.0];
+            c.farm.genes.female = true;
+            c.farm.young = if young { life::farm::YOUNG } else { 0.0 };
+            c.nature.stage = if species == Species::Spider && !young { life::spider::MOST } else { 0 };
+            if species == Species::Hen {
+                // Both toes down between beats.
+                c.stride = std::f32::consts::FRAC_PI_2 * c.growth() / (4.2 * 1.4);
+            }
+            mesh.vertices.clear();
+            mesh.creature(&c, 1000);
+            let label = format!("{species:?} size {}", c.growth());
+            failures += check(&label, &mesh.vertices, (!human).then(|| c.size().1 * 0.55), feet, c.growth());
+        }
+    }
+    let player = session::Shown {
+        id: 2, pos: origin, yaw: 0.0, pitch: 0.0, stride: 0.0, gear: survival::Outfit::None,
+    };
+    mesh.vertices.clear();
+    mesh.person(&player, 0.0, false, 1000);
+    failures += check("player", &mesh.vertices, None, 2, 1.0);
     assert_eq!(failures, 0);
 }

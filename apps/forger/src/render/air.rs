@@ -16,6 +16,8 @@ pub struct Air {
     next: usize,
     /// Height of the low ground here, follows slowly.
     low: Option<f32>,
+    /// How much of the land here is desert, follows slowly.
+    sand: f32,
 }
 
 /// How thick mist is at an hour of the day, 0 to 1.
@@ -29,13 +31,16 @@ pub fn mist(day_progress: f32, w: &Weather) -> f32 {
 
 impl Default for Air {
     fn default() -> Self {
-        Self { grounds: [0.0; (SIDE * SIDE) as usize], next: 0, low: None }
+        Self { grounds: [0.0; (SIDE * SIDE) as usize], next: 0, low: None, sand: 0.0 }
     }
 }
 
 impl Air {
     /// Look at one more point, a few pictures give the whole surroundings.
     pub fn feel(&mut self, world: &World, x: f32, z: f32) {
+        use crate::land::{region, Region};
+        let here = (region(world.seed, x as i32, z as i32) == Region::Desert) as u8 as f32;
+        self.sand += (here - self.sand) * if self.low.is_none() { 1.0 } else { 0.03 };
         let rounds = if self.low.is_none() { self.grounds.len() } else { 1 };
         for _ in 0..rounds {
             let i = self.next as i32;
@@ -48,6 +53,11 @@ impl Air {
         let low = sorted[..16].iter().sum::<f32>() / 16.0;
         let now = self.low.unwrap_or(low);
         self.low = Some(now + (low - now) * 0.01);
+    }
+
+    /// 1 in the middle of a desert.
+    pub fn sand(&self) -> f32 {
+        self.sand
     }
 
     pub fn low(&self) -> f32 {

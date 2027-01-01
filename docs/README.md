@@ -10,6 +10,7 @@
 | Check app compatibility | [Installation and usability](app-compatibility.md) · [Linux](app-compatibility.md#linux-apps) · [Windows](app-compatibility.md#windows-apps) · [Android](app-compatibility.md#android-apps) · [macOS](app-compatibility.md#macos-apps) |
 | Configure a managed desktop | [Join Active Directory](directory-login.md#join-active-directory) · [Automatic console policy](directory-login.md#automatic-computer-policy) · [LDAP](directory-login.md#advanced-ldap-and-manual-profiles) · [Network folders](smb.md) |
 | Prepare an installer with drivers | [Install-Preparation for Windows, macOS and Linux](install-preparation.md) |
+| Use anyOS from the installer medium without installation | [Live system](live-system.md) |
 | Install apps | [App Store](app-store.md) · [Signed packages](packages.md) · [Open installed Linux apps in Finder](lxe/cli.md#desktop-applications-in-finder) |
 | Run Linux software | [LXE setup](lxe/README.md) · [App guides](lxe/cli.md) · [OpenGL](lxe/glx.md) |
 | Run Android apps and games | [AXE preview and compatibility](axe/README.md) |
@@ -92,7 +93,7 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md) · [Recording](capture.md)
 - [CPU scheduling and power profiles](scheduler-power-management.md)
 - [Folders and documents](project-structure.md) · [Program templates and common patterns](app-templates.md) · [Terminal features](terminal-features.md) · [Rendering tests on the host](surf-host.md)
-- Plans: [Surf performance](roadmaps/surf-performance.md) · [Raspberry Pi](roadmaps/raspberry-pi.md) · [AnyStream](roadmaps/anystream.md) · [anyPage](roadmaps/anypage.md) · [CoreVM archive](roadmaps/corevm-archive.md) · [anyCal](roadmaps/anycal.md)
+- Plans: [Surf performance](roadmaps/surf-performance.md) · [Raspberry Pi](roadmaps/raspberry-pi.md) · [AnyStream](roadmaps/anystream.md) · [anySky](roadmaps/anysky.md) · [anyPage](roadmaps/anypage.md) · [CoreVM archive](roadmaps/corevm-archive.md) · [anyCal](roadmaps/anycal.md)
 - [anyui](libanyui/anyui-api.md) · [Surf and WebView](surf.md) · [JavaScript execution](../libs/libjs/EXECUTION.md)
 
 ## Contributing

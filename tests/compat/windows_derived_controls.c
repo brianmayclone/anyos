@@ -44,6 +44,9 @@ API H C GetDlgItem(H, int);
 API int C GetClassNameW(H, W *, int);
 API int C DestroyWindow(H);
 API int C IsWindow(H);
+API int C UpdateWindow(H);
+API int C InvalidateRect(H, const void *, int);
+API int C ValidateRect(H, const void *);
 API int C SetWindowPos(H, H, int, int, int, int, U);
 #ifdef _WIN64
 API H C SetWindowLongPtrW(H, int, H);
@@ -58,7 +61,7 @@ API H C GetWindowLongW(H, int);
     if (!(x)) ExitProcess(__LINE__ * 10 + (kind))
 static int kind;
 static Proc base[2];
-static int create, nc, gone, ncgone, sized, placed, own;
+static int depth, create, nc, gone, ncgone, sized, placed, own;
 static H seen;
 static H C mine(H h, U m, H w, H l) {
     if (m == 0x81) nc++;
@@ -72,8 +75,22 @@ static H C mine(H h, U m, H w, H l) {
         return w + l;
     }
     seen = h;
-    return CallWindowProcW(base[0], h, m, w, l);
+    K(++depth < 20);
+    H result = CallWindowProcW(base[0], h, m, w, l);
+    --depth;
+    return result;
 }
+#ifdef _WIN64
+static int drawn;
+static H own_dc;
+static H C label(H h, U m, H w, H l) {
+    if (m == 15) return drawn++, own_dc = w, ValidateRect(h, 0), 0;
+    K(++depth < 20);
+    H result = CallWindowProcW(base[0], h, m, w, l);
+    --depth;
+    return result;
+}
+#endif
 static H C minea(H h, U m, H w, H l) { return CallWindowProcA(base[1], h, m, w, l); }
 static Proc before;
 static int front;
@@ -183,5 +200,60 @@ void mainCRTStartup(void) {
         K(DestroyWindow(par));
         K(gone == 2 && ncgone == 2 && !IsWindow(h) && !IsWindow(ha));
     }
+    // A field may start with a long text, such as the details of an error.
+    static unsigned short text[6001];
+    for (int i = 0; i < 6000; ++i) text[i] = i % 60 == 59 ? ' ' : 'a' + i % 26;
+    H page = CreateWindowExW(0, L"Par", L"", 0x80000000, 0, 0, 300, 300, 0, 0, me, 0);
+    H field = CreateWindowExW(0x200, L"EDIT", text, 0x40200044, 0, 0, 200, 100, page, 5, me, 0);
+    K(page && field && SendMessageW(field, 0xe, 0, 0) == 6000); // WM_GETTEXTLENGTH
+    K(DestroyWindow(page));
+#ifdef _WIN64 // PE32 still shows these controls itself, #3202
+    // Windows Forms draws its labels itself.
+    WC own_label = {0};
+    K(GetClassInfoW(0, L"STATIC", &own_label));
+    base[0] = own_label.proc;
+    own_label.proc = label;
+    own_label.inst = me;
+    own_label.name = L"TD";
+    K(RegisterClassW(&own_label));
+    page = CreateWindowExW(0, L"Par", L"", 0x90000000, 0, 0, 300, 300, 0, 0, me, 0);
+    field = CreateWindowExW(0, L"TD", L"Name", 0x5000000d, 0, 0, 200, 30, page, 5, me, 0); // SS_OWNERDRAW
+    K(page && field && UpdateWindow(field) && drawn);
+    W name[8];
+    K(SendMessageW(field, 0xd, 8, (H)name) == 4 && name[3] == 'e');
+    // It also draws its buttons, when the parent leaves WM_DRAWITEM alone.
+    K(GetClassInfoW(0, L"BUTTON", &own_label));
+    base[0] = own_label.proc;
+    own_label.proc = label;
+    own_label.inst = me;
+    own_label.name = L"TO";
+    K(RegisterClassW(&own_label));
+    H check = CreateWindowExW(0, L"TO", L"Check", 0x5000000b, 0, 40, 100, 30, page, 6, me, 0); // BS_OWNERDRAW
+    drawn = 0;
+    K(check && UpdateWindow(page) && drawn && own_dc);
+    drawn = 0;
+    K(InvalidateRect(check, 0, 0) && UpdateWindow(page) && drawn);
+    K(DestroyWindow(page) && !IsWindow(field) && !IsWindow(check));
+#endif
+#ifdef _WIN64 // GetClassInfo of PE32 does not know them yet, #3202
+    // Windows Forms derives its tooltips, which are owned popups and no children.
+    kind = 5;
+    H top = CreateWindowExW(0, L"Par", L"", 0x80000000, 0, 0, 300, 300, 0, 0, me, 0);
+    WC tip = {0};
+    K(top && GetClassInfoW(0, L"tooltips_class32", &tip) && tip.proc);
+    base[0] = tip.proc;
+    tip.proc = mine;
+    tip.inst = me;
+    tip.name = L"TT";
+    K(RegisterClassW(&tip));
+    for (int i = 0; i < 2; ++i) {
+        create = nc = depth = 0;
+        H h = CreateWindowExW(8, L"TT", 0, 0x80000003, 0, 0, 0, 0, top, 0, me, 0);
+        K(h && nc >= 1 && create == 1);
+        SendMessageW(h, 0x418, 0, 300); // TTM_SETMAXTIPWIDTH
+        K(!depth && !SendMessageW(h, 0x40d, 0, 0)); // TTM_GETTOOLCOUNT
+        K(DestroyWindow(h) && !IsWindow(h));
+    }
+#endif
     ExitProcess(0);
 }

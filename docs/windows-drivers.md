@@ -693,12 +693,23 @@ The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
 | `viogpudo.sys` | Second card in a VM | Picture with every point compared |
 | `nvlddmkm.sys` 621.47 | Physical RTX 5090 given to a VM | Starts about 15 s after the boot, reports 11 outputs, draws test pictures with every point right, stops cleanly |
 | The same, Windows programs | The same card | Vulkan, OpenGL and Direct3D 11 draw a scene with every point right, about 320, 210 and 360 pictures per second |
-| The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 100 pictures per second |
+| The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 150 pictures per second |
+| The same, Mac programs | The same card | Metal draws and computes, see [MXE](mxe/README.md#metal) |
+| The same, with a monitor | The same card | A test picture in 1280x800 was seen on the monitor. The desktop in 1920x1080 ran for 30 minutes by the log, with Windows programs in turn on it, but **the monitor stayed black** when somebody looked in a later run |
 
 These runs are from 2027-01-01, with the physical card (10de:2b85) handed to a virtual
-machine and no monitor connected to it. Direct3D 12 does not run on the card yet. In three later
-runs the card drew wrong points, hung or did not answer at the start. The cause is being looked
-for. AMD's driver loaded on a physical graphics unit (1002:13c0) and then refused to start. It
+machine. Only the last row had a monitor at the card. Still open on this card:
+
+- The monitor is lit but black with the desktop, although the memory of the card holds the right picture. The cause is
+  being looked for. What the log reads back is that memory and not what the monitor shows.
+- The driver does not stop in time while a monitor is connected. The computer restarts all the same.
+- In the 30 minutes the processor still drew the desktop. In a later run the card drew it itself, with the
+  glass effect, as a picture read from the card shows. That has not run for long yet, and the first pictures took 14 to 103 ms.
+- The test program for Direct3D 12 finds no device on the card.
+- In the 30 minutes two programs were ended, because their addresses could not be changed.
+- In three earlier runs the card drew wrong points, hung or did not answer at the start.
+
+AMD's driver loaded on a physical graphics unit (1002:13c0) and then refused to start. It
 starts on a model of it. Intel's driver has run on a model only.
 
 The Intel 32.0.101.7092 display package imports both thread information
@@ -804,7 +815,10 @@ anyOS starts leaves a card with an active built-in driver alone. Other threads r
 without a restart of the computer.
 
 1. New calls of programs for this card are refused, and those that run are finished.
-2. The driver stops its card itself (`DxgkDdiStopDevice`, `RemoveDevice`, `Unload`).
+2. The picture and then the signal of the output end, its path is removed, and the driver
+   hears that the monitor sleeps. On the card that showed the picture of the firmware the
+   output stays on instead, and the driver hands it over.
+   Then the driver stops its card itself (`DxgkDdiStopDevice`, `RemoveDevice`, `Unload`).
    It has 40 seconds for this. After that it is cut off.
 3. Programs lose the memory of the card. Their fences then read as finished, as on
    Windows, so nobody waits for ever. Each further call returns an error.
@@ -812,6 +826,11 @@ without a restart of the computer.
 
 A stop during the start waits until the driver has drawn its test picture, or has ended.
 One that fails the test stops its card itself and is not cut off meanwhile.
+
+The system owns the message interrupts of a graphics card. A driver that writes to their
+switches in the configuration space, as after a reset of its card, leaves them as they
+were. Once a second the system looks whether they still stand, and sets them again if not
+(`wddm/messages.rs`).
 
 The watch of a card cuts a driver off that does not answer for ten seconds. That also
 holds for a reset or a single routine for interrupts, deferred calls or timers that takes
@@ -883,7 +902,7 @@ this is not known.
 | `tests/drivers/nt/wddm_methods.rs`, `tests/power/graphics.c` | Methods of the firmware: the structures of the driver, and the interpreter with a model of a notebook, on the host |
 | `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
 | `tests/drivers/nt/card.py` | A driver on a real card that is given to a VM, or a rehearsal without one. With `--forger` the game Forger plays on it through the graphics service |
-| `tests/drivers/nt/power_cut.py` | Power cuts, crashes, hangs, stops and new starts of a driver in a VM. The case `held` needs a kernel with the feature `display-held-test`. `spins` and `begins` let a routine run for ever, `asked` stops a driver during its start, `firmware` gives the BIOS of the card only through ACPI (needs `iasl`), `taken` lets a driver take over the picture of the firmware and needs a kernel with `display-firmware-picture-test`, `moved` compares both test pictures |
+| `tests/drivers/nt/power_cut.py` | Power cuts, crashes, hangs, stops and new starts of a driver in a VM. The case `held` needs a kernel with the feature `display-held-test`. `lit` has a monitor that has to sleep before the driver stops. `spins` and `begins` let a routine run for ever, `asked` stops a driver during its start, `firmware` gives the BIOS of the card only through ACPI (needs `iasl`), `taken` lets a driver take over the picture of the firmware and needs a kernel with `display-firmware-picture-test`, `moved` compares both test pictures |
 | `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |
 | `tests/drivers/nt/wddm_memory.rs`, `wddm_paging.rs`, `wddm_schedule.rs`, `wddm_work.rs`, `wddm_full.rs` | The parts of the engine, on the host |
 | `tests/drivers/nt/wddm_driver.rs` | The engine with the test driver `gpusim.c`, whose card exists only in memory, on the host |

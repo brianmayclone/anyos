@@ -5,7 +5,10 @@
 //! The rest of the profile, such as `AppData`, is on drive C. This only
 //! translates. The rights are checked for the path that comes out.
 use super::WXE_DRIVE_C_ROOT;
-use crate::task::{scheduler, users};
+use crate::{
+    fs::vfs,
+    task::{scheduler, users},
+};
 use alloc::{format, string::String};
 use libuserdirs::{windows::{self, Place}, Account, FOLDERS};
 
@@ -101,6 +104,32 @@ pub(crate) fn of_a_driver(path: &str) -> bool {
 /// Whether programs may load a library from this path.
 pub(super) fn loadable(path: &str) -> bool {
     editable(path) || of_a_driver(path)
+}
+
+/// Whether this is the folder `C:\Users\NAME` of the account that the program runs as.
+pub(super) fn own_profile(path: &str) -> bool {
+    is_profile(path, || account_of(scheduler::current_thread_uid()))
+}
+/// The rights that were asked for and those that a new folder gets. The graphics service is a
+/// Windows program that the kernel starts, maybe before `wxe` has made the profile. That has to
+/// be closed and to belong to the account, or `wxe` refuses it, see `profile.rs` in libwxecore.
+pub(super) fn mode_of_new(path: &str, requested: Option<u16>, inherited: Option<u16>) -> (Option<u16>, Option<u16>) {
+    if own_profile(path) { (None, Some(0xf00)) } else { (requested, requested.or(inherited)) }
+}
+/// Make a folder. What root adds to a shared folder belongs to installations at first. Other
+/// accounts own what they make.
+pub(super) fn make(path: &str, mode: Option<u16>) -> Result<(), vfs::FsError> {
+    let profile = own_profile(path);
+    vfs::mkdir_with_mode(path, mode)?;
+    if profile && scheduler::current_thread_uid() == 0 && vfs::set_owner(path, 0, 0).is_err() {
+        crate::serial_println!("wxe: {} keeps its owner", path);
+    }
+    Ok(())
+}
+
+pub(crate) fn is_profile(path: &str, account: impl Fn() -> Option<Account>) -> bool {
+    let Some(("/Users", name)) = on_drive(path).and_then(|rest| rest.rsplit_once('/')) else { return false };
+    account().is_some_and(|account| account.name().eq_ignore_ascii_case(name))
 }
 
 /// Whether this is one of the six folders itself, which stay where they are.

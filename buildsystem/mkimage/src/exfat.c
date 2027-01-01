@@ -111,6 +111,13 @@ static void exfat_write_cluster(ExFat *fs, uint32_t cluster,
     }
 }
 
+/* The buffer of a live volume ends long before the volume, see live.c. */
+static void exfat_check_stored(const ExFat *fs, uint32_t end)
+{
+    if (fs->stored_clusters && end - 2 > fs->stored_clusters)
+        fatal("exFAT: more content than expected");
+}
+
 /* Allocate a single cluster: mark bitmap + write EOC to FAT cache.
  * Scans bitmap for the next free cluster (required after incremental frees). */
 static uint32_t exfat_alloc_cluster(ExFat *fs)
@@ -128,6 +135,7 @@ static uint32_t exfat_alloc_cluster(ExFat *fs)
 
     if (c - 2 >= fs->cluster_count)
         fatal("exFAT: out of clusters");
+    exfat_check_stored(fs, c + 1);
 
     fs->next_cluster = c + 1;
 
@@ -170,6 +178,7 @@ static uint32_t exfat_alloc_contiguous(ExFat *fs, uint32_t count)
 
     if (start - 2 + count > fs->cluster_count)
         fatal("exFAT: out of clusters (contiguous, need %u)", count);
+    exfat_check_stored(fs, start + count);
 
     /* Mark bitmap for all clusters in the run */
     for (i = 0; i < count; ++i) {
@@ -552,36 +561,16 @@ static void exfat_add_entry_to_dir(ExFat *fs, uint32_t dir_cluster,
 void exfat_init(ExFat *fs, uint8_t *image, uint32_t fs_start,
                 uint32_t fs_sectors, uint32_t spc)
 {
-    uint32_t est_clusters;
-    uint32_t fat_bytes;
-
     fs->image      = image;
     fs->fs_start   = fs_start;
     fs->fs_sectors = fs_sectors;
     fs->spc        = spc;
     fs->cluster_size = spc * SECTOR_SIZE;
 
-    /* Layout: Main Boot Region (12) + Backup (12) + alignment = FAT at sector 32 */
-    fs->fat_offset = 32;
-
-    /*
-     * Iterative layout computation (mirrors Python exactly):
-     *   cluster_count = (fs_sectors - cluster_heap_offset) / spc
-     *   cluster_heap_offset = fat_offset + fat_length
-     *   fat_length = ceil((cluster_count + 2) * 4 / 512)
-     */
-
-    /* First estimate */
-    est_clusters         = (fs_sectors - fs->fat_offset) / spc;
-    fat_bytes            = (est_clusters + 2) * 4;
-    fs->fat_length       = (fat_bytes + SECTOR_SIZE - 1) / SECTOR_SIZE;
-    fs->cluster_heap_offset = fs->fat_offset + fs->fat_length;
-    fs->cluster_count    = (fs_sectors - fs->cluster_heap_offset) / spc;
-
-    /* Recompute with final cluster_count */
-    fat_bytes            = (fs->cluster_count + 2) * 4;
-    fs->fat_length       = (fat_bytes + SECTOR_SIZE - 1) / SECTOR_SIZE;
-    fs->cluster_heap_offset = fs->fat_offset + fs->fat_length;
+    exfat_layout(fs);
+    fs->stored_clusters = 0;
+    fs->home = NULL;
+    fs->placed = NULL;
 
     /* Next free cluster starts at 2 */
     fs->next_cluster    = 2;
@@ -870,11 +859,11 @@ uint32_t exfat_create_dir(ExFat *fs, uint32_t parent, const char *name,
 }
 
 /*
- * Add a file to a directory.
+ * Add a file to a directory. Returns its first cluster, 0 for an empty one.
  * Use parent==0 to add to the root directory.
  * Mirrors ExFatFormatter.add_file().
  */
-void exfat_add_file(ExFat *fs, uint32_t parent, const char *name,
+uint32_t exfat_add_file(ExFat *fs, uint32_t parent, const char *name,
                     const uint8_t *data, size_t size,
                     uint16_t uid, uint16_t gid, uint16_t mode,
                     time_t mtime)
@@ -890,7 +879,7 @@ void exfat_add_file(ExFat *fs, uint32_t parent, const char *name,
                               0 /* nothing allocated */, uid, gid, mode, mtime,
                               entry_buf, &entry_len);
         exfat_add_entry_to_dir(fs, parent, entry_buf, entry_len);
-        return;
+        return 0;
     }
 
     {
@@ -908,6 +897,7 @@ void exfat_add_file(ExFat *fs, uint32_t parent, const char *name,
 
         printf("    File: %s (%zu bytes, %u cluster(s), start=%u, contiguous)\n",
                name, size, num_clusters, first_cluster);
+        return first_cluster;
     }
 }
 
@@ -1059,11 +1049,20 @@ static uint16_t image_mode(const char *path, const HostStat *st)
     return is_exec_all(path) ? 0xF55 : 0xFFF;
 }
 
+/* The home folder of the user of the live system */
+static int in_home(const ExFat *fs, const char *path)
+{
+    if (!fs->home) return 0;
+    size_t len = strlen(fs->home);
+    return strncmp(path, fs->home, len) == 0 && (path[len] == '/' || path[len] == '\0');
+}
+
 /* These Debian shell templates are part of the installed package manifests.
  * Keep the usual hidden-file exclusion for unrelated files and user homes. */
-static int skip_sysroot_entry(const char *directory, const char *name)
+static int skip_sysroot_entry(const ExFat *fs, const char *directory, const char *name)
 {
     if (name[0] != '.') return 0;
+    if (in_home(fs, directory)) return strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
     if (strcmp(directory, "System/var/lxe/rootfs/etc/skel") != 0) return 1;
     return strcmp(name, ".bash_logout") != 0 && strcmp(name, ".bashrc") != 0 &&
            strcmp(name, ".profile") != 0;
@@ -1094,7 +1093,7 @@ static void exfat_populate_dir(ExFat *fs, const char *host_path,
     while ((ent = readdir(d)) != NULL) {
         const char *n = ent->d_name;
 
-        if (skip_sysroot_entry(virt_path, n))
+        if (skip_sysroot_entry(fs, virt_path, n))
             continue;
 
         /* Grow array */
@@ -1225,7 +1224,7 @@ static void exfat_populate_dir_filtered(ExFat *fs, const char *host_path,
 
     while ((ent = readdir(d)) != NULL) {
         const char *n = ent->d_name;
-        if (skip_sysroot_entry(virt_path, n))
+        if (skip_sysroot_entry(fs, virt_path, n))
             continue;
         if (name_count >= name_cap) {
             int    new_cap = (name_cap == 0) ? 64 : name_cap * 2;
@@ -1283,6 +1282,10 @@ static void exfat_populate_dir_filtered(ExFat *fs, const char *host_path,
         uid  = 0;
         gid  = 0;
         mode = image_mode(child_virt, &st);
+        if (in_home(fs, child_virt)) {
+            uid = gid = fs->home_id;
+            mode = 0xF00;
+        }
 
         if (is_dir) {
             uint32_t dir_cluster = exfat_create_dir(fs, parent_cluster,
@@ -1302,9 +1305,11 @@ static void exfat_populate_dir_filtered(ExFat *fs, const char *host_path,
         } else if (host_stat_is_reg(&st)) {
             size_t   file_size;
             uint8_t *file_data = read_file(full_path, &file_size);
-            exfat_add_file(fs, parent_cluster, entry_name,
-                           file_data, file_size, uid, gid, mode,
-                           host_stat_mtime(&st));
+            uint32_t first = exfat_add_file(fs, parent_cluster, entry_name,
+                                            file_data, file_size, uid, gid, mode,
+                                            host_stat_mtime(&st));
+            if (first && fs->placed)
+                fs->placed(fs->placed_arg, &st.st, first, file_size);
             free(file_data);
         }
 
@@ -1469,6 +1474,9 @@ void exfat_open_existing(ExFat *fs, uint8_t *image, uint32_t fs_start)
 
     fs->image    = image;
     fs->fs_start = fs_start;
+    fs->stored_clusters = 0;
+    fs->home = NULL;
+    fs->placed = NULL;
 
     /* Parse VBR fields */
     fs->fs_sectors         = (uint32_t)read_le64(vbr + 72);
@@ -1815,7 +1823,7 @@ static void exfat_sync_dir(ExFat *fs, const char *host_path,
     struct dirent *ent;
 
     while ((ent = readdir(d)) != NULL) {
-        if (skip_sysroot_entry(virt_path, ent->d_name)) continue;
+        if (skip_sysroot_entry(fs, virt_path, ent->d_name)) continue;
         if (name_count >= name_cap) {
             int new_cap = (name_cap == 0) ? 64 : name_cap * 2;
             names = (char **)realloc(names, (size_t)new_cap * sizeof(char *));

@@ -196,6 +196,7 @@ impl Ground for Kernel {
         if reset {
             self.0.reset_since.store(crate::arch::x86::pit::get_ticks().max(1), Ordering::Relaxed);
         }
+        unsafe { super::timeline::called(&function, argument) };
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
         if reset {
             self.0.reset_since.store(0, Ordering::Relaxed);
@@ -252,7 +253,7 @@ impl Ground for Kernel {
         }
     }
     fn notice(&self) -> Option<Notice> {
-        self.0.reports.take()
+        self.0.reports.take().inspect(super::timeline::told)
     }
     fn lend(&self, engine: *mut ()) -> *mut () {
         self.0.engine.lent.swap(engine, Ordering::AcqRel)

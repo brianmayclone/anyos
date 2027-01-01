@@ -257,6 +257,18 @@ def reference_pocs(clip, order):
     return result
 
 
+def raw_frames(clip, fmt, count, frame_bytes):
+    """Decode all frames in presentation order, without frame duplication."""
+    raw = subprocess.check_output([
+        "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
+        "-threads", "1", "-i", clip, "-map", "0:v:0", "-fps_mode", "passthrough",
+        "-pix_fmt", fmt, "-threads", "1", "-f", "rawvideo", "pipe:1",
+    ])
+    if len(raw) != count * frame_bytes:
+        raise ValueError(f"Unexpected {fmt} frame count or size in {clip.name}")
+    return [raw[i:i + frame_bytes] for i in range(0, len(raw), frame_bytes)]
+
+
 def open_gop(work):
     """IDR through the packet preceding the second CRA, in decode order."""
     files = []
@@ -331,18 +343,11 @@ def open_gop(work):
         # a CRA need not correspond to the last displayed frame before it.
         frame_bytes = 128 * 96 * 3 // 2 * (2 if pixels == "yuv420p10le" else 1)
 
-        def raw_frames(fmt):
-            raw = subprocess.check_output([
-                "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
-                "-threads", "1", "-i", clip, "-map", "0:v:0", "-fps_mode", "passthrough",
-                "-pix_fmt", fmt, "-threads", "1", "-f", "rawvideo", "pipe:1",
-            ])
-            if len(frames) != 21 or len(raw) != len(frames) * frame_bytes:
-                raise ValueError(f"Unexpected {fmt} frame count or size in {clip.name}")
-            return [raw[i:i + frame_bytes] for i in range(0, len(raw), frame_bytes)]
-
-        visible = raw_frames(pixels)
-        converted = raw_frames("p010le" if pixels == "yuv420p10le" else "nv12")
+        if len(frames) != 21:
+            raise ValueError(f"Unexpected frame count in {clip.name}")
+        visible = raw_frames(clip, pixels, len(frames), frame_bytes)
+        converted = raw_frames(clip, "p010le" if pixels == "yuv420p10le" else "nv12",
+                               len(frames), frame_bytes)
         planar = b"".join(visible[display] for display, _ in selected)
         planes = b"".join(converted[display] for display, _ in sorted(selected, key=lambda p: p[1]))
         if len(planar) != 13 * frame_bytes or len(planes) != len(planar):
@@ -352,4 +357,80 @@ def open_gop(work):
             path = work / f"{name}.{suffix}"
             path.write_bytes(payload)
             files.append((path, "/System/bin/" + path.name))
+    return files
+
+
+def avc_chain(work):
+    """Guest-only AVC model fixture with one four-bit frame_num wrap."""
+    clip = work / "avcp.mp4"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
+        "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-frames:v", "19",
+        "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p",
+        "-profile:v", "high", "-tag:v", "avc1", "-x264-params",
+        "repeat-headers=0:bframes=0:ref=1:weightp=0:scenecut=0:keyint=60", clip,
+    ], check=True)
+    _, _, cfg, _, _ = read_sample(clip, "High", "yuv420p", "128x96", "avc1", True)
+    trace = subprocess.run([
+        "ffmpeg", "-nostdin", "-nostats", "-v", "info", "-i", clip,
+        "-map", "0:v:0", "-c:v", "copy", "-bsf:v", "trace_headers", "-f", "null", "-",
+    ], check=True, stderr=subprocess.PIPE, text=True).stderr
+    for field, expected in (
+        ("log2_max_frame_num_minus4", [0]), ("pic_order_cnt_type", [2]),
+        ("max_num_ref_frames", [1]), ("weighted_pred_flag", [0]),
+        ("frame_num", [i % 16 for i in range(19)]),
+        ("slice_type", [2] + [0] * 18),
+    ):
+        values = [int(n) for n in re.findall(rf"\b{field}\s+[01]+\s*=\s*(\d+)\s*$", trace, re.MULTILINE)]
+        if field == "slice_type":
+            values = [n % 5 for n in values]
+        if values != expected:
+            raise ValueError(f"Unexpected AVC {field} in {clip.name}: {values}")
+
+    probe = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-threads", "1", "-select_streams", "v:0",
+        "-show_entries", "packet=pos,size,pts:frame=pkt_pos,pict_type", "-of", "json", clip,
+    ]))["packets_and_frames"]
+    packets = [p for p in probe if p["type"] == "packet"]
+    frames = [p for p in probe if p["type"] == "frame"]
+    pts = [int(p["pts"]) for p in packets]
+    if (len(packets) != 19 or pts != sorted(set(pts))
+            or [f["pict_type"] for f in frames] != ["I"] + ["P"] * 18
+            or [f["pkt_pos"] for f in frames] != [p["pos"] for p in packets]):
+        raise ValueError("AVC display order differs from expected reference chain")
+
+    gop = bytearray()
+    with clip.open("rb") as source:
+        for i, packet in enumerate(packets):
+            size = int(packet["size"])
+            source.seek(int(packet["pos"]))
+            sample = source.read(size)
+            if len(sample) != size:
+                raise ValueError("Truncated AVC sample")
+            # Verify each encoded VCL unit is a reference. Keep SEI in the MP4 sample.
+            headers = []
+            offset = 0
+            while offset < size:
+                length = int.from_bytes(sample[offset:offset + 4], "big")
+                offset += 4
+                if not length or offset + length > size:
+                    raise ValueError("Invalid AVC NAL length")
+                if sample[offset] & 31 != 6:
+                    headers.append(sample[offset])
+                offset += length
+            if (len(headers) != 1 or headers[0] & 0x9f != (5 if i == 0 else 1)
+                    or not headers[0] & 0x60):
+                raise ValueError(f"Unexpected AVC reference headers at frame {i}: {headers}")
+            gop.extend(struct.pack("<I", size))
+            gop.extend(sample)
+    files = []
+    # No B pictures. The packet positions above confirm that display and
+    # decode order coincide for both reference files.
+    frame_bytes = 128 * 96 * 3 // 2
+    planar = b"".join(raw_frames(clip, "yuv420p", 19, frame_bytes))
+    planes = b"".join(raw_frames(clip, "nv12", 19, frame_bytes))
+    for suffix, payload in (("cfg", cfg), ("gop", gop), ("planar", planar), ("planes", planes)):
+        path = clip.with_suffix("." + suffix)
+        path.write_bytes(payload)
+        files.append((path, "/System/bin/" + path.name))
     return files

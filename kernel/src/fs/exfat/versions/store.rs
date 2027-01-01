@@ -24,6 +24,12 @@ impl ExFatFs {
         if !self.ordered_entries() {
             return Err(FsError::NotSupported);
         }
+        // The live system can store much less than its volume has clusters, and
+        // would be full before versions give way.
+        #[cfg(target_arch = "x86_64")]
+        if crate::drivers::storage::live::owns(self.device_id as u8) {
+            return Err(FsError::NotSupported);
+        }
         if self.versions.records.is_none() {
             let store = self.system_dir(self.root_cluster, STORE)?;
             for folder in 0..FOLDERS {

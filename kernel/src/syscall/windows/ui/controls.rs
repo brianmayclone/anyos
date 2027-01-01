@@ -61,7 +61,7 @@ pub(super) fn control(pd: u64, s: WindowState, surface: &Surface, regs: &Syscall
     let text = if regs.r8 == 0 {
         String::new()
     } else {
-        read_wxe_string(regs.r8, wide)?
+        read_control_text(regs.r8, wide)?
     };
     let animation = name == "sysanimate32";
     let text = if animation { String::new() } else { text };

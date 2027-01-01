@@ -14,6 +14,18 @@ pub fn without_shoots(yes: bool) {
     BARE.store(yes, core::sync::atomic::Ordering::Relaxed);
 }
 
+/// A strong card draws whole crowns of small twigs around the eye, see
+/// `crowns.rs`. All others keep the light trees.
+static FINE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn with_fine_trees(yes: bool) {
+    FINE.store(yes, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub(super) fn fine() -> bool {
+    FINE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 pub(super) fn bare() -> bool {
     BARE.load(core::sync::atomic::Ordering::Relaxed)
 }
@@ -26,6 +38,7 @@ pub const CORNERS: usize = 18;
 /// spread evenly over all crowns. `rounds` is how many each face gets.
 pub fn leaves(world: &World, cx: i32, cz: i32, rounds: usize) -> Vec<f32> {
     let Some(chunk) = world.chunks.get(&(cx, cz)) else { return Vec::new() };
+    let detailed = fine() && !bare();
     let mut faces = Vec::new();
     for y in 1..=chunk.max_y {
         for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
@@ -33,7 +46,8 @@ pub fn leaves(world: &World, cx: i32, cz: i32, rounds: usize) -> Vec<f32> {
             if !block::is_leaves(id) { continue; }
             let at = [cx * 16 + x as i32, y as i32, cz * 16 + z as i32];
             if (id == block::NEEDLES && super::spruce::grown(world, at))
-                || (id == block::LEAVES && (super::oak::grown(world, at) || super::cove::old_crown(world, at))) {
+                || (id == block::LEAVES && ((detailed && !world.modifications.contains_key(&(at[0], at[1], at[2])))
+                    || super::oak::grown(world, at) || super::cove::old_crown(world, at))) {
                 continue;
             }
             for (face, (dx, dy, dz)) in FACE_DIRS.into_iter().enumerate() {
@@ -290,24 +304,83 @@ pub(super) struct Sprays {
     pub close: Vec<f32>,
 }
 
+/// A spruce or a cut can separate leaves from their oak. Grow a fan from
+/// each exposed patch so that the next cut takes just its own twigs away.
+pub(super) fn remnant(out: &mut Vec<f32>, cards: &mut Sprays, corners: [(V3, V3, f32); 4], seed: u32, flowers: bool) {
+    let centre = scale(corners.iter().fold([0.; 3], |p, c| add(p, c.0)), 0.25);
+    let n = normalize(corners.iter().fold([0.; 3], |p, c| add(p, c.1)));
+    let light = corners.iter().map(|c| c.2).sum::<f32>() * 0.25;
+    let u = normalize(cross(n, if n[1].abs() < 0.9 { [0., 1., 0.] } else { [1., 0., 0.] }));
+    let v = cross(n, u);
+    let root = sub(centre, scale(n, 0.42));
+    for i in 0..3 {
+        let own = hash(seed as i32, i, 723);
+        let (s, c) = sin_cos(unit(seed, 8) * 6.28 + i as f32 * 2.4);
+        let side = add(scale(u, -s), scale(v, c));
+        let axis = add(scale(n, 0.59 + unit(own, 8) * 0.22), scale(add(scale(u, c), scale(v, s)), 0.52));
+        let mid = add(add(root, scale(axis, 0.5)), scale(n, 0.09));
+        let tip = add(root, axis);
+        let dst = if i < 2 { &mut cards.main } else { &mut cards.close };
+        bent(dst, [root, mid, tip], scale(side, 0.44), n, own, 0.64, light);
+        if i < 2 {
+            shade(out, root, scale(axis, 0.95), scale(side, 0.29), block::LEAVES, light);
+        }
+        if flowers && i == 0 && (seed >> 8) % 3 == 0 {
+            bloom(out, tip, n, seed, false);
+        }
+    }
+}
+
 /// The tree is lit as a rounded mass, with a second curve around each
 /// twig. Negative U keeps the existing wind and distant terrain morph.
 pub(super) fn spray(out: &mut Vec<f32>, a: V3, along: V3, side: V3, normal: V3, seed: u32, tone: f32, light: f32) {
     let u = (seed & 1) as f32 * 0.5;
     // The two tone bands share the wind attribute and select the atlas row.
     let v = if tone < 0.5 { 0.5 } else { 0. };
+    let rows = if fine() { 0.5 } else { 1.0 };
     let n = scale(normal, 0.9);
     let s = normalize(side);
     let tip = normalize(along);
     let verts = [(-1., 0.), (1., 0.), (1., 1.), (-1., 1.)].map(|(x, y)| {
         let pos = add(add(a, scale(along, y)), scale(side, x));
         let norm = normalize(add(add(n, scale(s, x * 0.68)), scale(tip, y - 0.18)));
-        let uv = (-(2.25 + u + 0.244 * x), v + 0.006 + 0.488 * y);
+        let uv = (-(2.25 + u + 0.244 * x), rows * (v + 0.006 + 0.488 * y));
         (pos, norm, uv, light * (0.78 + 0.28 * y))
     });
     for i in [0, 1, 2, 0, 2, 3] {
         let (p, n, uv, l) = verts[i];
         push_vertex(out, p, uv, l, n, tone);
+    }
+}
+
+/// Marks cover that the eye does not see, in place of `HEART`.
+pub const SHADE: f32 = 0.03;
+
+/// See `crowns.rs`. Twigs with small leaves hide the stem of this fold, but
+/// not its outline, so where twigs are drawn it only casts shadows.
+pub(super) fn shade(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block::Id, light: f32) {
+    let from = out.len();
+    fold(out, root, along, side, id, light * 0.6 / DARK);
+    out[from..].chunks_exact_mut(super::FLOATS_PER_VERTEX).for_each(|v| v[9] += SHADE);
+}
+
+/// A twig of the fine pictures, bent at half its length.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bent(out: &mut Vec<f32>, way: [V3; 3], side: V3, normal: V3, seed: u32, tone: f32, light: f32) {
+    let u = (seed & 1) as f32 * 0.5;
+    let v = if tone < 0.5 { 0.75 } else { 0.5 };
+    let s = normalize(side);
+    let tip = normalize(sub(way[2], way[0]));
+    let point = |row: usize, x: f32| {
+        let y = row as f32 * 0.5;
+        let norm = normalize(add(add(scale(normal, 0.95), scale(s, x * 0.55)), scale(tip, (y - 0.3) * 0.7)));
+        (add(way[row], scale(side, x)), norm, (-(2.25 + u + 0.244 * x), v + 0.003 + 0.244 * y), light * (0.84 + 0.22 * y))
+    };
+    for row in 0..2 {
+        for (up, x) in [(0, -1.), (0, 1.), (1, 1.), (0, -1.), (1, 1.), (1, -1.)] {
+            let (p, n, uv, l) = point(row + up, x);
+            push_vertex(out, p, uv, l, n, tone);
+        }
     }
 }
 

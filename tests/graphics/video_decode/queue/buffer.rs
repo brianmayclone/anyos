@@ -32,8 +32,10 @@ struct Memory {
 struct Frame<'a> {
     planes: &'a [u8],
     image: vk::Image,
+    layer: u32,
     tag: u64,
     copied: Cell<bool>,
+    omit: bool,
 }
 
 // Only the comparison device dispatches here. Buffer and memory tokens are
@@ -214,7 +216,7 @@ unsafe extern "system" fn copy(
             || region.image_subresource.aspect_mask != aspect
             || region.image_extent.depth != 1
             || region.image_subresource.layer_count != 1
-            || region.image_subresource.base_array_layer != 0
+            || region.image_subresource.base_array_layer != frame.layer
             || region.image_subresource.mip_level != 0
             || region.image_offset != vk::Offset3D::default()
             || region.buffer_row_length != 0
@@ -223,7 +225,10 @@ unsafe extern "system" fn copy(
             return;
         }
     }
-    m.transfer.copy_from_slice(frame.planes);
+    // A completed transfer with no writes must still fail the pixel comparison.
+    if !frame.omit {
+        m.transfer.copy_from_slice(frame.planes);
+    }
     m.flushed = false;
     m.dirty = true;
     m.next += 1;
@@ -276,8 +281,22 @@ pub unsafe fn compare_frame(
     let frame = Frame {
         planes,
         image: r.output,
+        layer: if r.output == r.dpb {
+            plan.with_slots(
+                r.dpb_view,
+                vk::Extent2D {
+                    width: 128,
+                    height: 96,
+                },
+                r.layers,
+                |setup, _| setup.slot_index as u32,
+            )?
+        } else {
+            0
+        },
         tag,
         copied: Cell::new(false),
+        omit: false,
     };
     // SAFETY: the guest creates this comparison on comparison_device().
     // No dispatch retains the command or its borrowed frame after the call.
@@ -291,4 +310,35 @@ pub unsafe fn compare_frame(
         return Err("missing HEVC staging fixture copy");
     }
     Ok(())
+}
+
+/// # Safety
+/// Use only with comparison_device() and the synchronous local dispatch.
+pub unsafe fn compare_avc(
+    comparison: &mut libvideo_gpu::AvcComparison<'_, '_>,
+    r: &super::VideoResources,
+    plan: &super::AvcFrame,
+    planes: &[u8],
+    tag: u16,
+    omit: bool,
+) -> Result<(), &'static str> {
+    let frame = Frame {
+        planes,
+        image: r.output,
+        layer: if r.output == r.dpb {
+            u32::from(tag % 2)
+        } else {
+            0
+        },
+        tag: u64::from(tag),
+        copied: Cell::new(false),
+        omit,
+    };
+    let instance = Instance::load_with(super::load, vk::Instance::from_raw(DEVICE));
+    let cmd = Cmd::from_raw(ptr::addr_of!(frame) as u64);
+    let result = comparison.execute(&instance, vk::Queue::from_raw(DEVICE), cmd, r, plan);
+    if !frame.copied.get() {
+        return Err("missing AVC staging fixture transfer");
+    }
+    result
 }

@@ -87,7 +87,7 @@ pub(super) fn write_index(items: &[WorldSummary]) -> String {
 
 fn animal(v: &Value) -> Option<Animal> {
     let part = |k: &str| v[k].as_f64().unwrap_or(0.0).clamp(0.0, 1000.0) as f32;
-    let species = Species::from_u8(v["species"].as_u64()?.min(255) as u8).filter(|s| s.is_animal())?;
+    let species = Species::from_u8(v["species"].as_u64()?.min(255) as u8).filter(|s| s.is_animal() && !s.is_desert())?;
     let post = v["post"].as_array().map(|c| {
         let n = |i: usize| c.get(i).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
         Tie::Post([n(0), n(1), n(2)])
@@ -213,6 +213,7 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
     let mut vitals =
         crate::survival::Vitals::new(root["player"]["survival"].as_bool().unwrap_or(false));
     vitals.health = (root["player"]["health"].as_f64().unwrap_or(100.0) as f32).clamp(1.0, 100.0);
+    vitals.recovering = root["player"]["recovering"].as_f64().unwrap_or(0.0).clamp(0.0, 12.0) as f32;
     let (lungs, bottle) = (crate::diving::LUNGS, crate::diving::BOTTLE);
     vitals.breath = crate::diving::Breath {
         air: (root["player"]["air"].as_f64().unwrap_or(lungs as f64) as f32).clamp(0.0, lungs),
@@ -392,6 +393,9 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
     player.set("hour", (snapshot.player.hour as f64).into());
     player.set("survival", snapshot.player.vitals.survival.into());
     player.set("health", (snapshot.player.vitals.health as f64).into());
+    if snapshot.player.vitals.recovering > 0.0 {
+        player.set("recovering", (snapshot.player.vitals.recovering as f64).into());
+    }
     player.set("air", (snapshot.player.vitals.breath.air as f64).into());
     player.set("bottle", (snapshot.player.vitals.breath.bottle as f64).into());
     player.set("gear", snapshot.player.vitals.breath.worn.into());

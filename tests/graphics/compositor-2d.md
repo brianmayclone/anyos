@@ -32,10 +32,14 @@ and one separate manufacturer renderer in either PCI order. A failed adapter,
 duplicate slot, ambiguous roles or a third adapter prevents selection. The
 model leaves display ownership unchanged. A lost renderer must fail the
 inventory recheck before publication. No laptop hardware was tested.
-After initialization, the plugin must export
-`drv_card_v1`, return 1 and report the selected PCI address (including zero).
-The adapter kind, vendor, device and slot must still match the inventory.
-A missing export, unknown address or changed selection rejects the device.
+After initialization the plugin must export `drv_card_v1`, return 1 and
+identify the selected inventory entry (PCI address zero is valid). The
+manufacturer path accepts a single matching vendor and device ID with a
+verified driver even if the driver reports a different or unknown slot.
+With identical cards the reported address must identify the verified card
+exactly. The startup log distinguishes the reported address from the
+inventory BDF. A missing export, unresolved identity or changed selection
+rejects the device.
 Venus is a separate model path requiring explicit `ANYOS_GL=vulkan` or
 `vulkan` in `/System/etc/gl.conf`. It cannot enable physical glass effects.
 If the identity check fails and Venus reports only CPU devices, the desktop
@@ -48,8 +52,13 @@ old device and drops the texture cache. All output still uses readback.
 
 The third readback checks a rectangular upload. A mismatch or readback
 error rejects any device sharing the same update path for full replacement.
-Only a plugin with an independent full upload may continue. A runtime draw
-failure prevents retries on the same target for the life of this compositor.
+Only a plugin with an independent full upload may continue. An explicit driver error
+retires the target for the life of the compositor. A physical card with
+an outstanding request for two seconds allows up to three new probes per target, spaced at
+least 30 seconds apart. Each attempt requires the old worker to leave the
+driver. The desktop continues on the CPU during the delay and probe.
+Failed thread starts count against the same limit. A successful probe
+restores rendering with the newly tested glass program when available.
 
 ## Deadline and retirement
 
@@ -60,7 +69,9 @@ and run `build/deadline --nocapture`. The test uses the real worker and
 submission code. It substitutes a blocking device and models clock and
 pointer events on the calling thread. It measures the longest gap, checks
 that partial and late pixels stay private, and advances the retry clock
-after teardown to ensure the same device is never opened twice.
+after teardown. For a simulated physical card it checks fresh glass pixels
+after each recovery, including after an inventory gap. A fourth prolonged
+stall leaves the desktop on the CPU.
 
 | Mode | Injected event |
 | --- | --- |
@@ -79,8 +90,14 @@ The first desktop frame retains the same deadline for layer upload and drawing.
 The simulated driver takes another 350 ms to close in every case. The 150 ms
 budget covers the combined waits for one frame. It resets at the beginning
 of the next frame. The 250 ms test ceiling allows for scheduling jitter.
-A failed submission retires the entire connection. It cannot deliver a late
-reply to a later frame. A permanently stalled worker keeps its own buffers
+On a physical target the CPU repaints after 150 ms while the worker
+finishes its one outstanding request. The desktop discards the reply.
+If the worker completed successfully in under two seconds and the target
+still matches, it reuses the device and shader, releasing stale texture
+keys before processing fresh uploads. The worker timestamps completion
+so an idle desktop can collect an earlier result later. Every
+`compositor: GPU fallback` or `GPU draw failed` fails a continuous GPU
+run, even if the device resumes successfully. A permanently stalled worker keeps its own buffers
 until process exit and prevents a second owner of the process-wide driver.
 A temporary gap in the adapter inventory does not clear a recorded failure.
 

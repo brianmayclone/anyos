@@ -68,6 +68,32 @@ impl Item {
     }
 }
 
+/// The installer, if this is the live system from the installer medium
+fn installer() -> Option<Item> {
+    const PATH: &str = "/Applications/Installer.app";
+    (fs::stat("/System/live", &mut [0; 7]) == 0).then(|| Item {
+        path: String::from(PATH),
+        name: format!("{}.app", t("Install anyOS")),
+        directory: true,
+        volume: None,
+    })
+}
+
+/// Tell what happens to files that are stored in the live system. The kernel
+/// left the note.
+fn explain_live() {
+    const LOST: &str = "Changes are lost when you turn off the computer.";
+    let (title, text) = match fs::read_to_string("/tmp/.live-changes").as_deref() {
+        Err(_) | Ok("saved") => return,
+        Ok("memory") => ("anyOS without installation", LOST),
+        Ok("nowhere") => ("No place for saved data was found.", LOST),
+        Ok("foreign") => ("The saved data belongs to another version of anyOS.", LOST),
+        Ok("small") => ("The place for saved data is too small.", LOST),
+        Ok(_) => ("The saved data cannot be read.", LOST),
+    };
+    ui::show_notification(t(title), t(text), None, 10_000);
+}
+
 struct Desktop {
     window: ui::Window,
     screen: (u32, u32),
@@ -97,6 +123,7 @@ impl Desktop {
             directory: true,
             volume: None
         }];
+        items.extend(installer());
         for v in volumes::discover_volumes() {
             items.push(Item {
                 path: v.mount_path.clone(),
@@ -487,9 +514,14 @@ fn main() {
     let mut old_files: Option<old_files::Notice> = None;
     // The notification service starts together with the desktop.
     let mut wait = 10;
+    let mut explained = false;
     ui::set_timer(300, move || {
         wait -= 1;
         if wait == 0 {
+            if !explained {
+                explained = true;
+                explain_live();
+            }
             graphics::check();
             visit_drivers::check();
             // They come back if the user deleted them.

@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Network
+
+- **The network no longer stops until a restart.** If a program ended just while the kernel handed out received data in its name, nothing but address lookups arrived afterwards: pages did not load, updates stopped and `dhcp` got no answer. This could happen with every network card and driver. Another thread now takes over, and `dmesg` says so.
+
 ### Sign-in
 
 - After a visit to the rescue account, the sign-in screen remembers the last personal account on computers with several users. (#3134)
@@ -14,6 +18,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- Pasting a long line into a Windows text field with a character limit no longer slows down the window. (#3194)
 - What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, what follows is dropped until you pause for 0.6 seconds, so that the rest of a word does not end up in another window. (#3184)
 
 ### Graphics drivers
@@ -26,7 +31,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. The display changes to such a driver while anyOS runs, and your windows stay open. A new driver starts right away, without a question and without a restart; Device Manager switches it off. A driver that does not work is reset, and anyOS goes back to its standard display, at the latest at the next start. (#3105)
 - Device Manager, Settings, About anyOS and Activity Monitor name the manufacturer's driver and its version, and count the work that the card itself has reported as finished. As long as it has finished nothing, they say so. (#3105)
 - With a manufacturer's Windows driver, the desktop takes the resolution that fits the monitor, and new pictures appear in step with it. (#3105)
-- Windows programs whose window is slightly larger than the screen are shown as full screen, without the menu bar and the Dock. (#3105)
+- Windows and Linux programs whose window is slightly larger than the screen are shown as full screen, without the menu bar and the Dock. (#3105)
+- With a manufacturer's Windows driver, a program is no longer ended when it gives back memory that its graphics card was still about to use. (#3105)
+- Programs are offered ray tracing only if the graphics driver really provides it. Before, Direct3D 12 programs could find no graphics card because of it. (#3105)
 
 ### anyPage
 
@@ -195,6 +202,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A Windows program that asks for its own path with too little room is told so, and does not go on with a shortened path. (#2605)
 - Files that a 64-bit Windows program opens no longer stay open in the programs it starts, unless it asks for that. Opening a folder like a file fails as on Windows. (#2467)
 - Windows programs that wait for changes in a folder with an event, with a routine or in a thread of their own are told about them. Before, only those with a completion port were. (#3150)
+- Windows programs can open a file again through a handle they already have. The setup of paint.net needs this to unpack its files. (#2972)
+- Windows programs accept signatures of software makers that were made with Microsoft’s signing service, such as that of paint.net. (#2972)
+- When a Windows program asks for a message to stay on top, clicking its main window now leaves the message visible and its buttons accessible. (#3206)
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
 - Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
@@ -207,6 +217,16 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The setup of Everything no longer stands still for a minute, and services that report a combined type are seen as running. (#3141)
 - Visual Studio Code and other programs built on Node no longer stop with a TTY error when they are started from the desktop. (#3156)
 - Large 64-bit programs with many processes need much less memory, because the processes share the pages that they do not change. Visual Studio Code and the browser used 2.4 GB instead of 4.7 GB in a test. (#3157)
+- Windows programs get pipes of the size that they ask for. Before, a program that wrote more than 4 KB before reading stood still. Large writes to a pipe arrive complete. (#3183)
+- A Windows program that needs .NET Framework says so when it is missing, and offers the download page. Before, it ended without a word. (#3188)
+- Programs made with Windows Forms measure their texts correctly and can copy to the clipboard. Before, programs like KeePass ended with an error at the start. (#3192)
+- Windows programs with a field for formatted text can save files of every type but .rtf. Before, the dialog only took .txt files. (#3202)
+- The menu and the shortcuts of KeePass and other Windows programs work that create their menu before the window. It also stands above the tool bar again. (#3202)
+- Windows programs can create a text field that starts with a long text, and measure parts of a text with GDI+. KeePass needs both for a new database. (#3202)
+- 64-bit Windows Forms programs no longer end when they show a tooltip, and their menus open right below the menu bar. (#3202)
+- Windows programs that watch over their file dialog learn the chosen file. Before, every Windows Forms program saved under the suggested name in its own folder, and KeePass failed to save. (#3202)
+- Menus and tool bars of Windows programs no longer turn black where nothing changed, and 64-bit Windows Forms programs show their labels, check boxes and buttons with pictures. (#3202)
+- Windows Forms programs show their tabs, and the pages begin below them. (#3202)
 - Installer pages show all choices inside a group box. (#3142)
 - Settings shows the product version of new Windows shortcuts when the program supplies one. Run `wxe apps` to update existing shortcuts. The command also works before the first Windows program starts in a new account. (#3078, #3104)
 - Setups made with Inno Setup, such as those of Git and WinMerge, finish after an administrator has approved them. Before, they stopped with "CallSpawnServer: Unexpected response". (#3155)
@@ -237,9 +257,16 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Forger
 
+- Pike dart from cover in deep lakes and leave ripples when chasing small fish near the surface. You can still catch them with a rod. (#2303)
+- Snakes bask in the desert by day and scorpions roam at night. Both warn before striking. A laboratory bandage lets you start healing again. Multiplayer hosts and guests must update together to protocol 47. Existing worlds still load. (#2303)
 - Rain makes grass, earth, sand, wood, brick and cloth darker instead of paler. Metal, clay and ice keep their colour. With a card for 3D, drops stand on window panes. (#2303)
 - With a strong card for 3D, puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains and blue shade there. (#2303)
 - The edges of snow are round. (#2303)
+- With a strong card for 3D, sunbeams fall through leaves and dust, clouds cast shadows that wander over the land, shadows are dark right below feet, stones and blades of grass and get softer further away, and the air trembles over hot sand. Leaves tumble out of the trees and glow when the sun stands behind them, the wind carries sand over the dunes, embers rise from fires, and dust lights up in the sun. Settings have a page "Effects" where each can be switched off, and a card that falls below 50 pictures per second gets less of it by itself. Nothing changes on weaker devices and in the browser. (#2303)
+- With a strong card for 3D, trunks have real bark: deep furrows on oaks, scales on spruces, moss on the shady side and pale lichen. (#2303)
+- With a strong card for 3D, oaks and spruces have grown anew: trunks that fork into boughs, small leaves with the sky between them, hanging twigs of needles, and no two trees alike. (#2303)
+- With a strong card for 3D, fallen leaves and ferns cover the ground of woods, high grass stands in clumps on meadows, and colours are deeper, without a pale veil. The page "Effects" of the settings turns each off. (#2303)
+- People and animals follow the slope they stand on, with every foot on the ground. Before, they stood level on a hillside. (#2303)
 - Heads, wings and tails of animals no longer stick in walls. (#2303)
 - The dial of the radiation counter shows only while the counter is in the hand or measures something. (#2303)
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)

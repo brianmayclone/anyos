@@ -3,14 +3,20 @@
 //! RamFS — in-memory filesystem with inode-based storage.
 //!
 //! Used as the writable upper layer for OverlayFS when booting from CD-ROM.
-//! All data lives in kernel heap memory and is lost on reboot.
+//! All data lives in kernel heap memory and is lost on reboot. The layer has a
+//! limit, and a full one answers NoSpace instead of taking the kernel's memory.
+//! Names are compared without regard to case, as in the ISO below it.
 
 use crate::fs::file::{DirEntry, FileType};
 use crate::fs::vfs::FsError;
-use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+/// What a node costs besides its name and its content
+const NODE_COST: usize = 256;
+/// A growing file gets at most this much in advance.
+const MAX_AHEAD: usize = 16 << 20;
 
 /// A single node (file or directory) in the RamFS.
 struct RamNode {
@@ -19,225 +25,250 @@ struct RamNode {
     data: Vec<u8>,
     /// Directory children: (name, inode_index).
     children: Vec<(String, u32)>,
+    /// No name leads here any more. Open files may still use the content.
+    unlinked: bool,
+    /// The memory is given back. The number is never used again, because caches
+    /// may still know the file by it.
+    free: bool,
 }
 
 /// In-memory filesystem. Inode 0 is always the root directory.
 pub struct RamFs {
     nodes: Vec<RamNode>,
+    /// Nodes that `reclaim` has to look at
+    unlinked: usize,
+    used: usize,
+    limit: usize,
 }
 
 impl RamFs {
-    /// Create a new RamFS with an empty root directory.
-    pub fn new() -> Self {
+    /// An empty root directory that may grow to `limit` bytes.
+    pub fn new(limit: usize) -> Self {
         let root = RamNode {
             file_type: FileType::Directory,
             data: Vec::new(),
             children: Vec::new(),
+            unlinked: false,
+            free: false,
         };
-        RamFs { nodes: vec![root] }
+        RamFs { nodes: vec![root], unlinked: 0, used: 0, limit }
     }
 
-    /// Allocate a new inode and return its index.
-    fn alloc_node(&mut self, file_type: FileType) -> u32 {
-        let idx = self.nodes.len() as u32;
+    pub fn used(&self) -> usize {
+        self.used
+    }
+
+    /// Whether `reclaim` may find something.
+    pub fn has_unlinked(&self) -> bool {
+        self.unlinked != 0
+    }
+
+    fn node(&self, inode: u32) -> Result<&RamNode, FsError> {
+        self.nodes.get(inode as usize).filter(|node| !node.free).ok_or(FsError::NotFound)
+    }
+
+    fn node_mut(&mut self, inode: u32) -> Result<&mut RamNode, FsError> {
+        self.nodes.get_mut(inode as usize).filter(|node| !node.free).ok_or(FsError::NotFound)
+    }
+
+    fn directory(&self, inode: u32) -> Result<&RamNode, FsError> {
+        let node = self.node(inode)?;
+        if node.file_type != FileType::Directory {
+            return Err(FsError::NotADirectory);
+        }
+        Ok(node)
+    }
+
+    fn file_mut(&mut self, inode: u32) -> Result<&mut RamNode, FsError> {
+        let node = self.node_mut(inode)?;
+        if node.file_type == FileType::Directory {
+            return Err(FsError::IsADirectory);
+        }
+        Ok(node)
+    }
+
+    /// A new node without a name
+    fn alloc_node(&mut self, file_type: FileType) -> Result<u32, FsError> {
+        if self.used + NODE_COST > self.limit {
+            return Err(FsError::NoSpace);
+        }
+        self.nodes.try_reserve(1).map_err(|_| FsError::NoSpace)?;
         self.nodes.push(RamNode {
             file_type,
             data: Vec::new(),
             children: Vec::new(),
+            unlinked: true,
+            free: false,
         });
-        idx
+        self.used += NODE_COST;
+        self.unlinked += 1;
+        Ok((self.nodes.len() - 1) as u32)
+    }
+
+    fn child(node: &RamNode, name: &str) -> Option<usize> {
+        node.children.iter().position(|(n, _)| n.eq_ignore_ascii_case(name))
+    }
+
+    /// Give a node without a name one.
+    pub fn attach(&mut self, parent_inode: u32, name: &str, inode: u32) -> Result<(), FsError> {
+        if Self::child(self.directory(parent_inode)?, name).is_some() {
+            return Err(FsError::AlreadyExists);
+        }
+        if self.used + name.len() > self.limit {
+            return Err(FsError::NoSpace);
+        }
+        let mut own = String::new();
+        own.try_reserve_exact(name.len()).map_err(|_| FsError::NoSpace)?;
+        own.push_str(name);
+        let parent = &mut self.nodes[parent_inode as usize];
+        parent.children.try_reserve(1).map_err(|_| FsError::NoSpace)?;
+        parent.children.push((own, inode));
+        self.used += name.len();
+        self.nodes[inode as usize].unlinked = false;
+        self.unlinked -= 1;
+        Ok(())
+    }
+
+    /// Take the name away from a file or directory, which stays usable.
+    pub fn detach(&mut self, parent_inode: u32, name: &str) -> Result<u32, FsError> {
+        let pos = Self::child(self.directory(parent_inode)?, name).ok_or(FsError::NotFound)?;
+        let (old, inode) = self.nodes[parent_inode as usize].children.remove(pos);
+        self.used -= old.len();
+        self.nodes[inode as usize].unlinked = true;
+        self.unlinked += 1;
+        Ok(inode)
+    }
+
+    /// Free everything without a name that `in_use` does not claim.
+    pub fn reclaim(&mut self, in_use: impl Fn(u32) -> bool) {
+        if self.unlinked == 0 {
+            return;
+        }
+        let mut waiting: Vec<u32> = (0..self.nodes.len() as u32)
+            .filter(|&i| self.nodes[i as usize].unlinked && !self.nodes[i as usize].free)
+            .collect();
+        while let Some(inode) = waiting.pop() {
+            // What was in a deleted directory has lost its name, too.
+            let children = core::mem::take(&mut self.nodes[inode as usize].children);
+            for (name, child) in children {
+                self.used -= name.len();
+                self.nodes[child as usize].unlinked = true;
+                self.unlinked += 1;
+                waiting.push(child);
+            }
+            if in_use(inode) {
+                continue;
+            }
+            let node = &mut self.nodes[inode as usize];
+            self.used -= NODE_COST - core::mem::size_of::<RamNode>() + node.data.capacity();
+            node.data = Vec::new();
+            node.free = true;
+            self.unlinked -= 1;
+        }
     }
 
     /// Resolve a path to (inode, file_type, size). Path must start with "/".
     pub fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
-        let path = path.trim_start_matches('/');
-        if path.is_empty() {
-            return Ok((0, FileType::Directory, 0));
+        let mut inode = 0u32;
+        for component in path.split('/').filter(|s| !s.is_empty()) {
+            let node = self.directory(inode)?;
+            inode = node.children[Self::child(node, component).ok_or(FsError::NotFound)?].1;
         }
-
-        let mut current = 0u32; // root inode
-        let components: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-
-        for (idx, component) in components.iter().enumerate() {
-            let node = self.nodes.get(current as usize).ok_or(FsError::NotFound)?;
-            if node.file_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            let child = node
-                .children
-                .iter()
-                .find(|(name, _)| name == component)
-                .ok_or(FsError::NotFound)?;
-            current = child.1;
-
-            if idx == components.len() - 1 {
-                let n = &self.nodes[current as usize];
-                let size = n.data.len() as u64;
-                return Ok((current, n.file_type, size));
-            }
-        }
-
-        Err(FsError::NotFound)
-    }
-
-    /// Look up a single entry inside a directory inode.
-    pub fn lookup_in_dir(
-        &self,
-        dir_inode: u32,
-        name: &str,
-    ) -> Result<(u32, FileType, u64), FsError> {
-        let node = self
-            .nodes
-            .get(dir_inode as usize)
-            .ok_or(FsError::NotFound)?;
-        if node.file_type != FileType::Directory {
-            return Err(FsError::NotADirectory);
-        }
-        let child = node
-            .children
-            .iter()
-            .find(|(n, _)| n == name)
-            .ok_or(FsError::NotFound)?;
-        let child_node = &self.nodes[child.1 as usize];
-        Ok((child.1, child_node.file_type, child_node.data.len() as u64))
+        let node = self.node(inode)?;
+        Ok((inode, node.file_type, node.data.len() as u64))
     }
 
     /// Read bytes from a file at the given offset.
     pub fn read_file(&self, inode: u32, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
-        let node = self.nodes.get(inode as usize).ok_or(FsError::NotFound)?;
+        let node = self.node(inode)?;
         if node.file_type == FileType::Directory {
             return Err(FsError::IsADirectory);
         }
-        let data = &node.data;
-        if offset as usize >= data.len() {
+        if offset >= node.data.len() as u64 {
             return Ok(0); // EOF
         }
-        let start = offset as usize;
-        let available = data.len() - start;
-        let to_copy = buf.len().min(available);
-        buf[..to_copy].copy_from_slice(&data[start..start + to_copy]);
-        Ok(to_copy)
+        let data = &node.data[offset as usize..];
+        let count = buf.len().min(data.len());
+        buf[..count].copy_from_slice(&data[..count]);
+        Ok(count)
+    }
+
+    /// Make room for `len` bytes, with some in advance if the limit allows it.
+    fn grow(&mut self, inode: u32, len: usize) -> Result<(), FsError> {
+        let left = self.limit.saturating_sub(self.used);
+        let data = &mut self.file_mut(inode)?.data;
+        let before = data.capacity();
+        if len <= before {
+            return Ok(());
+        }
+        let ahead = len.max((before * 2).min(len.saturating_add(MAX_AHEAD)));
+        let enough = [ahead, len].into_iter().any(|want| {
+            want - before <= left && data.try_reserve_exact(want - data.len()).is_ok()
+        });
+        let after = data.capacity();
+        self.used += after - before;
+        if enough { Ok(()) } else { Err(FsError::NoSpace) }
     }
 
     /// Write bytes to a file at the given offset, extending the file if needed.
     /// Returns new size.
     pub fn write_file(&mut self, inode: u32, offset: u64, buf: &[u8]) -> Result<u64, FsError> {
-        let node = self
-            .nodes
-            .get_mut(inode as usize)
-            .ok_or(FsError::NotFound)?;
-        if node.file_type == FileType::Directory {
-            return Err(FsError::IsADirectory);
+        let start = usize::try_from(offset).map_err(|_| FsError::NoSpace)?;
+        let end = start.checked_add(buf.len()).ok_or(FsError::NoSpace)?;
+        self.grow(inode, end)?;
+        let data = &mut self.file_mut(inode)?.data;
+        if end > data.len() {
+            data.resize(end, 0);
         }
-        let start = offset as usize;
-        let end = start + buf.len();
-        // Extend file if writing beyond current size
-        if end > node.data.len() {
-            node.data.resize(end, 0);
-        }
-        node.data[start..end].copy_from_slice(buf);
-        Ok(node.data.len() as u64)
+        data[start..end].copy_from_slice(buf);
+        Ok(data.len() as u64)
     }
 
-    /// Create a file in a directory. Returns the new file's inode.
-    pub fn create_file(&mut self, parent_inode: u32, name: &str) -> Result<u32, FsError> {
-        // Check parent is a directory and name doesn't already exist
-        {
-            let parent = self
-                .nodes
-                .get(parent_inode as usize)
-                .ok_or(FsError::NotFound)?;
-            if parent.file_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            if parent.children.iter().any(|(n, _)| n == name) {
-                return Err(FsError::AlreadyExists);
-            }
-        }
-        let new_inode = self.alloc_node(FileType::Regular);
-        let parent = &mut self.nodes[parent_inode as usize];
-        parent.children.push((String::from(name), new_inode));
-        Ok(new_inode)
+    /// A new file without a name, `size` bytes long and filled by `fill`.
+    pub fn new_file(
+        &mut self,
+        size: usize,
+        fill: impl FnOnce(&mut [u8]) -> Result<(), FsError>,
+    ) -> Result<u32, FsError> {
+        let inode = self.alloc_node(FileType::Regular)?;
+        self.grow(inode, size)?;
+        let data = &mut self.file_mut(inode)?.data;
+        data.resize(size, 0);
+        fill(data)?;
+        Ok(inode)
     }
 
-    /// Create a subdirectory. Returns the new directory's inode.
-    pub fn create_dir(&mut self, parent_inode: u32, name: &str) -> Result<u32, FsError> {
-        {
-            let parent = self
-                .nodes
-                .get(parent_inode as usize)
-                .ok_or(FsError::NotFound)?;
-            if parent.file_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            if parent.children.iter().any(|(n, _)| n == name) {
-                return Err(FsError::AlreadyExists);
-            }
+    /// Create a file or directory in a directory. Returns its inode.
+    pub fn create(&mut self, parent_inode: u32, name: &str, file_type: FileType) -> Result<u32, FsError> {
+        if Self::child(self.directory(parent_inode)?, name).is_some() {
+            return Err(FsError::AlreadyExists);
         }
-        let new_inode = self.alloc_node(FileType::Directory);
-        let parent = &mut self.nodes[parent_inode as usize];
-        parent.children.push((String::from(name), new_inode));
-        Ok(new_inode)
+        let inode = self.alloc_node(file_type)?;
+        self.attach(parent_inode, name, inode)?;
+        Ok(inode)
     }
 
     /// Ensure a full directory path exists, creating intermediate dirs as needed.
     /// Returns the inode of the deepest directory.
     pub fn ensure_dir_path(&mut self, path: &str) -> Result<u32, FsError> {
-        let path = path.trim_start_matches('/').trim_end_matches('/');
-        if path.is_empty() {
-            return Ok(0); // root
-        }
         let mut current = 0u32;
-        for component in path.split('/') {
-            if component.is_empty() {
-                continue;
-            }
-            let node = &self.nodes[current as usize];
-            if let Some(child) = node.children.iter().find(|(n, _)| n == component) {
-                current = child.1;
-            } else {
-                let new_inode = self.alloc_node(FileType::Directory);
-                self.nodes[current as usize]
-                    .children
-                    .push((String::from(component), new_inode));
-                current = new_inode;
-            }
+        for component in path.split('/').filter(|s| !s.is_empty()) {
+            let node = self.directory(current)?;
+            current = match Self::child(node, component) {
+                Some(pos) => node.children[pos].1,
+                None => self.create(current, component, FileType::Directory)?,
+            };
         }
+        self.directory(current)?;
         Ok(current)
-    }
-
-    /// Store a complete file (create path + write data). Used for copy-on-write.
-    pub fn store_file(&mut self, path: &str, data: &[u8]) -> Result<u32, FsError> {
-        let (parent_path, filename) = split_path(path)?;
-        let parent_inode = self.ensure_dir_path(parent_path)?;
-
-        // If file already exists in this dir, overwrite its data
-        {
-            let parent = &self.nodes[parent_inode as usize];
-            if let Some(existing) = parent.children.iter().find(|(n, _)| n == filename) {
-                let inode = existing.1;
-                self.nodes[inode as usize].data = Vec::from(data);
-                return Ok(inode);
-            }
-        }
-
-        let new_inode = self.alloc_node(FileType::Regular);
-        self.nodes[new_inode as usize].data = Vec::from(data);
-        self.nodes[parent_inode as usize]
-            .children
-            .push((String::from(filename), new_inode));
-        Ok(new_inode)
     }
 
     /// List directory entries.
     pub fn read_dir(&self, inode: u32) -> Result<Vec<DirEntry>, FsError> {
-        let node = self.nodes.get(inode as usize).ok_or(FsError::NotFound)?;
-        if node.file_type != FileType::Directory {
-            return Err(FsError::NotADirectory);
-        }
+        let node = self.directory(inode)?;
         let mut entries = Vec::new();
         for (name, child_idx) in &node.children {
-            let child = &self.nodes[*child_idx as usize];
+            let child = self.node(*child_idx)?;
             entries.push(DirEntry {
                 atime: 0,
                 mtime_nsec: 0,
@@ -255,59 +286,15 @@ impl RamFs {
         Ok(entries)
     }
 
-    /// Delete a file or directory by name from a parent directory.
-    pub fn delete(&mut self, parent_inode: u32, name: &str) -> Result<(), FsError> {
-        let parent = self
-            .nodes
-            .get_mut(parent_inode as usize)
-            .ok_or(FsError::NotFound)?;
-        if parent.file_type != FileType::Directory {
-            return Err(FsError::NotADirectory);
-        }
-        let pos = parent
-            .children
-            .iter()
-            .position(|(n, _)| n == name)
-            .ok_or(FsError::NotFound)?;
-        // Note: we don't reclaim the inode slot (it stays allocated but unreachable).
-        // For a RAM overlay that lives only until reboot, this is acceptable.
-        parent.children.remove(pos);
-        Ok(())
-    }
-
     /// Truncate a file to zero length.
     pub fn truncate_file(&mut self, inode: u32) -> Result<(), FsError> {
-        let node = self
-            .nodes
-            .get_mut(inode as usize)
-            .ok_or(FsError::NotFound)?;
-        if node.file_type == FileType::Directory {
-            return Err(FsError::IsADirectory);
-        }
-        node.data.clear();
+        let data = core::mem::take(&mut self.file_mut(inode)?.data);
+        self.used -= data.capacity();
         Ok(())
     }
 
     /// Get file size.
     pub fn file_size(&self, inode: u32) -> Result<u64, FsError> {
-        let node = self.nodes.get(inode as usize).ok_or(FsError::NotFound)?;
-        Ok(node.data.len() as u64)
-    }
-
-    /// Check if a path exists.
-    pub fn exists(&self, path: &str) -> bool {
-        self.lookup(path).is_ok()
-    }
-}
-
-/// Split "/System/hello.txt" into ("System", "hello.txt").
-fn split_path(path: &str) -> Result<(&str, &str), FsError> {
-    let path = path.trim_start_matches('/');
-    if path.is_empty() {
-        return Err(FsError::InvalidPath);
-    }
-    match path.rfind('/') {
-        Some(pos) => Ok((&path[..pos], &path[pos + 1..])),
-        None => Ok(("", path)),
+        Ok(self.node(inode)?.data.len() as u64)
     }
 }

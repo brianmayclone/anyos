@@ -329,6 +329,6 @@ static uint32_t legacy_message(Bytes input, const uint8_t digest[20], const Auth
             return AUTH_BAD_CHAIN;
         root = newer;
     }
-    const Certificate *chain[] = {&leaf, &issuer, &root};
-    return store->record && !store->record(store->context, chain, &info, at, 0) ? AUTH_NO_MEMORY : 0;
+    const Certificate *chain[AUTH_CHAIN] = {&leaf, &issuer, &root};
+    return store->record && !store->record(store->context, chain, &info, at, AUTH_MICROSOFT) ? AUTH_NO_MEMORY : 0;
 }

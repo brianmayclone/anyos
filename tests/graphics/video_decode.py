@@ -17,7 +17,8 @@ from common_base import ROOT, overlay
 from guest_probe import build_probe
 from linux_gui import boot
 from run import check, guest_diagnostics
-from video_samples import reference_avc_headers, reference_hevc_headers, samples, wpp_samples, open_gop
+from video_samples import (avc_chain, open_gop, reference_avc_headers, reference_hevc_headers,
+                           samples, wpp_samples)
 
 
 def run(args, work):
@@ -32,11 +33,12 @@ def run(args, work):
     check(b"vkUpdateVideoSessionParametersKHR" in binary and b"vkCreateVideoSessionParametersKHR" in binary,
           "Native probe lacks session parameter setup")
     windows = work / "video11.exe"
-    subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
+    output_model = work / "voutput.exe"
+    subprocess.run(["bash", HERE / "build-windows-video.sh", windows, output_model], check=True, cwd=HERE)
     disk = work / "video.qcow2"
     files, geometry = samples(work)
     parser_only = wpp_samples(work)
-    clips = open_gop(work)
+    clips = avc_chain(work) + open_gop(work)
     pps, sps = reference_avc_headers(work / "avc.mp4")
     pps_line = "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}".format(*pps)
     sps_line = ("VIDEO AVC SPS level={} refs={} frame={} poc={} right={} bottom={} "
@@ -46,13 +48,19 @@ def run(args, work):
          "tick={} scale={} qp={} weighted={}").format(name, *reference_hevc_headers(work / f"{name}.mp4"))
         for name in ("hevc", "main10")
     ]
-    overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
+    extra = [(output_model, "/System/bin/voutput.exe")]
+    if args.service:
+        import video_icd
+        diagnostic = video_icd.build(work / "service", work)
+        extra.extend(video_icd.cpu_fixture(diagnostic.parent))
+        extra.append((diagnostic, "/System/bin/graphics-video.exe"))
+    overlay(base, disk, [*extra, (native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
                          *files, *parser_only, *clips])
     args.output.mkdir(parents=True, exist_ok=True)
     with boot(args, disk, fresh=True, cpus=2) as guest:
         inventory = guest.command("videodecode --samples")
         (args.output / "native.log").write_bytes(inventory)
-        for name in ("avc", "hevc", "main10", "og8", "og10"):
+        for name in ("avc", "hevc", "main10", "avcp", "og8", "og10"):
             rejected = guest.command(f"videodecode --verify-{name} 10005:0001", expected_status=1)
             (args.output / f"{name}-negative.log").write_bytes(rejected)
             check(f"PROOF {name} error=no matching hardware adapter decoded=0".encode() in rejected
@@ -60,10 +68,29 @@ def run(args, work):
                   and b"decoded=1" not in rejected and b" PASS" not in rejected,
                   f"{name} submission did not reject software")
         guest.command("wxe setup")
+        if args.service:
+            video_icd.check_guest(guest, args.output, diagnostic)
+        model = guest.command("wxe run /system/bin/voutput.exe")
+        (args.output / "output-model.log").write_bytes(model)
+        check(b"VIDEO11 array model PASS decoded=0" in model, "Missing D3D11 array readback model")
+        check(b"VIDEO11 AVC replay model PASS decoded=0" in model, "Missing AVC replay check")
+        check(b"VIDEO11 HEVC array and P010 pitch model PASS decoded=0" in model,
+              "Missing HEVC reference, array or P010 pitch check")
+        check(b"VIDEO11 adapter model PASS decoded=0" in model, "Missing DXGI identity model")
+        check(b"VIDEO11 clear configuration model PASS decoded=0" in model, "Missing D3D11 config model")
+        check(b"VIDEO11 submission model PASS decoded=0" in model, "Missing D3D11 submission model")
+        check(b"VIDEO11 readback model PASS decoded=0" in model, "Missing D3D11 readback model")
+        check(b"VIDEO11 output model PASS decoded=0" in model, "Missing D3D11 output view model")
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
         (args.output / "wxe.log").write_bytes(d3d)
     check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2" in inventory,
           "Guest did not verify AVC and HEVC packet layout")
+    check(b"VIDEO AVC chain frames=19 wraps=1 decoded=0" in inventory,
+          "Missing AVC reference chain and frame number wrap check")
+    check(b"VIDEO AVC staging frames=19 modes=2 omitted=rejected decoded=0" in inventory,
+          "Missing AVC staging and omitted transfer checks")
+    check(b"VIDEO AVC queue frames=19 modes=2 decoded=0" in inventory,
+          "Missing AVC queue completion, timeout and readback failure checks")
     for name in ("og8", "og10"):
         marker = f"VIDEO GOP {name} continuous=0 seek=3 eos=3 decoded=0".encode("ascii")
         check(marker in inventory, f"Missing open GOP output check for {name}")
@@ -72,8 +99,12 @@ def run(args, work):
               f"Missing open GOP presentation order check for {name}")
         comparison = f"VIDEO comparison model {name} frames=13 samples={13 * 128 * 96 * 3 // 2} decoded=0"
         check(comparison.encode("ascii") in inventory, f"Missing HEVC clip comparison for {name}")
+        check(f"VIDEO DXVA HEVC {name} refs=matched decoded=0".encode() in inventory,
+              f"Missing DXVA reference table check for {name}")
         staging = f"VIDEO staging model {name} frames=13 decoded=0".encode("ascii")
         check(staging in inventory, f"Missing HEVC staged comparison for {name}")
+        coincident = f"VIDEO coincident model {name} frames=13 decoded=0".encode("ascii")
+        check(coincident in inventory, f"Missing HEVC coincident comparison for {name}")
         queue = f"VIDEO queue model {name} consumed=13 timeout=stopped decoded=0".encode("ascii")
         check(queue in inventory, f"Missing HEVC queue model for {name}")
         command = f"VIDEO command model {name} pictures=13 skipped=3 scope=checked serial=checked decoded=0".encode("ascii")
@@ -143,7 +174,8 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("--package", type=Path, help="new directory for the tested native program, IDR fixtures and HEVC clips")
+    cli.add_argument("--service", action="store_true", help="also test the diagnostic Windows graphics service")
+    cli.add_argument("--package", type=Path, help="new directory for the tested native program, IDR fixtures and AVC/HEVC clips")
     cli.add_argument("--qemu", default="qemu-system-x86_64")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     with tempfile.TemporaryDirectory() as tmp:

@@ -1321,8 +1321,8 @@ pub(super) fn make_directory(name: &str, requested: Option<u16>) -> Result<u64, 
             .max_by_key(|(root, _, _)| root.len()).map(|(_, kind, _)| kind);
         if !matches!(kind, Some("exfat")) { return Err(50); }
     }
-    let mode = requested.or(inherited);
-    match vfs::mkdir_with_mode(&path, mode) {
+    let (requested, mode) = places::mode_of_new(&path, requested, inherited);
+    match places::make(&path, mode) {
         Ok(()) => {
             // The account of installations gets what root closes.
             if let Some(mode) = requested.filter(|&mode| mode != 0xfff && crate::task::scheduler::current_thread_is_root()) {

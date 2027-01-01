@@ -42,12 +42,16 @@ typedef struct {
     uint32_t others;  // out: number of signatures beside the first one
     uint32_t checked; // out: the one that was accepted
 } AuthChoice;
+// Signer, one or two authorities and the root. A shorter chain ends with NULL.
+enum { AUTH_CHAIN = 4 };
+// The kind of root: Microsoft's of 2010 and before, that of 2011, or another one.
+enum { AUTH_MICROSOFT, AUTH_MICROSOFT_2011, AUTH_VENDOR };
 typedef struct {
     Bytes root;
     AuthTime now;
     Bytes root_crl, signing_crl, timestamp_crl;
     // Called only on success, before the input buffers are released.
-    int (*record)(void *, const AuthCertificate *const [3], const Signer *, AuthTime, int application_root);
+    int (*record)(void *, const AuthCertificate *const [AUTH_CHAIN], const Signer *, AuthTime, int root_kind);
     void *context;
     Bytes root2011, root2011_crl, signing2011_crl;
     // Accept the profiles of authenticode_legacy.h and authenticode_vendor.h.

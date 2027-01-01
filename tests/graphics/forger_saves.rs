@@ -511,3 +511,17 @@ fn an_old_campaign_keeps_its_original_land() {
         assert!(back.story.is_some());
     }
 }
+
+#[test]
+fn desert_recovery_survives_reload_and_treatment() {
+    let summary = save::create_world("Dunes", 42, true).unwrap();
+    let mut snapshot = load_world(&summary.id).unwrap();
+    assert_eq!(snapshot.player.vitals.recovering, 0.0);
+    snapshot.player.vitals.strike(12.0, survival::Cause::Snake);
+    assert!(save_world_snapshot(&snapshot));
+    let mut again = load_world(&summary.id).unwrap();
+    assert_eq!(again.player.vitals.recovering, 12.0);
+    again.player.vitals.treat(block::BANDAGE, survival::food(block::BANDAGE).unwrap());
+    assert!(save_world_snapshot(&again));
+    assert_eq!(load_world(&summary.id).unwrap().player.vitals.recovering, 0.0);
+}

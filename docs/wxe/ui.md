@@ -1136,7 +1136,7 @@ with their container (they are hidden).
 
 Its digits and the decimal key arrive as `VK_NUMPAD0` to `VK_NUMPAD9` and
 `VK_DECIMAL`, with their scan codes and the character of the keyboard layout.
-Num Lock is `VK_NUMLOCK`. On PE32+, `GetKeyState` and `GetKeyboardState`
+Num Lock is `VK_NUMLOCK`. On PE32 and PE32+, `GetKeyState` and `GetKeyboardState`
 report its toggle state. While it is off, the keys are cursor keys. On a US layout
 the slash of the number pad is reported as the slash of the main block.
 `windows_numpad.c` checks the codes with key presses in a guest.
@@ -1164,8 +1164,8 @@ a guard on each side. Other failures exit with 256 plus the source line.
 On 29 December 2026 both programs received the expected input on clean
 `6fe6ecbe7f40` (0.6.8375, offline, four vCPUs, 4 GiB). PE32+ exited 0.
 PE32 exited 15, with at least one mismatch in every group. The PE32
-implementation in `win32/messages.c` returns the down bit but discards
-the toggle bit. `win32/window_misc32.h` also builds each array byte from
+implementation in `win32/messages.c` returned the down bit but discarded
+the toggle bit. `win32/window_misc32.h` also built each array byte from
 the down state alone. Scroll Lock and Word were outside this test (#1090, #2658).
 
 ### Scroll Lock delivery and toggle bits
@@ -1203,10 +1203,46 @@ and two releases for each lock key and all eight correct translations.
 On the same clean build, T20247 exited 81. Both Num Lock presses and
 releases mapped to 0x90, and the K release ended the test. The native
 window received two presses and two releases with code 0x46. None
-mapped to `VK_SCROLL` (0x91). The translator has an explicit entry for
+mapped to `VK_SCROLL` (0x91). The translator then had an explicit entry for
 0x45 and none for 0x46. This reproduces a translation gap in isolation.
 The native probe does not exercise the Windows message queue or show
 whether adding the mapping would also correct the toggle bits.
+
+### Lock-key retest on 1 January 2027
+
+All four Windows probes exited 0 on the same offline QEMU guest
+(`5647ae911d`, kernel 0.6.10572, PS/2 translated set 1). In PE32 and
+PE32+, the Caps Lock and Num Lock probes passed all five snapshots,
+including uppercase and lowercase K and the keypad 7/Home transition.
+The Scroll Lock probes received both down/up pairs and both Num Lock
+controls. `GetKeyState` and `GetKeyboardState` agreed on all three
+toggle bits. Scroll Lock returned to its initial state after the second
+press (#2658, #2659).
+
+Each marker received two separate key presses with a 50 ms hold.
+This run did not exercise held-key repeat, Break, physical keyboards,
+LEDs or Word.
+
+### Down and toggle bits on the same key
+
+Build with `bash tests/compat/build-pe-numpad.sh held32.exe held64.exe held`
+and the same MinGW headers. Start with Caps Lock off and Num Lock on.
+At `LOCK_CAPS_ON` and `LOCK_CAPS_OFF`, press Caps Lock. At `LOCK_NUM_OFF`
+and `LOCK_NUM_ON`, press Num Lock. For each press, wait for
+`LOCK_RELEASE` before releasing that key. Do not send K or keypad 7.
+With QMP, use separate `input-send-event` calls for the two edges.
+
+After each key message the probe checks the sign and low bit of
+`GetKeyState`, the corresponding byte of `GetKeyboardState` and guards
+around its 256-byte array. For each lock, bits 0 and 1 of the result
+record discrepancies in the two calls on press, bits 2 and 3 on release.
+Num Lock uses the upper nibble. A guard or protocol failure exits with
+256 plus the source line.
+
+On 1 January 2027 both probes exited 0 on a fresh offline overlay of
+`5647ae911d` with emulated PS/2 input. Each issued four release requests.
+This checks individual transitions, including a key held down while its
+toggle bit is clear. It does not test auto-repeat (#2658).
 
 ## Pointer of games
 

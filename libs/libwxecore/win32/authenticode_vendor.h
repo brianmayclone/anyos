@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Authenticode of other vendors than Microsoft: SHA-256 digests, a chain of
-// signer, authority and one of the pinned public roots, and as the time either
-// a PKCS#9 countersignature or an RFC 3161 token. Everything is verified: file,
+// signer, one or two authorities and one of the pinned public roots, and as the
+// time either a PKCS#9 countersignature or an RFC 3161 token. Everything is verified: file,
 // signer, time and both chains. Without a time the chain has to be valid today.
 // A root counts only by its pinned SHA-256 fingerprint, wherever its bytes come
 // from. A caller that wants a revocation check gives a function for it. As by
@@ -21,6 +21,10 @@ static const uint8_t vendor_roots[][32] = {
     // GlobalSign Root CA - R6
     {0x2c, 0xab, 0xea, 0xfe, 0x37, 0xd0, 0x6c, 0xa2, 0x2a, 0xba, 0x73, 0x91, 0xc0, 0x03, 0x3d, 0x25,
      0x98, 0x29, 0x52, 0xc4, 0x53, 0x64, 0x73, 0x49, 0x76, 0x3a, 0x3a, 0xb5, 0xad, 0x6c, 0xcf, 0x69},
+    // Microsoft Identity Verification Root Certificate Authority 2020, which
+    // signs for other vendors only
+    {0x53, 0x67, 0xf2, 0x0c, 0x7a, 0xde, 0x0e, 0x2b, 0xca, 0x79, 0x09, 0x15, 0x05, 0x6d, 0x08, 0x6b,
+     0x72, 0x0c, 0x33, 0xc1, 0xfa, 0x2a, 0x26, 0x61, 0xac, 0xf7, 0x87, 0xe3, 0x29, 0x2e, 0x12, 0x70},
 };
 
 static int vendor_root_certificate(Bytes encoded, Bytes subject, Certificate *root) {
@@ -34,15 +38,18 @@ static int vendor_root_certificate(Bytes encoded, Bytes subject, Certificate *ro
     return 0;
 }
 
+// The certificates of a message, and those of the file for its time token.
+typedef struct {
+    Bytes own, file;
+} Bags;
+
 // Files rarely carry the root itself, so the list of the system has it, too.
-static int vendor_root(Bytes bag, Bytes subject, const AuthStore *store, Certificate *root) {
+static int vendor_root(Bags bags, Bytes subject, const AuthStore *store, Certificate *root) {
     Bytes encoded;
-    while (bag.n) {
-        if (!der(&bag, 0x30, NULL, &encoded))
-            break; // The attribute certificate of a time token
+    // A bag may end with the attribute certificate of a time token.
+    while (der(&bags.own, 0x30, NULL, &encoded) || der(&bags.file, 0x30, NULL, &encoded))
         if (vendor_root_certificate(encoded, subject, root))
             return 1;
-    }
     for (uint32_t i = 0; store->anchor && (encoded = store->anchor(i)).n; i++)
         if (vendor_root_certificate(encoded, subject, root))
             return 1;
@@ -54,20 +61,56 @@ static int vendor_issued(const Certificate *child, const Certificate *parent) {
            verify_authority(parent, child->tbs, child->algorithm, child->signature);
 }
 
-// 0, or the reason why the chain does not hold. An authority with two keys
-// appears twice, so every certificate with the right name gets its try.
-static uint32_t vendor_chain(Bytes leaf, Bytes bag, const AuthStore *store, AuthTime at,
-                             int timestamp, Certificate chain[3]) {
+// Whether a certificate that legacy_usage() accepted may have another authority
+// below it: its path length is absent or at least one.
+static int above_authority(const Certificate *cert) {
+    for (Bytes extensions = cert->extensions; extensions.n;) {
+        Bytes ext, id, value, body, length;
+        if (!der(&extensions, 0x30, &ext, NULL) || !oid(&ext, &id))
+            return 0;
+        if (id.n != 3 || id.p[0] != 85 || id.p[1] != 29 || id.p[2] != 19)
+            continue;
+        return (ext.n && (*ext.p != 1 || der(&ext, 1, NULL, NULL))) && der(&ext, 4, &value, NULL) &&
+               der(&value, 0x30, &body, NULL) && der(&body, 1, NULL, NULL) &&
+               (!body.n || (der(&body, 2, &length, NULL) && (length.n > 1 || (length.n && *length.p))));
+    }
+    return 0;
+}
+
+// Continues the chain from its authority at DEPTH to a pinned root, directly or
+// through one more authority. 0, or the reason why it does not hold. An
+// authority with two keys appears twice, so every certificate with the right
+// name gets its try.
+static uint32_t vendor_above(Bags bags, const AuthStore *store, AuthTime at, int timestamp,
+                             Certificate chain[AUTH_CHAIN], unsigned depth, unsigned *count) {
+    Certificate *next = &chain[depth + 1];
+    uint32_t status = AUTH_UNTRUSTED_ROOT;
+    if (vendor_root(bags, chain[depth].issuer, store, next)) {
+        if (valid_at(next, at) && vendor_issued(&chain[depth], next) && (depth == 1 || above_authority(next))) {
+            *count = depth + 2;
+            return 0;
+        }
+        status = AUTH_BAD_CHAIN;
+    }
+    for (Bytes rest = bags.own, encoded; depth + 2 < AUTH_CHAIN && rest.n && der(&rest, 0x30, NULL, &encoded);)
+        if (certificate(encoded, next) && valid_at(next, at) && legacy_usage(next, timestamp, 1) &&
+            above_authority(next) && vendor_issued(&chain[depth], next) &&
+            !vendor_above(bags, store, at, timestamp, chain, depth + 1, count))
+            return 0;
+    return status;
+}
+
+static uint32_t vendor_chain(Bytes leaf, Bags bags, const AuthStore *store, AuthTime at, int timestamp,
+                             Certificate chain[AUTH_CHAIN], unsigned *count) {
     if (!certificate(leaf, &chain[0]) || !valid_at(&chain[0], at) || !legacy_usage(&chain[0], timestamp, 0))
         return AUTH_BAD_CHAIN;
     uint32_t status = AUTH_BAD_CHAIN;
-    for (Bytes rest = bag, encoded; rest.n && der(&rest, 0x30, NULL, &encoded);) {
+    for (Bytes rest = bags.own, encoded; rest.n && der(&rest, 0x30, NULL, &encoded);) {
         if (!certificate(encoded, &chain[1]) || !valid_at(&chain[1], at) ||
             !legacy_usage(&chain[1], timestamp, 1) || !vendor_issued(&chain[0], &chain[1]))
             continue;
-        if (!vendor_root(bag, chain[1].issuer, store, &chain[2]))
-            status = AUTH_UNTRUSTED_ROOT;
-        else if (valid_at(&chain[2], at) && vendor_issued(&chain[1], &chain[2]))
+        status = vendor_above(bags, store, at, timestamp, chain, 1, count);
+        if (!status)
             return 0;
     }
     return status;
@@ -131,17 +174,18 @@ static uint32_t vendor_message(Bytes signature, const uint8_t digest[32], const 
     if (!verify_signature(&msg))
         return AUTH_BAD_DIGEST;
     AuthTime at;
-    Certificate chain[3], timer[3];
+    Certificate chain[AUTH_CHAIN], timer[AUTH_CHAIN];
+    unsigned count = 0, timers = 0;
     if (!vendor_time(&msg, store, &proof, &at) ||
-        (proof.leaf.n && vendor_chain(proof.leaf, proof.certificates, store, at, 1, timer)))
+        (proof.leaf.n && vendor_chain(proof.leaf, (Bags){proof.certificates, msg.certificates}, store, at, 1, timer, &timers)))
         return AUTH_BAD_TIMESTAMP;
-    status = vendor_chain(msg.leaf, msg.certificates, store, at, 0, chain);
+    status = vendor_chain(msg.leaf, (Bags){msg.certificates, {0}}, store, at, 0, chain, &count);
     if (status)
         return status;
-    for (int i = 0; store->revoked && i < 2; i++)
-        if (store->revoked(&chain[i + 1], &chain[i]) == (uint32_t)AUTH_REVOKED ||
-            (proof.leaf.n && store->revoked(&timer[i + 1], &timer[i]) == (uint32_t)AUTH_REVOKED))
+    for (unsigned i = 1; store->revoked && i < AUTH_CHAIN; i++)
+        if ((i < count && store->revoked(&chain[i], &chain[i - 1]) == (uint32_t)AUTH_REVOKED) ||
+            (i < timers && store->revoked(&timer[i], &timer[i - 1]) == (uint32_t)AUTH_REVOKED))
             return AUTH_REVOKED;
-    const Certificate *found[] = {&chain[0], &chain[1], &chain[2]};
-    return store->record && !store->record(store->context, found, &msg.signer, at, 0) ? AUTH_NO_MEMORY : 0;
+    const Certificate *found[AUTH_CHAIN] = {&chain[0], &chain[1], &chain[2], count > 3 ? &chain[3] : NULL};
+    return store->record && !store->record(store->context, found, &msg.signer, at, AUTH_VENDOR) ? AUTH_NO_MEMORY : 0;
 }

@@ -578,6 +578,8 @@ def machine(command, args, memory):
     command += ["-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=131072"]
     if args.vfct:
         command += ["-acpitable", f"file={args.vfct}"]
+    if args.verbose:
+        command += ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"]
     if args.desktop:
         # The card is the only one, and its own start program shows the picture of the firmware.
         command[command.index("-vga") + 1] = "none"
@@ -677,6 +679,8 @@ def main():
                      help="with --rehearse: whose numbers the kernel gives the card, see display-disguise-test")
     cli.add_argument("--model", choices=MODELS, help="with --rehearse: a model of the registers of such a card")
     cli.add_argument("--cpu", help="processor of the VM for QEMU, if not that of the host")
+    cli.add_argument("--model-monitor", type=int, metavar="NUMBER", help="with --model amd: a monitor is plugged in at this connector")
+    cli.add_argument("--verbose", action="store_true", help="the log also has what programs of Windows say to a debugger")
     cli.add_argument("--dry", action="store_true", help="show the QEMU arguments for the card and stop")
     args = cli.parse_args()
     programs = bool(args.vulkan or args.linux_programs or args.macos_programs)
@@ -824,6 +828,8 @@ def main():
     try:
         if args.model:
             program, *more = MODELS[args.model][0]
+            if args.model_monitor is not None:
+                more += ["--monitor", str(args.model_monitor)]
             # Keep the Unix socket path below 108 bytes.
             sockets = tempfile.TemporaryDirectory(prefix="anyos-card-")
             args.socket = Path(sockets.name) / "card"

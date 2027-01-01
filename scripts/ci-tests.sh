@@ -89,7 +89,9 @@ clang -fshort-wchar -fdeclspec -fms-extensions -Wall -Wextra -Werror -Wno-ignore
 build/ci-tests/display_names
 cc -O2 -fno-strict-aliasing -w -c tests/drivers/nt/gpusim.c -o build/ci-tests/gpusim.o
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on -C link-arg=build/ci-tests/gpusim.o tests/drivers/nt/wddm_driver.rs -o build/ci-tests/wddm_driver
-build/ci-tests/wddm_driver
+# In this order: the model of the card keeps what the test with two programs leaves, and the
+# larger one then finds a lost card.
+build/ci-tests/wddm_driver --test-threads=1
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
 TOUCHPAD_AML=build/ci-tests/touchpad.aml build/ci-tests/i2c_hid
 rustc --edition 2021 --test -O tests/drivers/i2c_sleep.rs -o build/ci-tests/i2c_sleep

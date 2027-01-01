@@ -18,6 +18,14 @@ Settings offers several engines, an address of your own (`%s` stands for the
 words) and no search. The registry of `apps/surf` keeps them as
 `config/search_engine` and `config/search_url`.
 
+## First start
+
+Without an address on the command line Surf opens the homepage from the settings,
+otherwise the start page with its tiles. A new installation has neither tiles nor
+bookmarks, so Surf opens `https://get-anyos.com/` there. This ends with the first
+site that Surf remembers, or with the first bookmark. Without a network the
+address is tried again at the next start.
+
 ## Downloads
 
 - `http/download.rs` tells files from pages by `Content-Disposition`, the media

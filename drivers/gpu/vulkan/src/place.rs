@@ -22,12 +22,17 @@ pub fn find(said: Said, in_virtual_card: bool, cards: impl Iterator<Item = Adapt
         let only = those.next().filter(|c| c.flags & MAKER == 0 && those.next().is_none());
         return only.map(|c| c.bdf);
     }
-    let [0, bus @ 0..=255, device @ 0..=31, function @ 0..=7] = said.at? else { return None };
-    let bdf = (bus << 8 | device << 3 | function) as u16;
-    let mut cards = cards;
-    cards
-        .find(|c| c.bdf == bdf && c.flags & MAKER != 0 && u32::from(c.vendor) == said.vendor && u32::from(c.device) == said.device)
-        .map(|c| c.bdf)
+    let (mut only, mut count, mut exact) = (None, 0, None);
+    for c in cards.filter(|c| u32::from(c.vendor) == said.vendor && u32::from(c.device) == said.device) {
+        let here = (c.flags & MAKER != 0).then_some(c.bdf);
+        if said.at == Some([0, u32::from(c.bdf >> 8), u32::from(c.bdf >> 3 & 31), u32::from(c.bdf & 7)]) {
+            exact = here;
+        }
+        (only, count) = (here, count + 1);
+    }
+    // A single card with these numbers can only be this one, whatever slot its driver
+    // names. Of two equal ones the slot decides.
+    if count == 1 { only } else { exact }
 }
 
 /// # Safety

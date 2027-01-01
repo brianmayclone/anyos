@@ -142,6 +142,7 @@ static int prove(HWND window, double seconds) {
 // At most about 60 pictures per second: this is to be looked at, not measured.
 static int turn(HWND window, double seconds) {
     const double from = now();
+    double before = from, longest = 0;
     unsigned frames = 0;
     for (double t = 0; t < seconds; t = now() - from) {
         messages();
@@ -150,8 +151,12 @@ static int turn(HWND window, double seconds) {
         frames++;
         const double left = from + t + 1.0 / 60 - now();
         if (left > 0) Sleep((DWORD)(left * 1e3));
+        const double end = now();
+        if (end - before > longest) longest = end - before;
+        before = end;
     }
-    say("shown: %u pictures in %.1f s", frames, now() - from);
+    say("shown: %.1f pictures per second, longest picture %.0f ms, %u in %.1f s", frames / (now() - from), longest * 1e3,
+        frames, now() - from);
     return 1;
 }
 

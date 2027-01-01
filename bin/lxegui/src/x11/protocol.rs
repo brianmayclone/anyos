@@ -1215,6 +1215,8 @@ impl State {
         let horizontal = self.intern(b"_NET_WM_STATE_MAXIMIZED_HORZ");
         let vertical = self.intern(b"_NET_WM_STATE_MAXIMIZED_VERT");
         let moveresize = self.intern(b"_NET_WM_MOVERESIZE");
+        // Some programs only ask for this atom and keep their border if it is missing.
+        self.intern(b"_MOTIF_WM_HINTS");
         let mut set = |name: &[u8], kind, values: &[u32]| {
             let atom = self.intern(name);
             self.properties.insert(
@@ -1417,10 +1419,19 @@ impl State {
     }
 
     pub(super) fn is_splash(&self, window: u32) -> bool {
+        self.has_type(window, b"_NET_WM_WINDOW_TYPE_SPLASH")
+    }
+
+    /// The background of a desktop, as a file manager draws it
+    pub(super) fn is_background(&self, window: u32) -> bool {
+        self.has_type(window, b"_NET_WM_WINDOW_TYPE_DESKTOP")
+    }
+
+    fn has_type(&self, window: u32, name: &[u8]) -> bool {
         let Some(kind) = self.atom(b"_NET_WM_WINDOW_TYPE") else { return false };
         let Some(p) = self.properties.get(&(window, kind)) else { return false };
         p.kind == 4 && p.format == 32 && p.bytes.len() >= 4
-            && self.atom(b"_NET_WM_WINDOW_TYPE_SPLASH") == Some(id(&p.bytes, 0))
+            && self.atom(name) == Some(id(&p.bytes, 0))
     }
 
     pub(super) fn title_property(&self, atom: u32) -> bool {

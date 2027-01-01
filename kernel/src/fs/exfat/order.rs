@@ -142,7 +142,13 @@ impl ExFatFs {
         for _ in 0..count {
             let next = if contiguous { Some(at + 1) } else { self.next_cluster(at) };
             if !contiguous && self.write_fat_entry(at, EXFAT_FREE).is_err() { break; }
-            cleared += u32::from(self.clear_cluster(at - 2));
+            if self.clear_cluster(at - 2) {
+                cleared += 1;
+                #[cfg(target_arch = "x86_64")]
+                if let Ok(lba) = self.cluster_to_lba(at) {
+                    crate::drivers::storage::live::discard(self.device_id as u8, lba, self.sectors_per_cluster());
+                }
+            }
             match next {
                 Some(next) => at = next,
                 None => break,

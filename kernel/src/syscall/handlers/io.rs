@@ -852,6 +852,11 @@ pub fn sys_ftruncate(fd: u32, length: u32) -> u32 {
 /// arg2 = flags (O_CLOEXEC = 0x10).
 /// Returns 0 on success, u32::MAX on failure.
 pub fn sys_pipe2(pipefd_ptr: u64, flags: u32) -> u32 {
+    pipe_of_size(pipefd_ptr, flags, 0)
+}
+
+/// The same for a pipe that holds `size` bytes, within the usual limits.
+pub(crate) fn pipe_of_size(pipefd_ptr: u64, flags: u32, size: usize) -> u32 {
     if pipefd_ptr == 0 || !is_user_range_accessible(pipefd_ptr as u64, 8) {
         return u32::MAX;
     }
@@ -859,7 +864,7 @@ pub fn sys_pipe2(pipefd_ptr: u64, flags: u32) -> u32 {
     let cloexec = (flags & 0x10) != 0;
 
     // Create the kernel pipe
-    let pipe_id = crate::ipc::anon_pipe::create();
+    let pipe_id = crate::ipc::anon_pipe::create_sized(size);
     if pipe_id == 0 {
         return u32::MAX; // table full
     }

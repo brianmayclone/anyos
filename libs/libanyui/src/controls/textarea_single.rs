@@ -1,6 +1,5 @@
 //! A text area with a single line: centred vertically, never scrolled
 //! vertically, moved sideways to keep the cursor visible.
-use super::super::text_columns::previous_char;
 use alloc::vec::Vec;
 
 /// Bits of the control state. `SINGLE` turns the others on.
@@ -51,10 +50,15 @@ pub fn accept(state: u32, input: &[u8]) -> Option<Vec<u8>> {
 
 /// Longest start of `text` with at most `max` characters.
 pub fn shorten(text: &[u8], max: usize) -> &[u8] {
-    let mut end = text.len();
-    while chars(&text[..end]) > max {
-        end = previous_char(text, end);
+    if text.len() <= max {
+        return text;
     }
+    // accept() already validated UTF-8. Stop at the first character that
+    // does not fit, even when the clipboard contains a much longer line.
+    let end = text.iter().enumerate()
+        .filter(|(_, byte)| **byte & 0xc0 != 0x80)
+        .nth(max)
+        .map_or(text.len(), |(index, _)| index);
     &text[..end]
 }
 
@@ -82,6 +86,22 @@ mod tests {
         assert_eq!(accept(SINGLE, b"\nabc"), None);
         assert_eq!(shorten("a\u{e4}bc".as_bytes(), 2), "a\u{e4}".as_bytes());
         assert_eq!(mask("a\u{e4}".as_bytes()), "\u{2022}\u{2022}".as_bytes());
+    }
+
+    #[test]
+    fn paste_limit_counts_characters_after_conversion() {
+        let line = accept(SINGLE | UPPER, "ßé界🚲x\nignored".as_bytes()).unwrap();
+        for (limit, expected) in ["", "S", "SS", "SSÉ", "SSÉ界", "SSÉ界🚲", "SSÉ界🚲X"].iter().enumerate() {
+            assert_eq!(shorten(&line, limit), expected.as_bytes());
+        }
+        assert_eq!(shorten(&line, usize::MAX), line);
+        assert_eq!(shorten(&[], 0), b"");
+    }
+
+    #[test]
+    fn a_long_suffix_does_not_change_the_prefix() {
+        let line = "abcd".repeat(256 * 1024);
+        assert_eq!(shorten(line.as_bytes(), 5), b"abcda");
     }
 
     #[test]

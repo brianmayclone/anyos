@@ -136,6 +136,7 @@ pub(super) fn ended(domain: &'static Domain, p: &PciDevice, reset: bool) {
     // All of this is for threads of the domain, and there are none.
     let (calls, timers, work) = (domain.forget_calls(), domain.forget_timers(), domain.work.forget());
     let locks = executive::forget_range(at, bytes as u64);
+    super::objects::deferred::end(domain);
     let events = executive::events::end(domain);
     let vectors = interrupt::end(p, &domain.line);
     memory::hide(at, bytes);

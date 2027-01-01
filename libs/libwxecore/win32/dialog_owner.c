@@ -5,6 +5,7 @@
 // main thread. Such a thread gets a window of one pixel for that time, and the
 // real owner takes no input until the dialog has gone.
 #include "dialog_owner.h"
+#include "file_hook.h"
 #include "dispatcher.h"
 DISPATCH_IMPORT u32 __stdcall GetCurrentThreadId(void);
 DISPATCH_IMPORT int __stdcall GetSystemMetrics(int);
@@ -66,10 +67,18 @@ static int choose(void *request, int (*dialog)(void *)) {
     const uintptr_t asked = *owner;
     DialogOwner d;
     *owner = wxe_dialog_owner(asked, &d);
-    const int chosen = dialog(request);
+    enum { FLAGS = 24, HOOK = 15 }; // OPENFILENAMEW in units of 4 and 8 bytes
+    FileHook hook;
+    const int whole = *(const u32 *)request >= 136;
+    wxe_file_hook_start(&hook, request, whole ? ((const u32 *)request)[FLAGS] : 0,
+                        whole ? (FileHookProc)((const uintptr_t *)request)[HOOK] : NULL, *owner);
+    int chosen;
+    do chosen = dialog(request);
+    while (chosen && !wxe_file_hook_accepts(&hook));
     // The desktop keeps the error with the windows of the thread, which may
     // only have the helper.
     choose_error = chosen ? 0 : WxeDialogError();
+    wxe_file_hook_end(&hook);
     *owner = asked;
     wxe_dialog_owner_done(&d);
     return chosen;

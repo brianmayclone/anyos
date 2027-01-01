@@ -23,6 +23,9 @@ mod parser;
 mod types;
 extern crate alloc;
 
+#[path = "driver/mesh.rs"]
+mod mesh;
+
 const RED: u32 = 0xffff_0000;
 const GREEN: u32 = 0xff00_ff00;
 const BLUE: u32 = 0xff00_00ff;

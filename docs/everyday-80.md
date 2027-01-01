@@ -681,6 +681,7 @@ Laden mit Surf, dann installieren, benutzen und über die Einstellungen entferne
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | R046 | Everything 1.4.1.1032 x64 | ja | ja | ja | ja | ja | Lizenz angenommen. Ordner in den Optionen ergänzt und darin eine Datei gefunden. Das Setup wartete vorher eine Minute ([#3141](https://github.com/brianmayclone/anyos/issues/3141)), drei Auswahlpunkte fehlten ([#3142](https://github.com/brianmayclone/anyos/issues/3142)). Offen: flaches Suchfeld ([#2512](https://github.com/brianmayclone/anyos/issues/2512)), neue Dateien erscheinen nicht von selbst ([#3150](https://github.com/brianmayclone/anyos/issues/3150)), das Programm läuft nach dem Entfernen weiter ([#3151](https://github.com/brianmayclone/anyos/issues/3151)). |
 | R027 | PuTTY 0.85 x64 MSI | ja | ja | ja | ja | ja | Telnet zu einem eigenen Testserver, SSH bis zur Rückfrage zum Schlüssel, ohne Anmeldung. [#2964](https://github.com/brianmayclone/anyos/issues/2964) tritt nicht mehr auf. |
+| R043 | KeePass 2.61 | ja | ja | ja | ja | ? | Im Terminal geladen und still installiert, nicht mit Surf und Finder. .NET Framework 4.8 vorher im Terminal eingerichtet. Datenbank in Dokumente angelegt, gespeichert, geschlossen, mit Kennwort geöffnet und einen Benutzernamen kopiert ([#3202](https://github.com/brianmayclone/anyos/issues/3202)). |
 
 ## Wiederholen
 

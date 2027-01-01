@@ -249,7 +249,8 @@ unsafe fn config(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, byt
         if write {
             raw[..width as usize].copy_from_slice(core::slice::from_raw_parts(place, width as usize));
         }
-        let value = write.then(|| u32::from_le_bytes(raw));
+        let written = |v| super::wddm::messages::written(bus, device, function, at, width, v);
+        let value = write.then(|| written(u32::from_le_bytes(raw)));
         let read = match value {
             Some(_) => pci::config_access(bus, device, function, at as u8, width as u8, value),
             None => pci_msi::pcie_config_read(bus, device, function, at as u16, width as u8),

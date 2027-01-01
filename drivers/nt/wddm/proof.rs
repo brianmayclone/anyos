@@ -5,7 +5,7 @@
 use super::{
     engine::{Engine, Error, Mode, Rect, UNTOUCHED},
     ground::Kernel,
-    memory,
+    memory, timeline,
 };
 use crate::arch::x86::pit;
 use alloc::{vec, vec::Vec};
@@ -59,12 +59,16 @@ pub(super) fn draw(
             }
         }
         let start = pit::elapsed_100ns();
+        timeline::begins();
         result = engine.draw_screen(&mut screen, &new, parts).map(|_| ()).map_err(|why| ("drawing", why));
+        timeline::ours("drawn");
         result = result.and_then(|_| engine.read_screen(&mut screen, &mut shown).map_err(|why| ("reading it back", why)));
+        let (wrong, untouched) = compare(&shown, &wanted);
+        let slow = (pit::elapsed_100ns() - start) / 10_000 >= timeline::SLOW_MS;
+        timeline::ends(result.is_err() || slow || wrong != 0);
         if result.is_err() {
             break;
         }
-        let (wrong, untouched) = compare(&shown, &wanted);
         if told || wrong != 0 {
             crate::serial_println!(
                 "NT display: picture {} of {}x{} read back from the card, {} of {} points wrong, {} untouched, {} ms",

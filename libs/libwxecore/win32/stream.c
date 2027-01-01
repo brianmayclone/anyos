@@ -304,7 +304,8 @@ static int resize(Block *b, size_t n, int allow_move) {
     return 1;
 }
 WIN(GlobalReAlloc, 12) void *GlobalReAlloc(void *h, size_t n, u32 flags) {
-    if (flags & ~(MOVEABLE | ZEROINIT)) {
+    // GMEM_NOCOMPACT, NODISCARD, LOWER, DDESHARE and NOTIFY have no effect.
+    if (flags & ~(MOVEABLE | ZEROINIT | 0x7030)) {
         SetLastError(50);
         return NULL;
     }

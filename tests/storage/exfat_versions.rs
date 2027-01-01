@@ -154,6 +154,13 @@ pub mod drivers {
         pub fn try_resident_bytes(_: u8, _: u32, _: usize, _: usize, _: impl FnOnce(&[u8]) -> bool) -> bool { false }
         pub fn register_device_io(d: u8, read: host_disk::Read, write: host_disk::Write) { host_disk::register(d, read, write) }
         pub fn unregister_device_io(d: u8) { host_disk::detach(d); }
+        pub mod live {
+            pub fn owns(_: u8) -> bool { false }
+            pub fn stats(_: u8, total: u64, free: u64) -> (u64, u64) { (total, free) }
+            pub fn cluster_limit(_: u8) -> Option<u32> { None }
+            pub fn is_exhausted(_: u8) -> bool { false }
+            pub fn discard(_: u8, _: u32, _: u32) {}
+        }
         pub mod blockdev { pub fn mark_removable(_: u8) {} }
         pub mod network_block { pub fn owns(_: u8) -> bool { false } }
     }

@@ -343,6 +343,50 @@ fn failed_repair(gapless: bool) -> Result<u32, String> {
     Ok(tested)
 }
 
+/// Recording the hard link change also publishes pending folder sizes.
+/// Replacing a neighbour must not restore the folder's old entry.
+fn replace_beside_growth() -> Result<bool, FsError> {
+    format();
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    let root = fs.root_cluster;
+    let dir = fs.create_dir(root, "d")?;
+    for (name, file) in [("source", 1), ("target", 2)] {
+        fs.create_file(root, name)?;
+        let (inode, size) = fs.write_file(0, 0, &content(file), 0)?;
+        fs.update_entry(root, name, size, inode)?;
+    }
+    fs.move_to_store(root, "source")?;
+    fs.add_name(root, "source", root, "other")?;
+    fs.settle_links()?;
+    fs.link_barrier()?;
+    drop(fs);
+    crate::fs::blockcache::invalidate_disk(DISK);
+
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    fs.lookup("/d")?;
+    let mut count = 0;
+    while !fs.has_growth() && count < 200 {
+        fs.create_file(dir, &format!("f{count}"))?;
+        count += 1;
+    }
+    if !fs.has_growth() { return Ok(false); }
+    fs.rename_entry(root, "source", root, "target")?;
+    fs.link_barrier()?;
+    drop(fs);
+    crate::fs::blockcache::invalidate_disk(DISK);
+
+    let fs = ExFatFs::new(DISK as u32, 0)?;
+    let chain = fs.dir_cluster_chain(dir)?.len() as u64 * fs.cluster_size() as u64;
+    let stored = fs.place(root, "d")?.found.data_length;
+    crate::serial_println!("    beside replaced hard link: folder has {} of {} bytes", stored, chain);
+    let (inode, size, id) = super::links_test::inode_of(&fs, root, "target")?;
+    let mut data = vec![0; size as usize];
+    Ok(chain > fs.cluster_size() as u64 && stored == chain && fs.read_dir(dir)?.len() == count
+        && matches!(fs.lookup_in_dir(root, "source"), Err(FsError::NotFound))
+        && id.is_some() && super::links_test::inode_of(&fs, root, "other")? == (inode, size, id)
+        && fs.read_file(inode, 0, &mut data)? == data.len() && data == content(1))
+}
+
 fn full_store() -> Result<bool, FsError> {
     format();
     let mut fs = ExFatFs::new(DISK as u32, 0)?;
@@ -445,6 +489,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
     }
     let file = failed_repair(true);
     crate::serial_println!("    rename repair without spare sectors: {:?}", file);
+    let growth = replace_beside_growth();
     let full = full_store();
     let foreign = foreign_sectors();
     let header = foreign_header();
@@ -457,6 +502,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
         ctx.expect_true(before > 0, "the test finds the fault without notes");
         ctx.expect_true(repair, "a repair that failed is done by the next start");
     }
+    ctx.expect_true(matches!(growth, Ok(true)), "a hard link replaces its neighbour without shrinking a folder");
     ctx.expect_true(matches!(full, Ok(true)), "a full store returns the unused note cluster");
     ctx.expect_true(matches!(file, Ok(1..)), "a volume without gaps survives failed repair");
     ctx.expect_true(matches!(header, Ok(true)), "a foreign note header allows mounting but not reuse");

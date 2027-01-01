@@ -59,6 +59,7 @@ if [[ ${1:-} == --inside ]]; then
         grep -Eq "El Torito boot img .* $firmware +y +none" build/ci-tests/boot.log
     done
     python3 tests/compat/check_installer_iso.py build/anyos.iso
+    python3 tests/compat/check_live_iso.py build/anyos.iso
     python3 tests/compat/check_upgrade_iso.py build/anyos.iso
     # The medium has one account, whatever the system root was used for.
     accounts=$(mktemp -d)

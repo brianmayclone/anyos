@@ -241,6 +241,49 @@ mod tests {
     }
 
     #[test]
+    fn dxva_idr_packs_main_and_main10_without_reference_surfaces() {
+        for (profile, format) in [(Profile::HevcMain, 0x0801), (Profile::HevcMain10, 0x0891)] {
+            let params = hevc_parameters(profile);
+            let idr = frame(&params, &[FIRST, NEXT]);
+            let p: [u8; 232] = params.dxva_idr(&idr, 126, 0x1234_abcd).unwrap();
+            // The coded 128x96 contains 16x12 minimum coding blocks before cropping.
+            assert_eq!(&p[..4], &[16, 0, 12, 0]);
+            assert_eq!(u16::from_le_bytes([p[4], p[5]]), format);
+            assert_eq!(&p[6..12], &[126, 3, 0, 3, 0, 3]);
+            assert_eq!(&p[12..24], &[0; 12]);
+
+            // AMP, SAO and strong smoothing, then IRAP, IDR and intra flags.
+            assert_eq!(&p[24..32], &[6, 0, 8, 0, 0, 0, 7, 0]);
+            assert_eq!(&p[32..124], &[0; 92]); // no tiles, current POC zero
+            assert_eq!(&p[124..139], &[0xff; 15]); // invalid reference surfaces
+            assert_eq!(&p[139..200], &[0; 61]); // reserved byte and 15 POCs
+            assert_eq!(&p[200..224], &[0xff; 24]); // before, after and long-term
+            assert_eq!(&p[224..228], &[0; 4]);
+            assert_eq!(&p[228..], &[0xcd, 0xab, 0x34, 0x12]);
+        }
+    }
+
+    #[test]
+    fn dxva_idr_requires_a_valid_surface_feedback_and_consistent_slices() {
+        for profile in [Profile::HevcMain, Profile::HevcMain10] {
+            let params = hevc_parameters(profile);
+            let mut idr = frame(&params, &[FIRST, NEXT]);
+            assert!(params.dxva_idr(&idr, 0, 1).is_ok());
+            for index in [127, 128, 255] {
+                assert!(params.dxva_idr(&idr, index, 1).is_err());
+            }
+            assert!(params.dxva_idr(&idr, 0, 0).is_err());
+            let second = idr.packet.offsets[1] as usize + 4;
+            idr.packet.bytes[second] = 40; // mixed IDR types
+            assert!(params.dxva_idr(&idr, 0, 1).is_err());
+            idr.packet.bytes[4] = 40;
+            assert!(params.dxva_idr(&idr, 0, 1).is_ok());
+            idr.pps_id = 8;
+            assert!(params.dxva_idr(&idr, 0, 1).is_err());
+        }
+    }
+
+    #[test]
     fn both_profiles_and_idr_types_have_empty_reference_sets() {
         for profile in [Profile::HevcMain, Profile::HevcMain10] {
             let params = hevc_parameters(profile);

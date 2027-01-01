@@ -14,9 +14,13 @@ const TABS: i32 = 46;
 
 pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
     let (x, top, w, foot) = page(v, t("Settings"), 74 + TABS + ROWS * ROW + 70);
-    for (part, name) in ["Picture", "Game", "Sound"].into_iter().enumerate() {
-        if v.button(x + part as i32 * ((w + 8) / 3), top, (w - 16) / 3, t(name), m.part == part as u8) {
-            m.part = part as u8;
+    // Only a strong card has effects to choose from.
+    let mut parts: Vec<(u8, &str)> = [(0, "Picture"), (3, "Effects"), (1, "Game"), (2, "Sound")].into();
+    parts.retain(|p| p.0 != 3 || s.renderer.splendour.is_some());
+    let many = parts.len() as i32;
+    for (at, (part, name)) in parts.into_iter().enumerate() {
+        if v.button(x + at as i32 * ((w + 8) / many), top, (w + 8) / many - 8, t(name), m.part == part) {
+            m.part = part;
         }
     }
     let mut y = top + TABS;
@@ -75,6 +79,21 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
             changed |= v.switch(x, next(), w, t("Ray tracing"), &mut c.rays);
         }
         changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
+    } else if m.part == 3 {
+        let all = crate::render::splendour::ALL;
+        let high = ((foot - 6 - top - TABS) / all.len() as i32).clamp(30, 2 * ROW);
+        for (at, (bit, name, about)) in all.into_iter().enumerate() {
+            let y = top + TABS + at as i32 * high;
+            let mut on = c.effects_off & bit == 0;
+            if v.switch(x, y, w, t(name), &mut on) {
+                c.effects_off ^= bit;
+                changed = true;
+            }
+            // A low picture has no room to say what it does.
+            if high >= 46 {
+                v.p.text(x + 12, y + 30, 12, crate::paint::QUIET, t(about));
+            }
+        }
     } else if m.part == 1 {
         let mut day = c.day_length as u32;
         if v.choice(x, next(), w, t("Day length"), t("Short|Normal|Long"), &mut day) {

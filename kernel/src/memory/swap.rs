@@ -219,6 +219,11 @@ fn register(
     if page_count < 2 {
         return Err(SwapError::TooSmall);
     }
+    // The live system keeps changes in the same memory, or on a stick.
+    #[cfg(target_arch = "x86_64")]
+    if crate::drivers::storage::live::is_active() {
+        return Err(SwapError::Invalid);
+    }
     let _config = CONFIG_LOCK.lock();
     let idx = {
         let areas = SWAP_AREAS.lock();

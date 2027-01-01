@@ -44,7 +44,15 @@ typedef struct {
     uint8_t *data;
     size_t   size;
     uint32_t lba;
+    const LiveFile *live;   /* the content is in the live volume, data is NULL */
 } IsoFile;
+
+/* A piece of the image. They are written in one go, in order of their place. */
+typedef struct {
+    uint32_t lba;
+    const uint8_t *data;
+    size_t size;
+} IsoPiece;
 
 /* ── both-endian helpers ─────────────────────────────────────────────────── */
 
@@ -176,7 +184,8 @@ static int make_dir_record(uint8_t *out,
  */
 static void collect_sysroot(const char *host_path, const char *iso_path,
                              IsoDir *dirs, int *ndirs,
-                             IsoFile *files, int *nfiles, const char *iso_users);
+                             IsoFile *files, int *nfiles, const char *iso_users,
+                             const LiveVolume *live);
 
 static int should_skip_iso_dir(const char *iso_path)
 {
@@ -207,7 +216,8 @@ static int find_or_add_dir(IsoDir *dirs, int *ndirs, const char *iso_path)
 
 static void collect_sysroot(const char *host_path, const char *iso_path,
                              IsoDir *dirs, int *ndirs,
-                             IsoFile *files, int *nfiles, const char *iso_users)
+                             IsoFile *files, int *nfiles, const char *iso_users,
+                             const LiveVolume *live)
 {
     if (should_skip_iso_dir(iso_path))
         return;
@@ -295,7 +305,7 @@ static void collect_sysroot(const char *host_path, const char *iso_path,
                     continue;
                 }
                 const char *source = !strcasecmp(child_iso, "/System/users") ? iso_users : full;
-                collect_sysroot(source, child_iso, dirs, ndirs, files, nfiles, iso_users);
+                collect_sysroot(source, child_iso, dirs, ndirs, files, nfiles, iso_users, live);
 
             } else if (S_ISREG(st.st_mode)) {
                 /* Register file in this directory */
@@ -318,6 +328,11 @@ static void collect_sysroot(const char *host_path, const char *iso_path,
                 strncpy(files[*nfiles].path, child_iso,
                         sizeof(files[*nfiles].path) - 1);
                 files[*nfiles].path[sizeof(files[*nfiles].path) - 1] = '\0';
+                files[*nfiles].live = live_find(live, &st, fdata, fsize);
+                if (files[*nfiles].live) {
+                    free(fdata);
+                    fdata = NULL;
+                }
                 files[*nfiles].data = fdata;
                 files[*nfiles].size = fsize;
                 files[*nfiles].lba  = 0;
@@ -493,6 +508,35 @@ static int dir_num_for(const char *iso_path,
     return 1;
 }
 
+static int by_lba(const void *a, const void *b)
+{
+    const IsoPiece *x = (const IsoPiece *)a, *y = (const IsoPiece *)b;
+    return x->lba < y->lba ? -1 : x->lba > y->lba;
+}
+
+/* Media with the live system are too big to build them in memory. */
+static void write_pieces(const char *path, IsoPiece *pieces, size_t count, uint32_t blocks)
+{
+    static const uint8_t zeros[ISO_BLOCK_SIZE];
+    uint32_t at = 0;
+    FILE *fp = fopen(path, "wb");
+    if (!fp) fatal("Cannot open output file: %s", path);
+    qsort(pieces, count, sizeof(IsoPiece), by_lba);
+    for (size_t i = 0; i <= count; ++i) {
+        uint32_t next = i < count ? pieces[i].lba : blocks;
+        if (next < at) fatal("overlapping parts of the ISO image at block %u", next);
+        for (; at < next; ++at)
+            if (fwrite(zeros, ISO_BLOCK_SIZE, 1, fp) != 1) fatal("Cannot write %s", path);
+        if (i == count || !pieces[i].size) continue;
+        size_t size = pieces[i].size;
+        size_t rest = (size_t)(ALIGN_UP(size, ISO_BLOCK_SIZE) - size);
+        if (fwrite(pieces[i].data, 1, size, fp) != size || fwrite(zeros, 1, rest, fp) != rest)
+            fatal("Cannot write %s", path);
+        at += (uint32_t)((size + rest) / ISO_BLOCK_SIZE);
+    }
+    if (fclose(fp)) fatal("Cannot write %s", path);
+}
+
 /* ── Main entry point ────────────────────────────────────────────────────── */
 
 /* Use exactly the same bytes for the ISO manifest, krnl64 and the ESP. */
@@ -564,10 +608,14 @@ void create_iso_image(const Args *args)
     /* Always have a root directory entry */
     find_or_add_dir(dirs, &ndirs, "/");
 
+    LiveVolume live;
+    memset(&live, 0, sizeof(live));
+    if (args->iso_live) live_build(&live, args->iso_live);
+
     if (args->sysroot) {
         printf("  Populating ISO from sysroot: %s\n", args->sysroot);
         if (!args->iso_users) fatal("ISO sysroot requires isolated --iso-users");
-        collect_sysroot(args->sysroot, "/", dirs, &ndirs, files, &nfiles, args->iso_users);
+        collect_sysroot(args->sysroot, "/", dirs, &ndirs, files, &nfiles, args->iso_users, &live);
     }
 
     /* Ubuntu Startup Disk Creator reads this image description from an ISO
@@ -586,6 +634,23 @@ void create_iso_image(const Args *args)
         info->data = malloc(info->size);
         if (!info->data) fatal("out of memory for installer media metadata");
         memcpy(info->data, description, info->size);
+    }
+
+    uint8_t *live_map = NULL;
+    if (args->iso_live) {
+        int root = find_or_add_dir(dirs, &ndirs, "/");
+        if (dirs[root].nfiles >= MAX_DIR_FILES || nfiles >= MAX_ISO_FILES)
+            fatal("no room for the live system");
+        for (int i = 0; i < dirs[root].nfiles; ++i)
+            if (!strcasecmp(dirs[root].files[i], "live.map"))
+                fatal("reserved ISO name: live.map");
+        /* Filled in when the places are known */
+        live_map = (uint8_t *)calloc(1, ISO_BLOCK_SIZE);
+        if (!live_map) fatal("out of memory for the live system");
+        strcpy(files[nfiles].path, "/live.map");
+        files[nfiles].size = ISO_BLOCK_SIZE;
+        files[nfiles++].data = live_map;
+        strcpy(dirs[root].files[dirs[root].nfiles++], "live.map");
     }
 
     if (args->iso_lxe) {
@@ -666,6 +731,9 @@ void create_iso_image(const Args *args)
         fat16_add_file(&fat, boot, "BOOTX64.EFI", efi, efi_size, 0);
         uint32_t system = fat16_create_dir(&fat, 0, "System", 1);
         fat16_add_file(&fat, system, "kernel.bin", kernel_flat, kernel_flat_size, 0);
+        /* Then the loader offers to start without an installation. */
+        if (args->iso_live)
+            fat16_add_file(&fat, system, "live", (const uint8_t *)"1", 1, 0);
         free(efi);
     }
 
@@ -770,7 +838,10 @@ void create_iso_image(const Args *args)
     uint32_t kernel_lba     = next_lba;
     uint32_t kernel_cd_secs = (uint32_t)((kernel_flat_size + ISO_BLOCK_SIZE - 1)
                                           / ISO_BLOCK_SIZE);
-    uint32_t file_data_lba  = kernel_lba + kernel_cd_secs;
+    uint32_t live_head_lba  = kernel_lba + kernel_cd_secs;
+    uint32_t live_heap_lba  = live_head_lba + (uint32_t)(live.head_size / ISO_BLOCK_SIZE);
+    uint32_t file_data_lba  = live_heap_lba + (uint32_t)(live.heap_size / ISO_BLOCK_SIZE);
+    if (live_map) live_describe(&live, live_head_lba, live_heap_lba, live_map);
 
     /* ── Assign LBAs to files (sorted by path, mirrors Python) ──────────── */
     {
@@ -788,6 +859,10 @@ void create_iso_image(const Args *args)
             int j;
             for (j = 0; j < nfiles; j++) {
                 if (strcmp(files[j].path, sorted_fpaths[i]) == 0) {
+                    if (files[j].live) {
+                        files[j].lba = live_heap_lba + files[j].live->disc;
+                        break;
+                    }
                     files[j].lba = cur_lba;
                     uint32_t secs = (uint32_t)((files[j].size + ISO_BLOCK_SIZE - 1)
                                                 / ISO_BLOCK_SIZE);
@@ -1160,10 +1235,23 @@ void create_iso_image(const Args *args)
      * At offset 4: kernel_disk_lba     (LE32)  — CD sector * 4
      *              (CD sectors are 2048 bytes; disk sectors are 512 bytes)
      */
-    uint8_t *stage2_patched = (uint8_t *)malloc(stage2_size);
+    /* The configuration and the font follow the loader. They are in memory
+     * together with it, whatever the size of the sectors of the drive is. */
+    static const uint8_t only_installer[] = "[Install anyOS]\nparams=setup\n";
+    size_t cfg_size = sizeof(only_installer) - 1, font_size = 0;
+    uint8_t *cfg = args->boot_cfg ? read_file(args->boot_cfg, &cfg_size) : NULL;
+    uint8_t *font = args->boot_font ? read_file(args->boot_font, &font_size) : NULL;
+    size_t cfg_at = stage2_size, font_at = cfg_at + cfg_size + 1;
+    size_t loader_size = font_at + font_size;
+    if (loader_size > 63 * SECTOR_SIZE) fatal("boot.cfg and the font do not fit behind stage 2");
+    uint8_t *stage2_patched = (uint8_t *)calloc(1, loader_size);
     if (!stage2_patched)
         fatal("create_iso_image: out of memory for patched stage2");
     memcpy(stage2_patched, stage2, stage2_size);
+    memcpy(stage2_patched + cfg_at, cfg ? cfg : only_installer, cfg_size);
+    if (font) memcpy(stage2_patched + font_at, font, font_size);
+    free(cfg);
+    free(font);
 
     {
         uint32_t kernel_disk_lba =
@@ -1171,7 +1259,11 @@ void create_iso_image(const Args *args)
         uint32_t kernel_disk_secs =
             (uint32_t)((kernel_flat_size + SECTOR_SIZE - 1) / SECTOR_SIZE);
 
-        if (stage2_size >= 8) {
+        if (stage2_size >= 20) {
+            write_le16(stage2_patched + 8, (uint16_t)cfg_at);
+            write_le16(stage2_patched + 10, (uint16_t)(cfg_size + 1));
+            write_le16(stage2_patched + 16, (uint16_t)font_at);
+            write_le16(stage2_patched + 18, (uint16_t)font_size);
             write_le16(stage2_patched + 2, (uint16_t)kernel_disk_secs);
             write_le32(stage2_patched + 4, kernel_disk_lba);
         }
@@ -1182,23 +1274,21 @@ void create_iso_image(const Args *args)
                kernel_lba, kernel_flat_size, kernel_cd_secs);
     }
 
-    /* ── Allocate and zero the image buffer ─────────────────────────────── */
-    size_t   image_size = (size_t)total_sectors * ISO_BLOCK_SIZE;
-    uint8_t *image      = (uint8_t *)calloc(1, image_size);
-    if (!image)
-        fatal("create_iso_image: calloc(%zu) failed", image_size);
-
-    /* ── System area (sectors 0-15): stage1 + stage2 for HDD boot ───────── */
-    memcpy(image, stage1, stage1_size);
-    memcpy(image + SECTOR_SIZE, stage2_patched, stage2_size);
+    /* ── System area and El Torito boot image: stage1 + stage2 ───────────── */
+    uint8_t *boot_area = (uint8_t *)calloc(BOOT_IMAGE_SECTORS, ISO_BLOCK_SIZE);
+    uint8_t *disk_area = (uint8_t *)calloc(BOOT_IMAGE_SECTORS, ISO_BLOCK_SIZE);
+    if (!boot_area || !disk_area) fatal("create_iso_image: out of memory");
+    memcpy(boot_area, stage1, stage1_size);
+    memcpy(boot_area + SECTOR_SIZE, stage2_patched, loader_size);
+    memcpy(disk_area, boot_area, BOOT_IMAGE_SECTORS * ISO_BLOCK_SIZE);
     if (esp_index >= 0) {
         /* Expose the same FAT image as an EFI System Partition when the ISO
          * is written directly to a USB disk. The signature identifies this
          * disk as installer media to the EFI loader; the ESP itself can be
          * copied unchanged onto an installed GPT disk. */
-        write_le32(image + 440, 0x4f594e41); /* "ANYO" */
-        memset(image + 444, 0, 66);
-        uint8_t *entry = image + 446;
+        write_le32(disk_area + 440, 0x4f594e41); /* "ANYO" */
+        memset(disk_area + 444, 0, 66);
+        uint8_t *entry = disk_area + 446;
         entry[1] = entry[5] = 0xfe;
         entry[2] = entry[6] = 0xff;
         entry[3] = entry[7] = 0xff;
@@ -1207,73 +1297,40 @@ void create_iso_image(const Args *args)
         write_le32(entry + 12, esp_sectors);
     }
 
-    /* ── El Torito boot image: same boot code for CD boot ────────────────── */
-    {
-        size_t bi_off = (size_t)boot_image_lba * ISO_BLOCK_SIZE;
-        memcpy(image + bi_off, stage1, stage1_size);
-        memcpy(image + bi_off + SECTOR_SIZE, stage2_patched, stage2_size);
-    }
-
-    /* ── PVD at sector 16 ────────────────────────────────────────────────── */
-    memcpy(image + 16 * ISO_BLOCK_SIZE, pvd, ISO_BLOCK_SIZE);
-
-    /* ── BRVD at sector 17 ───────────────────────────────────────────────── */
-    memcpy(image + 17 * ISO_BLOCK_SIZE, brvd, ISO_BLOCK_SIZE);
-
-    /* ── VD Terminator at sector 18 ─────────────────────────────────────── */
-    memcpy(image + 18 * ISO_BLOCK_SIZE, vdst, ISO_BLOCK_SIZE);
-
-    /* ── Boot Catalog at sector 19 ───────────────────────────────────────── */
-    memcpy(image + 19 * ISO_BLOCK_SIZE, boot_cat, ISO_BLOCK_SIZE);
-
-    /* ── Path Table L ──────────────────────────────────────────────────────── */
-    memcpy(image + (size_t)path_table_l_lba * ISO_BLOCK_SIZE, path_table_l, pt_l_len);
-
-    /* ── Path Table M ──────────────────────────────────────────────────────── */
-    memcpy(image + (size_t)path_table_m_lba * ISO_BLOCK_SIZE, path_table_m, pt_m_len);
-
-    /* ── Directory extents ───────────────────────────────────────────────── */
-    {
-        int i;
-        for (i = 0; i < nsorted; i++) {
-            if (!dir_extents[i])
-                continue;
-            /* Find LBA for this sorted directory */
-            uint32_t d_lba = 0;
-            int j;
-            for (j = 0; j < ndirs; j++)
-                if (strcmp(dirs[j].path, sorted_dirs[i]) == 0) {
-                    d_lba = dirs[j].lba;
-                    break;
-                }
-            size_t d_off = (size_t)d_lba * ISO_BLOCK_SIZE;
-            memcpy(image + d_off, dir_extents[i], dir_extent_sizes[i]);
-        }
-    }
-
-    /* ── Kernel flat binary ──────────────────────────────────────────────── */
-    {
-        size_t k_off = (size_t)kernel_lba * ISO_BLOCK_SIZE;
-        memcpy(image + k_off, kernel_flat, kernel_flat_size);
-    }
-
-    /* ── File data ───────────────────────────────────────────────────────── */
-    {
-        int i;
-        for (i = 0; i < nfiles; i++) {
-            size_t f_off = (size_t)files[i].lba * ISO_BLOCK_SIZE;
-            memcpy(image + f_off, files[i].data, files[i].size);
-        }
-    }
-
     /* ── Write output image ──────────────────────────────────────────────── */
+    size_t image_size = (size_t)total_sectors * ISO_BLOCK_SIZE;
     {
-        FILE *fp = fopen(args->output, "wb");
-        if (!fp)
-            fatal("Cannot open output file: %s", args->output);
-        if (fwrite(image, 1, image_size, fp) != image_size)
-            fatal("Failed to write ISO image to %s", args->output);
-        fclose(fp);
+        IsoPiece *pieces = (IsoPiece *)calloc((size_t)(nsorted + nfiles) + 16, sizeof(IsoPiece));
+        size_t count = 0;
+        int i;
+        if (!pieces) fatal("create_iso_image: out of memory");
+#define PIECE(lba_, data_, size_) do { \
+    pieces[count].lba = (lba_); \
+    pieces[count].data = (data_); \
+    pieces[count++].size = (size_); \
+} while (0)
+        PIECE(0, disk_area, (size_t)BOOT_IMAGE_SECTORS * ISO_BLOCK_SIZE);
+        PIECE(16, pvd, ISO_BLOCK_SIZE);
+        PIECE(17, brvd, ISO_BLOCK_SIZE);
+        PIECE(18, vdst, ISO_BLOCK_SIZE);
+        PIECE(19, boot_cat, ISO_BLOCK_SIZE);
+        PIECE(path_table_l_lba, path_table_l, pt_l_len);
+        PIECE(path_table_m_lba, path_table_m, pt_m_len);
+        PIECE(boot_image_lba, boot_area, (size_t)BOOT_IMAGE_SECTORS * ISO_BLOCK_SIZE);
+        for (i = 0; i < nsorted; i++) {
+            const IsoDir *d = FIND_DIR(sorted_dirs[i]);
+            if (d && dir_extents[i]) PIECE(d->lba, dir_extents[i], dir_extent_sizes[i]);
+        }
+        PIECE(kernel_lba, kernel_flat, kernel_flat_size);
+        if (live_map) {
+            PIECE(live_head_lba, live.image, live.head_size);
+            PIECE(live_heap_lba, live.image + live.heap_start, live.heap_size);
+        }
+        for (i = 0; i < nfiles; i++)
+            if (files[i].data) PIECE(files[i].lba, files[i].data, files[i].size);
+#undef PIECE
+        write_pieces(args->output, pieces, count, total_sectors);
+        free(pieces);
     }
 
     {
@@ -1303,7 +1360,9 @@ void create_iso_image(const Args *args)
     free(sorted_dirs);
     free(dirs);
     free(files);
-    free(image);
+    free(boot_area);
+    free(disk_area);
+    live_free(&live);
     free(stage1);
     free(stage2);
     free(stage2_patched);

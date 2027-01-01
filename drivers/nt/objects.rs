@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Kernel functions around dispatcher objects, request packets, registry
 //! text and parsing. They complete the table in `kernel.rs`.
+pub(super) mod deferred;
 use super::{
-    callbacks, context,
+    callbacks, context, executive::events, system::later, wddm::stack, wmi,
     kernel::{self, object, take},
     memory,
     storport::{field, set},
@@ -195,7 +196,7 @@ pub(super) unsafe fn write_config(p: &PciDevice, at: u32, from: *const u8, bytes
         };
         let mut v = [0; 4];
         v[..n].copy_from_slice(core::slice::from_raw_parts(from.add(i as usize), n));
-        let v = u32::from_le_bytes(v);
+        let v = super::wddm::messages::written(p.bus, p.device, p.function, at + i, n as u32, u32::from_le_bytes(v));
         pci::config_access(p.bus, p.device, p.function, (at + i) as u8, n as u8, Some(v));
         i += n as u32;
     }
@@ -283,15 +284,6 @@ unsafe extern "win64" fn free_request(p: *mut u8) {
 extern "win64" fn reference(object: u64) -> u64 {
     if let Some(count) = super::executive::events::adjust(object, true) { return count; }
     super::wddm::stack::reference(object).unwrap_or_else(|| super::wmi::reference(object))
-}
-
-unsafe extern "win64" fn dereference(object: u64) -> u64 {
-    if let Some(count) = super::executive::events::adjust(object, false) { return count; }
-    let Some((count, free)) = super::wddm::stack::release(object) else {
-        return super::wmi::dereference(object);
-    };
-    if free { free_device(object as *mut u8); }
-    count
 }
 
 unsafe extern "win64" fn delete_device(device: *mut u8) {
@@ -696,7 +688,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoWMIOpenBlock" => super::wmi::open as *const () as usize,
         "IoWMIQueryAllData" => super::wmi::query as *const () as usize,
         "ObfReferenceObject" => reference as *const () as usize,
-        "ObfDereferenceObject" => dereference as *const () as usize,
+        "ObDereferenceObjectDeferDelete" => deferred::defer as *const () as usize,
+        "ObfDereferenceObject" => deferred::direct as *const () as usize,
         "ZwOpenKey" | "ZwQueryValueKey" => missing as *const () as usize,
         "RtlInitAnsiString" | "RtlInitString" => init_ansi as *const () as usize,
         "RtlAnsiStringToUnicodeString" => ansi_to_unicode as *const () as usize,

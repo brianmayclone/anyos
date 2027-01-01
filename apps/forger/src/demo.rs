@@ -12,6 +12,8 @@ pub mod lastrail;
 pub mod rails;
 mod rigging;
 pub mod scenes;
+pub mod study;
+mod pasture;
 pub mod worth;
 
 // Only for pictures and tests, not in the game people get.
@@ -103,6 +105,8 @@ pub mod night;
 pub mod northway;
 #[cfg(feature = "scenes")]
 pub mod peaks;
+#[cfg(feature = "scenes")]
+pub mod places;
 #[cfg(feature = "scenes")]
 pub mod plant;
 #[cfg(feature = "scenes")]

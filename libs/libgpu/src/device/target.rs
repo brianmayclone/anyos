@@ -63,16 +63,49 @@ impl CompositionTarget {
         resolve: impl FnOnce(&str) -> Option<CardQuery>,
         current: impl FnOnce() -> Option<Self>,
     ) -> bool {
+        let (Self::Virtual(key) | Self::Card(key)) = self;
+        let Some((slot, _, _)) = adapters::unpack(key) else {
+            super::diagnostic!("invalid target key {:#x}", key);
+            return false;
+        };
         let Some(query) = resolve("drv_card_v1") else {
+            super::diagnostic!("missing drv_card_v1 for bdf={:04x}", slot);
             return false;
         };
         let mut bdf = 0;
+        let result = unsafe { query(&mut bdf) };
+        if result != 1 {
+            super::diagnostic!(
+                "drv_card_v1 returned {} for requested bdf={:04x}",
+                result,
+                slot
+            );
+            return false;
+        }
+        if slot != bdf {
+            super::diagnostic!(
+                "drv_card_v1 wanted bdf={:04x}, opened bdf={:04x}",
+                slot,
+                bdf
+            );
+            return false;
+        }
         // The driver validates vendor and device against the PCI inventory.
         // Recheck the entire selection after opening, including its kind.
-        let (Self::Virtual(key) | Self::Card(key)) = self;
-        (unsafe { query(&mut bdf) } == 1)
-            && adapters::unpack(key).is_some_and(|(slot, _, _)| slot == bdf)
-            && current() == Some(self)
+        self.still_selected(current(), "after open")
+    }
+
+    fn still_selected(self, current: Option<Self>, _stage: &str) -> bool {
+        if current == Some(self) {
+            return true;
+        }
+        super::diagnostic!(
+            "target changed {}: wanted {:x?}, current {:x?}",
+            _stage,
+            self,
+            current
+        );
+        false
     }
 
     // A missing address alone says nothing about the type of the renderer.
@@ -98,20 +131,45 @@ impl CompositionTarget {
     }
 
     pub(super) fn driver(self) -> Option<crate::GpuDrv> {
-        if Self::current() != Some(self) {
+        if !self.still_selected(Self::current(), "before open") {
             return None;
         }
         let choice = crate::chosen();
         let card = self.vulkan_path(choice.trim_ascii(), crate::card_with_vulkan)?;
-        crate::open_vulkan(card)
+        let driver = crate::open_vulkan(card);
+        if driver.is_none() {
+            super::diagnostic!("cannot load Vulkan graphics interface, card_only={}", card);
+        }
+        driver
     }
 
     /// true requests a hardware-only device. Venus is an explicit choice.
     fn vulkan_path(self, choice: &[u8], available: impl FnOnce() -> bool) -> Option<bool> {
         match (self, choice) {
             (Self::Virtual(_), b"vulkan") => Some(false),
-            (Self::Card(_), b"" | b"card" | b"vulkan") => available().then_some(true),
-            _ => None,
+            (Self::Card(_), b"" | b"card" | b"vulkan") => {
+                if available() {
+                    return Some(true);
+                }
+                super::diagnostic!("Vulkan CAPS with ONLY_A_CARD failed for {:x?}", self);
+                None
+            }
+            (Self::Virtual(_), b"") => {
+                // Normal on virtual desktops without an explicit Vulkan request.
+                static REPORTED: AtomicBool = AtomicBool::new(false);
+                if !REPORTED.swap(true, Ordering::Relaxed) {
+                    super::diagnostic!("Venus requires explicit Vulkan selection");
+                }
+                None
+            }
+            _ => {
+                super::diagnostic!(
+                    "renderer choice {:?} excludes {:x?}",
+                    core::str::from_utf8(choice).unwrap_or("<invalid UTF-8>"),
+                    self
+                );
+                None
+            }
         }
     }
 }

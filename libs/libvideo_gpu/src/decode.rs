@@ -9,13 +9,13 @@ use super::{
 use ash::vk;
 use core::cell::Cell;
 mod clip;
-pub use clip::verify_hevc_clip;
+pub use clip::{verify_avc_clip, verify_hevc_clip};
 #[cfg(target_os = "none")]
-pub use clip::verify_native_hevc_clip;
+pub use clip::{verify_native_avc_clip, verify_native_hevc_clip};
 mod comparison;
-pub use comparison::HevcComparison;
+pub use comparison::{AvcComparison, HevcComparison};
 mod queue;
-pub use queue::HevcQueue;
+pub use queue::{AvcQueue, HevcQueue};
 mod record;
 pub(crate) mod serial;
 #[cfg(test)]
@@ -161,12 +161,11 @@ unsafe fn verify(
     let seq = idr.sequence;
     let layout = Layout::new(&seq)?;
     let pixels = seq.width as usize * seq.height as usize;
-    let clip = match (sequence, parameters) {
-        (Some((units, order)), Parameters::Hevc(triple)) => Some(clip::Clip::prepare(
-            &config, triple, units, order, &layout, reference,
+    let clip = match sequence {
+        Some((units, order)) => Some(clip::Clip::prepare(
+            &config, parameters, units, order, &layout, reference,
         )?),
-        (Some(_), _) => return Err("HEVC clip required"),
-        (None, _) => None,
+        None => None,
     };
     let samples = (pixels + pixels / 2)
         .checked_mul(clip.as_ref().map_or(1, |c| c.order.len()))
@@ -378,7 +377,7 @@ impl Frame<'_> {
                     pool,
                     input,
                     alignment,
-                    serial::HevcResources {
+                    serial::VideoResources {
                         query,
                         session: session.handle,
                         parameters,

@@ -80,6 +80,8 @@ struct Modes {
 struct Network {
     handle: u64,
     path: Box<Path>,
+    /// The path is taken out, and the network has none any more.
+    empty: bool,
 }
 struct State {
     networks: Vec<Network>,
@@ -99,8 +101,8 @@ impl State {
     fn network(&mut self, handle: u64) -> Option<&mut Network> {
         self.networks.iter_mut().find(|n| n.handle == handle)
     }
-    fn topology(&mut self, handle: u64) -> Option<&mut Path> {
-        self.network(handle.wrapping_sub(TOPOLOGY)).map(|n| &mut *n.path)
+    fn topology(&mut self, handle: u64) -> Option<&mut Network> {
+        self.network(handle.wrapping_sub(TOPOLOGY))
     }
     fn modes(&mut self, handle: u64) -> Option<&mut Modes> {
         self.modes.iter_mut().find(|m| m.handle == handle)
@@ -147,13 +149,19 @@ impl VidPn {
         }
         let handle = number();
         let mut state = STATE.lock();
-        state.networks.push(Network { handle, path });
+        state.networks.push(Network { handle, path, empty: false });
         state.create(handle, Side::Source, source, true);
         state.create(handle, Side::Target, target, true);
         Self(handle)
     }
     pub fn handle(&self) -> u64 {
         self.0
+    }
+    /// Take the path out, before the driver hears that it is removed.
+    pub fn clear(&self) {
+        if let Some(network) = STATE.lock().network(self.0) {
+            network.empty = true;
+        }
     }
     /// Pictures that the driver can take with 32 bits for each point
     pub fn pictures(&self) -> Vec<Choice> {
@@ -439,7 +447,9 @@ extern "win64" fn assign_samples(network: u64, number: u32, _count: u64, _method
 
 /// Look at the one path of a topology
 fn path<T>(topology: u64, f: impl FnOnce(&mut Path) -> T) -> Result<T, u32> {
-    STATE.lock().topology(topology).map(f).ok_or(BAD_NETWORK)
+    let mut state = STATE.lock();
+    let network = state.topology(topology).ok_or(BAD_NETWORK)?;
+    if network.empty { Err(NO_PATH) } else { Ok(f(&mut network.path)) }
 }
 unsafe fn give<T>(value: Result<T, u32>, out: *mut T) -> u32 {
     match value {
@@ -448,7 +458,7 @@ unsafe fn give<T>(value: Result<T, u32>, out: *mut T) -> u32 {
     }
 }
 unsafe extern "win64" fn count_paths(t: u64, out: *mut u64) -> u32 {
-    give(path(t, |_| 1), out)
+    give(path(t, |_| 1).or_else(|why| if why == NO_PATH { Ok(0) } else { Err(why) }), out)
 }
 unsafe extern "win64" fn count_from_source(t: u64, source: u32, out: *mut u64) -> u32 {
     let own = path(t, |p| word(p, 0));
@@ -474,7 +484,10 @@ unsafe extern "win64" fn acquire_path(t: u64, source: u32, target: u32, out: *mu
     give(own.and_then(|p| p.ok_or(NO_PATH)), out)
 }
 unsafe extern "win64" fn first_path(t: u64, out: *mut *const Path) -> u32 {
-    give(path(t, |p| p as *const Path), out)
+    match path(t, |p| p as *const Path) {
+        Err(NO_PATH) => if answer(out, core::ptr::null()) == OK { EMPTY } else { INVALID },
+        first => give(first, out),
+    }
 }
 unsafe extern "win64" fn next_path(t: u64, now: *const Path, out: *mut *const Path) -> u32 {
     let known = path(t, |p| p as *const Path == now);

@@ -174,7 +174,13 @@ static API u32 signal(void *device, void *a) {
 	u32 *path = AT(u32 *, a, 32), flags = path[3];
 	if (AT(u32, a, 24) != 1 || path[0] != 7 || path[2] != 8) return INVALID;
 	sends = flags >> 2 & 1;
-	if (!sends) return out.lit ? INVALID : OK;
+	static int removed;
+	if (!sends) {                                // without a signal, and then not at all
+		if (out.lit || ((flags & 3) == 3 && removed)) return INVALID;
+		removed = (flags & 3) == 3;
+		return OK;
+	}
+	removed = 0;
 	if ((flags & 3) != 1 || out.lit) return INVALID;
 	out.allocation = out.address = 0;
 	return OK;

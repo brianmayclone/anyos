@@ -118,6 +118,18 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(guest.screenshot.call_args_list,
                          [call("desktop"), call("one"), call("two")])
 
+    @patch.object(runner.time, "sleep")
+    def test_typing_preserves_guest_pacing_before_focus_change(self, sleep):
+        for delay in (.105, .18):
+            with self.subTest(delay=delay):
+                guest = Mock(delay=delay)
+                guest.process.poll.side_effect = [None, None, 0]
+                actions = []
+                guest.text.side_effect = lambda text: actions.append((text, guest.delay))
+                mouse = Mock(side_effect=lambda pos, *events: actions.append(pos))
+                runner.drive(guest, mouse, StringIO("text example.invalid\nclick 736 255\n"))
+                self.assertEqual(actions, [("example.invalid", delay), (736, 255)])
+
     def test_finish_marker_prevents_another_boot(self):
         login = self.root / "synthetic.txt"
         login.write_text("demo\n")

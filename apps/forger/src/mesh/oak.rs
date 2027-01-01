@@ -1,20 +1,20 @@
 //! An oak forks into several unequal fans. The same tips survive in the distance.
 
-use super::vegetation::{hash, tree_column, unit};
+use super::vegetation::{hash, tree_column_for, unit};
 use super::{block, foliage, Vec, World};
 use crate::math::*;
 
 /// Farthest leaves from their trunk.
 const REACH: i32 = 2;
 /// The highest wood of the tree in this column, if its leaves are around `y`.
-fn crown(world: &World, x: i32, y: i32, z: i32) -> Option<i32> {
+fn crown(world: &World, x: i32, y: i32, z: i32, detailed: bool) -> Option<i32> {
     // A trunk beside another trunk or a building can keep its block
     // shape. Its crown still branches if it has a natural cap and stem.
     for top in y - 2..=y + 3 {
         if world.get_block(x, top, z) != block::LEAVES || world.get_block(x, top - 1, z) != block::WOOD_LOG {
             continue;
         }
-        if tree_column(world, x, top - 1, z).is_some() {
+        if tree_column_for(world, x, top - 1, z, detailed).is_some() {
             return Some(top);
         }
         if world.get_block(x, top + 1, z) != block::LEAVES || !(1..=3).all(|d| world.get_block(x, top - d, z) == block::WOOD_LOG) {
@@ -36,10 +36,14 @@ fn crown(world: &World, x: i32, y: i32, z: i32) -> Option<i32> {
 }
 
 /// Whether these leaves are part of a tree with a trunk.
-pub fn grown(world: &World, [x, y, z]: [i32; 3]) -> bool {
+pub fn grown(world: &World, at: [i32; 3]) -> bool {
+    belongs(world, at, foliage::fine() && !foliage::bare())
+}
+
+pub fn belongs(world: &World, [x, y, z]: [i32; 3], detailed: bool) -> bool {
     (0..25).any(|i| {
         let (tx, tz) = (x + i % 5 - REACH, z + i / 5 - REACH);
-        let Some(top) = crown(world, tx, y, tz) else { return false };
+        let Some(top) = crown(world, tx, y, tz, detailed) else { return false };
         let offset = [(x - tx) as f32, (y - top) as f32, (z - tz) as f32];
         reach(world, [tx, top, tz], offset) == offset
     })
@@ -53,7 +57,7 @@ fn habit(seed: u32) -> V3 {
 }
 
 /// The highest leaves over every trunk in this chunk.
-fn tops(world: &World, cx: i32, cz: i32, mut each: impl FnMut([i32; 3])) {
+fn tops(world: &World, cx: i32, cz: i32, detailed: bool, mut each: impl FnMut([i32; 3])) {
     let Some(chunk) = world.chunks.get(&(cx, cz)) else { return };
     for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
         for y in 2..=chunk.max_y {
@@ -61,7 +65,7 @@ fn tops(world: &World, cx: i32, cz: i32, mut each: impl FnMut([i32; 3])) {
                 continue;
             }
             let at = [cx * 16 + x as i32, y as i32, cz * 16 + z as i32];
-            if crown(world, at[0], at[1], at[2]).is_some() {
+            if crown(world, at[0], at[1], at[2], detailed).is_some() {
                 each(at);
             }
         }
@@ -71,10 +75,15 @@ fn tops(world: &World, cx: i32, cz: i32, mut each: impl FnMut([i32; 3])) {
 /// All trees whose trunk is in this chunk. The boughs around the eye are `bare`
 /// where nobody draws the shoots, and carry single leaves in their place then.
 pub fn build(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool, bare: bool) {
-    tops(world, cx, cz, |at| {
+    let detailed = !far && !bare && foliage::fine();
+    tops(world, cx, cz, detailed, |at| {
         let from = out.len();
         let shoots = [sprays.main.len(), sprays.close.len()];
-        canopy(out, sprays, world, at, far, bare);
+        if detailed {
+            fine(out, sprays, world, at);
+        } else {
+            canopy(out, sprays, world, at, far, bare);
+        }
         if !far {
             let trunk = [at[0] as f32 + 0.5, at[2] as f32 + 0.5];
             for part in [&mut out[from..], &mut sprays.main[shoots[0]..], &mut sprays.close[shoots[1]..]] {
@@ -89,7 +98,7 @@ pub fn build(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, cx
 
 /// The same trees at the horizon: each crown is one hull around its boughs.
 pub fn hulls(out: &mut Vec<f32>, world: &World, cx: i32, cz: i32) {
-    tops(world, cx, cz, |at| {
+    tops(world, cx, cz, false, |at| {
         let from = out.len();
         hull(out, world, at);
         super::distant::root(&mut out[from..], at[0], at[2]);
@@ -137,6 +146,43 @@ fn reach(world: &World, mut at: [i32; 3], offset: V3) -> V3 {
         }
     }
 }
+
+/// The full crown for a strong card, with the same habit.
+fn fine(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [i32; 3]) {
+    let [x, y, z] = at;
+    let seed = hash(x, y, z);
+    let mut base = y - 1;
+    while y - base < 16 && world.get_block(x, base - 1, z) == block::WOOD_LOG {
+        base -= 1;
+    }
+    let bole = super::bole::Bole::new([x, base, z], y, false);
+    // A wild nest hangs against the underside of a leaf cell. Sparse
+    // sprays no longer fill that cell. Give the nest a supporting limb
+    // even when a random fork misses it. Read actual cells after edits.
+    for (nx, nz) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+        for h in base + 1..y {
+            if block::item(world.get_block(nx, h, nz)) == block::NEST
+                && world.get_block(nx, h + 1, nz) == block::LEAVES
+            {
+                let top = (h + 1) as f32;
+                let start = bole.attachment(top - 0.1);
+                let end = [nx as f32 + 0.5, top - 0.04, nz as f32 + 0.5];
+                super::bole::bough(out, start, end, 0.22, 0.092, 0.043);
+            }
+        }
+    }
+    super::crowns::Oak {
+        world,
+        at,
+        bole,
+        habit: habit(seed),
+        hue: 0.78 + 0.27 * unit(seed, 12),
+        tone: 0.60 + 0.06 * unit(seed, 16),
+        bloom: world.in_flower(x, z),
+    }
+    .build(out, sprays, reach);
+}
+
 
 fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [i32; 3], far: bool, bare: bool) {
     let [x, y, z] = at;
@@ -301,10 +347,12 @@ fn neighbouring_trunks_keep_their_own_crowns() {
     }
     world.chunks.insert((0, 0), chunk);
     for x in 7..=8 {
-        assert_eq!(crown(&world, x, 85, 8), Some(85));
+        assert_eq!(crown(&world, x, 85, 8, false), Some(85));
     }
+    world.set_block(8, 86, 8, block::AIR);
+    assert_eq!(crown(&world, 8, 85, 8, true), Some(85));
     world.set_block(8, 84, 8, block::AIR);
-    assert_eq!(crown(&world, 8, 85, 8), None);
+    assert_eq!(crown(&world, 8, 85, 8, false), None);
 }
 
 #[test]
@@ -341,4 +389,38 @@ fn lakeside_oaks_flower_in_both_meshes() {
     assert!(distant > far && close > near && distant - far < close - near);
     world.bloom_at_the_lake(false);
     assert_eq!(sizes(&world), [near, far]);
+}
+
+#[test]
+fn the_nest_hangs_from_a_branch_only_while_its_perch_exists() {
+    let mut world = World::new(0);
+    let mut chunk = crate::world::Chunk::new();
+    chunk.set(8, 3, 8, block::GRASS);
+    for y in 4..10 {
+        chunk.set(8, y, 8, block::WOOD_LOG);
+    }
+    chunk.set(8, 10, 8, block::LEAVES);
+    chunk.set(9, 8, 8, block::LEAVES);
+    chunk.set(9, 7, 8, block::NEST + block::COMBS as block::Id);
+    chunk.survey();
+    world.chunks.insert((0, 0), chunk);
+    let mesh = |w: &World| {
+        let mut out = Vec::new();
+        fine(&mut out, &mut foliage::Sprays::default(), w, [8, 10, 8]);
+        out
+    };
+    assert_eq!(crown(&world, 8, 10, 8, true), Some(10));
+    let full = mesh(&world);
+    // The top ring of the paper nest is 0.19 blocks wide on either side.
+    assert!(full.chunks_exact(super::FLOATS_PER_VERTEX).any(|p| {
+        (7.84..=8.0).contains(&p[1]) && (p[0] - 9.5).abs() < 0.19 && (p[2] - 8.5).abs() < 0.19
+    }));
+    world.set_block(9, 7, 8, block::NEST);
+    assert_eq!(mesh(&world), full);
+    world.set_block(9, 7, 8, block::AIR);
+    assert!(mesh(&world).len() < full.len(), "no branch reaches the nest");
+    world.set_block(9, 8, 8, block::AIR);
+    let cut = mesh(&world);
+    world.set_block(9, 7, 8, block::NEST);
+    assert_eq!(mesh(&world), cut);
 }

@@ -104,9 +104,13 @@ const KERNEL_LOAD_CANDIDATES: [u64; 4] = [KERNEL_LOAD_ADDR, 0x0110_0000, 0x0210_
 mod language;
 mod mode;
 mod screen;
+mod tables;
 
 /// Splash timeout before booting the default entry.
 const BOOT_TIMEOUT_SECONDS: u64 = 5;
+
+/// Longer on installer media, where there is something to read and choose
+const MEDIA_TIMEOUT_SECONDS: u64 = 10;
 
 /// Kernel file paths (looked up on all volumes — ESP and data partition).
 const KERNEL_PATH: &str = "\\System\\kernel.bin";
@@ -297,10 +301,32 @@ fn usual_entry() -> usize {
         .unwrap_or(0)
 }
 
+/// What installer media with a live system offer. The first one starts by
+/// itself: a computer that boots such a medium by accident only shows the
+/// installer, which asks before it changes anything.
+const MEDIA_ENTRIES: [(&str, &str); 3] = [
+    ("Install anyOS", "setup verbose"),
+    ("Try anyOS without installing", "live"),
+    ("anyOS with saved data", "live=save"),
+];
+
+/// What the user wants to start
+struct Choice {
+    entry: usize,
+    /// For installer media, without the kind of the medium
+    media: &'static str,
+    /// Also show the messages of the kernel and the programs on the serial port
+    log: bool,
+}
+
 enum BootDecision {
     Default,
     Menu,
     Entry(usize),
+    /// This entry of MEDIA_ENTRIES, with all messages on the serial port
+    Logged(usize),
+    /// The installer with the parameters of this entry of BOOT_ENTRIES
+    Installer(usize),
 }
 
 // -- Serial debug output ------------------------------------------------------
@@ -438,7 +464,10 @@ fn main() -> Status {
     };
     unsafe { SCREEN = Some(screen) };
     language::init();
-    let selected_entry = run_boot_menu(screen);
+    let boot_media = detect_media();
+    let on_media = matches!(boot_media, BootMedia::Optical | BootMedia::InstallerDisk(_));
+    let choice = run_boot_menu(screen, on_media && has_live_system());
+    let selected_entry = choice.entry;
     if usual_entry() != 0 {
         // scripts/release.sh looks for these words.
         serial_print("[UEFI] This entry starts by itself in a test image\n");
@@ -452,11 +481,16 @@ fn main() -> Status {
         }
         serial_print("\"");
     }
+    if on_media {
+        serial_print(" medium=\"");
+        serial_print(choice.media);
+        serial_print("\"");
+    }
     serial_print("\n");
 
     // -- Step 2: Load kernel from data partition ------------------------------
     serial_print("[UEFI] Loading kernel...\n");
-    let (kernel, boot_media) = load_kernel(screen);
+    let kernel = read_kernel(screen);
     serial_print("[UEFI] Kernel loaded, size=");
     serial_print_hex(kernel.size as u64);
     serial_print(" addr=");
@@ -517,19 +551,20 @@ fn main() -> Status {
         b"verbose" | b"verbose res=1920x1080" => " bootlog",
         _ => "",
     };
+    let log = if choice.log && !choice.media.contains("verbose") { " verbose" } else { "" };
     match boot_media {
         BootMedia::Optical => {
             serial_print("[UEFI] Installation disc selected\n");
             copy_boot_params(
                 &mut boot_info.boot_params,
-                alloc::format!("setup verbose iso_cd{diagnostic}").as_bytes(),
+                alloc::format!("{}{log} iso_cd{diagnostic}", choice.media).as_bytes(),
             );
         }
         BootMedia::InstallerDisk(start) => {
             serial_print("[UEFI] Installation disk selected\n");
             copy_boot_params(
                 &mut boot_info.boot_params,
-                alloc::format!("setup verbose iso_disk esp={start}{diagnostic}").as_bytes(),
+                alloc::format!("{}{log} iso_disk esp={start}{diagnostic}", choice.media).as_bytes(),
             );
         }
         BootMedia::PrivateEsp(id) => {
@@ -667,7 +702,7 @@ fn main() -> Status {
 
     // -- Step 6: Build page tables --------------------------------------------
     serial_print("[UEFI] Building page tables...\n");
-    build_page_tables(fb_addr, fb_pitch, fb_height, kernel.phys_start);
+    tables::build_page_tables(fb_addr, fb_pitch, fb_height, kernel.phys_start);
 
     // -- Step 7: Enable FPU/SSE, load CR3, jump to kernel ---------------------
     serial_print("[UEFI] Jumping to kernel...\n");
@@ -882,19 +917,83 @@ fn setup_gop(gop_handle: Handle, real: bool) -> Option<Framebuffer> {
 
 // -- Boot menu ----------------------------------------------------------------
 
-fn run_boot_menu(screen: screen::Screen) -> usize {
+fn run_boot_menu(screen: screen::Screen, live: bool) -> Choice {
+    let mut choice = Choice { entry: usual_entry(), media: MEDIA_ENTRIES[0].1, log: false };
     if screen.width == 0 {
-        return usual_entry();
+        return choice;
+    }
+    // A test computer without a keyboard starts what it was told to.
+    if live && usual_entry() == 0 {
+        flush_keyboard();
+        match show_media_menu(&screen) {
+            BootDecision::Default => {}
+            BootDecision::Entry(index) => choice.media = MEDIA_ENTRIES[index].1,
+            BootDecision::Logged(index) => {
+                choice.media = MEDIA_ENTRIES[index].1;
+                choice.log = true;
+            }
+            BootDecision::Installer(index) => choice.entry = index,
+            BootDecision::Menu => choice.entry = show_interactive_menu(&screen),
+        }
+        screen.leave();
+        return choice;
     }
     screen.splash();
     flush_keyboard();
-    let choice = match wait_for_splash_choice(&screen) {
+    choice.entry = match wait_for_splash_choice(&screen) {
         BootDecision::Default => usual_entry(),
-        BootDecision::Entry(index) => index,
+        BootDecision::Entry(index) | BootDecision::Logged(index) | BootDecision::Installer(index) => index,
         BootDecision::Menu => show_interactive_menu(&screen),
     };
     screen.leave();
     choice
+}
+
+fn show_media_menu(screen: &screen::Screen) -> BootDecision {
+    serial_print("[UEFI] Media menu:");
+    let titles = MEDIA_ENTRIES.map(|(title, _)| {
+        serial_print(" | ");
+        serial_print(title);
+        language::t(title)
+    });
+    serial_print("\n");
+    let mut selected = 0usize;
+    // Until a key is pressed, 50 polls a second
+    let mut left = Some(MEDIA_TIMEOUT_SECONDS * 50);
+    screen.media_menu(&titles, selected);
+    loop {
+        let Some(key) = poll_menu_key() else {
+            left = match left {
+                Some(0) => return BootDecision::Default,
+                Some(left) => {
+                    if left % 50 == 0 {
+                        screen.countdown((left / 50) as u32);
+                    }
+                    Some(left - 1)
+                }
+                None => None,
+            };
+            boot::stall(Duration::from_millis(20));
+            continue;
+        };
+        if left.take().is_some() {
+            screen.countdown(0);
+        }
+        let previous = selected;
+        match key {
+            MenuKey::Up => selected = selected.saturating_sub(1),
+            MenuKey::Down => selected = (selected + 1).min(titles.len() - 1),
+            MenuKey::Select => return BootDecision::Entry(selected),
+            MenuKey::Entry(index) if index < titles.len() => return BootDecision::Entry(index),
+            MenuKey::Shortcut(index) => return BootDecision::Installer(index),
+            MenuKey::Log => return BootDecision::Logged(selected),
+            MenuKey::Cancel => return BootDecision::Menu,
+            _ => {}
+        }
+        if selected != previous {
+            screen.select(&titles, previous, selected);
+        }
+    }
 }
 
 fn wait_for_splash_choice(screen: &screen::Screen) -> BootDecision {
@@ -911,16 +1010,23 @@ fn wait_for_splash_choice(screen: &screen::Screen) -> BootDecision {
     BootDecision::Default
 }
 
+/// Entries for problems with a computer have a letter in every menu.
+fn shortcut(letter: char) -> Option<usize> {
+    match letter.to_ascii_lowercase() {
+        'v' => Some(1),
+        't' => Some(10),
+        'k' => Some(13),
+        'p' => Some(9),
+        'n' => Some(2),
+        _ => None,
+    }
+}
+
 fn poll_splash_key() -> Option<BootDecision> {
     system::with_stdin(|stdin| match stdin.read_key().ok().flatten() {
         Some(Key::Special(ScanCode::ESCAPE)) => Some(BootDecision::Menu),
         Some(Key::Printable(ch)) => match char::from(ch) {
             '\r' | '\n' => Some(BootDecision::Default),
-            'v' | 'V' => Some(BootDecision::Entry(1)),
-            't' | 'T' => Some(BootDecision::Entry(10)),
-            'k' | 'K' => Some(BootDecision::Entry(13)),
-            'p' | 'P' => Some(BootDecision::Entry(9)),
-            'n' | 'N' => Some(BootDecision::Entry(2)),
             '1' => Some(BootDecision::Entry(0)),
             '2' => Some(BootDecision::Entry(1)),
             '3' => Some(BootDecision::Entry(2)),
@@ -928,7 +1034,7 @@ fn poll_splash_key() -> Option<BootDecision> {
             '6' => Some(BootDecision::Entry(5)),
             // Active hardware tests require entering the menu explicitly.
             '7' => Some(BootDecision::Entry(6)),
-            _ => None,
+            letter => shortcut(letter).map(BootDecision::Entry),
         },
         _ => None,
     })
@@ -957,8 +1063,9 @@ fn show_interactive_menu(screen: &screen::Screen) -> usize {
             MenuKey::Down => selected = (selected + 1).min(count - 1),
             MenuKey::Select => return entries[selected],
             MenuKey::Entry(index) => return entries[index],
+            MenuKey::Shortcut(index) => return index,
             MenuKey::Cancel => return 0,
-            MenuKey::Ignored => {}
+            MenuKey::Log | MenuKey::Ignored => {}
         }
         if selected != previous {
             screen.select(titles, previous, selected);
@@ -972,34 +1079,36 @@ enum MenuKey {
     Select,
     Cancel,
     Entry(usize),
+    /// Index of BOOT_ENTRIES
+    Shortcut(usize),
+    /// L: the selected entry of installer media with all messages
+    Log,
     Ignored,
 }
 
 fn wait_for_menu_key() -> MenuKey {
     loop {
-        if let Some(key) = system::with_stdin(|stdin| stdin.read_key().ok().flatten()) {
-            match key {
-                Key::Special(ScanCode::UP) => return MenuKey::Up,
-                Key::Special(ScanCode::DOWN) => return MenuKey::Down,
-                Key::Special(ScanCode::ESCAPE) => return MenuKey::Cancel,
-                Key::Printable(ch) => match char::from(ch) {
-                    '\r' | '\n' => return MenuKey::Select,
-                    '1' => return MenuKey::Entry(0),
-                    '2' => return MenuKey::Entry(1),
-                    '3' => return MenuKey::Entry(2),
-                    '4' => return MenuKey::Entry(3),
-                    '5' => return MenuKey::Entry(4),
-                    '6' => return MenuKey::Entry(5),
-                    '7' => return MenuKey::Entry(6),
-                    '8' => return MenuKey::Entry(7),
-                    '9' => return MenuKey::Entry(8),
-                    _ => return MenuKey::Ignored,
-                },
-                _ => return MenuKey::Ignored,
-            }
+        if let Some(key) = poll_menu_key() {
+            return key;
         }
         boot::stall(Duration::from_millis(20));
     }
+}
+
+fn poll_menu_key() -> Option<MenuKey> {
+    let key = system::with_stdin(|stdin| stdin.read_key().ok().flatten())?;
+    Some(match key {
+        Key::Special(ScanCode::UP) => MenuKey::Up,
+        Key::Special(ScanCode::DOWN) => MenuKey::Down,
+        Key::Special(ScanCode::ESCAPE) => MenuKey::Cancel,
+        Key::Printable(ch) => match char::from(ch) {
+            '\r' | '\n' => MenuKey::Select,
+            digit @ '1'..='9' => MenuKey::Entry(digit as usize - '1' as usize),
+            'l' | 'L' => MenuKey::Log,
+            letter => shortcut(letter).map_or(MenuKey::Ignored, MenuKey::Shortcut),
+        },
+        _ => MenuKey::Ignored,
+    })
 }
 
 fn flush_keyboard() {
@@ -1067,14 +1176,14 @@ enum BootMedia {
     PrivateEsp([u8; 16]),
 }
 
-fn load_kernel(screen: screen::Screen) -> (KernelImage, BootMedia) {
+fn detect_media() -> BootMedia {
     use uefi::proto::device_path::{DevicePath, DeviceSubType, DeviceType};
     use uefi::proto::device_path::media::{HardDrive, PartitionSignature};
 
     // Stay on the device selected by firmware. An installed ESP can be
     // enumerated before the installation disc, or vice versa.
     let handle = boot::image_handle();
-    let boot_media = {
+    {
         let image = boot::open_protocol_exclusive::<LoadedImage>(handle).expect("Loaded image");
         let device = image.device().expect("Boot device");
         let path = boot::open_protocol_exclusive::<DevicePath>(device).expect("Boot device path");
@@ -1099,8 +1208,17 @@ fn load_kernel(screen: screen::Screen) -> (KernelImage, BootMedia) {
             }
             (false, partition) => BootMedia::Installed(partition.map(HardDrive::partition_start)),
         }
-    };
-    (read_kernel(screen), boot_media)
+    }
+}
+
+/// mkimage leaves this file on media with a live system.
+fn has_live_system() -> bool {
+    boot::get_image_file_system(boot::image_handle())
+        .ok()
+        .and_then(|mut fs| fs.open_volume().ok())
+        .is_some_and(|mut root| {
+            root.open(uefi::cstr16!("\\System\\live"), FileMode::Read, FileAttribute::empty()).is_ok()
+        })
 }
 
 /// Some firmware discovers the El Torito image before the MBR partition
@@ -1411,101 +1529,6 @@ fn align_kernel_load_addr(addr: u64) -> u64 {
         candidate
     } else {
         candidate + 0x20_0000
-    }
-}
-
-// -- Page table construction --------------------------------------------------
-
-fn build_page_tables(fb_addr: u64, fb_pitch: u32, fb_height: u32, kernel_phys_start: u64) {
-    let kernel_high_phys_base = kernel_phys_start - KERNEL_LINK_PHYS_BASE;
-    if (kernel_high_phys_base & 0x1F_FFFF) != 0 {
-        panic!("Kernel physical load address is not compatible with 2 MiB higher-half mapping");
-    }
-
-    // Clear page table pages. Keep this explicit because the low boot layout is
-    // intentionally sparse around the trampoline and BootInfo pages.
-    zero_page(PD_FB_ADDR);
-    zero_page(PML4_ADDR);
-    zero_page(PDPT_LOW_ADDR);
-    zero_page(PD_LOW_ADDR);
-    zero_page(PDPT_HIGH_ADDR);
-    zero_page(PD_HIGH_ADDR);
-
-    let write64 = |addr: u64, val: u64| unsafe {
-        core::ptr::write_volatile(addr as *mut u64, val);
-    };
-
-    // PML4[0] -> PDPT_LOW (identity map)
-    write64(PML4_ADDR + 0 * 8, PDPT_LOW_ADDR | PT_BASE_FLAGS);
-    // PML4[511] -> PDPT_HIGH (higher-half kernel)
-    write64(PML4_ADDR + 511 * 8, PDPT_HIGH_ADDR | PT_BASE_FLAGS);
-
-    // PDPT_LOW[0] -> PD_LOW (first 1 GiB)
-    write64(PDPT_LOW_ADDR + 0 * 8, PD_LOW_ADDR | PT_BASE_FLAGS);
-
-    // PD_LOW: identity map first 128 MiB with 2 MiB pages. This matches the
-    // BIOS Stage 2 window and leaves room for the current kernel plus BSS/stack.
-    for i in 0u64..(LOW_IDENTITY_MAP_SIZE / 0x20_0000) {
-        write64(PD_LOW_ADDR + i * 8, (i * 0x20_0000) | PT_PAGE_FLAGS);
-    }
-
-    // PDPT_HIGH[510] -> dedicated kernel high-half PD.
-    write64(PDPT_HIGH_ADDR + 510 * 8, PD_HIGH_ADDR | PT_BASE_FLAGS);
-
-    // Higher-half kernel mapping. The kernel is linked as if its physical LMA
-    // starts at 1 MiB, but UEFI may reserve that exact address. Map the linked
-    // virtual window onto the actual selected physical load region.
-    for i in 0u64..(KERNEL_HIGH_MAP_SIZE / 0x20_0000) {
-        write64(
-            PD_HIGH_ADDR + i * 8,
-            (kernel_high_phys_base + i * 0x20_0000) | PT_PAGE_FLAGS,
-        );
-    }
-
-    // Framebuffer mapping: dynamically determine the correct PDPT entry and
-    // map enough 2 MiB pages for the active GOP mode. The old fixed 16 MiB
-    // window was too small for larger modes and also truncated UEFI framebuffers
-    // that firmware placed above 4 GiB.
-    if fb_addr != 0 {
-        let pdpt_index = fb_addr >> 30; // which 1 GiB block
-        if pdpt_index >= 512 {
-            return;
-        }
-
-        // Link PD_FB to the correct PDPT entry (skip if PDPT[0] — PD_LOW is there)
-        if pdpt_index > 0 {
-            write64(PDPT_LOW_ADDR + pdpt_index * 8, PD_FB_ADDR | PT_BASE_FLAGS);
-        }
-
-        let fb_aligned = fb_addr & !0x1F_FFFF; // 2 MiB align down
-        let pd_index = (fb_addr & 0x3FFF_FFFF) >> 21;
-        let fb_bytes = (fb_pitch as u64).saturating_mul(fb_height as u64);
-        let fb_offset = fb_addr.saturating_sub(fb_aligned);
-        let pages_2m =
-            ((fb_offset.saturating_add(fb_bytes).saturating_add(0x1F_FFFF)) / 0x20_0000).max(1);
-
-        // Use PD_FB for non-zero PDPT entries, PD_LOW for PDPT[0]
-        let target_pd = if pdpt_index == 0 {
-            PD_LOW_ADDR
-        } else {
-            PD_FB_ADDR
-        };
-
-        for i in 0u64..pages_2m {
-            let idx = pd_index + i;
-            if idx < 512 {
-                write64(
-                    target_pd + idx * 8,
-                    (fb_aligned + i * 0x20_0000) | PT_PAGE_FLAGS,
-                );
-            }
-        }
-    }
-}
-
-fn zero_page(addr: u64) {
-    unsafe {
-        core::ptr::write_bytes(addr as *mut u8, 0, 4096);
     }
 }
 

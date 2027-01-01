@@ -74,31 +74,80 @@ impl Drop for GraphicsProgram {
     }
 }
 
+// Only diagnostic renders report details. Normal frames signal failure to
+// the compositor, which revokes the program and falls back to the CPU.
+enum ProbeFailure {
+    Compute,
+    Resize,
+    Upload(u32, u32),
+    Readback(u32),
+    Alpha(usize, u32),
+}
+
 // Verify readback, orientation, both samplers and shader arithmetic.
 // A no-op draw or copied input must never opt the machine in.
-fn verify_glass(render: impl FnOnce(&[u32], &mut [u32], &[f32; 12]) -> bool) -> bool {
+fn verify_glass(
+    render: impl FnOnce(&[u32], &mut [u32], &[f32; 12]) -> Result<(), ProbeFailure>,
+) -> bool {
     let mut source = [0xff202020; 32 * 32];
     source[512..].fill(0xffdddddd);
     let mut soft = [0xff202020; 32 * 32];
     let constants = [32., 32., 12., 0., 16., 16., 1., 0., 0.6, 0., 0., 0.];
-    if !render(&source, &mut soft, &constants) {
+    if let Err(failure) = render(&source, &mut soft, &constants) {
+        match failure {
+            ProbeFailure::Compute => anyos_std::println!("compositor: glass probe compute failed"),
+            ProbeFailure::Resize => {
+                anyos_std::println!("compositor: glass probe resize 32x32 failed")
+            }
+            ProbeFailure::Upload(sharp, frost) => anyos_std::println!(
+                "compositor: glass probe upload failed sharp={} frost={}",
+                sharp,
+                frost
+            ),
+            ProbeFailure::Readback(code) => {
+                anyos_std::println!("compositor: glass probe readback failed status={:#x}", code)
+            }
+            ProbeFailure::Alpha(i, alpha) => anyos_std::println!(
+                "compositor: glass probe pixel ({},{}) alpha={} expected=255",
+                i % 32,
+                i / 32,
+                alpha
+            ),
+        }
         return false;
     }
     let center = soft[16 * 32 + 16] & 255;
     let upper = soft[16] & 255;
     let lower = soft[31 * 32 + 16] & 255;
-    (120..=180).contains(&center) && lower > upper + 45
+    if !(120..=180).contains(&center) || lower <= upper + 45 {
+        anyos_std::println!(
+            "compositor: glass probe blue center={} upper={} lower={} expected center=120..180 lower>upper+45",
+            center, upper, lower
+        );
+        return false;
+    }
+    true
 }
 
 impl GraphicsProgram {
     pub(super) fn probe(device: &mut Device2d) -> Option<Self> {
         let p = Self::open(device)?;
-        verify_glass(|source, pixels, params| p.render(device, source, pixels, params)).then_some(p)
+        verify_glass(|source, pixels, params| p.draw(device, source, pixels, params)).then_some(p)
     }
 
     pub(super) fn open(device: &mut Device2d) -> Option<Self> {
-        let drv = device.graphics()?;
-        drv.drv_bind_sampler_filtered?;
+        let Some(drv) = device.graphics() else {
+            anyos_std::println!("compositor: glass probe graphics interface unavailable");
+            return None;
+        };
+        if drv.drv_bind_sampler_filtered.is_none() || drv.drv_readback.is_none() {
+            anyos_std::println!(
+                "compositor: glass probe missing interface filtered={} readback={}",
+                drv.drv_bind_sampler_filtered.is_some(),
+                drv.drv_readback.is_some()
+            );
+            return None;
+        }
         let (vs, fs) = if drv.spirv {
             let vertex = super::card::VERTEX;
             let fragment: &[u32] = include!(concat!(env!("OUT_DIR"), "/glass.frag.rs"));
@@ -124,10 +173,17 @@ impl GraphicsProgram {
             handle: 0,
         };
         if vs == 0 || fs == 0 {
+            anyos_std::println!(
+                "compositor: glass probe shader creation failed spirv={} vs={} fs={}",
+                p.drv.spirv,
+                vs,
+                fs
+            );
             return None;
         }
         p.handle = (p.drv.drv_link_program)(vs, fs, 0);
         if p.handle == 0 {
+            anyos_std::println!("compositor: glass probe link failed vs={} fs={}", vs, fs);
             return None;
         }
         Some(p)
@@ -140,15 +196,26 @@ impl GraphicsProgram {
         pixels: &mut [u32],
         params: &[f32; 12],
     ) -> bool {
+        self.draw(device, scene, pixels, params).is_ok()
+    }
+
+    fn draw(
+        &self,
+        device: &mut Device2d,
+        scene: &[u32],
+        pixels: &mut [u32],
+        params: &[f32; 12],
+    ) -> Result<(), ProbeFailure> {
         let (w, h) = (params[0] as u32, params[1] as u32);
         if !device.resize(w, h) {
-            return false;
+            return Err(ProbeFailure::Resize);
         }
         // Scene keys begin at 3. Keys 1 and 2 were released by the 2D probe.
         let sharp = device.upload(1, scene, w, h);
         let frost = device.upload(2, pixels, w, h);
-        let mut ok = false;
-        if sharp != 0 && frost != 0 {
+        let result = if sharp == 0 || frost == 0 {
+            Err(ProbeFailure::Upload(sharp, frost))
+        } else {
             let g = &self.drv;
             (g.drv_set_viewport)(0, 0, w, h);
             (g.drv_set_blend)(0, 1, 0);
@@ -177,32 +244,40 @@ impl GraphicsProgram {
                 attributes.as_ptr(),
                 2,
             );
-            ok = g.drv_readback.unwrap()(pixels.as_mut_ptr().cast(), w * h * 4) == 0
-                && pixels.iter().all(|pixel| pixel >> 24 == 255);
-        }
+            let code = g.drv_readback.unwrap()(pixels.as_mut_ptr().cast(), w * h * 4);
+            if code != 0 {
+                Err(ProbeFailure::Readback(code))
+            } else if let Some(i) = pixels.iter().position(|pixel| pixel >> 24 != 255) {
+                Err(ProbeFailure::Alpha(i, pixels[i] >> 24))
+            } else {
+                Ok(())
+            }
+        };
         device.release(1);
         device.release(2);
-        ok
+        result
     }
 }
 
 impl Program {
     fn open(source: Source, mut device: Option<&mut Renderer>) -> Option<Self> {
-        let p = match source {
+        match source {
             Source::Local(info) if info.caps & compute::GPU_COMPUTE_GLASS != 0 => {
-                Self::Native(info)
+                verify_glass(|scene, pixels, params| {
+                    compute::gpu_compute_glass(&info, params, scene, pixels)
+                        .then_some(())
+                        .ok_or(ProbeFailure::Compute)
+                })
+                .then_some(Self::Native(info))
             }
-            Source::Card(_) => {
-                return device.as_deref()?.glass_ready().then_some(Self::Worker);
-            }
+            Source::Card(_) => device.as_deref()?.glass_ready().then_some(Self::Worker),
             Source::Local(_) => {
                 let Renderer::Native(native) = device.as_deref_mut()? else {
                     return None;
                 };
-                Self::Graphics(GraphicsProgram::open(native)?)
+                GraphicsProgram::probe(native).map(Self::Graphics)
             }
-        };
-        verify_glass(|source, pixels, params| p.render(device, source, pixels, params)).then_some(p)
+        }
     }
 
     fn render(
@@ -331,7 +406,9 @@ impl Compositor {
             g.last_check = Some(now);
             // A dedicated PCI compute queue can execute the compiled
             // material even when scanout still uses the firmware surface.
-            let info = if self
+            let info = if self.gpu_scene.discovery.draining() {
+                None
+            } else if self
                 .gpu_scene
                 .device
                 .as_ref()
@@ -450,6 +527,9 @@ impl Compositor {
         let t = request.strength;
         g.original.clear();
         if g.original.try_reserve_exact(w * h).is_err() {
+            if matches!(g.adapter, Some(Source::Card(_))) && !self.gpu_scene.discovery.draining() {
+                anyos_std::println!("compositor: GPU fallback, glass unavailable");
+            }
             g.revoke(&mut self.layers);
             return false;
         }
@@ -477,6 +557,9 @@ impl Compositor {
                 p.render(self.gpu_scene.device.as_mut(), &g.original, pixels, &params)
             })
         {
+            if matches!(g.adapter, Some(Source::Card(_))) && !self.gpu_scene.discovery.draining() {
+                anyos_std::println!("compositor: GPU fallback, glass unavailable");
+            }
             g.revoke(&mut self.layers);
             return false;
         }

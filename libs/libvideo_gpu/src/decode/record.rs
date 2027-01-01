@@ -102,16 +102,7 @@ pub(super) unsafe fn record(
     match job.picture {
         Picture::Avc(pic) => {
             // Both field flags clear denote a complete progressive frame.
-            let reference = vk::native::StdVideoDecodeH264ReferenceInfo {
-                flags: vk::native::StdVideoDecodeH264ReferenceInfoFlags {
-                    _bitfield_align_1: [],
-                    _bitfield_1: Default::default(),
-                    __bindgen_padding_0: [0; 3],
-                },
-                FrameNum: pic.frame_num,
-                reserved: 0,
-                PicOrderCnt: pic.PicOrderCnt,
-            };
+            let reference = crate::sequence::avc_reference(pic);
             let mut slot =
                 vk::VideoDecodeH264DpbSlotInfoKHR::default().std_reference_info(&reference);
             let setup = setup.push_next(&mut slot);
@@ -143,6 +134,7 @@ pub(super) unsafe fn record(
         output_layout,
         job.staging,
         job.layout,
+        None,
     );
 }
 
@@ -153,9 +145,13 @@ pub(super) unsafe fn copy_output(
     output_layout: ImageLayout,
     staging: vk::Buffer,
     layout: &super::Layout,
+    restore_layer: Option<u32>,
 ) {
     let copy_layout = ImageLayout::TRANSFER_SRC_OPTIMAL;
-    let output = [image_barrier(image)
+    let layer = restore_layer.unwrap_or(0);
+    let mut barrier = image_barrier(image);
+    barrier.subresource_range.base_array_layer = layer;
+    let output = [barrier
         .old_layout(output_layout)
         .new_layout(copy_layout)
         .src_stage_mask(Stage::VIDEO_DECODE_KHR)
@@ -166,7 +162,22 @@ pub(super) unsafe fn copy_output(
         cmd,
         &vk::DependencyInfo::default().image_memory_barriers(&output),
     );
-    device.cmd_copy_image_to_buffer(cmd, image, copy_layout, staging, &layout.regions(0));
+    device.cmd_copy_image_to_buffer(cmd, image, copy_layout, staging, &layout.regions(layer));
+    // Only the reconstructed layer left the DPB layout. Restore it before
+    // the next coding scope may bind it as a reference or overwrite it.
+    if restore_layer.is_some() {
+        let restore = [barrier
+            .old_layout(copy_layout)
+            .new_layout(output_layout)
+            .src_stage_mask(Stage::COPY)
+            .src_access_mask(Access::TRANSFER_READ)
+            .dst_stage_mask(Stage::VIDEO_DECODE_KHR)
+            .dst_access_mask(Access::VIDEO_DECODE_READ_KHR | Access::VIDEO_DECODE_WRITE_KHR)];
+        device.cmd_pipeline_barrier2(
+            cmd,
+            &vk::DependencyInfo::default().image_memory_barriers(&restore),
+        );
+    }
 
     let host = [buffer_barrier(staging, layout.len() as u64)
         .src_stage_mask(Stage::COPY)

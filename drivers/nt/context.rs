@@ -43,6 +43,7 @@ pub(super) struct Domain {
     /// How many of them ran, for the trace
     ran: AtomicU32,
     pub(super) bugchecks: Spinlock<super::system::bugcheck::Table>,
+    pub(super) deferred: Spinlock<Vec<super::objects::deferred::Retired>>,
     pub(super) events: Spinlock<super::executive::events::Table>,
     pub(super) processes: Spinlock<super::executive::process::Handles>,
     pub(super) threads: Spinlock<super::executive::handles::Threads>,
@@ -237,6 +238,7 @@ impl Domain {
             turn: super::turns::Turn::new(),
             ran: AtomicU32::new(0),
             bugchecks: Spinlock::new(Default::default()),
+            deferred: Spinlock::new(Vec::new()),
             events: Spinlock::new(Default::default()),
             processes: Spinlock::new(super::executive::process::Handles::new()),
             threads: Spinlock::new(Default::default()),

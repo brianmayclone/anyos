@@ -69,7 +69,27 @@ The card copies two pictures, and every point is compared. Good is only
   described at the top of the script.
 - A program that was drawn by the processor is a failure, whatever name of a card it shows.
 
-## 5. If something goes wrong
+## 5. Show the desktop on a monitor
+
+Connect a monitor to the card. Build the helper that starts the driver:
+
+```bash
+PYTHONPATH=tests/drivers/nt:tests/graphics:tests/drivers python3 -c \
+    "import live, pathlib; live.start_program(pathlib.Path('build'), 'build/buildsystem/anyelf')"
+```
+
+Then add to the command above:
+
+```bash
+    --desktop --live-start build/live_start --stay 1800 --limit 2100
+```
+
+The card is then the only one of the VM and shows the desktop for half an hour.
+`--show SECONDS:LINE` starts a program on it. Several of them take turns until the end.
+Look at the monitor: only that proves a picture. The log reads back memory of the card, which
+can be right while the monitor stays black. The driver also has to stop at the end. With `--rehearse` you can try this without a card, see the help of the script.
+
+## 6. If something goes wrong
 
 Stop after the first error of a card. Restart the computer before you compare again,
 because a card may keep a fault through a reset. Let nothing else run beside the test.

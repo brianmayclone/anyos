@@ -216,6 +216,16 @@ const WOLF: &[Layer] = &[
 ];
 
 /// A dry hiss, like a brush over wood, and a click of fangs.
+const SNAKE: &[Layer] = &[
+    n(2200.0, 7600.0, 0.76, 0.66).swell(0.09),
+    n(3600.0, 8900.0, 0.31, 0.35).after(0.32).swell(0.08),
+];
+const SCORPION: &[Layer] = &[
+    n(800.0, 5200.0, 0.06, 0.58),
+    n(900.0, 6100.0, 0.045, 0.45).after(0.09),
+    n(750.0, 4800.0, 0.07, 0.51).after(0.24),
+];
+
 pub const SPIDER: &[Layer] = &[
     n(1700.0, 6800.0, 0.5, 0.55).swell(0.07),
     n(2400.0, 8200.0, 0.28, 0.4).after(0.42).swell(0.04),
@@ -256,6 +266,8 @@ pub fn voice(species: Species) -> &'static [Layer] {
         Species::Boar => BOAR,
         Species::Wolf => WOLF,
         Species::Spider => SPIDER,
+        Species::Snake => SNAKE,
+        Species::Scorpion => SCORPION,
         Species::Bat => BAT,
         // Nobody has ever heard them.
         Species::Olm | Species::Blindfish => &[],

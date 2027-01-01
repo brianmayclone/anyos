@@ -73,9 +73,10 @@ int WIN(GetTitleBarInfo, 8) GetTitleBarInfo(uintptr_t h, TitleBarInfo64 *info) {
 
 // The kernel knows children and siblings. Only this side knows who owns a
 // top-level window.
-DISPATCH_IMPORT uintptr_t WxeRelatedWindow(uintptr_t, u32);
 uintptr_t WIN(GetWindow, 8) GetWindow(uintptr_t h, u32 relation) {
     enum { OWNER = 4 };
+    uintptr_t sibling;
+    if (carried_relation(h, relation, &sibling)) return sibling;
     if (relation != OWNER) return WxeRelatedWindow(h, relation);
     enter();
     Window64 *b = h ? binding(h) : NULL;

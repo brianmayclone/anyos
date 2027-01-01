@@ -113,9 +113,15 @@ public final class Main extends Activity {
             later.loadDataWithBaseURL(null, STYLE + "<p>Later", "text/html", "utf-8", null);
             main.postDelayed(() -> {
                 check("a text after a pause", pixel(later, later.getWidth() - 5, 250) == 0xFF008000);
-                // Another process of the app, while this one still shows its text.
-                startActivity(new android.content.Intent(this, Second.class));
-                Log.i("WEBTEXT", failed.isEmpty() ? "WEBTEXT_DONE PASS" : "WEBTEXT_DONE FAIL " + failed + events);
+                String url = "data:text/html;charset=utf-8,%3Cstyle%3Ebody{background:%230000ff}%3C/style%3EHello#top";
+                later.loadUrl(url);
+                main.postDelayed(() -> {
+                    check("local data URL", url.equals(later.getUrl()) && events.contains("later end " + url)
+                            && !events.contains("later error") && pixel(later, later.getWidth() - 5, 250) == Color.BLUE);
+                    // Another process of the app, while this one still shows its text.
+                    startActivity(new android.content.Intent(this, Second.class));
+                    Log.i("WEBTEXT", failed.isEmpty() ? "WEBTEXT_DONE PASS" : "WEBTEXT_DONE FAIL " + failed + events);
+                }, 3000);
             }, 5000);
         }, 1500);
     }

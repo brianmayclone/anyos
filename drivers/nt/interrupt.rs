@@ -85,10 +85,24 @@ pub(super) fn route(p: &pci::PciDevice, entry: u32, to: Option<&Message>, masked
     true
 }
 
+/// Where an entry of the message table sends now
+pub(super) fn aims(p: &pci::PciDevice, entry: u32) -> Option<(u32, u32)> {
+    let cap = pci_msi::find_msix_cap(p).filter(|cap| entry < u32::from(cap.table_size))?;
+    let bar = pci::bar(p, cap.table_bir.into()).filter(|bar| !bar.io)?;
+    let at = cap.table_offset as usize + entry as usize * 16;
+    if at + 16 > bar.bytes {
+        return None;
+    }
+    let map = DeviceMapping::new(bar.base + (at & !4095) as u64, 4096)?;
+    let entry = (map.base() + (at & 4095) as u64) as *const u32;
+    unsafe { Some((entry.read_volatile(), entry.add(2).read_volatile())) }
+}
+
 /// The driver has ended: the device sends no message any more, and its vectors are free
 /// for others. How many there were
 pub(super) fn end(p: &pci::PciDevice, line: &'static Line) -> usize {
     const ON: u32 = 0x8000;
+    super::wddm::messages::end(p);
     let access = |at, v| pci::config_access(p.bus, p.device, p.function, at, 2, v);
     if let Some(cap) = pci_msi::find_msix_cap(p) {
         if let Some(control) = access(cap.offset + 2, None) {

@@ -96,6 +96,11 @@ fn show_dialog(
     let mut style = anyui::WIN_FLAG_NOT_RESIZABLE
         | anyui::WIN_FLAG_NO_MAXIMIZE
         | anyui::WIN_FLAG_NO_MINIMIZE;
+    const MB_SYSTEMMODAL: u32 = 0x1000;
+    const MB_TOPMOST: u32 = 0x40000;
+    if flags & (MB_SYSTEMMODAL | MB_TOPMOST) != 0 {
+        style |= anyui::WIN_FLAG_ALWAYS_ON_TOP;
+    }
     if cancel == 0 {
         style |= anyui::WIN_FLAG_NO_CLOSE;
     }

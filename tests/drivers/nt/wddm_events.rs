@@ -25,6 +25,8 @@ mod context {
         pub stopped: Cell<bool>,
         pub events: Spinlock<events::Table>,
         pub files: Spinlock<crate::files::Table>,
+        pub deferred: Spinlock<Vec<crate::deferred::Retired>>,
+        pub stack: Spinlock<crate::stack::Table>,
         pub apart: std::sync::atomic::AtomicBool,
         pub interfaces: Spinlock<Vec<crate::system::Interface>>,
     }
@@ -65,6 +67,7 @@ mod context {
 thread_local! { static OWNER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 
 mod storport {
+    pub(crate) use super::set;
     pub unsafe fn field<T: Copy>(p: *const u8, at: usize) -> T {
         p.add(at).cast::<T>().read_unaligned()
     }
@@ -77,12 +80,44 @@ const INVALID: u32 = 0xc000_000d;
 const NOT_FOUND: u32 = 0xc000_0034;
 const NO_MEMORY: u32 = 0xc000_009a;
 
-unsafe fn set<T: Copy>(p: *mut u8, at: usize, value: T) {
+pub(crate) unsafe fn set<T: Copy>(p: *mut u8, at: usize, value: T) {
     p.add(at).cast::<T>().write_unaligned(value)
 }
 
-fn later(_: unsafe extern "win64" fn(u64)) {
-    unreachable!()
+#[path = "../../../drivers/nt/objects/deferred.rs"]
+mod deferred;
+mod deferred_objects;
+#[path = "../../../drivers/nt/wddm"]
+mod wddm {
+    mod pcilist {
+        pub fn topmost(object: u64) -> u64 { object }
+        pub fn lowest(object: u64) -> u64 { object }
+        pub fn known_target(_: u64) -> bool { false }
+    }
+    #[allow(dead_code)]
+    #[path = "stack.rs"]
+    pub mod stack;
+}
+use wddm::stack;
+
+type Work = unsafe extern "win64" fn(u64);
+thread_local! {
+    static WORK: std::cell::RefCell<Vec<Work>> = const { std::cell::RefCell::new(Vec::new()) };
+    static FREED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+fn later(run: Work) {
+    WORK.with_borrow_mut(|jobs| jobs.push(run));
+}
+fn deliver() {
+    for run in WORK.take() {
+        unsafe { run(0) };
+    }
+}
+unsafe fn free_device(p: *mut u8) {
+    FREED.with_borrow_mut(|objects| objects.push(p as u64));
+}
+mod wmi {
+    pub fn dereference(_: u64) -> u64 { 0 }
 }
 mod pnp {
     pub fn enqueue(_: &super::context::Domain, _: [u8; 16], _: &[u16], _: bool) -> Result<(), u32> {

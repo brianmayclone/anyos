@@ -100,8 +100,7 @@ pub fn own(s: &GameState) -> u32 {
 
 pub fn strike(s: &mut GameState, damage: f32, _from: V3, cause: Cause) {
     if s.vitals.survival && s.vitals.dead.is_none() && damage > 0.0 {
-        s.vitals.hurt(damage, cause);
-        s.vitals.recovering = 5.0;
+        s.vitals.strike(damage, cause);
         s.struck = 1.0;
     }
 }

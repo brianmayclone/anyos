@@ -28,10 +28,37 @@ pub fn cpu_count() -> u32 {
     // sysinfo(cmd=2) returns cpu count directly
     let ret = libsyscall::syscall3(SYS_SYSINFO, 2, 0, 0);
     if (ret as i64) < 0 || ret == u64::MAX || ret == u32::MAX as u64 {
-        0
+        // Only programs with the capability `system` get an answer.
+        threads_of_package()
     } else {
         ret as u32
     }
+}
+
+/// How many threads this processor runs at once, as it says itself. 0 if it
+/// does not know. Needs no rights.
+fn threads_of_package() -> u32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use core::arch::x86_64::{__cpuid, __cpuid_count};
+        let mut count = 0;
+        if unsafe { __cpuid(0) }.eax >= 0xB {
+            for level in 0..4 {
+                let leaf = unsafe { __cpuid_count(0xB, level) };
+                if leaf.ecx >> 8 & 0xFF == 0 {
+                    break;
+                }
+                count = count.max(leaf.ebx & 0xFFFF);
+            }
+        }
+        if count == 0 && unsafe { __cpuid(0x8000_0000) }.eax >= 0x8000_0008 {
+            // Older ones of AMD.
+            count = (unsafe { __cpuid(0x8000_0008) }.ecx & 0xFF) + 1;
+        }
+        count
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    0
 }
 
 /// Sleep for `us` microseconds (non-busy for >= 1ms).

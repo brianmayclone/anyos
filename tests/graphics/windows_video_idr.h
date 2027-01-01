@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "windows_video_submit.h"
+#include "windows_video_readback.h"
+
+DLL void Sleep(U);
+enum {
+    AVC_FRAMES=19, AVC_REPLAY_FRAMES=2*AVC_FRAMES, AVC_BUFFERS=4,
+    HEVC_FRAMES=13, HEVC_CRA_FRAMES=5,
+    HEVC_RESTART_FRAMES=HEVC_FRAMES+HEVC_CRA_FRAMES, HEVC_BUFFERS=3, NV12_FRAME=128*96*3/2
+};
+typedef struct {
+    U profile,vendor,device;
+    const Payload *input;
+    U buffers,frames,layers;
+    const unsigned char *reference;
+    U frame_size;
+    Q luid;
+} Request;
+
+static U read_le32(const unsigned char *p) {
+    return p[0] | (U)p[1]<<8 | (U)p[2]<<16 | (U)p[3]<<24;
+}
+
+static U read_le16(const unsigned char *p) {
+    return p[0] | (U)p[1]<<8;
+}
+
+// The IDR restarts frame_num and field order counts, but the same decoder
+// keeps alternating surfaces and advancing feedback across both passes.
+static inline int avc_replay(const Payload *input,U frames) {
+    if (!input || frames!=AVC_REPLAY_FRAMES) return 0;
+    for (U i=0;i<frames;i++,input+=AVC_BUFFERS) {
+        const unsigned char *p=input->data;
+        if (input->type || !p || input->size!=1040) return 0;
+        U local=i%AVC_FRAMES;
+        if (p[4]!=i%2 || p[5]!=1 || !(p[6]&64) || (p[7]>>7)!=(local==0) ||
+            read_le32(p+12)!=i+1 || read_le32(p+32)!=2*local || read_le32(p+36)!=2*local ||
+            read_le32(p+208)!=(local ? 3u : 0u) || read_le16(p+212) ||
+            read_le16(p+214)!=local%16 || p[216] || p[217]!=2) return 0;
+        for (U j=0;j<16;j++) {
+            int previous=local && !j;
+            U poc=previous ? 2*(local-1) : 0;
+            if (p[16+j]!=(previous ? (i-1)%2 : 0xffu) ||
+                read_le32(p+40+8*j)!=poc || read_le32(p+44+8*j)!=poc ||
+                read_le16(p+176+2*j)!=(previous ? (local-1)%16 : 0)) return 0;
+        }
+    }
+    return 1;
+}
+
+// Validate the entire sequence before selecting an adapter. RefPicList holds
+// surface numbers, while the two short-term sets index that list. Pictures
+// retained for a later frame need not appear in either active set.
+static int hevc_layers(const Payload *input,U frames,U *layers) {
+    U count=0,available=0,poc[MAX_VIDEO_LAYERS];
+    if (!input || !layers || (frames!=HEVC_FRAMES && frames!=HEVC_CRA_FRAMES &&
+        frames!=HEVC_RESTART_FRAMES)) return 0;
+    for (U i=0;i<frames;i++,input+=HEVC_BUFFERS) {
+        const unsigned char *p=input->data;
+        if (input->type || !p || input->size!=232) return 0;
+        if (frames==HEVC_RESTART_FRAMES && read_le32(p+228)!=i+1) return 0;
+        if (!i) count=1u+p[7];
+        if (!i || i==HEVC_FRAMES) {
+            // Restart with an empty logical DPB but keep the decoder, its
+            // surface array and feedback numbering for both segments.
+            int cra=frames==HEVC_CRA_FRAMES || i==HEVC_FRAMES;
+            if (p[30]!=(cra ? 5 : 7)) return 0;
+            available=0;
+        }
+        if (count>MAX_VIDEO_LAYERS || count!=1u+p[7] || p[6]>=count) return 0;
+        U next=1u<<p[6];
+        for (U j=0;j<15;j++) {
+            U ref=p[124+j];
+            if (ref==0xff) continue;
+            if (ref>=count || !(available & (1u<<ref)) || (next & (1u<<ref)) ||
+                read_le32(p+140+4*j)!=poc[ref]) return 0;
+            next|=1u<<ref;
+        }
+        U used=0;
+        for (U j=200;j<224;j++) {
+            U index=p[j];
+            if (index==0xff) continue;
+            if (j>=216 || index>=15 || p[124+index]==0xff || (used & (1u<<index))) return 0;
+            used|=1u<<index;
+        }
+        poc[p[6]]=read_le32(p+120);
+        available=next;
+    }
+    *layers=count;
+    return 1;
+}
+
+// These fixtures use contiguous short controls, with the last slice including
+// the padding up to the decoder's 128-byte boundary.
+static inline int valid_picture(const Payload *parts,U count) {
+    if (!parts || (count!=AVC_BUFFERS && count!=HEVC_BUFFERS)) return 0;
+    for (U i=0;i<count;i++)
+        if (!parts[i].data || !parts[i].size || parts[i].size>65536) return 0;
+    if (parts[0].type || parts[0].size!=(count==AVC_BUFFERS ? 1040u : 232u) ||
+        (count==AVC_BUFFERS && (parts[1].type!=4 || parts[1].size!=224))) return 0;
+    const Payload *controls=parts+count-2,*stream=controls+1;
+    if (controls->type!=5 || controls->size%10 || stream->type!=6 || stream->size%128) return 0;
+    U offset=0;
+    for (U i=0;i<controls->size;i+=10) {
+        const unsigned char *entry=controls->data+i;
+        U length=read_le32(entry+4);
+        if (read_le32(entry)!=offset || length<4 || length>stream->size-offset ||
+            entry[8] || entry[9] || stream->data[offset] || stream->data[offset+1] ||
+            stream->data[offset+2]!=1) return 0;
+        offset+=length;
+    }
+    return offset==stream->size;
+}
+
+static inline int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Obj *vc,const Request *r) {
+    const Codec *codec=&codecs[r->profile];
+    Desc desc={codec->id,128,96,codec->format};
+    int supported=0;
+    if (FN(video_device,13,const Guid *,U,int *)(video_device,&desc.profile,desc.format,&supported)
+        || !supported) { LOG("decoder format unavailable"); return 0; }
+    U n=0;
+    if (FN(video_device,14,const Desc *,U *)(video_device,&desc,&n) || n>256) return 0;
+    Obj *decoder=0,*surface=0,*views[MAX_VIDEO_LAYERS];
+    U created=0;
+    for (U i=0;i<n;i++) {
+        Config config;
+        if (FN(video_device,15,const Desc *,U,Config *)(video_device,&desc,i,&config) ||
+            config.raw!=codec->preferred_raw || !equal(&config.bitstream_encryption,&no_encrypt))
+            continue;
+        Obj *candidate=0;
+        if (!FN(video_device,3,const Desc *,const Config *,Obj **)(video_device,&desc,&config,&candidate)
+            && candidate) {
+            decoder=candidate;
+            break;
+        }
+    }
+    if (!decoder) { LOG("no clear short-slice decoder"); return 0; }
+    U layers=r->layers;
+    Texture texture={128,96,1,layers,desc.format,1,0,0,0x200,0,0};
+    int ok=0;
+    if (FN(device,5,const Texture *,const void *,Obj **)(device,&texture,0,&surface) || !surface)
+        goto done;
+    // Create in index order before BeginFrame so DXVA surface numbers
+    // correspond to these views for the full lifetime of the decoder.
+    for (U i=0;i<layers;i++) {
+        Output output={desc.profile,1,i};
+        views[i]=0;
+        if (FN(video_device,7,Obj *,const Output *,Obj **)(video_device,surface,&output,&views[i])
+            || !views[i]) goto done;
+        created++;
+    }
+    for (U i=0;i<r->frames;i++) {
+        const Payload *parts=r->input+i*r->buffers;
+        U layer=r->profile && r->frames>1 ? parts[0].data[6] : i%layers;
+        if (layer>=layers) goto done;
+        if (!submit_picture(vc,decoder,views[layer],parts,r->buffers)) {
+            VALUE("picture submission failed at",i);
+            goto done;
+        }
+        // Confirm this frame before reusing a surface or submitting its successor.
+        if (!check_layer(device,immediate,surface,&desc,r->reference+i*r->frame_size,
+                         r->frame_size,r->frames==1 ? 126 : 128,r->frames==1 ? 94 : 96,Sleep,layers,layer)) {
+            VALUE("picture readback incomplete or mismatched at",i);
+            goto done;
+        }
+    }
+    ok=1;
+done:
+    while (created) release(views[--created]);
+    release(surface);
+    release(decoder);
+    return ok;
+}

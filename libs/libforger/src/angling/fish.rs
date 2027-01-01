@@ -1,6 +1,9 @@
 //! Fish: shoals that keep together, avoid the banks, flee from people and
 //! come to look at a bait. Rules only.
 
+#[path = "pike.rs"]
+mod pike;
+
 use alloc::vec::Vec;
 
 use crate::block;
@@ -50,6 +53,7 @@ pub struct Fish {
     pub hooked: bool,
     /// Seconds without interest in a bait.
     pub wary: f32,
+    ambush: Option<pike::Ambush>,
     aim: V3,
     until: f32,
 }
@@ -57,7 +61,16 @@ pub struct Fish {
 impl Fish {
     pub fn new(id: u32, kind: Kind, weight: f32, pos: V3) -> Self {
         let ahead = [0.0, 0.0, -1.0];
-        Self { id, kind, weight, pos, vel: [0.0; 3], ahead, beat: 0.0, hooked: false, wary: 0.0, aim: ahead, until: 0.0 }
+        Self { id, kind, weight, pos, vel: [0.0; 3], ahead, beat: 0.0, hooked: false, wary: 0.0, ambush: None, aim: ahead, until: 0.0 }
+    }
+
+    /// Faster than fleeing a swimmer or fighting on the line.
+    pub fn sprinting(&self) -> bool {
+        self.kind == Kind::Pike && length(self.vel) > 4.0
+    }
+
+    pub(super) fn allowed(&self, world: &World, p: V3) -> bool {
+        self.kind != Kind::Pike || !pike::quiet(world, p)
     }
 
     /// From mouth to tail, in blocks.
@@ -123,10 +136,10 @@ impl Shoal {
     }
 
     /// The nearest one that would look at a bait here.
-    pub fn curious(&self, bait: V3) -> Option<u32> {
+    pub fn curious(&self, world: &World, bait: V3) -> Option<u32> {
         let far = |f: &&Fish| length(sub(f.pos, bait));
         let willing = self.fish.iter().filter(|f| !f.hooked && f.wary <= 0.0);
-        willing.filter(|f| far(f) < SIGHT).min_by(|a, b| far(a).total_cmp(&far(b))).map(|f| f.id)
+        willing.filter(|f| far(f) < SIGHT && f.allowed(world, bait)).min_by(|a, b| far(a).total_cmp(&far(b))).map(|f| f.id)
     }
 
     /// `baits` are the places of hooks and the fish that comes to each.
@@ -139,7 +152,10 @@ impl Shoal {
                 self.settle(world, *p);
             }
         }
-        let all: Vec<(u32, Kind, V3, V3)> = self.fish.iter().map(|f| (f.id, f.kind, f.pos, f.vel)).collect();
+        let all: Vec<_> = self.fish.iter().map(|f| {
+            let prey = f.kind != Kind::Pike && f.weight <= 1.1 && !f.hooked && !baits.iter().any(|b| b.1 == f.id);
+            (f.id, f.kind, f.pos, f.vel, prey)
+        }).collect();
         for f in &mut self.fish {
             f.wary -= dt;
             if f.hooked {
@@ -153,10 +169,18 @@ impl Shoal {
             }
             let calm = if f.kind == Kind::Pike { 0.45 } else { 0.7 };
             let mut want = scale(f.aim, calm);
+            let mut most = 1.5;
+            let mut fleeing = false;
             if f.kind != Kind::Pike {
-                for &(id, kind, pos, vel) in &all {
+                for &(id, kind, pos, vel, _) in &all {
                     let way = sub(pos, f.pos);
                     let far = length(way);
+                    if kind == Kind::Pike && far < 3.0 && length(vel) > 4.0 {
+                        want = scale(normalize(way), -3.2);
+                        most = 3.2;
+                        fleeing = true;
+                        break;
+                    }
                     if id == f.id || kind != f.kind || far > 3.2 || far < 0.001 {
                         continue;
                     }
@@ -165,7 +189,8 @@ impl Shoal {
                     want = add(want, scale(way, if far < 0.5 { -0.9 / far } else { 0.1 }));
                 }
             }
-            if let Some((bait, _)) = baits.iter().find(|b| b.1 == f.id) {
+            let bait = baits.iter().find(|b| b.1 == f.id);
+            if let Some((bait, _)) = bait {
                 let way = sub(*bait, f.pos);
                 let far = length(way);
                 want = scale(way, if far > 0.05 { (far * 1.6).min(1.5) / far } else { 0.0 });
@@ -174,19 +199,36 @@ impl Shoal {
             if let Some(way) = scared {
                 want = scale(normalize([way[0], way[1] * 0.2, way[2] + 0.001]), 3.6);
                 f.wary = f.wary.max(4.0);
+                most = 3.6;
             }
-            let most = if scared.is_some() { 3.6 } else { 1.5 };
+            let mut hunting = false;
+            if let Some(hunt) = &mut f.ambush {
+                if scared.is_some() || bait.is_some() || f.wary > 0.0 {
+                    hunt.stop();
+                } else if let Some(course) = hunt.chase(world, f.pos, &all, dt) {
+                    want = course;
+                    hunting = true;
+                    most = 7.0;
+                } else {
+                    f.ambush = None;
+                }
+            }
             let speed = length(want);
             if speed > most {
                 want = scale(want, most / speed);
             }
-            if let Some(way) = open(world, f.pos, want, 0.5 + f.long()) {
-                if way != want && speed > 0.0 {
-                    f.aim = normalize(way);
+            if !hunting {
+                if let Some(way) = open(world, f.pos, want, 0.5 + f.long()) {
+                    if way != want && speed > 0.0 {
+                        f.aim = normalize(way);
+                    }
+                    want = way;
                 }
-                want = way;
             }
-            f.vel = add(f.vel, scale(sub(want, f.vel), (dt * 3.5).min(1.0)));
+            // The pike crosses the last three blocks in under half a
+            // second. A shoal turning at cruising speed would hardly move.
+            let response = if hunting || fleeing && bait.is_none() { 22.0 } else { 3.5 };
+            f.vel = add(f.vel, scale(sub(want, f.vel), (dt * response).min(1.0)));
             swim(world, f, dt);
             f.pose(dt);
         }
@@ -209,20 +251,28 @@ impl Shoal {
             if !(wide && water(x, y, z) && water(x, y + 1, z)) {
                 continue;
             }
+            let mut cover = None;
             let kind = match self.random.unit() {
                 n if n < 0.45 => Kind::Trout,
                 n if n < 0.88 => Kind::Perch,
-                _ => Kind::Pike,
+                _ => {
+                    let centre = [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5];
+                    if !self.fish.iter().any(|f| f.kind == Kind::Pike && length(sub(f.pos, centre)) < FAR) {
+                        cover = pike::cover(world, centre);
+                    }
+                    if cover.is_some() { Kind::Pike } else { Kind::Perch }
+                }
             };
             let count = if kind == Kind::Pike { 1 } else { 3 + (self.random.unit() * 4.0) as usize };
             let (light, heavy) = kind.weights();
             let aim = normalize([self.random.around(1.0), 0.0, self.random.around(1.0) + 0.001]);
             for _ in 0..count.min(MOST - around) {
                 let n = self.random.unit();
-                let pos = add([x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5], self.random.vector(0.8));
+                let pos = cover.unwrap_or_else(|| add([x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5], self.random.vector(0.8)));
                 if wet(world, pos) {
                     let id = self.add(kind, light + (heavy - light) * n * n, pos);
                     if let Some(f) = self.get(id) {
+                        f.ambush = cover.map(pike::Ambush::new);
                         (f.aim, f.ahead, f.until) = (aim, aim, 3.0);
                     }
                 }
@@ -252,12 +302,13 @@ fn open(world: &World, from: V3, want: V3, far: f32) -> Option<V3> {
 /// Move as far as the water reaches. False at its end.
 pub fn swim(world: &World, f: &mut Fish, dt: f32) -> bool {
     let to = add(f.pos, scale(f.vel, dt));
-    if wet(world, to) {
+    let allowed = |p| wet(world, p) && f.allowed(world, p);
+    if allowed(to) {
         f.pos = to;
         return true;
     }
     for level in [[to[0], f.pos[1], f.pos[2]], [f.pos[0], f.pos[1], to[2]], [f.pos[0], f.pos[1] - dt, f.pos[2]]] {
-        if wet(world, level) {
+        if allowed(level) {
             f.pos = level;
             break;
         }

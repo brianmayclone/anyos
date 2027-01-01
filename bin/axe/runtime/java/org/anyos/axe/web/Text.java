@@ -3,6 +3,7 @@ package org.anyos.axe.web;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Pattern;
+import org.anyos.axe.WebPage;
 
 /** Decides which pages are text that can be shown as it is, without scripts and without a network. */
 public final class Text {
@@ -14,6 +15,19 @@ public final class Text {
     private static final Pattern UNREAD = Pattern.compile(
             "<!--.*?-->|<(style|title|noscript|iframe|video|audio|object)\\b.*?</\\1\\s*>|<[^>]*>|&nbsp;|[\\s\\u00a0]+", FLAGS);
     private static final Pattern FOREIGN = Pattern.compile("<(img|iframe|video|audio|object|embed|frame)\\b", FLAGS);
+
+    private static final Pattern HTML_URL = Pattern.compile(
+            "data:text/html(?:;charset=utf-8)?(;base64)?,", Pattern.CASE_INSENSITIVE);
+
+    /** Only explicit HTML. Keep fragments out of the document and literal plus signs intact. */
+    public static String dataUrl(String address) {
+        if (address == null || address.length() > 2 * 1024 * 1024) return null;
+        java.util.regex.Matcher header = HTML_URL.matcher(address);
+        if (!header.lookingAt()) return null;
+        int end = address.indexOf('#', header.end());
+        String body = decode(address.substring(header.end(), end < 0 ? address.length() : end));
+        return header.group(1) == null ? body : WebPage.decodeHtml(body);
+    }
 
     private Text() {}
 

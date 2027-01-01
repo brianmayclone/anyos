@@ -3,6 +3,38 @@
 #include <windows.h>
 #define CHECK(x) do { if (!(x)) ExitProcess(256 + __LINE__); } while (0)
 
+#ifdef TEST_HELD
+// Send one edge per marker. The sender waits for LOCK_RELEASE before
+// releasing the key, even if the guest takes a long time to dispatch it.
+static unsigned held(HWND h, const char *marker, UINT vk, unsigned toggle) {
+    OutputDebugStringA(marker);
+    DWORD start = GetTickCount();
+    unsigned errors = 0;
+    for (unsigned edge = 0; edge < 2;) {
+        MSG m;
+        CHECK(GetTickCount() - start < 12000);
+        if (!PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            Sleep(5);
+            continue;
+        }
+        if (m.wParam == vk && (m.message == WM_KEYDOWN || m.message == WM_KEYUP)) {
+            CHECK(m.hwnd == h && m.message == (edge ? WM_KEYUP : WM_KEYDOWN));
+            BYTE keys[258];
+            keys[0] = keys[257] = 0xee;
+            CHECK(GetKeyboardState(keys + 1) && keys[0] == 0xee && keys[257] == 0xee);
+            SHORT single = GetKeyState(vk);
+            if ((single < 0) != !edge || (unsigned)(single & 1) != toggle)
+                errors |= 1u << (2 * edge);
+            if (keys[1 + vk] != ((edge ? 0 : 0x80) | toggle))
+                errors |= 2u << (2 * edge);
+            if (!edge) OutputDebugStringA("LOCK_RELEASE\n");
+            ++edge;
+        }
+        DispatchMessageW(&m);
+    }
+    return errors;
+}
+#else
 #ifdef TEST_SCROLL
 static unsigned events;
 static UINT watched;
@@ -61,6 +93,8 @@ static void input(HWND h, const char *marker, UINT vk, UINT character) {
     }
 }
 
+#endif
+
 void start(void) {
     WNDCLASSW cls = {.lpfnWndProc = DefWindowProcW, .hInstance = GetModuleHandleW(NULL),
                      .lpszClassName = L"LockKeys"};
@@ -69,7 +103,12 @@ void start(void) {
                              80, 96, 240, 160, NULL, NULL, cls.hInstance, NULL);
     CHECK(h);
     ShowWindow(h, SW_SHOW);
-#ifdef TEST_SCROLL
+#ifdef TEST_HELD
+    unsigned mask = held(h, "LOCK_CAPS_ON\n", VK_CAPITAL, 1);
+    mask |= held(h, "LOCK_CAPS_OFF\n", VK_CAPITAL, 0);
+    mask |= held(h, "LOCK_NUM_OFF\n", VK_NUMLOCK, 0) << 4;
+    mask |= held(h, "LOCK_NUM_ON\n", VK_NUMLOCK, 1) << 4;
+#elif defined(TEST_SCROLL)
     // Each lock press is followed by a K to bound the observation interval.
     watched = VK_NUMLOCK;
     input(h, "LOCK_NUM_FIRST\n", 'K', 'k');

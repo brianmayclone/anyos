@@ -107,7 +107,8 @@ unsafe fn config(handle: u64, space: u32, buffer: *mut u8, offset: u32, bytes: u
         if write {
             raw[..width as usize].copy_from_slice(core::slice::from_raw_parts(place, width as usize));
         }
-        let value = write.then(|| u32::from_le_bytes(raw));
+        let written = |v| super::messages::written(p.bus, p.device, p.function, at, width, v);
+        let value = write.then(|| written(u32::from_le_bytes(raw)));
         let read = match value {
             Some(_) => pci::config_access(p.bus, p.device, p.function, at as u8, width as u8, value),
             None => pci_msi::pcie_config_read(p.bus, p.device, p.function, at as u16, width as u8),

@@ -309,8 +309,7 @@ Eine fehlende aktive Referenz führt zum Abbruch. Der Gast prüft jede
 benutzte Platznummer gegen die Bildnummer aus FFmpegs `trace_headers`.
 Bei Main und Main10 stimmten die aktiven Referenzen aller 13 Bilder je
 Profil im fortlaufenden Test mit der Referenz überein.
-Das Modell setzt getrennte Ausgabebilder und eine serielle Verarbeitung
-voraus. Bei einem Sprung oder dem Verwerfen früherer Bilder muss der
+Das Modell verarbeitet die Bilder seriell. Bei einem Sprung oder dem Verwerfen früherer Bilder muss der
 Aufrufer die zugehörigen Ausgabepuffer selbst freigeben.
 
 `HevcReferences::with_slots` ordnet jedem aktiven Referenzplatz eine
@@ -327,7 +326,7 @@ Der Gast verwendet eine simulierte Bildansicht ohne Treiberaufruf.
 `HevcReferences::with_decode_info` baut für ein Bild mit einem Slice die
 Vulkan-Dekodierbeschreibung samt Parametersatznummern, Bildreihenfolge,
 kurzfristigen Referenzen und aufgefüllter Eingabelänge auf. Das Paket
-beginnt bei Pufferposition null. Die Ausgabe braucht ein eigenes Bild.
+beginnt bei Pufferposition null. Bei gemeinsamer Ausgabe nutzt sie dieselbe Ebene wie die Rekonstruktion.
 `with_coding_scope` erzeugt dazu die passende Beschreibung für
 [`vkCmdBeginVideoCodingKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdBeginVideoCodingKHR.html).
 Aktive Referenzen behalten ihre Platznummern. Die Ebene für die
@@ -428,13 +427,78 @@ Die Probe akzeptiert Werte von 1 bis 4096 Byte, auch 96 Byte. Bei nicht kohären
 die Probe die Schreibzugriffe vor dem Aufheben der Abbildung sichtbar.
 Sie reicht keinen dieser Testdatenblöcke zur Decodierung ein.
 
+### AVC High mit einem Referenzbild
+
+`AvcChain` beginnt mit einem IDR und verarbeitet fortlaufend nummerierte
+P-Bilder mit je einem Slice. Unterstützt sind progressive Referenzbilder
+mit POC-Typ 2 und genau einem kurzfristigen Referenzbild. Gewichtete
+Vorhersage, Listenänderungen, adaptive Referenzverwaltung und B-Bilder
+bleiben ausgeschlossen. Nach einer abgelehnten Eingabe bleibt der
+vorige Zustand erhalten. Ein neues IDR beginnt eine neue Kette.
+
+Der Gast vergleicht die Bildnummern, die beiden POC-Werte und die
+wechselnden Referenzplätze für 19 x264-Bilder. Beim Übergang von 15
+auf 0 läuft der POC von 30 auf 32 weiter. FFmpeg prüft die Header und
+ffprobe die Anzeigereihenfolge. `AvcFrame::with_coding_scope` stellt
+die Beschreibungen für Beginn und Dekodierung innerhalb eines Rückrufs
+bereit. Die neue Rekonstruktion beginnt ohne Platzzuordnung. Beim P-Bild
+bleibt das vorige Bild im jeweils anderen Platz aktiv. Bei gemeinsamer
+Ausgabe folgt die Zielebene der Rekonstruktion, bei getrennter Ausgabe
+bleibt sie null. Der Gast prüft beide Varianten für jedes Bild mit
+simulierten Vulkan-Handles. Er sendet keine AVC-Bildfolge an die Karte.
+
+Für DXVA verwendet `DxvaAvcChain` dieselben Regeln zur Bildfolge.
+Die beiden Ausgabeplätze wechseln nach jedem angenommenen Bild. Der
+erste Referenzeintrag nennt den vorigen Platz, seine Bildnummer und
+beide POC-Werte. Die Rückmeldenummer zählt auch beim Umlauf weiter.
+Der WXE-Diagnosedienst prüft unter `/video-check` alle vier Puffer der
+19 Bilder gegen die Hostreferenz im simulierten D3D11-Kontext. Vor
+Bildnummer 15 versucht er zuerst Nummer 0 und prüft nach der Ablehnung
+erneut Nummer 15. Nach einem echten Übergabefehler muss der Aufrufer
+die Kette verwerfen.
+
+`AvcRecorder` und `HevcRecorder` verwenden dieselbe Aufzeichnung für
+Speicherbarrieren, Statusabfrage und Bildkopie. Der AVC-Pfad prüft vor
+jedem P-Bild Platz, Bildnummer und beide POC-Werte des Vorgängers.
+Bei einem Fehler im Rückruf bleibt das letzte aufgezeichnete Bild erhalten.
+Der Gast prüft das am Umlauf auf Bildnummer null und lehnt dasselbe P-Bild
+ohne Vorgänger ab. Nach einem Fehler beim Einreichen oder Abschließen
+muss der Aufrufer den Recorder verwerfen.
+
+`AvcQueue` und `HevcQueue` binden die Bildfolge an ein Gerät und eine
+Warteschlange. Im Gastmodell laufen die 19 AVC-Bilder mit beiden
+Ausgabearten durch lokale Vulkan-Funktionstabellen. Bei abgelaufener
+Fence-Frist bleibt der Auftrag offen und der Leseschritt entfällt.
+Scheitert das Lesen nach bestätigtem Abschluss, ist kein Auftrag mehr offen.
+In beiden Fällen bleibt die Folge für weitere Einreichungen gesperrt.
+
+Für den AVC-Vergleich erzeugt FFmpeg auf dem Host dieselben 19 Bilder
+als planares YUV420P und als NV12. Das Gastmodell kopiert NV12 in den
+Lesepuffer und prüft je Ausgabeart alle 350.208 Komponentenwerte gegen
+die planare Referenz. Ein dritter Durchlauf lässt beim Übergang von
+Bildnummer 15 auf 0 die Kopie aus und meldet den Auftrag als abgeschlossen.
+Der vorher gesetzte Füllwert muss dann einen Pixelfehler auslösen.
+Dieser Test prüft den Vergleich mit simulierten Übertragungen.
+Ein Bildnachweis über den Herstellertreiber steht aus.
+
+Die native Probe `videodecode --verify-avcp VENDOR:DEVICE` und der
+Diagnosedienst mit `/video avcp` verwenden dieselbe AVC-Folge. Sie prüfen
+alle Pakete vor der Geräteauswahl und bemessen den Eingabepuffer nach
+dem größten ausgerichteten Paket. Die Folge verwendet eine Sitzung.
+Nur nach 19 bestätigten Aufträgen und vollständigem Vergleich mit der
+planaren Referenz darf `matched=350208 decoded=19` erscheinen.
+Die Datei `avcp.gop` enthält je Paket eine 32-Bit-Länge in Little Endian
+und die MP4-Nutzdaten. Die Bildreihenfolge entspricht der Paketreihenfolge.
+
 ### HEVC-Clipprüfung für Main und Main10
 
 `videodecode --verify-og8 VENDOR:DEVICE` und
 `videodecode --verify-og10 VENDOR:DEVICE` prüfen jeweils 13 Bilder in
 einer Sitzung. Die gleichen Auswahl- und Prozessregeln wie beim
-Einzelbildtest gelten. Zusätzlich müssen Referenzen und Ausgabe in
-getrennten Bildern liegen. Vor der Geräteauswahl prüft die Probe alle
+Einzelbildtest gelten. Bei `DPB_AND_OUTPUT_COINCIDE` kopiert die Probe
+beide Ebenen für Luma und Chroma aus der aktuellen Rekonstruktionsschicht
+und stellt deren DPB-Layout wieder her. Bei ausschließlich
+`DPB_AND_OUTPUT_DISTINCT` verwendet sie ein eigenes Ausgabebild. Vor der Geräteauswahl prüft die Probe alle
 Pakete und die Anzeigereihenfolge. Sie verwendet einen Eingabepuffer
 für das größte ausgerichtete Paket. Nach jedem bestätigten Auftrag
 vergleicht sie die Ausgabe, bevor sie den Puffer erneut beschreibt.
@@ -448,6 +512,37 @@ Die Hardwareprobe liest keine `.planes`-Dateien. Nur die erzeugten,
 vertrauenswürdigen Testclips in einem isolierten Prozess verwenden.
 Der Standard-VGA-Gast prüft die Ablehnung des Softwareadapters. Ein
 positiver Durchlauf auf einem Herstellertreiber steht aus.
+
+### Clipprüfung im Windows-Grafikdienst
+
+`tests/graphics/video_decode.py --service --output ZIEL` baut zusätzlich
+eine Diagnosefassung des Grafikdienstes mit drei lokal erzeugten Clips
+und drei Einzelbildern. Diese Fassung darf nie ins Release-Abbild.
+Sie nutzt den ICD-Lader des Dienstes direkt. Venus bleibt unverändert.
+Der reguläre Dienst enthält weder Testdaten noch Videooptionen.
+`MINGW_CC` wählt den Compiler. Optional nennt `ANYOS_VIRGL_SOURCE`
+ein lokales Git-Repository mit dem festgelegten virglrenderer-Tag.
+
+Der Standard-VGA-Gast ruft `graphics-video.exe /video-check` mit einer
+lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft alle sechs Eingaben
+sowie den Abbruch bei fehlendem AVC-Bild 15 vor der Geräteauswahl.
+Er prüft die Ablehnung unbekannter Profile und relativer Manifestpfade ohne Treiberzugriff.
+Anschließend lädt der Dienst für `avc`, `avcp` und `og10` über ein JSON-Manifest
+eine lokal gebaute Test-DLL. Sie meldet einen CPU-Adapter mit der angeforderten
+Kennung `1234:5678`. Der Test verlangt die Abfrage der Geräteart, die Ablehnung
+und die Freigabe der Instanz. Die DLL bleibt im temporären Gast.
+Das Zielverzeichnis erhält das Programm und `service.sha256`.
+
+Nur nach Freigabe im isolierten Test mit vertrauenswürdigem installiertem
+Herstellertreiber je Profil einen eigenen Prozess starten. Die Form ist
+`graphics-video.exe /video og8 VVVV:DDDD ABSOLUTER_JSON_PFAD`,
+für Main10 mit `og10`. Die Einzelbildvarianten `avc`, `hevc` und `main10`
+prüfen jeweils das erste IDR-Bild gegen FFmpeg. Bei Erfolg melden sie
+`matched=17766 decoded=1`. Die Kennungen haben je vier Hexziffern.
+Manifest und aufgelöster DLL-Pfad brauchen einen Windows-Laufwerksbuchstaben
+und einen absoluten Pfad. Der Manifestpfad steht zuletzt ohne Anführungszeichen.
+Ein positives Ergebnis belegt nur den Bildvergleich im Dienstprozess.
+Für Venus, Direct3D Video, Surf und Videoplayer steht der Nachweis aus.
 
 ### Einzelbildprüfung für AVC High, HEVC Main und Main10
 
@@ -484,7 +579,157 @@ Der normale Start und `--samples` reichen keine Aufträge ein.
 Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
 den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
 Decoderprofil, die Ausgabeformate und Konfigurationen für 1920 × 1080.
-`CreateVideoDecoder` allein weist keine decodierten Bilder nach.
+Für die unverschlüsselten Testdaten akzeptiert die Probe nur
+`DXVA_NoEncrypt` für den Bitstrom. Die Auswahl von `ConfigBitstreamRaw`
+orientiert sich an [FFmpegs DXVA-Konfigurationswahl](https://ffmpeg.org/doxygen/trunk/dxva2_8c_source.html).
+Bei AVC versucht sie zuerst 2 und danach 1, bei HEVC nur 1.
+Die Probe protokolliert die vom Treiber verlangte Mindestzahl an
+Ausgabeflächen. Das WXE-Modell prüft die Auswahl bei fehlerhaften,
+verschlüsselten und unbekannten Einträgen sowie den zweiten Versuch
+nach einem fehlgeschlagenen AVC-Erstellungsaufruf.
+
+Zusätzlich fordert sie am unmittelbaren Kontext `ID3D11VideoContext` an.
+Nach `CreateVideoDecoder` prüft sie eine Textur mit `D3D11_BIND_DECODER`
+und eine Ausgabeansicht für dasselbe Profil. AVC High und HEVC Main
+verwenden NV12, HEVC Main10 verwendet P010. Der Test legt nur eine
+Ausgabefläche an. Er übermittelt keinen Bitstrom und meldet `decoded=0`.
+
+Das separate WXE-Modell `voutput.exe` prüft je Profil fünf Fälle.
+Es simuliert Erfolg, Fehler und ausbleibende Objekte bei der Erstellung
+von Textur und Ansicht. Es prüft auch, dass zuerst die Ansicht und danach
+die Textur freigegeben wird. Das Protokoll liegt in `output-model.log`.
+
+Für kurze DXVA-Slice-Einträge nutzt `DxvaPacket` denselben MP4-Parser
+wie Vulkan. Die Aufbereitung folgt dem FFmpeg-Pfad für
+[AVC](https://ffmpeg.org/doxygen/trunk/dxva2__h264_8c_source.html)
+und [HEVC](https://ffmpeg.org/doxygen/trunk/dxva2__hevc_8c_source.html).
+Jeder Slice beginnt mit `00 00 01`. Der letzte enthält zusätzlich 1 bis
+128 Nullbytes bis zur nächsten 128-Byte-Grenze. Das gilt für AVC mit
+`ConfigBitstreamRaw=2` und HEVC mit `ConfigBitstreamRaw=1`. AVC mit
+langen Slice-Einträgen benötigt einen eigenen Pfad. Der Diagnosedienst
+vergleicht unter `/video-check` die Bitströme und die zehn Byte je Eintrag
+für alle drei Schlüsselbilder mit den auf dem Host erzeugten Referenzen.
+
+Das Modell prüft auch den Aufruf von `SubmitDecoderBuffers` für ein Bild.
+Es übergibt synthetische Bildparameter, optional eine Quantisierungsmatrix,
+Slice-Steuerdaten und einen Bitstrom. Nach jedem erfolgreichen
+`GetDecoderBuffer` gibt es den Puffer auch bei fehlender Adresse oder zu
+geringer Kapazität zurück. Nur vollständig übertragene Daten werden
+eingereicht. Jeder erfolgreiche `DecoderBeginFrame` hat genau einen
+`DecoderEndFrame`.
+
+Für das erste progressive AVC-High-IDR erzeugt `dxva_avc_picture` die
+1040 Byte von `DXVA_PicParams_H264` und die 224 Byte von `DXVA_Qmatrix_H264`.
+Die Feldbelegung orientiert sich am [AVC-Decoder von FFmpeg](https://ffmpeg.org/doxygen/trunk/dxva2__h264_8c_source.html).
+Der Parser prüft alle Slice-Köpfe des Bildes. Unterstützt sind 8 Bit,
+4:2:0, Bildnummer und beide Bildordnungswerte null, ohne Langzeitreferenz,
+Transformationsumgehung oder eigene Skalierungsmatrizen. Der WXE-Selbsttest
+vergleicht die Parameter mit einer aus FFmpegs `trace_headers` abgeleiteten
+Referenz und prüft alle Matrixwerte auf 16.
+
+Für das erste IDR in HEVC Main und Main10 erzeugt `dxva_hevc_picture`
+jeweils 232 Byte für `DXVA_PicParams_HEVC`. Die Feldbelegung folgt dem
+[HEVC-Pfad von FFmpeg](https://ffmpeg.org/doxygen/trunk/dxva2__hevc_8c_source.html).
+Die Abmessungen zählen die kleinsten Codierblöcke vor dem Zuschnitt.
+Die Referenzliste und alle drei Referenzmengen enthalten nur ungültige
+Indizes (`0xff`). Es gelten die Grenzen des HEVC-Parsers, darunter nur
+eine zeitliche Ebene, keine Tiles und keine Skalierungslisten. Das Modell
+vergleicht beide Parameterblöcke mit unabhängig aus `trace_headers`
+erzeugten Referenzen.
+
+Für HEVC-Folgen mit einem Slice je Bild setzt `HevcReferences::dxva_picture`
+die Texturebenen und Bildordnungswerte in `RefPicList` und
+`PicOrderCntValList` ein. Die beiden Kurzzeitmengen verweisen über Indizes
+auf diese Tabelle. Sie enthält auch Bilder, die erst später wieder benötigt
+werden. Nach einem Sprung entfällt der Auftrag für unterdrückte RASL-Bilder.
+Der native Gasttest prüft die Tabellen für `og8` und `og10` mit je 13 Bildern
+gegen die Referenzwerte des Hosts.
+
+Im Diagnosedienst führt `/video-check` die drei Schlüsselbilder durch
+die D3D11-Pufferübergabe an einen simulierten Videokontext. Dieser prüft
+bei der Rückgabe jedes Puffers dessen Inhalt gegen die Hostreferenz und
+bei der Übergabe die Deskriptoren. AVC verwendet vier Puffer, HEVC drei.
+Im zweiten Durchlauf fehlt dem Bitstrom-Puffer ein Byte. Er muss unverändert
+zurückgegeben werden und das Bild muss ohne `SubmitDecoderBuffers` enden.
+Die Obergrenze von 64 KiB pro Puffer gilt für die Diagnosebilder.
+
+Nur der mit `--service` erzeugte Diagnosedienst kennt den Aufruf
+`graphics-video.exe /video-d3d11 avc 10de:2b85`. Für `hevc` und
+`main10` ist jeweils ein eigener Prozess vorgesehen. Die PCI-Kennung
+muss genau einen Hardwareadapter auswählen. Der Test merkt sich die
+vollständige 64-Bit-LUID aus der Aufzählung und prüft sie zusammen mit
+der PCI-Kennung vor und nach dem Anlegen des Geräts. Zwei passende Karten,
+eine unvollständige Aufzählung oder ein Lesefehler führen zum Abbruch.
+Das WXE-Modell prüft die Auswahl und die Freigabe der Adapter. Der Test verlangt kurze
+Slice-Einträge und prüft ein einzelnes IDR ohne frühere Referenzbilder.
+Dieser Dienst gehört in kein Release-Abbild.
+
+Der separate Aufruf `graphics-video.exe /video-d3d11 avcp 10de:2b85`
+prüft ein IDR und 18 P-Bilder. Alle 76 Puffer werden vor der Adapterwahl
+aufbereitet. Zwei Ansichten derselben NV12-Textur wechseln sich als
+Ausgabe und Referenz ab. Nach jedem Bild kopiert `CopySubresourceRegion`
+nur die aktuelle Ebene in die Staging-Textur. Erst nach vollständigem
+Vergleich mit der zugehörigen FFmpeg-Referenz folgt das nächste Bild.
+Ein Fehler beendet den Versuch. Für einen erfolgreichen Lauf müssen
+`frames=19 matched=350208 decoded=1` und der Rückgabewert 0 vorliegen.
+Das Modell prüft die Kopieraufrufe für beide Ebenen und lehnt einen
+ungültigen Index vor dem Anlegen der Staging-Textur ab.
+
+Mit `/video-d3d11 avcp-replay 10de:2b85` durchläuft derselbe Decoder die
+19 Bilder zweimal. Die Diagnose ergänzt am Ende jedes Durchlaufs die
+AVC-Endmarken 10 und 11. Die Kette lehnt danach weitere P-Bilder ab.
+Das zweite IDR beginnt ohne alte Referenzen und setzt Bildnummer und
+Bildordnungswerte zurück. Die Ausgabe wechselt weiter zwischen den zwei
+Texturebenen, die Feedbacknummer steigt von 1 bis 38. Das Modell prüft
+die 152 Puffer gegen die Hostreferenz und weist alte Referenzen am
+Wiedereinstieg zurück. Für den Nachweis auf einer Karte müssen
+`frames=38 matched=700416 decoded=1` und der Rückgabewert 0 vorliegen.
+
+Für HEVC Main und Main10 gibt es im selben Diagnosedienst die Aufrufe
+`graphics-video.exe /video-d3d11 og8 10de:2b85` und
+`graphics-video.exe /video-d3d11 og10 10de:2b85` in getrennten Prozessen.
+Vor der Adapterwahl prüft der Dienst alle 39 Puffer, die Referenzebenen
+und die Anzeigereihenfolge. Die FFmpeg-Referenzen in NV12 oder P010
+liegen in Dekodierreihenfolge vor. Der Dienst gleicht sie anhand der
+Bildnummern mit den planaren Bildern in Anzeigereihenfolge ab.
+Nach jedem Auftrag liest er die aktuelle Ebene der Textur zurück und
+vergleicht alle sichtbaren Werte. Erfolg erfordert Rückgabewert 0 und
+`frames=13 matched=239616 decoded=1`. Das Modell prüft zusätzlich
+veraltete Referenzen, zu kurze Puffer und ungültige Zeilenabstände.
+Es meldet immer `decoded=0`.
+
+Die Varianten `/video-d3d11 og8-seek 10de:2b85` und
+`/video-d3d11 og10-seek 10de:2b85` beginnen jeweils in einem neuen Prozess
+am CRA-Bild mit leerem Referenzspeicher. Die Parameter stammen aus dem
+ersten IDR. Drei RASL-Bilder vor dem Einsprung in Anzeigereihenfolge
+erhalten keinen Auftrag. Für die fünf übrigen Bilder gelten die gleichen
+FFmpeg-Referenzen wie im vollständigen Lauf. Am letzten Paket ergänzt
+die Diagnose EOS und EOB. Der Parser muss alle verzögerten Bilder freigeben
+und ein weiteres Paket ablehnen. Die Endmarken gelangen nicht in die
+DXVA-Slice-Daten. Erfolg erfordert Rückgabewert 0 und
+`frames=5 matched=92160 decoded=1`.
+
+Für den Rücksprung in derselben D3D11-Sitzung dienen
+`/video-d3d11 og8-replay 10de:2b85` und `/video-d3d11 og10-replay 10de:2b85`.
+Der Decoder und die Textur bleiben nach den ersten 13 Bildern bestehen.
+Die nächsten fünf Bilder beginnen wieder am CRA mit leerer Referenzliste.
+Die Feedbacknummern laufen von 1 bis 18 weiter. Beim zweiten Durchlauf
+wählt die Diagnose für jedes Bild eine freie Ebene, auf der noch keine
+identische Referenzkopie liegt. Sie passt die Ebenennummern der folgenden
+Referenzen entsprechend an. Erfolg erfordert Rückgabewert 0 und
+`frames=18 matched=331776 decoded=1`. Das Modell prüft die vorbereiteten
+Aufträge und lehnt alte Referenzen und zurückgesetzte Feedbacknummern ab.
+Nur der Kartenlauf kann die tatsächliche Wiederverwendung des Decoders belegen.
+
+Der Einzelbildvergleich liest die 128 × 96 große Textur über eine Staging-Textur
+zurück. Er vergleicht alle 17 766 sichtbaren Y-, U- und V-Werte im
+Ausschnitt von 126 × 94 mit der FFmpeg-Referenz. Die Farbebene beginnt bei
+`RowPitch × Texturhöhe`. Zeilenfüllung und die unteren sechs Bits eines
+P010-Werts bleiben unberücksichtigt. Nach einmaligem Flush sind höchstens
+201 nicht blockierende Map-Versuche mit jeweils 1 ms angeforderter Pause
+zwischen den Versuchen erlaubt. Das begrenzt keine anderen Treiberaufrufe.
+Nur ein vollständiger Treffer liefert `decoded=1`. Standard-VGA prüft
+die Ablehnung. Ein Bildnachweis auf der Karte steht aus.
 
 ### Tests
 
@@ -521,7 +766,7 @@ in der richtigen Komponente finden. `source=fixture` bezeichnet diese
 Testdaten. Der Einzelbildversuch liest die Datei `.planes` nie.
 Die Standard-VGA-VM prüft außerdem, dass auch bei expliziter Auswahl
 des Softwareadapters kein Auftrag eingereicht wird. Die Ausgaben stehen
-in `native.log`, den fünf `*-negative.log` und `wxe.log` im Ausgabeordner.
+in `native.log`, den sechs `*-negative.log` und `wxe.log` im Ausgabeordner.
 
 Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
 einen Datenstrom verarbeiten. Das Warten auf den GPU-Auftrag muss zeitlich

@@ -513,6 +513,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                     && surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0)
                     .then(|| if nr == ASYNC_KEY_STATE {
                         surface.keys.take(regs.r10 as u32) as u64
+                    } else if w.lent != 0 {
+                        // The host of a child that is shown in another window.
+                        peers::root(d, w.embedded).map_or(w.shm, |r| r.shm) as u64
                     } else {
                         w.shm as u64
                     })

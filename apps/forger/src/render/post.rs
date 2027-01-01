@@ -2,7 +2,7 @@
 //! Only used on graphics cards, see `gpu_shaders.rs`.
 
 use super::gpu_shaders::*;
-use super::{compile_program, edges, enlarge, focus::Ramp, fsr, motion, SunState};
+use super::{compile_program, splendour, edges, enlarge, focus::Ramp, fsr, motion, SunState};
 use crate::settings::Smoothing;
 use core::cell::Cell;
 use libgl_client as gl;
@@ -116,6 +116,8 @@ struct Targets {
     behind: Target,
     occlusion: Target,
     rays: Target,
+    /// Shafts of light with many looks, and one to blur them.
+    beams: Option<[Target; 2]>,
     /// Mist or light under water.
     air: Target,
     /// Two of a quarter and two of a sixteenth of the size, for blurring.
@@ -132,7 +134,7 @@ struct Targets {
 }
 
 impl Targets {
-    fn new(w: u32, h: u32, way: Smoothing, window: [u32; 2]) -> Self {
+    fn new(w: u32, h: u32, way: Smoothing, window: [u32; 2], mighty: bool) -> Self {
         let part = |n: u32, hdr| Target::new((w / n).max(1), (h / n).max(1), hdr, false);
         let scene = Target::new(w, h, true, true);
         Self {
@@ -145,6 +147,7 @@ impl Targets {
             behind: part(1, true),
             occlusion: part(2, false),
             rays: part(4, false),
+            beams: mighty.then(|| [part(2, true), part(2, true)]),
             air: part(2, true),
             bloom: [part(4, true), part(4, true), part(16, true), part(16, true)],
             soft: part(2, true),
@@ -156,7 +159,7 @@ impl Targets {
 
     fn all(&self) -> impl Iterator<Item = &Target> {
         let [a, b, c, d] = &self.bloom;
-        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.soft, &self.picture].into_iter().chain(self.mixed.iter().flatten()).chain(&self.moves).chain(&self.motion).chain(&self.large)
+        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.soft, &self.picture].into_iter().chain(self.mixed.iter().flatten()).chain(&self.moves).chain(&self.motion).chain(&self.large).chain(self.beams.iter().flatten())
     }
 
     fn release(&self) {
@@ -182,6 +185,7 @@ pub struct Post {
     bright: Pass,
     blur: Pass,
     rays: Pass,
+    shafts: Option<Pass>,
     mist: Pass,
     beams: Pass,
     focus: Pass,
@@ -219,6 +223,21 @@ pub struct Depths {
     pub blur: f32,
 }
 
+/// What a strong card adds, see `splendour.rs`.
+pub struct Light {
+    /// From the world into the shadow map, if there is one.
+    pub shadow: Option<[f32; 16]>,
+    pub drift: [f32; 3],
+    /// How much dust, the height it lies below, and how far it is looked at.
+    pub dust: [f32; 3],
+    pub looks: f32,
+    /// Strength of the small shadows, and of hot air.
+    pub small: f32,
+    pub hot: f32,
+    /// How dark shade gets, less at night.
+    pub deep: f32,
+}
+
 /// What is in the air of this picture.
 pub struct Haze {
     /// Where the camera is.
@@ -234,6 +253,7 @@ pub struct Haze {
     pub mask: bool,
     pub faint: f32,
     pub heats: [[f32; 4]; super::air::HEATS],
+    pub light: Option<Light>,
     pub pattern: u32,
     pub now: u32,
 }
@@ -244,7 +264,7 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 impl Post {
     /// `None` if the driver cannot draw into textures or rejects a shader.
-    pub fn new() -> Option<Self> {
+    pub fn new(mighty: bool) -> Option<Self> {
         if !gl::get_hw_backend() {
             return None;
         }
@@ -257,14 +277,15 @@ impl Post {
             return None;
         }
         let post = Self {
-            occlusion: Pass::new(FS_OCCLUSION),
+            occlusion: if mighty { Pass::new(&splendour::small_shadows(FS_OCCLUSION)) } else { Pass::new(FS_OCCLUSION) },
+            shafts: mighty.then(|| Pass::new(splendour::FS_SHAFTS)).filter(|p| gl::get_program_link_status(p.program)),
             bright: Pass::new(FS_BRIGHT),
             blur: Pass::new(FS_BLUR),
             rays: Pass::new(FS_RAYS),
             mist: Pass::new(FS_MIST),
             beams: Pass::new(FS_BEAMS),
             focus: Pass::new(FS_FOCUS),
-            picture: Pass::new(FS_PICTURE),
+            picture: if mighty { Pass::new(&splendour::deep_colours(&splendour::hot_air(FS_PICTURE))) } else { Pass::new(FS_PICTURE) },
             smooth: Pass::new(FS_SMOOTH),
             gather: Pass::new(FS_GATHER),
             moves: Pass::new(FS_MOVES),
@@ -282,6 +303,9 @@ impl Post {
         let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.focus, &post.picture, &post.smooth, &post.gather, &post.moves, &post.sharp, &post.easu, &post.rcas, &post.copy]
             .iter()
             .all(|p| gl::get_program_link_status(p.program)) && post.motion.ready();
+        if mighty {
+            anyos_std::println!("forger: beams of the sun, ready={}", post.shafts.is_some());
+        }
         anyos_std::println!("forger: high quality picture on the graphics card, ready={}", linked);
         linked.then_some(post)
     }
@@ -314,7 +338,7 @@ impl Post {
             if let Some(old) = self.targets.take() {
                 old.release();
             }
-            self.targets = Some(Targets::new(width, height, self.smoothing, self.window));
+            self.targets = Some(Targets::new(width, height, self.smoothing, self.window, self.shafts.is_some()));
             self.last.set(None);
         }
         gl::bind_framebuffer(gl::GL_FRAMEBUFFER, self.targets.as_ref().unwrap().drawn());
@@ -371,6 +395,32 @@ impl Post {
         }
     }
 
+    /// The sun in the air, where the card has time for it.
+    fn draw_shafts(&self, t: &Targets, lens: &Lens, haze: &Haze, [sx, sy]: [f32; 2]) -> Option<u32> {
+        let (pass, [beams, other]) = self.shafts.as_ref().zip(t.beams.as_ref())?;
+        let light = haze.light.as_ref().filter(|l| l.dust[0] > 0.0 && !haze.under)?;
+        let shadow = light.shadow.as_ref()?;
+        pass.draw(beams, &[("uDepth", t.scene.depth), ("uVariation", haze.pattern)], |p| {
+            let k = 1.0 / (FAR - NEAR);
+            gl::uniform1i(p.at("uShadowMap"), gl::shadow_get_unit() as i32);
+            gl::uniform_matrix4fv(p.at("uLightMVP"), false, shadow);
+            gl::uniform4f(p.at("uLens"), sx, sy, FAR * NEAR * k, FAR * k);
+            gl::uniform2f(p.at("uTexel"), 1.0 / beams.width as f32, 1.0 / beams.height as f32);
+            for (name, v) in [("uRight", lens.right), ("uUp", lens.up), ("uForward", lens.forward), ("uEye", haze.place), ("uSunDir", haze.dir), ("uDrift", light.drift)] {
+                gl::uniform3f(p.at(name), v[0], v[1], v[2]);
+            }
+            let [dust, top, reach] = light.dust;
+            gl::uniform4f(p.at("uDust"), dust, top, reach, 0.62);
+            // Where pictures are mixed, each takes other points.
+            let turn = if self.smoothing.mixes() { (self.number % 64) as f32 } else { 0.0 };
+            gl::uniform4f(p.at("uLooks"), light.looks, turn, 0.0, 0.0);
+        });
+        for (from, to, x, y) in [(beams, other, 1.0, 0.0), (other, beams, 0.0, 1.0)] {
+            self.blur.draw(to, &[("uScene", from.color)], |p| gl::uniform2f(p.at("uStep"), x / to.width as f32, y / to.height as f32));
+        }
+        Some(beams.color)
+    }
+
     /// Finish the picture and leave it in the window. `traced` has what
     /// takes the place of the dark corners, and how wide the eyes are open.
     pub(super) fn end(&self, lens: &Lens, sun: &SunState, haze: &Haze, depths: &Depths, traced: Option<(u32, f32)>, [width, height]: [u32; 2], quad: u32) {
@@ -388,6 +438,10 @@ impl Post {
             gl::uniform4f(p.at("uLens"), sx, sy, FAR * NEAR * k, FAR * k);
             texel(p, &t.occlusion);
             gl::uniform2f(p.at("uPoint"), 1.0 / t.scene.width as f32, 1.0 / t.scene.height as f32);
+            if let Some(light) = &haze.light {
+                let d = haze.dir;
+                gl::uniform4f(p.at("uToSun"), dot(d, lens.right), -dot(d, lens.up), dot(d, lens.forward), light.small);
+            }
         });
         self.bright.draw(&t.bloom[0], &[("uScene", t.scene.color)], |p| texel(p, &t.scene));
         for pair in [0, 2] {
@@ -411,6 +465,7 @@ impl Post {
             );
             texel(p, &t.rays);
         });
+        let beams = self.draw_shafts(t, lens, haze, [sx, sy]);
         let hazy = haze.mist[0] > 0.0005;
         if hazy {
             let pass = if haze.under { &self.beams } else { &self.mist };
@@ -449,12 +504,16 @@ impl Post {
             ("uOcclusion", traced.map_or(t.occlusion.color, |t| t.0)),
             ("uBloom", t.bloom[0].color),
             ("uWide", t.bloom[2].color),
-            ("uRays", t.rays.color),
+            ("uRays", beams.unwrap_or(t.rays.color)),
         ];
         self.picture.draw(&t.picture, &inputs, |p| {
             texel(p, &t.occlusion);
-            let c = sun.color.map(|c| c * c * 0.16);
+            let c = sun.color.map(|c| c * c * if beams.is_some() { 1.0 } else { 0.16 });
             gl::uniform3f(p.at("uRayColor"), c[0], c[1], c[2]);
+            // The line where land and sky meet is the hottest.
+            let level = 0.5 + lens.forward[1] / (lens.up[1].max(0.2) * sy);
+            gl::uniform2f(p.at("uHot"), haze.light.as_ref().map_or(0.0, |l| l.hot), level);
+            gl::uniform1f(p.at("uDeep"), haze.light.as_ref().map_or(0.0, |l| l.deep));
             for (name, h) in ["uHeat0", "uHeat1", "uHeat2", "uHeat3"].into_iter().zip(haze.heats) {
                 gl::uniform4f(p.at(name), h[0], h[1], h[2], h[3]);
             }

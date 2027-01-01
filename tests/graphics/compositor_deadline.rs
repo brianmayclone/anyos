@@ -63,10 +63,15 @@ pub mod sys {
 #[cfg(not(target_os = "none"))]
 pub mod process {
     use super::{sys::uptime_ms, LOST, SeqCst};
+    pub static REFUSED: super::AtomicU32 = super::AtomicU32::new(0);
     /// Gives the time at which it ended
     pub struct Thread(Option<std::thread::JoinHandle<u32>>);
     impl Thread {
         pub fn spawn_with_stack(f: fn(), _: usize, _: &str) -> Result<Self, ()> {
+            if super::MODE.load(SeqCst) == 7 {
+                REFUSED.fetch_add(1, SeqCst);
+                return Err(());
+            }
             Ok(Self(Some(std::thread::spawn(move || {
                 f();
                 uptime_ms()
@@ -209,10 +214,14 @@ mod compositor {
                 &self,
                 _: &mut Device2d,
                 _: &[u32],
-                _: &mut [u32],
+                pixels: &mut [u32],
                 _: &[f32; 12],
             ) -> bool {
-                delay(450);
+                if MODE.load(SeqCst) == 4 {
+                    delay(450);
+                } else {
+                    pixels.fill(17);
+                }
                 true
             }
         }
@@ -321,6 +330,12 @@ fn desktop_keeps_moving_and_discards_late_pixels() {
         }
         assert!(c.gpu_scene.device.is_none());
         let mut longest = now().wrapping_sub(start);
+        if mode == 4 {
+            // The desktop stays responsive even when the outstanding
+            // operation has still not completed two seconds later.
+            OFFSET.fetch_add(2001, SeqCst);
+            c.check_renderer();
+        }
         let mut previous = now();
         let mut pointer = 0;
         while DROPS.load(SeqCst) < mode {
@@ -337,7 +352,7 @@ fn desktop_keeps_moving_and_discards_late_pixels() {
             if mode != 5 {
                 PRESENT.store(if retry == 1 { 0 } else { present }, SeqCst);
             }
-            OFFSET.fetch_add(120_000, SeqCst);
+            OFFSET.fetch_add(if mode == 4 { 1000 } else { 120_000 }, SeqCst);
             c.check_renderer();
             delay(5);
         }
@@ -345,11 +360,26 @@ fn desktop_keeps_moving_and_discards_late_pixels() {
         assert!(longest <= 250);
         assert!(pointer > 10);
         assert_eq!(out, [9; 2]);
+        #[cfg(not(target_os = "none"))]
+        if mode == 4 {
+            MODE.store(7, SeqCst);
+            for expected in [1, 2, 3, 3] {
+                OFFSET.fetch_add(30_000, SeqCst);
+                c.check_renderer();
+                OFFSET.fetch_add(1000, SeqCst);
+                c.check_renderer();
+                assert_eq!(process::REFUSED.load(SeqCst), expected);
+            }
+        }
         assert_eq!(OPENS.load(SeqCst), mode);
         assert!(c.gpu_scene.device.is_none());
     }
     #[cfg(not(target_os = "none"))]
-    stacks_come_back();
+    {
+        stacks_come_back();
+        glass_recovers_after_a_timeout();
+        delayed_surface_does_not_replace_the_next_frame();
+    }
 }
 
 /// A card without Vulkan, and a desktop that draws once in a while only
@@ -368,4 +398,99 @@ fn stacks_come_back() {
     assert!(OPENS.load(SeqCst) - before >= 4, "it tries again");
     assert!(c.gpu_scene.device.is_none());
     assert_eq!(LOST.load(SeqCst), 0, "stacks of ended threads are lost");
+}
+
+/// Recheck a slow physical target, including the shader and its output.
+/// Advancing the model clock does not advance a still running driver.
+#[cfg(not(target_os = "none"))]
+fn glass_recovers_after_a_timeout() {
+    PRESENT.store(4, SeqCst);
+    MODE.store(0, SeqCst);
+    let mut c = Compositor { gpu_scene: Scene::default(), glass: Glass, layers: () };
+    let opens = OPENS.load(SeqCst);
+    let probes = PROBES.load(SeqCst);
+    let drops = DROPS.load(SeqCst);
+    let params = [2., 1., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+    for attempt in 1..=4 {
+        let start = now();
+        while c.gpu_scene.device.is_none() {
+            assert!(now().wrapping_sub(start) < 2000, "missing attempt {attempt}");
+            c.check_renderer();
+            delay(2);
+        }
+        let device = c.gpu_scene.device.as_mut().unwrap();
+        assert_eq!(PROBES.load(SeqCst), probes + attempt);
+        assert!(device.glass_ready());
+        MODE.store(0, SeqCst);
+        let mut pixels = [0; 2];
+        assert!(device.glass(&[1, 2], &mut pixels, &params));
+        assert_eq!(pixels, [17; 2]);
+        MODE.store(4, SeqCst);
+        device.begin();
+        assert!(!device.glass(&[1, 2], &mut pixels, &params));
+        c.check_renderer();
+        assert!(c.gpu_scene.device.is_none());
+        OFFSET.fetch_add(2001, SeqCst);
+        let start = now();
+        while DROPS.load(SeqCst) < drops + attempt {
+            assert!(now().wrapping_sub(start) < 2000);
+            c.check_renderer();
+            delay(2);
+        }
+        PRESENT.store(0, SeqCst);
+        OFFSET.fetch_add(1000, SeqCst);
+        c.check_renderer();
+        PRESENT.store(4, SeqCst);
+        OFFSET.fetch_add(24_000, SeqCst);
+        c.check_renderer();
+        delay(30);
+        assert_eq!(OPENS.load(SeqCst), opens + attempt, "premature retry");
+        OFFSET.fetch_add(5000, SeqCst);
+    }
+    for _ in 0..4 {
+        OFFSET.fetch_add(120_000, SeqCst);
+        c.check_renderer();
+        delay(30);
+    }
+    assert_eq!(OPENS.load(SeqCst), opens + 4, "retry limit");
+    assert!(c.gpu_scene.device.is_none());
+}
+
+#[cfg(not(target_os = "none"))]
+fn delayed_surface_does_not_replace_the_next_frame() {
+    PRESENT.store(4, SeqCst);
+    MODE.store(0, SeqCst);
+    let opens = OPENS.load(SeqCst);
+    let mut c = Compositor { gpu_scene: Scene::default(), glass: Glass, layers: () };
+    let strip = [Strip { texture: 3, first: 0, count: 4, mode: MODE_COPY }];
+    let mut out = [8; 2];
+    let params = [2., 1., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+    for mode in [1, 4, 0] {
+        let start = now();
+        while c.gpu_scene.device.is_none() {
+            assert!(now().wrapping_sub(start) < 1700, "late reply must not retire the card");
+            c.check_renderer();
+            delay(3);
+        }
+        let d = c.gpu_scene.device.as_mut().unwrap();
+        assert_eq!(OPENS.load(SeqCst), opens + 1);
+        assert!(d.glass_ready());
+        assert!(d.resize(2, 1));
+        assert_eq!(d.upload(3, &[42, 42], 2, 1), 3);
+        MODE.store(mode, SeqCst);
+        let ok = d.render(&strip, &[[0.; 4]; 4], &mut out);
+        if mode == 1 {
+            assert!(!ok);
+            assert_eq!(out, [8; 2]);
+            c.gpu_scene.discovery.draw_failed();
+            c.gpu_scene.reset(None);
+        } else {
+            assert!(ok);
+            assert_eq!(out, [42; 2]);
+            assert_eq!(d.glass(&[1, 2], &mut out, &params), mode == 0);
+            assert_eq!(out, if mode == 0 { [17; 2] } else { [42; 2] });
+            c.check_renderer();
+        }
+    }
+    assert!(c.gpu_scene.device.is_some());
 }

@@ -49,3 +49,15 @@ fn a_virtual_card_is_not_the_one_of_its_host() {
     let two = [seen[1], card(0x18, 0x1af4, 0x1050, RENDER | HAS_3D)];
     assert_eq!(find(host, true, two.into_iter()), None);
 }
+
+#[test]
+fn the_only_card_with_its_numbers_needs_no_slot() {
+    let cards = [card(0x40, 0x10de, 2, MAKER), card(0x10, 0x8086, 3, MAKER), card(0x18, 0x1002, 4, 0)];
+    let at = |said| find(said, false, cards.into_iter());
+    for slot in [None, Some([0, 1, 0, 0]), Some([7, 0, 8, 0])] {
+        assert_eq!(at(Said { vendor: 0x10de, device: 2, at: slot }), Some(0x40));
+        // The driver of its maker does not run this one.
+        assert_eq!(at(Said { vendor: 0x1002, device: 4, at: slot }), None);
+        assert_eq!(at(Said { vendor: 0x10de, device: 3, at: slot }), None);
+    }
+}

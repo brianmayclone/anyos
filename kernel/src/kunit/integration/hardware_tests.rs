@@ -17,6 +17,12 @@ use crate::arch::x86::{apic, cpuid, irq, pit};
 pub static SUITE: TestSuite = TestSuite {
     name: "hardware",
     cases: &[
+        // ── Network ───────────────────────────────────────────────────────────
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "frames_arrive_after_the_end_of_a_dispatcher",
+            run: crate::net::primary_rx::check::ended_dispatcher,
+        },
         // ── ACPI ──────────────────────────────────────────────────────────────
         TestCase {
             name: "crashed_graphics_card_loses_the_memory",
@@ -26,6 +32,16 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "windows_drivers_copy_only_memory",
             run: crate::drivers::nt::test_copies,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_drivers_memory_in_a_range",
+            run: crate::drivers::nt::test_ranges,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "graphics_cards_keep_their_messages",
+            run: crate::drivers::nt::test_switches,
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {

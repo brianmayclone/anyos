@@ -48,7 +48,7 @@ pub struct Mind {
     pub(super) hits: u16,
     /// A bale an animal goes to.
     food: Option<Cell>,
-    /// What a wolf runs after.
+    /// What a wolf runs after, or whom a desert animal has warned.
     pub(super) prey: Option<u32>,
     /// Where somebody of a village lives.
     pub home: Option<super::village::Home>,
@@ -111,6 +111,7 @@ pub fn think(
         Species::Woolly | Species::Hopper | Species::Hen | Species::Shaggy => graze(c, world, people, others, dark, random, deeds, dt),
         Species::Deer | Species::Boar => graze(c, world, people, others, dark, random, deeds, dt),
         Species::Wolf => super::wolf::prowl(c, world, people, others, litter, dark, random, deeds, fights, dt),
+        Species::Snake | Species::Scorpion => super::desert::roam(c, world, people, dark, random, deeds, dt),
         Species::Husk => {
             let wish = hunt(c, world, people, others, lore.nights, random, deeds, fights, dt);
             super::dread::hold(c, world, wish)

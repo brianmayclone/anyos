@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Convert one length-prefixed MP4 access unit to a Vulkan Video source range.
+//! Convert one length-prefixed MP4 access unit to Vulkan Video or DXVA buffers.
 //! This checks framing and NAL headers only. Picture boundaries, slice syntax
 //! and the matching parameter sets are the responsibility of the caller.
 use super::{Profile, Result};
@@ -11,7 +11,54 @@ const MAX_NALS: usize = 4096;
 // Vulkan Video H.264 and H.265 profile limits. VUIDs 07138/07139
 // require multiples of the reported alignments, including non-powers of two.
 pub(super) const MAX_ALIGNMENT: u64 = 4096;
-const START: [u8; 4] = [0, 0, 0, 1];
+
+enum Framing {
+    Vulkan(usize),
+    DxvaShort,
+}
+
+/// DXVA_Slice_H264_Short (raw mode 2) or DXVA_Slice_HEVC_Short (mode 1).
+/// These buffers still require codec-specific picture parameters.
+#[derive(Debug)]
+pub struct DxvaPacket {
+    pub bytes: Vec<u8>,
+    /// Packed little-endian records, ten bytes per complete slice.
+    pub controls: Vec<u8>,
+    pub end_of_sequence: bool,
+    pub end_of_stream: bool,
+}
+
+impl DxvaPacket {
+    pub fn from_mp4(profile: Profile, sample: &[u8], length_size: usize) -> Result<Self> {
+        let packet = Packet::build(profile, sample, length_size, Framing::DxvaShort)?;
+        let mut controls = Vec::new();
+        controls
+            .try_reserve_exact(packet.offsets.len() * 10)
+            .map_err(|_| "DXVA slice control allocation failed")?;
+        // Offsets and the padded length are bounded by MAX_BYTES. Only the
+        // final descriptor includes the zeroes at the end of the bitstream.
+        let ends = packet
+            .offsets
+            .iter()
+            .copied()
+            .skip(1)
+            .chain(core::iter::once(packet.bytes.len() as u32));
+        for (&start, end) in packet.offsets.iter().zip(ends) {
+            controls.extend_from_slice(&start.to_le_bytes());
+            controls.extend_from_slice(&(end - start).to_le_bytes());
+            controls.extend_from_slice(&0u16.to_le_bytes()); // no slice chopping
+        }
+        Ok(Self {
+            bytes: packet.bytes,
+            controls,
+            end_of_sequence: packet.end_of_sequence,
+            end_of_stream: packet.end_of_stream,
+        })
+    }
+}
+
+#[cfg(test)]
+mod dxva_tests;
 
 #[derive(Debug)]
 pub struct Packet {
@@ -36,11 +83,29 @@ impl Packet {
         length_size: usize,
         alignment: u64,
     ) -> Result<Self> {
-        if !matches!(length_size, 1 | 2 | 4) {
-            return Err("unsupported MP4 NAL length width");
-        }
         if !(1..=MAX_ALIGNMENT).contains(&alignment) {
             return Err("invalid video bitstream size alignment");
+        }
+        Self::build(
+            profile,
+            sample,
+            length_size,
+            Framing::Vulkan(alignment as usize),
+        )
+    }
+
+    fn build(
+        profile: Profile,
+        sample: &[u8],
+        length_size: usize,
+        framing: Framing,
+    ) -> Result<Self> {
+        let start: &[u8] = match framing {
+            Framing::Vulkan(_) => &[0, 0, 0, 1],
+            Framing::DxvaShort => &[0, 0, 1],
+        };
+        if !matches!(length_size, 1 | 2 | 4) {
+            return Err("unsupported MP4 NAL length width");
         }
         if sample.len() > MAX_BYTES {
             return Err("video sample too large");
@@ -51,13 +116,17 @@ impl Packet {
         let mut payload_len = 0usize;
         let mut count = 0usize;
         let ends = slices(profile, sample, length_size, |nal| {
-            payload_len += START.len() + nal.len();
+            payload_len += start.len() + nal.len();
             count += 1;
         })?;
         if count == 0 {
             return Err("no video slices");
         }
-        let padded = payload_len.next_multiple_of(alignment as usize);
+        let padded = match framing {
+            Framing::Vulkan(alignment) => payload_len.next_multiple_of(alignment),
+            // Match FFmpeg DXVA2, including a full block when already aligned.
+            Framing::DxvaShort => (payload_len + 1).next_multiple_of(128),
+        };
         if padded > MAX_BYTES {
             return Err("video packet too large");
         }
@@ -71,7 +140,7 @@ impl Packet {
             .map_err(|_| "video offsets allocation failed")?;
         slices(profile, sample, length_size, |nal| {
             offsets.push(bytes.len() as u32);
-            bytes.extend_from_slice(&START);
+            bytes.extend_from_slice(start);
             bytes.extend_from_slice(nal);
         })?;
         bytes.resize(padded, 0);

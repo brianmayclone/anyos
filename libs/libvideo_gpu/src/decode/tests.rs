@@ -50,6 +50,12 @@ fn event(cmd: Cmd, name: &'static str, valid: bool) {
     });
 }
 
+// Only the second serial picture reconstructs into layer 1. Distinct
+// output images and the standalone IDR path always use layer 0.
+fn output_layer() -> u32 {
+    u32::from(DEST.with(Cell::get) == DPB && INTER.with(Cell::get) == Some(true))
+}
+
 unsafe extern "system" fn barrier(cmd: Cmd, info: *const vk::DependencyInfo) {
     let d = &*info;
     let dst = DEST.with(Cell::get);
@@ -94,10 +100,30 @@ unsafe extern "system" fn barrier(cmd: Cmd, info: *const vk::DependencyInfo) {
         }
         (1, 0) => {
             let i = &*d.p_image_memory_barriers;
+            let range = i.subresource_range;
+            let selected = i.image.as_raw() == dst
+                && range.aspect_mask == vk::ImageAspectFlags::COLOR
+                && range.base_array_layer == output_layer()
+                && range.layer_count == 1;
+            if i.old_layout == LayoutVk::TRANSFER_SRC_OPTIMAL {
+                return event(
+                    cmd,
+                    "restore",
+                    selected
+                        && dst == DPB
+                        && INTER.with(Cell::get).is_some()
+                        && i.new_layout == LayoutVk::VIDEO_DECODE_DPB_KHR
+                        && i.src_stage_mask == Stage::COPY
+                        && i.src_access_mask == Access::TRANSFER_READ
+                        && i.dst_stage_mask == Stage::VIDEO_DECODE_KHR
+                        && i.dst_access_mask
+                            == (Access::VIDEO_DECODE_READ_KHR | Access::VIDEO_DECODE_WRITE_KHR),
+                );
+            }
             event(
                 cmd,
                 "transfer",
-                i.image.as_raw() == dst
+                selected
                     && i.old_layout == output_layout
                     && i.new_layout == LayoutVk::TRANSFER_SRC_OPTIMAL
                     && i.src_stage_mask == Stage::VIDEO_DECODE_KHR
@@ -147,7 +173,9 @@ unsafe extern "system" fn end_query(cmd: Cmd, pool: vk::QueryPool, index: u32) {
 }
 
 fn picture(p: &vk::VideoPictureResourceInfoKHR, id: u64) -> bool {
-    p.image_view_binding.as_raw() == id + 100 && p.coded_extent == EXTENT && p.base_array_layer == 0
+    p.image_view_binding.as_raw() == id + 100
+        && p.coded_extent == EXTENT
+        && p.base_array_layer == output_layer()
 }
 
 unsafe extern "system" fn begin(cmd: Cmd, info: *const vk::VideoBeginCodingInfoKHR) {
@@ -274,7 +302,7 @@ unsafe extern "system" fn copy(
 ) {
     let plane = |r: &vk::BufferImageCopy, aspect, offset, width, height| {
         r.image_subresource.aspect_mask == aspect
-            && r.image_subresource.base_array_layer == 0
+            && r.image_subresource.base_array_layer == output_layer()
             && r.image_subresource.layer_count == 1
             && r.buffer_offset == offset
             && r.image_extent

@@ -435,11 +435,11 @@ uintptr_t WIN(CertOpenSystemStoreA, 8) CertOpenSystemStoreA(uintptr_t provider, 
     return CertOpenSystemStoreW(provider, wide);
 }
 
-u32 wxe_auth_records(const AuthCertificate *const chain[3], const Signer *signer,
+u32 wxe_auth_records(const AuthCertificate *const chain[AUTH_CHAIN], const Signer *signer,
                      WxeCertContext *contexts, u8 *buffer) {
     Buffer out = {buffer, 0};
     put_signer(&out, signer);
-    for (u32 i = 0; i < 3; i++)
+    for (u32 i = 0; i < AUTH_CHAIN && chain[i]; i++)
         if (!put_certificate(&out, contexts ? contexts + i : NULL, chain[i]))
             return 0;
     return out.used;
