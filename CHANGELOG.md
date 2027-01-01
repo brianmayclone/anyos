@@ -129,6 +129,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### anyPresenter
 
 - anyPresenter is new: a program that makes and shows presentations, with six templates, text, shapes, pictures, notes and guides that line things up. The show fills the display and follows keys and mouse. (#3215)
+- anyPresenter has transitions between slides and animations for shapes. With a second display the slides are shown there, and the first one has a view for the speaker with the next slide, notes and a clock. (#3215)
+- Long lines in the notes of anyPresenter go on in the next line instead of being cut off. (#3215)
+- A program in full screen no longer hides the windows on other displays. (#3215)
 - It opens and saves PPTX files. What a file would lose is named before saving. Slides can be printed and saved as PDF. After a crash, it offers the changes that were not saved yet. (#3215)
 
 ### Colors

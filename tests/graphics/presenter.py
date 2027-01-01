@@ -281,9 +281,9 @@ def beside(args, address):
     card = "virtio-vga,id=video,max_outputs=2,xres=1024,yres=768"
     with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False) as (guest, _):
         # Nobody looks at the displays of this machine, so they have to be switched on.
-        for number in range(2):
+        for number, size in enumerate((("1024", "768"), ("1920", "1080"))):
             subprocess.run(["busctl", f"--address={address}", "call", "org.qemu", f"/org/qemu/Display1/Console_{number}",
-                            "org.qemu.Display1.Console", "SetUIInfo", "qqiiuu", "300", "225", "0", "0", "1024", "768"], check=True)
+                            "org.qemu.Display1.Console", "SetUIInfo", "qqiiuu", "300", "225", "0", "0", *size], check=True)
         guest.login(False)
 
         def shot(name, pause=1.0):
