@@ -220,6 +220,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows programs get pipes of the size that they ask for. Before, a program that wrote more than 4 KB before reading stood still. Large writes to a pipe arrive complete. (#3183)
 - A Windows program that needs .NET Framework says so when it is missing, and offers the download page. Before, it ended without a word. (#3188)
 - Programs made with Windows Forms measure their texts correctly and can copy to the clipboard. Before, programs like KeePass ended with an error at the start. (#3192)
+- Windows programs with a field for formatted text can save files of every type but .rtf. Before, the dialog only took .txt files. (#3202)
 - Installer pages show all choices inside a group box. (#3142)
 - Settings shows the product version of new Windows shortcuts when the program supplies one. Run `wxe apps` to update existing shortcuts. The command also works before the first Windows program starts in a new account. (#3078, #3104)
 - Setups made with Inno Setup, such as those of Git and WinMerge, finish after an administrator has approved them. Before, they stopped with "CallSpawnServer: Unexpected response". (#3155)

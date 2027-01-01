@@ -145,17 +145,14 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     // The dialog can also reach the folders of the user through drive C.
     let path = dos_path_to_native(&path).ok_or(INVALID_NAME)?;
     let matching = chosen_type.or_else(|| filename::select_filter(&path, &filters, word(44)));
-    // The RichEdit stream backend currently writes plain text only. Never
-    // return a rich-text destination that the application might truncate.
-    if save
-        && surface.command.args()[0] != 0
-        && (!path.to_ascii_lowercase().ends_with(".txt") || matching.is_none())
-    {
+    // EM_STREAMOUT has no rich text yet. A program may empty the file before it
+    // finds out, so do not hand out the name. Other formats are its own.
+    if save && surface.command.args()[0] != 0 && path.to_ascii_lowercase().ends_with(".rtf") {
         let _ = dialog(
             s.shm as u64,
             0,
             "Save As",
-            "RichEdit can currently save plain text only. Choose a .txt file.",
+            "Text with formatting cannot be saved as .rtf yet. Choose another file type.",
         );
         return Ok(false);
     }
