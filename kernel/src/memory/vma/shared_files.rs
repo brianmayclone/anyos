@@ -7,7 +7,7 @@ use crate::fs::vfs::file_pages::FilePages;
 use crate::memory::virtual_mem::shared_dirty;
 use crate::sync::mutex::{Mutex, MutexGuard};
 use alloc::{string::String, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// One reference per original mapping. Fork and split share the path.
 struct Backing {
@@ -17,6 +17,7 @@ struct Backing {
     cookie: u64,
     readonly_prot: Option<u64>,
     writing: Mutex<()>,
+    unsettled: AtomicBool,
 }
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
@@ -47,6 +48,16 @@ impl Mapping {
     /// of that, so whoever finds no changed page waits for the end here.
     pub fn writing(&self) -> MutexGuard<'_, ()> {
         self.backing.writing.lock()
+    }
+
+    /// Whether pages went to the file that may not be safe on the disk yet.
+    /// The caller holds `writing`, here and below.
+    pub fn unsettled(&self) -> bool {
+        self.backing.unsettled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_unsettled(&self, unsettled: bool) {
+        self.backing.unsettled.store(unsettled, Ordering::Relaxed);
     }
 
     fn holds(&self, other: &Mapping, page: u64) -> bool {
@@ -120,6 +131,7 @@ pub(crate) fn register(pd: PhysAddr, addr: u64, len: u64, path: (String, u64), f
         cookie: path.1,
         readonly_prot,
         writing: Mutex::new(()),
+        unsettled: AtomicBool::new(false),
     });
     let mut reg = VMA_REGISTRY.lock();
     let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else {

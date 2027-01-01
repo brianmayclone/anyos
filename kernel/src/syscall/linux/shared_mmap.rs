@@ -141,7 +141,7 @@ fn writeback_range(addr: u64, len: u64, durable: bool) -> Result<(), i32> {
 
 /// Write the dirty pages of `entry` that fall into [range_start, range_end)
 /// back to the file. Opens the file lazily: without dirty pages only MS_SYNC
-/// does, which also has to settle what an earlier write-back wrote. ENOMEM if
+/// does, if an earlier write-back has left something to settle. ENOMEM if
 /// a part of the range has left the mapping.
 fn writeback_entry(
     pd: PhysAddr,
@@ -173,7 +173,7 @@ fn writeback_entry(
         page += PAGE_SIZE;
     }
     let left = if gone { Err(ENOMEM) } else { Ok(()) };
-    if dirty_pages.is_empty() && !durable {
+    if dirty_pages.is_empty() && !(durable && entry.unsettled()) {
         return left;
     }
 
@@ -199,9 +199,12 @@ fn writeback_entry(
         Err(FsError::NotFound | FsError::PermissionDenied) if dirty_pages.is_empty() => return left,
         Err(_) => return Err(EIO),
     };
+    if !dirty_pages.is_empty() {
+        entry.set_unsettled(true);
+    }
     let result = write_dirty_pages(pd, entry, dirty_pages, global_id);
     let synced = if durable && result != Err(EIO) {
-        crate::fs::vfs::fdatasync(global_id).map_err(|_| EIO)
+        crate::fs::vfs::fdatasync(global_id).map(|_| entry.set_unsettled(false)).map_err(|_| EIO)
     } else {
         Ok(())
     };

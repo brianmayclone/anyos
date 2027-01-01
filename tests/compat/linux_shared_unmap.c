@@ -287,13 +287,16 @@ static void killed(int fd) {
 
 // A file without its old name is no error while nothing has changed.
 static void without_name(const char *path, const char *other) {
+    // FAT does not remove a file that is open.
+    call(UNLINK, (long)path, 0, 0, 0, 0, 0);
+    call(UNLINK, (long)other, 0, 0, 0, 0, 0);
     for (int round = 0; round < 40; round++) {
         failed_round = round;
         int fd = create(path, SIZE);
         u8 *p = map(0, SIZE, SHARED, fd);
         if (round & 2) {
             fill(p, SIZE, 1 + round);
-            CHECK(!call(MSYNC, (long)p, SIZE, 4, 0, 0, 0));
+            CHECK(!call(MSYNC, (long)p, SIZE, round & 4 ? 4 : 1, 0, 0, 0));
         }
         CHECK(!call(CLOSE, fd, 0, 0, 0, 0, 0));
         CHECK(!(round & 1 ? call(RENAME, (long)path, (long)other, 0, 0, 0, 0) : call(UNLINK, (long)path, 0, 0, 0, 0, 0)));
@@ -348,6 +351,16 @@ static void speed_of_sync(int fd) {
             print(" us per call "); number((now() - began) / calls); print("\n");
         }
     }
+    // MS_ASYNC has written, MS_SYNC still has to bring it to the disk.
+    long spent = 0;
+    for (int i = 0; i < 500; i++) {
+        *p = i;
+        CHECK(!call(MSYNC, (long)p, SIZE, 1, 0, 0, 0));
+        long began = now();
+        CHECK(!call(MSYNC, (long)p, SIZE, 4, 0, 0, 0));
+        spent += now() - began;
+    }
+    print("speed: MS_SYNC after MS_ASYNC us per call "); number(spent / 500); print("\n");
 }
 
 static char names[2][300];
@@ -401,6 +414,8 @@ __attribute__((used, noreturn)) static void begin_here(long *stack) {
         // Last, because it replaces the two files.
         if (!only || only == 'n') {
             print(NAME ": no name\n");
+            call(CLOSE, fd, 0, 0, 0, 0, 0);
+            call(CLOSE, other, 0, 0, 0, 0, 0);
             without_name(paths[0], paths[1]);
         }
     }
