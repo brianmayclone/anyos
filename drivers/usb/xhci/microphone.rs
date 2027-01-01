@@ -157,6 +157,7 @@ impl Drop for Input {
 pub(crate) struct Stream {
     device: Device,
     dci: usize,
+    token: u64,
     last: u32,
 }
 
@@ -166,7 +167,7 @@ impl Stream {
         let dci = endpoint_dci(mode.endpoint)?;
         let mut ring = Ring::new()?;
         ring.capture = Some(Input::new(mode.packet as usize)?);
-        iso::activate(
+        let token = iso::activate(
             device.addr,
             device.high,
             PcmMode {
@@ -180,10 +181,12 @@ impl Stream {
             iso::AUDIO,
             ring,
             Some(device.attachment),
-        )?;
+        )?
+        .token;
         Ok(Self {
             device,
             dci,
+            token,
             last: now,
         })
     }
@@ -237,6 +240,6 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         let device = &self.device;
-        iso::close(device.addr, device.attachment, device.high, device.mode.interface, self.dci);
+        iso::close(device.addr, device.attachment, self.dci, self.token);
     }
 }

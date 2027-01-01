@@ -15,6 +15,7 @@ mod handoff;
 use handoff::take_from_firmware;
 mod init;
 pub use init::init_controller;
+pub(crate) use iso::left;
 mod access;
 use access::Access;
 mod commands;
@@ -324,8 +325,8 @@ struct Ring {
     /// Thread that waits for the end of a bulk transfer
     receiver: u32,
     cancelling: bool,
-    /// Thread that sets up or closes this isochronous endpoint at the moment
-    holder: Option<u32>,
+    /// Who uses this isochronous endpoint, or sets it up or closes it
+    holder: Option<iso::Holder>,
     playback: Option<alloc::boxed::Box<iso::Playback>>,
     capture: Option<alloc::boxed::Box<microphone::Input>>,
     video: Option<alloc::boxed::Box<camera::Packets>>,

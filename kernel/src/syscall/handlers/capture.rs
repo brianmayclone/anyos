@@ -48,6 +48,8 @@ struct Capture {
     broker: Option<Identity>,
     next_id: u32,
     requests: [Option<Request>; 4],
+    /// Last thread that opened a USB microphone, and a USB camera
+    openers: [u32; 2],
 }
 
 const MICROPHONE: usize = 0;
@@ -149,6 +151,7 @@ static STATE: Spinlock<Capture> = Spinlock::new(Capture {
     broker: None,
     next_id: 0,
     requests: [None, None, None, None],
+    openers: [0; 2],
 });
 
 pub(crate) fn logout() {
@@ -156,16 +159,28 @@ pub(crate) fn logout() {
 }
 
 pub(crate) fn exit(tid: u32) {
+    if revoke_all(tid) && scheduler::has_ended(tid) {
+        // During a call the thread itself has the stream, and not its request.
+        // It is called again for a thread that still has to leave its processor.
+        crate::drivers::usb::xhci::left(tid);
+        lock().openers.iter_mut().filter(|t| **t == tid).for_each(|t| *t = 0);
+    }
+}
+
+/// Whether the thread may have left a USB device switched on
+fn revoke_all(tid: u32) -> bool {
     let mut state = lock();
+    let opener = state.openers.contains(&tid);
     if state.broker.is_some_and(|b| b.tid == tid) {
         state.reset();
-        return;
+        return opener;
     }
     for place in PLACES {
         if state.requests[place].as_ref().is_some_and(|r| r.owner.tid == tid) {
             state.revoke(place);
         }
     }
+    opener
 }
 
 pub(crate) fn control(cmd: u32, arg: u64, value: u32) -> u32 {
@@ -323,6 +338,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 let buf = &mut sound.0;
                 let id = r.id;
                 let existing = r.recording.take();
+                state.openers[MICROPHONE] = caller.tid;
                 drop(state);
                 // No USB waits under the grant lock. Re-check the grant
                 // before queueing work and before delivering any samples.
@@ -430,6 +446,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             }
             let id = r.id;
             let existing = r.stream.take();
+            state.openers[CAMERA] = caller.tid;
             // The grant lock never spans USB waits, allocation, or a copy
             // into userspace. A grant can disappear while a transfer runs.
             drop(state);

@@ -3,7 +3,7 @@
 //! cameras have their own rhythm. Buffer ownership stays with the endpoint
 //! until completion or a successful Disable Slot.
 use super::super::audio::format::PcmMode;
-use super::talk::{Device, Wait};
+use super::talk::{Device, Host, Wait};
 use super::*;
 use crate::task::scheduler::current_tid;
 use alloc::boxed::Box;
@@ -58,6 +58,7 @@ impl Playback {
 pub(in crate::drivers::usb) struct Stream {
     attachment: u64,
     dci: usize,
+    pub(super) token: u64,
 }
 
 pub(in crate::drivers::usb) fn open(addr: u8, high: bool, mode: PcmMode) -> ResultHC<Stream> {
@@ -97,7 +98,8 @@ pub(super) fn activate(
         return Err("USB audio device changed");
     }
     let speed = if high { PSI_HIGH } else { PSI_FULL };
-    vacate(device, speed, mode.interface, dci)?;
+    vacate(device, dci)?;
+    let holder = Holder::new(speed, mode.interface);
     if let Some(clock) = mode.clock {
         clock.prepare(|request, selector, write, bytes| {
             let setup = SetupPacket {
@@ -125,7 +127,7 @@ pub(super) fn activate(
         }
         let next = Page::new()?;
         let highest = ctrl.slots[idx].endpoints.iter().rposition(Option::is_some).unwrap_or(1);
-        ring.holder = Some(current_tid());
+        ring.holder = Some(holder);
         ctrl.slots[idx].endpoints[dci] = Some(ring);
         ctrl.input.clear();
         ctrl.slot_input(idx, speed, highest.max(dci), 1 << dci);
@@ -180,51 +182,92 @@ pub(super) fn activate(
         release(device, speed, dci);
         return Err(err);
     }
-    hold(device, dci, None)?;
-    Ok(Stream { attachment: device.attachment, dci })
+    device.with(|ctrl, idx| {
+        let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or(GONE)?;
+        if !input {
+            // The system plays, whichever thread has found the device.
+            ring.holder = None;
+        }
+        Ok(())
+    })?;
+    Ok(Stream { attachment: device.attachment, dci, token: holder.token })
+}
+
+/// A program that records, or whoever closes its endpoint. The system itself
+/// plays sound and is not named here.
+#[derive(Clone, Copy)]
+pub(super) struct Holder {
+    tid: u32,
+    /// Changes with every holder, so that only one of them closes the endpoint
+    token: u64,
+    speed: u32,
+    interface: u8,
+}
+
+impl Holder {
+    fn new(speed: u32, interface: u8) -> Self {
+        static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        Self { tid: current_tid(), token: NEXT.fetch_add(1, Ordering::Relaxed), speed, interface }
+    }
 }
 
 /// Stop an input stream, select the setting without bandwidth and release the
 /// endpoint. Its buffers are freed only once the controller let go of them.
-pub(super) fn close(addr: u8, attachment: u64, high: bool, interface: u8, dci: usize) {
-    let Ok(device) = Device::find(addr) else {
-        return;
-    };
-    if device.attachment != attachment {
-        return;
-    }
-    if hold(device, dci, Some(current_tid())).is_ok() {
-        shut(device, if high { PSI_HIGH } else { PSI_FULL }, interface, dci);
+pub(super) fn close(addr: u8, attachment: u64, dci: usize, token: u64) {
+    if let Ok(device) = Device::find(addr).and_then(|d| (d.attachment == attachment).then_some(d).ok_or(GONE)) {
+        // Somebody else may have closed it already.
+        let _ = finish(device, dci, token);
     }
 }
 
-fn hold(device: Device, dci: usize, holder: Option<u32>) -> ResultHC<()> {
-    device.with(|ctrl, idx| {
-        ctrl.slots[idx].endpoints[dci].as_mut().ok_or(GONE)?.holder = holder;
-        Ok(())
-    })
-}
-
-/// The endpoint must be free. A program can be ended while it waits for the
-/// device in `activate` or `close`, then whoever comes next finishes that.
-fn vacate(device: Device, speed: u32, interface: u8, dci: usize) -> ResultHC<()> {
-    let holder = |ctrl: &XhciController, idx: usize| ctrl.slots[idx].endpoints[dci].as_ref().map(|ring| ring.holder);
-    let Some(before) = device.with(|ctrl, idx| Ok(holder(ctrl, idx)))? else {
+/// The endpoint must be free. A program can be ended at any time. If nobody
+/// has closed what it used, whoever comes next does.
+pub(super) fn vacate(device: Device, dci: usize) -> ResultHC<()> {
+    let Some(holder) = device.with(|ctrl, idx| Ok(ctrl.slots[idx].endpoints[dci].as_ref().map(|ring| ring.holder)))?
+    else {
         return Ok(());
     };
     // Not under the lock of the controllers
-    if !before.is_some_and(|tid| Wait::new().left_by(tid)) {
-        return Err("endpoint busy");
-    }
-    device.with(|ctrl, idx| {
-        // Somebody else may have been faster.
-        if holder(ctrl, idx) != Some(before) {
-            return Err("endpoint busy");
+    let left = holder.filter(|h| Wait::new().left_by(h.tid)).ok_or("endpoint busy")?;
+    finish(device, dci, left.token)
+}
+
+/// Switch off what an ended thread recorded with. It may have been ended in the
+/// middle of a call, then it had no chance to do that.
+pub(crate) fn left(tid: u32) {
+    while let Some((device, dci, token)) = held_by(tid) {
+        if finish(device, dci, token).is_err() {
+            break;
         }
-        ctrl.slots[idx].endpoints[dci].as_mut().ok_or(GONE)?.holder = Some(current_tid());
-        Ok(())
+    }
+}
+
+fn held_by(tid: u32) -> Option<(Device, usize, u64)> {
+    let guard = XHCI_CTRL.lock();
+    for (index, ctrl) in guard.hosts.iter().enumerate() {
+        for slot in ctrl.slots.iter().filter(|s| s.addr != 0) {
+            for (dci, ring) in slot.endpoints.iter().enumerate() {
+                if let Some(holder) = ring.as_ref().and_then(|r| r.holder).filter(|h| h.tid == tid) {
+                    let device = Device { host: Host::of(&guard, index), attachment: slot.attachment };
+                    return Some((device, dci, holder.token));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Close the endpoint in the place of the holder with this token.
+fn finish(device: Device, dci: usize, token: u64) -> ResultHC<()> {
+    let before = device.with(|ctrl, idx| {
+        let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or(GONE)?;
+        let before = ring.holder.filter(|h| h.token == token).ok_or("endpoint busy")?;
+        ring.holder = Some(Holder::new(before.speed, before.interface));
+        Ok(before)
     })?;
-    shut(device, speed, interface, dci);
+    // Nobody may queue packets any more.
+    camera::forget(device.attachment, dci);
+    shut(device, before.speed, before.interface, dci);
     Ok(())
 }
 
