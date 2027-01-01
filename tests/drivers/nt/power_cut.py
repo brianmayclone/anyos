@@ -10,7 +10,10 @@ QEMU only proves that the record has left anyOS: what was written without a flus
 stays in the memory of the host. So the case "marker" also reads what
 anyOS says about the record and counts the flushes that the disk has received.
 The cases with a card beside the desktop use gpusim.c, whose card is only a model, in
-the place of a second VirtIO GPU. "real" and "only" have a card with the numbers of AMD. None of this proves anything about a real card.
+the place of a second VirtIO GPU. "real" and "only" have a card with the numbers of AMD.
+--cards 8086:1234,10de:1234 gives the two virtual cards other numbers, as in a notebook. That
+needs a kernel with display-disguise-test, built with the same text in ANYOS_TEST_CARDS.
+None of this proves anything about a real card.
 """
 import argparse
 from collections import Counter
@@ -46,6 +49,8 @@ DRAWS = b"NT display: the card draws, proven"
 SEEN = b"graphics: somebody has seen the picture"
 UNSEEN = b"graphics: no picture was confirmed"
 VIOGPU, AMD = "1af4:1050 1100:1af4 01", "1002:5046 1100:1af4 00"
+# The folders of the drivers for the cards in place 8 and 9, see --cards
+CARDS = ["1af4-1050", "1af4-1050"]
 PROGRAMS = ("init", "driverctl", "svc", "compositor", "devicemanager", "notifyd", "wxe", "settings")
 DESKTOP = ["-vga", "none", "-device", "virtio-vga,xres=1024,yres=768,addr=8"]
 SECOND = ["-vga", "std", "-device", "virtio-gpu-pci,addr=8"]
@@ -129,7 +134,7 @@ class Machine:
     def start(self, fresh=False, cpus=2, sign_in=True):
         os.environ["ANYOS_VM_PREVIEW_LABEL"] = f"AMD-Intel/{self.name}"
         os.environ.pop("GUEST_SCREEN", None)
-        linux_gui.Guest = Unsigned if not sign_in else Asked if "std" in self.cards else Guest
+        linux_gui.Guest = Unsigned if not sign_in else Asked if {"std", "virtio-gpu-pci,addr=9"} & set(self.cards) else Guest
         boot = argparse.Namespace(output=self.output, qemu="qemu-system-x86_64", ovmf=self.args.ovmf,
                                   host_gpu=None, persistent_overlay=True, adjust_qemu=self.qemu)
         return linux_gui.boot(boot, self.disk, fresh=fresh, cpus=cpus)
@@ -290,7 +295,7 @@ def beside(machine, letter):
             if letter == "r":
                 linux_gui.check(machine.count(SILENT) == 1, "the driver that never came back was not stopped")
                 # The next driver on this card has its own ten seconds.
-                guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+                guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
                 guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
                 machine.until(DRAWS, 60)
                 time.sleep(16)
@@ -331,7 +336,7 @@ def found(machine):
     with machine.start(fresh=True) as guest:
         install(guest, "g")
         for turn, (letter, order, answers) in enumerate(cases, 1):
-            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
             before = len(machine.log.read_bytes())
             guest.command(f"live_start /System/gfx/order-{order}", 90, expected_status=0)
             machine.until(DRAWS, 60, turn)
@@ -370,7 +375,7 @@ def again(machine):
         print("PASS again: six times started and stopped", flush=True)
         guest.command("sync", 90)
     with machine.start(fresh=True) as guest:
-        guest.command("cp /System/gfx/s.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/s.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
         guest.command("live_start stop /System/gfx/order", 90, expected_status=0)
@@ -380,12 +385,12 @@ def again(machine):
     print("PASS again: one that never stops its card is cut off", flush=True)
     with machine.start(fresh=True) as guest:
         for turn in (1, 2):
-            guest.command("cp /System/gfx/l.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+            guest.command(f"cp /System/gfx/l.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
             guest.enter("live_start /System/gfx/order-live")
             machine.until(b"exception in driver code", 60, turn)
             time.sleep(1)
         # Nothing of the two that crashed is left.
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
         time.sleep(12)
@@ -438,7 +443,7 @@ def lent_crash(machine):
         time.sleep(3)
         guest.command("ls /System/bin", 90, expected_status=0)
         print("PASS lent_crash: the program has ended, the system goes on", flush=True)
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60, 2)
         guest.enter("wxe run /system/bin/endless.exe &")
@@ -700,7 +705,7 @@ def both(machine):
         machine.until(CUT_OFF, 70, 2)
         machine.until(b"stopped: true", 20, 2)
         linux_gui.check(not machine.count(b"a thread stays in the driver"), "a card stays out of use")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         for order in ("order", "order9"):
             guest.command(f"live_start /System/gfx/{order}-live", 90, expected_status=0)
         machine.until(DRAWS, 60, 4)
@@ -805,7 +810,7 @@ def spins(machine):
         machine.until(b"exited with 78", 30)
         time.sleep(1)
         linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60, 2)
         guest.screenshot("after")
@@ -834,7 +839,7 @@ def asked(machine):
         install(guest, "p")
         silent = 0
         for turn, (letter, what) in enumerate((("p", "tested"), ("q", "failed"), ("n", "hangs"), ("p", "tested again")), 1):
-            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
             before = machine.count(STOPPED)
             begun = time.monotonic()
             guest.command("live_start quick /System/gfx/order-live", 90, expected_status=0)
@@ -852,7 +857,7 @@ def asked(machine):
             linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
             print(f"PASS asked: {what}", flush=True)
         linux_gui.check(machine.count(b"it failed the proof") == 1, "another test failed")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         before = machine.count(DRAWS)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60, before + 1)
@@ -927,7 +932,7 @@ def begins(machine):
     with machine.start(fresh=True) as guest:
         install(guest, "n")
         for turn, letter in enumerate("nx", 1):
-            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
             guest.enter("live_start /System/gfx/order-live")
             machine.until(LOADED, 60, turn)
             begun = time.monotonic()
@@ -936,7 +941,7 @@ def begins(machine):
             linux_gui.check(not machine.count(DRAWS), "the start was over before the routine hung")
             time.sleep(3)
             linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
 
@@ -957,7 +962,7 @@ def asked_hang(machine):
         linux_gui.check(not machine.count(CUT_OFF), "the stop did not leave it to the watch")
         time.sleep(3)
         linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
         guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
@@ -981,7 +986,7 @@ def off(machine):
         linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
     with machine.start() as guest:
         guest.command("cat /System/Drivers/nt.failed", 90, expected_status=1)
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
         guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
@@ -1019,7 +1024,7 @@ def held(machine):
         machine.until(DRAWS, 60)
         guest.command("live_start stop /System/gfx/order", 90, expected_status=0)
         machine.until(b"a thread stays in the driver, the card stays out of use", 30)
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command(f"cp /System/gfx/g.conf /System/Drivers/nt/{CARDS[0]}/driver.conf", 90, expected_status=0)
         loaded = machine.count(LOADED)
         for turn in (1, 2):
             out = guest.command("live_start /System/gfx/order-live", 60, expected_status=1)
@@ -1056,7 +1061,8 @@ def only_card(machine):
     machine.quiet_starts(b" failed", f"live_start card {order}")
 
 
-def install(guest, letter, card="1af4-1050"):
+def install(guest, letter, card=None):
+    card = card or CARDS[0]
     folder = f"/System/Drivers/nt/{card}"
     guest.command(f"mkdir -p {folder}", 90, expected_status=0)     # it is there on a later start
     guest.command(f"cp /System/gfx/gpusim.sys {folder}/gpusim.sys", 90, expected_status=0)
@@ -1158,7 +1164,7 @@ def taken(machine):
             install(guest, letter)
             if letter == "g":
                 # Another file than the ordered one
-                driver = "/System/Drivers/nt/1af4-1050/gpusim.sys"
+                driver = f"/System/Drivers/nt/{CARDS[0]}/gpusim.sys"
                 guest.command(f"cp /System/gfx/order {driver}", 90, expected_status=0)
                 guest.command("live_start /System/gfx/order-live", 90, expected_status=1)
                 machine.until(kept, 20)
@@ -1285,6 +1291,36 @@ def dark(machine):
     machine.quiet_starts(b" failed", "live_start card /System/gfx/order")
 
 
+def hybrid(machine):
+    """A notebook: the driver of the card with the screen works, and that of the other card
+    fails in its self test. The desktop stays where it is, and only the other card is given up.
+    live_start does not ask about the picture, the case sight does."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "g8")
+        out = guest.command("live_start card /System/gfx/order", 90)
+        linux_gui.check(b"attempt: Active" in out, f"the card with the screen: {out!r}")
+        machine.until(ON, 60)
+        for turn, letter in enumerate("hcw", 1):
+            install(guest, letter + "9", CARDS[1])
+            guest.command(f"rm -f {RECORDS}/00-09-0", 90)
+            out = guest.command("live_start card /System/gfx/order9", 180)
+            linux_gui.check(b"attempt: Failed" in out and machine.count(LOADED) == 1 + turn, f"the other card, {letter}: {out!r}")
+            linux_gui.check(b" failed" in b"\n".join(machine.record(guest, "00-09-0")), f"{letter}: the other card has no record")
+            linux_gui.check(b" failed" not in b"\n".join(machine.record(guest)), f"{letter}: the card with the screen was given up")
+            linux_gui.check(machine.count(ON) == 1 and not machine.count(b"goes back to"), f"{letter}: the desktop has moved")
+            guest.command("ls /System/bin", 90, expected_status=0)
+            guest.screenshot(f"after-{letter}")
+            print(f"PASS hybrid: the other card fails with {letter}, the desktop goes on", flush=True)
+        guest.command("sync", 90)
+        machine.cut(guest)
+    with machine.start() as guest:
+        time.sleep(20)
+        out = guest.command("live_start card /System/gfx/order9", 60)
+        linux_gui.check(b"attempt: Failed" in out and not re.search(rb"NT driver Sim[hcw]: loaded at", machine.log.read_bytes()), f"the other card was tried again: {out!r}")
+        guest.screenshot("next")
+    print("PASS hybrid: the next start leaves the other card alone", flush=True)
+
+
 # Case: cards, what happens
 CASES = {
     "found": (SECOND, None), "taken": (DESKTOP, None), "slow": (DESKTOP, None),
@@ -1303,11 +1339,12 @@ CASES = {
     "both": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
     "loaded": (SECOND, None), "spins": (SECOND, None), "alone": (SECOND, None), "starts": (SECOND, None), "paused": (SECOND, None), "begins": (SECOND, None), "asked": (SECOND, None), "asked_hang": (SECOND, None), "off": (SECOND, None), "named": (SECOND, None), "lit": (SECOND, None), "messages": (SECOND, None), "firmware": (SECOND, None),
     "dark": (DESKTOP, None),
+    "hybrid": ([*DESKTOP, "-device", "virtio-gpu-pci,addr=9"], None),
 }
 
 OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "found": found, "busy": busy, "held": held,
           "pointer": pointer, "guarded": guarded, "shared": shared, "gone": gone, "order": order, "ranges": ranges, "events": events, "opened": opened, "lent": lent, "lent_crash": lent_crash, "hung": hung, "quick": quick, "aside": aside, "both": both, "loaded": loaded, "spins": spins, "alone": alone, "starts": starts,
-          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "off": off, "named": named, "firmware": firmware, "lit": lit, "messages": messages, "taken": taken, "moved": moved, "dark": dark, "slow": slow}
+          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "off": off, "named": named, "firmware": firmware, "lit": lit, "messages": messages, "taken": taken, "moved": moved, "dark": dark, "slow": slow, "hybrid": hybrid}
 
 
 def run(args, work):
@@ -1323,9 +1360,10 @@ def run(args, work):
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     model = work / "own/gpusim.sys"
     order = work / "order"
-    order.write_text(f"00:08.0 {VIOGPU} {hashlib.sha256(model.read_bytes()).hexdigest()}\n")
+    numbers = [card.replace("-", ":") for card in CARDS]
+    order.write_text(f"00:08.0 {VIOGPU.replace('1af4:1050', numbers[0])} {hashlib.sha256(model.read_bytes()).hexdigest()}\n")
     amd = work / "order-amd"
-    amd.write_text(order.read_text().replace(VIOGPU, AMD))
+    amd.write_text(order.read_text().replace(VIOGPU.replace('1af4:1050', numbers[0]), AMD))
     # The kernel tells an order for the running system from one for the next start.
     amd_live = work / "order-amd-live"
     amd_live.write_text(amd.read_text().rstrip() + " live\n")
@@ -1336,7 +1374,7 @@ def run(args, work):
     second = work / "order-second"
     second.write_text(order.read_text().rstrip() + " live second\n")
     other = work / "order9"
-    other.write_text(order.read_text().replace("00:08.0", "00:09.0"))
+    other.write_text(order.read_text().replace(f"00:08.0 {numbers[0]}", f"00:09.0 {numbers[1]}"))
     other_live = work / "order9-live"
     other_live.write_text(other.read_text().rstrip() + " live\n")
     (work / "quick").mkdir()
@@ -1361,8 +1399,14 @@ def run(args, work):
     # The self test is cut while the card hangs, so that it surely runs.
     for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "7": "Sim7", "2": "Sim2"}.items():
         about = work / f"{letter}.conf"
-        about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n")
+        about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n"
+                         + "".join(f"match={n.upper()}\n" for n in sorted(set(numbers)) if n != "1af4:1050"))
         files.append((about, f"/System/gfx/{letter}.conf"))
+        # For one card only, so that two cards get different drivers
+        for place, number in zip("89", numbers):
+            single = work / f"{letter}{place}.conf"
+            single.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch={number.upper()}\n")
+            files.append((single, f"/System/gfx/{letter}{place}.conf"))
     package = sorted(p for p in args.package.iterdir() if p.suffix != ".pdb")
     files += [(p, f"/System/gfx/good/{p.name}") for p in package]
     inf = next(p.name for p in package if p.suffix == ".inf")
@@ -1395,8 +1439,11 @@ if __name__ == "__main__":
     cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
     cli.add_argument("--compositor", default="/System/compositor/compositor", help="its place in the image")
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("cases", nargs="*", default=[c for c in CASES if c not in ("held", "pointer", "guarded", "shared", "gone", "taken", "dark")], metavar="CASE", help=", ".join(CASES))
+    cli.add_argument("cases", nargs="*", default=[c for c in CASES if c not in ("held", "pointer", "guarded", "shared", "gone", "taken", "dark", "hybrid")], metavar="CASE", help=", ".join(CASES))
+    cli.add_argument("--cards", metavar="A:B,C:D", help="numbers of the cards in place 8 and 9, as the kernel gives them")
     args = cli.parse_args()
+    if args.cards:
+        CARDS[:] = args.cards.lower().replace(":", "-").split(",")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
