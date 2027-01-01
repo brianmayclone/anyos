@@ -74,6 +74,9 @@ pub struct AvmBackendInfo {
     pub memory_mib: u32,
     pub reserved: u32,
 }
+crate::syscall::record::record!(AvmBackendInfo, 40;
+    api_version, backend_kind, feature_bits, max_vcpus, exit_info_size, regs_size, sregs_size,
+    memory_mib, reserved);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

@@ -34,6 +34,8 @@ struct Sample {
     call: u32,
     depth: u32,
 }
+crate::syscall::record::record!(Sample, 24;
+    time, tid, ticks, call, depth);
 
 /// Shared with `anyos_std::debug::CallTotal`.
 #[repr(C)]
@@ -45,6 +47,8 @@ struct Total {
     time: u64,
     longest: u64,
 }
+crate::syscall::record::record!(Total, 24;
+    call, count, time, longest);
 
 /// One system call, or several equal ones with hardly anything in between.
 /// Shared with `anyos_std::debug::CallSpan`.
@@ -60,6 +64,8 @@ struct Span {
     /// Not zero while the call has not returned.
     open: u32,
 }
+crate::syscall::record::record!(Span, 32;
+    start, end, tid, call, count, open);
 
 const MAX_SPANS: usize = BUFFER / core::mem::size_of::<Span>();
 /// Microseconds between calls that are kept as one.

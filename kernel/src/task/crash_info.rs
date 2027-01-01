@@ -43,7 +43,12 @@ pub struct CrashReport {
     pub num_frames: u32,
     pub name: [u8; 32],
     pub valid: bool,
+    pub _end: [u8; 3],
 }
+crate::syscall::record::record!(CrashReport, 352;
+    tid, signal, rip, rsp, rbp, rax, rbx, rcx, rdx, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15,
+    cr2, cs, ss, rflags, err_code, stack_frames, num_frames, name, valid, _end);
+const _: () = assert!(core::mem::offset_of!(CrashReport, valid) == 348);
 
 impl CrashReport {
     const fn empty() -> Self {
@@ -76,6 +81,7 @@ impl CrashReport {
             num_frames: 0,
             name: [0; 32],
             valid: false,
+            _end: [0; 3],
         }
     }
 }
@@ -147,6 +153,7 @@ pub fn store_crash(tid: u32, signal: u32, frame: &crate::arch::x86::idt::Interru
         num_frames,
         name,
         valid: true,
+        _end: [0; 3],
     };
 
     // Store in ring buffer

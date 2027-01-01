@@ -31,6 +31,8 @@ pub mod net_tests;
 pub mod net_types_tests;
 pub mod physmap_tests;
 pub mod program_tests;
+#[cfg(target_arch = "x86_64")]
+pub mod record_tests;
 pub mod sync_tests;
 pub mod syscall_safety_tests;
 pub mod user_access_tests;

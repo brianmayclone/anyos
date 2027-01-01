@@ -321,6 +321,10 @@ pub struct VmExitInfo {
     /// For DR_ACCESS exits: 0=write, 1=read.
     pub dr_is_read: u8,
 }
+crate::syscall::record::record!(VmExitInfo, 72;
+    reason, hw_reason, qualification, guest_phys_addr, guest_virt_addr, instruction_len, io_port,
+    access_size, is_read, io_data, io_data2, msr_index, cpuid_function, cpuid_index, cr_number,
+    cr_is_read, dr_number, dr_is_read);
 
 /// Guest general-purpose registers saved/restored across VM-entry/exit.
 #[derive(Debug, Clone, Copy, Default)]
@@ -352,41 +356,51 @@ pub struct GuestSregs {
     /// Read-only interrupt state in the original alignment gap before cs_base.
     pub cr8: u8,
     pub interrupt_shadow: u8,
+    pub _cs_align: u32,
     pub cs_base: u64,
     pub cs_limit: u32,
     pub cs_ar: u32,
     pub ds_selector: u16,
+    pub _ds_align: [u16; 3],
     pub ds_base: u64,
     pub ds_limit: u32,
     pub ds_ar: u32,
     pub es_selector: u16,
+    pub _es_align: [u16; 3],
     pub es_base: u64,
     pub es_limit: u32,
     pub es_ar: u32,
     pub fs_selector: u16,
+    pub _fs_align: [u16; 3],
     pub fs_base: u64,
     pub fs_limit: u32,
     pub fs_ar: u32,
     pub gs_selector: u16,
+    pub _gs_align: [u16; 3],
     pub gs_base: u64,
     pub gs_limit: u32,
     pub gs_ar: u32,
     pub ss_selector: u16,
+    pub _ss_align: [u16; 3],
     pub ss_base: u64,
     pub ss_limit: u32,
     pub ss_ar: u32,
     pub tr_selector: u16,
+    pub _tr_align: [u16; 3],
     pub tr_base: u64,
     pub tr_limit: u32,
     pub tr_ar: u32,
     pub ldtr_selector: u16,
+    pub _ldtr_align: [u16; 3],
     pub ldtr_base: u64,
     pub ldtr_limit: u32,
     pub ldtr_ar: u32,
     pub gdtr_base: u64,
     pub gdtr_limit: u32,
+    pub _gdtr_align: u32,
     pub idtr_base: u64,
     pub idtr_limit: u32,
+    pub _idtr_align: u32,
     pub cr0: u64,
     pub cr3: u64,
     pub cr4: u64,
@@ -395,6 +409,19 @@ pub struct GuestSregs {
     pub rsp: u64,
     pub rflags: u64,
 }
+crate::syscall::record::record!(GuestSregs, 280;
+    cs_selector, cr8, interrupt_shadow, _cs_align, cs_base, cs_limit, cs_ar, ds_selector,
+    _ds_align, ds_base, ds_limit, ds_ar, es_selector, _es_align, es_base, es_limit,
+    es_ar, fs_selector, _fs_align, fs_base, fs_limit, fs_ar, gs_selector, _gs_align,
+    gs_base, gs_limit, gs_ar, ss_selector, _ss_align, ss_base, ss_limit, ss_ar,
+    tr_selector, _tr_align, tr_base, tr_limit, tr_ar, ldtr_selector, _ldtr_align, ldtr_base,
+    ldtr_limit, ldtr_ar, gdtr_base, gdtr_limit, _gdtr_align, idtr_base, idtr_limit, _idtr_align,
+    cr0, cr3, cr4, efer, rip, rsp, rflags);
+const _: () = assert!(
+    core::mem::offset_of!(GuestSregs, cs_base) == 8
+        && core::mem::offset_of!(GuestSregs, gdtr_base) == 192
+        && core::mem::offset_of!(GuestSregs, cr0) == 224
+);
 
 /// Guest FPU/SSE/AVX state in FXSAVE layout (Intel SDM Vol. 1 §13.4).
 /// The 512-byte region is exactly what FXSAVE/FXRSTOR expects:
