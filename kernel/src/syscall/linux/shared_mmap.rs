@@ -191,7 +191,14 @@ fn writeback_entry(
     let on_disk = entry.pages().is_some();
     #[cfg(not(target_arch = "x86_64"))]
     let on_disk = false;
-    let global_id = crate::fs::vfs::open_mapped(&path, on_disk, flags).map_err(|_| EIO)?;
+    use crate::fs::vfs::FsError;
+    let global_id = match crate::fs::vfs::open_mapped(&path, on_disk, flags) {
+        Ok(global_id) => global_id,
+        // Removed, renamed or closed to this program since it was mapped. That
+        // is no error as long as nothing has to be written.
+        Err(FsError::NotFound | FsError::PermissionDenied) if dirty_pages.is_empty() => return left,
+        Err(_) => return Err(EIO),
+    };
     let result = write_dirty_pages(pd, entry, dirty_pages, global_id);
     let synced = if durable && result != Err(EIO) {
         crate::fs::vfs::fdatasync(global_id).map_err(|_| EIO)

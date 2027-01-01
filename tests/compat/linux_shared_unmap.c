@@ -6,14 +6,14 @@
 // Without a C library, so that the same source is the 64-bit and the 32-bit
 // test. Build with cc [-m32] -static -O2 -nostdlib -ffreestanding -fno-pie
 // -no-pie -fno-stack-protector -fno-builtin. Run with the folder for two files
-// and, for a single step, its number. The word speed measures instead.
+// and, for a single step, its sign. The words speed and msync measure instead.
 
 typedef unsigned char u8;
 typedef unsigned long ulong;
 
 #ifdef __x86_64__
 #define NAME "linux_shared_unmap"
-enum { OPEN = 2, CLOSE = 3, MUNMAP = 11, PREAD = 17, MSYNC = 26, EXIT = 60, TRUNCATE = 77, UNLINK = 87,
+enum { OPEN = 2, CLOSE = 3, MUNMAP = 11, PREAD = 17, MSYNC = 26, EXIT = 60, TRUNCATE = 77, UNLINK = 87, RENAME = 82,
        MMAP = 9, WRITE = 1, FUTEX = 202, CLOCK = 228, EXIT_GROUP = 231, CLONE = 56, MREMAP = 25, FORK = 57, WAIT4 = 61, KILL = 62 };
 static long call(long n, long a, long b, long c, long d, long e, long f) {
     register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f;
@@ -31,7 +31,7 @@ __attribute__((naked)) static long start(__attribute__((unused)) long flags, __a
 }
 #else
 #define NAME "linux_shared_unmap32"
-enum { OPEN = 5, CLOSE = 6, MUNMAP = 91, PREAD = 180, MSYNC = 144, EXIT = 1, TRUNCATE = 93, UNLINK = 10,
+enum { OPEN = 5, CLOSE = 6, MUNMAP = 91, PREAD = 180, MSYNC = 144, EXIT = 1, TRUNCATE = 93, UNLINK = 10, RENAME = 38,
        MMAP = 192, WRITE = 4, FUTEX = 240, CLOCK = 265, EXIT_GROUP = 252, CLONE = 120, MREMAP = 163, FORK = 2, WAIT4 = 114, KILL = 37 };
 static long call(long n, long a, long b, long c, long d, long e, long f) {
     long args[2] = { n, f }, r;
@@ -285,6 +285,23 @@ static void killed(int fd) {
     CHECK(!call(MUNMAP, (long)area, SIZE, 0, 0, 0, 0));
 }
 
+// A file without its old name is no error while nothing has changed.
+static void without_name(const char *path, const char *other) {
+    for (int round = 0; round < 40; round++) {
+        failed_round = round;
+        int fd = create(path, SIZE);
+        u8 *p = map(0, SIZE, SHARED, fd);
+        if (round & 2) {
+            fill(p, SIZE, 1 + round);
+            CHECK(!call(MSYNC, (long)p, SIZE, 4, 0, 0, 0));
+        }
+        CHECK(!call(CLOSE, fd, 0, 0, 0, 0, 0));
+        CHECK(!(round & 1 ? call(RENAME, (long)path, (long)other, 0, 0, 0, 0) : call(UNLINK, (long)path, 0, 0, 0, 0, 0)));
+        CHECK(!call(MSYNC, (long)p, SIZE, 4, 0, 0, 0));
+        CHECK(!call(MUNMAP, (long)p, SIZE, 0, 0, 0, 0));
+    }
+}
+
 static void nothing(void *arg) { (void)arg; }
 // Many short threads next to a large mapping, changed anew before each of them.
 static void speed(int fd) {
@@ -316,6 +333,23 @@ static void speed(int fd) {
     }
 }
 
+// What msync costs: 0: nothing has changed, 1: one page has
+static void speed_of_sync(int fd) {
+    u8 *p = map(0, SIZE, SHARED, fd);
+    for (int changed = 0; changed < 2; changed++) {
+        for (int flags = 1; flags <= 4; flags += 3) {
+            const int calls = 500;
+            long began = now();
+            for (int i = 0; i < calls; i++) {
+                if (changed) *p = i;
+                CHECK(!call(MSYNC, (long)p, SIZE, flags, 0, 0, 0));
+            }
+            print(flags == 1 ? "speed: MS_ASYNC kind " : "speed: MS_SYNC kind "); number(changed);
+            print(" us per call "); number((now() - began) / calls); print("\n");
+        }
+    }
+}
+
 static char names[2][300];
 __attribute__((used, noreturn)) static void begin_here(long *stack) {
     long argc = stack[0];
@@ -332,6 +366,8 @@ __attribute__((used, noreturn)) static void begin_here(long *stack) {
     const char only = argc > 2 ? argv[2][0] : 0;
     if (only == 's') {
         speed(fd);
+    } else if (only == 'm') {
+        speed_of_sync(fd);
     } else {
         static const char *steps[] = { "msync and munmap", "msync and other memory", "msync and another file",
                                        "end and munmap", "end and other memory", "end and another file" };
@@ -361,6 +397,11 @@ __attribute__((used, noreturn)) static void begin_here(long *stack) {
         if (!only || only == '9') {
             print(NAME ": kill\n");
             killed(fd);
+        }
+        // Last, because it replaces the two files.
+        if (!only || only == 'n') {
+            print(NAME ": no name\n");
+            without_name(paths[0], paths[1]);
         }
     }
     for (int i = 0; i < 2; i++) call(UNLINK, (long)paths[i], 0, 0, 0, 0, 0);
