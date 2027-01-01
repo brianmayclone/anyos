@@ -306,6 +306,17 @@ The source is [`cmd.c`](../../libs/libwxecore/win32/cmd.c).
 - Not available: pipes, `for /f`, `for /r`, `del /s`, `dir`. They end the batch
   file or set `ERRORLEVEL`, and say so. They are never skipped without a word.
 
+For cleanup scripts that run after an installer closes, the shell first looks
+for `timeout` on the normal command search path. If it finds no command,
+it handles finite waits such as `timeout /t 2 /nobreak >nul`. The fallback
+accepts 0 to 99,999 seconds and checks for Ctrl+C while waiting. Positive
+delays require `/nobreak`. The fallback does not implement a countdown,
+an indefinite wait or early return on an ordinary keypress.
+
+In a batch file, `(goto) 2>nul & del "%~f0"` stops reading new lines
+and executes the deletion on the already expanded line. A named jump,
+`goto :eof` and `exit /b` still skip the remaining commands on that line.
+
 A `cmd.exe` of Windows that you place in `System32` or `SysWOW64` stays there
 and is used instead.
 [`windows_batch.cmd`](../../tests/compat/windows_batch.cmd) checks all this and

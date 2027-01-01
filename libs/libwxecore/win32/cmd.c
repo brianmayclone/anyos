@@ -62,7 +62,7 @@ enum { LINE = 8192, PATH = 1024, ARGUMENTS = 64, NESTED = 16, NOT_RUN = 9009 };
 #define BAD (~0u)
 #define INTERRUPTED 0xC000013Au // the program was ended by Ctrl+C
 enum { ABORTED = 995 };
-enum { ON, LEAVE, QUIT, JUMP }; // what stops the rest of a line
+enum { ON, LEAVE, QUIT, JUMP, NO_LABEL }; // what stops the rest of a line
 typedef struct Script {
     W *text;      // the whole file
     U at, length;
@@ -375,9 +375,49 @@ static U launch(const W *path, const W *name, const W *tail, int wait, const W *
     CloseHandle(p.thread), CloseHandle(p.process);
     return wait ? level = code : 0;
 }
+// A finite, non-interactive wait for installations without timeout.exe.
+// Prefer a real command on PATH. Do not silently ignore a keypress or
+// turn an invalid argument into an indefinite wait.
+static void timeout_command(const W *tail) {
+    W *arg = buffer();
+    int duration = 0, nobreak = 0;
+    U seconds = 0;
+    while (next(&tail, arg, 0)) {
+        if (!nobreak && is(arg, L"/nobreak")) {
+            nobreak = 1;
+            continue;
+        }
+        if (duration) goto invalid;
+        if (is(arg, L"/t") && !next(&tail, arg, 0)) goto invalid;
+        if (!*arg) goto invalid;
+        for (const W *p = arg; *p; ++p) {
+            if (*p < '0' || *p > '9') goto invalid;
+            seconds = seconds * 10 + (*p - '0');
+            if (seconds > 99999) goto invalid;
+        }
+        duration = 1;
+    }
+    if (!duration || (!nobreak && seconds)) goto invalid;
+    drop(arg);
+    U start = GetTickCount(), length = seconds * 1000;
+    while (!interrupted) {
+        U elapsed = GetTickCount() - start;
+        if (elapsed >= length) break;
+        U remaining = length - elapsed;
+        Sleep(remaining < 100 ? remaining : 100);
+    }
+    level = interrupted ? INTERRUPTED : 0;
+    return;
+invalid:
+    drop(arg);
+    fail(L"timeout: ", L"expected /t 0..99999 /nobreak.");
+}
 static void external(const W *name, const W *tail, int called) {
     W *path = buffer();
-    if (!find(name, path)) fail(name, L" is not known as a command, program or batch file."), level = NOT_RUN;
+    if (!find(name, path)) {
+        if (is(name, L"timeout") || is(name, L"timeout.exe")) timeout_command(tail);
+        else fail(name, L" is not known as a command, program or batch file."), level = NOT_RUN;
+    }
     else if (ends(path, L".bat") || ends(path, L".cmd")) {
         run_batch(path, name, tail);
         if (script && !called && !stop) stop = LEAVE; // without "call" there is no way back
@@ -733,7 +773,7 @@ static void play(Script *s) {
     }
     while (s->saved) restore();
     script = s->up;
-    if (stop == LEAVE) stop = ON;
+    if (stop == LEAVE || stop == NO_LABEL) stop = ON;
 }
 static void run_text(W *text, U at, const W *path, const W *name, const W *tail) {
     if (depth >= NESTED) { fail(name, L": too many batch files call each other."); stop = QUIT; return; }
@@ -782,7 +822,13 @@ static void command(const W *text, int called) {
         if (integer(a, &code)) level = (U)code;
         stop = here && script ? LEAVE : QUIT;
         drop(a);
-    } else if (is(name, L"goto")) jump(q);
+    } else if (is(name, L"goto")) {
+        if (script && !*skip(q)) {
+            fail(name, L" needs a label.");
+            script->at = script->length;
+            stop = NO_LABEL;
+        } else jump(q);
+    }
     else if (is(name, L"call")) {
         q = skip(q);
         if (*q == ':' && script) {
@@ -984,10 +1030,15 @@ done:
     drop(list), drop(word);
     return r;
 }
+static const W *command_start(const W *p) {
+    while (blank(*p) || *p == '@') ++p;
+    return p;
+}
+
 // A block, "if", "for" or a plain command
 static int unit_of(const W **at, int run, int inside) {
     const W *p = *at; H old[3] = {streams[0], streams[1], streams[2]}; int r = 0, ok = 1;
-    while (blank(*p) || *p == '@') ++p;
+    p = command_start(p);
     if (*p == '(') {
         const W *body = ++p;
         r = line(&p, 0, 1);
@@ -1033,7 +1084,11 @@ static int line(const W **at, int run, int inside) {
         while (blank(*p) || *p == '\n' || (*p == '&' && p[1] != '&')) ++p;
         if (!*p || (inside && *p == ')')) break;
         const W *before = p;
-        r = unit_of(&p, run && go && !stop, inside);
+        int execute = run && go && !stop;
+        r = unit_of(&p, execute, inside);
+        // An empty goto ends batch input. Only the already expanded
+        // chain after the outer group can continue, not a loop body.
+        if (execute && stop == NO_LABEL && !inside && *command_start(before) == '(') stop = ON;
         if (r < 0) { *at = p; return r; }
         p = skip(p);
         if (*p == '&' && p[1] == '&') p += 2, go = go && !level;
