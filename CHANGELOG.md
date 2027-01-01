@@ -27,6 +27,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)
 - It opens XLSX, ODS, CSV and XLS files and saves XLSX, ODS and CSV. What a kind of file cannot hold is named before saving. Macros are kept in XLSM files, but never run. (#3109)
 - A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
+- Not in anyCal yet: pivot tables and pictures are not shown, but stay in an XLSX file when you save it. Colors that depend on values are shown, but cannot be created. Old XLS files can be opened, but not saved as XLS. Numbers files cannot be opened. (#3109)
 
 ### Kernel
 
