@@ -385,41 +385,30 @@ seed confd at first boot.
   primary (reusing the Phase 8 `move_window_to_output` helper).
 
 ### ✅ Phase 10 — auto-keyed monitor setups
-Replaces the named-profile model. The display layout is
-identified by a deterministic hash of the connected EDID set —
-the user no longer presses a "save" button at all. Reconnecting
-the same monitor combination anywhere always produces the same
-hash and therefore restores the same layout automatically.
+The settings page and compositor address a running output by its
+`DisplayInfo.edid_hash`. When the kernel also supplies original EDID hashes,
+`displayd` keeps a separate view of the saved layout for this combination.
 
-- **Hash** = CRC-64 (ECMA polynomial) of the sorted EDID hashes
-  concatenated as 8-byte big-endian buffers, rendered as
-  16 lower-case hex chars. Sort gives set semantics — plug
-  order doesn't matter.
-- **Storage** in confd:
-
-  ```
-  config/setups/<setup_hash>/edids               (canonical EDID list)
-  config/setups/<setup_hash>/friendly_name       (optional cosmetic
-                                                  label — "home", …)
-  config/setups/<setup_hash>/output/<edid>/...   (per-output config:
-                                                  same keys as the
-                                                  live config/output)
-  config/active_setup                             (current setup hash)
-  ```
-
-- **Auto-load** at boot and on every `HotplugChanged`:
-  `activate_current_setup()` computes the hash, copies the saved
-  per-output values onto the live `config/output/<edid>/*` keys,
-  then `apply_persisted_layout()` runs the regular pipeline.
-- **Auto-save**: every `CMD_SET_OUTPUT_CONFIG` writes both the
-  live keys and the active setup's per-output keys via
-  `write_output_to_live_and_active_setup()`. So re-plugging
-  this exact set later restores the change without any user
-  action.
-- **Fresh setups** (a combination never seen before) seed the
-  setup keys from whatever's currently in the live config —
-  effectively a snapshot of the kernel-reported defaults. The
-  next edit accumulates real values.
+- A single panel keeps its original EDID key across connector changes.
+  For duplicate EDIDs, the stored keys use the original enumeration in
+  connector order, even when a different panel was plugged in first.
+  This identifies connector positions. The identities of physically
+  swapped panels with identical EDIDs remain ambiguous.
+- The setup hash is the CRC-64/ECMA of the sorted stored keys, encoded
+  as big-endian eight-byte integers. The registry stores the list in
+  `config/setups/<hash>/edids` and individual values under
+  `config/setups/<hash>/output/<key>/`. Primary and mirror preferences
+  are saved per setup. The daemon translates references between stored
+  keys and live keys when applying and saving the layout.
+- Removing one twin leaves the survivor's running values in memory.
+  Only an explicit edit updates the single-panel profile. For example,
+  a running 100% scale can become 150% for the next single-panel boot
+  without changing the saved 200% and 100% settings for the pair.
+- The active hash is recorded in `config/active_setup`. Loading does
+  not create a saved profile. Existing per-output values and the
+  single-panel profile supply defaults when pair settings are missing.
+  With no original EDIDs (including older kernels) the daemon retains
+  the legacy live-key, snapshot and restore path.
 - **Friendly-name** API (`CMD_SET_SETUP_NAME`,
   `client.set_setup_name("home")`) attaches a cosmetic label
   to the current setup hash — purely for the GUI; the layout

@@ -7,6 +7,8 @@
 #![no_std]
 #![no_main]
 
+mod active;
+mod profiles;
 mod density;
 mod keys;
 mod protocol;
@@ -53,18 +55,9 @@ fn main() {
     // subsequent boots skip what's already there.
     apply_seed_file();
 
-    // Compute the canonical setup hash from the connected monitors
-    // and load the saved layout for that combination (or seed a fresh
-    // one if this exact set has never been seen). Same set of
-    // monitors at home and at the office produces the same hash and
-    // therefore the same layout, automatically.
-    activate_current_setup();
-
-    // First-pass layout: read confd, derive a layout for the outputs
-    // the kernel currently reports as connected. Single-output setups
-    // already have a sane layout active (the kernel sets up output 0
-    // itself at GPU init), so this only matters for N >= 2.
-    apply_persisted_layout();
+    let mut active = active::Active::default();
+    active.activate(false);
+    active.apply();
 
     let chan = ipc::evt_chan_create(CHANNEL_NAME);
     let sub = ipc::evt_chan_subscribe(chan, 0);
@@ -80,10 +73,15 @@ fn main() {
         // cheap and correct.
         ipc::evt_chan_wait(chan, sub, 1000);
 
+        if active.retry {
+            active.activate(true);
+            active.apply();
+        }
+
         // 1) Service IPC requests from clients.
         let mut evt = [0u32; 5];
         while ipc::evt_chan_poll(chan, sub, &mut evt) {
-            let resp = protocol::handle_request(&evt);
+            let resp = protocol::handle_request(&evt, &mut active);
             let requester_sub = evt[1];
             ipc::evt_chan_emit_to(chan, requester_sub, &resp);
         }
@@ -103,8 +101,8 @@ fn main() {
                 display::DisplayEvent::None => break,
                 display::DisplayEvent::HotplugChanged => {
                     println!("[displayd] hotplug — re-evaluating setup hash");
-                    activate_current_setup();
-                    apply_persisted_layout();
+                    active.activate(true);
+                    active.apply();
                     ipc::evt_chan_emit(chan, &[protocol::EVT_LAYOUT_CHANGED, 0, 0, 0, 0]);
                 }
                 display::DisplayEvent::PreferredModeChanged { output } => {
@@ -114,7 +112,7 @@ fn main() {
                     );
                     // Mode-change is host-driven (vdagent monitors-config
                     // resize, EDID refresh) — re-derive layout once.
-                    apply_persisted_layout();
+                    active.apply();
                     ipc::evt_chan_emit(chan, &[protocol::EVT_LAYOUT_CHANGED, 0, 0, 0, 0]);
                 }
                 display::DisplayEvent::LayoutApplied { .. } => {
@@ -143,19 +141,7 @@ fn main() {
 // removed) produces a different hash and therefore lives in its own
 // slot — the previous setup's layout stays intact.
 
-const SETUP_OUTPUT_KEYS: &[&str] = &[
-    "enabled",
-    "orientation",
-    "mode_w",
-    "mode_h",
-    "mode_refresh_mhz",
-    "scale_percent",
-    "fractional_scale",
-    "virtual_x",
-    "virtual_y",
-    "mirror_of",
-    "friendly_name",
-];
+use profiles::SETUP_OUTPUT_KEYS;
 
 /// EDID hashes of currently connected outputs, in stable order.
 fn connected_edid_hashes() -> alloc::vec::Vec<u64> {
@@ -247,19 +233,24 @@ pub(crate) fn activate_current_setup() {
     }
 }
 
-/// One pending change, with keys relative to the displayd namespace.
-/// Read through the pending values while building the proposed layout.
+/// Live values or one pending edit, relative to the displayd namespace.
 #[derive(Default)]
-struct Change(Vec<(String, ConfValue)>);
+struct Change {
+    fields: Vec<(String, ConfValue)>,
+    // The projected view already includes the applicable legacy defaults.
+    // Reading by live key again could import a different panel's values.
+    projected: bool,
+}
 
 impl Change {
     fn get(&self, key: &str) -> Option<&ConfValue> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.fields.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
     fn read_bool(&self, key: &str) -> Option<bool> {
         match self.get(key) {
             Some(ConfValue::Bool(v)) => Some(*v),
+            _ if self.projected => None,
             _ => DISPLAYD_SCHEMA.read_bool(key),
         }
     }
@@ -267,6 +258,7 @@ impl Change {
     fn read_i64(&self, key: &str) -> Option<i64> {
         match self.get(key) {
             Some(ConfValue::Int(v)) => Some(*v),
+            _ if self.projected => None,
             _ => DISPLAYD_SCHEMA.read_i64(key),
         }
     }
@@ -274,6 +266,7 @@ impl Change {
     fn read_string(&self, key: &str) -> Option<String> {
         match self.get(key) {
             Some(ConfValue::String(v)) => Some(v.clone()),
+            _ if self.projected => None,
             _ => DISPLAYD_SCHEMA.read_string(key),
         }
     }
@@ -284,7 +277,7 @@ impl Change {
         let Ok(mut client) = ConfClient::connect("displayd") else {
             return u32::MAX;
         };
-        let status = apply_layout(self);
+        let status = apply_layout(self, Some(self));
         if status != 0 {
             return status;
         }
@@ -302,7 +295,7 @@ impl Change {
         }
         let mut values = Vec::new();
         for folder in folders {
-            for (key, value) in &self.0 {
+            for (key, value) in &self.fields {
                 let field = key.rsplit('/').next().unwrap_or_default();
                 let path = DISPLAYD_SCHEMA.full_path(&alloc::format!("{}{}", folder, field));
                 values.push((path, value.clone()));
@@ -441,11 +434,7 @@ fn choose_global_mirror_mode(
 /// Persistence layer is now confd (`services/displayd/config/...`).
 /// A fresh boot with no entries still works — the per-output queries
 /// just return None and we use the kernel's reported preferred mode.
-pub(crate) fn apply_persisted_layout() -> u32 {
-    apply_layout(&Change::default())
-}
-
-fn apply_layout(change: &Change) -> u32 {
+fn apply_layout(change: &Change, edit: Option<&Change>) -> u32 {
     use anyos_std::display::LayoutEntry;
     let infos = display::list(16);
     if infos.is_empty() {
@@ -527,7 +516,7 @@ fn apply_layout(change: &Change) -> u32 {
         // The stored mode can become unavailable if VM graphics memory
         // shrinks. Keep the current scanout and still restore its scale.
         let modes = display::modes(info.id);
-        if change.get(&output_key(&hex, "mode_w")).is_none()
+        if edit.and_then(|e| e.get(&output_key(&hex, "mode_w"))).is_none()
             && !modes.is_empty() && !modes.contains(&(w, h))
         {
             (w, h) = [(info.current_w, info.current_h), (info.preferred_w, info.preferred_h)]

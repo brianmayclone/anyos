@@ -48,7 +48,7 @@
 
 use anyos_std::{display, ipc};
 use libconf_schema::ConfValue::{Bool, Int, String as Text};
-use crate::Change;
+use crate::{active::Active, Change};
 
 pub const CMD_LIST_OUTPUTS: u32 = 0x7001;
 pub const EVT_OUTPUT_COUNT: u32 = 0x7002;
@@ -102,14 +102,14 @@ pub const EVT_PROFILE_LOADED: u32 = 0x7012;
 pub const CMD_GET_OUTPUT_CONFIG: u32 = 0x7013;
 pub const EVT_OUTPUT_CONFIG_DATA: u32 = 0x7014;
 
-pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
+pub fn handle_request(evt: &[u32; 5], active: &mut Active) -> [u32; 5] {
     match evt[0] {
         CMD_LIST_OUTPUTS => {
             let infos = display::list(16);
             [EVT_OUTPUT_COUNT, infos.len() as u32, 0, 0, 0]
         }
         CMD_REAPPLY_LAYOUT => {
-            let r = crate::apply_persisted_layout();
+            let r = active.apply();
             let count = display::list(16).iter().filter(|o| o.is_connected()).count();
             [EVT_LAYOUT_CHANGED, r, count as u32, 0, 0]
         }
@@ -128,7 +128,7 @@ pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
             if addr == 0 {
                 return [EVT_OUTPUT_CONFIG_OK, u32::MAX, 0, 0, 0];
             }
-            let r = unsafe { write_output_config(addr as u64) };
+            let r = unsafe { write_output_config(addr as u64, active) };
             ipc::shm_unmap(shm_id);
             [EVT_OUTPUT_CONFIG_OK, r, 0, 0, 0]
         }
@@ -148,7 +148,7 @@ pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
                 ipc::shm_destroy(shm);
                 return [EVT_OUTPUT_CONFIG_DATA, u32::MAX, 0, 0, 0];
             }
-            let found = unsafe { read_output_config_into(edid_hash, addr as u64) };
+            let found = unsafe { read_output_config_into(edid_hash, addr as u64, &active.values) };
             ipc::shm_unmap(shm);
             // The client maps + unmaps + destroys; we return the id so
             // it can do that. If nothing was persisted we still hand
@@ -166,7 +166,7 @@ pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
             if addr == 0 {
                 return [EVT_GLOBAL_CONFIG_OK, u32::MAX, 0, 0, 0];
             }
-            let r = unsafe { write_global_config(addr as u64) };
+            let r = unsafe { write_global_config(addr as u64, active) };
             ipc::shm_unmap(shm_id);
             [EVT_GLOBAL_CONFIG_OK, r, 0, 0, 0]
         }
@@ -178,8 +178,8 @@ pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
         // in the EDID-set hash).
         CMD_SET_SETUP_NAME => {
             let name = unsafe { read_profile_name(evt[2]) };
-            let ok = crate::set_active_setup_name(&name);
-            crate::apply_persisted_layout();
+            let ok = active.name(&name);
+            active.apply();
             [EVT_SETUP_NAME_OK, if ok { 0 } else { u32::MAX }, 0, 0, 0]
         }
         CMD_DELETE_PROFILE => {
@@ -191,8 +191,8 @@ pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
         CMD_LOAD_PROFILE => {
             // Loading is automatic via the connected EDID set; just
             // re-apply.
-            crate::activate_current_setup();
-            crate::apply_persisted_layout();
+            active.activate(false);
+            active.apply();
             [EVT_PROFILE_LOADED, 0, 0, 0, 0]
         }
         CMD_PUSH_LAYOUT => {
@@ -249,11 +249,8 @@ pub(crate) const OFF_FRIENDLY_NAME: usize = 56;
 pub(crate) const FRIENDLY_NAME_LEN: usize = 44;
 
 /// Read the SHM-resident OutputConfigBlob (see CMD_SET_OUTPUT_CONFIG)
-/// and persist its fields. Writes both the live `config/output/...`
-/// keys (so apply_persisted_layout picks them up immediately) and
-/// the same fields under `config/setups/<active>/output/<edid>/...`
-/// so re-plugging this exact monitor combination restores the change.
-unsafe fn write_output_config(addr: u64) -> u32 {
+/// and apply the edit before committing it to the active profile.
+unsafe fn write_output_config(addr: u64, active: &mut Active) -> u32 {
     let bytes = core::slice::from_raw_parts(addr as *const u8, OUTPUT_CONFIG_BLOB_SIZE);
     let read_u64 = |off: usize| -> u64 {
         u64::from_le_bytes([
@@ -311,9 +308,9 @@ unsafe fn write_output_config(addr: u64) -> u32 {
         ("mirror_of", Text(mirror_str)),
         ("friendly_name", Text(friendly.into())),
     ] {
-        change.0.push((crate::schema::output_key(&hex, field), value));
+        change.fields.push((crate::schema::output_key(&hex, field), value));
     }
-    change.apply_and_save(Some(edid_hash))
+    active.commit(Some(edid_hash), change)
 }
 
 /// Marshal the persisted live OutputConfig for `edid_hash` into the
@@ -321,8 +318,8 @@ unsafe fn write_output_config(addr: u64) -> u32 {
 /// keys for this EDID, false if everything came from defaults. Either
 /// way the blob is fully populated so the client can use the result
 /// without checking individual fields.
-unsafe fn read_output_config_into(edid_hash: u64, addr: u64) -> bool {
-    use crate::schema::{edid_hex, output_key, DISPLAYD_SCHEMA};
+unsafe fn read_output_config_into(edid_hash: u64, addr: u64, values: &Change) -> bool {
+    use crate::schema::{edid_hex, output_key};
     let bytes = core::slice::from_raw_parts_mut(addr as *mut u8, OUTPUT_CONFIG_BLOB_SIZE);
     for b in bytes.iter_mut() {
         *b = 0;
@@ -342,13 +339,13 @@ unsafe fn read_output_config_into(edid_hash: u64, addr: u64) -> bool {
 
     let mut any = false;
     let read_i64_default = |key: &str, default: i64, any: &mut bool| -> i64 {
-        match DISPLAYD_SCHEMA.read_i64(&output_key(&hex, key)) {
+        match values.read_i64(&output_key(&hex, key)) {
             Some(v) => { *any = true; v }
             None => default,
         }
     };
     let read_bool_default = |key: &str, default: bool, any: &mut bool| -> bool {
-        match DISPLAYD_SCHEMA.read_bool(&output_key(&hex, key)) {
+        match values.read_bool(&output_key(&hex, key)) {
             Some(v) => { *any = true; v }
             None => default,
         }
@@ -377,7 +374,7 @@ unsafe fn read_output_config_into(edid_hash: u64, addr: u64) -> bool {
 
     // mirror_of: stored as a hex string of the target EDID hash; convert
     // back to the u64 hash by looking up which connected output matches.
-    let mirror_hex = DISPLAYD_SCHEMA
+    let mirror_hex = values
         .read_string(&output_key(&hex, "mirror_of"))
         .unwrap_or_default();
     if !mirror_hex.is_empty() {
@@ -392,7 +389,7 @@ unsafe fn read_output_config_into(edid_hash: u64, addr: u64) -> bool {
         }
     }
 
-    let friendly = DISPLAYD_SCHEMA
+    let friendly = values
         .read_string(&output_key(&hex, "friendly_name"))
         .unwrap_or_default();
     if !friendly.is_empty() {
@@ -427,7 +424,7 @@ unsafe fn read_profile_name(shm_id: u32) -> alloc::string::String {
 
 /// Read a GlobalConfigBlob and persist `mirror_mode` and the
 /// canonical primary EDID hex string.
-unsafe fn write_global_config(addr: u64) -> u32 {
+unsafe fn write_global_config(addr: u64, active: &mut Active) -> u32 {
     use crate::schema::edid_hex;
     let bytes = core::slice::from_raw_parts(addr as *const u8, 32);
     let mirror = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != 0;
@@ -436,12 +433,12 @@ unsafe fn write_global_config(addr: u64) -> u32 {
         bytes[12], bytes[13], bytes[14], bytes[15],
     ]);
     let mut change = Change::default();
-    change.0.push(("config/global/mirror_mode".into(), Bool(mirror)));
+    change.fields.push(("config/global/mirror_mode".into(), Bool(mirror)));
     let primary_str = if primary_hash == 0 {
         anyos_std::String::new()
     } else {
         edid_hex(primary_hash)
     };
-    change.0.push(("config/global/primary_edid_hash".into(), Text(primary_str)));
-    change.apply_and_save(None)
+    change.fields.push(("config/global/primary_edid_hash".into(), Text(primary_str)));
+    active.commit(None, change)
 }
