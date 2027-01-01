@@ -312,8 +312,8 @@ pub struct Thread {
     /// running task immediately when they wake from a blocking operation.
     pub(crate) batch: bool,
     pub(crate) wake_cpu_ticks: u32,
-    /// Gave up its CPU by itself, was woken at this tick and has not run
-    /// since. Such a thread may go on anywhere, even inside the kernel.
+    /// Is new, or gave up its CPU by itself and was woken, at this tick, and
+    /// has not run since. Such a thread may go on anywhere, even inside the kernel.
     pub(crate) woken_at: Option<u32>,
     /// How often it ended the rest of a CPU, for diagnostics.
     pub(crate) idle_starts: u32,
@@ -355,6 +355,9 @@ pub struct Thread {
     /// A sibling won exit_group/exec. Unwind any in-flight kernel operation
     /// before detaching the address space at the next user return.
     pub linux_retire_requested: bool,
+    /// While a Linux leader is exiting, the last worker supplies the status.
+    /// This is private to teardown, not a waitable exit_code.
+    pub(crate) linux_leader_exit: Option<u32>,
     /// External WXE termination. Unlike a retiring sibling this leader
     /// still owns the PD and must finish its own cleanup and exit status.
     pub(crate) windows_exit_requested: Option<u32>,
@@ -537,6 +540,8 @@ pub struct Thread {
     pub linux_fs_base: u64,
     /// User GS base for the Windows x64 TEB or Linux i386 TLS, otherwise zero.
     pub user_gs_base: u64,
+    /// What a Windows driver sees as its current thread, zero for all others
+    pub(crate) driver_thread: u64,
     /// Linux clear_child_tid userspace pointer for CLONE_CHILD_CLEARTID.
     pub linux_clear_child_tid: u64,
     /// Per-task futex list head in the task's current ABI. Never inherited.
@@ -553,6 +558,12 @@ const KERNEL_STACK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB per thread
 pub const STACK_CANARY: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
 impl Thread {
+    /// For a thread that has crashed: what `retiring_pd` has to be from now on. A driver's
+    /// thread has no address space, but may visit the one of a program.
+    pub(super) fn last_address_space(&mut self) -> Option<PhysAddr> {
+        self.page_directory.take().or(self.retiring_pd)
+    }
+
     /// User and group for native checks and for all credentials of Linux.
     pub(crate) fn set_identity(&mut self, uid: u16, gid: u16) {
         (self.uid, self.gid) = (uid, gid);
@@ -758,6 +769,7 @@ impl Thread {
             cleanup: Default::default(),
             cascade: Default::default(),
             linux_retire_requested: false,
+            linux_leader_exit: None,
             windows_exit_requested: None,
             worker_start: WorkerStart::Normal,
             brk: 0,
@@ -842,6 +854,7 @@ impl Thread {
             linux_exe: None,
             linux_fs_base: 0,
             user_gs_base: 0,
+            driver_thread: 0,
             linux_clear_child_tid: 0,
             linux_robust_list: 0,
         })

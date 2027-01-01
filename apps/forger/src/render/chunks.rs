@@ -9,6 +9,30 @@ use super::{Renderer, far, mirror, post};
 
 pub(super) const STRIDE: i32 = (FLOATS_PER_VERTEX * 4) as i32;
 
+/// What the shadow of a bough needs to move with it.
+pub(super) struct Boughs {
+    wind: i32,
+    gale: i32,
+    /// Texture, normal and translucency of a corner.
+    corner: [i32; 3],
+}
+
+impl Boughs {
+    pub fn of(program: u32) -> Self {
+        Self {
+            wind: gl::get_uniform_location(program, "uWind"),
+            gale: gl::get_uniform_location(program, "uGale"),
+            corner: ["aTexCoord", "aNormal", "aTranslucency"].map(|name| gl::get_attrib_location(program, name)),
+        }
+    }
+
+    /// Place, size and offset in bytes of each value.
+    fn parts(&self) -> impl Iterator<Item = (u32, i32, usize)> {
+        let [uv, normal, through] = self.corner;
+        [(uv, 2, 12), (normal, 3, 24), (through, 1, 36)].into_iter().filter(|p| p.0 >= 0).map(|(at, size, offset)| (at as u32, size, offset))
+    }
+}
+
 impl Renderer {
     pub(super) fn log_first_draw(&self, eye: [f32; 3], fog: [f32; 2], mvp: &Mat4) {
         let [cam_x, cam_y, cam_z] = eye;
@@ -91,7 +115,7 @@ impl Renderer {
     }
 
     /// The land, if it is not in the map already, and then all that moves.
-    pub(super) fn render_shadows(&self, light_mvp: &Mat4, land: bool) {
+    pub(super) fn render_shadows(&self, light_mvp: &Mat4, land: bool, now: u32) {
         gl::use_program(self.shadow_program);
         gl::uniform_matrix4fv(self.u_shadow_pass_light_mvp, false, light_mvp);
         gl::enable(gl::GL_DEPTH_TEST);
@@ -99,9 +123,17 @@ impl Renderer {
         gl::disable(gl::GL_BLEND);
         let position = self.a_shadow_position as u32;
         gl::enable_vertex_attrib_array(position);
+        if let Some(boughs) = &self.shadow_boughs {
+            super::foliage::wind(boughs.wind, super::foliage::turn(now), self.weather.fall);
+            super::foliage::ground(-1, boughs.gale, &self.weather);
+            boughs.parts().for_each(|(at, _, _)| gl::enable_vertex_attrib_array(at));
+        }
         let draw = |vbo: u32, first: i32, count: i32| {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
             gl::vertex_attrib_pointer(position, 3, gl::GL_FLOAT, false, STRIDE, 0);
+            for (at, size, offset) in self.shadow_boughs.iter().flat_map(Boughs::parts) {
+                gl::vertex_attrib_pointer(at, size, gl::GL_FLOAT, false, STRIDE, offset);
+            }
             gl::draw_arrays(gl::GL_TRIANGLES, first, count);
         };
         if land {
@@ -117,6 +149,9 @@ impl Renderer {
         }
         if !self.movers.vertices.is_empty() {
             draw(self.movers_vbo, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32);
+        }
+        for (at, _, _) in self.shadow_boughs.iter().flat_map(Boughs::parts) {
+            gl::disable_vertex_attrib_array(at);
         }
         gl::disable_vertex_attrib_array(position);
     }

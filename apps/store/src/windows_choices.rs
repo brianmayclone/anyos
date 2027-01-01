@@ -79,3 +79,24 @@ pub fn choose<'a>(
     }
     choices
 }
+
+/// A group can contain several editions with independent installation records.
+pub fn installed_version<'a>(
+    records: &'a [(String, String, String)],
+    id: &str,
+    path: &str,
+) -> Option<&'a str> {
+    let mut matches = records.iter().filter(|(key, _, bundle)| key == id && bundle == path);
+    let version = matches.next()?.1.as_str();
+    matches.next().is_none().then_some(version)
+}
+
+#[test]
+fn installed_version_requires_one_matching_source_and_bundle() {
+    let mut records = alloc::vec![("A".into(), "2".into(), "one".into())];
+    assert_eq!(installed_version(&records, "A", "one"), Some("2"));
+    assert_eq!(installed_version(&records, "B", "one"), None);
+    assert_eq!(installed_version(&records, "A", "two"), None);
+    records.push(("A".into(), "3".into(), "one".into()));
+    assert_eq!(installed_version(&records, "A", "one"), None);
+}

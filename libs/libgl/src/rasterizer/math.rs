@@ -65,11 +65,17 @@ pub fn log2(x: f32) -> f32 {
     if x <= 0.0 { return f32::from_bits(0xFF800000); } // -inf
     let bits = x.to_bits();
     let exp = ((bits >> 23) & 0xFF) as i32 - 127;
-    // Reconstruct mantissa in [1, 2)
-    let m = f32::from_bits((bits & 0x007FFFFF) | 0x3F800000);
-    // Polynomial approximation of log2(m) for m in [1, 2)
-    // log2(m) ≈ -1.6862 + m*(2.4375 + m*(-0.7515))
-    let log2_m = -1.6862 + m * (2.4375 + m * (-0.7515));
+    let mut exp = exp;
+    let mut m = f32::from_bits((bits & 0x007FFFFF) | 0x3F800000);
+    // Around 1 the result is close to 0, so 1 must not be the end of a range.
+    if m > 1.4142135 {
+        m *= 0.5;
+        exp += 1;
+    }
+    // log2(m) = 2/ln(2) * atanh(s), and |s| stays below 0.172.
+    let s = (m - 1.0) / (m + 1.0);
+    let s2 = s * s;
+    let log2_m = s * (2.8853900 + s2 * (0.9617967 + s2 * (0.5770780 + s2 * 0.4121986)));
     exp as f32 + log2_m
 }
 
@@ -82,9 +88,9 @@ pub fn exp2(x: f32) -> f32 {
     let xf = x - xi as f32;
     // 2^integer part via bit manipulation
     let int_part = f32::from_bits(((xi + 127) as u32) << 23);
-    // 2^fractional part via polynomial (minimax on [0, 1])
-    // 2^x ≈ 1 + x*(0.6931 + x*(0.2402 + x*0.0554))
-    let frac_part = 1.0 + xf * (0.6931 + xf * (0.2402 + xf * 0.0554));
+    // 2^fractional part: the series of e^(x*ln(2)), exact enough to reach 2 at 1
+    let frac_part = 1.0 + xf * (0.6931472 + xf * (0.2402265 + xf * (0.0555041
+        + xf * (0.0096181 + xf * (0.0013334 + xf * 0.0001540)))));
     int_part * frac_part
 }
 

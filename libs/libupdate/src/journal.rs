@@ -15,7 +15,7 @@ const READY: &str = "/System/.sysupdate/ready";
 const BACK: &str = "/System/.sysupdate/back";
 const TRANSFER: &str = "/System/.sysupdate/transfer";
 const BOOT: &str = "/boot/";
-/// The running system can exchange its kernel, but not its boot loader. Both
+/// The running system exchanges its boot loader later, see `loader`. Both
 /// releases of the loader start both kernels.
 const LOADER: &str = "/boot/EFI/";
 

@@ -466,7 +466,7 @@ fn open_inner(path: Option<&str>, flags: u64, matches: impl Fn(&Name) -> bool) -
     if let Some(epoch) = wait {
         if !anon_pipe::wait_fifo_peer(pipe_id, read, epoch) {
             handlers::sys_close(fd);
-            return Some(linux_err(EINTR));
+            return Some(linux_err(ERESTARTSYS));
         }
     }
     if let Some(path) = path { inotify::notify(path, inotify::OPEN); }

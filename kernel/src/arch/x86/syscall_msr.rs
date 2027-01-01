@@ -5,7 +5,7 @@
 //! to perform the user→kernel stack switch via SWAPGS.
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::arch::x86::smp::MAX_CPUS;
 
@@ -177,10 +177,21 @@ static mut PERCPU: [SyscallPerCpu; MAX_CPUS] = {
     [INIT; MAX_CPUS]
 };
 
-/// Address that Windows drivers see as their current thread on every CPU.
-pub(crate) fn set_nt_thread(address: u64) {
+/// Stands for all threads that have no object of their own.
+static NT_THREAD: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn set_usual_nt_thread(object: u64) {
+    NT_THREAD.store(object, Ordering::Relaxed);
     for cpu in 0..MAX_CPUS {
-        unsafe { (&raw mut PERCPU[cpu].nt_thread).write_volatile(address) };
+        set_nt_thread(cpu, 0);
+    }
+}
+/// The object that Windows drivers see as their current thread on this CPU, zero
+/// for the usual one. The caller stays on it, as the thread and this have to change
+/// together.
+pub(crate) fn set_nt_thread(cpu: usize, object: u64) {
+    let object = if object == 0 { NT_THREAD.load(Ordering::Relaxed) } else { object };
+    if cpu < MAX_CPUS {
+        unsafe { (&raw mut PERCPU[cpu].nt_thread).write_volatile(object) };
     }
 }
 

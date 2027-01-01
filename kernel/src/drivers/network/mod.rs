@@ -7,6 +7,8 @@
 //! Drivers register dynamically via PCI detection in the HAL.
 //! Ethernet IRQs and syscall polling share the primary driver’s ordered RX path.
 
+#[path = "../../../../drivers/network/aquantia/mod.rs"]
+pub mod aquantia;
 pub mod ath_wifi;
 #[path = "../../../../drivers/network/atheros/mod.rs"]
 pub mod atheros;
@@ -167,43 +169,51 @@ fn follow(changed: &Changed) {
 fn link_of(seen: &Seen) -> crate::net::changes::Link {
     crate::net::changes::Link { mac: seen.mac, enabled: seen.enabled, carrier: seen.link }
 }
-/// Remove wired adapters. `goes` may stop one for good before it goes.
-fn drop_wired(goes: impl FnMut(&mut dyn NetworkDriver) -> bool) -> bool {
-    let Some(changed) = ADAPTERS.remove(goes) else { return false };
-    takes_over(&changed);
-    true
-}
 fn takes_over(changed: &Changed) {
     if let Some(next) = &changed.preferred {
         crate::serial_println!("  Network: '{}' takes over", next.name);
     }
     follow(changed);
 }
-/// Stop the wired driver of this name and free its place.
+/// Stop the wired driver of this name and free its place. No lock is held
+/// while the driver waits for its chip.
 pub(crate) fn retire_wired(name: &str) -> bool {
-    drop_wired(|d| d.name() == name && d.retire())
+    let stop = |d: &mut dyn NetworkDriver| {
+        let stopped = d.retire();
+        if !stopped {
+            crate::serial_println!("  Network: '{}' was not stopped", d.name());
+        }
+        stopped
+    };
+    let Some(changed) = ADAPTERS.retire(|s| s.name == name, stop) else { return false };
+    takes_over(&changed);
+    true
 }
 /// Take the wired adapter of this name out of use, but keep its driver.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn take_wired(name: &str) -> Slot {
     let (driver, changed) = ADAPTERS.take(|s| s.name == name)?;
     follow(&changed);
-    Some(driver)
+    driver
 }
 /// The wired adapter in this place of the PCI bus was unplugged. Its driver
 /// is stopped, so that it can serve the next one. That can take a while and
 /// happens when nobody can reach the driver any more.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn unplug_wired(place: (u8, u8, u8)) {
-    let Some((mut driver, changed)) = ADAPTERS.take(|s| s.place == Some(place)) else { return };
+    let Some((driver, changed)) = ADAPTERS.take(|s| s.place == Some(place)) else { return };
     takes_over(&changed);
+    // Whoever has the driver at the moment stops it.
+    let Some(mut driver) = driver else { return };
     if !driver.retire() {
         crate::serial_println!("  Network: '{}' was not stopped", driver.name());
     }
 }
 /// The wired adapter in this place of the PCI bus is gone.
 pub(crate) fn remove_wired_at(place: (u8, u8, u8)) {
-    drop_wired(|d| d.place() == Some(place));
+    if let Some(changed) = ADAPTERS.remove(|s| s.place == Some(place)) {
+        takes_over(&changed);
+    }
 }
 /// Ask the adapters for their links. Everybody else uses what was seen last,
 /// as some chips take long to answer.

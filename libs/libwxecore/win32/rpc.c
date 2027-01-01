@@ -112,6 +112,9 @@ static u32 compose(const u16 *ep, u16 **out) {
     *out = s;
     return 0;
 }
+#ifndef _M_IX86
+#include "uuid_sequence64.h"
+#endif
 u32 WIN(UuidCreate, 4) UuidCreate(void *out) {
     if (!out)
         return INVALID;
@@ -931,6 +934,10 @@ u32 WIN(RpcServerRegisterIf2, 28)
 u32 WIN(RpcServerRegisterIf, 12)
     RpcServerRegisterIf(RPC_SERVER_INTERFACE *spec, const void *type, void *epv) {
     return RpcServerRegisterIf2(spec, type, epv, 0, 0, 0, NULL);
+}
+u32 WIN(RpcServerRegisterIfEx, 24)
+    RpcServerRegisterIfEx(RPC_SERVER_INTERFACE *spec, const void *type, void *epv, u32 flags, u32 max_calls, Check check) {
+    return RpcServerRegisterIf2(spec, type, epv, flags, max_calls, 0, check);
 }
 u32 WIN(RpcServerUnregisterIf, 12) RpcServerUnregisterIf(void *spec, const void *type, int wait) {
     if (type)

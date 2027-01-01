@@ -321,11 +321,17 @@ fn bustle(seed: u32) -> (usize, f32, f32, f32) {
 
 #[test]
 fn people_in_a_village_neither_hop_nor_jostle() {
-    let days: Vec<_> = [42, 164, 7].map(bustle).into();
+    // Where two meet in a doorway is chance, so single villages differ a lot.
+    // Eight of them together tell whether people keep out of each other's way.
+    let days: Vec<_> = std::thread::scope(|all| {
+        let hands: Vec<_> = [42, 164, 7, 1, 2, 3, 4, 5].map(|seed| all.spawn(move || bustle(seed))).into();
+        hands.into_iter().map(|one| one.join().unwrap()).collect()
+    });
     println!("useless hops, metres shoved, seconds inside each other, metres walked: {days:?}");
-    for (hops, shoved, close, walked) in days {
-        assert!(hops <= 2 && shoved < 6.0 && close < 2.0 && walked > 100.0);
+    for (hops, shoved, close, walked) in &days {
+        assert!(*hops <= 2 && *shoved < 6.0 && *close < 5.0 && *walked > 100.0);
     }
+    assert!(days.iter().map(|d| d.2).sum::<f32>() < 1.25 * days.len() as f32);
 }
 
 /// He saws while nobody looks, runs when somebody does, and is caught by

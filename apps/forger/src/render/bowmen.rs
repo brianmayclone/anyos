@@ -13,7 +13,7 @@ use crate::textures::{DARK, FLAME, METAL, WOOL};
 pub type Bowman = (V3, V3, f32);
 
 /// -z looks along a direction, also a steep one.
-fn along(way: V3) -> Turn {
+pub(super) fn along(way: V3) -> Turn {
     let way = normalize(way);
     let way = if way[0].abs() + way[2].abs() < 0.01 { normalize([0.01, way[1], 0.0]) } else { way };
     let right = normalize(cross(way, [0.0, 1.0, 0.0]));

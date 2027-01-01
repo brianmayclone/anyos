@@ -602,8 +602,16 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         );
     }
     if rows.is_empty() {
-        let empty = if state.tab == crate::UPDATES {
-            t("No updates available.")
+        let empty = if state.tab == crate::UPDATES && state.search.is_empty() {
+            if state.refresh_pid.is_some() {
+                t("Updating package index...")
+            } else if state.refresh_failed && !crate::connected() {
+                t("Check your internet connection and try again.")
+            } else if state.refresh_failed {
+                t("Failed to update index")
+            } else {
+                t("No updates available.")
+            }
         } else {
             t("No matching apps.")
         };

@@ -70,6 +70,10 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     if drivers::storage::ahci::hotplug::enabled() {
         task::scheduler::spawn(drivers::storage::ahci::hotplug::worker, 50, "ahci_hotplug");
     }
+    #[cfg(feature = "smbus-touchpad")]
+    if !crate::boot::NO_PS2.load(Ordering::Relaxed) {
+        drivers::input::smbus_pad::attend();
+    }
     let skip_pad = crate::boot::NO_I2C_PAD.load(Ordering::Relaxed);
     if skip_pad {
         serial_println!("[BOOT] I2C touchpad skipped");

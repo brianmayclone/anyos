@@ -390,6 +390,13 @@ impl Desktop {
                 }
                 None
             }
+            proto::CMD_SET_DOCK_SLOT => {
+                let dock_id = self.find_dock_window()?;
+                if self.owns_window(cmd[1], dock_id) {
+                    self.set_dock_slot(cmd[2], cmd[3]);
+                }
+                None
+            }
             window_previews::CMD_WINDOW_PREVIEWS => {
                 // Pictures of other programs are for the Dock only.
                 let dock_id = self.find_dock_window()?;
@@ -473,7 +480,7 @@ impl Desktop {
                         });
                     }
                 } else if (show == 4 || (show != 0 && win.maximized != (show == 2)))
-                    && (show == 1 || (win.is_resizable() && win.flags & WIN_FLAG_NO_MAXIMIZE == 0))
+                    && (show == 1 || win.can_maximize())
                 {
                     self.toggle_maximize(id);
                 }
@@ -482,7 +489,7 @@ impl Desktop {
             proto::CMD_SET_MAXIMIZED => {
                 let [_, id, tid, on, _] = *cmd;
                 let win = self.windows.iter().find(|w| w.id == id && w.owner_tid == tid)?;
-                let allowed = win.is_resizable() && win.flags & WIN_FLAG_NO_MAXIMIZE == 0;
+                let allowed = win.can_maximize();
                 if win.maximized != (on != 0) && !win.fullscreen && (allowed || on == 0) {
                     self.toggle_maximize(id);
                 }
@@ -720,91 +727,11 @@ impl Desktop {
             proto::CMD_CLIPBOARD_SEQUENCE => {
                 let (tid, request) = (cmd[1], cmd[2]);
                 let target = self.get_ipc_target_for_tid(tid);
-                Some((target, [proto::RESP_CLIPBOARD_SEQUENCE, self.clipboard_sequence, request, 0, tid]))
+                Some((target, [proto::RESP_CLIPBOARD_SEQUENCE, self.clipboard_sequence, request, proto::CLIPBOARD_TAGGED_READS, tid]))
             }
             proto::CMD_GET_CLIPBOARD => {
-                // cmd[1] is ignored (legacy: was app-created shm_id, now unused)
-                let _legacy_shm = cmd[1];
-                let capacity = cmd[2] as usize;
-                let requester_tid = cmd[3];
-                let want_html = cmd[4] == proto::CLIPBOARD_FORMAT_HTML;
-                let target = self.get_ipc_target_for_tid(requester_tid);
-
-                let (src_ptr, src_len, src_format) = if want_html {
-                    (self.clipboard_html.as_ptr(), self.clipboard_html.len(), proto::CLIPBOARD_FORMAT_HTML)
-                } else {
-                    (self.clipboard_data.as_ptr(), self.clipboard_data.len(), self.clipboard_format)
-                };
-                let copy_len = src_len.min(if capacity > 0 { capacity } else { 65536 });
-                if copy_len == 0 {
-                    return Some((
-                        target,
-                        [
-                            proto::RESP_CLIPBOARD_DATA,
-                            0,
-                            0,
-                            src_format,
-                            requester_tid,
-                        ],
-                    ));
-                }
-
-                // Ensure compositor-owned clipboard SHM is large enough.
-                let needed = copy_len as u32;
-                if self.clipboard_shm_id == 0 || needed > self.clipboard_shm_cap {
-                    // (Re)allocate: free old block if any.
-                    if self.clipboard_shm_id != 0 {
-                        anyos_std::ipc::shm_unmap(self.clipboard_shm_id);
-                        anyos_std::ipc::shm_destroy(self.clipboard_shm_id);
-                    }
-                    let alloc_cap = needed.max(4096); // minimum 4 KiB
-                    let id = anyos_std::ipc::shm_create(alloc_cap);
-                    if id == 0 {
-                        self.clipboard_shm_id = 0;
-                        self.clipboard_shm_addr = 0;
-                        self.clipboard_shm_cap = 0;
-                        return Some((
-                            target,
-                            [proto::RESP_CLIPBOARD_DATA, 0, 0, 0, requester_tid],
-                        ));
-                    }
-                    let addr = anyos_std::ipc::shm_map(id);
-                    if addr == 0 {
-                        anyos_std::ipc::shm_destroy(id);
-                        self.clipboard_shm_id = 0;
-                        self.clipboard_shm_addr = 0;
-                        self.clipboard_shm_cap = 0;
-                        return Some((
-                            target,
-                            [proto::RESP_CLIPBOARD_DATA, 0, 0, 0, requester_tid],
-                        ));
-                    }
-                    self.clipboard_shm_id = id;
-                    self.clipboard_shm_addr = addr;
-                    self.clipboard_shm_cap = alloc_cap;
-                }
-
-                // Copy clipboard data into compositor-owned SHM.
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        src_ptr,
-                        self.clipboard_shm_addr as *mut u8,
-                        copy_len,
-                    );
-                }
-                // The companion reports its full length so the client can
-                // size a buffer; text keeps the historical capped length.
-                let reported = if want_html { src_len as u32 } else { copy_len as u32 };
-                Some((
-                    target,
-                    [
-                        proto::RESP_CLIPBOARD_DATA,
-                        self.clipboard_shm_id,
-                        reported,
-                        src_format,
-                        requester_tid,
-                    ],
-                ))
+                let target = self.get_ipc_target_for_tid(cmd[3]);
+                Some((target, self.clipboard_reply(cmd[3], cmd[2], cmd[4], cmd[1])))
             }
             proto::CMD_SET_WALLPAPER => {
                 self.take_wallpaper(cmd[1]);
@@ -1235,10 +1162,8 @@ impl Desktop {
         // mapping is still empty until the client sends CMD_PRESENT. Reading
         // it now blanks the content and acknowledges a frame never sent.
         self.render_titlebar(window_id);
-        if self.windows[idx].minimized_at.is_none() {
-            self.fit_after_growth(idx, before);
-            self.fit_after_scale(idx);
-        }
+        self.fit_after_growth(idx, before);
+        self.fit_after_scale(idx);
         (old_shm_id != 0 && !self.windows.iter().any(|w| w.shm_id == old_shm_id))
             .then_some(old_shm_id)
     }

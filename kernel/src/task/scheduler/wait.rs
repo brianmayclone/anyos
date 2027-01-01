@@ -249,6 +249,7 @@ pub(crate) enum LinuxChildren {
     Any,
     Process(u32),
     Group(u32),
+    PidFd(super::pidfd::Target),
 }
 
 impl LinuxChildren {
@@ -287,10 +288,12 @@ pub(crate) fn linux_wait_child(
             let waiter = caller.tid;
             let pd = caller.page_directory;
             let mut found = false;
+            let mut waiting_for_worker = false;
             for i in 0..sched.threads.len() {
                 let t = &sched.threads[i];
                 let wanted = match target {
                     LinuxChildren::Any => true,
+                    LinuxChildren::PidFd(handle) => handle.matches_child(t),
                     LinuxChildren::Process(tid) => tid == t.tid,
                     LinuxChildren::Group(pgid) => pgid == t.linux_job.pgid,
                 };
@@ -307,6 +310,15 @@ pub(crate) fn linux_wait_child(
                 }
                 if t.state == ThreadState::Terminated {
                     let Some(code) = t.exit_code.filter(|_| changes.exited) else { continue };
+                    // A leader can exit while a worker is still running.
+                    // Even a thread pidfd must leave the process status intact.
+                    if matches!(target, LinuxChildren::PidFd(_))
+                        && super::pidfd::Target::child_still_live(sched, t)
+                    {
+                        found = true;
+                        waiting_for_worker = true;
+                        continue;
+                    }
                     let pid = t.tid;
                     let uid = sched.threads[me]
                         .linux_identity
@@ -355,6 +367,9 @@ pub(crate) fn linux_wait_child(
             current.state.set(ThreadState::Blocked);
             current.context.save_complete = 0;
             super::arm_sleeper(current, backstop);
+            // The leader cannot wake another waiter once it has terminated.
+            // Subscribe to the worker's exit under this same lock.
+            current.awaits_end = waiting_for_worker;
         }
         schedule();
     }
@@ -751,6 +766,47 @@ fn arm_end_wait(thread: &mut crate::task::thread::Thread, cpu_id: usize, wake_at
     thread.context.save_complete = 0;
     super::arm_sleeper(thread, wake_at);
     thread.awaits_end = true;
+}
+
+/// Mark the leader before clearing its child TID can wake a joining worker.
+pub(crate) fn begin_linux_leader_exit(code: u32) -> bool {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return false };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return false };
+    let me = &mut sched.threads[idx];
+    if me.pd_shared || !me.abi.is_linux() || me.retirement_requested() {
+        return false;
+    }
+    me.linux_leader_exit = Some(code);
+    true
+}
+
+/// Raw SYS_exit affects only the calling thread. Keep the leader available
+/// for status publication until the last worker exits or requests group
+/// retirement. Register under the same lock used by wake_for_end.
+pub(crate) fn finish_linux_leader() {
+    loop {
+        {
+            let mut guard = SCHEDULER.lock();
+            let cpu = get_cpu_id();
+            let Some(sched) = guard.as_mut() else { return };
+            let Some(idx) = sched.current_idx(cpu) else { return };
+            let me = &sched.threads[idx];
+            if me.pd_shared || !me.abi.is_linux() || me.retirement_requested()
+                || me.state != ThreadState::Running || me.page_directory.is_none()
+            {
+                return;
+            }
+            if !sched.threads.iter().any(|t| {
+                t.pd_shared && t.process_serial == me.process_serial
+                    && t.page_directory == me.page_directory && t.state != ThreadState::Terminated
+            }) {
+                return;
+            }
+            arm_end_wait(&mut sched.threads[idx], cpu, wait_backstop_deadline());
+        }
+        schedule();
+    }
 }
 
 fn finishing_helper(child: &crate::task::thread::Thread, parent: u32) -> bool {

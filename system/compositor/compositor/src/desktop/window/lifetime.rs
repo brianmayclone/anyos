@@ -116,6 +116,9 @@ impl Desktop {
         self.release_fkey_slot(id);
         // Cancel any drag rooted at this window before tearing it down.
         self.drag_cancel_for_window(id);
+        if self.dragging.as_ref().is_some_and(|drag| drag.window_id == id) {
+            self.dragging = None;
+        }
         if let Some(idx) = self.windows.iter().position(|w| w.id == id) {
             // A window inside this one cannot keep the focus. One that ends
             // itself returns it to the window that contains it.
@@ -193,6 +196,9 @@ impl Desktop {
             .filter(|w| w.owner_tid == tid)
             .map(|w| w.id)
             .collect();
+        if let Some(id) = self.focused_window.filter(|id| window_ids.contains(id)) {
+            self.typing.ended(id, anyos_std::sys::uptime_ms());
+        }
         for id in window_ids {
             self.destroy_window(id);
         }
@@ -205,13 +211,40 @@ impl Desktop {
             self.draw_menubar();
             self.compositor.add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
         }
+        self.clipboard_replies.remove(tid);
         self.app_subs.retain(|(t, _)| *t != tid);
         // A new program can get the same number.
         self.hidden_apps.show(tid);
     }
 
+    /// Somebody has signed in or out.
+    pub(crate) fn set_session(&mut self, session: bool) {
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        self.compositor.finish_photo(false);
+        self.session = session;
+        self.typing.restart(session);
+    }
+
+    /// Before a key goes to the window in front. The kernel reports the end of a
+    /// program later than it ends, and until then its window would take the key.
+    /// Several programs can end together, so the next window is checked as well.
+    pub(crate) fn may_type(&mut self, key: u32, chr: u32, mods: u32, down: bool) -> bool {
+        for _ in 0..if self.session { self.windows.len() } else { 0 } {
+            let front = self.focused_window.and_then(|id| self.windows.iter().find(|w| w.id == id));
+            let Some(tid) = front.map(|w| w.owner_tid).filter(|&tid| tid != 0 && has_ended(tid)) else { break };
+            self.on_process_exit(tid);
+            self.ended_early.push(tid);
+        }
+        if down {
+            self.typing.passes(key, chr, mods, anyos_std::sys::uptime_ms())
+        } else {
+            self.typing.released(key)
+        }
+    }
+
     /// Safety net for crashed apps: remove windows/subscriptions whose owner TID no longer exists.
     pub fn reap_exited_processes(&mut self) -> Vec<u32> {
+        self.clipboard_replies.expire();
         let mut candidate_tids: Vec<u32> = Vec::new();
         for win in &self.windows {
             if win.owner_tid != 0 && !candidate_tids.contains(&win.owner_tid) {
@@ -224,12 +257,9 @@ impl Desktop {
             }
         }
 
-        let mut exited_tids: Vec<u32> = Vec::new();
+        let mut exited_tids: Vec<u32> = core::mem::take(&mut self.ended_early);
         for tid in candidate_tids {
-            // try_waitpid reserves a live process's exit status and consumes
-            // a dead one's. Only the launcher should own that status.
-            let mut info = anyos_std::debug::ThreadInfoEx::default();
-            if !anyos_std::debug::thread_info_ex(tid, &mut info) || info.state == 3 {
+            if has_ended(tid) {
                 exited_tids.push(tid);
             }
         }
@@ -241,4 +271,11 @@ impl Desktop {
 
         exited_tids
     }
+}
+
+/// try_waitpid reserves a live process's exit status and consumes a dead one's.
+/// Only the launcher should own that status.
+fn has_ended(tid: u32) -> bool {
+    let mut info = anyos_std::debug::ThreadInfoEx::default();
+    !anyos_std::debug::thread_info_ex(tid, &mut info) || info.state == 3
 }

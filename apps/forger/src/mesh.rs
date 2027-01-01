@@ -71,6 +71,8 @@ mod tunnel;
 pub mod shingles;
 #[path = "mesh/roofs.rs"]
 mod roofs;
+#[path = "mesh/sunny.rs"]
+pub mod sunny;
 #[path = "mesh/ground.rs"]
 pub mod ground;
 #[path = "mesh/cells.rs"]
@@ -95,6 +97,14 @@ mod rubble;
 mod oak;
 #[path = "mesh/spruce.rs"]
 mod spruce;
+#[path = "mesh/rock.rs"]
+mod rock;
+#[path = "mesh/torch.rs"]
+pub mod torch;
+#[path = "mesh/firelight.rs"]
+pub mod firelight;
+#[path = "mesh/damp.rs"]
+pub mod damp;
 #[path = "mesh/sunlight.rs"]
 pub mod sunlight;
 #[path = "mesh/visibility.rs"]
@@ -173,7 +183,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
 
 /// The same with or without cutout shoots, see `foliage::without_shoots`.
 pub fn chunk_mesh(world: &World, cx: i32, cz: i32, bare: bool) -> ChunkMesh {
-    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false, bare)
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz).unblended(bare).shaded(world), false, bare)
 }
 
 /// `far` leaves out grown ground and everything too small to be seen from
@@ -219,6 +229,12 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     let slopes = if far { Vec::new() } else { shingles::find(world, cx, cz) };
     slopes.iter().for_each(|([x, z], p)| cells.hide(*x, p.y, *z));
     let arches = viaduct::find(world, cx, cz, &mut cells);
+    let rock = if far { None } else { rock::Rock::new(world, &cells, cx, cz, max_y) };
+    let fire = if firelight::wanted() && !far { firelight::Firelight::new(world, cx, cz) } else { None };
+    let worn = |x: i32, y: i32, z: i32, cell: MaskCell| {
+        let apart = rock.as_ref().is_some_and(|r| r.bent([x, y, z], cell.face)) || fire.as_ref().is_some_and(|f| f.shines([x, y, z], cell.face));
+        MaskCell { single: cell.single || apart, ..cell }
+    };
     // Cells up to here belong to the ground, which is drawn apart.
     let mut own = [0; CHUNK_X * CHUNK_Z];
     let mut low = 0;
@@ -242,35 +258,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
                 if wy <= own[idx] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 0).then(|| plants.scan(world, wx, wy, wz, 0)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                if mask_a[idx].is_some_and(|cell| cell.block_id == block::TORCH) {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
-                }
-                let id = cells.get(wx, wy, wz);
-                if id == block::CANDLE || id == block::LANTERN {
-                    torches.push([wx as f32 + 0.5, wy as f32 + if id == block::CANDLE { 0.5 } else { 0.3 }, wz as f32 + 0.5]);
-                }
-                if id == block::LAMP_ON {
-                    torches.push(lamp_glow(world, wx, wy, wz));
-                }
-                if id == block::GLOWCAP && (wx * 3 + wz) % 4 != 0 {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 0.5, wz as f32 + 0.5]);
-                }
-                // The fire of a generator shines out of its door.
-                if id == block::MELT {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 1.0, wz as f32 + 0.5]);
-                }
-                if id == block::SLAG && !block::is_solid(world.seen(wx, wy + 1, wz)) && (wx + wz) % 2 == 0 {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 1.1, wz as f32 + 0.5]);
-                }
-                // A lake of it shines from a few places.
-                if id == block::LAVA && wx % 4 == 0 && wz % 4 == 0 && world.seen(wx, wy + 1, wz) == block::AIR {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 1.4, wz as f32 + 0.5]);
-                }
-                if block::fuel(id).is_some_and(|n| n > 0) {
-                    torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
-                }
-                mask_b[idx] = cells.may_show(wx, wy, wz, 1).then(|| plants.scan(world, wx, wy, wz, 1)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 0).then(|| plants.scan(world, wx, wy, wz, 0)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
+                torches.extend(firelight::flame(world, cells.get(wx, wy, wz), [wx, wy, wz]));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 1).then(|| plants.scan(world, wx, wy, wz, 1)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
             }
         }
 
@@ -343,8 +333,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
             }
         }
 
@@ -399,8 +389,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
             }
         }
 
@@ -469,6 +459,16 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
         for part in layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]) {
             shelter::cover(world, &plants.roofs, plants.sky.as_ref(), part);
         }
+        if let Some(rock) = &rock {
+            layers.iter_mut().for_each(|part| rock.wear(part));
+            rock.carry(&mut water_vertices);
+        }
+        if let Some(waters) = &plants.waters {
+            layers.iter_mut().chain([&mut plants.trees]).for_each(|part| waters.mark(part));
+        }
+    }
+    if let Some(fire) = &fire {
+        layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]).for_each(|part| fire.mark(part));
     }
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
@@ -684,7 +684,7 @@ fn greedy_mask<F>(
             if used[idx] {
                 continue;
             }
-            if cell.single || cell.block_id == block::TORCH || cell.water_depth != [cell.water_depth[0]; 4] {
+            if cell.single || cell.water_depth != [cell.water_depth[0]; 4] {
                 used[idx] = true;
                 emit(x, y, 1, 1, cell);
                 continue;
@@ -744,7 +744,7 @@ pub fn push_vertex(
 fn emit_quad(
     vertices: &mut Vec<f32>,
     vertex_count: &mut u32,
-    mut positions: [[f32; 3]; 6],
+    positions: [[f32; 3]; 6],
     cell: MaskCell,
 ) {
     let (u0, mut v0, u1, mut v1) = textures::block_uv(cell.tex_id);
@@ -758,21 +758,7 @@ fn emit_quad(
         let still = if positions[0][1] as i32 == crate::world::SEA_LEVEL + 1 { 0.0 } else { 2.0 };
         uvs = [0, 3, 1, 0, 2, 3].map(|corner| (f32::from(cell.shore >> corner & 1), still));
     }
-    let light = if cell.block_id == block::TORCH {
-        // A slim free-standing lantern. Every face comes from an unmerged
-        // unit quad, so both axes contract around the same cell centre.
-        let origin = [0, 1, 2].map(|axis| {
-            positions.iter().map(|p| p[axis]).fold(f32::MAX, f32::min)
-                - FACE_NORMALS[cell.face][axis].max(0.0)
-        });
-        for p in &mut positions {
-            for axis in [0, 2] {
-                p[axis] = origin[axis] + 0.39 + (p[axis] - origin[axis]) * 0.22;
-            }
-            p[1] = origin[1] + (p[1] - origin[1]) * 0.82;
-        }
-        5.0
-    } else if cell.block_id == block::LAMP_ON {
+    let light = if cell.block_id == block::LAMP_ON {
         2.5
     } else if cell.block_id == block::SLAG {
         2.0

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// At the end of a process no other thread sees what the DLLs gave back.
+// At the end of a process no other thread sees what the DLLs gave back, and the
+// DLLs are told that the whole process starts or ends, not only they.
 // Built twice: as exitorder.dll with DLL defined, and as the program.
 #include <stdint.h>
 typedef uint32_t u32;
@@ -19,7 +20,8 @@ __declspec(dllexport) void enter(void) { TlsSetValue(slot, &slot); }
 __declspec(dllexport) int entered(void) { return TlsGetValue(slot) == &slot; }
 __declspec(dllexport) void watch(void *thread) { worker = thread; }
 int __stdcall DllMain(void *module, u32 reason, void *reserved) {
-    (void)module, (void)reserved;
+    (void)module;
+    if (reason < 2 && !reserved) TerminateProcess(GetCurrentProcess(), 7);
     if (reason == 1) slot = TlsAlloc();
     if (!reason) {
         TlsFree(slot);

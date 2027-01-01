@@ -378,6 +378,9 @@ python3 tests/compat/finder_windows_clipboard.py --probes "$PROBES" \
 
 As a standard user, Finder copies both entries with Ctrl+A and Ctrl+C.
 Each Windows reader checks their display order after Finder exits.
+For each reader and writer, the guest log must show one launch of the
+requested executable with its expected PE architecture, followed by one
+successful WXE result for that process ID.
 Before each Windows writer runs, the native peer replaces the list with
 control text. After the writer exits, the peer checks the URI list in
 reverse order and Finder pastes with Ctrl+V into a new directory.
@@ -388,3 +391,45 @@ standard account. These probes use CF_HDROP directly on the Windows side.
 Repeat with `--lowercase-drive` and a different output directory to open
 the same source through `/system` instead of `/System`. Both variants
 require the same successful results.
+
+## Text at the desktop limit
+
+Build with `bash tests/compat/build-pe-clipboard-large.sh OUTPUT` and install
+the three outputs alongside the probes above. Use a matched kernel, wxeui,
+WXE and desktop. The text transfer region has grown. The file list region
+still holds 64 KiB.
+
+Follow the sequence at the top of the build script. Each reader checks every
+byte or UTF-16 unit, including a supplementary character spanning the old
+64 KiB boundary, a lone carriage return, line endings and a final tag. The
+desktop representation is exactly 1 MiB. The Windows representation has
+CRLF line endings. A separate ASCII case uses all 1,048,576 UTF-16 units.
+The oversize writer offers one extra UTF-8 byte. Its local success alone
+proves nothing. The next native reader must still see the previous tag and
+the entire original text. Run the file list controls above in both directions.
+
+## Contention and interrupted writers
+
+Build with `bash tests/compat/build-pe-clipboard-race.sh OUTPUT` and install
+`race64.exe` in the same disposable guest. The fixture calls the WXE transfer
+directly so that the process-local clipboard lock does not serialize the
+writers. Start with `smoke`. Only on a kernel with the transfer guard installed,
+run `burst300`. Check the creation count, the number of published changes,
+the entire final text and the recovery write. A contending thread can be
+refused before allocating its input. Do not equate 300 created threads with
+300 simultaneous copies in kernel memory.
+
+For `short` and `stop`, use a private diagnostic kernel with an extended
+wait after the helper starts. Log the writer thread ID at the start of the
+wait, on return and when releasing the slot. Compare used kernel heap at
+equivalent completed parent reads. Check each interrupted worker against
+its exit and slot release, then repeat `smoke`. The two signals from the
+fixture alone cannot establish the phase at which termination happened.
+A worker that returns through the syscall still exercises normal release.
+
+For the public Windows APIs run `wxe run /System/bin/race64.exe public`
+on the normal kernel. A writer publishes 50 distinct texts of 1 MiB,
+checking each close. A second process loops over the clipboard and checks
+the entire content of each observed generation. Require both
+`CLIP_PUBLIC_CLOSE 050` and `CLIP_PUBLIC_FINAL 050`, then run
+`largenative gd` to verify the last text outside Windows.

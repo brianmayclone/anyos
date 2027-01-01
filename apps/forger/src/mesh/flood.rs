@@ -20,6 +20,12 @@ fn thin(deep: f32) -> f32 {
     (deep / EDGE).clamp(-1.0, 1.0) * 0.8 - 0.8
 }
 
+/// More of it is lost where land reaches around a corner, so that the edge runs
+/// in curves and not from corner to corner.
+fn rounded(deep: f32, wet: usize) -> f32 {
+    thin(deep) - [0.25, 0.25, 0.08, 0.0, 0.0][wet]
+}
+
 pub fn build(world: &World, cx: i32, cz: i32, ground: &Ground, out: &mut Vec<f32>) {
     let from = [cx * CHUNK_X as i32, cz * CHUNK_Z as i32];
     // Height of the ground above the usual level at a corner of the chunk.
@@ -37,7 +43,7 @@ pub fn build(world: &World, cx: i32, cz: i32, ground: &Ground, out: &mut Vec<f32
         }
         if let Some(deep) = deep(x, z).filter(|d| *d < 1.0) {
             if deep < EDGE {
-                v[5] = thin(deep);
+                v[5] = rounded(deep, ground.wet(x, z));
             } else {
                 // The land already lies well below, foam comes further out.
                 v[3] = 0.0;
@@ -57,7 +63,8 @@ pub fn build(world: &World, cx: i32, cz: i32, ground: &Ground, out: &mut Vec<f32
         let bank: [f32; 4] = core::array::from_fn(|i| above((x - from[0]) as usize + i % 2, (z - from[1]) as usize + i / 2));
         for i in [0, 3, 1, 0, 2, 3] {
             let y = (SEA_LEVEL + 1) as f32 - HIDDEN * (dry[i] * 4.0).min(1.0);
-            let light = thin(deep((x - from[0]) as usize + i % 2, (z - from[1]) as usize + i / 2).unwrap_or(0.0));
+            let (a, b) = ((x - from[0]) as usize + i % 2, (z - from[1]) as usize + i / 2);
+            let light = rounded(deep(a, b).unwrap_or(0.0), ground.wet(a, b));
             push_vertex(out, [(x + i as i32 % 2) as f32, y, (z + i as i32 / 2) as f32], (-1.0 - bank[i], dry[i].min(1.0)), light, [0.0, 1.0, 0.0], 1.0);
         }
     }

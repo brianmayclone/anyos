@@ -24,8 +24,15 @@ LLVM and runs both programs from the guest terminal.
   `WM_INITMENUPOPUP`; the menu is sent again when something changed. A choice
   arrives as `WM_COMMAND`. Windows without a menu keep the menu of the desktop.
   Owner-drawn items and bitmaps are not supported there yet.
+* `GetMenuItemRect` measures visible titles on an attached menu bar by
+  position. It reports the logical single row above the client area in
+  screen coordinates. It uses the system menu height and measures the
+  text without access key markers. These coordinates describe the Windows
+  layout. The desktop draws the actual menu at the top of the screen.
+  Popup menus and owner-drawn sizes are outside this check.
 * `TrackPopupMenu` and `TrackPopupMenuEx` of a PE32+ program open real menus with
   submenus, check and radio marks, keys, access keys and owner-drawn items.
+  Several menus can show the same submenu.
   Bitmaps, the area to keep free and `MNS_NOTIFYBYPOS` are not supported.
   Test: `tests/compat/windows_popup_menu.c`.
 * `UpdateLayeredWindow` and `UpdateLayeredWindowIndirect` show a top-level
@@ -1081,7 +1088,7 @@ A process can address the windows of every process of the same user and session
   the owner ends, the sender's call returns 0. Programs of 32 and 64 bits reach
   each other. A 32-bit message loop learns together with its input that a call
   waits, so it asks the kernel nothing more.
-- **Containment** (64 bits only): `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
+- **Containment**: `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
   `SetParent` from either side, put a window with its own native surface inside a
   window of another process. The kernel stores the relation. The host process
   announces it with `CMD_SET_EMBEDDED`, and the compositor asks the kernel for the
@@ -1092,6 +1099,9 @@ A process can address the windows of every process of the same user and session
   top-level window is hidden, one per host process. Mouse input over
   it goes to that child, not to the hidden window. `SetWindowPos`, `MoveWindow`
   and `ShowWindow` from another thread or process reach the owner as requests.
+- Both widths can take part (`win32/foreign32.h` for 32 bits), checked by
+  `windows_peer_windows.c` in all four combinations. Mouse input over a child that
+  a 32-bit program lends still goes to its hidden window.
 
 ## Calls from other threads of the same program
 

@@ -10,7 +10,7 @@ exports() { # DLL NAME@BYTES...
 }
 exports ntdll NtAllocateVirtualMemory@24 NtProtectVirtualMemory@20 NtFreeVirtualMemory@16 NtQueryVirtualMemory@24 \
     ZwReadVirtualMemory@20 NtWriteVirtualMemory@20 NtQueryInformationProcess@20 NtSetInformationThread@16 NtDelayExecution@8 \
-    NtCreateSection@28 NtMapViewOfSection@40 NtUnmapViewOfSection@8
+    NtCreateSection@28 NtMapViewOfSection@40 NtUnmapViewOfSection@8 NtQuerySection@20
 exports kernel32 GetCurrentProcessId@0 OpenProcess@12 GetModuleHandleA@4 VirtualQueryEx@16 K32GetModuleInformation@16 \
     GetTickCount@0 CheckRemoteDebuggerPresent@8 ExitProcess@4 K32GetMappedFileNameA@16
 clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-builtin -fno-stack-protector -Wall -Wextra -Werror \

@@ -10,6 +10,7 @@
 
 use crate::geometry::{Fate, Stage};
 use crate::rasterizer::raster::ResolvedTexture;
+use crate::rasterizer::tinted::Tinted;
 use crate::rasterizer::ClipVertex;
 use crate::rasterizer::FastPathInfo;
 use crate::state::MAX_TEXTURE_UNITS;
@@ -102,6 +103,8 @@ struct SubBatch {
     num_varyings: usize,
     fs_jit: Option<crate::compiler::backend_jit::JitFn>,
     bound_textures: [u32; MAX_TEXTURE_UNITS],
+    /// Takes the place of the fragment program.
+    tinted: Option<Tinted>,
 }
 
 unsafe impl Send for SubBatch {}
@@ -714,6 +717,8 @@ fn fill_sub_batch(
     sb.num_varyings = num_varyings;
     sb.fs_jit = fs_jit;
     sb.bound_textures = *bound_textures;
+    // SAFETY: as above.
+    sb.tinted = Tinted::of(unsafe { &*fs_ir }, uniforms, bound_textures);
 
     sb.use_fast_path = false;
     sb.fast_mode = 0;
@@ -1128,21 +1133,8 @@ fn rasterize_tri_fast_band(
     let inv_w1c = 1.0 / w1_clip;
     let inv_w2c = 1.0 / w2_clip;
 
-    let v0_lit = [
-        tri.v0.varyings[0][0] * inv_w0c,
-        tri.v0.varyings[0][1] * inv_w0c,
-        tri.v0.varyings[0][2] * inv_w0c,
-    ];
-    let v1_lit = [
-        tri.v1.varyings[0][0] * inv_w1c,
-        tri.v1.varyings[0][1] * inv_w1c,
-        tri.v1.varyings[0][2] * inv_w1c,
-    ];
-    let v2_lit = [
-        tri.v2.varyings[0][0] * inv_w2c,
-        tri.v2.varyings[0][1] * inv_w2c,
-        tri.v2.varyings[0][2] * inv_w2c,
-    ];
+    let lit = |v: &ClipVertex, inv_w: f32| Vec4::load(&v.varyings[0]).mul(Vec4::splat(inv_w));
+    let (v0_lit, v1_lit, v2_lit) = (lit(&tri.v0, inv_w0c), lit(&tri.v1, inv_w1c), lit(&tri.v2, inv_w2c));
 
     let v0_uv = [
         tri.v0.varyings[1][0] * inv_w0c,
@@ -1169,9 +1161,7 @@ fn rasterize_tri_fast_band(
     let tex_h_f = tex_h as f32;
     let tex_w_max = (tex_w - 1) as i32;
     let tex_h_max = (tex_h - 1) as i32;
-    let mat_r = sb.fast_mat_r;
-    let mat_g = sb.fast_mat_g;
-    let mat_b = sb.fast_mat_b;
+    let material = Vec4::load(&[sb.fast_mat_r, sb.fast_mat_g, sb.fast_mat_b, 0.0]);
 
     let mut a12 = s1[1] - s2[1];
     let mut b12 = s2[0] - s1[0];
@@ -1272,9 +1262,11 @@ fn rasterize_tri_fast_band(
                     let inv_w = bary0 * inv_w0c + bary1 * inv_w1c + bary2 * inv_w2c;
                     let corr = fast_rcp(inv_w);
 
-                    let lit_r = (bary0 * v0_lit[0] + bary1 * v1_lit[0] + bary2 * v2_lit[0]) * corr;
-                    let lit_g = (bary0 * v0_lit[1] + bary1 * v1_lit[1] + bary2 * v2_lit[1]) * corr;
-                    let lit_b = (bary0 * v0_lit[2] + bary1 * v1_lit[2] + bary2 * v2_lit[2]) * corr;
+                    let light = Vec4::splat(bary0)
+                        .mul(v0_lit)
+                        .add(Vec4::splat(bary1).mul(v1_lit))
+                        .add(Vec4::splat(bary2).mul(v2_lit))
+                        .mul(Vec4::splat(corr));
 
                     let u_raw = (bary0 * v0_uv[0] + bary1 * v1_uv[0] + bary2 * v2_uv[0]) * corr;
                     let v_raw = (bary0 * v0_uv[1] + bary1 * v1_uv[1] + bary2 * v2_uv[1]) * corr;
@@ -1288,15 +1280,7 @@ fn rasterize_tri_fast_band(
                     let ty = ((v_w * tex_h_f) as i32).min(tex_h_max).max(0) as u32;
                     let texel = unsafe { *tex_data.add((ty * tex_w + tx) as usize) };
 
-                    let tex_r = ((texel >> 16) & 0xFF) as f32;
-                    let tex_g = ((texel >> 8) & 0xFF) as f32;
-                    let tex_b = (texel & 0xFF) as f32;
-
-                    let r = (lit_r * tex_r * mat_r).min(255.0).max(0.0) as u32;
-                    let g = (lit_g * tex_g * mat_g).min(255.0).max(0.0) as u32;
-                    let b = (lit_b * tex_b * mat_b).min(255.0).max(0.0) as u32;
-
-                    let color = 0xFF000000 | (r << 16) | (g << 8) | b;
+                    let color = 0xFF000000 | light.mul(Vec4::bytes_of(texel)).mul(material).to_bytes();
 
                     unsafe {
                         if depth_mask && pool.has_depth {
@@ -1600,6 +1584,13 @@ fn rasterize_tri_band(
     let uniforms = &sb.uniforms[..sb.uniforms_len];
     let fs_ir = unsafe { &*sb.fs_ir_ptr };
     let fs_jit = sb.fs_jit;
+    // SAFETY: the store does not change until all strips are drawn.
+    let picture = sb.tinted.and_then(|t| Some((t, unsafe { crate::TEX_STORE_PTR.as_ref() }?.get(t.texture)?)));
+    // Plain areas show a single place of the picture, one look is enough.
+    let plain = picture.and_then(|(t, picture)| {
+        let [a, b, c] = [v0, v1, v2].map(|v| [v.varyings[t.place][0], v.varyings[t.place][1]]);
+        (a == b && a == c).then(|| Vec4::load(&picture.sample(a[0], a[1])))
+    });
 
     fs_exec.num_varyings = nv;
     let mut varying_buf = [[0.0f32; 4]; MAX_VARYINGS];
@@ -1695,7 +1686,13 @@ fn rasterize_tri_band(
 
                     fs_exec.frag_color = [0.0, 0.0, 0.0, 1.0];
                     fs_exec.discarded = false;
-                    if let Some(jit) = fs_jit {
+                    if let Some((tinted, picture)) = &picture {
+                        let texel = plain.unwrap_or_else(|| {
+                            let [u, v, ..] = varying_buf[tinted.place];
+                            Vec4::load(&picture.sample(u, v))
+                        });
+                        texel.mul(Vec4::load(&varying_buf[tinted.color])).store(&mut fs_exec.frag_color);
+                    } else if let Some(jit) = fs_jit {
                         let mut jit_ctx = crate::compiler::backend_jit::JitContext {
                             regs: fs_exec.regs.as_mut_ptr() as *mut f32,
                             uniforms: uniforms.as_ptr() as *const f32,
@@ -1733,12 +1730,7 @@ fn rasterize_tri_band(
                         }
                     }
 
-                    let fc = fs_exec.frag_color;
-                    let r = (fc[0].clamp(0.0, 1.0) * 255.0) as u32;
-                    let g = (fc[1].clamp(0.0, 1.0) * 255.0) as u32;
-                    let b = (fc[2].clamp(0.0, 1.0) * 255.0) as u32;
-                    let a = (fc[3].clamp(0.0, 1.0) * 255.0) as u32;
-                    let color = (a << 24) | (r << 16) | (g << 8) | b;
+                    let color = Vec4::load(&fs_exec.frag_color).to_argb();
 
                     let final_color = if blend_enabled {
                         let dst = if pool.has_color {

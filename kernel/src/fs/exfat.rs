@@ -22,6 +22,10 @@ mod growth;
 mod order;
 mod overwrite;
 mod rename;
+mod rename_note;
+mod rename_store;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod rename_note_test;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) mod rename_test;
 mod runs;
@@ -408,13 +412,14 @@ impl DirLookupCache {
         true
     }
 
-    /// A file has a new owner and nothing else changed. Unknown names stay unknown.
-    fn set_owner(&mut self, dir_cluster: u32, name: &str, (uid, gid): (u16, u16)) {
+    /// A file has new rights and nothing else changed. Unknown names stay unknown.
+    fn set_rights(&mut self, dir_cluster: u32, name: &str, (uid, gid, mode): (u16, u16, Option<u16>)) {
         let hash = Self::name_hash(name);
         let Some(bucket) = self.buckets.get_mut(Self::bucket(dir_cluster, hash)) else { return };
         for entry in bucket.iter_mut() {
             if entry.dir_cluster == dir_cluster && entry.name_hash == hash && entry.name.eq_ignore_ascii_case(name) {
                 (entry.found.uid, entry.found.gid) = (uid, gid);
+                entry.found.mode = mode.unwrap_or(entry.found.mode);
             }
         }
     }
@@ -560,6 +565,7 @@ pub struct ExFatFs {
     freed: alloc::collections::VecDeque<order::Freed>,
     /// Entries of removed names that wait for the medium, in this order.
     rests: alloc::collections::VecDeque<dir_part::Rest>,
+    notes: rename_note::Notes,
     /// Folders without an entry on the medium, with the pass that brings it.
     new_dirs: BTreeMap<u32, u64>,
     /// Clusters of folders that the medium does not know yet.
@@ -813,6 +819,12 @@ fn allowed_unit(unit: u16) -> u16 {
     }
 }
 
+/// A name reservation which compares ASCII case alone cannot protect
+/// a path with both a literal and an escaped spelling on disk.
+pub(crate) fn has_alternate_spelling(path: &str) -> bool {
+    path.encode_utf16().any(|u| allowed_unit(u) != u || plain_unit(u) != u)
+}
+
 /// The same text for all spellings of a path that mean the same file here.
 pub(crate) fn one_spelling(path: &str) -> alloc::string::String {
     path.chars().map(|c| {
@@ -996,6 +1008,7 @@ impl ExFatFs {
             bitmap_span: 0..0,
             freed: Default::default(),
             rests: Default::default(),
+            notes: Default::default(),
             new_dirs: BTreeMap::new(),
             growing: Default::default(),
         };
@@ -1007,6 +1020,9 @@ impl ExFatFs {
         // Initialize bitmap dirty tracking now that bitmap is loaded
         let bm_sectors = (fs.bitmap.len() + 511) / 512;
         fs.bitmap_dirty = vec![0u8; (bm_sectors + 7) / 8];
+        // First, because this can complete the entry of a file.
+        // A failed repair may still leave two owners of the same chain.
+        fs.open_notes(fat_offset + fat_length * number_of_fats as u32)?;
         if let Err(e) = fs.recover_links() {
             // The files stay readable. Counts are checked again next time.
             crate::serial_println!("exFAT: check of linked files failed: {:?}", e);
@@ -1217,7 +1233,13 @@ impl ExFatFs {
     fn dir_cache_set_owner(&self, dir_cluster: u32, name: &str, to: (u16, u16)) {
         // SAFETY: as in `dir_cache_clear_dir`.
         let cache = unsafe { &mut *self.dir_lookup_cache.get() };
-        cache.set_owner(dir_cluster, name, to);
+        cache.set_rights(dir_cluster, name, (to.0, to.1, None));
+    }
+
+    fn dir_cache_set_rights(&self, dir_cluster: u32, name: &str, (uid, gid, mode): (u16, u16, u16)) {
+        // SAFETY: as in `dir_cache_clear_dir`.
+        let cache = unsafe { &mut *self.dir_lookup_cache.get() };
+        cache.set_rights(dir_cluster, name, (uid, gid, Some(mode)));
     }
 
     fn dir_cache_is_indexed(&self, dir_cluster: u32) -> bool {
@@ -2222,6 +2244,7 @@ impl ExFatFs {
                 };
                 if let Some(Ok(file)) = name.link().map(|id| self.object(id)) {
                     entries.push(DirEntry {
+                        atime: file.times.atime,
                         mtime_nsec: file.times.mtime_nsec,
                         mtime: file.times.mtime,
                         dos_attrs: file.attributes as u8 & DOS_MASK,
@@ -2240,6 +2263,7 @@ impl ExFatFs {
 
             let times = timestamps::read(&buf[i..i + 32]);
             entries.push(DirEntry {
+                atime: times.atime,
                 mtime_nsec: times.mtime_nsec,
                 mtime: times.mtime,
                 dos_attrs: attributes as u8 & DOS_MASK,

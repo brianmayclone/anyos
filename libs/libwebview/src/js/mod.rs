@@ -712,6 +712,7 @@ pub(super) struct MousePointer {
 
 struct DomBridge {
     dom: *const Dom,
+    media_viewport: (u32, u32, u32),
     /// Everything that scripts changed since the page took over changes last,
     /// also in earlier callbacks of the same round.
     mutations: Vec<DomMutation>,
@@ -2154,6 +2155,7 @@ impl JsRuntime {
             JsValue::Null => dom.remove_attr(node_id, "value"),
             text => dom.set_attr(node_id, "value", &text.to_js_string()),
         }
+        control.delete_property("\0userEdited");
         control.delete_property(element::DEFAULT_VALUE);
         control.delete_property(&element::reflected_storage_name("value"));
     }
@@ -2524,6 +2526,7 @@ impl JsRuntime {
     ) -> JsValue {
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
+            media_viewport: (self.viewport_width, self.viewport_height, self.scale_percent),
             mutations: core::mem::take(&mut self.mutations), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,

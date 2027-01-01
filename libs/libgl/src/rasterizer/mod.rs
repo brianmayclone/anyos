@@ -15,6 +15,7 @@ pub mod fragment;
 pub mod math;
 pub mod raster;
 pub mod terrain;
+pub mod tinted;
 pub mod vertex;
 
 use crate::compiler::backend_jit::{JitContext, JitFn};

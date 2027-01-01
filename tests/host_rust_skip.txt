@@ -7,8 +7,12 @@ tests/domain_join.rs needs a Samba domain, tests/directory_ad.sh starts it
 tests/smb_guest.rs needs an SMB server, tests/smb_guest.sh starts it
 tests/rdp_pair.rs needs libraries, tests/rdp_pair.sh builds them
 tests/graphics/forger_gate.rs needs libraries, tests/graphics/forger_host.sh builds them
+tests/drivers/nt/wddm_driver.rs needs the model of a card, gpusim.c. ci-tests.sh links it.
 tests/drivers/nt/image.rs needs drivers built with clang, see docs/windows-drivers.md
 tests/rtw89/firmware.rs needs the firmware of the vendor, scripts/stage-rtl8852b-firmware.py fetches it
 tests/graphics/webp.rs needs the libwebp of the build computer, see tests/graphics/README.md
 tests/anymail/unified.rs anyOS guest executable built by tests/anymail/unified.py with libdb_client. ci-tests.sh runs its shared POP3 checks through the anyMail host crate.
+tests/drivers/nt/cng.rs needs packages from Cargo, tests/drivers/nt/cng.sh runs it in ci-tests.sh
+tests/drivers/nt/seh.rs needs the driver that ci-tests.sh builds and runs it with
+tests/drivers/nt/wddm_driver.rs needs gpusim.c, which ci-tests.sh compiles first
 # Broken: the sources below them have changed. The owner repairs them.

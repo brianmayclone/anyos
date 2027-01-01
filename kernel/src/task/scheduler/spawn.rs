@@ -747,12 +747,12 @@ impl InheritedFiles {
         })
     }
 
-    /// These files of the caller for output and errors, held until the new
-    /// program has them. The caller must have opened them for writing.
-    pub(crate) fn outputs(wanted: [Option<u32>; 2]) -> Option<Self> {
+    /// Hold the selected files until the program has them, checking access
+    /// on the retained slots so a concurrent close cannot change the result.
+    pub(crate) fn stdio_files(wanted: [Option<u32>; 3]) -> Option<Self> {
         let files = Self::snapshot(|source| {
             let mut files = FdTable::new();
-            for (fd, file) in (1u32..).zip(wanted) {
+            for (fd, file) in (0u32..).zip(wanted) {
                 let Some(file) = file else { continue };
                 let kind = source.get(file)?.kind;
                 if !matches!(kind, FdKind::File { .. }) || !files.alloc_at(fd, kind) {
@@ -761,15 +761,15 @@ impl InheritedFiles {
             }
             Some(files)
         })?;
-        let held = files.output_files();
-        (0..2).all(|i| held[i].is_some() == wanted[i].is_some()).then_some(files)
+        let held = files.file_ids();
+        (0..3).all(|i| held[i].is_some() == wanted[i].is_some()).then_some(files)
     }
 
-    /// The same for output and errors of the caller itself, where they are files
-    pub(crate) fn own_outputs() -> Option<Self> {
+    /// The caller's standard descriptors, where they are files.
+    pub(crate) fn own_stdio_files() -> Option<Self> {
         Self::snapshot(|source| {
             let mut files = FdTable::new();
-            for fd in [1, 2] {
+            for fd in [0, 1, 2] {
                 if let Some(FdKind::File { global_id }) = source.get(fd).map(|entry| entry.kind) {
                     files.alloc_at(fd, FdKind::File { global_id });
                 }
@@ -779,20 +779,19 @@ impl InheritedFiles {
         })
     }
 
-    /// Global numbers of the held output files that take writes. They are valid
-    /// as long as `self` lives.
-    pub(crate) fn output_files(&self) -> [Option<u32>; 2] {
-        [1, 2].map(|fd| match self.0.as_ref()?.get(fd)?.kind {
+    /// Held file IDs valid for their direction while `self` lives.
+    pub(crate) fn file_ids(&self) -> [Option<u32>; 3] {
+        [0, 1, 2].map(|fd| match self.0.as_ref()?.get(fd)?.kind {
+            FdKind::File { global_id } if fd == 0 => crate::fs::vfs::get_fd_flags(global_id).ok()?.read.then_some(global_id),
             FdKind::File { global_id } => crate::fs::vfs::opened_for_writing(global_id).then_some(global_id),
             _ => None,
         })
     }
 
-    /// `base` as descriptors 0 to 2, with files that somebody holds instead of
-    /// output and errors
-    pub(crate) fn with_outputs(base: [FdKind; 3], held: [Option<u32>; 2]) -> Self {
+    /// Replace the selected standard descriptors with held files.
+    pub(crate) fn with_files(base: [FdKind; 3], held: [Option<u32>; 3]) -> Self {
         let mut files = FdTable::new();
-        for (fd, (kind, file)) in (0u32..).zip(base.into_iter().zip([None, held[0], held[1]])) {
+        for (fd, (kind, file)) in (0u32..).zip(base.into_iter().zip(held)) {
             let file = file.map(|global_id| FdKind::File { global_id });
             let kind = file.filter(|file| super::try_retain_fd_kind(*file)).unwrap_or(kind);
             files.alloc_at(fd, kind);

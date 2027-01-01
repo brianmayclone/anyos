@@ -1,0 +1,93 @@
+//! Worlds that were saved long ago.
+
+use libanysky::rules::land::BASE;
+use libanysky::rules::{save, Kind};
+
+/// `v1.save` is from before the railway, `v2.save` from before the other isles,
+/// `v3.save` from before crane ships, `v4.save` from before moods and wishes,
+/// `v5.save` has a working makerspace and an ordinary gear shop before blueprints,
+/// `v6.save` has a lamp and three houses at different distances, `v7.save` is a
+/// town from before punched cards, `v8.save` from before rebuilding a house took time,
+/// `v9.save` from before there were hills, `v8-large.save` a large town of that time.
+const OLD: [&[u8]; 10] = [
+    include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save"), include_bytes!("saves/v3.save"), include_bytes!("saves/v4.save"), include_bytes!("saves/v5.save"),
+    include_bytes!("saves/v6.save"), include_bytes!("saves/v7.save"), include_bytes!("saves/v8.save"), include_bytes!("saves/v9.save"), include_bytes!("saves/v8-large.save"),
+];
+
+#[test]
+fn an_old_lamp_reaches_farther_as_soon_as_the_town_opens() {
+    let mut w = save::read(OLD[5]).unwrap();
+    let lamp = w.field(38, 32).building - 1;
+    assert_eq!(w.building(lamp).unwrap().kind, Kind::BrassLamp);
+    let again = save::read(&save::write(&mut w)).unwrap();
+    // Version 6 stored 80, 84 and 100 points. Only the first house should gain points:
+    // the second could see the lamp already and the third has reached the ceiling.
+    for town in [&w, &again] {
+        for (x, y, expected) in [(28, 32, 84), (35, 32, 84), (34, 24, 100)] {
+            let house = town.field(x, y).building - 1;
+            assert_eq!((town.decoration_bonus(house), town.building(house).unwrap().mood), (4, expected));
+        }
+    }
+}
+
+#[test]
+fn worlds_of_older_versions_still_open() {
+    for (n, bytes) in OLD.into_iter().enumerate() {
+        let mut w = save::read(bytes).unwrap_or_else(|| panic!("save {}", n + 1));
+        assert!(w.land.iter().all(|l| *l == BASE));
+        assert!(w.plans.is_empty() && w.all().all(|(_, b)| b.plan.is_none()));
+        let new = save::write(&mut w);
+        let mut again = save::read(&new).expect("readable");
+        assert_eq!(new, save::write(&mut again));
+        w.advance(3_600_000);
+        again.advance(3_600_000);
+        assert_eq!(save::write(&mut w), save::write(&mut again));
+    }
+}
+
+#[test]
+fn everything_in_an_old_town_is_still_there() {
+    let w = save::read(OLD[1]).unwrap();
+    assert_eq!((w.crowns, w.people(1), w.people(2), w.all().count(), w.trains.len(), w.now), (989_274, 80, 48, 52, 1, 200_000));
+    assert_eq!(w.stock[..15], [15, 89, 122, 14, 206, 157, 169, 148, 178, 184, 188, 171, 167, 174, 189]);
+    assert!(w.stock[15..].iter().all(|n| *n == 0));
+    // It goes on: carts drive, houses pay.
+    let mut w = w;
+    let earned = w.earned;
+    w.advance(600_000);
+    assert!(w.earned > earned && w.count(Kind::House) > 5);
+}
+
+/// `v10.save` is a large game with seasons, repairs and a newspaper from before
+/// the hills. Its plots, goods and buildings keep their places.
+#[test]
+fn a_game_with_seasons_outlives_the_coming_of_hills() {
+    let mut w = save::read(include_bytes!("saves/v10.save")).expect("version 10");
+    assert!(w.count(Kind::House) > 0 && w.everyone().any(|b| b.kind == Kind::RepairShop));
+    assert!(w.everyone().all(|b| !matches!(b.kind, Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Weir | Kind::Screw)));
+    for k in 0..w.isles.len() as u8 {
+        w.visit(k);
+        assert!(w.land.iter().all(|l| *l == BASE));
+        assert_eq!(w.stock[libanysky::rules::Good::Spoil as usize], 0);
+    }
+    w.visit(0);
+    // Loading shares steam and current anew, all else is as it was.
+    let again = save::read(&save::write(&mut w)).expect("readable");
+    assert!(w.stock == again.stock && w.all().map(|(n, b)| (n, b.kind, b.has, b.level)).eq(again.all().map(|(n, b)| (n, b.kind, b.has, b.level))));
+    let earned = w.earned;
+    w.advance(600_000);
+    assert!(w.earned > earned);
+}
+
+/// Houses behind a scaffold came with version 9, before the hills.
+#[test]
+fn a_scaffold_outlives_the_coming_of_hills() {
+    let mut w = save::read(include_bytes!("saves/v9.save")).expect("version 9");
+    let begun: Vec<(u16, u8)> = w.all().filter(|(_, b)| b.raise.is_some()).map(|(n, b)| (n, b.level)).collect();
+    assert!(!begun.is_empty());
+    w.advance(180_000);
+    for (n, level) in begun {
+        let b = w.building(n).unwrap();
+        assert!(b.raise.is_none() && b.level == level + 1);
+    }
+}

@@ -900,6 +900,7 @@ impl Volume {
         for entry in tree.entries.iter().filter(|e| e.parent == parent.ino) {
             let st = entry.node.stat();
             out.push(DirEntry {
+                atime: st.times.atime,
                 mtime_nsec: st.times.mtime_nsec,
                 mtime: st.times.mtime,
                 dos_attrs: 0,
@@ -913,8 +914,9 @@ impl Volume {
             });
         }
         if let Some(instance) = self.quota.devpts {
-            for (number, uid, gid) in instance.entries() {
+            for (number, uid, gid, mode) in instance.entries() {
                 out.push(DirEntry {
+                    atime: 0,
                     mtime_nsec: 0,
                     mtime: 0,
                     dos_attrs: 0,
@@ -924,7 +926,7 @@ impl Volume {
                     is_symlink: false,
                     uid,
                     gid,
-                    mode: encode_mode(instance.mode, false),
+                    mode: encode_mode(mode, false),
                 });
             }
         }

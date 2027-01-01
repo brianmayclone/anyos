@@ -88,6 +88,7 @@ impl Renderer {
         Self {
             tile_canvases: Vec::new(),
             tile_cache: TileCache::new(),
+            density: density::TileDensity::default(),
             doc_w: 0,
             doc_h: 0,
             hit_regions: Vec::new(),

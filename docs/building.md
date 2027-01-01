@@ -47,6 +47,22 @@ The Rust version comes from `rust-toolchain.toml`, a system-wide nightly is not
 used. The old `i686-elf` cross compiler and the Windows scripts are no longer
 needed.
 
+## Chinese and Japanese text
+
+The build installs the unmodified [Droid Sans Fallback Full from Android
+8.1.0 r7](https://github.com/aosp-mirror/platform_frameworks_base/tree/android-8.1.0_r7/data/fonts)
+with its Apache 2.0 notice in `/System/fonts`. It checks the SHA-256 in
+`cmake/StageCjkFont.cmake`. A matching local copy from the Debian package
+`fonts-droid-fallback` avoids a download. For an offline build, pass
+`-DANYOS_CJK_FONT_FILE=/path/to/DroidSansFallbackFull.ttf` or
+`-DANYOS_CJK_FONT=OFF` to omit the face.
+
+The host renderer finds the staged font in `build/sysroot/System/fonts`.
+For a different build directory, set the environment variable
+`ANYOS_CJK_FONT_FILE` to the verified file when running `tools/surf-host`.
+The face supplies common Han characters and kana. It does not cover every
+Han extension, regional variant or Korean syllable.
+
 ## If something fails
 
 | Message or problem | What to do |

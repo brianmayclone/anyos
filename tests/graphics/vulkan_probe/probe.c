@@ -321,8 +321,14 @@ int main(int argc, char **argv) {
   printf("PROBE empty work and back %.1f us\n", (now() - from) / 2);
   if (argc > 2) pieces(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 1000);
   if (argc > 4) hold(atoi(argv[4]));
+  puts("PROBE all numbers and pixels are right, now it ends");
+  double end = now();
   DO(vkDeviceWaitIdle(device));
   vkDestroyDevice(device, 0);
   vkDestroyInstance(instance, 0);
+  printf("PROBE ended after %.0f ms\n", now() - end);
+  /* A driver may wait for ever, and go on only once the card is taken away. */
+  if (now() - end > 5000) fail("its end took too long, ms", now() - end);
   puts(losses ? "PROBE PASS after a loss" : "PROBE PASS");
+  return 0;
 }

@@ -119,6 +119,9 @@
     "sysroot/System/media/icons/ttf.ico",
     "sysroot/System/media/icons/font.ico"
   ],
+  "files/table": [
+    "sysroot/System/media/icons/table.ico"
+  ],
   "files/document": [
     "sysroot/System/media/icons/document.ico"
   ],
@@ -141,11 +144,17 @@
   "apps/anybench": [
     "apps/anybench/Icon.ico"
   ],
+  "apps/anycal": [
+    "apps/anycal/Icon.ico"
+  ],
   "apps/anycode": [
     "apps/anycode/Icon.ico"
   ],
   "apps/anymail": [
     "apps/anymail/Icon.ico"
+  ],
+  "apps/anypage": [
+    "apps/anypage/Icon.ico"
   ],
   "apps/anypkg": [
     "sysroot/System/media/icons/apps/anypkg.ico",
@@ -249,6 +258,12 @@
   ],
   "apps/mdview": [
     "apps/mdview/Icon.ico"
+  ],
+  "apps/solitaire": [
+    "apps/solitaire/Icon.ico"
+  ],
+  "apps/sudoku": [
+    "apps/sudoku/Icon.ico"
   ],
   "apps/minesweeper": [
     "apps/minesweeper/Icon.ico"
@@ -403,7 +418,7 @@
     "apps/avmmanager/art/kernel.png"
   ],
   "scenes/welcome": [
-    "system/compositor/settings/src/introduction/welcome.png",
+    "system/compositor/settings/src/introduction/welcome.png 1540",
     "sysroot/System/media/start.png"
   ],
   "scenes/header": [
@@ -411,6 +426,12 @@
   ],
   "scenes/wifi": [
     "system/compositor/settings/src/introduction/wifi.png"
+  ],
+  "scenes/look": [
+    "system/compositor/settings/src/introduction/look.png"
+  ],
+  "scenes/account": [
+    "system/compositor/settings/src/introduction/account.png"
   ],
   "scenes/look-light": [
     "system/compositor/settings/src/introduction/look-light.png"

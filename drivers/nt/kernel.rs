@@ -18,7 +18,10 @@ extern "win64" fn irql() -> u8 {
     context::irql()
 }
 extern "win64" fn physical_address(p: *const c_void) -> u64 {
-    super::memory::physical(p as u64).unwrap_or(0)
+    super::memory::physical(p as u64).unwrap_or_else(|| {
+        super::system::NOWHERE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        0
+    })
 }
 /// Bounded text output of the C functions. `args` points to eight byte wide
 /// argument slots, as in a Windows variable argument list.
@@ -226,6 +229,12 @@ unsafe extern "win64" fn vsnprintf_s(
     }
     if n <= limit { n as i32 } else { -1 }
 }
+/// What a driver tells a debugger
+fn say(text: &str) {
+    if super::trace::on() || crate::drivers::serial::is_verbose() {
+        crate::serial_println!("NT driver: {}", text.trim_end());
+    }
+}
 /// Prints up to five arguments, the rest as zero.
 unsafe extern "win64" fn print(format: *const u8, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32 {
     let args = [a, b, c, d, e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -233,8 +242,20 @@ unsafe extern "win64" fn print(format: *const u8, a: u64, b: u64, c: u64, d: u64
     let n = vsnprintf_s(text.as_mut_ptr(), text.len(), text.len(), format, args.as_ptr());
     let n = if n < 0 { text.len() - 1 } else { n as usize };
     let text = core::str::from_utf8(&text[..n]).unwrap_or("?");
-    crate::serial_verbose_println!("NT driver: {}", text.trim_end());
+    say(text);
     0
+}
+unsafe extern "win64" fn print_list(_component: u32, _level: u32, format: *const u8, args: *const u64) -> u32 {
+    let mut text = [0u8; 160];
+    let n = vsnprintf_s(text.as_mut_ptr(), text.len(), text.len(), format, args);
+    let n = if n < 0 { text.len() - 1 } else { n as usize };
+    say(core::str::from_utf8(&text[..n]).unwrap_or("?"));
+    0
+}
+/// A check in a driver built for tests failed. It goes on, as without a debugger.
+unsafe extern "win64" fn failed_check(what: *const u8, _file: *const u8, line: u32, _message: u64) {
+    let text: &[u8] = if what.is_null() { b"" } else { core::slice::from_raw_parts(what, strlen(what).min(120)) };
+    crate::serial_println!("NT driver: check failed in line {}: {}", line, core::str::from_utf8(text).unwrap_or("?"));
 }
 extern "win64" fn bug_check(code: u32) -> ! {
     bug_check_ex(code, 0, 0, 0, 0)
@@ -244,6 +265,8 @@ extern "win64" fn bug_check_ex(code: u32, a: u64, b: u64, c: u64, d: u64) -> ! {
     context::abandon("driver reported a fatal error")
 }
 pub(super) extern "win64" fn stall(us: u32) {
+    // Also a driver that holds a spin lock must not go on once it is stopped.
+    context::end_if_dead();
     // Give others a chance during a long wait. The driver holds no lock below
     // DISPATCH_LEVEL.
     if context::stalled(us) {
@@ -305,10 +328,11 @@ unsafe extern "win64" fn remove_head(head: *mut [u64; 2], _lock: u64) -> u64 {
 pub(super) unsafe extern "win64" fn init_dpc(dpc: *mut u8, routine: u64, argument: u64) {
     dpc.write_bytes(0, 64);
     dpc.write(0x13);
+    super::dpc::set_importance(dpc, super::dpc::MEDIUM);
     dpc.add(0x18).cast::<u64>().write(routine);
     dpc.add(0x20).cast::<u64>().write(argument);
 }
-extern "win64" fn queue_dpc(dpc: *mut u8, a: u64, b: u64) -> u8 {
+unsafe extern "win64" fn queue_dpc(dpc: *mut u8, a: u64, b: u64) -> u8 {
     context::defer(dpc as usize, a, b).into()
 }
 /// Run a KDPC that was taken from the queue.
@@ -404,6 +428,11 @@ struct Start {
 }
 /// Objects of running driver threads by thread number
 static OBJECTS: Spinlock<Vec<(u32, u64)>> = Spinlock::new(Vec::new());
+/// Only live threads created with a Windows thread object may change
+/// their own scheduling priority. Never interpret a handle as a TID.
+pub(super) fn own_thread(tid: u32) -> Option<u64> {
+    OBJECTS.lock().iter().find(|(t, _)| *t == tid).map(|(_, object)| *object)
+}
 fn signal_end() {
     let tid = scheduler::current_tid();
     let mut objects = OBJECTS.lock();
@@ -411,6 +440,11 @@ fn signal_end() {
         let (_, object) = objects.swap_remove(i);
         unsafe { set_event(object as *mut u8) };
     }
+}
+/// This thread ends without a word to those that wait for it: the driver has ended.
+pub(super) fn forget_thread() {
+    let tid = scheduler::current_tid();
+    OBJECTS.lock().retain(|(t, _)| *t != tid);
 }
 extern "win64" fn end_thread(_status: u32) -> ! {
     signal_end();
@@ -422,14 +456,20 @@ extern "C" fn thread() {
     if let Some(s) = start {
         if super::memory::leave_low_memory() {
             context::Context::join(s.domain);
+            s.domain.came();
             let run: extern "win64" fn(u64, u64) = unsafe { core::mem::transmute(s.routine) };
             if s.object != 0 {
+                if s.domain.apart.load(core::sync::atomic::Ordering::Relaxed) {
+                    super::memory::be(s.object);
+                }
                 OBJECTS.lock().push((scheduler::current_tid(), s.object));
             }
             run(s.argument, s.second);
             signal_end();
             s.domain.exit();
             context::leave();
+        } else {
+            s.domain.came();
         }
     }
     scheduler::exit_current(0);
@@ -439,10 +479,20 @@ pub(super) fn spawn(routine: u64, argument: u64, second: u64) -> bool {
     spawn_with(routine, argument, second, 0)
 }
 fn spawn_with(routine: u64, argument: u64, second: u64, object: u64) -> bool {
-    let Some(domain) = context::domain() else { return false };
+    context::domain().is_some_and(|domain| start(domain, routine, argument, second, object))
+}
+/// The same from a thread outside the driver
+pub(super) fn spawn_in(domain: &'static context::Domain, routine: u64, argument: u64) -> bool {
+    start(domain, routine, argument, 0, 0)
+}
+fn start(domain: &'static context::Domain, routine: u64, argument: u64, second: u64, object: u64) -> bool {
+    if !domain.comes() {
+        return false;
+    }
     STARTS.lock().push(Start { routine, argument, second, object, domain });
-    scheduler::spawn_worker(thread, 55, "nt_thread") != 0 || {
+    scheduler::spawn_worker(thread, domain.priority(context::DRIVERS), "nt_thread") != 0 || {
         STARTS.lock().retain(|s| s.argument != argument || s.routine != routine);
+        domain.came();
         false
     }
 }
@@ -455,12 +505,16 @@ unsafe extern "win64" fn create_thread(
     routine: u64,
     argument: u64,
 ) -> u32 {
-    let thread = super::memory::allocate(0x40);
+    let thread = super::memory::allocate(super::memory::OBJECT);
     if thread.is_null() {
         return 0xc000_009a;
     }
+    thread.write_bytes(0, super::memory::OBJECT);
     object(thread, 6, 0x18, 0);
-    if !spawn_with(routine, argument, 0, thread as u64) {
+    let handles = context::domain().map(|d| &d.threads);
+    let known = handles.is_some_and(|h| h.lock().add(thread as u64));
+    if !known || !spawn_with(routine, argument, 0, thread as u64) {
+        handles.inspect(|h| h.lock().remove(thread as u64));
         super::memory::free(thread);
         return 0xc000_009a;
     }
@@ -485,6 +539,10 @@ unsafe extern "win64" fn init_bitmap(out: *mut u8, bits: u64, count: u32) {
 }
 /// Address of a kernel function by name, or zero when anyOS lacks it.
 unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
+    routine(name, find)
+}
+/// The same for a kind of driver with functions of its own
+pub(super) unsafe fn routine(name: *const u8, find: fn(&str) -> Option<u64>) -> u64 {
     let n = usize::from(name.cast::<u16>().read()) / 2;
     let text = name.add(8).cast::<*const u16>().read();
     let mut ascii = [0u8; 64];
@@ -497,9 +555,11 @@ unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
     let Ok(name) = core::str::from_utf8(&ascii[..n]) else { return 0 };
     let found = find(name);
     if found.is_none() {
-        crate::serial_verbose_println!("NT driver: optional function {} absent", name);
+        if super::trace::on() || crate::drivers::serial::is_verbose() {
+            crate::serial_println!("NT driver: optional function {} absent", name);
+        }
     }
-    found.map_or(0, |f| super::calls::follow_found(name, f))
+    found.map_or(0, |f| super::calls::follow_found(name, super::border::through_found(name, f)))
 }
 extern "win64" fn pure_call() -> ! {
     context::abandon("driver called a missing method")
@@ -522,9 +582,6 @@ unsafe extern "win64" fn processor_from_index(index: u32, out: *mut u32) -> u32 
     }
     out.write(index << 16);
     0
-}
-unsafe extern "win64" fn mapped_address(mdl: *const u8) -> u64 {
-    mdl.add(0x18).cast::<u64>().read()
 }
 extern "win64" fn not_found() -> u32 {
     0xc000_0034
@@ -561,6 +618,9 @@ variable!(sprintf, (out: *mut u8, format: *const u8), |args| {
 });
 variable!(swprintf, (out: *mut u16, format: *const u16), |args| {
     vsnwprintf(out, 4096, format, args)
+});
+variable!(snwprintf, (out: *mut u16, size: usize, format: *const u16), |args| {
+    vsnwprintf(out, size, format, args)
 });
 variable!(snwprintf_s, (out: *mut u16, size: usize, count: usize, format: *const u16), |args| {
     let n = vsnwprintf(out, size, format, args);
@@ -650,11 +710,12 @@ unsafe extern "win64" fn memcpy_s(out: *mut u8, size: usize, from: *const u8, n:
     if n > size {
         return RANGE;
     }
-    core::ptr::copy(from, out, n);
+    context::moving(out, from, n, || core::ptr::copy(from, out, n));
     0
 }
-unsafe extern "win64" fn compare_memory(a: *const u8, b: *const u8, n: usize) -> usize {
-    (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count()
+super::seh::entry!(compare_memory => compare_for);
+unsafe extern "win64" fn compare_for(a: *const u8, b: *const u8, n: usize, trap: *mut super::seh::Trap) -> usize {
+    context::moving_for(trap, a, b, n, || (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count())
 }
 unsafe extern "win64" fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     for i in 0..n {
@@ -681,28 +742,37 @@ unsafe extern "win64" fn pool_free(p: *mut u8, _tag: u32) {
 }
 
 // ---- strings with a length ----------------------------------------------------------
-unsafe extern "win64" fn append_unicode(out: *mut u8, from: *const u8) -> u32 {
-    let (used, room) = (*out.cast::<u16>(), *out.add(2).cast::<u16>());
-    let n = *from.cast::<u16>();
+/// Length, room and place of a text. A wrong address stops the driver, not the system.
+unsafe fn counted(p: *const u8) -> (u16, u16, *mut u8) {
+    context::moving(p, p, 16, || {
+        (p.cast::<u16>().read(), p.add(2).cast::<u16>().read(), p.add(8).cast::<*mut u8>().read())
+    })
+}
+/// Puts `n` bytes of text behind the first `used` ones.
+unsafe fn place_text(out: *mut u8, used: u16, from: *const u8, n: u16) -> u32 {
+    let (_, room, target) = counted(out);
     if u32::from(used) + u32::from(n) > room.into() {
         return 0xc000_0023;
     }
-    let target = out.add(8).cast::<*mut u8>().read().add(used.into());
-    core::ptr::copy(from.add(8).cast::<*const u8>().read(), target, n.into());
+    let target = target.add(used.into());
+    context::moving(from, target, n.into(), || core::ptr::copy(from, target, n.into()));
     *out.cast::<u16>() = used + n;
-    if used + n + 2 <= room {
-        target.add(n.into()).cast::<u16>().write_unaligned(0);
+    if u32::from(used) + u32::from(n) + 2 <= room.into() {
+        let end = target.add(n.into());
+        context::moving(end, end, 2, || end.cast::<u16>().write_unaligned(0));
     }
     0
 }
+unsafe extern "win64" fn append_unicode(out: *mut u8, from: *const u8) -> u32 {
+    let (n, _, text) = counted(from);
+    place_text(out, counted(out).0, text, n)
+}
 unsafe extern "win64" fn copy_unicode(out: *mut u8, from: *const u8) {
+    let room = counted(out).1;
     *out.cast::<u16>() = 0;
     if !from.is_null() {
-        let mut cut = [0u64; 2];
-        let p = cut.as_mut_ptr().cast::<u8>();
-        p.copy_from_nonoverlapping(from, 16);
-        *p.cast::<u16>() = (*p.cast::<u16>()).min(*out.add(2).cast::<u16>());
-        append_unicode(out, p);
+        let (n, _, text) = counted(from);
+        place_text(out, 0, text, n.min(room));
     }
 }
 
@@ -766,7 +836,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeStallExecutionProcessor" => stall as *const () as usize,
         "MmGetPhysicalAddress" => physical_address as *const () as usize,
         "MmGetSystemRoutineAddress" => routine_address as *const () as usize,
-        "MmMapLockedPagesSpecifyCache" => mapped_address as *const () as usize,
+        "MmMapLockedPagesSpecifyCache" => super::system::mdl::mapped_address as *const () as usize,
         "ExInterlockedInsertTailList" => insert_tail as *const () as usize,
         "ExInterlockedRemoveHeadList" => remove_head as *const () as usize,
         "KeAcquireSpinLockRaiseToDpc" => lock_raise as *const () as usize,
@@ -809,11 +879,14 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlCopyUnicodeString" => copy_unicode as *const () as usize,
         "RtlGetVersion" => os_version as *const () as usize,
         "RtlCompareMemory" => compare_memory as *const () as usize,
+        "vDbgPrintEx" => print_list as *const () as usize,
+        "RtlAssert" => failed_check as *const () as usize,
         "DbgPrintEx" => print_ex as *const () as usize,
         "_vsnwprintf" => vsnwprintf as *const () as usize,
         "sprintf" => sprintf as *const () as usize,
         "swprintf" => swprintf as *const () as usize,
         "swprintf_s" => swprintf_s as *const () as usize,
+        "_snwprintf" => snwprintf as *const () as usize,
         "_snwprintf_s" => snwprintf_s as *const () as usize,
         "sprintf_s" => sprintf_s as *const () as usize,
         "vsprintf_s" => vsprintf_s as *const () as usize,

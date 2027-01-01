@@ -112,10 +112,32 @@ pub fn short_version(version: &str, debian: bool) -> &str {
     version
 }
 
+/// Keep the installed version visible even when the index is older.
+/// Empty values are omitted by the information panel.
+pub fn version_rows<'a>(
+    installed: Option<&'a str>,
+    offered: &'a str,
+    update: bool,
+) -> [(&'static str, &'a str); 2] {
+    match installed {
+        Some(local) if update => [("Installed", local), ("Available", offered)],
+        Some(local) => [("Version", local), ("", "")],
+        None => [("Version", offered), ("", "")],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::cell::Cell;
+
+    #[test]
+    fn version_labels_distinguish_installed_and_offered_releases() {
+        assert_eq!(version_rows(Some("2"), "1", false)[0], ("Version", "2"));
+        assert_eq!(version_rows(Some("2"), "3", true), [("Installed", "2"), ("Available", "3")]);
+        assert_eq!(version_rows(Some(""), "3", true)[1], ("Available", "3"));
+        assert_eq!(version_rows(None, "2", false)[0], ("Version", "2"));
+    }
 
     #[test]
     fn compact_versions_preserve_prerelease_labels() {

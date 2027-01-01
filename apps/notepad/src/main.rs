@@ -10,6 +10,7 @@ use alloc::string::String;
 use anyos_std::i18n;
 use anyui::Widget;
 use libanyui_client as anyui;
+use librtf::plain::{self, Encoding, Plain};
 
 anyos_std::entry!(main);
 
@@ -20,10 +21,14 @@ anyos_std::entry!(main);
 struct AppState {
     editor: anyui::TextEditor,
     status_cursor: anyui::Label,
+    status_encoding: anyui::Label,
     find_bar: anyui::FindBar,
     line_numbers: bool,
     menu: Option<anyui::MenuBar>,
     file_path: String,
+    /// How the file was written. Saving keeps it.
+    encoding: Encoding,
+    windows_lines: bool,
     modified: bool,
     win: anyui::Window,
 }
@@ -54,15 +59,7 @@ fn main() {
     let raw_args = anyos_std::process::args(&mut args_buf);
     let arg_path = raw_args.trim();
 
-    // Determine initial file path and content
-    let (initial_path, initial_content) = if !arg_path.is_empty() {
-        let content = anyos_std::fs::read_to_vec(arg_path).ok();
-        (String::from(arg_path), content)
-    } else {
-        (String::new(), None)
-    };
-
-    let title = make_title(&initial_path, false);
+    let title = make_title("", false);
 
     let win = anyui::Window::new(&title, -1, -1, 760, 540);
     win.set_min_size(360, 240);
@@ -86,7 +83,8 @@ fn main() {
 
     // ── Status bar ──
     let status_bar = anyui::bars::status_bar(&win);
-    anyui::bars::status_text(&status_bar, anyui::DOCK_RIGHT, 60, anyui::TEXT_ALIGN_RIGHT).set_text("UTF-8");
+    let status_encoding = anyui::bars::status_text(&status_bar, anyui::DOCK_RIGHT, 110, anyui::TEXT_ALIGN_RIGHT);
+    status_encoding.set_text(encoding_name(Encoding::Utf8));
     let status_cursor = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 300, anyui::TEXT_ALIGN_LEFT);
 
     // ── Text ──
@@ -108,9 +106,6 @@ fn main() {
     // A page of text has no marked line: a colour without opacity, as 0 is
     // the usual one.
     editor.set_palette([0, 0, 0, 1, 0]);
-    if let Some(ref data) = initial_content {
-        editor.set_text_bytes(data);
-    }
     page.add(&editor);
     find_bar.attach(Some(&editor));
 
@@ -119,10 +114,13 @@ fn main() {
         APP = Some(AppState {
             editor,
             status_cursor,
+            status_encoding,
             find_bar,
             line_numbers: false,
             menu: None,
-            file_path: initial_path,
+            file_path: String::new(),
+            encoding: Encoding::Utf8,
+            windows_lines: false,
             modified: false,
             win,
         });
@@ -233,6 +231,9 @@ fn main() {
     //  Run event loop
     // ════════════════════════════════════════════════════════════════
 
+    if !arg_path.is_empty() {
+        open_at_start(arg_path);
+    }
     editor.focus();
     anyui::run();
 }
@@ -283,26 +284,63 @@ fn unless_unsaved(then: impl FnOnce() + 'static) {
     );
 }
 
-fn show(path: String, data: &[u8]) {
+fn show(path: String, plain: Plain) {
     let s = app();
-    s.editor.set_text_bytes(data);
+    s.editor.set_text_bytes(plain.text.as_bytes());
     s.file_path = path;
+    s.windows_lines = plain.windows_lines;
     s.modified = false;
+    set_encoding(plain.encoding);
     update_title(s);
 }
 
+fn set_encoding(encoding: Encoding) {
+    let s = app();
+    s.encoding = encoding;
+    s.status_encoding.set_text(encoding_name(encoding));
+}
+
+fn encoding_name(encoding: Encoding) -> &'static str {
+    match encoding {
+        Encoding::Utf8 | Encoding::Utf8Mark => "UTF-8",
+        Encoding::Utf16Little | Encoding::Utf16Big => "UTF-16",
+        Encoding::Western => "Windows-1252",
+    }
+}
+
 fn new_file() {
-    unless_unsaved(|| show(String::new(), b""));
+    unless_unsaved(|| show(String::new(), Plain::default()));
 }
 
 fn open_file() {
     unless_unsaved(|| {
         let Some(path) = anyui::FileDialog::open_file() else { return };
         match anyos_std::fs::read_to_vec(&path) {
-            Ok(data) => show(path, &data),
+            Ok(data) => show_data(path, &data),
             Err(_) => complain("Could not read the selected file"),
         }
     });
+}
+
+/// A file that does not exist yet is made by saving. One that cannot be read
+/// is not shown as an empty text, which saving would put in its place.
+fn open_at_start(path: &str) {
+    match anyos_std::fs::read_to_vec(path) {
+        Ok(data) => show_data(String::from(path), &data),
+        Err(anyos_std::error::Error::NotFound) => show(String::from(path), Plain::default()),
+        Err(_) => complain("Could not read the selected file"),
+    }
+}
+
+/// A file that is no text stays closed: saving it would damage it.
+fn show_data(path: String, data: &[u8]) {
+    match plain::read(data) {
+        Some(plain) => show(path, plain),
+        None => {
+            let text = i18n::tf("{} is no document that {} can open.", &[&basename(&path), &"Notepad"]);
+            anyui::MessageBox::show(anyui::MessageBoxType::Alert, &text, None);
+        }
+    }
 }
 
 fn complain(text: &str) {
@@ -331,12 +369,18 @@ fn save_as() {
 
 fn save_to(path: String) {
     let s = app();
-    let Some(data) = s.editor.text_bytes() else { return complain("Could not save the file") };
+    let text = s.editor.text_bytes().and_then(|bytes| String::from_utf8(bytes).ok());
+    let Some(text) = text else { return complain("Could not save the file") };
+    let data = plain::write(&Plain { text, encoding: s.encoding, windows_lines: s.windows_lines });
     if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
         return complain(error.save_message());
     }
     s.file_path = path;
     s.modified = false;
+    // Letters that Windows-1252 does not have made the file UTF-8.
+    if s.encoding == Encoding::Western && core::str::from_utf8(&data).is_ok() {
+        set_encoding(Encoding::Utf8);
+    }
     update_title(s);
 }
 

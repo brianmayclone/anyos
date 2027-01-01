@@ -18,6 +18,16 @@ libconf_schema = { path = "../../../libs/libconf_schema" }
 libdevices = { path = "../../../libs/libdevices" }
 libpixel = { path = "../../../libs/libpixel" }
 
+[build-dependencies]
+gpu_shader_build = { path = "../../../libs/libgl/shader-build" }
+
 [profile.dev]
 panic = "abort"
 opt-level = 2
+
+[features]
+desktop-proof = ["dep:png_write"]
+
+[dependencies.png_write]
+path = "../../../libs/libimage/png-write"
+optional = true

@@ -28,20 +28,24 @@ uintptr_t K FindFirstFileW(const W *, void *);
 int K FindClose(uintptr_t);
 
 static const int64_t seconds[] = {946684800, 1709251198};
+static const int64_t accessed[] = {2208988800LL, 2208988802LL};
 
 static void set_times(void) {
     for (unsigned i = 0; i < 2; ++i) {
         const W *path = i ? L"C:\\enum\\b.dat" : L"C:\\enum\\a.dat";
         uint64_t ticks = (seconds[i] + 11644473600LL) * 10000000ULL;
+        uint64_t access = (accessed[i] + 11644473600LL) * 10000000ULL;
         uintptr_t h = CreateFileW(path, 0x40000000, 0, 0, 3, 0, 0);
         CHECK(h != UINTPTR_MAX);
-        CHECK(SetFileTime(h, 0, 0, &ticks));
+        CHECK(SetFileTime(h, 0, &access, &ticks));
         CHECK(CloseHandle(h));
         // A wildcard reads directory entries, unlike stat on an exact path.
         unsigned data[148];
         h = FindFirstFileW(i ? L"C:\\enum\\b.*" : L"C:\\enum\\a.*", data);
         CHECK(h != UINTPTR_MAX);
-        CHECK(!(data[1] | data[2] | data[3] | data[4]));
+        // The write time stands in for creation.
+        CHECK((((uint64_t)data[2] << 32) | data[1]) == ticks);
+        CHECK((((uint64_t)data[4] << 32) | data[3]) == access);
         CHECK((((uint64_t)data[6] << 32) | data[5]) == ticks);
         CHECK(FindClose(h));
     }
@@ -65,7 +69,7 @@ static unsigned inspect(int wide, int small) {
 #ifdef CHECK_TIMES
     int64_t times[3];
     __builtin_memcpy(times, record + 8, sizeof times);
-    CHECK(times[0] == -1 && times[1] == -1);
+    CHECK(times[0] == seconds[index] && times[1] == accessed[index]);
     CHECK(times[2] == seconds[index]);
 #endif
     uint64_t size = 0;

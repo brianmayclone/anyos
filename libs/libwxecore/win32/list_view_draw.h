@@ -5,7 +5,7 @@
 // A view shows lines of items: rows in a report, rows of icons, or columns.
 typedef struct {
     int view, head, width, height; // without the header and the scroll bars
-    int cell_width, cell_height, per_line, lines, page, total_width, bar_right, bar_below;
+    int cell_width, cell_height, label_top, per_line, lines, page, total_width, bar_right, bar_below;
 } Layout;
 typedef struct { int x, y, width, height; } Area;
 
@@ -17,10 +17,11 @@ static int small_size(const List *t, int *height) {
 }
 static void measure(uintptr_t h, List *t) {
     int high;
-    text_width(t->font, (const u16 *)L"Xg", &t->line);
-    if (t->line <= 0) t->line = 16;
+    text_width(control_font(t->scale, t->font), (const u16 *)L"Xg", &t->line);
+    if (t->line <= 0) t->line = control_px(t->scale, 16);
     small_size(t, &high);
-    t->height = t->line + 3 > high + 1 ? t->line + 3 : high + 1;
+    const int text = t->line + control_px(t->scale, 3), icon = high + control_px(t->scale, 1);
+    t->height = text > icon ? text : icon;
     if (style_of(h) & LVS_OWNERDRAW) {
         struct { u32 type, id, item, width, height; uintptr_t data; } size = {102, (u32)GetWindowLongPtrW(h, -12), 0, 0, t->height, 0};
         SendMessageW(GetWindowLongPtrW(h, -8), 0x2c, size.id, (uintptr_t)&size); // WM_MEASUREITEM
@@ -34,7 +35,7 @@ static int widest_text(uintptr_t h, int sub) {
         const List *t = list_of(h);
         Shown s;
         if (!t || i >= t->count || !look_up(h, i, sub, &s, buffer)) break;
-        const int width = text_width(t->font, s.text, NULL) + (sub ? 0 : s.indent * small_size(t, NULL));
+        const int width = text_width(control_font(t->scale, t->font), s.text, NULL) + (sub ? 0 : s.indent * small_size(t, NULL));
         if (width > widest) widest = width;
     }
     return widest;
@@ -51,7 +52,7 @@ static Layout layout(uintptr_t h, List *t) {
     int r[4] = {0};
     GetClientRect(h, r);
     Layout a = {.view = view_of(h, t), .width = r[2], .per_line = 1};
-    a.head = header_shown(h, t) ? t->line + 8 : 0;
+    a.head = header_shown(h, t) ? header_height(t->scale, t->line) : 0;
     a.height = r[3] - a.head;
     a.cell_height = t->height;
     if (a.view == VIEW_REPORT) {
@@ -62,10 +63,11 @@ static Layout layout(uintptr_t h, List *t) {
     } else if (a.view == VIEW_ICON) {
         int wide = 32, high = 32;
         if (t->images) ImageList_GetIconSize(t->images, &wide, &high);
-        a.cell_width = t->spacing_x > 0 ? t->spacing_x : wide + 48;
-        a.cell_height = t->spacing_y > 0 ? t->spacing_y : high + 2 * t->line + 10;
+        a.label_top = high + control_px(t->scale, 5);
+        a.cell_width = t->spacing_x > 0 ? t->spacing_x : wide + control_px(t->scale, 48);
+        a.cell_height = t->spacing_y > 0 ? t->spacing_y : high + 2 * t->line + control_px(t->scale, 10);
     } else {
-        if (!t->cell_width) t->cell_width = widest_text(h, 0) + small_size(t, NULL) + checks(t) + 4 * TEXT_MARGIN;
+        if (!t->cell_width) t->cell_width = widest_text(h, 0) + small_size(t, NULL) + checks(t) + 4 * control_px(t->scale, TEXT_MARGIN);
         a.cell_width = t->cell_width;
     }
     if (a.view == VIEW_LIST) {
@@ -120,7 +122,7 @@ static void place_header(uintptr_t h, List *t) {
 // The parts in front of a label. A part that is missing has no width.
 typedef struct { int state, icon, label; } Parts;
 static Parts parts_of(const List *t, int x, int indent) {
-    Parts p = {.state = x + 2 + indent * small_size(t, NULL)};
+    Parts p = {.state = x + control_px(t->scale, 2) + indent * small_size(t, NULL)};
     p.icon = p.state + checks(t);
     p.label = p.icon + small_size(t, NULL);
     return p;
@@ -208,17 +210,17 @@ static __declspec(noinline) int draw_item(uintptr_t h, const Sheet *s, const Lay
             int wide = 32;
             high = 32;
             if (t->images && ImageList_GetIconSize(t->images, &wide, &high) && v.image >= 0)
-                ImageList_Draw(t->images, v.image, s->dc, x + (width - wide) / 2, c.y + 2, 1);
-            int label = text_width(t->font, v.text, NULL) + 2 * TEXT_MARGIN;
+                ImageList_Draw(t->images, v.image, s->dc, x + (width - wide) / 2, c.y + control_px(t->scale, 2), 1);
+            int label = text_width(control_font(t->scale, t->font), v.text, NULL) + 2 * control_px(t->scale, TEXT_MARGIN);
             if (label > width - 4) label = width - 4;
-            const Area l = {x + (width - label) / 2, c.y + high + 5, label, t->line + 2};
+            const Area l = {x + (width - label) / 2, c.y + a->label_top, label, t->line + control_px(t->scale, 2)};
             if (lit) box(s->dc, l.x, l.y, l.width, l.height, lit_back);
             int r[] = {l.x + 2, l.y, l.x + l.width - 2, l.y + l.height};
             DrawTextW(s->dc, v.text, -1, r, DRAW_LINE | 1);
             if (state & LVIS_FOCUSED && focus) draw_focus(s->dc, l, n.text);
             continue;
         }
-        int from = x + TEXT_MARGIN;
+        int from = x + control_px(t->scale, TEXT_MARGIN);
         if (!sub) {
             const Parts p = parts_of(t, x, v.indent);
             const int check = v.state >> 12 & 15;
@@ -227,17 +229,17 @@ static __declspec(noinline) int draw_item(uintptr_t h, const Sheet *s, const Lay
             small_size(t, &high);
             if (high && v.image >= 0 && p.label <= right) ImageList_Draw(t->small_images, v.image, s->dc, p.icon, middle - high / 2, 1);
             from = p.label;
-            int label = text_width(t->font, v.text, NULL) + 2 * TEXT_MARGIN;
+            int label = text_width(control_font(t->scale, t->font), v.text, NULL) + 2 * control_px(t->scale, TEXT_MARGIN);
             if (from + label > right) label = right - from;
             const Area l = {full ? c.x : from, c.y, full ? c.width : label, c.height};
             if (lit && !full) box(s->dc, l.x, l.y, l.width, l.height, lit_back);
             if (state & LVIS_FOCUSED && focus && !lit) draw_focus(s->dc, l, GetSysColor(COLOR_LINE));
-            from += TEXT_MARGIN;
+            from += control_px(t->scale, TEXT_MARGIN);
         } else if (v.image >= 0 && t->extended & 2 && small_size(t, &high)) { // LVS_EX_SUBITEMIMAGES
             ImageList_Draw(t->small_images, v.image, s->dc, from, middle - high / 2, 1);
             from += small_size(t, NULL) + 2;
         }
-        int r[] = {from, c.y, right - 2, c.y + c.height};
+        int r[] = {from, c.y, right - control_px(t->scale, 2), c.y + c.height};
         const int format = report && sub ? t->columns[sub].format & 3 : 0; // right 1, centred 2
         if (r[0] < r[2] && v.text[0]) DrawTextW(s->dc, v.text, -1, r, DRAW_LINE | (format == 1 ? 2 : format == 2 ? 1 : 0));
     }
@@ -253,9 +255,12 @@ static void draw_bar(uintptr_t dc, int across, int length, int upright, int posi
 static void draw(uintptr_t h, uintptr_t target) {
     List *t = list_of(h);
     Sheet s;
-    if (!open_sheet(&s, h, target, t->font)) return;
+    if (!open_sheet(&s, h, target, control_font(t->scale, t->font))) return;
+    uintptr_t pending = 0;
+    ControlScale *scale = &t->scale;
+    const int outer = begin_control_paint(scale, &pending);
     const Layout a = layout(h, t);
-    if (!(t = list_of(h))) { close_sheet(&s); return; }
+    if (!(t = list_of(h))) goto done;
     const u32 back = t->back_color == DEFAULT_COLOR ? GetSysColor(COLOR_WINDOW) : t->back_color, line = GetSysColor(COLOR_FACE);
     box(s.dc, 0, 0, s.width, s.height, back);
     DrawNotice n = {.stage = STAGE_LIST, .dc = s.dc, .r = {0, 0, s.width, s.height}, .text = t->text_color, .back = back};
@@ -287,5 +292,7 @@ static void draw(uintptr_t h, uintptr_t target) {
         if (a.view == VIEW_LIST) draw_bar(s.dc, s.height - BAR, a.width, 0, t->top, a.page, a.lines);
         else draw_bar(s.dc, s.height - BAR, a.width, 0, t->left, a.width, a.total_width);
     }
+done:
     close_sheet(&s);
+    if (outer) finish_control_paint(pending ? NULL : scale, pending);
 }

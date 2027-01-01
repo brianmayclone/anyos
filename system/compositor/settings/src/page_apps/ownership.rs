@@ -3,18 +3,6 @@
 use alloc::string::String;
 use anyos_std::json::Value;
 
-/// Match the metadata written by the Windows start menu publisher.
-/// A program ID alone does not establish that the bundle is a launcher.
-pub(super) fn windows_launcher(id: &str, info: &str) -> bool {
-    let field = |key| info.lines().find_map(|line| line.strip_prefix(key));
-    id.strip_prefix("org.wxe.")
-        .is_some_and(|suffix| !suffix.is_empty())
-        && field("exec=") == Some("Launch")
-        && field("wxe_link=")
-            .and_then(|path| path.rsplit_once('.'))
-            .is_some_and(|(stem, ext)| !stem.trim().is_empty() && ext.eq_ignore_ascii_case("lnk"))
-}
-
 /// The package a program was installed with, from the records of apkg.
 pub(super) fn owning_package(records: &Value, bundle: &str) -> Option<String> {
     let owner = records["packages"]

@@ -82,7 +82,7 @@ timeout "$TIMEOUT" qemu-system-x86_64 \
     -device ich9-ahci,id=ahci0 \
     -drive id=disk0,file="$IMG",format=raw,if=none \
     -device ide-hd,drive=disk0,bus=ahci0.0 \
-    -m 1024M -smp 4 \
+    -m "${KUNIT_MEMORY:-1024}M" -smp 4 \
     -display none -serial file:"$LOG" \
     -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
     -no-reboot >/dev/null 2>&1

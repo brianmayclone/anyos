@@ -25,6 +25,11 @@ pub(crate) fn same_native_path(original: &str, mapped: &str) -> bool {
         (Some(a), Some(b)) if a == b)
 }
 
+/// Whether this is on drive C:, but not in the profile of an account.
+pub(super) fn programs(folder: &str) -> bool {
+    on_drive(folder).is_some_and(|rest| rest.split('/').find(|name| !name.is_empty()).is_some_and(|top| !top.eq_ignore_ascii_case("Users")))
+}
+
 fn account_of(uid: u16) -> Option<Account> {
     if uid == 0 {
         return Account::new(0, "");
@@ -84,6 +89,18 @@ pub(super) fn editable(folder: &str) -> bool {
     on_drive(folder).is_some() || below("/Volumes") || account().is_some_and(|a| {
         below(a.home()) || folder.eq_ignore_ascii_case(a.home())
     })
+}
+
+/// Whether this is a file of an installed driver package. Only the system
+/// writes there, see `docs/windows-drivers.md`.
+pub(crate) fn of_a_driver(path: &str) -> bool {
+    const PACKAGES: &str = "/System/Drivers/nt/";
+    path.get(..PACKAGES.len()).is_some_and(|start| start.eq_ignore_ascii_case(PACKAGES))
+}
+
+/// Whether programs may load a library from this path.
+pub(super) fn loadable(path: &str) -> bool {
+    editable(path) || of_a_driver(path)
 }
 
 /// Whether this is one of the six folders itself, which stay where they are.

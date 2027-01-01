@@ -1,3 +1,4 @@
+mod slave;
 use super::*;
 use crate::fs::{permissions::posix, vfs::tmpfs};
 
@@ -890,11 +891,10 @@ pub(super) fn linux_getcwd(buf_ptr: u64, buf_size: u64) -> u64 {
     if mounts::current().is_some() && linux_absolute_path(".").starts_with(mounts::STACK) {
         return linux_err(ENOENT);
     }
-    let ret = handlers::sys_getcwd(buf_ptr, buf_size as u32);
-    if ret == u32::MAX {
-        linux_err(EINVAL)
-    } else {
-        ret as u64 + 1
+    match handlers::sys_getcwd(buf_ptr, buf_size as u32) {
+        u32::MAX => linux_err(EINVAL),
+        error if (error as i32) < 0 => linux_err(-(error as i32)),
+        len => len as u64 + 1,
     }
 }
 
@@ -1161,6 +1161,7 @@ fn linux_renameat_impl(
         Ok(()) => {
             change.commit();
             socket::unix::covered(&new_path);
+            socket::unix::moved_folder(&old_path, &new_path);
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
             replaced.keep();
@@ -1420,6 +1421,7 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
     let _names = NameChange::begin(&[path, &resolved]);
     match crate::fs::vfs::mkdir_with_mode(&resolved, Some(creation_mode(mode, true))) {
         Ok(()) => {
+            socket::unix::new_folder(&resolved);
             linux_resolve_cache_invalidate_path(path);
             if resolved != path {
                 linux_resolve_cache_invalidate_path(&resolved);
@@ -1511,7 +1513,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
     if let Some(result) = fifo::unlink(path, remove_dir) {
         return result;
     }
-    if remove_dir && fifo::busy(path) {
+    if remove_dir && (fifo::busy(path) || !socket::unix::children(path).is_empty()) {
         return linux_err(39); // ENOTEMPTY
     }
     let regular = match crate::fs::vfs::lstat(path) {
@@ -1739,6 +1741,9 @@ fn settable_mode(mode: u64, gid: u16) -> u64 {
 }
 
 pub(super) fn linux_change_mode(path: &str, mode: u64) -> u64 {
+    if let Some(id) = ptmx::slave_id(path) {
+        return slave::chmod(path, id, mode);
+    }
     let path = match linux_resolve_translated_path(path, true, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -1889,6 +1894,9 @@ pub(super) fn linux_chown(path_ptr: u64, uid: u32, gid: u32, follow: bool) -> u6
 }
 
 fn chown_path(path: &str, uid: u32, gid: u32, follow: bool) -> u64 {
+    if let Some(id) = ptmx::slave_id(path) {
+        return slave::chown(path, id, uid, gid);
+    }
     match linux_resolve_translated_path(path, follow, false) {
         Ok(path) => linux_chown_translated(&path, uid, gid),
         Err(errno) => linux_err(errno),
@@ -1955,6 +1963,10 @@ struct Owner {
 /// Only CAP_CHOWN gives files away. An owner can choose one of their groups.
 /// `None`: the file already has these IDs.
 fn new_owner(st: Owner, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
+    checked_owner(st, visible_owner(st.uid) as u16, uid, gid)
+}
+
+fn checked_owner(st: Owner, owner: u16, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
     use crate::task::{linux_identity::{CAP_CHOWN, OVERFLOW}, scheduler};
     let (caller, group) = (scheduler::current_thread_uid(), scheduler::current_thread_gid());
     // Owners are stored with 16 bits. As on such file systems under Linux, a
@@ -1970,7 +1982,6 @@ fn new_owner(st: Owner, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
             Err(_) => Ok(OVERFLOW),
         },
     };
-    let owner = visible_owner(st.uid) as u16;
     let new = (
         wanted(uid, owner, namespace::shown_id(current_linux_id(true), true), caller)?,
         wanted(gid, st.gid, namespace::shown_id(current_linux_id(false), false), group)?,

@@ -142,7 +142,7 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
     if ((uintptr_t)hwnd == DESKTOP_WINDOW) source = DESKTOP_CLASS;
     else if (atom == 0x82) source = L"Static";
     else if (index < COUNT && classes[index].wc.proc) source = classes[index].name;
-    static const u16 own_static[] = L"WxeStatic"; // without a parent, see static_box.c
+    static const u16 own_static[] = L"WxeStatic"; // see own_static_box
     if (source && !__builtin_memcmp(source, own_static, sizeof own_static)) source = L"Static";
 #ifndef _M_IX86
     static const u16 dialog[] = L"WXE64Dialog"; // see dialog_atom
@@ -155,11 +155,9 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
         }
     }
     unlock();
-#ifndef _M_IX86
     extern int wxe_peer_class(uintptr_t, u16 *);
     if (!length && wxe_peer_class((uintptr_t)hwnd, name))
         while (length < 255 && name[length]) ++length;
-#endif
     if (!length) {
         SetLastError(1400);
         return 0;

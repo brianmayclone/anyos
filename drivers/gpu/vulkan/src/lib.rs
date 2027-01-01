@@ -15,6 +15,7 @@ mod frame;
 mod images;
 mod memory;
 mod passes;
+pub mod place;
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
@@ -190,6 +191,22 @@ static ONLY_CARD: AtomicBool = AtomicBool::new(false);
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_only_card_v1(yes: u32) {
     ONLY_CARD.store(yes != 0, Ordering::Relaxed);
+}
+
+/// The card that the open device really belongs to: 1, and its place as in
+/// `AdapterInfo::bdf` at `bdf`. 0 if there is no device, if the processor draws or if
+/// nobody knows, and then nothing is written. Place 0 is a valid one.
+///
+/// # Safety
+/// `bdf` is zero or can be written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drv_card_v1(bdf: *mut u16) -> u32 {
+    let Some(place) = gl().and_then(|gl| gl.card.place) else { return 0 };
+    if bdf.is_null() {
+        return 0;
+    }
+    bdf.write(place);
+    1
 }
 
 #[unsafe(no_mangle)]

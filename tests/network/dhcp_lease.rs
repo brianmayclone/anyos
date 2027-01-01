@@ -27,6 +27,7 @@ mod sync {
 mod arch {
     pub mod hal {
         pub fn timer_current_ticks() -> u32 { crate::TICKS.fetch_add(1, crate::SeqCst) }
+        pub fn timer_frequency_hz() -> u64 { 1000 }
     }
 }
 static TICKS: AtomicU32 = AtomicU32::new(0);

@@ -92,8 +92,7 @@ pub(super) fn listener(pd: u64, nr: u32, hwnd: u64) -> Result<u64, u32> {
         return Ok(sequence as u64);
     }
     let watch = if hwnd >= HELPER_BASE {
-        p.helper_windows.get_mut((hwnd - HELPER_BASE) as usize)
-            .and_then(Option::as_mut)
+        helper_mut(&mut p.helper_windows, hwnd)
             .map(|w| &mut w.clipboard_seen)
     } else if hwnd >= 0x4000_0000 {
         p.ui.children.iter_mut().find(|child| child.hwnd as u64 == hwnd)
@@ -131,10 +130,9 @@ pub(super) fn poll(pd: u64, session: u32, ptr: u64) -> Option<u64> {
     let children = p.ui.children.iter_mut()
         .filter(|w| w.owner == owner)
         .map(|w| (w.hwnd, &mut w.clipboard_seen));
-    let helpers = p.helper_windows.iter_mut().enumerate().filter_map(|(i, slot)| {
-        let w = slot.as_mut().filter(|w| w.owner == owner)?;
-        Some((HELPER_BASE as u32 + i as u32, &mut w.clipboard_seen))
-    });
+    let helpers = p.helper_windows.iter_mut().flatten()
+        .filter(|w| w.owner == owner)
+        .map(|w| (w.handle as u32, &mut w.clipboard_seen));
     let hwnd = roots.chain(children).chain(helpers).find_map(|(hwnd, seen)| {
         let last = seen.as_mut()?;
         if *last == current { return None; }

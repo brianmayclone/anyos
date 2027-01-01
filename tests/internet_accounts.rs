@@ -16,6 +16,9 @@ pub mod i18n {
     pub fn lang() -> &'static str {
         "de"
     }
+    pub fn day_of_month(day: u32) -> String {
+        day.to_string()
+    }
 }
 /// The part of the system that reads and stores the time zone
 pub mod fs {

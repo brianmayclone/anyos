@@ -16,6 +16,7 @@ fn entries() -> Vec<DirEntry> {
             continue;
         }
         list.push(DirEntry {
+            atime: 0,
             mtime_nsec: 0,
             dos_attrs: 0,
             mtime: 0,

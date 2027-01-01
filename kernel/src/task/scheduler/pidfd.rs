@@ -3,6 +3,7 @@
 use super::{priority::translate_pid, Scheduler, SCHEDULER};
 use crate::task::thread::{Thread, ThreadState};
 
+#[derive(Clone, Copy)]
 pub(crate) struct Target {
     tid: u32,
     serial: u64,
@@ -59,9 +60,27 @@ fn has_status(t: &Thread) -> bool {
 }
 
 impl Target {
+    /// Compare under the scheduler lock on every wait, including after wakeup.
+    /// A process survives exec by a worker, an individual thread does not.
+    pub(super) fn matches_child(&self, t: &Thread) -> bool {
+        if self.thread_only {
+            t.task_serial == self.serial
+        } else {
+            t.process_serial == self.serial
+        }
+    }
+
     pub(crate) fn state(&self) -> State {
         let guard = SCHEDULER.lock();
         guard.as_ref().map_or(State::Reaped, |s| self.observe(s))
+    }
+
+    /// Even a thread descriptor for the leader waits for the process status.
+    /// The caller already matched the descriptor and checked parenthood.
+    pub(super) fn child_still_live(sched: &Scheduler, leader: &Thread) -> bool {
+        sched.threads.iter().any(|t| {
+            t.process_serial == leader.process_serial && t.state != ThreadState::Terminated
+        })
     }
 
     fn observe(&self, sched: &Scheduler) -> State {
@@ -135,7 +154,15 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         matches!(thread.observe(&sched), State::Exited),
         "leader stopped",
     );
+    ctx.expect_true(
+        thread.matches_child(&sched.threads[a]) && Target::child_still_live(&sched, &sched.threads[a]),
+        "thread descriptor cannot reap a leader with a live worker",
+    );
     sched.threads[b].state.set(ThreadState::Terminated);
+    ctx.expect_true(
+        !Target::child_still_live(&sched, &sched.threads[a]),
+        "leader status available after last worker",
+    );
     ctx.expect_true(
         matches!(process.observe(&sched), State::Exited),
         "group stopped",
@@ -158,6 +185,9 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         "recycled TID",
     );
 
+    ctx.expect_true(!process.matches_child(&sched.threads[a]), "wait rejects reused PID");
+    ctx.expect_true(!thread.matches_child(&sched.threads[a]), "wait rejects reused TID");
+
     // Independent process: a live worker execs while the old leader retires.
     let mut old = make(ThreadState::Blocked, 0, 0);
     let group = Target {
@@ -176,6 +206,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     let active = sched.threads.len();
     sched.threads.push(replacement);
     sched.threads[active].pd_shared = false;
+    ctx.expect_true(group.matches_child(&sched.threads[active]), "wait follows exec");
     ctx.expect_true(matches!(group.observe(&sched), State::Live), "worker exec");
     sched.threads[active].state.set(ThreadState::Terminated);
     sched.threads[active].exit_code = Some(0);

@@ -39,4 +39,5 @@ Object *dx_factory_of(DxBackend *backend);
 Hr dx_adapter_query(Object *o, const Guid *iid, void **out);
 Hr dx_adapter_desc1(DxBackend *backend, AdapterDesc1 *out);
 const AdapterDesc *dx_venus_adapter(unsigned index);
+DxBackend *dx_first_venus(void);
 uint64_t wxe_display_luid(void);

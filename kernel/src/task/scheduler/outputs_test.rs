@@ -1,4 +1,4 @@
-//! A program gets the files its creator chose for output and errors, no other.
+//! A program gets the files its creator chose for standard streams, no other.
 use super::InheritedFiles;
 use crate::fs::fd_table::FdKind;
 use crate::fs::file::FileFlags;
@@ -17,15 +17,16 @@ fn open(name: &str, flags: FileFlags) -> Result<(u32, u32), FsError> {
     Ok((fd, id))
 }
 
-fn run() -> Result<[bool; 7], FsError> {
+fn run() -> Result<[bool; 10], FsError> {
     let tty = [FdKind::Tty; 3];
     let (out, out_id) = open("out", CREATE)?;
     let (log, log_id) = open("log", APPEND)?;
-    let (source, _) = open("out", READ)?;
+    let (source, source_id) = open("out", READ)?;
+    let (writer, _) = open("writer", FileFlags { read: false, ..CREATE })?;
 
-    let given = |files: [Option<u32>; 2]| -> Option<[FdKind; 3]> {
-        let held = InheritedFiles::outputs(files)?;
-        let files = InheritedFiles::with_outputs(tty, held.output_files());
+    let given = |files: [Option<u32>; 3]| -> Option<[FdKind; 3]> {
+        let held = InheritedFiles::stdio_files(files)?;
+        let files = InheritedFiles::with_files(tty, held.file_ids());
         let table = files.0.as_ref()?;
         (table.iter_open().count() == 3).then(|| [0, 1, 2].map(|fd| table.get(fd).map_or(FdKind::None, |entry| entry.kind)))
     };
@@ -36,29 +37,38 @@ fn run() -> Result<[bool; 7], FsError> {
             _ => false,
         })
     });
-    let two = is(given([Some(out), Some(log)]), [None, Some(out_id), Some(log_id)]);
-    let one = is(given([None, Some(log)]), [None, None, Some(log_id)]);
-    let same = is(given([Some(out), Some(out)]), [None, Some(out_id), Some(out_id)]);
-    let reader = given([Some(source), None]).is_none() && given([Some(out), Some(source)]).is_none();
-    let missing = given([Some(4000), None]).is_none();
+    let two = is(given([None, Some(out), Some(log)]), [None, Some(out_id), Some(log_id)]);
+    let one = is(given([None, None, Some(log)]), [None, None, Some(log_id)]);
+    let same = is(given([None, Some(out), Some(out)]), [None, Some(out_id), Some(out_id)]);
+    let reader = given([None, Some(source), None]).is_none() && given([None, Some(out), Some(source)]).is_none();
+    let missing = given([None, Some(4000), None]).is_none();
+    let input = is(given([Some(source), None, None]), [Some(source_id), None, None]);
+    let writer_refused = given([Some(writer), None, None]).is_none() && given([Some(4000), None, None]).is_none();
     // A shell whose own errors go to a file starts `program > out`.
-    let mut own = crate::task::loader::SpawnStdio { files: [None, Some(log_id)], ..crate::task::loader::SpawnStdio::NONE };
-    own.choose_files([Some(out_id), None]);
-    let kept = own.files == [Some(out_id), Some(log_id)];
+    let mut own = crate::task::loader::SpawnStdio {
+        stdin_pipe: 42,
+        files: [None, None, Some(log_id)],
+        ..crate::task::loader::SpawnStdio::NONE
+    };
+    own.choose_files([None, Some(out_id), None]);
+    let kept = own.files == [None, Some(out_id), Some(log_id)] && own.stdin_pipe == 42;
+    own.choose_files([Some(source_id), None, None]);
+    let replaced = own.files == [Some(source_id), Some(out_id), Some(log_id)] && own.stdin_pipe == 0;
 
     // Somebody closes the file after the check, before the program has it.
-    let held = InheritedFiles::outputs([Some(out), None]);
-    for fd in [out, log, source] {
+    let held = InheritedFiles::stdio_files([Some(source), Some(out), None]);
+    for fd in [out, log, source, writer] {
         if let Some(FdKind::File { global_id }) = scheduler::current_fd_close(fd) {
             vfs::close(global_id)?;
         }
     }
-    let program = held.as_ref().map(|held| InheritedFiles::with_outputs(tty, held.output_files()));
+    let program = held.as_ref().map(|held| InheritedFiles::with_files(tty, held.file_ids()));
     drop(held);
     let open_still = vfs::opened_for_writing(out_id)
-        && program.as_ref().is_some_and(|files| files.output_files() == [Some(out_id), None]);
+        && program.as_ref().is_some_and(|files| files.file_ids() == [Some(source_id), Some(out_id), None]);
     drop(program);
-    Ok([two, one, same, reader, missing, kept, open_still && !vfs::opened_for_writing(out_id)])
+    let closed = !vfs::opened_for_writing(out_id) && vfs::get_fd_flags(source_id).is_err();
+    Ok([two, one, same, reader, missing, kept, input, writer_refused, replaced, open_still && closed])
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -69,6 +79,9 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "a file that is open for reading is refused",
         "a descriptor that is not open is refused",
         "a file for the output leaves the errors where they went",
+        "stdin alone can come from a file",
+        "write-only and missing descriptors are refused for stdin",
+        "file input replaces the pipe and keeps both output files",
         "a file closed after the check still reaches the program, and closes with it",
     ];
     match on_test_volume(run) {

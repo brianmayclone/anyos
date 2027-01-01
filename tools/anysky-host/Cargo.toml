@@ -1,0 +1,20 @@
+[package]
+name = "anysky-host"
+version = "0.1.0"
+edition = "2021"
+description = "Plays, draws and tests anySky on Linux, without anyOS"
+
+[dependencies]
+libanysky = { path = "../../libs/libanysky" }
+libfont = { path = "../../libs/libfont", features = ["host"], default-features = false }
+libfont_client = { path = "../../libs/libfont_client", features = ["host"] }
+glow = "0.13"
+khronos-egl = { version = "6", features = ["dynamic"] }
+minifb = "0.28"
+png = "0.18"
+
+[profile.dev]
+opt-level = 2
+
+# Standalone project, not part of the anyOS workspace.
+[workspace]

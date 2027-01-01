@@ -132,6 +132,7 @@ pub(super) fn render_iframe_snapshot_offthread(
     headers: &str,
     width: u32,
     height: u32,
+    scale_percent: u32,
     runs_scripts: bool,
     pool: &mut ConnPool,
 ) -> (Vec<u32>, u32, u32, usize, usize, u32, Option<alloc::boxed::Box<libwebview::WebView>>) {
@@ -147,6 +148,7 @@ pub(super) fn render_iframe_snapshot_offthread(
         scripts,
         width,
         height,
+        scale_percent,
         runs_scripts,
     );
     let render_ms = anyos_std::sys::uptime_ms().wrapping_sub(start_ms);
@@ -176,6 +178,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
         url,
         width,
         height,
+        scale_percent,
         runs_scripts,
         saves_files,
         generation,
@@ -199,7 +202,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
             script_count,
             render_ms,
             child_frame,
-        ) = render_iframe_snapshot_offthread(&url, &body, &headers, width, height, runs_scripts, pool);
+        ) = render_iframe_snapshot_offthread(&url, &body, &headers, width, height, scale_percent, runs_scripts, pool);
         surf_net_log!(
             "iframe rendered: node={} css={} scripts={} pixels={} render_ms={} src={}",
             node_id,
@@ -263,6 +266,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
                 &resp.headers,
                 width,
                 height,
+                scale_percent,
                 runs_scripts,
                 pool,
             );

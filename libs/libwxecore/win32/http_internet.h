@@ -324,6 +324,30 @@ static Handle set_request(Handle h, u32 flags, uintptr_t context) {
     finish(p, 0);
     return set_context(h, context);
 }
+// A path may come decoded from InternetCrackUrl. A space would end the target
+// in the request line, so it is sent as %20. No copy without a space.
+static int path_target(const u16 *path, u16 **out) {
+    u32 n = 0, spaces = 0;
+    *out = NULL;
+    for (; path && n < 16385 && path[n]; n++)
+        spaces += path[n] == ' ';
+    if (!spaces)
+        return 0;
+    u16 *s = *out = malloc((n + 2 * spaces + 1) * 2);
+    if (!s)
+        return 8;
+    for (u32 i = 0; i < n; i++) {
+        if (path[i] != ' ') {
+            *s++ = path[i];
+            continue;
+        }
+        *s++ = '%';
+        *s++ = '2';
+        *s++ = '0';
+    }
+    *s = 0;
+    return 0;
+}
 Handle WIN(HttpOpenRequestW, 32)
     HttpOpenRequestW(Handle h, const u16 *verb, const u16 *path, const u16 *version, const u16 *referer,
                      const u16 *const *accept, u32 flags, uintptr_t context) {
@@ -334,8 +358,14 @@ Handle WIN(HttpOpenRequestW, 32)
     for (u32 i = 0; version && *version && i < 7; i++)
         if (version[i] != known[i])
             return fail(50);
-    Handle r = WinHttpOpenRequest(h, verb && *verb ? verb : NULL, path, NULL, referer && *referer ? referer : NULL,
-                                  accept, flags & 0x800100);
+    u16 *target;
+    if (path_target(path, &target))
+        return fail(8);
+    Handle r = WinHttpOpenRequest(h, verb && *verb ? verb : NULL, target ? target : path, NULL,
+                                  referer && *referer ? referer : NULL, accept, flags & 0x800100);
+    u32 e = GetLastError();
+    free(target);
+    SetLastError(e);
     return r ? set_request(r, flags, context) : 0;
 }
 Handle WIN(HttpOpenRequestA, 32)

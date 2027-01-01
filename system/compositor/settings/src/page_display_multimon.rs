@@ -34,6 +34,8 @@ struct State {
     selected_idx: Option<usize>,
     /// Pixels of the picture for 100 units of the layout
     scale: u32,
+    /// Size in pixels that the picture was drawn for
+    drawn: (u32, u32),
     global_mode_id: u32,
     /// The buttons and the texts beside them, below the settings and "Advanced"
     apply: Vec<(u32, u32)>,
@@ -64,6 +66,7 @@ struct PendingConfirm {
     win_id: u32,
     label_id: u32,
     seconds_left: u32,
+    token: u32,
     previous_outputs: Vec<displayd::OutputConfig>,
     previous_global: displayd::GlobalConfig,
 }
@@ -370,25 +373,15 @@ fn set_status(text: &str) {
     }
 }
 
-fn apply_configs(outputs: &[displayd::OutputConfig], global: &displayd::GlobalConfig) -> bool {
-    let Some(client) = displayd::DisplaydClient::connect() else {
-        return false;
-    };
-    let mut ok = true;
-    for cfg in outputs {
-        let status = client.set_output_config(cfg);
-        if status != Some(0) {
-            anyos_std::println!("settings: display change refused: {:?}", status);
-            ok = false;
-        }
-    }
-    let status = client.set_global_config(global);
-    if status != Some(0) {
-        anyos_std::println!("settings: display mode refused: {:?}", status);
-        ok = false;
-    }
+/// Show a layout. Nothing is saved before the user keeps it.
+fn try_configs(outputs: &[displayd::OutputConfig], global: &displayd::GlobalConfig) -> Option<u32> {
+    let client = displayd::DisplaydClient::connect()?;
+    let answer = client.preview(global, outputs);
     client.disconnect();
-    ok
+    if let Err(status) = answer {
+        anyos_std::println!("settings: display change refused: {}", status);
+    }
+    answer.ok()
 }
 
 /// Keep the widgets and drag layout aligned with the actual rollback, so
@@ -425,28 +418,72 @@ fn restore_controls(outputs: &[displayd::OutputConfig], global: &displayd::Globa
     draw();
 }
 
+/// Close the question. What was shown before it, and the token of the trial.
+fn close_confirm() -> Option<PendingConfirm> {
+    let pending = st().pending_confirm.take()?;
+    ui::kill_timer(pending.timer_id);
+    ui::Window::from_id(pending.win_id).destroy();
+    Some(pending)
+}
+
 pub(crate) fn rollback_pending() {
     if unsafe { STATE.is_none() } { return; }
-    let Some(pending) = st().pending_confirm.take() else {
+    let Some(pending) = close_confirm() else {
         return;
     };
-    ui::kill_timer(pending.timer_id);
-    let restored = apply_configs(&pending.previous_outputs, &pending.previous_global);
-    ui::Window::from_id(pending.win_id).destroy();
-    if restored { restore_controls(&pending.previous_outputs, &pending.previous_global); }
-    set_status(if restored {
-        i18n::t("Display changes were reverted.")
+    if finish(|client| client.cancel(pending.token)) == Some(0) {
+        restore_controls(&pending.previous_outputs, &pending.previous_global);
+        set_status(i18n::t("Display changes were reverted."));
+    } else {
+        settle(i18n::t("Display changes were reverted."));
+    }
+}
+
+fn finish(ask: impl FnOnce(&displayd::DisplaydClient) -> Option<u32>) -> Option<u32> {
+    let client = displayd::DisplaydClient::connect()?;
+    let status = ask(&client);
+    client.disconnect();
+    status
+}
+
+/// The trial ended without a clear answer. Show the layout that displayd has
+/// saved, whichever it is, and read the page from it. `done` is only said
+/// once that layout is really there.
+fn settle(done: &str) {
+    let status = finish(|client| client.reapply_layout());
+    // With other displays than before, `follow` builds the page again.
+    if same_displays() {
+        let state = st();
+        for live in display::list(16) {
+            if let Some(info) = state.infos.iter_mut().find(|info| info.id == live.id) {
+                *info = live;
+            }
+        }
+        init_layout_x();
+        st().initial_layout_x = st().layout_x.clone();
+        restore_controls(&capture_current_configs(), &current_global_config());
+        arrange();
+        st().initial_layout_x = st().layout_x.clone();
+        draw();
+    }
+    set_status(if status == Some(0) {
+        done
     } else {
         i18n::t("Could not restore the previous display settings.")
     });
 }
 
 fn confirm_pending() {
-    let Some(pending) = st().pending_confirm.take() else {
+    let Some(pending) = close_confirm() else {
         return;
     };
-    ui::kill_timer(pending.timer_id);
-    ui::Window::from_id(pending.win_id).destroy();
+    let status = finish(|client| client.keep(pending.token));
+    if status != Some(0) {
+        anyos_std::println!("settings: display change not confirmed: {:?}", status);
+        // Without any answer it may be saved. The page then shows what is.
+        settle(if status.is_some() { i18n::t("Display changes were reverted.") } else { "" });
+        return;
+    }
     let state = st();
     state.initial_layout_x.clone_from(&state.layout_x);
     for live in display::list(16) {
@@ -468,6 +505,7 @@ extern "C" fn confirm_keep_clicked(_control_id: u32, _event_type: u32, _userdata
 }
 
 fn show_confirm_window(
+    token: u32,
     previous_outputs: Vec<displayd::OutputConfig>,
     previous_global: displayd::GlobalConfig,
 ) {
@@ -536,6 +574,7 @@ fn show_confirm_window(
         win_id: win.id(),
         label_id,
         seconds_left: 10,
+        token,
         previous_outputs,
         previous_global,
     });
@@ -567,14 +606,12 @@ fn apply_pending_settings() {
     } else if let Some(first) = st().infos.iter().find(|info| info.is_connected()) {
         global.primary_edid_hash = first.edid_hash;
     }
-    if apply_configs(&outputs, &global) {
+    if let Some(token) = try_configs(&outputs, &global) {
         set_status(i18n::t("Confirm the display change."));
-        show_confirm_window(previous_outputs, previous_global);
+        show_confirm_window(token, previous_outputs, previous_global);
     } else {
-        // Some outputs may have succeeded before a later request failed.
-        if apply_configs(&previous_outputs, &previous_global) {
-            restore_controls(&previous_outputs, &previous_global);
-        }
+        // displayd takes a layout as a whole or leaves everything as it was.
+        restore_controls(&previous_outputs, &previous_global);
         set_status(i18n::t("Could not apply display settings."));
     }
 }
@@ -625,17 +662,18 @@ fn draw() {
     }
 }
 
-/// Give the picture the pixels of the screen, so that it stays sharp. True if
-/// its size was another one before.
+/// Give the picture the pixels of the screen, so that it stays sharp. True if it
+/// has to be drawn again. It may have grown with the window by itself.
 fn fit_canvas(canvas: &ui::Canvas) -> bool {
     let scale = ui::theme::get_scale_factor().max(100);
     let (w, h) = canvas.get_size();
     let size = (ui::dpi::scale_size(w, scale), ui::dpi::scale_size(h, scale));
-    if w == 0 || (canvas.get_stride(), canvas.get_height()) == size {
+    let pixels = (canvas.get_stride(), canvas.get_height());
+    if w == 0 || (pixels == size && st().drawn == size) {
         return false;
     }
     st().scale = scale;
-    canvas.set_pixel_size(size.0, size.1)
+    pixels == size || canvas.set_pixel_size(size.0, size.1)
 }
 
 fn round_rect(canvas: &ui::Canvas, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
@@ -652,6 +690,7 @@ fn render_canvas(canvas: &ui::Canvas) {
     canvas.clear(tc.card_bg);
     let cw = canvas.get_stride() as i32;
     let ch = canvas.get_height() as i32;
+    st().drawn = (cw as u32, ch as u32);
     recalc_canvas_scale(cw, ch);
     let px = |units: i32| units * st().scale as i32 / 100;
     for (i, info) in st().infos.iter().enumerate() {
@@ -727,9 +766,10 @@ pub(crate) fn follow() -> bool {
         }
     }
     state.ticks = state.ticks.wrapping_add(1);
-    if state.ticks % 4 != 0 || state.pending_confirm.is_some() || same_displays() {
+    if state.ticks % 4 != 0 || same_displays() {
         return false;
     }
+    // This also closes an open question: its displays are others now.
     crate::invalidate_all_pages();
     true
 }
@@ -777,6 +817,7 @@ pub(crate) fn build(panel: &ui::View) {
             canvas_off_y: 0,
             selected_idx: None,
             scale: 100,
+            drawn: (0, 0),
             global_mode_id: 0,
             apply: Vec::new(),
             output_uis: Vec::new(),

@@ -1,7 +1,7 @@
 //! Settings home. The summary rows double as shortcuts to the corresponding page.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use anyos_std::i18n::t;
 use anyos_std::ui::window;
 use anyos_std::{net, sys};
@@ -46,9 +46,15 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
 
     layout::section_title(&panel, t("Quick access"));
     let quick = layout::build_auto_card(&panel);
-    let (w, h) = ui::screen_size();
     let scale = ui::theme::get_scale_factor();
-    let size = format!("{} × {}   ·   {} %", w * scale / 100, h * scale / 100, scale);
+    // The logical size is rounded, 1280 would come back as 1279 at 150 %.
+    let main = anyos_std::display::list(16).into_iter()
+        .find(|info| info.is_primary() && info.current_w > 0);
+    let (w, h) = main.map_or_else(|| {
+        let (w, h) = ui::screen_size();
+        (w * scale / 100, h * scale / 100)
+    }, |info| (info.current_w, info.current_h));
+    let size = format!("{} × {}   ·   {} %", w, h, scale);
     shortcut(&quick, BuiltinId::Display, "device-desktop", t("Display"), &size);
     layout::build_separator(&quick);
     let mut config = [0; 24];
@@ -73,13 +79,31 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     let summary = format!("{} {}   ·   {} / {} MiB", sys::cpu_count(), t("cores"), total.saturating_sub(free), total);
     shortcut(&hardware, BuiltinId::Devices, "cpu", t("CPU and memory"), &summary);
     layout::build_separator(&hardware);
-    shortcut(&hardware, BuiltinId::Devices, "devices", t("Graphics"), &window::gpu_name());
+    shortcut(&hardware, BuiltinId::Devices, "devices", t("Graphics"), &graphics());
     layout::build_separator(&hardware);
     let secs = sys::uptime() / sys::tick_hz().max(1);
-    layout::build_info_row(&hardware, t("Uptime"), &format!("{}h {}m {}s", secs / 3600, secs / 60 % 60, secs % 60), false);
+    layout::build_info_row(&hardware, t("Uptime"), &duration(secs as u64 / 60), false);
 
     parent.add(&panel);
     panel.id()
+}
+
+/// Without seconds, because the page does not count on.
+fn duration(minutes: u64) -> String {
+    let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{days} {}, {hours} h", t(if days == 1 { "day" } else { "days" })),
+    }
+}
+
+/// Cards that have really worked with the driver of their maker, otherwise what
+/// shows the desktop
+fn graphics() -> String {
+    let cards = libdevices::at_work::all();
+    let names: Vec<_> = cards.iter().filter(|c| c.done > 0).map(|c| c.name.as_str()).collect();
+    if names.is_empty() { window::gpu_name() } else { names.join(", ") }
 }
 
 fn shortcut(card: &ui::Card, page: BuiltinId, icon: &'static str, name: &str, detail: &str) {

@@ -44,13 +44,18 @@ IDs are matched locally. Review the proposed package before downloading it.
 The local package button searches a folder with all its subfolders. It offers
 the anyOS drivers and the [Windows packages](windows-drivers.md#packages) that
 fit the selected device. An anyOS package contains `Info.conf` and the driver.
-Both installation paths require an administrator and apply to **all devices
+A search needs no rights. Both installation paths require an administrator and apply to **all devices
 with the matching PCI ID**. Eligible unbound character devices can become
 available immediately. Check **Driver bound** and the new device path.
 Older system builds, including the original 0.4.2786 media, require a
 restart. An active driver keeps its resources until restart even if its
 package is removed. Remove a previously installed optional package before
 replacing it.
+
+Opening an `.inf` file selects the device it fits and shows the package, also
+when the setup of a Windows program hands it over. Packages of graphics cards
+are stored without being started. The same button then plans or calls off one
+test at the next start. See [Graphics packages](windows-drivers.md#graphics-packages).
 
 A missing catalog means no list is published for this exact build. A search
 with no match means the signed list had no compatible package. USB drivers

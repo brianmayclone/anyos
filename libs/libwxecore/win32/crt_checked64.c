@@ -119,8 +119,9 @@ static int in_class(u32 c, u16 mask) {
     u16 unit = (u16)c, type = 0;
     return c < 0xffff && GetStringTypeW(1, &unit, 1, &type) ? type & mask : 0;
 }
-EXPORT int iswpunct(u32 c) { return in_class(c, 0x10); }
-EXPORT int iswprint(u32 c) { return c != 9 ? in_class(c, 0x157) : 0; } // letter, digit, punctuation, blank
+// The upper half of the register is anything: the argument is a wint_t of 16 bits.
+EXPORT int iswpunct(u16 c) { return in_class(c, 0x10); }
+EXPORT int iswprint(u16 c) { return c != 9 ? in_class(c, 0x157) : 0; } // letter, digit, punctuation, blank
 EXPORT int wmemmove_s(u16 *out, size_t size, const u16 *in, size_t n) {
     if (!n) return 0;
     if (!out || !in) return *_errno() = 22;

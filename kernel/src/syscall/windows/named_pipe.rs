@@ -2,6 +2,7 @@
 //! peer references are weak, so closing the last handle retires that end.
 use super::{
     handles::{self, Object},
+    queue_output::Output,
     read_user_utf16_z, security,
     waits::{self, News, Sleeper},
     Spinlock,
@@ -757,7 +758,7 @@ impl End {
     /// One step without waiting; 232 when there is no data or no room. A write
     /// to a byte pipe may take only the first part.
     pub(super) fn transfer(self: &Arc<Self>, buffer: u64, len: u32, write: bool) -> Result<(u32, bool), u32> {
-        let result = self.exchange(buffer, len, write);
+        let result = Output::run(buffer, |out| self.exchange(buffer, len, write, out));
         if result.is_ok() {
             if let Ok(server) = self.owner() {
                 server.changed();
@@ -771,66 +772,80 @@ impl End {
         buffer: u64,
         len: u32,
         write: bool,
+        out: &mut Output,
     ) -> Result<(u32, bool), u32> {
         if self.direction & if write { 2 } else { 1 } == 0 {
             return Err(5);
         }
-        if !write {
-            let mut rest = self.delivered.lock();
-            if !rest.is_empty() {
-                return self.take(&mut rest, buffer, len);
-            }
+        if write {
+            return self.send(buffer, len as usize);
         }
+        let mut rest = self.delivered.lock();
+        if !rest.is_empty() {
+            return self.take(&mut rest, out, len);
+        }
+        drop(rest);
         let server = self.owner()?;
         let side = usize::from(self.server.is_some());
-        // What is longer than MAX is copied before the lock is taken.
-        let mut long = None;
-        let whole = !server.byte_stream || len as usize <= MAX_WHOLE && !self.nowait.load(Ordering::Acquire);
-        if write && whole && len as usize > MAX {
-            if len as usize > MAX_MESSAGE {
-                return Err(1450); // ERROR_NO_SYSTEM_RESOURCES
-            }
-            let full = |queue: &VecDeque<Chunk>| {
-                if server.byte_stream { waiting_bytes(queue) >= MAX } else { !queue.is_empty() }
-            };
-            if full(&server.channel.lock().queue[1 - side]) {
-                return Err(232);
-            }
-            long = Some(copy_user_bytes(buffer, len as usize, MAX_MESSAGE).ok_or(998u32)?);
-        }
         let mut ch = server.channel.lock();
         self.validate(&ch)?;
         let client = ch.client.as_ref().ok_or(233u32)?;
-        if write || ch.queue[side].is_empty() {
-            if client.strong_count() == 0 {
-                return Err(109);
-            }
+        if ch.queue[side].is_empty() && client.strong_count() == 0 {
+            return Err(109);
         }
-        if write {
-            if len == 0 {
-                return Ok((0, false));
+        self.take(&mut ch.queue[side], out, len)
+    }
+
+    fn send(self: &Arc<Self>, buffer: u64, len: usize) -> Result<(u32, bool), u32> {
+        let side = usize::from(self.server.is_none());
+        let whole = !self.byte_stream || len <= MAX_WHOLE && !self.nowait.load(Ordering::Acquire);
+        let available = |ch: &Channel| {
+            self.validate(ch)?;
+            let client = ch.client.as_ref().ok_or(233u32)?;
+            if client.strong_count() == 0 {
+                return Err(109u32);
             }
-            let queue = &mut ch.queue[1 - side];
+            if len == 0 {
+                return Ok(0);
+            }
+            if whole && len > MAX_MESSAGE {
+                return Err(1450); // ERROR_NO_SYSTEM_RESOURCES
+            }
+            let queue = &ch.queue[side];
             let room = MAX.saturating_sub(waiting_bytes(queue));
-            let n = if whole { len as usize } else { room.min(len as usize) };
-            let fits = if server.byte_stream { room != 0 } else { n <= room || long.is_some() && queue.is_empty() };
+            let fits = if self.byte_stream { room != 0 } else { len <= room || queue.is_empty() };
             if !fits || queue.len() >= 128 {
                 return Err(232);
             }
-            let data = match long {
-                Some(data) => data,
-                None => copy_user_bytes(buffer, n, MAX).ok_or(998u32)?,
-            };
-            // A byte stream has one contiguous pending buffer. A
-            // rejected user copy must not consume or publish a partial write.
-            if let Some(stream) = queue.back_mut().filter(|_| server.byte_stream) {
-                stream.append(&data)?;
-            } else {
-                queue.push_back(Chunk { data, read: 0 });
+            Ok(if whole { len } else { room.min(len) })
+        };
+        // A file-backed source can fault. Do not hold the channel lock or
+        // keep the peer alive while copying the currently writable prefix.
+        let (client, n) = {
+            let server = self.owner()?;
+            let ch = server.channel.lock();
+            let n = available(&ch)?;
+            if n == 0 {
+                return Ok((0, false));
             }
-            return Ok((n as u32, false));
+            (ch.client.clone().ok_or(233u32)?, n)
+        };
+        let mut data = copy_user_bytes(buffer, n, MAX_MESSAGE).ok_or(998u32)?;
+        let server = self.owner()?;
+        let mut ch = server.channel.lock();
+        // A server can disconnect and accept another client during the copy.
+        if !ch.client.as_ref().is_some_and(|peer| Weak::ptr_eq(peer, &client)) {
+            return Err(233);
         }
-        self.take(&mut ch.queue[side], buffer, len)
+        let n = available(&ch)?.min(n);
+        data.truncate(n);
+        let queue = &mut ch.queue[side];
+        if let Some(stream) = queue.back_mut().filter(|_| self.byte_stream) {
+            stream.append(&data)?;
+        } else {
+            queue.push_back(Chunk { data, read: 0 });
+        }
+        Ok((n as u32, false))
     }
 
     /// PeekNamedPipe: copy without taking. Returns the bytes copied, all bytes
@@ -839,12 +854,14 @@ impl End {
         if self.direction & 1 == 0 {
             return Err(5);
         }
-        let look = |queue: &VecDeque<Chunk>| {
+        Output::run(buffer, |out| self.peek_ready(out, room))
+    }
+
+    fn peek_ready(self: &Arc<Self>, out: &mut Output, room: u32) -> Result<[u32; 3], u32> {
+        let mut look = |queue: &VecDeque<Chunk>| {
             let Some(first) = queue.front().map(Chunk::rest) else { return Ok([0; 3]) };
             let n = first.len().min(room as usize);
-            if n != 0 && !copy_to_user_bytes(buffer, &first[..n], MAX_MESSAGE) {
-                return Err(998);
-            }
+            out.copy(&first[..n], MAX_MESSAGE)?;
             let left = if self.byte_stream { 0 } else { first.len() - n };
             Ok([n as u32, waiting_bytes(queue) as u32, left as u32])
         };
@@ -865,13 +882,11 @@ impl End {
     }
 
     // A read of no bytes waits for data like any other and takes none.
-    fn take(&self, queue: &mut VecDeque<Chunk>, buffer: u64, len: u32) -> Result<(u32, bool), u32> {
+    fn take(&self, queue: &mut VecDeque<Chunk>, out: &mut Output, len: u32) -> Result<(u32, bool), u32> {
         let msg = queue.front_mut().ok_or(232u32)?;
         let rest = msg.rest();
         let n = rest.len().min(len as usize);
-        if n != 0 && !copy_to_user_bytes(buffer, &rest[..n], MAX_MESSAGE) {
-            return Err(998);
-        }
+        out.copy(&rest[..n], MAX_MESSAGE)?;
         let more = n < rest.len();
         if more {
             msg.read += n;

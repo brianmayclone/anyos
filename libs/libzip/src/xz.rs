@@ -973,20 +973,19 @@ impl<'a> RangeDecoder<'a> {
         })
     }
 
+    #[inline(always)]
     fn decode_bit(&mut self, prob: &mut u16) -> Option<u32> {
         let p = *prob as u32;
         let bound = (self.range >> LZMA_BIT_MODEL_TOTAL_BITS) * p;
-        let bit;
-        if self.code < bound {
-            self.range = bound;
-            *prob = (p + ((LZMA_BIT_MODEL_TOTAL - p) >> LZMA_MOVE_BITS)) as u16;
-            bit = 0;
-        } else {
-            self.range -= bound;
-            self.code -= bound;
-            *prob = (p - (p >> LZMA_MOVE_BITS)) as u16;
-            bit = 1;
-        }
+        let bit = u32::from(self.code >= bound);
+        // The next compressed bit is hard to predict. Select the lower or upper
+        // interval and its probability with one shared zero or all-ones mask.
+        let mask = bit.wrapping_neg();
+        self.code -= bound & mask;
+        self.range = bound ^ ((bound ^ (self.range - bound)) & mask);
+        let up = p + ((LZMA_BIT_MODEL_TOTAL - p) >> LZMA_MOVE_BITS);
+        let down = p - (p >> LZMA_MOVE_BITS);
+        *prob = (up ^ ((up ^ down) & mask)) as u16;
         self.normalize()?;
         Some(bit)
     }
@@ -1005,6 +1004,7 @@ impl<'a> RangeDecoder<'a> {
         Some(result)
     }
 
+    #[inline(always)]
     fn normalize(&mut self) -> Option<()> {
         if self.range < LZMA_TOP_VALUE {
             self.range <<= 8;
@@ -1078,6 +1078,39 @@ fn update_literal_state(state: u32) -> u32 {
 mod tests {
     use super::{xz_decompress, XzStream};
     use alloc::vec::Vec;
+
+    #[test]
+    fn range_split_boundaries() {
+        use super::{RangeDecoder, LZMA_BIT_MODEL_TOTAL, LZMA_TOP_VALUE};
+
+        for range in [LZMA_TOP_VALUE, LZMA_TOP_VALUE * 2 + 17, u32::MAX] {
+            for p in 1..LZMA_BIT_MODEL_TOTAL {
+                let split = (range / 2048) * p;
+                for code in [split - 1, split, split + 1] {
+                    let mut rd = RangeDecoder {
+                        data: &[0x5a],
+                        pos: 0,
+                        range,
+                        code,
+                    };
+                    let mut prob = p as u16;
+                    let (bit, mut width, mut offset, next) = if code < split {
+                        (0, split, code, p + (2048 - p) / 32)
+                    } else {
+                        (1, range - split, code - split, p - p / 32)
+                    };
+                    let refill = width < LZMA_TOP_VALUE;
+                    if refill {
+                        width <<= 8;
+                        offset = (offset << 8) | 0x5a;
+                    }
+                    assert_eq!(rd.decode_bit(&mut prob), Some(bit));
+                    assert_eq!((rd.range, rd.code), (width, offset));
+                    assert_eq!((rd.pos, prob), (refill as usize, next as u16));
+                }
+            }
+        }
+    }
 
     /// Every .tar.xz in XZ_ARCHIVES against the digest of its plain tar, which
     /// the xz tool wrote to <name>.sum as CRC-32 in hexadecimal and size.

@@ -27,6 +27,11 @@ pub(crate) trait Io {
     fn computer(&self) -> Option<(&'static [u8], &'static [u8])> {
         None
     }
+    /// The touchpad has been reset and is silent on this port. Tries to start it
+    /// on the SMBus, see `synaptics::on_smbus`. False leaves it to this port.
+    fn start_on_smbus(&mut self, _clickpad: bool, _stick_buttons: bool) -> bool {
+        false
+    }
 }
 
 pub(crate) struct Devices {
@@ -304,6 +309,10 @@ impl<T: Io> Controller<'_, T> {
         if cfg!(feature = "ps2-synaptics") {
             stage(&"PS/2 touchpad");
             answers = synaptics::ask(&mut Aux(self));
+            if cfg!(feature = "smbus-touchpad") && self.go_to_smbus(answers) {
+                // It says nothing here any more. The port stays on for it.
+                return Some(Pointer { id: 0, pad: None, answers });
+            }
             let computer = self.io.computer();
             let pad = pads::begin(&mut Aux(self), answers, computer);
             if pad.is_some() {
@@ -328,6 +337,18 @@ impl<T: Io> Controller<'_, T> {
         stage(&"PS/2 mouse reporting");
         self.device_command(true, 0xf4)?;
         Some(Pointer { id, pad: None, answers })
+    }
+
+    fn go_to_smbus(&mut self, answers: pads::Answers) -> bool {
+        let Some(version) = answers[0].and_then(synaptics::version) else { return false };
+        let Some((clickpad, stick)) = synaptics::on_smbus(&mut Aux(self), version) else { return false };
+        let ready = pads::Port::reset(&mut Aux(self)).is_some() && self.device_command(true, 0xf5).is_some();
+        if ready && self.io.start_on_smbus(clickpad, stick) {
+            return true;
+        }
+        // Back to this port, and to a mouse
+        let _ = pads::Port::reset(&mut Aux(self));
+        false
     }
 
     fn identify_mouse(&mut self, stage: &mut impl FnMut(&'static &'static str)) -> Option<u8> {

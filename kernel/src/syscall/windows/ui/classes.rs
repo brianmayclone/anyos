@@ -105,7 +105,7 @@ pub(super) fn window_metadata(pd: u64, hwnd: u64) -> Option<(u64, u64)> {
     let table = WXE_PROCESSES.lock();
     let process = table.iter().find(|p| p.pd == pd)?;
     if hwnd >= HELPER_BASE {
-        return process.helper_windows.get((hwnd - HELPER_BASE) as usize)?
+        return helper(&process.helper_windows, hwnd)
             .map(|w| (w.dpi_context, w.class_atom));
     }
     let desktop = &process.ui;

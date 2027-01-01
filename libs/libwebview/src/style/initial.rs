@@ -25,6 +25,7 @@ pub(super) fn default_style() -> ComputedStyle {
         line_height: 0,
         line_height_factor: Some(super::line_heights::NORMAL),
         margin_top: 0,
+        ua_margin_top: false,
         margin_right: 0,
         margin_bottom: 0,
         margin_left: 0,

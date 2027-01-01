@@ -178,6 +178,16 @@ pub unsafe extern "C" fn mb_cur_max(locale: Locale) -> c_int {
     let _using = Using::new(locale);
     __ctype_get_mb_cur_max() as c_int
 }
+/// MXE supports the single-byte C locale and UTF-8. Both use the same
+/// date and numeric strings, indexed by macOS nl_item values.
+pub unsafe extern "C" fn langinfo_l(item: c_int, locale: Locale) -> *const c_char {
+    const CODESET: c_int = 0;
+    if item == CODESET && mb_cur_max(locale) == 1 {
+        return c"US-ASCII".as_ptr();
+    }
+    super::image::langinfo(item)
+}
+
 pub unsafe extern "C" fn mb_cur_max_now() -> c_int {
     mb_cur_max(usize::MAX as Locale)
 }

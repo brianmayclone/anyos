@@ -243,6 +243,10 @@ impl Bridge {
     fn go_on(&mut self, next: Option<Next>, clients: &mut [Connection]) {
         match next {
             Some(Next::Ask(format)) => self.ask(format, clients),
+            Some(Next::TextTooLarge) => {
+                self.fetch = None;
+                text_too_large();
+            }
             Some(Next::Done(content)) => {
                 self.fetch = None;
                 if let Some(content) = content {
@@ -255,7 +259,11 @@ impl Bridge {
 
     fn hand_over(&mut self, content: Content) {
         let text = utf8(content.text);
-        if text.is_empty() || text.len() > TEXT_BYTES {
+        // Converting an older single-byte encoding can expand the text.
+        if text.len() > TEXT_BYTES {
+            return text_too_large();
+        }
+        if text.is_empty() {
             return;
         }
         if content.secret {
@@ -390,12 +398,19 @@ fn place(second: bool) -> &'static [u8] {
     if second { b"ANYOS_CLIPBOARD_2" } else { b"ANYOS_CLIPBOARD" }
 }
 
+fn text_too_large() {
+    use anyos_std::i18n::t;
+    ui::show_notification(
+        t("Linux application"),
+        t("Text not copied. The limit is 1 MiB."),
+        None,
+        5000,
+    );
+}
+
 /// The text of anyOS, and whether it must not be kept.
 fn marked_text() -> (Vec<u8>, bool) {
-    let mut text = alloc::vec![0; TEXT_BYTES];
-    let (n, secret) = ui::clipboard_get_marked(&mut text);
-    text.truncate(n as usize);
-    (text, secret)
+    anyos_std::ui::clipboard::read_text(ui::clipboard_get_marked)
 }
 
 /// Some programs send the final zero of a C string too.

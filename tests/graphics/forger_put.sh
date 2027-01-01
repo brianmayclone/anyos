@@ -22,7 +22,7 @@ nice -n 10 rustc --edition 2021 -O -Awarnings --crate-type rlib --crate-name lib
     -o "$out/liblibforger.rlib" libs/libforger/src/lib.rs >&2
 nice -n 10 rustc --edition 2021 -O -Awarnings --extern "libforger=$out/liblibforger.rlib" -o "$out/forger-textures" tools/forger-textures/main.rs >&2
 "$out/forger-textures" "$out/textures" >&2
-for name in logo materials coarse colors slopes; do
+for name in logo materials coarse colors slopes stuff; do
     printf '%s ' "--put $out/textures/$name.tex /Applications/Forger.app/textures/$name.tex"
 done
 echo "--put $out/Forger /Applications/Forger.app/Forger --put $out/libgl.so /Libraries/libgl.so --put $out/libanyui.so /Libraries/libanyui.so --put $out/virgl.drv /System/Drivers/gpu/virgl.drv"

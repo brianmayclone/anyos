@@ -12,6 +12,10 @@ typedef uintptr_t U;
 #endif
 #define IMPORT __declspec(dllimport)
 IMPORT __declspec(noreturn) void CALL ExitProcess(unsigned);
+IMPORT unsigned CALL GetDpiForWindow(U);
+IMPORT int CALL SetProcessDPIAware(void);
+IMPORT U CALL CreateFontW(int, int, int, int, int, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, const uint16_t *);
+IMPORT int CALL DeleteObject(U);
 IMPORT int CALL InitCommonControlsEx(const unsigned *);
 IMPORT U CALL CreateWindowExW(unsigned, const uint16_t *, const uint16_t *, unsigned, int, int, int, int, U, U, U, void *);
 IMPORT int CALL DestroyWindow(U);
@@ -124,8 +128,40 @@ static void run(void) {
         while (PeekMessageW(message, 0, 0, 0, 1)) TranslateMessage(message), DispatchMessageW(message);
 }
 
+// App-provided fonts and dimensions arrive in device pixels. Compare the
+// default on a scaled desktop with a font already created at the window DPI.
+static void check_scale(U owner) {
+    const unsigned dpi = GetDpiForWindow(list);
+    CHECK(dpi >= 96 && dpi == GetDpiForWindow(owner) && dpi == GetDpiForWindow(header));
+    int row[4] = {0}, bounds[4] = {0, 0, 400, 300};
+    struct { U hwnd, after; int x, y, width, height; unsigned flags; } position;
+    struct { int *rect; void *place; } layout = {bounds, &position};
+    CHECK(SendMessageW(header, 0x1205, 0, (U)&layout));
+    CHECK(SendMessageW(list, 0x100e, 0, (U)row));
+    CHECK(row[1] == position.height && row[1] == bounds[1]);
+    const int line = row[3] - row[1] - (int)((3 * dpi + 48) / 96);
+    CHECK(line > 0 && row[1] == line + (int)((8 * dpi + 48) / 96));
+    if (dpi > 96) {
+        const U width = SendMessageW(list, 0x1057, 0, TEXT(L"Filename"));
+        U font = CreateFontW(-(int)((13 * dpi + 48) / 96), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, L"Segoe UI");
+        CHECK(font && width);
+        SendMessageW(list, 0x30, font, 0);
+        CHECK(SendMessageW(header, 0x31, 0, 0) == font && SendMessageW(list, 0x1057, 0, TEXT(L"Filename")) == width);
+        SendMessageW(list, 0x30, 0, 0);
+        CHECK(DeleteObject(font) && SendMessageW(list, 0x1057, 0, TEXT(L"Filename")) == width);
+    }
+    U bar = CreateWindowExW(0, L"ToolbarWindow32", NULL, 0x40000000, 0, 0, 400, 50, owner, 10, 0, NULL);
+    CHECK(bar && GetDpiForWindow(bar) == dpi);
+    const U padding = ((7 * dpi + 48) / 96) | (((6 * dpi + 48) / 96) << 16);
+    CHECK(SendMessageW(bar, 0x456, 0, 0) == padding);
+    CHECK(SendMessageW(bar, 0x457, 0, 0x50009) == padding && SendMessageW(bar, 0x456, 0, 0) == 0x50009);
+    CHECK(SendMessageW(bar, 0x41f, 0, 0x280032) && SendMessageW(bar, 0x43a, 0, 0) == 0x280032);
+    CHECK(DestroyWindow(bar));
+}
+
 void start(void) {
-    const unsigned classes[] = {8, 1};
+    CHECK(SetProcessDPIAware());
+    const unsigned classes[] = {8, 1 | 4};
     CHECK(InitCommonControlsEx(classes));
     Class c = {.proc = (U)window, .name = L"ListOwner"};
     CHECK(RegisterClassW(&c));
@@ -164,6 +200,7 @@ void start(void) {
     // Items and texts
     CHECK(insert(0, L"cherry", 100) == 0 && insert(99, L"apple", 101) == 1 && insert(2, CALLBACK, 102) == 2);
     CHECK(inserted == 3 && SendMessageW(list, 0x1004, 0, 0) == 3);
+    check_scale(owner);
     Item size = {.sub = 1, .text = L"42"};
     CHECK(SendMessageW(list, 0x1074, 1, (U)&size));
     CHECK(same(text(1, 1), L"42") && same(text(1, 0), L"apple") && !asked);
@@ -243,6 +280,17 @@ void start(void) {
     // An empty icon view needs no header until it switches to report view.
     list = CreateWindowExW(0, L"SysListView32", NULL, 0x50000000, 0, 0, 400, 300, owner, 9, 0, NULL);
     CHECK(list && !SendMessageW(list, 0x101f, 0, 0));
+    // The default image is 32 physical pixels. Only its gap scales.
+    CHECK(insert(0, L"Icon", 100) == 0);
+    int icon[4] = {1}, label[4] = {2};
+    CHECK(SendMessageW(list, 0x100e, 0, (U)icon));
+    CHECK(SendMessageW(list, 0x100e, 0, (U)label));
+    const int boundary = 32 + (int)((5 * GetDpiForWindow(list) + 48) / 96);
+    CHECK(icon[3] == boundary && label[1] == boundary);
+    Hit edge = {.x = (label[0] + label[2]) / 2, .y = boundary - 1};
+    CHECK(SendMessageW(list, 0x1012, 0, (U)&edge) == 0 && edge.flags == 2);
+    edge.y = boundary;
+    CHECK(SendMessageW(list, 0x1012, 0, (U)&edge) == 0 && edge.flags == 4);
     SendMessageW(list, 0x108e, 1, 0);
     header = SendMessageW(list, 0x101f, 0, 0);
     CHECK(header && SendMessageW(header, 0x1200, 0, 0) == 0);

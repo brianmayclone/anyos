@@ -224,6 +224,7 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
 }
 
 #include "derived64.h"
+#include "static_box.h"
 static void register_named(uintptr_t name, int wide);
 static uintptr_t make_carrier(uintptr_t parent, u32 style);
 static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier);
@@ -255,7 +256,7 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
         if (cls == 0x83 || cls == 0x84) cls = (uintptr_t)wxe_control_name((int)cls - 0x80, #S[0] == 'W'); \
         register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \
-        if (!(style & 0x40000000) && control_index(cls, #S[0] == 'W') == 2) { \
+        if (control_index(cls, #S[0] == 'W') == 2 && own_static_box(style, title, #S[0] == 'W')) { \
             register_named((uintptr_t)L"WxeStatic", 1); \
             cls = #S[0] == 'W' ? (uintptr_t)L"WxeStatic" : (uintptr_t)"WxeStatic"; \
         } \
@@ -753,7 +754,7 @@ typedef struct {
     u32 flags, serial;
 } Placement;
 typedef struct {
-    uintptr_t handle, parent;
+    uintptr_t handle;
     u32 tid, count;
     Placement items[WINDOWS];
 } PositionBatch;
@@ -806,13 +807,12 @@ uintptr_t WIN(DeferWindowPos, 32)
         return fail(6);
     }
     Window64 *window = hwnd ? binding(hwnd) : NULL;
-    if (!window || window->tid != tid || (b->count && window->parent != b->parent) || b->count == WINDOWS) {
+    if (!window || window->tid != tid || b->count == WINDOWS) {
         positions[handle % 32] = NULL;
         leave();
         free(b);
         return fail(1400);
     }
-    b->parent = window->parent;
     b->items[b->count++] = (Placement){hwnd, after, x, y, w, h, flags, window->serial};
     leave();
     return handle;
@@ -910,6 +910,21 @@ __attribute__((noinline)) static void end_children_elsewhere(uintptr_t h) {
         if (!SendMessageTimeoutW(found[i], END_WINDOW, serials[i], 0, 0, END_PATIENCE_MS, NULL))
             SendNotifyMessageW(found[i], END_WINDOW, serials[i], 0);
 }
+// A control of the desktop has no procedure that would tell the windows inside
+// of it. They end one by one before it does.
+static void end_inside_control(uintptr_t h) {
+    for (uintptr_t last = 0;;) {
+        uintptr_t child = 0;
+        enter();
+        const Window64 *own = binding(h);
+        if (!own || !own->proc)
+            for (unsigned i = 0; i < WINDOWS && !child; ++i)
+                if (bindings[i].proc && bindings[i].tid == me() && bindings[i].child_of == h) child = bindings[i].h;
+        leave();
+        if (!child || child == last || !DestroyWindow(child)) return;
+        last = child;
+    }
+}
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     if (wxe_departing(h)) return wxe_end_early(h); // from a WM_DESTROY of this tree
     enter();
@@ -917,6 +932,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
     leave();
     if (h && IsWindow(h) && run_hook(CBT_HOOK, CBT_DESTROY, h, 0)) return 0;
+    if (h && GetWindowThreadProcessId(h, NULL) == me()) end_inside_control(h);
     Placement64 last = {.length = sizeof last};
     if (serial && GetWindowPlacement(h, &last)) {
         enter();

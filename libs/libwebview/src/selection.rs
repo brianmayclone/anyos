@@ -23,7 +23,7 @@ impl WebView {
     pub fn select_all(&mut self) {
         let h = self.total_height_val.max(1);
         let w = self.paint_width.max(1);
-        let sel = renderer::TextSelectionPoints { ax: 0, ay: 0, fx: w, fy: h };
+        let sel = renderer::TextSelectionPoints { ax: 0, ay: -1, fx: w, fy: h };
         if self.renderer.set_selection_points(sel) {
             self.repaint_from_cached_layout();
         }

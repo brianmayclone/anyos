@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Restricted tokens (PE32+). A token record only describes the limits. The
+// Restricted tokens. A token record only describes the limits. The
 // kernel combines them with those of the calling process, so a changed
 // record can never grant anything. Bits as in kernel/src/task/restriction.rs.
-DISPATCH_IMPORT uint64_t WxeRestrict(u32 op, uintptr_t handle, uint64_t bits);
-DISPATCH_IMPORT u32 GetLastError(void);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 enum { LIMITS_PROCESS, LIMITS_THREAD, RUN_THREAD, RUN_AS_PROCESS, TIGHTEN_PROCESS, RUN_FIRST_THREAD,
        LIMITS_FIRST_THREAD = 8, RUN_AS_USER = 18 };
 enum { ACTING_SHIFT = 20 }; // impersonation level
-enum { ID_USER = 1, ID_GROUP = 2, ID_ADMINISTRATORS = 4, ID_AUTHENTICATED = 8, ID_EVERYONE = 16, ID_LOGON = 32 };
+enum { ID_USER = 1, ID_GROUP = 2, ID_ADMINISTRATORS = 4, ID_AUTHENTICATED = 8, ID_EVERYONE = 16, ID_LOGON = 32,
+       ID_INTERACTIVE = 64 };
 static const uint64_t HAS_ONLY = 1 << 16, VALID = 1ull << 63;
 int wxe_is_child(uintptr_t);
 uintptr_t wxe_child_owner(uintptr_t, u32);
@@ -28,6 +28,7 @@ static u32 identity_of(const u8 *s, u32 principal, u32 session) {
     const u32 *sub = (const u32 *)(s + 8);
     if (s[1] == 1 && s[7] == 1 && sub[0] == 0) return ID_EVERYONE;
     if (s[1] == 1 && s[7] == 5 && sub[0] == 11) return ID_AUTHENTICATED;
+    if (s[1] == 1 && s[7] == 5 && sub[0] == 4 && session) return ID_INTERACTIVE;
     if (s[1] == 3 && s[7] == 5 && sub[0] == 5 && !sub[1] && session && sub[2] == session) return ID_LOGON;
     if (s[1] != 2) return 0;
     if (s[7] == 5 && sub[0] == 32 && sub[1] == 544 && administrator(principal)) return ID_ADMINISTRATORS;
@@ -95,9 +96,13 @@ int WIN(IsTokenRestricted, 4) IsTokenRestricted(uintptr_t handle) {
 }
 
 int WIN(SetTokenInformation, 16) SetTokenInformation(uintptr_t handle, u32 kind, const void *info, u32 length) {
-    enum { DEFAULT_DACL = 6, INTEGRITY_LEVEL = 25, ADJUST_DEFAULT = 0x80 };
+    enum { DEFAULT_DACL = 6, SESSION = 12, INTEGRITY_LEVEL = 25, ADJUST_DEFAULT = 0x80 };
     Token token;
     if (!lookup(handle, &token)) return error(6);
+    if (kind == SESSION) { // A process stays in the session it was started in.
+        if (!info || length < sizeof(u32)) return error(24);
+        return *(const u32 *)info == token.session ? 1 : error(1314);
+    }
     if (!(token.rights & ADJUST_DEFAULT)) return error(5);
     if (token.borrowed) return error(50);
     if (kind == DEFAULT_DACL) {

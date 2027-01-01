@@ -6,6 +6,8 @@ description = "Devices of this computer and the driver packages for them. See do
 
 [dependencies]
 anyos_std = { path = "../stdlib" }
+libgpu = { path = "../libgpu" }
+libcab = { path = "../libcab" }
 libinf = { path = "../libinf" }
 libwindrivers = { path = "../libwindrivers" }
 # Only for `icons`: programs with a window

@@ -16,6 +16,7 @@ IMPORT u64 API DefWindowProcW(u64, u32, u64, u64);
 IMPORT u64 API SendMessageW(u64, u32, u64, u64);
 IMPORT u64 API SetParent(u64, u64);
 IMPORT u64 API GetParent(u64);
+IMPORT int API GetClassNameW(u64, u16 *, int);
 IMPORT u64 API GetAncestor(u64, u32);
 IMPORT int API IsChild(u64, u64);
 IMPORT int API IsWindow(u64);
@@ -138,5 +139,26 @@ void mainCRTStartup(void) {
     CHECK(34, ClientToScreen(hidden, a) && ClientToScreen(child, b) && b[0] - a[0] == 13 && b[1] - a[1] == 24);
     CHECK(35, GetClientRect(hidden, r) && r[2] == 300 && r[3] == 200);
     CHECK(36, DestroyWindow(top) && DestroyWindow(hidden));
+    // An empty STATIC holds windows of the program, as WebView2 does in WPF.
+    top = CreateWindowExW(0, c.name, L"Box", 0x10cf0000, 60, 60, 400, 300, 0, 0, instance, 0);
+    u64 box = CreateWindowExW(0, L"static", L"", 0x52000000, 10, 20, 200, 150, top, 0, instance, 0);
+    CHECK(44, top && box && GetParent(box) == top);
+    child = CreateWindowExW(0, c.name, 0, 0x56000000, 3, 4, 90, 60, box, 0, instance, 0);
+    CHECK(45, child && GetParent(child) == box && IsChild(top, child) && GetAncestor(child, 2) == top);
+    paint_target = child;
+    painted = 0;
+    CHECK(46, SetWindowPos(child, 0, 5, 6, 100, 70, 0x14));
+    pump();
+    a[0] = a[1] = b[0] = b[1] = 0;
+    CHECK(47, IsWindowVisible(child) && painted && ClientToScreen(top, a) && ClientToScreen(child, b));
+    CHECK(48, b[0] - a[0] == 15 && b[1] - a[1] == 26);
+    // The box moves with what it holds.
+    other = CreateWindowExW(0, c.name, 0, 0x56000000, 30, 40, 300, 200, top, 0, instance, 0);
+    CHECK(49, other && SetParent(box, other) == top && GetParent(box) == other && IsChild(other, child));
+    b[0] = b[1] = 0;
+    CHECK(50, SetWindowPos(box, 0, 10, 20, 0, 0, 0x15) && ClientToScreen(child, b) && b[0] - a[0] == 45 && b[1] - a[1] == 66);
+    unsigned short text[16];
+    CHECK(51, GetClassNameW(box, text, 16) == 6 && (text[0] | 32) == 's' && text[1] == 't' && text[5] == 'c');
+    CHECK(52, DestroyWindow(top) && !IsWindow(box) && !IsWindow(child));
     ExitProcess(0);
 }

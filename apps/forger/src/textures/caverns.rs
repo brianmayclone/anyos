@@ -12,8 +12,10 @@ pub fn limestone(u: f32, v: f32) -> Point {
     let seam = 1.0 - smooth(0.0, 0.07, noise(u, v + broad * 0.04, 2, 4, 1005).abs());
     let grain = noise(u, v, 84, 84, 1006);
     let line = crack(u, v, 2, 1007, 0.03) * smooth(0.35, 0.8, noise(u, v, 4, 4, 1011));
-    let light = broad * 25.0 + bed * 10.0 + grain * 6.0 - seam * 17.0 - line * 15.0;
-    (tint([181.0, 170.0, 147.0], light), broad * 4.5 + bed * 1.8 + grain * 0.35 - seam * 1.2 - line * 0.6)
+    // Pockets in the softer beds, away from the raised bands of calcite.
+    let pocked = smooth(0.32, 0.81, noise(u, v, 43, 35, 1012)) * smooth(-0.2, 0.4, -bed);
+    let light = broad * 25.0 + bed * 10.0 + grain * 6.0 - seam * 22.0 - line * 18.0 - pocked * 36.0;
+    (tint([181.0, 170.0, 147.0], light), broad * 4.5 + bed * 1.8 + grain * 0.35 - seam * 1.8 - line * 0.9 - pocked * 2.0)
 }
 
 /// Smooth folds that water has left behind.
@@ -32,7 +34,7 @@ pub fn moss(u: f32, v: f32) -> Point {
     let tuft = noise(u, v, 34, 34, 1044) * 0.6 + noise(u, v, 78, 78, 1045) * 0.4;
     let bare = smooth(0.4, 0.62, noise(u, v, 6, 6, 1046));
     let green = blend([70.0, 100.0, 38.0], [112.0, 138.0, 50.0], smooth(-0.5, 0.6, broad));
-    (blend(tint(green, tuft * 26.0), tint([150.0, 142.0, 122.0], tuft * 10.0), bare * 0.8), broad * 2.0 + tuft * 2.2 - bare * 2.5)
+    (blend(tint(green, tuft * 26.0), tint([150.0, 142.0, 122.0], tuft * 10.0), bare * 0.8), broad * 2.4 + tuft * 2.8 - bare * 3.4)
 }
 
 pub fn guano(u: f32, v: f32) -> Point {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-// PE32+ fixed-version WebView2 test. No account or public site required.
+// Fixed-version WebView2 test. No account or public site required.
+// For 32 bits compile with -mrtd. LOADER and RUNTIME replace the paths; an
+// empty RUNTIME takes the installed one.
 #include <stdint.h>
 typedef uint32_t U;
 typedef uint16_t W;
@@ -22,6 +24,12 @@ API int PeekMessageW(void *, H, U, U, U);
 API int TranslateMessage(const void *);
 API H DispatchMessageW(const void *);
 
+#ifndef LOADER
+#define LOADER L"C:\\WebView2Loader.dll"
+#endif
+#ifndef RUNTIME
+#define RUNTIME L"C:\\WebView2"
+#endif
 #define METHOD(o, n, ...) ((U (*)(void *, ##__VA_ARGS__))(*(void ***)(o))[n])
 #define HOST L"http://10.0.2.100:8795"
 #define START HOST L"/bridge-start"
@@ -140,10 +148,10 @@ static int wait_for(int stage) {
 }
 static void run(void) {
     typedef U (*Create)(const W *, const W *, void *, Handler *);
-    H dll = LoadLibraryW(L"C:\\WebView2Loader.dll");
+    H dll = LoadLibraryW(LOADER);
     Create create = dll ? (Create)GetProcAddress(dll, "CreateCoreWebView2EnvironmentWithOptions") : 0;
     if (!create) { fail(3, 0); return; }
-    U hr = create(L"C:\\WebView2", L"C:\\WV2Probe", 0, &environment);
+    U hr = create(*RUNTIME ? RUNTIME : 0, L"C:\\WV2Probe", 0, &environment);
     if (hr) { fail(4, hr); return; }
     OutputDebugStringA("WV2 environment requested\n");
     if (!wait_for(0)) return;

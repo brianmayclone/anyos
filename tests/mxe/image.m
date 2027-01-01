@@ -101,6 +101,15 @@ int main(int argc, char **argv) { @autoreleasepool {
   // The picture with the fitting number of pixels
   NSImage *many = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)]; for (NSNumber *n in @[@16, @64, @32]) { NSBitmapImageRep *b = memory(n.integerValue, n.integerValue); b.size = NSMakeSize(16, 16); [many addRepresentation:b]; }
   CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 16, 16) context:nil hints:nil].pixelsWide == 16); CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 20, 20) context:nil hints:nil].pixelsWide == 32); CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 500, 500) context:nil hints:nil].pixelsWide == 64);
+  NSImage *grown = [[NSImage alloc] initWithSize:NSZeroSize]; [grown addRepresentation:memory(16, 16)]; [grown addRepresentation:memory(32, 32)]; CHECK(NSEqualSizes(grown.size, NSMakeSize(16, 16)) && NSEqualSizes([[grown copy] size], NSMakeSize(16, 16)));
+  NSImage *both = [NSImage new]; [both addRepresentations:@[memory(16, 16), memory(32, 32)]]; CHECK(both.representations.count == 2 && NSEqualSizes(both.size, NSMakeSize(16, 16)));
+  grown.size = NSMakeSize(20, 10); CHECK(NSEqualSizes(grown.size, NSMakeSize(20, 10)));
+
+  // Pixels with a byte before the colors: without alpha it is only skipped, and it can become the alpha later.
+  { NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 pixelsHigh:1 bitsPerSample:8 samplesPerPixel:3 hasAlpha:NO isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaFirst | NSBitmapFormatAlphaNonpremultiplied bytesPerRow:8 bitsPerPixel:32];
+    NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithBitmapImageRep:r]; [NSGraphicsContext saveGraphicsState]; NSGraphicsContext.currentContext = g; [[NSColor colorWithDeviceRed:1 green:.4 blue:.2 alpha:1] setFill]; NSRectFill(NSMakeRect(0, 0, 2, 1)); [NSGraphicsContext restoreGraphicsState];
+    CHECK((at(r, 0, 0) & 0xffffff) == 0xff6633); NSImage *m = [[NSImage alloc] initWithSize:NSMakeSize(2, 1)]; [m addRepresentation:r]; d = drawn(2, 1, NO, ^{ [m drawInRect:NSMakeRect(0, 0, 2, 1)]; }); CHECK(at(d, 0, 0) == 0xff6633ff);
+    r.bitmapData[0] = 0; r.bitmapData[4] = 255; r.alpha = YES; d = drawn(2, 1, NO, ^{ [m drawInRect:NSMakeRect(0, 0, 2, 1)]; }); CHECK(at(d, 0, 0) == 0 && at(d, 1, 0) == 0xff6633ff); }
   NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID UUID].UUIDString]; [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]; NSString *one = [folder stringByAppendingPathComponent:@"a.png"], *two = [folder stringByAppendingPathComponent:@"a@2x.png"]; [data writeToFile:one atomically:YES]; [data writeToFile:two atomically:YES];
   NSImage *f = [[NSImage alloc] initWithContentsOfFile:one]; CHECK(f.representations.count == 2 && f.size.width == 4); f = [[NSImage alloc] initWithContentsOfFile:two]; CHECK(f.size.width == 2); [NSFileManager.defaultManager removeItemAtPath:folder error:NULL];
 

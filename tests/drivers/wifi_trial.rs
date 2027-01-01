@@ -2,6 +2,8 @@
 //! Model the persistent choice separately from radio or disk hardware.
 #[path = "../../drivers/network/wifi/trial.rs"]
 mod trial;
+#[path = "../../bin/wifi/src/status.rs"]
+mod status;
 use trial::{take, Adapter};
 
 const CARD: Adapter = Adapter {
@@ -101,7 +103,8 @@ fn vendor_table_match_does_not_authorize_another_board() {
     assert_eq!(policy(0x10ec, 0xb85b), Disabled);
     for id in 0..=u16::MAX {
         let expected = match id {
-            0xb852 | 0xc852 => Trial,
+            0xb852 | 0xc852 | 0xb821 | 0xc821 | 0xb822 | 0xc822 | 0xc82f
+            | 0xd723 | 0xb851 | 0x8852 | 0xa85a | 0xb520 => Trial,
             0x8922 => Automatic,
             _ => Disabled,
         };
@@ -122,7 +125,7 @@ fn interrupted_trials_need_a_fresh_choice_on_every_supported_family() {
                 0x51f1, 0x54f0, 0x7a70, 0x7af0, 0x7f70,
             ][..],
         ),
-        (0x10ec, &[0xb852, 0xc852][..]),
+        (0x10ec, &[0xb852, 0xc852, 0xb821, 0xc821, 0xb822, 0xc822, 0xc82f, 0xd723, 0xb851, 0x8852, 0xa85a, 0xb520][..]),
     ] {
         for &device in devices {
             let subsystem = if device == 0x7f70 { 0x1671 } else { 0x0074 };

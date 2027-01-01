@@ -1,5 +1,6 @@
 //! Fragment processing: depth test and blending.
 
+use crate::simd::Vec4;
 use crate::types::*;
 
 /// Perform the depth test. Returns true if the fragment passes.
@@ -21,30 +22,19 @@ pub fn depth_test(frag_depth: f32, buffer_depth: f32, func: GLenum) -> bool {
 ///
 /// Both colors are ARGB u32. Returns blended ARGB u32.
 pub fn blend(src: u32, dst: u32, src_factor: GLenum, dst_factor: GLenum) -> u32 {
-    let sa = ((src >> 24) & 0xFF) as f32 / 255.0;
-    let sr = ((src >> 16) & 0xFF) as f32 / 255.0;
-    let sg = ((src >> 8) & 0xFF) as f32 / 255.0;
-    let sb = (src & 0xFF) as f32 / 255.0;
-
-    let da = ((dst >> 24) & 0xFF) as f32 / 255.0;
-    let dr = ((dst >> 16) & 0xFF) as f32 / 255.0;
-    let dg = ((dst >> 8) & 0xFF) as f32 / 255.0;
-    let db = (dst & 0xFF) as f32 / 255.0;
-
-    let sf = blend_factor(src_factor, sa, da);
-    let df = blend_factor(dst_factor, sa, da);
-
-    let out_r = clamp01(sr * sf + dr * df);
-    let out_g = clamp01(sg * sf + dg * df);
-    let out_b = clamp01(sb * sf + db * df);
-    let out_a = clamp01(sa * sf + da * df);
-
-    let ri = (out_r * 255.0) as u32;
-    let gi = (out_g * 255.0) as u32;
-    let bi = (out_b * 255.0) as u32;
-    let ai = (out_a * 255.0) as u32;
-
-    (ai << 24) | (ri << 16) | (gi << 8) | bi
+    // What the sums below give for clear and for solid pixels.
+    if (src_factor, dst_factor) == (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA) {
+        match src >> 24 {
+            0 => return dst,
+            255 => return src,
+            _ => {}
+        }
+    }
+    let (s, d) = (Vec4::from_argb(src), Vec4::from_argb(dst));
+    let (sa, da) = (s.lane(3), d.lane(3));
+    let sf = Vec4::splat(blend_factor(src_factor, sa, da));
+    let df = Vec4::splat(blend_factor(dst_factor, sa, da));
+    s.mul(sf).add(d.mul(df)).to_argb()
 }
 
 /// Compute blend factor.
@@ -58,8 +48,4 @@ fn blend_factor(factor: GLenum, src_alpha: f32, dst_alpha: f32) -> f32 {
         GL_ONE_MINUS_DST_ALPHA => 1.0 - dst_alpha,
         _ => 1.0,
     }
-}
-
-fn clamp01(x: f32) -> f32 {
-    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
 }

@@ -6,7 +6,8 @@ Linux (LXE), Windows (WXE), Android (AXE) and macOS (MXE) never load a driver
 for a particular card and never ask who made it.
 
 Status: the shared calls exist and serve VMs. Without a card with Vulkan, the
-graphics service in the image computes on the processor. Real cards are planned.
+graphics service in the image computes on the processor. With NVIDIA's Windows driver it
+uses a physical GeForce RTX 5090, see [Windows drivers](windows-drivers.md#display-drivers).
 The tables below say which is which.
 
 ## What programs use
@@ -40,7 +41,8 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
 | [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. Linux programs and Direct3D 11 of 32-bit Windows programs use it by default, the others do not yet |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
-| NVIDIA | real cards | Open. The [module](gpu-initialisierung.md#nvidia) has no interface for 3D yet |
+| Graphics service in anyOS with the Windows driver of the card's maker | real cards | Windows and Linux programs draw on a GeForce RTX 5090. Those of AMD and Intel do not draw on a real card yet |
+| NVIDIA, open driver | real cards | The [module](gpu-initialisierung.md#nvidia) has no interface for 3D |
 
 The graphics service uses the same command format as the host renderer, so
 programs do not notice a difference between a VM and a real card.
@@ -69,6 +71,9 @@ instance of one program.
   work, because each needs kernel memory. On 2026-12-26 an instance with a
   device and no work took 23 to 29 MB in a VM with 4 processors. With 16
   processors 32 instances fit; before that change the 27th failed.
+* NVIDIA's driver takes about 2 ms to make a semaphore, and OpenGL programs make
+  two for each picture. If the first 16 took that long, a thread of the worker
+  keeps some ready and destroys the old ones.
 * If a worker crashes or hangs, only its program loses the graphics. After ten
   seconds in one job a worker is ended. So is one that leaves a control
   packet without an answer for five seconds.
@@ -92,6 +97,13 @@ Linux installation. [One script](../scripts/build_graphics_service.py) builds it
 * If it ends, programs in it lose the graphics, and the next one that asks
   starts it again. If it could not start at all, programs hear at once for ten
   seconds that there is no Vulkan.
+* The watchdog allows the Windows service 30 seconds to register. If it
+  stalls, the kernel requests termination. After the process exits, it tries
+  the next eligible card and uses the processor if none remain. Each caller
+  waits at most 15 seconds for readiness. To test the timeout, compile `tests/compat/windows_graphics_sleep.c`
+  as a Windows x64 console program with kernel32 and entry point
+  `mainCRTStartup`. Pass that executable as `--service` together with
+  `--sleeping-service` to `tests/compat/linux_graphics_card.py` in the model.
 * After two minutes without a program it ends. It occupies about 60 MB, which
   its workers share until they compute.
 
@@ -102,6 +114,61 @@ it out, with a message, if clang, lld, git, ninja or Rust's target
 Linux programs in LXE find it [without any setting](lxe/vulkan.md#what-runs-where).
 The driver of their distribution, which computes in the program itself, stays
 behind it as a replacement.
+
+### With a driver that is made for Windows
+
+A graphics driver for Windows brings a Vulkan driver of its own. If it runs, a
+second build of the service uses that one for all programs:
+`/System/bin/graphics-service.exe`, a Windows program in WXE. It is not proven on
+a real card yet.
+
+| Part | Place |
+| --- | --- |
+| Service and workers | `drivers/gpu/service-windows/main.c` |
+| The calls of Linux that Venus needs | `drivers/gpu/service-windows/posix.c` |
+| Way into the kernel, service 0x0344 | `kernel/src/syscall/windows/graphics_worker.rs` |
+| Choice between both | `kernel/src/drivers/gpu/service_start.rs` |
+| Build, with MinGW or clang in `MINGW_CC` | `scripts/build_windows_graphics_service.py` |
+| Test in a virtual machine | `tests/compat/windows_graphics_service.py` |
+| Test with libgl and Forger, compared with the service for the processor | `tests/graphics/forger_service.py` |
+
+Before advertising a Windows renderer, the service tries to create a device on
+the first physical device returned by the Vulkan driver. It asks for one queue
+from a nonempty family supporting graphics, preferring graphics and compute
+together. This test releases the temporary device and instance. It does not
+choose the queues of later Venus clients. If it fails, the existing service
+fallback to the processor remains available.
+
+The [host model](../tests/graphics/windows_service_probe.c) checks the queue
+choice and failure paths without a driver. It cannot establish that a specific
+card creates a device or draws.
+
+The line `vulkan=` in `/System/Drivers/nt.running` names the JSON file of the
+Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
+may write to it. The driver manager writes it at every start, once the driver in
+the kernel works. With several cards, `card=` begins the lines of each. Programs
+draw on the card that the user has chosen in Settings, else on the faster one. In a
+notebook that is the separate card, and the other one shows the picture. If the
+service does not work with one card, the next one gets its turn. After another
+choice the service starts anew once no program uses it.
+
+Only the process that the kernel has started can become the service, and only
+programs that it has started itself can join as workers. Until its first job a
+worker, and with it the Vulkan driver, has the rights of the system, because the
+driver still reads its files. Before that job the kernel takes all rights from a
+worker: files, network, other programs and new processes. NVIDIA's
+driver asks for `nvcuda64.dll` only for some devices, so the worker loads such libraries
+before. It may still read the public files of driver packages, because the driver reads
+them again for each such device. It cannot change them. It still reaches the
+graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
+
+Programs of Android and macOS, 64-bit Direct3D 11 and libgl bring a renderer for the
+processor along, so they use the service only with such a driver.
+
+If no driver loads or finds its card, the service for the processor starts.
+It makes room as soon as a card is there and no program uses it.
+The driver in the service sees only the card that was chosen, also if two cards
+share one driver package. If one of them fails, the other one still draws.
 
 ## Kernel calls
 
@@ -116,7 +183,8 @@ capability get access. A result of zero means unavailable or rejected.
 | 2 map | bytes, up to 4 MiB | where to write the resource number | 0 | instance | address |
 | 3 control | packet | 16, 24 or 140 bytes | 0 | instance | 1 |
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
-| 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card | 0 | bytes written |
+| 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card, which never starts the service for the processor | 0 | bytes written |
+| 7 card service generation | 0 | 0 | 2 | 0 | boot-local registration number, zero if absent. This query never starts a service. |
 | 8 free | address | resource number, 0 for the progress page | 0 | instance | 1 |
 | 9 numbered | bytes, up to 64 MiB, or 256 MiB with an object | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
 | 10 watch | event channel | 0 | 0 | instance | address of the progress page |
@@ -230,7 +298,7 @@ virtual card on an NVMe disk. The seventh stood still because of an error in
 `pthread_create` of our C library, not in Vulkan. After its correction five of five
 runs passed. In three alternating boots on a very busy computer the native
 program took 2.7 and 3.2 ms per round and the Linux program 2.2 to 3.1 ms, so no
-difference can be seen. Real cards are not tested.
+difference can be seen. This comparison was not made on a real card.
 
 ### Compared with libgl
 
@@ -254,7 +322,7 @@ with four processors:
 The host was busy, so compare only within a line. In other runs both took up to three times
 as long, and Vulkan was faster in each round that was recorded. At most 42 of 480000 pixels
 differed by more than 15 of 255 steps. This is one simple scene without textures and shadows.
-Forger and other programs still use libgl. Real cards are not tested.
+Forger and other programs still use libgl. This comparison was not made on a real card.
 
 libgl also runs before Vulkan is opened (`libgl alone`). That made no difference beyond
 the usual scatter, so an open Vulkan does not slow it down.
@@ -289,7 +357,7 @@ Programs with libgl, such as Forger, can draw through Vulkan without a change.
 and libgl gives it shaders as [SPIR-V](../libs/libgl/src/compiler/backend_spirv.rs). libgl
 takes it if a graphics card does the work, also the card of the host behind a virtual one. If the
 processor would do the work, libgl takes the driver of the virtual card (VirGL) or its own
-renderer, and does not start the graphics service. One word changes that:
+renderer, and starts the graphics service only for a card. One word changes that:
 
 ```sh
 echo vulkan > /System/etc/gl.conf    # Vulkan also on the processor, for all programs
@@ -357,6 +425,10 @@ picture where the device put it (`drv_picture_v1`) instead of filling the memory
 window has no alpha on the device, so libgl need not make it opaque afterwards. And the canvas checks
 rows for transparent pixels in wide steps.
 
+`drv_card_v1` names the card that the open device really belongs to, as in `AdapterInfo::bdf`. It
+answers 1 and writes the place, which may be 0. It answers 0 and writes nothing if the processor
+draws, or if the driver, the list of cards and the virtual machine do not agree.
+
 On the very busy build computer, without a card, three starts of a VM each way in turn, medians in ms:
 
 | | before | since then |
@@ -367,8 +439,8 @@ On the very busy build computer, without a card, three starts of a VM each way i
 | Window 1600x860, with Vulkan | 1.0 to 2.0 | 0.6 to 1.9 |
 | Draw and fetch 1600x860, Vulkan on the processor | 2.4 to 5.3 | 1.6 to 4.2 |
 
-The first three lines improved in each pair. The last two did not, so they prove nothing. A
-real card has not been measured.
+The first three lines improved in each pair. The last two did not, so they prove nothing.
+These times were not measured on a real card.
 
 Turn off the detailed log of the kernel before you measure (Settings, General, serial logging).
 Test systems often start with it, and it can make times much longer. It was on for the other
@@ -404,6 +476,11 @@ Both are requirements, not extras.
 * Every step is measured with the same program and the same driver, once with
   and once without the interface. A step that slows programs down is not done.
 * Without a usable card the processor computes, behind the same calls.
+  The Windows service marks a single CPU device in word 41
+  of the 256-byte capabilities block (word 40 is reserved for wakeups).
+  The kernel withholds that snapshot only for `ONLY_A_CARD`. Older services
+  leave the word zero. A truncated enumeration also leaves it zero because
+  a later device might be a GPU.
 * A program whose renderer ends gets `VK_ERROR_DEVICE_LOST` from the next call
   that can report errors, about a second later. Nothing waits after that. It may
   destroy everything and open Vulkan again. This is
@@ -502,7 +579,7 @@ has gone to sleep, the next jobs often stay at 100 to 200 us instead of 30 to
 40 us, because each side then waits for the other to wake. Two attempts did not
 show a gain and were left out: looking for 200 us instead of 50 us before
 sleeping, and reading the state of the fence in shared memory before asking the
-renderer. Real cards are not measured yet. Linux programs use the service by
+renderer. These times are not from a real card. Linux programs use the service by
 default, the other layers that can bring their own driver for the processor do
 not.
 

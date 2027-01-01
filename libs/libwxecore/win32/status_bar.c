@@ -203,7 +203,7 @@ uintptr_t __stdcall wxe_status_bar_proc(uintptr_t h, u32 m, uintptr_t w, uintptr
     case 0x318: paint(h, s, w); return 0; // WM_PRINTCLIENT
     case 0x14: return 1;
     case 0x30: s->font = w; measure(s); place(h, s); return 0;
-    case 0x31: return s->font;
+    case 0x31: return bar_font(s);
     case 0x0c: return set_text(h, s, 0, (const void *)l, 0);
     case 0x0d: return give_text(s->parts->text, (void *)l, (int)w, 0);
     case 0x0e: return text_length(s->parts) & 0xffff;

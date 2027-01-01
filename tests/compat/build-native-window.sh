@@ -17,6 +17,7 @@ path = "$root/tests/compat/$source"
 [dependencies]
 anyos_std = { path = "$root/libs/stdlib" }
 libanyui_client = { path = "$root/libs/libanyui_client" }
+libcompositor_client = { path = "$root/libs/libcompositor_client" }
 [profile.release]
 panic = "abort"
 [workspace]

@@ -83,3 +83,4 @@ EXPORTS
     MsiSourceListGetInfoW @266
     MsiSequenceW
     MsiSetFeatureStateW
+    WxeMsiActionHost

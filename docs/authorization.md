@@ -87,11 +87,11 @@ and starts one command per change, so that the question says exactly what change
 
 | Change | Command |
 | --- | --- |
-| Default printer, remote access, addresses of an adapter | `settingsctl`, from Settings |
+| Name of the computer, default printer, remote access, addresses of an adapter | `settingsctl`, from Settings |
 | Configuration of a service, websites, web server on or off | `settingsctl`, from the service and web managers |
 | Start, stop, restart or remove a service | `svc` |
 | Partitions and formatting | `fdisk ... --expect ID --apply`, from Disk Utility |
-| Releases and drivers | `sysupdate`, several of them with `install-all` |
+| Releases and drivers | `sysupdate`, several of them with `install-all`, a driver from a folder with `driver-add` |
 
 Windows start the command with `ui::admin::run` of `libanyui_client`. It returns at once and calls
 back with the result, so the window keeps working while the question is open.
@@ -129,6 +129,13 @@ signature yet, and what a program claims about itself proves nothing.
 `wxe run`, and with it Finder and App Store, uses
 `anyos_std::authorization::run_windows_as_admin`. Windows programs reach the same code through
 `libs/libwxecore/win32/elevate.h`.
+
+Before a setup asks, it often looks at its own token. For an account that manages the
+computer, `TokenElevationType` is `Limited`, Administrators counts for denials only, and
+`TokenLinkedToken` gives a second token for queries. That one starts nothing and acts for
+nobody: the kernel does not know it, and the rights still come from the question alone. An
+account without administrator rights gets `Default` and no second token
+([test](../tests/compat/windows_split_token.c)).
 
 Checked on 30 December 2026 in a virtual machine with an account without
 administrator rights: PuTTY 0.85 (MSI, also its removal), 7-Zip 26.06, Inno Setup

@@ -22,6 +22,8 @@ static inline u32 teb(void) {
 }
 // Set while Wow64DisableWow64FsRedirection is active on this thread.
 #define NATIVE_FOLDER (*(u32 *)PTR(teb() + 0x850))
+// The Windows error behind errno, as __doserrno of the C runtime gives it.
+#define SYSTEM_ERRNO (*(u32 *)PTR(teb() + 0x854))
 void __stdcall Sleep(u32);
 u32 __stdcall GetTickCount(void);
 extern u32 wxe_call8(u32, u32, u32, u32, u32, u32, u32, u32, u32);

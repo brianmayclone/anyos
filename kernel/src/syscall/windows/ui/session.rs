@@ -33,10 +33,7 @@ pub(super) fn update(pd: u64, nr: u32, regs: &SyscallRegs) -> Result<u64, u32> {
     let process = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
     let desktop = &mut process.ui;
     let watch = if hwnd >= HELPER_BASE {
-        process
-            .helper_windows
-            .get_mut((hwnd - HELPER_BASE) as usize)
-            .and_then(Option::as_mut)
+        helper_mut(&mut process.helper_windows, hwnd)
             .map(|w| &mut w.session_watch)
     } else {
         desktop
@@ -76,18 +73,14 @@ pub(super) fn poll(pd: u64, session: u32, ptr: u64) -> Option<u64> {
         window.session_watch = false;
         window.shm
     } else {
-        let (index, window) =
+        let window =
             process
                 .helper_windows
                 .iter_mut()
-                .enumerate()
-                .find_map(|(i, slot)| {
-                    slot.as_mut()
-                        .filter(|w| w.owner == owner && w.session_watch)
-                        .map(|w| (i, w))
-                })?;
+                .flatten()
+                .find(|w| w.owner == owner && w.session_watch)?;
         window.session_watch = false;
-        HELPER_BASE as u32 + index as u32
+        window.handle as u32
     };
     drop(table);
     Some(copy_message(ptr, hwnd, 0x02b1, 6, session >> 16)) // WTS_SESSION_LOGOFF

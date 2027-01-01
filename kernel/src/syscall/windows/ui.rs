@@ -9,6 +9,7 @@ use libwxeui::*;
 
 mod card;
 mod clipboard;
+pub(crate) use clipboard::forget as forget_clipboard;
 mod combo;
 mod desktop_window;
 mod draw_text;
@@ -50,6 +51,8 @@ pub(super) use classes::Class;
 pub(super) use dialogs::dialog_owner;
 pub(super) use dialogs::dialog;
 pub(super) use helper_windows::HelperWindow;
+#[cfg(feature = "kunit")]
+pub(crate) use helper_windows::Taken;
 
 #[derive(Default, Copy, Clone)]
 pub(super) struct WindowState {
@@ -298,9 +301,9 @@ pub(super) fn finish_thread() {
     let mut table = WXE_PROCESSES.lock();
     if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
         process.ui.thread_dpi.retain(|(owner, _)| *owner != tid);
-        for (i, slot) in process.helper_windows.iter_mut().enumerate() {
-            if slot.is_some_and(|h| h.owner == tid) {
-                process.ui.captions.retain(|(h, _)| *h != HELPER_BASE + i as u64);
+        for slot in process.helper_windows.iter_mut() {
+            if let Some(window) = slot.filter(|h| h.owner == tid) {
+                process.ui.captions.retain(|(h, _)| *h != window.handle);
                 *slot = None;
             }
         }
@@ -363,12 +366,9 @@ fn window_owner(pd: u64, handle: u64) -> u32 {
                 .unwrap_or(0)
         }).unwrap_or(0);
     }
-    // Helper HWNDs are local to the current address space.
-    let index = (handle - HELPER_BASE) as usize;
     let table = WXE_PROCESSES.lock();
     table.iter().find(|p| p.pd == pd)
-        .and_then(|p| p.helper_windows.get(index))
-        .and_then(|window| *window)
+        .and_then(|p| helper(&p.helper_windows, handle))
         .map_or(0, |window| window.owner)
 }
 
@@ -481,7 +481,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return crate::syscall::handlers::sys_gpu_venus(0, 0) as u64;
     }
     if nr == VENUS_CAPS {
-        // The highest bit of the size asks only for a card, never for the service.
+        // The highest bit of the size asks only for a card, never for the processor.
         let size = regs.rdx as u32;
         let only = if size >> 31 != 0 { crate::syscall::vulkan::ONLY_A_CARD } else { 0 };
         return crate::syscall::vulkan::call([regs.r10, (size & !(1 << 31)) as u64, only, 0, 7, 0]);
@@ -608,7 +608,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         });
     }
     if nr == CLIPBOARD_TEXT {
-        return clipboard::dispatch(regs);
+        return clipboard::dispatch(pd, regs);
     }
     if nr == DEVICE_CHANGE {
         // Use the same bounded USB registry as NETLINK_KOBJECT_UEVENT.
@@ -717,7 +717,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         let handle = regs.r10;
         let origin = if handle == 1 {
             Some(0) // Desktop pseudo-HWND
-        } else if (HELPER_BASE..HELPER_BASE + HELPER_LIMIT as u64).contains(&handle) {
+        } else if is_helper(handle) {
             helper_proc(pd, handle, nr, 0)
         } else {
             // A foreign UI thread can query a root atomically. Only the
@@ -1004,7 +1004,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE | WINDOW_CLASS_ATOM
         | GET_RECT | GET_WINDOW_RECT | SHOW | IS_VISIBLE | GET_DC | SET_POS | MOVE_WINDOW) {
         let handle = if nr == PROCEDURE { read_user_u64(arg).unwrap_or(0) } else { arg };
-        if (HELPER_BASE..HELPER_BASE + HELPER_LIMIT as u64).contains(&handle) {
+        if is_helper(handle) {
             return helper_proc(pd, handle, nr, regs.rdx).unwrap_or(0);
         }
     }
@@ -1129,12 +1129,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         let tooltip = regs.rdx > 0xffff && read_wxe_string(regs.rdx, nr == CREATE_W)
             .is_some_and(|name| name.eq_ignore_ascii_case("tooltips_class32"));
         // A child of a window of another process or thread needs a native
-        // host of its own, because only one thread can use a host.
+        // host of its own, because only one thread can use a host. 32-bit
+        // programs have that for other processes only.
+        let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
         let foreign = regs.r9 & 0x4000_0000 != 0
-            && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
             && stack_arg(regs, 9).is_some_and(|parent| {
                 let owner = window_owner(pd, parent);
-                (parent < HELPER_BASE && owner != 0 && owner != scheduler::current_tid()) || peers::is_foreign(pd, parent)
+                (!narrow && parent < HELPER_BASE && owner != 0 && owner != scheduler::current_tid())
+                    || peers::is_foreign(pd, parent)
             });
         if (regs.r9 & 0x40000000 == 0 && !tooltip) || foreign {
             let previous = read_user_u32(last_error_address()).unwrap_or(0);

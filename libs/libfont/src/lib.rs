@@ -34,6 +34,8 @@ mod ligatures;
 pub(crate) mod inflate;
 pub(crate) mod png_decode;
 mod emoji;
+mod cjk;
+pub mod arabic;
 mod lookalike;
 pub(crate) mod font_manager;
 pub(crate) mod brotli;
@@ -53,6 +55,7 @@ const FONT_PATHS: [&[u8]; font_manager::SYSTEM_FONTS] = [
     b"/System/fonts/NotoColorEmoji.ttf",
     b"/System/fonts/dejavu-sans.ttf",
     b"/System/fonts/eb-garamond.ttf",
+    b"/System/fonts/DroidSansFallbackFull.ttf",
 ];
 
 /// Get the full disk path for a system font by ID.
@@ -89,6 +92,13 @@ pub extern "C" fn font_unload(font_id: u32) {
     font_manager::unload_font(font_id as u16);
 }
 
+// Text calls use the low 16 bits for the face. Only clients that know
+// font_arabic_shaping opt into logical Arabic words in the upper half.
+// Older callers already provide visual text and retain their old metrics.
+fn logical_arabic(font_id: u32) -> bool {
+    font_id >> 16 == 1
+}
+
 /// Measure text dimensions for a given font and size.
 #[no_mangle]
 pub extern "C" fn font_measure_string(
@@ -103,7 +113,7 @@ pub extern "C" fn font_measure_string(
         let bytes = core::slice::from_raw_parts(text_ptr, text_len as usize);
         core::str::from_utf8_unchecked(bytes)
     };
-    let (w, h) = font_manager::measure_string(text, font_id as u16, size);
+    let (w, h) = font_manager::measure_ordered(text, font_id as u16, size, logical_arabic(font_id));
     unsafe {
         *out_w = w;
         *out_h = h;
@@ -128,7 +138,8 @@ pub extern "C" fn font_draw_string_buf(
         let bytes = core::slice::from_raw_parts(text_ptr, text_len as usize);
         core::str::from_utf8_unchecked(bytes)
     };
-    font_manager::draw_string_buf(buf, buf_w, buf_h, x, y, color, font_id as u16, size, text);
+    font_manager::draw_ordered(buf, buf_w, buf_h, x, y, color, font_id as u16, size, text,
+        0, 0, buf_w as i32, buf_h as i32, logical_arabic(font_id));
 }
 
 /// Render text into a caller-provided ARGB pixel buffer with clip rect.
@@ -153,8 +164,8 @@ pub extern "C" fn font_draw_string_buf_clipped(
         let bytes = core::slice::from_raw_parts(text_ptr, text_len as usize);
         core::str::from_utf8_unchecked(bytes)
     };
-    font_manager::draw_string_buf_clipped(buf, buf_w, buf_h, x, y, color, font_id as u16, size, text,
-        clip_x, clip_y, clip_r, clip_b);
+    font_manager::draw_ordered(buf, buf_w, buf_h, x, y, color, font_id as u16, size, text,
+        clip_x, clip_y, clip_r, clip_b, logical_arabic(font_id));
 }
 
 /// Get line height for a font at a given size.
@@ -168,7 +179,7 @@ pub extern "C" fn font_line_height(font_id: u32, size: u16) -> u32 {
 #[no_mangle]
 pub extern "C" fn font_measure_fine(font_id: u32, size: u16, text_ptr: *const u8, text_len: u32, out_w: *mut i32, out_h: *mut u32) {
     let text = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(text_ptr, text_len as usize)) };
-    let (w, h) = font_manager::measure_pen(text, font_id as u16, size);
+    let (w, h) = font_manager::pen_ordered(text, font_id as u16, size, logical_arabic(font_id));
     unsafe {
         *out_w = w;
         *out_h = h;
@@ -243,4 +254,10 @@ pub extern "C" fn font_system_count() -> u32 {
 pub extern "C" fn font_join(font_id: u32, other: u32) -> u32 {
     let (Ok(id), Ok(other)) = (u16::try_from(font_id), u16::try_from(other)) else { return 0 };
     font_manager::join(id, other) as u32
+}
+
+/// Whether this character belongs to an Arabic word shaped in logical order.
+#[no_mangle]
+pub extern "C" fn font_arabic_shaping(ch: u32) -> u32 {
+    char::from_u32(ch).is_some_and(arabic::arabic_letter) as u32
 }

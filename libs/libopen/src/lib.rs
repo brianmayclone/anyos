@@ -11,6 +11,7 @@ pub mod address;
 pub mod content;
 #[cfg(any(target_os = "none", test))]
 pub mod disc_image;
+pub mod launcher;
 pub mod layer;
 #[cfg(target_os = "none")]
 pub mod registry;

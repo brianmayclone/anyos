@@ -352,17 +352,35 @@ static void verify_limit(void)
     }
 }
 
+/* Without HID there is no descriptor to ask for. HID goes first. */
+static void verify_elan(void)
+{
+    struct pad_info info[4] = {0};
+    uacpi_u32 found = 0;
+    tables(1, 1);
+    assert(anyos_firmware_discover(info, 4, &found, NULL) == UACPI_STATUS_OK && found == 2);
+    for (unsigned i = 0; i < found; ++i) {
+        struct pad_info *d = &info[i];
+        assert(d->slot == 21 && !d->function && d->hz == 400000 && d->gsi == 0x21 && !d->poll);
+        if (d->address == 0x15) assert(d->elan && !d->descriptor);
+        else assert(d->address == 0x16 && !d->elan && d->descriptor == 0x20);
+    }
+    assert(info[0].address != info[1].address);
+}
+
 int main(int argc, char **argv)
 {
-    assert(argc == 3 || argc == 6);
+    assert(argc == 3 || argc == 7);
     dsdt_len = load_table(argv[1], dsdt);
-    if (argc == 6) {
+    if (argc == 7) {
         ssdt_len = load_table(argv[3], ssdt);
         verify_amd();
         ssdt_len = load_table(argv[4], ssdt);
         verify_several();
         ssdt_len = load_table(argv[5], ssdt);
         verify_limit();
+        ssdt_len = load_table(argv[6], ssdt);
+        verify_elan();
     }
     ssdt_len = load_table(argv[2], ssdt);
     tables(0xff, 1);

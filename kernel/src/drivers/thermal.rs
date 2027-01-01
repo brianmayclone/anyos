@@ -7,8 +7,8 @@
 //!
 //! 2. **AMD CPU** via the host bridge (`drivers/platform/amd_tctl.rs`).
 //!
-//! 3. **LM75 / TMP75 / LM77** sensors on the SMBus (addresses 0x48–0x4F,
-//!    register 0x00 = temperature word big-endian, bits [15:5] = temp × 0.125 °C).
+//! 3. **LM75 / TMP75** sensors on the SMBus, addresses 0x48–0x4F
+//!    (`thermal/lm75.rs`).
 //!
 //! 4. **Intel PCI monitors** via the PCH and processor thermal participant.
 //!
@@ -25,6 +25,7 @@ use alloc::vec::Vec;
 // ── MSR Addresses ─────────────────────────────────────────────────────────────
 
 pub(crate) mod cards;
+mod lm75;
 
 #[path = "../../../drivers/platform/intel_dts.rs"]
 mod intel_dts;
@@ -57,7 +58,7 @@ pub enum ThermalSource {
     IntelProcessor,
     /// AMD CPU Tctl sensor; inner value = core index (0 = package / Tctl).
     AmdCpu(u32),
-    /// LM75/TMP75/LM77 sensor on SMBus; inner value = SMBus address (0x48–0x4F).
+    /// LM75/TMP75 sensor on SMBus; inner value = SMBus address (0x48–0x4F).
     Lm75(u8),
     /// Generic SMBus temperature sensor; inner value = SMBus address.
     Smbus(u8),
@@ -125,7 +126,9 @@ pub fn init(pci_devices: &[PciDevice]) {
     // ── SMBus / I²C thermal sensors ──────────────────────────────────────────
     // LM75-family devices occupy addresses 0x48–0x4F (8 possible addresses).
     for addr in 0x48u8..=0x4F {
-        if crate::drivers::smbus::quick_write(addr) {
+        if crate::drivers::smbus::quick_write(addr)
+            && lm75::is_sensor(|register| crate::drivers::smbus::read_word(addr, register))
+        {
             sources.push(ThermalSource::Lm75(addr));
             crate::serial_verbose_println!(
                 "  Thermal: LM75/TMP75 detected at SMBus addr {:#04x}",
@@ -230,7 +233,9 @@ fn read_source(source: &ThermalSource) -> Option<i32> {
         ThermalSource::IntelPch => crate::drivers::comet::temperature(),
         ThermalSource::IntelCpu(_core) => read_intel_cpu(),
         ThermalSource::AmdCpu(_core) => read_amd_cpu(),
-        ThermalSource::Lm75(addr) | ThermalSource::Smbus(addr) => read_lm75(*addr),
+        ThermalSource::Lm75(addr) | ThermalSource::Smbus(addr) => {
+            lm75::temperature(crate::drivers::smbus::read_word(*addr, 0)?)
+        }
     }
 }
 
@@ -270,43 +275,6 @@ fn read_amd_cpu() -> Option<i32> {
         amd_tctl::Place::Northbridge(at) => pci_config_read32(0, 0x18, 3, at),
     };
     amd_tctl::temperature(signature, raw)
-}
-
-/// Read an LM75/TMP75/LM77 sensor via SMBus.
-///
-/// Protocol: read word at register 0x00 from the I²C address.
-/// The temperature is encoded in the upper 11 bits (big-endian from the device,
-/// but the SMBus host returns DAT0=high byte, DAT1=low byte after byte-swap by
-/// some implementations; we treat DAT0 as the MSB).
-///
-/// Temperature word format (11-bit, 0.125 °C LSB):
-///   bit 15..5 = integer + fractional temperature
-///   bit 4..0  = 0 (don't care)
-///
-/// We return 0.1 °C units.
-fn read_lm75(addr: u8) -> Option<i32> {
-    // SMBus Word Data Read returns (DAT0 | DAT1<<8), but LM75 sends MSB first.
-    // We need to byte-swap so that the result is big-endian as the device intended.
-    let raw = crate::drivers::smbus::read_word(addr, 0x00)?;
-    // raw = [DAT1:DAT0] (little-endian word from SMBus host)
-    // LM75 sends temp_msb first (high byte), temp_lsb second (low byte)
-    // Some ICH controllers swap bytes; treat DAT0 as high byte, DAT1 as low byte.
-    let be_word = ((raw & 0xFF) << 8) | ((raw >> 8) & 0xFF);
-
-    // Bits [15:5] = temperature in 1/8 °C units (signed)
-    // Shift right 5, treating as signed 11-bit.
-    let raw_11: i32 = ((be_word as i32) >> 5) as i32;
-    // Extend sign from bit 10
-    let raw_signed = if raw_11 & 0x400 != 0 {
-        raw_11 | !0x3FF
-    } else {
-        raw_11
-    };
-
-    // raw_signed is in 1/8 °C units; convert to 0.1 °C: multiply by 10 / 8 = 5/4
-    // (exact for multiples of 0.125, small rounding otherwise)
-    let temp_x10 = (raw_signed * 10) / 8;
-    Some(temp_x10)
 }
 
 /// The DTS decoder treats all ones as an unavailable register.

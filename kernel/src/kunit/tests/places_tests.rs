@@ -1,6 +1,6 @@
 //! Where the paths of Windows programs lead.
 use crate::kunit::{TestCase, TestContext, TestSuite};
-use crate::syscall::windows::places::{leads, on_drive, same_native_path};
+use crate::syscall::windows::places::{leads, of_a_driver, on_drive, same_native_path};
 use alloc::format;
 use libuserdirs::Account;
 
@@ -11,6 +11,8 @@ pub static SUITE: TestSuite = TestSuite {
     cases: &[
         TestCase { name: "folders of the user", run: folders },
         TestCase { name: "clipboard drive root", run: clipboard },
+        TestCase { name: "libraries of driver packages", run: drivers },
+        TestCase { name: "what a locked graphics worker sees", run: worker },
     ],
 };
 
@@ -38,6 +40,51 @@ fn folders(ctx: &mut TestContext) {
     let service = leads(format!("{DRIVE}/Users/Default/Desktop"), || None);
     ctx.expect_true(on_drive(&service) == Some("/Users/Default/Desktop"), "a service keeps its own profile");
     ctx.expect_true(leads("/Users/anna/x".into(), anna) == "/Users/anna/x", "a path of anyOS");
+}
+
+fn drivers(ctx: &mut TestContext) {
+    let store = leads(format!("{DRIVE}/anyOS/System/Drivers/nt/10de-2b85/a.dll"), || None);
+    ctx.expect_true(of_a_driver(&store), "its name for Windows programs");
+    for other in ["/System/Drivers/nt", "/System/Drivers/nt.running", "/System/Drivers/dev/a.dll", "/System/bin/a.dll", "/System/Drivers/ntx/a.dll"] {
+        ctx.expect_true(!of_a_driver(other), other);
+    }
+}
+
+fn worker(ctx: &mut TestContext) {
+    use crate::fs::vfs::confined::open_part_of_a_driver as open;
+    const LIBRARY: &str = "/System/Drivers/nt/10de-2b85/nvcuda64.dll";
+    ctx.expect_true(open(LIBRARY, 0, 0xF11), "a library of the driver");
+    ctx.expect_true(!open(LIBRARY, 0, 0xF10), "not open to all");
+    ctx.expect_true(!open(LIBRARY, 1000, 0xF11), "of a user");
+    for other in [
+        "/System/Drivers/nt/../../var/secret", "/System/Drivers/nt/a/./b.dll", "/System/Drivers/nt.running",
+        "/System/Drivers/nt", "/System/bin/a.dll", "/Users/anna/a.dll",
+    ] {
+        ctx.expect_true(!open(other, 0, 0xF11), other);
+    }
+    // It reads them, and nothing else. Who is not the worker gets nothing from this at all.
+    use crate::fs::{file::FileFlags, vfs::confined::{only_reads, own_driver}};
+    const READ: FileFlags = FileFlags::READ_ONLY;
+    ctx.expect_true(only_reads(&READ), "reading");
+    for (flags, what) in [
+        (FileFlags::READ_WRITE, "reading and writing"),
+        (FileFlags { write: true, read: false, ..READ }, "writing"),
+        (FileFlags { append: true, ..READ }, "writing at the end"),
+        (FileFlags { truncate: true, ..READ }, "emptying"),
+        (FileFlags { create: true, ..READ }, "creating"),
+    ] {
+        ctx.expect_true(!only_reads(&flags), what);
+    }
+    ctx.expect_true(!own_driver(LIBRARY), "another program");
+    // Nor does it get a handle that may delete.
+    use crate::syscall::windows::only_reads as handle;
+    ctx.expect_true(handle(0x8000_0000, 3) && handle(0x12_0089, 3), "a handle for reading");
+    for (access, creation, what) in [
+        (0x8001_0000, 3, "DELETE"), (0x1000_0000, 3, "GENERIC_ALL"), (0xc000_0000, 3, "GENERIC_WRITE"),
+        (0x8000_0100, 3, "FILE_WRITE_ATTRIBUTES"), (0x0200_0000, 3, "MAXIMUM_ALLOWED"), (0x8000_0000, 4, "OPEN_ALWAYS"),
+    ] {
+        ctx.expect_true(!handle(access, creation), what);
+    }
 }
 
 fn clipboard(ctx: &mut TestContext) {

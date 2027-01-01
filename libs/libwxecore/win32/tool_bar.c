@@ -2,6 +2,7 @@
 // ToolbarWindow32: buttons with pictures and texts in one or more rows. The
 // program owns its image lists, texts are copied.
 #include "bar_place.h"
+#include "list_toolbar_metrics.h"
 #include "std_images.h"
 #include "tool_bar.h"
 int __stdcall TrackMouseEvent(void *);
@@ -52,6 +53,7 @@ typedef struct {
     int text_rows, indent, gap, rows, line;
     int hot, pressed, on_arrow, tracking, placing, frozen, ansi, anchored;
     u32 extended;
+    ControlScale scale;
     uintptr_t font, tips, owner;
 } Bar;
 typedef struct { NoticeHeader header; int item; Record button; int length; u16 *text; int rect[4]; } BarNotice; // NMTOOLBAR
@@ -100,12 +102,12 @@ static int shows_text(uintptr_t h, const Bar *t, const Button *b) {
 }
 static int arrow_width(const Bar *t, const Button *b) {
     if (b->is.style & IS_SEP) return 0;
-    return b->is.style & IS_WHOLEDROPDOWN || (b->is.style & IS_DROPDOWN && t->extended & EX_ARROWS) ? ARROW : 0;
+    return b->is.style & IS_WHOLEDROPDOWN || (b->is.style & IS_DROPDOWN && t->extended & EX_ARROWS) ? control_px(t->scale, ARROW) : 0;
 }
 static int has_image(const Button *b) { return b->is.image != -2; }
 
 static int natural_width(uintptr_t h, const Bar *t, const Button *b) {
-    const int beside = style_of(h) & TBSTYLE_LIST, text = shows_text(h, t, b) ? text_width(t->font, b->text, NULL) : 0;
+    const int beside = style_of(h) & TBSTYLE_LIST, text = shows_text(h, t, b) ? text_width(control_font(t->scale, t->font), b->text, NULL) : 0;
     const int image = t->image_x + t->pad_x;
     if (!text) return image;
     if (beside) return (has_image(b) ? image + t->gap : t->pad_x) + text + t->pad_x;
@@ -137,7 +139,7 @@ static int arrange(uintptr_t h, Bar *t, int width) {
     for (int i = 0, begins = 1; i < t->count; ++i) {
         Button *b = &t->buttons[i];
         int wide = b->is.state & HIDDEN ? 0
-                 : b->is.style & IS_SEP ? (b->width ? b->width : b->is.image > 0 && b->is.image <= 1024 ? b->is.image : SEPARATOR)
+                 : b->is.style & IS_SEP ? (b->width ? b->width : b->is.image > 0 && b->is.image <= 1024 ? b->is.image : control_px(t->scale, SEPARATOR))
                  : (b->width ? b->width : b->is.style & IS_AUTOSIZE ? natural_width(h, t, b) : t->cell_x) + arrow_width(t, b);
         if (style & TBSTYLE_WRAPABLE && !begins && x + wide > width && !(b->is.style & IS_SEP))
             x = t->indent, y += t->cell_y, ++t->rows;
@@ -340,7 +342,10 @@ static void draw_button(uintptr_t h, const Bar *t, int index, uintptr_t dc, u32 
 }
 static void paint(uintptr_t h, Bar *t, uintptr_t target) {
     Sheet sheet;
-    if (!open_sheet(&sheet, h, target, t->font)) return;
+    if (!open_sheet(&sheet, h, target, control_font(t->scale, t->font))) return;
+    uintptr_t pending = 0;
+    ControlScale *scale = &t->scale;
+    const int outer = begin_control_paint(scale, &pending);
     box(sheet.dc, 0, 0, sheet.width, sheet.height, GetSysColor(COLOR_FACE));
     DrawNotice n = {.stage = CDDS_PREPAINT, .dc = sheet.dc, .rect = {0, 0, sheet.width, sheet.height}};
     const u32 answer = (u32)notify(h, t, NM_CUSTOMDRAW, &n);
@@ -350,6 +355,7 @@ static void paint(uintptr_t h, Bar *t, uintptr_t target) {
         if (answer & CDRF_NOTIFYPOSTPAINT && bar_of(h) == t) notify(h, t, NM_CUSTOMDRAW, &n);
     }
     close_sheet(&sheet);
+    if (outer) finish_control_paint(pending ? NULL : scale, pending);
 }
 
 // The tip is the one of the whole bar. It gets the text of the button under
@@ -455,7 +461,7 @@ static uintptr_t pointer(uintptr_t h, Bar *t, u32 m, uintptr_t w, uintptr_t l) {
         return 0;
     case 0x201: case 0x203:
         if (!b) return 0;
-        if (b->is.style & IS_WHOLEDROPDOWN || (b->is.style & IS_DROPDOWN && (!(t->extended & EX_ARROWS) || x >= b->rect[2] - ARROW))) {
+        if (b->is.style & IS_WHOLEDROPDOWN || (b->is.style & IS_DROPDOWN && (!(t->extended & EX_ARROWS) || x >= b->rect[2] - arrow_width(t, b)))) {
             t->pressed = i;
             InvalidateRect(h, NULL, 0);
             const int done = drop_down(h, t, i);
@@ -684,8 +690,11 @@ uintptr_t __stdcall wxe_tool_bar_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t
     Bar *t = bar_of(h);
     if (m == 1) {
         if (!t && !(t = allocate(sizeof *t))) return UINTPTR_MAX;
-        *t = (Bar){.image_x = 16, .image_y = 15, .pad_x = PAD_X, .pad_y = PAD_Y, .text_rows = 1, .gap = 4, .hot = -1, .pressed = -1};
-        text_width(0, L"Ag", &t->line);
+        const ControlScale scale = control_scale(h);
+        *t = (Bar){.scale = scale, .image_x = 16, .image_y = 15,
+                   .pad_x = control_px(scale, PAD_X), .pad_y = control_px(scale, PAD_Y),
+                   .text_rows = 1, .gap = control_px(scale, 4), .hot = -1, .pressed = -1};
+        text_width(scale.own_font, L"Ag", &t->line);
         SetWindowLongPtrW(h, 0, (uintptr_t)t);
         refresh(h, t);
         return 0;
@@ -695,6 +704,7 @@ uintptr_t __stdcall wxe_tool_bar_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t
     switch (m) {
     case 0x82:
         SetWindowLongPtrW(h, 0, 0);
+        dispose_control_font(t->scale);
         for (int i = 0; i < t->count; ++i) release(t->buttons[i].text);
         for (int i = 0; i < t->string_count; ++i) release(t->strings[i]);
         if (t->owned) ImageList_Destroy(t->owned);
@@ -713,8 +723,8 @@ uintptr_t __stdcall wxe_tool_bar_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t
     }
     case 0x318: paint(h, t, w); return 0;
     case 0x14: return 1;
-    case 0x30: t->font = w; text_width(w, L"Ag", &t->line); refresh(h, t); return 0;
-    case 0x31: return t->font;
+    case 0x30: t->font = w; text_width(control_font(t->scale, w), L"Ag", &t->line); refresh(h, t); return 0;
+    case 0x31: return control_font(t->scale, t->font);
     case 0x87: return 1 | 0x80; // DLGC_WANTARROWS | DLGC_WANTCHARS
     case 0x100: return key(h, t, (u32)w) ? DefWindowProcW(h, m, w, l) : 0;
     case 0x200: case 0x201: case 0x202: case 0x203: case 0x204: case 0x205: return pointer(h, t, m, w, l);

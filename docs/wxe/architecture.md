@@ -171,6 +171,56 @@ files. Before two versions become one, compare them. A difference is either a
 mistake in one of them, which gets its own commit and test, or intended, which gets
 a comment. Never drop one version silently.
 
+## Optional system modules
+
+The generated System32 images for `cryptbase`, `cryptnet`, `devobj`,
+`drvstore`, `msasn1` and `wldp` have independent export tables. The PE32
+runtime uses distinct, pinned handles for dynamic lookups. Only
+`cryptbase!SystemFunction036` (ordinal 9) is available in this set. It uses
+the existing system random source. A missing function fails lookup even
+when another module exports the same name. Loading a module establishes
+neither a driver match nor certificate, policy or driver-store support.
+
+Build `tests/compat/build-pe-driver-dependencies.sh OUT32 OUT64` and run each
+output without arguments to check module identities and dynamic exports.
+
+## Local Windows object names
+
+The process borrows a cached handle from `BaseGetNamedObjectDirectory`.
+The kernel associates its directory with the account and session. A second
+thread gets the same handle. A local duplicate has query and traversal
+rights only. The handle is neither inheritable nor waitable. The directory
+supports type, name and basic information queries. Enumerating its contents
+and resolving arbitrary relative NT paths are outside this interface.
+
+Local `\\.\mailslot\` names identify a reader within one account. Opening a
+writer also checks the pipe capability and the reader's access policy. The
+last reader closes the slot. Writers to an old slot cannot address a new
+reader that later takes the same name. The queue holds at most 256 messages
+and 256 KiB per slot, with up to 64 live names per UID and 128 overall.
+A short read leaves the next message in place. Only synchronous transfers
+are supported.
+
+Use `tests/compat/build-pe-mailslot.sh OUT32 OUT64` and
+`tests/compat/build-pe-directory-object.sh OUT32 OUT64` to build the probes.
+Each takes no arguments for the local check. The mailslot probe also accepts
+`listen`, `foreign` and `send` for a separate, concurrent two-account check.
+
+For a pipe read, pipe peek or mailslot read, prepare the destination pages
+outside the queue lock. The initial check uses the bytes to be copied,
+which can be fewer than the caller's capacity. After preparing the pages,
+check the queue again. A failed copy leaves the pending data in place.
+
+Pipe writes check the space available, copy the permitted prefix outside
+the channel lock, then check the connection and space again. If the
+client changes during that copy, the pipe discards the copied bytes.
+Mailslot writes also copy the source before locking the queue.
+
+Run both outputs of `tests/compat/build-pe-queue-output.sh OUT64 OUT32`
+to exercise reads, peeks and writes on separate pages of a private file
+view and of the program image. The test reopens the file read-only before
+mapping it so that a writable handle cannot force an eager snapshot.
+
 ## Tests
 
 | Test | What it checks |

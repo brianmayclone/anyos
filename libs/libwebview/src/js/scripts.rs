@@ -239,6 +239,7 @@ impl JsRuntime {
         );
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
+            media_viewport: (self.viewport_width, self.viewport_height, self.scale_percent),
             mutations: core::mem::take(&mut self.mutations), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,

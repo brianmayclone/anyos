@@ -49,6 +49,20 @@ fn pixel(p: &ir::Program, uniforms: &[[f32; 4]]) -> [f32; 4] {
     exec.frag_color
 }
 
+/// `v.xz = pair` puts the second part into z, whatever stands in between.
+#[test]
+fn assigned_lanes_take_their_own_part_of_the_value() {
+    let run = |body: &str| pixel(&compile(&format!("uniform vec4 a; uniform float on; void main(){{ vec4 v = vec4(1.0, 2.0, 3.0, 4.0); {body} gl_FragColor = v; }}"), GL_FRAGMENT_SHADER).unwrap(), &[[10., 20., 30., 40.], [1.; 4]]);
+    assert_eq!(run("v.xz = a.xy;"), [10., 2., 20., 4.]);
+    assert_eq!(run("v.xz += a.xy * 2.0;"), [21., 2., 43., 4.]);
+    assert_eq!(run("v.zx = a.xy;"), [20., 2., 10., 4.]);
+    assert_eq!(run("v.yzw = a.xyz;"), [1., 10., 20., 30.]);
+    assert_eq!(run("v.xy = a.zw;"), [30., 40., 3., 4.]);
+    assert_eq!(run("v.w = a.y;"), [1., 2., 3., 20.]);
+    assert_eq!(run("v.yw += 1.0;"), [1., 3., 3., 5.]);
+    assert_eq!(run("if (on > 0.5) { v.xz -= a.xy; }"), [-9., 2., -17., 4.]);
+}
+
 /// Two components have to stay two, whatever the rest of the register holds.
 #[test]
 fn products_and_lengths_use_as_many_components_as_the_value_has() {
@@ -345,7 +359,7 @@ fn real_demo_shadows_and_reflections_change_the_pixel() {
             let col = exec.frag_color;
             let base = if shadows { 0.30 } else { 1.0 };
             if rays {
-                assert!(col[0] < base, "{col:?}");
+                assert!((col[0] - base).abs() > 0.02, "{col:?}");
             } else {
                 assert!((col[0] - base).abs() < 0.001, "{col:?}");
             }
@@ -907,6 +921,190 @@ fn shapes_reach_the_next_level_of_detail_step_by_step() {
     for (uv, stuff) in [([0.3, 0.2], 0.0), ([-0.3, 0.2], 0.0), ([-0.3, 0.2], 0.35), ([-0.3, 0.2], 0.65)] {
         assert_eq!(seen_at(&p, 200.0, morph, [103.2, 81.1, -40.7], uv, stuff)[..3], [103.2, 81.1, -40.7]);
     }
+}
+
+/// Water in the pores makes the land darker, never paler, from wherever it is
+/// seen. Lacquer and metal keep their colour.
+#[test]
+fn rain_darkens_what_soaks_it_up() {
+    thread_local!(static TILE: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([0.0; 3]) });
+    let p = compile(forger_gpu::FS_TERRAIN, GL_FRAGMENT_SHADER).unwrap();
+    let bright = |tile: [f32; 3], stuff: f32, wet: f32, away: f32| {
+        let mut uniforms = Vec::new();
+        for u in &p.uniforms {
+            match u.name.as_str() {
+                "uTexture" => uniforms.push([0.0; 4]),
+                "uNormalMap" => uniforms.push([1.0; 4]),
+                "uVariation" => uniforms.push([2.0; 4]),
+                "uGround" => uniforms.push([0.0, wet, 0.0, 0.0]),
+                "uEye" => uniforms.push([40.0 - away, 91.6, 40.0, 0.0]),
+                "uSunDir" => uniforms.push([0.3, 0.9, 0.3, 0.0]),
+                "uSunLight" => uniforms.push([0.5, 0.5, 0.5, 0.0]),
+                "uSkyLight" => uniforms.push([0.6, 0.7, 0.8, 0.0]),
+                "uBounce" => uniforms.push([0.2, 0.2, 0.2, 0.0]),
+                "uFog" => uniforms.push([0.0, 9000.0, 0.0, 0.0]),
+                _ => uniforms.push([0.0; 4]),
+            }
+        }
+        let inputs: Vec<[f32; 4]> = p.varyings.iter().map(|v| match v.name.as_str() {
+            "vTexCoord" => [-0.2, 0.2, 0.0, 0.0],
+            "vWorld" => [40.0, 90.0, 40.0, 0.0],
+            "vNormal" => [0.0, 1.0, 0.0, 0.0],
+            "vSurface" => [1.0, stuff, away, 1.0],
+            _ => [0.0; 4],
+        }).collect();
+        TILE.set(tile);
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, 0);
+        exec.execute(&p, &[], &uniforms, Some(&inputs), |unit, _, _| match unit {
+            0 => { let t = TILE.get(); [t[0], t[1], t[2], 0.5] }
+            1 => [0.5, 0.5, 1.0, 0.0],
+            _ => [0.43; 4],
+        });
+        let c = exec.frag_color;
+        c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1
+    };
+    for (name, tile, stuff) in [
+        ("grass", [0.33, 0.53, 0.17], 0.06), ("blade", [0.33, 0.53, 0.17], 0.35), ("leaves", [0.24, 0.49, 0.21], 0.65), ("earth", [0.47, 0.33, 0.22], 0.0),
+        ("sand", [0.86, 0.78, 0.56], 0.0), ("wood", [0.66, 0.48, 0.28], 0.0), ("brick", [0.6, 0.28, 0.22], 0.0), ("basalt", [0.2, 0.2, 0.22], 0.0),
+    ] {
+        // At the feet, and far away at a flat angle.
+        for away in [0.5, 4.0, 12.0, 60.0] {
+            let [dry, damp, wet] = [0.0, 0.5, 1.0].map(|w| bright(tile, stuff, w, away));
+            assert!(dry > 0.001 && wet < dry * 0.85 && wet > dry * 0.3 && damp < dry && damp > wet, "{name} at {away}: {dry} {damp} {wet}");
+        }
+    }
+    let [dry, wet] = [0.0, 1.0].map(|w| bright([0.6, 0.28, 0.22], -0.3, w, 4.0));
+    assert!((dry - wet).abs() < dry * 0.02, "lacquer: {dry} {wet}");
+}
+
+/// Boughs give way to the wind with and without a card for 3D, by the same
+/// amount sideways. Trunks, blocks and the land stay where they are.
+#[test]
+fn only_boughs_give_way_to_the_wind() {
+    let at = |source: &str, normal: [f32; 3], uv: f32, stuff: f32, gale: [f32; 2]| {
+        let p = compile(source, GL_VERTEX_SHADER).unwrap();
+        let mut uniforms = Vec::new();
+        for u in &p.uniforms {
+            match u.name.as_str() {
+                "uMVP" | "uLightMVP" => uniforms.extend([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]]),
+                "uGale" => uniforms.push([gale[0], gale[1], 0.0, 0.0]),
+                "uSunDir" => uniforms.push([0.0, 1.0, 0.0, 0.0]),
+                "uWind" => uniforms.push([1.0, 2.0, 0.0, 0.0]),
+                _ => uniforms.push([0.0; 4]),
+            }
+        }
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [118.0, 71.0, 102.0, 1.0],
+            "aTexCoord" => [uv, 0.2, 0.0, 1.0],
+            "aNormal" => [normal[0], normal[1], normal[2], 1.0],
+            "aTranslucency" => [stuff; 4],
+            _ => [1.0; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.position
+    };
+    let both = [forger::VS_BLOCK, forger_gpu::VS_TERRAIN];
+    let tip = both.map(|s| at(s, [0.0, 0.8, 0.0], -0.3, 0.65, [0.9, 0.3]));
+    for p in tip {
+        assert!(p[0] - 118.0 > 0.02 && p[0] - 118.0 < 0.9 && p[3] == 1.0, "{p:?}");
+        assert!((p[2] - 102.0 - (p[0] - 118.0) / 3.0).abs() < 0.001, "{p:?}");
+    }
+    assert!((tip[0][0] - tip[1][0]).abs() < 0.001 && (tip[0][2] - tip[1][2]).abs() < 0.001);
+    // The shadow of a bough falls from where it is seen. The land moves in
+    // neither, whichever normal it has.
+    for normal in [[0.0, 0.8, 0.0], [0.3, 0.6, 0.2], [0.0, 1.0, 0.0], [0.0, 3.4, 0.0], [0.0, 7.0, 0.0]] {
+        for (uv, stuff) in [(-0.3, 0.65), (-0.3, 0.0), (0.3, 0.0), (-0.3, 0.03)] {
+            let [seen, shade] = [forger_gpu::VS_TERRAIN, forger_gpu::VS_SHADOW].map(|s| at(s, normal, uv, stuff, [0.9, 0.3]));
+            assert!((0..4).all(|k| (seen[k] - shade[k]).abs() < 0.0001), "{normal:?} {uv} {stuff}: {seen:?} {shade:?}");
+        }
+    }
+    for s in both {
+        for (normal, uv, stuff) in [([0.0, 1.0, 0.0], -0.3, 0.65), ([0.0, 0.8, 0.0], 0.3, 0.0), ([0.0, 0.8, 0.0], -0.3, 0.03)] {
+            assert_eq!(at(s, normal, uv, stuff, [0.9, 0.3]), [118.0, 71.0, 102.0, 1.0]);
+        }
+    }
+}
+
+/// Land in the shade of trees is dark where no shadow map reaches, and only
+/// there. Boughs with the same normals keep their light.
+#[test]
+fn only_far_land_carries_its_own_shade() {
+    let p = compile(forger_gpu::VS_TERRAIN, GL_VERTEX_SHADER).unwrap();
+    let surface = p.varyings.iter().position(|v| v.name == "vSurface").unwrap();
+    let sunlit = |away: f32, size: f32, stuff: f32| {
+        let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| match u.name.as_str() {
+            "uMVP" | "uLightMVP" => vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+            "uEye" => vec![[8.0 - away, 90.0, 2.0, 0.0]],
+            "uSunDir" => vec![[0.0, 1.0, 0.0, 0.0]],
+            _ => vec![[0.0; 4]],
+        }).collect();
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [8.0, 71.0, 2.0, 1.0],
+            "aTexCoord" => [-0.3, 0.2, 0.0, 1.0],
+            "aNormal" => [0.0, size, 0.0, 1.0],
+            "aLight" => [1.0; 4],
+            _ => [stuff; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.varyings[surface][3]
+    };
+    assert_eq!([sunlit(30.0, 0.8, 0.03), sunlit(200.0, 1.0, 0.03), sunlit(200.0, 0.8, 0.0)], [1.0; 3]);
+    assert!((sunlit(200.0, 0.8, 0.03) - 0.2).abs() < 0.01 && (sunlit(200.0, 0.9, 0.03) - 0.6).abs() < 0.01);
+    let between = sunlit(66.0, 0.8, 0.03);
+    assert!(between > 0.3 && between < 0.9, "{between}");
+}
+
+/// The dark middle of a sunflower swings as far as its bright petals do.
+#[test]
+fn the_head_of_a_sunflower_swings_as_one() {
+    let p = compile(forger_gpu::VS_TERRAIN, GL_VERTEX_SHADER).unwrap();
+    let at = |light: f32, stuff: f32| {
+        let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| match u.name.as_str() {
+            "uMVP" | "uLightMVP" => vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+            "uWind" => vec![[1.0, 2.0, 1.0, 0.0]],
+            "uSunDir" => vec![[0.0, 1.0, 0.0, 0.0]],
+            _ => vec![[0.0; 4]],
+        }).collect();
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [8.0, 71.0, 2.0, 1.0],
+            "aTexCoord" => [-0.3, 0.2, 0.0, 1.0],
+            "aNormal" => [0.0, 0.0, 1.0, 1.0],
+            "aLight" => [light; 4],
+            _ => [stuff; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.position
+    };
+    let petal = at(0.8, 0.22);
+    assert!((petal[0] - 8.0).abs() > 0.01, "{petal:?}");
+    assert_eq!(petal, at(0.3, 0.22));
+    // It stays on its stalk, and other plants bend as before.
+    assert!((petal[0] - at(0.88, 0.2)[0]).abs() < 0.0001);
+    assert!((at(0.8, 0.2)[0] - at(0.5, 0.2)[0]).abs() > 0.01);
+}
+
+/// Nothing is left of the water where it ends, though it mirrors the sky.
+#[test]
+fn water_fades_out_at_its_edge() {
+    let p = compile(forger::VS_WATER, GL_VERTEX_SHADER).unwrap();
+    let rim = p.varyings.iter().position(|v| v.name == "vRim").unwrap();
+    let at = |light: f32, basin: f32| {
+        let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| if u.name == "uMVP" { vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]] } else { vec![[0.0; 4]] }).collect();
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [8.0, 65.0, 2.0, 1.0],
+            "aTexCoord" => [0.0, basin, 0.0, 1.0],
+            _ => [light; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.varyings[rim][0]
+    };
+    assert!(at(-0.8, 0.0) < 0.01 && at(-1.1, 0.0) < 0.0);
+    assert!(at(-0.6, 0.0) > 0.2 && at(-0.6, 0.0) < 0.8);
+    assert!(at(0.1, 0.0) >= 1.0 && at(-0.8, 2.5) >= 1.0, "a basin has walls");
 }
 
 /// Foam lies where the water ends, also while a river rises.

@@ -196,6 +196,13 @@ pub(super) fn build_block_with_forced_outer_width(
     )
 }
 
+/// Information from the preceding siblings in normal block flow.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct FlowPosition {
+    pub ordinal: Option<i32>,
+    pub suppress_top: bool,
+}
+
 pub(super) fn build_block_internal(
     dom: &Dom,
     styles: &[ComputedStyle],
@@ -209,15 +216,16 @@ pub(super) fn build_block_internal(
     layout_budget_bottom: Option<i32>,
     forced_outer_width: Option<i32>,
     forced_outer_height: Option<i32>,
-    ordinal: Option<i32>,
+    position: Option<FlowPosition>,
     cell_borders: Option<[BorderSide; 4]>,
 ) -> LayoutBox {
+    let position = position.unwrap_or_default();
     let floats = pseudo.around.arrive();
     let fresh = |budget| {
         pseudo.around.enter(node_id, &floats);
         let made = build_block_fresh(
             dom, styles, pseudo, node_id, available_width, images, viewport_w, parent_height,
-            abs_y, budget, forced_outer_width, forced_outer_height, ordinal, cell_borders,
+            abs_y, budget, forced_outer_width, forced_outer_height, position, cell_borders,
         );
         pseudo.around.leave(&floats);
         made
@@ -226,7 +234,7 @@ pub(super) fn build_block_internal(
         return fresh(layout_budget_bottom);
     }
     let input = super::reuse::Input {
-        available_width, viewport_w, parent_height, forced_outer_width, forced_outer_height, ordinal, cell_borders,
+        available_width, viewport_w, parent_height, forced_outer_width, forced_outer_height, position, cell_borders,
         floats: floats.clone(),
     };
     if let Some(known) = pseudo.reuse.find(node_id, &input) {
@@ -376,9 +384,10 @@ fn build_block_fresh(
     layout_budget_bottom: Option<i32>,
     forced_outer_width: Option<i32>,
     forced_outer_height: Option<i32>,
-    ordinal: Option<i32>,
+    position: FlowPosition,
     cell_borders: Option<[BorderSide; 4]>,
 ) -> LayoutBox {
+    let ordinal = position.ordinal;
     let style = &styles[node_id];
     let tag = dom.tag(node_id);
 
@@ -405,6 +414,9 @@ fn build_block_fresh(
     }
     let (margin_top, margin_right, margin_bottom, margin_left) =
         resolve_margins(style, available_width);
+    // Discard only this box's own margin, before its descendants collapse
+    // with it. An explicit margin on a nested block still contributes.
+    let margin_top = if position.suppress_top { 0 } else { margin_top };
     bx.margin = edges_from(margin_top, margin_right, margin_bottom, margin_left);
     let padding_pct_basis = if style.writing_mode.is_vertical() && parent_height > 0 {
         parent_height

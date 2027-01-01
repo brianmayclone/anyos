@@ -76,6 +76,35 @@ fn live_putty_replaces_uninstalled_snapshot_and_groups_with_linux() {
 }
 
 #[test]
+fn codeblocks_search_joins_only_the_two_reviewed_editions() {
+    let linux = catalog::search_debian(DEBIAN, &[], "code::blocks");
+    let ide = linux.iter().find(|app| app.id == "codeblocks").unwrap();
+    let windows = "XPDM24HMT29WSS";
+    let offers = [
+        grouping::Offer {
+            platform: Windows,
+            id: windows,
+            level: identity::evidence(Windows, windows, "25.03"),
+            eligible: true,
+            rank: Some(0),
+        },
+        grouping::Offer {
+            platform: Linux,
+            id: &ide.id,
+            level: Some(1),
+            eligible: true,
+            rank: Some(0),
+        },
+    ];
+    let groups = grouping::search(&offers, "code::blocks");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].variants, [1, 0]);
+    assert_eq!(groups[0].selected, 1);
+    assert_eq!(offers[0].level, None);
+    assert_eq!(identity::category(Windows, windows), Some("dev"));
+}
+
+#[test]
 fn unsupported_store_package_never_displaces_installable_inkscape() {
     let store = Offer {
         id: "9PD9BHGLFC7H",

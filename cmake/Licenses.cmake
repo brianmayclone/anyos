@@ -7,6 +7,7 @@
 # "NAME|FILE" goes to /System/share/licenses/NAME/
 set(ANYOS_LICENSES
   "anyos|LICENSE"
+  "aquantia|drivers/network/aquantia/LICENSE"
   "atheros|drivers/network/atheros/LICENSE"
   "bearssl|third_party/bearssl/LICENSE.txt"
   "brotli-decompressor|libs/libfont/THIRD-PARTY-NOTICES"
@@ -26,6 +27,8 @@ set(ANYOS_LICENSES
   "minimp3|third_party/minimp3/LICENSE"
   "ovmf|third_party/ovmf/COPYRIGHT.debian"
   "public-suffix-list|libs/libpublicsuffix/LICENSE-MPL-2.0-NOTICE.txt"
+  "realtek|drivers/network/realtek/LICENSE"
+  "rtw88|third_party/rtw88/LICENSE"
   "rtw89|third_party/rtw89/LICENSE"
   "seabios|third_party/seabios/COPYRIGHT.debian"
   "tabler-icons|third_party/tabler-icons/LICENSE"

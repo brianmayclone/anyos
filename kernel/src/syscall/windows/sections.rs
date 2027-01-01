@@ -20,6 +20,8 @@ pub(super) const MAP: u32 = 0x026e;
 /// MapViewOfFileEx: MapViewOfFile with a required base address as argument 6.
 pub(super) const MAP_AT: u32 = 0x0315;
 pub(super) const UNMAP: u32 = 0x026f;
+pub(super) const MAP_REPLACE: u32 = 0x0345;
+pub(super) const UNMAP_PRESERVE: u32 = 0x0346;
 const GRANULARITY: u64 = 65536;
 /// Smaller files are read at once.
 const ON_DEMAND: u64 = 256 << 10;
@@ -135,6 +137,8 @@ pub(super) struct View {
     section: Arc<Section>,
     mode: ViewMode,
     busy: bool,
+    // A replacement uses a shared reservation even for a small fixed section.
+    replacement: bool,
     // VirtualProtect was used. Pages may differ in their protection.
     changed: bool,
 }
@@ -399,7 +403,7 @@ fn fixed(pd: u64, page: u64) -> Option<(u64, u64, u32, u32, bool)> {
     let processes = WXE_PROCESSES.lock();
     let views = &processes.iter().find(|p| p.pd == pd)?.views;
     let v = views.iter().find(|v| {
-        page >= v.base && page - v.base < v.size && !matches!(v.section.data, Backing::Reserved(..))
+        page >= v.base && page - v.base < v.size && !v.replacement && !matches!(v.section.data, Backing::Reserved(..))
     })?;
     // SEC_IMAGE_NO_EXECUTE also contains SEC_IMAGE. VirtualQuery
     // reports both as MEM_IMAGE, independent of page protections.
@@ -482,6 +486,10 @@ pub(super) fn overlaps(base: u64, size: u64) -> bool {
 }
 
 pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
+    map_ex(regs, wanted, false)
+}
+
+pub(super) fn map_ex(regs: &SyscallRegs, wanted: u64, replace: bool) -> Option<u64> {
     let Some(handles::Object::Section(section, access)) = handles::lookup(regs.r10) else {
         write_user_u32(last_error_address(), 6);
         return None;
@@ -493,9 +501,13 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
         Backing::Image(image) => image.size,
         Backing::Reserved(limit, _) => *limit,
     };
+    if replace && offset > capacity {
+        write_user_u32(last_error_address(), 87);
+        return None;
+    }
     let remain = capacity.checked_sub(offset)?;
     let bytes = match stack_arg(regs, 5)? {
-        0 => remain,
+        0 if !replace => remain,
         n => n,
     };
     // A view selects its protection with FILE_MAP_READ / WRITE / COPY. Callers
@@ -510,16 +522,24 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     };
     // MapViewOfFile uses the existing handle. All current duplicates
     // and inherited handles retain its access and protection ceiling.
-    if offset % GRANULARITY != 0 || bytes == 0 || bytes > remain {
+    let alignment = if replace { PAGE_SIZE } else { GRANULARITY };
+    if offset % alignment != 0 || bytes == 0 || bytes > remain
+        || (replace && (wanted == 0 || bytes % PAGE_SIZE != 0 || wanted.checked_add(bytes).is_none()))
+    {
         write_user_u32(last_error_address(), 87);
         return None;
     }
     let size = align_up(bytes, PAGE_SIZE);
-    if wanted % GRANULARITY != 0 {
+    if wanted % alignment != 0 {
         write_user_u32(last_error_address(), 1132); // ERROR_MAPPED_ALIGNMENT
         return None;
     }
     let wanted = (wanted != 0).then_some(wanted);
+    // A replacement uses shared pages and cannot provide a private CoW view.
+    if replace && mode == ViewMode::Copy {
+        write_user_u32(last_error_address(), 50);
+        return None;
+    }
     // Large read-only snapshots retain their existing writable-view limit.
     if mode == ViewMode::Copy && size > vfs::shm::MAX_SHM_BYTES {
         write_user_u32(last_error_address(), 8);
@@ -527,7 +547,18 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     }
     let pd = scheduler::current_thread_page_directory()?;
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    if replace && (narrow || !section.page_backed()) {
+        write_user_u32(last_error_address(), 50);
+        return None;
+    }
     let base = match &section.data {
+        backing if replace => {
+            let Some((pages, from)) = replacement_pages(backing, offset, size) else {
+                write_user_u32(last_error_address(), 8);
+                return None;
+            };
+            vma::reservation::map_placeholder(pd, wanted?, size, pages, from, mode == ViewMode::SharedWrite)
+        }
         Backing::Fixed(data) => map_fixed(pd, size, data, offset, mode, narrow, wanted),
         Backing::File(viewed) => reserve(pd, size, narrow, wanted).and_then(|base| {
             let prot = if mode == ViewMode::Copy { 3 } else { 1 };
@@ -559,6 +590,7 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
         offset,
         bytes,
         busy: false,
+        replacement: replace,
         changed: false,
         section,
         mode,
@@ -571,11 +603,30 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     .flatten()
     .is_none()
     {
-        view.unmap();
+        // Publishing the view failed. Restore the original placeholder in
+        // place, without a gap another reservation could occupy.
+        view.unmap(replace);
         write_user_u32(last_error_address(), 8);
         return None;
     }
     Some(base)
+}
+
+/// Reuse the same frames as ordinary aliases of a pagefile section. The
+/// retained slice starts at the requested offset, so it maps from zero.
+fn replacement_pages(
+    backing: &Backing, offset: u64, size: u64,
+) -> Option<(Arc<vma::reservation::SharedPages>, u64)> {
+    match backing {
+        Backing::Reserved(_, pages) => Some((pages.clone(), offset)),
+        Backing::Fixed(data) => {
+            let first = usize::try_from(offset / PAGE_SIZE).ok()?;
+            let count = usize::try_from(size / PAGE_SIZE).ok()?;
+            let frames = data.frames().get(first..first.checked_add(count)?)?;
+            Some((vma::reservation::SharedPages::from_frames(frames)?, 0))
+        }
+        _ => None,
+    }
 }
 
 /// Address space for a view, at `wanted` or anywhere.
@@ -645,7 +696,16 @@ fn map_fixed(
 }
 
 impl View {
-    fn unmap(&self) -> bool {
+    fn unmap(&self, preserve: bool) -> bool {
+        if self.replacement {
+            return scheduler::current_thread_page_directory().is_some_and(|pd| {
+                if preserve {
+                    vma::reservation::preserve_shared(pd, self.base)
+                } else {
+                    vma::reservation::unmap_shared(pd, self.base)
+                }
+            });
+        }
         match &self.section.data {
             Backing::Fixed(_) | Backing::File(_) | Backing::Image(_) => unmap(self.base, self.size),
             Backing::Reserved(..) => scheduler::current_thread_page_directory()
@@ -706,7 +766,7 @@ impl View {
 
 // Keep the reservation visible to VirtualFree throughout I/O. A concurrent
 // unmap must not recycle a virtual address while we inspect its dirty bits.
-fn writeback(addr: u64, count: u64, remove: bool) -> Result<u64, u32> {
+fn writeback(addr: u64, count: u64, remove: bool, preserve: bool) -> Result<u64, u32> {
     let v = with_views(|views| {
         let v = views
             .iter_mut()
@@ -715,7 +775,9 @@ fn writeback(addr: u64, count: u64, remove: bool) -> Result<u64, u32> {
         if v.busy {
             return Err(170u32);
         }
-        if (remove && addr != v.base) || count > v.pages() - (addr - v.base) {
+        if (remove && addr != v.base) || count > v.pages() - (addr - v.base)
+            || (preserve && !v.replacement)
+        {
             return Err(87);
         }
         v.busy = true;
@@ -726,7 +788,7 @@ fn writeback(addr: u64, count: u64, remove: bool) -> Result<u64, u32> {
     let end = if count == 0 { v.bytes } else { (start + count).min(v.bytes) };
     let result = if v.flush(start, end).is_none() {
         Err(29)
-    } else if remove && !v.unmap() {
+    } else if remove && !v.unmap(preserve) {
         Err(487)
     } else {
         Ok(1)
@@ -746,11 +808,17 @@ fn writeback(addr: u64, count: u64, remove: bool) -> Result<u64, u32> {
     result
 }
 
+fn write_error(error: u32) -> u64 {
+    write_user_u32(last_error_address(), error);
+    0
+}
+
 pub(super) fn flush(addr: u64, count: u64, remove: bool) -> u64 {
-    writeback(addr, count, remove).unwrap_or_else(|error| {
-        write_user_u32(last_error_address(), error);
-        0
-    })
+    writeback(addr, count, remove, false).unwrap_or_else(write_error)
+}
+
+pub(super) fn unmap_ex(addr: u64, preserve: bool) -> u64 {
+    writeback(addr, 0, true, preserve).unwrap_or_else(write_error)
 }
 
 #[cfg(test)]

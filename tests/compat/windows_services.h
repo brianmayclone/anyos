@@ -88,7 +88,7 @@ static int test_service_install(void) {
         GetLastError() != 5 || !CloseServiceHandle(sc))
         return 561;
     sc = OpenSCManagerW(NULL, NULL, 3);
-    if (!sc || create(sc, name, 0, 1, 1, 2, 1, path, 0, 0, 0, 0, 0) || GetLastError() != 50 ||
+    if (!sc || create(sc, name, 0, 1, 32, 2, 1, path, 0, 0, 0, 0, 0) || GetLastError() != 50 ||
         create(sc, name, 0, 1, 16, 2, 1, path, 0, 0, 0, L"Other", 0) || GetLastError() != 1057 ||
         OpenServiceW(sc, name, 1) || GetLastError() != 1060)
         return 562;

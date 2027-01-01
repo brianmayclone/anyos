@@ -20,7 +20,7 @@ DISPATCH_IMPORT u32 __stdcall GetCurrentProcessId(void);
 extern int wxe_code_root(Bytes, AuthCertificate *);
 extern Bytes wxe_download(const char *url, u32 limit, u32 budget);
 
-enum { FILES = 9, ROOTS = 2, LIST_LIMIT = 1 << 20, RETRY = 300000, BUDGET = 5000 };
+enum { FILES = 10, ROOTS = 2, LIST_LIMIT = 1 << 20, RETRY = 300000, BUDGET = 5000 };
 #define FOLDER L"C:\\Windows\\WXETrust"
 #define SITE "http://www.microsoft.com/pkiops/crl/"
 #define PRODUCTS "http://crl.microsoft.com/pki/crl/products/"
@@ -37,6 +37,7 @@ static const struct {
     {FOLDER L"\\timestamp.crl", SITE "Microsoft%20Time-Stamp%20PCA%202010(1).crl"},
     {FOLDER L"\\codesign2024.crl", SITE "Microsoft%20Code%20Signing%20PCA%202024.crl"},
     {FOLDER L"\\wincodesign2024.crl", SITE "Microsoft%20Windows%20Code%20Signing%20PCA%202024.crl"},
+    {FOLDER L"\\timestamp2010.crl", PRODUCTS "MicTimStaPCA_2010-07-01.crl"},
 };
 
 static Bytes load(u32 index) {
@@ -119,7 +120,7 @@ void wxe_refresh_trust(void) {
 static Bytes *slot(AuthStore *store, u32 index) {
     Bytes *const slots[FILES] = {&store->root, &store->root2011, &store->root_crl, &store->root2011_crl,
                                  &store->signing_crl, &store->signing2011_crl, &store->timestamp_crl,
-                                 &store->signing2024_crl[0], &store->signing2024_crl[1]};
+                                 &store->signing2024_crl[0], &store->signing2024_crl[1], &store->timestamp2010_crl};
     return slots[index];
 }
 void wxe_load_trust(AuthStore *store) {

@@ -50,6 +50,17 @@ pub struct MouseButtons {
 
 /// Shared by PS/2, injected pointers, VMMouse and virtio-input.
 pub(crate) static MOUSE_BUFFER: Spinlock<queue::Queue<MouseEvent>> = Spinlock::new(queue::Queue::new());
+
+impl queue::Queue<MouseEvent> {
+    /// Every pointer driver ends here. A click may go to another window or
+    /// field, which must not get an accent typed before.
+    pub(crate) fn push_back(&mut self, event: MouseEvent) {
+        if event.event_type == MouseEventType::ButtonDown {
+            super::accent::forget();
+        }
+        self.push(event);
+    }
+}
 static MOUSE_STATE: Spinlock<MouseState> = Spinlock::new(MouseState {
     cycle: 0,
     bytes: [0; 4],
@@ -92,6 +103,11 @@ struct MouseState {
 /// many computers have one without a mouse.
 #[cfg(target_arch = "x86_64")]
 static PS2_USED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// It is a touchpad that tells where the fingers are.
+static PS2_PAD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub(crate) fn ps2_pad() -> bool {
+    PS2_PAD.load(core::sync::atomic::Ordering::Relaxed)
+}
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn ps2_in_use() -> bool {
     PS2_USED.load(core::sync::atomic::Ordering::Relaxed)
@@ -107,8 +123,17 @@ pub(crate) fn set_device_id(id: u8) {
 pub(crate) fn set_pad(pad: Option<Pad>) {
     MOUSE_STATE.lock().pad = pad.map(Decoder::new);
     if let Some(p) = pad {
-        crate::serial_println!("[OK] PS/2 touchpad: {:x?}", p);
+        PS2_PAD.store(true, core::sync::atomic::Ordering::Relaxed);
+        // The installer shows lines that begin like this on its input page.
+        crate::serial_println!("PS/2 port: touchpad {:x?}", p);
     }
+}
+
+/// The same for one that is on the SMBus.
+#[cfg(feature = "smbus-touchpad")]
+pub(crate) fn note_smbus(used: bool) {
+    PS2_PAD.store(true, core::sync::atomic::Ordering::Relaxed);
+    PS2_USED.fetch_or(used, core::sync::atomic::Ordering::Relaxed);
 }
 
 /// The next byte starts a new packet.

@@ -46,6 +46,31 @@ RtlCaptureContext:
     popfq
     ret
 
+; A function with a large frame calls this first. RAX holds the size of the
+; frame. Every page is touched in order, so that the stack can grow. No register
+; changes, and the caller moves RSP by itself.
+global __chkstk
+__chkstk:
+    push rcx
+    push rax
+.pushed:
+    lea rcx, [rsp + 24]
+    cmp rax, 4096
+    jb .last
+.page:
+    sub rcx, 4096
+    or byte [rcx], 0
+    sub rax, 4096
+    cmp rax, 4096
+    jae .page
+.last:
+    sub rcx, rax
+    or byte [rcx], 0
+    pop rax
+    pop rcx
+    ret
+.end:
+
 ; The Win64 CONTEXT structure is 1232 bytes aligned to 16. The shadow
 ; space below it is also used to preserve RCX before calling the dispatcher.
 %macro entry 2
@@ -282,6 +307,11 @@ raise_info RaiseException
 raise_info _CxxThrowException
 raise_info RtlRaiseException
 align 4
+chkstk_info: ; touching the end of the stack raises an exception right here
+    db 1, __chkstk.pushed - __chkstk, 2, 0
+    db 2, 0x00 ; UWOP_PUSH_NONVOL RAX
+    db 1, 0x10 ; UWOP_PUSH_NONVOL RCX
+align 4
 dispatch_info:
     db 1, 0, 3, 0
     db 0, 0x01
@@ -308,6 +338,7 @@ fault_info:
 
 ; Sorted by address.
 section .pdata rdata align=4
+    function __chkstk, __chkstk.end, chkstk_info
     function RaiseException, RaiseException.end, RaiseException_info
     function _CxxThrowException, _CxxThrowException.end, _CxxThrowException_info
     function RtlRaiseException, RtlRaiseException.end, RtlRaiseException_info

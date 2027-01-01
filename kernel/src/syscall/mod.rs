@@ -149,9 +149,12 @@ fn syscall_capability_allowed(syscall_num: u32) -> bool {
     if caps & required == required || current_command_may(syscall_num) {
         true
     } else {
+        let name = crate::task::scheduler::current_thread_name();
+        let name = name.split(|&b| b == 0).next().and_then(|n| core::str::from_utf8(n).ok()).unwrap_or("?");
         crate::serial_println!(
-            "DENIED: T{} syscall {}({}) requires cap {:#x}, has {:#x}",
+            "DENIED: T{} ({}) syscall {}({}) requires cap {:#x}, has {:#x}",
             crate::task::scheduler::current_tid(),
+            name.escape_debug(),
             table::syscall_name(syscall_num),
             syscall_num,
             required,
@@ -229,7 +232,7 @@ pub(crate) fn dispatch_inner(
         SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2, arg3 as u32),
-        SYS_WXE_ADOPT => handlers::sys_wxe_adopt(arg1),
+        SYS_WXE_ADOPT => handlers::sys_wxe_adopt(arg1, arg2 as u32),
         SYS_WXE_REGISTRY => windows::hives::native(arg1),
         SYS_MXE_SPAWN => handlers::sys_mxe_spawn(arg1, arg2, arg3, arg4),
         SYS_DETACH => handlers::sys_detach(arg1 as u32),

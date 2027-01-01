@@ -10,6 +10,9 @@ uniform mat4 uMVP;
 uniform mat4 uLightMVP;
 uniform float uSunBrightness;
 uniform vec3 uSunDir;
+uniform vec3 uWind;
+uniform vec3 uGale;
+uniform vec2 uGround;
 varying vec2 vTexCoord;
 varying float vLighting;
 varying float vDist;
@@ -20,6 +23,15 @@ varying vec3 vTangentSun;
 varying vec2 vPatch;
 void main() {
     vec4 worldPos = vec4(aPosition, 1.0);
+    // Boughs have shorter normals and swing in the wind, see `VS_TERRAIN`.
+    if (aTexCoord.x < 0.0 && (aTranslucency < 0.005 || aTranslucency > 0.085)) {
+        float less = clamp(5.0 - length(aNormal) * 5.0, 0.0, 1.0);
+        if (less > 0.004) {
+            float gust = 0.6 + 0.4 * sin(uWind.x - aPosition.x * 0.16 - aPosition.z * 0.07);
+            float swing = sin(uWind.y - aPosition.x * 0.41 + aPosition.z * 0.33) * gust;
+            worldPos += vec4(uGale.x, 0.0, uGale.y, 0.0) * less * (0.30 * gust + 0.12 * swing);
+        }
+    }
     gl_Position = uMVP * worldPos;
     vTexCoord = aTexCoord;
     vec3 normal = normalize(aNormal);
@@ -40,8 +52,16 @@ void main() {
     float ambient = mix(0.28, 0.69, uSunBrightness) + max(aTranslucency, 0.0) * 0.10;
     float sunTerm = mix(0.08, 0.61, uSunBrightness) * sunDiffuse;
     float transmit = mix(0.04, 0.42, uSunBrightness) * sunBack * max(aTranslucency, 0.0);
-    float light = mix(aLight, 1.0, clamp((aTranslucency - 0.9) * 10.0, 0.0, 1.0));
-    vLighting = clamp((ambient + sunTerm + transmit) * light, 0.12, 1.15);
+    // Above the light of the sky stands that of fire, see mesh/firelight.rs.
+    float fire = max(floor(aLight * 0.125), 0.0);
+    float own = aLight - fire * 8.0;
+    float light = mix(own, 1.0, clamp((aTranslucency - 0.9) * 10.0, 0.0, 1.0));
+    // The waves keep the shore wet and dark, see `FS_TERRAIN`. Caves and
+    // dry pits stay as they are, see mesh/damp.rs.
+    light *= 1.0 - clamp(own * 6.0 - 3.6, 0.0, 1.0) * clamp(65.65 - aPosition.y, 0.0, 0.45) * clamp(1.0 + aTranslucency * 250.0, 0.0, 1.0);
+    // Rain darkens what lies open and is not polished.
+    light *= 1.0 - 0.34 * uGround.y * clamp(own * 6.0 - 3.6, 0.0, 1.0) * clamp(1.0 + aTranslucency * 20.0, 0.0, 1.0);
+    vLighting = clamp((ambient + sunTerm + transmit) * light + fire * 0.0175, 0.12, 1.15);
     vDist = gl_Position.w;
     vShadowCoord = uLightMVP * worldPos;
     vTranslucency = aTranslucency;
@@ -132,6 +152,7 @@ uniform vec3 uFrontColor;
 uniform vec3 uFallFrom;
 uniform vec3 uFallTo;
 uniform vec2 uFall;
+uniform vec2 uCurtain;
 varying vec2 vPos;
 uniform vec3 uCamFwd;
 uniform vec3 uCamRight;
@@ -246,14 +267,27 @@ pub const FS_GLASS: &str = glass!("", "    float alpha = clamp(fresnel * open + 
 pub const FS_GLASS_REFRACT: &str = glass!("uniform sampler2D uBehind;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
-", "    vec3 aside = (eyeRay - n * dot(eyeRay, n)) * -0.055 + (bent - n) * 1.6;
+uniform vec2 uRain;
+", "    // Drops of rain stand on the pane, each a small lens. Some run down.
+    vec2 pane = (abs(n.y) > 0.6 ? vSurface.xz : vec2(vSurface.x + vSurface.z, vSurface.y)) * 17.0;
+    float lane = fract(sin(floor(pane.x) * 12.9898) * 43758.5453);
+    pane.y += uRain.x * 5.0 * step(0.72, lane) * (1.0 - step(0.6, abs(n.y))) + lane * 9.0;
+    vec2 cell = floor(pane);
+    float chance = fract(sin(dot(cell, vec2(39.346, 11.135))) * 43758.5453);
+    vec2 off = pane - cell - 0.5 - 0.4 * vec2(chance - 0.5, lane - 0.5);
+    float size = 0.10 + 0.26 * fract(chance * 13.0);
+    float drop = step(length(off), size) * step(1.0 - 0.6 * uRain.y, chance) * clamp(1.5 - vPlace.z * 0.11, 0.0, 1.0) * step(0.05, uRain.y);
+    off = off / size * drop;
+    vec3 aside = (eyeRay - n * dot(eyeRay, n)) * -0.055 + (bent - n) * 1.6;
     vec2 shift = vec2(dot(aside, uCamRight), -dot(aside, uCamUp)) / max(vPlace.z, 0.6) * 0.7;
     vec2 at = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;
-    at = clamp(at + shift, 0.002, 0.998);
+    at = clamp(at + shift + off * vec2(-0.05, 0.07), 0.002, 0.998);
     // A long way through the glass takes more red.
     float way = 1.0 / max(1.0 - grazing, 0.3);
     vec3 through = vec3(texture2D(uBehind, at - shift * 0.06).r, texture2D(uBehind, at).g, texture2D(uBehind, at + shift * 0.06).b);
     through *= vec3(1.0) - vec3(0.075, 0.022, 0.035) * way;
+    through *= 1.0 - 0.45 * dot(off, off) * max(off.y, 0.0) - 0.12 * drop;
+    through += uSunColor * open * drop * clamp(1.0 - length(off - vec2(-0.35, 0.45)) * 5.0, 0.0, 1.0) * 0.5;
     // Light that wanders inside of it shows the colour against the dark too.
     through *= dye;
     through += mix(vec3(0.010, 0.014, 0.014), dye * 0.05, dyed) * open * way;
@@ -273,6 +307,7 @@ use swell::swell;
 pub const VS_WATER: &str = concat!("attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
+attribute vec3 aNormal;
 uniform mat4 uMVP;
 uniform float uRise;
 uniform vec3 uEye;
@@ -287,6 +322,7 @@ varying float vDist;
 varying vec3 vWave;
 varying vec3 vTilt;
 varying float vBed;
+varying float vRim;
 void main() {
     // The second value of a corner tells how much of high water is lost on
     // its way, 2 is a basin of its own, and more one the sky hardly reaches.
@@ -306,10 +342,13 @@ void main() {
     float calm = (0.72 + 0.28 * sin(vWave.x * 0.05 + vWave.y * 0.1)) * clamp(1.25 - gl_Position.w * 0.016, 0.3, 1.0);
     vWave += vec3(push.x + bend, push.y - bend * 1.3, 0.0);
     // Wind makes the small waves steep, too.
-    vTilt = vec3(-tilt.x, -tilt.y, (1.0 + 2.4 * uSwell.w) * calm);
+    // Level water has nothing here, waves of `render/waves.rs` how they lie.
+    vTilt = vec3(aNormal.x - tilt.x, aNormal.z - tilt.y, (1.0 + 2.4 * uSwell.w) * calm);
     // Its thin edge is clear.
     float own = aLight < 0.0 ? min(aLight + uRise * (1.0 - lost) * 2.7, 0.06) : aLight;
     vDepth = own - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
+    // Nothing is left of it where it ends, not even what it mirrors.
+    vRim = aTexCoord.y > 1.5 ? 1.0 : 2.2 + own * 2.75;
     vDist = gl_Position.w;
     // How strongly the waves gather the sun on the ground. A low sun hardly
     // gets in.
@@ -322,6 +361,13 @@ void main() {
     }
 }
 ");
+
+/// For water that only has to cover what lies below it.
+pub const FS_COVER: &str = "varying vec3 vSurface;
+void main() {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
+}
+";
 
 macro_rules! water {
     ($sky:expr) => {
@@ -340,6 +386,7 @@ varying float vDist;
 varying vec3 vWave;
 varying vec3 vTilt;
 varying float vBed;
+varying float vRim;
 void main() {
     vec3 origin = vSurface;
     float a = sin(vWave.x);
@@ -371,7 +418,7 @@ void main() {
     // Below ground it is as dark as the rock around it.
     vec3 color = (mix(water, sky, fresnel) + sparkle * 0.56) * min(1.0 + vBed, 1.0);
     float haze = clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
-    float alpha = clamp(0.39 + 0.47 * vDepth + fresnel + haze, 0.0, 1.0);
+    float alpha = min(0.39 + 0.47 * vDepth + fresnel + haze, 1.0) * clamp(vRim, 0.0, 1.0);
     gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);
 }
 "

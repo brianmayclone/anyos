@@ -486,7 +486,7 @@ class Builder:
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
         services = self.root / f"{FRAMEWORKS}/ApplicationServices.framework/ApplicationServices".lstrip("/")
-        for name in ("appkit", "nib", "documents", "table", "image", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "textedit", "events", "layers", "surfaces", "cells", "values", "drag", "print", "opengl", "opener", "passwords"):
+        for name in ("appkit", "popupfocus", "nib", "documents", "table", "image", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "textedit", "events", "layers", "surfaces", "cells", "values", "drag", "clipboard", "print", "opengl", "opener", "passwords"):
             extra = [services] if name in ("print", "shapes") else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("WebKit", "Carbon", "Security", "MediaAccessibility")] if name == "pieces" else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in {"opengl": ["CoreVideo"], "passwords": ["Security"]}.get(name, [])]
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, *extra, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit, *extra]), "-o", out / name)
@@ -499,8 +499,9 @@ class Builder:
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *shown]), "-o", out / name)
         kit = self.root / f"{FRAMEWORKS}/MetalKit.framework/MetalKit".lstrip("/")
-        parts = self.objects("test", [source / "metalview.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-        run("ld64.lld", *common, *parts, kit, appkit, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, kit, appkit, *shown]), "-o", out / "metalview")
+        for name in ("metalview", "metalshow"):
+            parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+            run("ld64.lld", *common, *parts, kit, appkit, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, kit, appkit, *shown]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
         accelerate = self.root / f"{FRAMEWORKS}/Accelerate.framework/Accelerate".lstrip("/")
         parts = self.objects("test", [source / "arrays.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
@@ -546,7 +547,7 @@ class Builder:
         parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "expat/lib", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
-        for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "xdr", "ports", "zones", "quick", "limit", "ownhost", "many", "swap", "lockin"):
+        for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "xdr", "langinfo", "ports", "zones", "quick", "limit", "newcode", "collate", "ownhost", "many", "swap", "lockin"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

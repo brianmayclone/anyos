@@ -59,7 +59,7 @@ pub(super) fn append<T: super::Content>(
     }
 
     // Bound the expanded plan, not just its individual cabinet inputs.
-    let mut budget = 64 * 1024 * 1024usize;
+    let mut budget = i32::MAX as usize; // like the whole package, see scratch.rs
     for (_, data) in files.iter() {
         budget = budget.checked_sub(data.len())?;
     }

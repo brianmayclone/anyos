@@ -18,6 +18,7 @@ class SerialExit(unittest.TestCase):
     def command(self, first, later=b"", stale=b""):
         with TemporaryDirectory() as directory:
             log = Path(directory) / "serial.log"
+            first = b"spawn: '/System/bin/lxe' -> T30447 (flat)\n" + first
             log.write_bytes(stale)
             monitor = Mock()
             monitor.recv.return_value = b"(qemu) "
@@ -33,7 +34,7 @@ class SerialExit(unittest.TestCase):
 
             with patch("run.time.monotonic", side_effect=count()), patch("run.time.sleep", append):
                 try:
-                    guest.command(COMMAND, timeout=4)
+                    guest.command(COMMAND, timeout=12)
                 finally:
                     if b"KERNEL PANIC" in stale:
                         guest.enter.assert_not_called()

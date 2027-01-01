@@ -11,6 +11,13 @@ CRT(long *) __dstbias(void);
 CRT(int *) __daylight(void);
 CRT(char **) __tzname(void);
 CRT(void) _tzset(void);
+CRT(char *) _Getdays(void);
+CRT(uint16_t *) _W_Getmonths(void);
+CRT(void *) _Gettnames(void);
+CRT(unsigned) _Wcsftime(uint16_t *, unsigned, const uint16_t *, const int *, const void *);
+CRT(int) _wchdir(const uint16_t *);
+CRT(int) _chdir(const char *);
+CRT(void) free(void *);
 CRT(double) nan(const char *);
 CRT(float) nanf(const char *);
 __declspec(dllimport) _Noreturn void __stdcall ExitProcess(unsigned);
@@ -60,5 +67,23 @@ void mainCRTStartup(void) {
     union { float x; uint32_t bits; } f = { nanf("tag") }, plain_f = { nanf("") };
     CHECK(13, (d.bits >> 51 & 0xfff) == 0xfff && d.bits == plain_d.bits);
     CHECK(14, (f.bits >> 22 & 0x1ff) == 0x1ff && f.bits == plain_f.bits);
+
+    // The C++ library reads the names of the days and months in this form.
+    char *days = _Getdays();
+    uint16_t *months = _W_Getmonths();
+    void *all = _Gettnames();
+    CHECK(15, days && days[0] == ':' && days[1] == 'S' && days[3] == 'n' && days[4] == ':' && days[7] == 'n');
+    CHECK(16, months && months[0] == ':' && months[1] == 'J' && months[4] == ':' && months[8] == 'u');
+    CHECK(17, all && ((char **)all)[7][0] == 'S' && ((char **)all)[7][5] == 'y');
+    free(days);
+    free(months);
+    free(all);
+    static const int date[] = {56, 4, 17, 29, 1, 124, 4, 59, 0};
+    uint16_t out[8];
+    CHECK(18, _Wcsftime(out, 8, L"%a %d", date, 0) == 6 && out[0] == 'T' && out[4] == '2' && !out[6]);
+
+    *_errno() = 0;
+    CHECK(19, !_wchdir(L"C:\\Windows") && !_chdir("System32") && !_wchdir(L"C:\\"));
+    CHECK(20, _wchdir(L"C:\\wxe-none") == -1 && *_errno() == 2);
     ExitProcess(0);
 }

@@ -5,6 +5,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use crate::simd::Vec4;
 use crate::types::*;
 
 pub const MAX_MIP_LEVELS: usize = 12;
@@ -225,17 +226,18 @@ impl GlTexture {
             let depth = top + (bot - top) * frac_y;
             return [depth, depth, depth, 1.0];
         }
-        let s00 = self.fetch_level(level, x0.clamp(0, w - 1) as u32, y0.clamp(0, h - 1) as u32);
-        let s10 = self.fetch_level(level, (x0 + 1).clamp(0, w - 1) as u32, y0.clamp(0, h - 1) as u32);
-        let s01 = self.fetch_level(level, x0.clamp(0, w - 1) as u32, (y0 + 1).clamp(0, h - 1) as u32);
-        let s11 = self.fetch_level(level, (x0 + 1).clamp(0, w - 1) as u32, (y0 + 1).clamp(0, h - 1) as u32);
-
-        let mut result = [0.0f32; 4];
-        for i in 0..4 {
-            let top = s00[i] + (s10[i] - s00[i]) * frac_x;
-            let bot = s01[i] + (s11[i] - s01[i]) * frac_x;
-            result[i] = top + (bot - top) * frac_y;
+        let (left, right) = (x0.clamp(0, w - 1) as u32, (x0 + 1).clamp(0, w - 1) as u32);
+        let (upper, lower) = (y0.clamp(0, h - 1) as u32, (y0 + 1).clamp(0, h - 1) as u32);
+        let near = [(left, upper), (right, upper), (left, lower), (right, lower)]
+            .map(|(x, y)| self.fetch_packed_level(level, x, y));
+        // Large parts of most pictures have a single colour.
+        if near[1..].iter().all(|&texel| texel == near[0]) {
+            return unpack_rgba(near[0]);
         }
+        let [s00, s10, s01, s11] = near.map(Vec4::from_argb);
+        let across = Vec4::splat(frac_x);
+        let mut result = [0.0f32; 4];
+        s00.lerp(s10, across).lerp(s01.lerp(s11, across), Vec4::splat(frac_y)).store(&mut result);
         result
     }
 
@@ -259,10 +261,6 @@ impl GlTexture {
 
     fn fetch_depth(&self, x: u32, y: u32) -> f32 {
         self.depth[(y * self.width + x) as usize]
-    }
-
-    fn fetch_level(&self, level: usize, x: u32, y: u32) -> [f32; 4] {
-        unpack_rgba(self.fetch_packed_level(level, x, y))
     }
 
     fn fetch_packed_level(&self, level: usize, x: u32, y: u32) -> u32 {
@@ -498,11 +496,9 @@ impl TextureStore {
 
 /// Unpack an ARGB u32 into [r, g, b, a] floats in 0..1.
 fn unpack_rgba(px: u32) -> [f32; 4] {
-    let a = ((px >> 24) & 0xFF) as f32 / 255.0;
-    let r = ((px >> 16) & 0xFF) as f32 / 255.0;
-    let g = ((px >> 8) & 0xFF) as f32 / 255.0;
-    let b = (px & 0xFF) as f32 / 255.0;
-    [r, g, b, a]
+    let mut color = [0.0; 4];
+    Vec4::from_argb(px).store(&mut color);
+    color
 }
 
 fn average_rgba(samples: [u32; 4]) -> u32 {

@@ -71,6 +71,10 @@ pub const USER_STACK_PAGES: u64 = 2048;
 /// Top of canonical-low half minus one page (Linux x86_64 default).
 pub const USER_STACK_TOP: u64 = 0x0000_7FFF_FFFF_F000;
 
+/// The same for a 64-bit Windows program. Windows has nothing in the last 64 KiB, so
+/// drivers take an address there for a wrong one (`MmUserProbeAddress`).
+pub const WINDOWS_STACK_TOP: u64 = 0x0000_7FFF_FFFF_0000;
+
 /// Single-page kernel-written trampoline that ends a user signal handler.
 /// Layout: `mov eax, 246 ; syscall ; nop` (8 bytes, page-aligned).
 /// Placed one page below the stack region's bottom so it cannot collide

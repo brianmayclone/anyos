@@ -140,6 +140,17 @@ pub fn draw_mnemonic(
     crate::draw::fill_rect(s, x + left, y + offset as i32, width, thickness, ink);
 }
 
+pub(super) fn caption_ink(text: &crate::control::TextControlBase, default_color: u32) -> u32 {
+    let tc = crate::theme::colors();
+    if text.base.disabled {
+        blend(tc.text_disabled, tc.text, 80)
+    } else if text.text_style.text_color != 0 {
+        text.text_style.text_color
+    } else {
+        default_color
+    }
+}
+
 pub fn draw_caption(
     s: &Surface,
     text: &crate::control::TextControlBase,
@@ -165,14 +176,7 @@ pub fn draw_caption(
     };
     let tx = mark_x + lead as i32;
     let ty = crate::draw::caption_y(y, h, style.font_id, size);
-    let tc = crate::theme::colors();
-    let ink = if text.base.disabled {
-        blend(tc.text_disabled, tc.text, 80)
-    } else if style.text_color != 0 {
-        style.text_color
-    } else {
-        default_color
-    };
+    let ink = caption_ink(text, default_color);
     let clip = s.with_clip(x, y, w, h);
     if lead != 0 {
         // On a coloured button the mark has the colour of the text.

@@ -69,3 +69,11 @@ int fail_with(u32 error) {
 // Only 32-bit programs have a redirection to switch off.
 EXPORT int Wow64DisableWow64FsRedirection(void **old) { return (void)old, fail_with(1); }
 EXPORT int Wow64RevertWow64FsRedirection(void *old) { return (void)old, fail_with(1); }
+
+DISPATCH_IMPORT u32 GetLastError(void);
+EXPORT void *FlsGetValue2(u32 index) {
+    u32 saved = GetLastError();
+    void *value = FlsGetValue(index);
+    SetLastError(saved);
+    return value;
+}

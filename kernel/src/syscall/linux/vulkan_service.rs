@@ -43,9 +43,9 @@ pub(super) fn dispatch([a, b, c, op, d, e]: [u64; 6]) -> u64 {
             let Some(data) = helpers::copy_user_bytes(a, CAPS_BYTES, CAPS_BYTES) else { return linux_err(EFAULT) };
             let mut caps = [0; CAPS_BYTES];
             caps.copy_from_slice(&data);
-            if service::register(caps) { 0 } else { linux_err(EBUSY) }
+            if service::register(caps, None) { 0 } else { linux_err(EBUSY) }
         }
-        (JOIN, 0) if [a, c] == [0; 2] => if service::join() { 0 } else { linux_err(EBUSY) },
+        (JOIN, 0) if [a, c] == [0; 2] => if service::join(None) { 0 } else { linux_err(EBUSY) },
         (NEXT, n) if n == (JOB_BYTES + COMMANDS) as u64 && c == 0 => {
             if !helpers::is_user_range_writable(a, JOB_BYTES as u64) {
                 return linux_err(EFAULT);
@@ -109,6 +109,36 @@ pub(in crate::syscall) fn show_board(board: &Board) -> Option<u64> {
     let bytes = crate::drivers::gpu::service_fences::BOARD_BYTES;
     let base = memory::map_shm_object(board.pages(), 0, bytes, LINUX_MAP_SHARED, LINUX_PROT_READ, 0, false, None);
     (!linux_is_err(base)).then_some(base)
+}
+
+/// Show memory that belongs to a card, pieces of (address, bytes), as one
+/// range. `combine`: it lies on the card. The caller keeps the memory until
+/// `hide_window` has found all of it, or the program has ended.
+pub(in crate::syscall) fn show_window(pieces: &[(u64, u64)], write: bool, combine: bool) -> Option<u64> {
+    use crate::memory::{address::{PhysAddr, VirtAddr}, virtual_mem, vma};
+    let whole = |&(at, bytes): &(u64, u64)| (at | bytes) & 4095 == 0 && at.checked_add(bytes).is_some();
+    let size = pieces.iter().try_fold(0u64, |sum, p| sum.checked_add(p.1)).filter(|&n| n != 0)?;
+    if !pieces.iter().all(whole) {
+        return None;
+    }
+    let pd = scheduler::current_thread_page_directory()?;
+    let base = memory::region_for(scheduler::current_thread_abi(), pd, size)?;
+    let caching = if combine { virtual_mem::PAGE_PWT } else { 0 };
+    let mut at = base;
+    for &(from, bytes) in pieces {
+        for offset in (0..bytes).step_by(4096) {
+            if !virtual_mem::map_device_page(VirtAddr::new(at), PhysAddr::new(from + offset), write, caching) {
+                // Nobody knows the address yet.
+                if virtual_mem::clear_device_pages(pd, base, base + size) {
+                    crate::arch::x86::smp::flush_every_address_space();
+                }
+                vma::free_region64(pd, base, size);
+                return None;
+            }
+            at += 4096;
+        }
+    }
+    Some(base)
 }
 
 /// Take a part of a card's window out of the calling program. True if no

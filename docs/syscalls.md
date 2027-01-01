@@ -90,7 +90,7 @@ resources.
 | 314 | `detach` | child_tid | 0, count or 0xFFFFFFFF | Detach a child process so it survives parent exit. Only the direct parent may detach. Sets the child's parent_tid to 0, exempting it from cascade-kill on parent termination. Returns 0 on success, 0xFFFFFFFF if child not found or not owned by caller. With child_tid 0 the caller gets the processes that its Linux programs leave behind from now on. Those it already has go on without it if they have a session of their own. The result is the number of the others, which end with the caller |
 | 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | TID or status | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
 | 728 | `spawn_redirected` | path_ptr, terminal_pipe, args_ptr, stdin_pipe, fd << 32 \| pipe | TID or status | Start a child in a terminal. Its output 1 or 2 (`fd`), or both with 3, goes to `pipe` unchanged and is no terminal. Requires both CAP_PROCESS and CAP_PIPE |
-| 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | TID or status | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF and stdin_pipe 0, the rest is the terminal or the pipes of the caller. Requires both CAP_PROCESS and CAP_PIPE |
+| 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | TID or status | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF, streams 0 and errors_pipe 0, inherit the remaining standard streams from the caller. In this mode stdin_pipe 0 preserves stdin. Values 1 through 0xFFFF select a readable file descriptor plus one, even when both output slots are zero. Requires both CAP_PROCESS and CAP_PIPE |
 | 710 | `lxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawn a Linux x86_64 ELF through the LXE ABI layer |
 | 711 | `wxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawns a Windows x86_64 PE through WXE. Current tier supports PE32+ console image loading, WXE System32 DLL import mapping, fixed PEB/process parameters, name/ordinal export lookup, PE forwarders and first fd-backed console/file APIs; TLS callbacks still fail closed |
 | 738 | `local_only` | set | 0 or 1 | With `set` 1 the process and everything that it starts from then on listen only for TCP connections of the same user on this computer. That cannot be taken back, also not by `exec`, `fork` or another user ID. It is no sandbox and restricts nothing else. Listening at any other address of the computer fails with `EACCES` for Linux programs, and listening at all addresses becomes 127.0.0.1 or ::1. A UDP port takes datagrams of the same user on this computer and answers from where the process has sent something before. The answer is 1 if the rule holds for the caller |
@@ -388,6 +388,14 @@ queue by the time you poll.
 | 705 | `register_display_owner` | — | 0 or error | Register the layout daemon. Only root, one at a time. |
 | 706 | `display_get_rotation` | output_id | quarter turns | Read the currently committed output rotation. |
 | 707 | `display_modes` | output_id, buf_ptr, capacity | pairs written | Read 1–64 physical mode pairs of two little-endian u32 values, width then height. Capacity counts pairs. An absent connector returns 0. |
+
+On x86-64 each entry returned by `display_list` occupies 72 bytes. Clients use
+`edid_hash` at offset 40 as the live settings key. Two existing 32-bit words at
+offsets 60 and 64 carry the original EDID hash, low word first. This lets
+`displayd` recognize identical panels while their live keys stay distinct.
+Zero means the information is unavailable, including on older kernels and
+outputs with a synthetic connector key. Disconnected outputs report both
+keys as zero.
 
 ## Audio
 

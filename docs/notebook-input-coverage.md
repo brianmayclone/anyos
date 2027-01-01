@@ -19,8 +19,9 @@ used, not a notebook.
 | `elantech` | ELAN PS/2, hardware 3 and 4 | `drivers/input/elan_ps2.rs` | Model, off by default. Hardware 1 and 2 are a simple mouse |
 | `alps` | ALPS PS/2, V7 and V8 | `drivers/input/alps_ps2.rs` | Model, off by default. V1 to V6 are a simple mouse, V9 is unsupported in Linux as well |
 | `trackpoint` | Pointing stick without a touchpad on the same port | PS/2 mouse | Moves. Sensitivity cannot be set |
-| `elan_i2c` | ELAN with its own protocol, mainly Chromebooks | None | Missing. Devices that also name PNP0C50 use the first row |
-| `psmouse-smbus`, `hid-rmi`, `rmi4` | Synaptics and ELAN over SMBus | None | Missing. These touchpads also speak PS/2 |
+| `elan_i2c` | ELAN with its own protocol on I²C, ELAN0000 to ELAN1000 | `drivers/input/elan_i2c.rs` | Model. Devices that also name PNP0C50 use the first row |
+| `psmouse-smbus`, `rmi4` | Synaptics over SMBus, functions 01, 03, 11, 12, 30 and 3A | `drivers/input/rmi4.rs` | Model, an attempt with a switch of its own, off by default. If it fails, the touchpad stays on PS/2 |
+| `elan_i2c` over SMBus, `hid-rmi` | ELAN over SMBus, Synaptics with RMI4 inside HID | None | Missing. The ELAN ones also speak PS/2 |
 | `cyapa`, `cypress_ps2` | Cypress, mainly Chromebooks and Dell XPS of 2012 | None | Missing |
 | `focaltech`, `byd`, `sentelic`, `lifebook` | Rare PS/2 touchpads | PS/2 mouse | Simple mouse. FocalTech may need its own mode to move at all |
 | `bcm5974`, `applespi`, `hid-magicmouse` | Apple | None | Missing |
@@ -29,6 +30,13 @@ used, not a notebook.
 The three PS/2 drivers need `ANYOS_PS2_SYNAPTICS`. It stays off until one of
 them has run on a notebook, because a mistake there takes away the pointer that
 works as a simple mouse today.
+
+`ANYOS_SMBUS_TOUCHPAD` needs that switch as well. Linux goes to the SMBus only
+for touchpads whose ACPI name is on a list. anyOS does not know that name yet
+and tries every Synaptics touchpad that says it can do so. It asks every 8 ms
+instead of waiting for the notice of the touchpad. The buttons above the
+touchpad of ThinkPads from 2013 and 2014, which are part of its surface, are
+not told apart.
 
 ## Keyboards and special keys
 
@@ -42,7 +50,13 @@ works as a simple mouse today.
 | `dell-wmi`, `hp-wmi`, `asus-nb-wmi`, `acer-wmi`, `msi-wmi`, `huawei-wmi` | PNP0C14 | `drivers/platform/acpi_wmi_keys.h` | Model. The key table of older Dell in SMBIOS is missing |
 | `video` | Brightness keys of the display device | `drivers/platform/acpi_events.h` | Model |
 | `hid-asus`, `hid-lenovo`, `hid-ite` and similar | Special keys inside the HID keyboard | None | Missing beyond the standard usages |
-| `lg-laptop`, `samsung-galaxybook`, `samsung-laptop`, `sony-laptop`, `toshiba_acpi`, `fujitsu-laptop`, `panasonic-laptop`, `xiaomi-wmi`, `redmi-wmi`, `asus-laptop`, `eeepc-*`, `wireless-hotkey`, `asus-wireless`, `acer-wireless`, `dell-rbtn` | Interfaces of their own | None | Missing |
+| `lg-laptop`, `xiaomi-wmi`, `redmi-wmi` | PNP0C14 | `drivers/platform/acpi_wmi_keys.h` | Model. Keys for the reading mode, cut and screen capture have no function |
+| `toshiba_acpi` | TOS6200, TOS6207, TOS6208, TOS1900 | `drivers/platform/acpi_vendor_keys.h` | Model. Those with the WMI event 59142400 are left out, as in Linux. Models that need the Fn key to announce a key are missing |
+| `fujitsu-laptop` | FUJ02E3 | The same | Model. FUJ02B1 (brightness of old models) and the key names of four old models are missing |
+| `panasonic-laptop` | MAT0012, MAT0013, MAT0018, MAT0019 | The same | Model. Volume and mute only as far as the keyboard sends them |
+| `wireless-hotkey`, `acer-wireless`, `asus-wireless` | HPQ6001, WSTADEF, AMDI0051, LGEX0815, 10251229, ATK4001, ATK4002 | The same | Model |
+| `samsung-galaxybook` | SAM0426 to SAM0430 | None | Missing. Its keys come through the keyboard and need the control of the keyboard light and camera |
+| `samsung-laptop`, `sony-laptop`, `asus-laptop`, `eeepc-*`, `dell-rbtn` | Interfaces of their own | None | Missing |
 | `cros_ec_keyb` | Chromebooks | None | Missing |
 | `gpio_keys`, `soc_button_array` | Buttons of tablets and 2-in-1 | None | Missing |
 

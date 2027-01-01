@@ -218,6 +218,12 @@ pub struct Inventory {
 }
 
 impl Inventory {
+    pub fn installed_version(&self, pkg: &PackageInfo) -> Option<&str> {
+        let product = pkg.product.as_ref()?;
+        let path = pkg.bundle.as_deref()?;
+        crate::windows_choices::installed_version(&self.installed, &product.id, path)
+    }
+
     pub fn can_remove(&self, product: &Product) -> bool {
         self.removable.contains(&product.id)
     }

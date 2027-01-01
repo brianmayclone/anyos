@@ -18,7 +18,7 @@ mod attributes;
 mod boxes;
 mod children;
 mod dispatch;
-mod form_owner;
+pub(super) mod form_owner;
 mod input_selection;
 mod links;
 mod reflected;
@@ -940,7 +940,7 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
     }
     if matches!(
         tag_name.as_str(),
-        "INPUT" | "TEXTAREA" | "SELECT" | "BUTTON" | "FIELDSET" | "OUTPUT"
+        "INPUT" | "TEXTAREA" | "SELECT" | "BUTTON" | "FIELDSET" | "OUTPUT" | "OBJECT"
     ) {
         form_owner::install(&mut obj);
     }
@@ -1001,6 +1001,11 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
                 let this = vm.current_this.clone();
                 let nid = extract_node_id(&this);
                 let submitter = args.first().map(extract_node_id).filter(|&id| id != -9999);
+                if let Some(id) = submitter {
+                    if !form_owner::valid_submitter(vm, nid, id) {
+                        return JsValue::Undefined;
+                    }
+                }
                 if dialog::script_submit(vm, nid, submitter, true) {
                     return JsValue::Undefined;
                 }

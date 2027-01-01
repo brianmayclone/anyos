@@ -270,6 +270,7 @@ impl RamFs {
         for (name, child_idx) in &node.children {
             let child = self.node(*child_idx)?;
             entries.push(DirEntry {
+                atime: 0,
                 mtime_nsec: 0,
                 mtime: 0,
                 dos_attrs: 0,

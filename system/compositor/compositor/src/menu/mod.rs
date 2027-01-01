@@ -51,6 +51,10 @@ pub struct MenuBar {
     /// the name of the program, and its menus stay closed.
     pub(crate) dialog: bool,
 
+    /// Layer of a menu that has just opened and may fade in.
+    pub(crate) opened: Option<u32>,
+    closed_at: u32,
+
     /// Whether the system menu (logo dropdown) is currently open.
     pub system_menu_open: bool,
 }
@@ -64,6 +68,8 @@ impl MenuBar {
             screen_width,
             system_items: Self::system_menu_items(),
             open_dropdown: None,
+            opened: None,
+            closed_at: 0,
             parents: Vec::new(),
             pointer: (0, 0),
             status_icons: Vec::with_capacity(8),

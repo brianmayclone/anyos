@@ -296,14 +296,7 @@ pub fn rasterize_triangle(
                         }
                     }
 
-                    let fc = fs_exec.frag_color;
-
-                    // Convert fragment color [r,g,b,a] to ARGB u32
-                    let r = (fc[0].clamp(0.0, 1.0) * 255.0) as u32;
-                    let g = (fc[1].clamp(0.0, 1.0) * 255.0) as u32;
-                    let b = (fc[2].clamp(0.0, 1.0) * 255.0) as u32;
-                    let a = (fc[3].clamp(0.0, 1.0) * 255.0) as u32;
-                    let color = (a << 24) | (r << 16) | (g << 8) | b;
+                    let color = Vec4::load(&fs_exec.frag_color).to_argb();
 
                     // Blending
                     let final_color = if blend_enabled && target.has_color {

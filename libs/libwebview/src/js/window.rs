@@ -1870,11 +1870,14 @@ fn win_prompt(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn win_match_media(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let q = arg_string(vm, args, 0);
-    let (vw, vh) = current_viewport(vm);
-    let matches = crate::css::MediaQuery::parse(&q).matches(vw as i32, vh as i32);
     let mql = JsValue::new_object();
-    mql.set_property(String::from("matches"), JsValue::Bool(matches));
-    mql.set_property(String::from("media"), JsValue::String(q.into()));
+    if let JsValue::Object(obj) = &mql {
+        let mut obj = obj.borrow_mut();
+        obj.properties.insert("matches".into(), Property::accessor(
+            Some(native_fn("get matches", super::viewport::media_list_matches)), None,
+        ));
+        obj.properties.insert("media".into(), Property::readonly(JsValue::String(q.into())));
+    }
     mql.set_property(String::from("onchange"), JsValue::Null);
     mql.set_property(
         String::from("addListener"),

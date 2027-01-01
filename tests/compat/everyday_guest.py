@@ -210,8 +210,10 @@ def main():
     parser.add_argument("--base", type=Path, required=True)
     parser.add_argument("--login-file", type=Path, required=True)
     parser.add_argument("--series", required=True)
+    parser.add_argument("--label", default="Everyday/80 programs",
+                        help="group and name of the live preview")
     args = parser.parse_args()
-    os.environ["ANYOS_VM_PREVIEW_LABEL"] = "Codex Programme/Everyday 80"
+    os.environ["ANYOS_VM_PREVIEW_LABEL"] = args.label
     out = series_dir(args.series)
     with (out / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

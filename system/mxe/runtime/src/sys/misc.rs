@@ -69,7 +69,7 @@ pub fn refused(what: &str, at: usize, len: usize, more: std::fmt::Arguments) {
     }
 }
 pub unsafe extern "C" fn munmap(at: *mut c_void, len: usize) -> c_int {
-    let _leaving = super::port::memory_leaves(at as usize, len);
+    let _leaving = super::port::memory_leaves(at as usize, super::pages::leaving(at as usize, len));
     let r = super::pages::unmap(at, len);
     if r != 0 {
         refused("munmap", at as usize, len, format_args!("both must be whole pages"));

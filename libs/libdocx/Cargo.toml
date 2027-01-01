@@ -1,0 +1,9 @@
+[package]
+name = "libdocx"
+version = "0.1.0"
+edition = "2021"
+description = "Reads and writes DOCX files as text documents"
+
+[dependencies]
+libdocument = { path = "../libdocument" }
+libopc = { path = "../libopc" }

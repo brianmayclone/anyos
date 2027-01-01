@@ -6,7 +6,7 @@ use libgl_client as gl;
 
 use crate::textures::{blocks, store, TILE_COUNT};
 
-const FORMATS: [u32; 2] = [gl::GL_COMPRESSED_RGBA_BPTC_UNORM_EXT, gl::GL_COMPRESSED_RED_GREEN_RGTC2_EXT];
+const FORMATS: [u32; store::KINDS] = [gl::GL_COMPRESSED_RGBA_BPTC_UNORM_EXT, gl::GL_COMPRESSED_RED_GREEN_RGTC2_EXT, gl::GL_COMPRESSED_RGBA_BPTC_UNORM_EXT];
 /// Bytes that go to the card per picture.
 const PART: usize = 3 << 20;
 
@@ -37,7 +37,7 @@ pub fn work() -> bool {
     })
 }
 
-/// Colours or slopes in their small levels only.
+/// One kind of picture in its small levels only.
 pub fn coarse(kind: usize, mut data: &[u8]) -> u32 {
     let id = begin();
     for level in store::COARSE_LEVEL..store::LEVELS {

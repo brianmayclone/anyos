@@ -46,6 +46,8 @@ pub struct Movers {
     pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
+    /// The own hands at work.
+    pub grasp: super::grasp::Grasp,
     pub insects: super::insects::Insects,
     tracks: crate::prints::Tracks,
     then: u32,
@@ -141,6 +143,8 @@ impl Movers {
         self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
+            let pose = c.shown_in(world);
+            let c = pose.as_ref();
             self.mark(Whose::Creature(c.id));
             if let Some(at) = crate::life::errand::lantern(c) {
                 let turn = Turn::facing(c.ahead);
@@ -191,6 +195,7 @@ impl Movers {
         self.tracks = tracks;
         self.mark(Whose::Group(4));
         self.archers(archery, life, bowmen);
+        self.grasp(world, now);
         self.mark(Whose::Group(5));
         self.machines(world, lifts, now);
         for car in cars {
@@ -237,7 +242,28 @@ impl Movers {
             }
             // Chips shrink away at the end.
             let left = if c.kind == Kind::Chip { (0.9 + c.half * 9.0 - c.age).min(0.3) / 0.3 } else { 1.0 };
+            if c.kind == Kind::Chip {
+                self.fragment(pos, &c.turn, c.half * 1.25 * left.max(0.0), c.id, c.key);
+                continue;
+            }
             self.cuboid(pos, &c.turn, [c.half * left.max(0.0); 3], c.id, part, 0x3F);
+        }
+    }
+
+    /// A piece of a broken block, each in a shape of its own.
+    pub(super) fn fragment(&mut self, pos: V3, turn: &Turn, half: f32, id: block::Id, number: u32) {
+        if half <= 0.0 {
+            return;
+        }
+        let light = if id == block::TORCH || id == block::LAVA { 5.0 } else { 0.95 };
+        let kind = super::debris::piece(id);
+        let through = if kind == super::debris::Piece::Leaf { block::translucency(id) } else { 0.0 };
+        for (p, n, [s, t]) in super::debris::shape(kind, number, half) {
+            // Each shows another part of the picture.
+            let (u0, v0, u1, v1) = textures::block_uv(textures::face_block_id(id, if n[1] > 0.5 { Face::Top } else { Face::North }));
+            let (a, b) = ((number % 7) as f32 * 0.1, (number / 7 % 7) as f32 * 0.1);
+            let uv = [-(u0 + (u1 - u0) * (a + s * 0.3)), v0 + (v1 - v0) * (b + t * 0.3)];
+            self.vertex(add(pos, turn.apply(p)), uv, light, turn.apply(n), through);
         }
     }
 
@@ -259,9 +285,11 @@ impl Movers {
                 self.sail(body, c, id, now);
                 continue;
             }
-            if block::is_furniture(id) {
+            let torch = matches!(id, block::TORCH | block::TORCH_OUT);
+            if block::is_furniture(id) || torch {
                 let mesh = self.pieces.remove(&id).unwrap_or_else(|| {
-                    let mut mesh = mesh::furniture::single(id);
+                    let mut mesh = Vec::new();
+                    if torch { mesh::torch::torch(&mut mesh, [0; 3], id == block::TORCH) } else { mesh = mesh::furniture::single(id) }
                     mesh.chunks_exact_mut(FLOATS_PER_VERTEX).for_each(|v| (0..3).for_each(|k| v[k] -= 0.5));
                     mesh
                 });
@@ -274,13 +302,7 @@ impl Movers {
                 let next = [c[0] + n[0] as i32, c[1] + n[1] as i32, c[2] + n[2] as i32];
                 sides |= (!own.contains(&next) as u8) << i;
             }
-            if id == block::TORCH_OUT {
-                self.cuboid(sub(body.place(c), [0.0, 0.18, 0.0]), &body.turn, [0.07, 0.32, 0.07], block::WOOD_PLANKS, 0.2, 0x3F);
-                self.cuboid(add(body.place(c), body.turn.apply([0.0, 0.18, 0.0])), &body.turn, [0.085, 0.07, 0.085], textures::DARK, 0.2, 0x3F);
-                continue;
-            }
             let (half, low) = match id {
-                block::TORCH => ([0.11, 0.41, 0.11], 0.09),
                 id if block::is_slim(id) => ([0.42, 0.07, 0.42], 0.43),
                 _ => ([0.5; 3], 0.0),
             };

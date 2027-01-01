@@ -39,6 +39,12 @@ use zeroize::Zeroizing;
 
 const DMA_BYTES: usize = 8 << 20;
 const QUEUE: usize = 256;
+
+/// There is a built-in driver for this adapter, even if it waits for a choice.
+pub fn recognized(p: &pci::PciDevice) -> bool {
+    policy(p.vendor_id, p.device_id) != Startup::Disabled
+}
+
 /// Frames handed to the radio and not yet reported back.
 const IN_FLIGHT: u32 = 64;
 /// Consecutive unacknowledged frames, each already retried by the radio.
@@ -447,11 +453,13 @@ struct Area {
 impl Area {
     fn allocate() -> Option<Self> {
         let pages = DMA_BYTES / FRAME_SIZE;
-        let base = physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::Any)?;
+        // The adapters form 32-bit addresses.
+        let base = physical::alloc_contiguous_below_4g(pages)?;
         let last = PhysAddr::new(base.as_u64() + DMA_BYTES as u64 - 1);
         let ptr = physmap::phys_to_virt(last).and_then(|_| physmap::phys_to_virt(base));
+        // Dropping an unsuitable area gives its memory back.
         let area = Self { base, ptr: ptr.unwrap_or(core::ptr::null_mut()) };
-        if area.ptr.is_null() {
+        if area.ptr.is_null() || last.as_u64() > u64::from(u32::MAX) {
             return None;
         }
         unsafe { area.ptr.write_bytes(0, DMA_BYTES) };

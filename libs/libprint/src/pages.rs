@@ -51,9 +51,15 @@ impl Paper {
     }
 }
 
+/// The outline of a letter, in the file once it is placed.
+enum Glyph {
+    Checked(Vec<Segment>),
+    Placed(usize),
+}
+
 pub struct Page {
     writer: Writer,
-    glyphs: BTreeMap<(u32, char), usize>,
+    glyphs: BTreeMap<(u32, char), Glyph>,
     // Bound the uncompressed work as well as the final PDF.
     budget: usize,
 }
@@ -74,6 +80,8 @@ impl Page {
 
     /// Cache each glyph once. A missing outline must use the caller's own
     /// drawing path, since choosing a substitute would change the layout.
+    /// Only letters that are placed get into the file: a page that turns into
+    /// a picture after all must not tell what it covers.
     pub fn has_outline(&mut self, font: u32, letter: char) -> bool {
         if self.glyphs.contains_key(&(font, letter)) {
             return true;
@@ -82,28 +90,69 @@ impl Page {
         if glyph.path.is_empty() || self.charge(glyph.path.len().saturating_mul(96)).is_none() {
             return false;
         }
-        let shape = self.writer.shape(&glyph.path, false);
-        self.glyphs.insert((font, letter), shape);
+        self.glyphs.insert((font, letter), Glyph::Checked(glyph.path));
         true
     }
 
     /// Place a previously checked outline at the caller's baseline.
     pub fn letter(&mut self, font: u32, letter: char, size: f64, x: f64, baseline: f64, rgb: u32) -> Option<()> {
-        let shape = self.glyphs.get(&(font, letter)).copied()?;
+        self.sloped_letter(font, letter, size, 0., x, baseline, rgb)
+    }
+
+    /// `slope` is how far the top leans to the right, in parts of the height.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sloped_letter(&mut self, font: u32, letter: char, size: f64, slope: f64, x: f64, baseline: f64, rgb: u32) -> Option<()> {
+        let glyph = self.glyphs.get_mut(&(font, letter))?;
+        let shape = match glyph {
+            Glyph::Placed(shape) => *shape,
+            Glyph::Checked(path) => {
+                let shape = self.writer.shape(path, false);
+                *glyph = Glyph::Placed(shape);
+                shape
+            }
+        };
         self.charge(128)?;
         self.writer.draw(&Command::FillColour([16, 8, 0].map(|shift| ((rgb >> shift) & 255u32) as f64 / 255.)));
-        self.writer.place(shape, [size, 0., 0., -size, x, baseline]);
+        self.writer.place(shape, [size, 0., slope * size, -size, x, baseline]);
+        Some(())
+    }
+
+    /// Text that is not seen but found and copied: each letter with its place on
+    /// the line, and the place behind the last one. Letters and pictures of
+    /// text do not bring it by themselves.
+    pub fn words(&mut self, font: u32, letters: &[(char, f64)], end: f64, baseline: f64, size: f64) -> Option<()> {
+        self.charge(letters.len().saturating_mul(16).saturating_add(128))?;
+        self.writer.words_down(font, letters, end, baseline, size);
         Some(())
     }
 
     /// An opaque rectangle in page coordinates.
     pub fn rectangle(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32) -> Option<()> {
+        self.area(x.into(), y.into(), w.into(), h.into(), rgb)
+    }
+
+    /// The same with fractions of a pixel.
+    pub fn area(&mut self, x: f64, y: f64, w: f64, h: f64, rgb: u32) -> Option<()> {
         self.charge(160)?;
-        let (x, y) = (f64::from(x), f64::from(y));
-        let (r, b) = (x + f64::from(w), y + f64::from(h));
+        let (r, b) = (x + w, y + h);
         self.writer.draw(&Command::FillColour([16, 8, 0].map(|shift| ((rgb >> shift) & 255u32) as f64 / 255.)));
         let path = vec![Segment::Move([x,y]), Segment::Line([r,y]), Segment::Line([r,b]), Segment::Line([x,b]), Segment::Close];
         self.writer.draw(&Command::Fill { path, even_odd: false });
+        Some(())
+    }
+
+    /// A picture of `0xAARRGGBB` pixels in little endian, first row on top.
+    #[allow(clippy::too_many_arguments)]
+    pub fn picture(&mut self, x: f64, y: f64, w: f64, h: f64, pixels: &[u8], width: usize, height: usize) -> Option<()> {
+        if width == 0 || height == 0 || width.checked_mul(height)?.checked_mul(4)? != pixels.len() {
+            return None;
+        }
+        self.charge(pixels.len())?;
+        let pixels: Vec<u8> = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        self.writer.draw(&Command::Save);
+        self.writer.draw(&Command::Transform([w, 0., 0., -h, x, y + h]));
+        self.writer.draw(&Command::Picture(Picture { width, height, pixels: pixels.into(), stencil: false }));
+        self.writer.draw(&Command::Restore);
         Some(())
     }
 
@@ -116,7 +165,7 @@ impl Page {
         let pixels = pixels.iter().flat_map(|v| {
             let [_, r, g, b] = v.to_be_bytes();
             [r, g, b, 255]
-        }).collect();
+        }).collect::<Vec<u8>>().into();
         self.writer.draw(&Command::Transform([width as f64, 0., 0., -(height as f64), 0., height as f64]));
         self.writer.draw(&Command::Picture(Picture { width, height, pixels, stencil: false }));
         Some(())

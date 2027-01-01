@@ -66,6 +66,7 @@ typedef struct {
     u8 *extra;
     u32 serial;
     struct WindowProperty *properties;
+    struct WindowStore *shell_store; // window_store.h
     u32 touch_policy;
     u32 bitmap, resource_bitmap;
     ScrollState scroll[3];
@@ -478,17 +479,6 @@ int WIN(SendMessageTimeoutW, 28) SendMessageTimeoutW(uintptr_t h, u32 m, uintptr
 int WIN(SendMessageTimeoutA, 28) SendMessageTimeoutA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, u32 flags, u32 ms, uintptr_t *out) {
     return (void)flags, message_timeout(h, m, w, l, ms, out, 0);
 }
-// Releases the sender of the innermost message this thread is handling.
-int WIN(ReplyMessage, 4) ReplyMessage(uintptr_t result) {
-    enter();
-    Sent *s = NULL;
-    for (unsigned i = 0; i < THREADS; ++i)
-        if (sends[i].state == SENT_RUNNING && sends[i].target == me() && (!s || sends[i].ticket > s->ticket)) s = sends + i;
-    int waiting = s && s->sender;
-    if (waiting) finish_send(s, result, SENT_DONE);
-    leave();
-    return waiting;
-}
 static int __stdcall show_popup(uintptr_t h, intptr_t data) {
     const uintptr_t *owner = (const uintptr_t *)data;
     if (GetWindow(h, 4) == owner[0]) ShowWindow(h, owner[1] ? 8 : 0);
@@ -658,6 +648,7 @@ extern int __stdcall wxe_control_w(u32, u32, u32, u32);
 extern int __stdcall wxe_control_a(u32, u32, u32, u32);
 extern int wxe_base_class(u32);
 #include "window_style32.h"
+#include "foreign32.h"
 static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     if (h == DESKTOP_WINDOW) {
         if (write) return fail(5);
@@ -667,7 +658,7 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     Owner *owner = find_window(h);
     if (!owner) {
         leave();
-        return fail(1400); // ERROR_INVALID_WINDOW_HANDLE
+        return peer_long(h, index, write);
     }
     WindowInfo *info = &owner->info;
     if (index >= 0 && !info->dialog_proc) {
@@ -980,58 +971,53 @@ int wxe_root_size_changed(u32 h, u32 *state, u32 *size) {
 #include "clipboard64.h"
 #endif
 
-// Take one snapshot under the message queue lock. GA_PARENT excludes
-// owners, GA_ROOT walks only WS_CHILD parents, GA_ROOTOWNER also follows
-// owners of top-level windows. No callback or anyUI IPC while locked.
+// One step up from a window of this or another process. 0 without a record.
+// LINK_CHILD: PARENT contains the window. LINK_OWNED: PARENT is its owner or 0.
+enum { LINK_NONE, LINK_CHILD, LINK_OWNED, LINK_MESSAGE };
+static int window_link(uintptr_t hwnd, uintptr_t *parent) {
+    // Another process can hold a window of ours, also a lent child.
+#ifdef _M_IX86
+    if ((*parent = wxe_foreign_container(hwnd))) return LINK_CHILD;
+#else
+    sync_container(hwnd);
+#endif
+    int link = LINK_NONE;
+    enter();
+#ifdef _M_IX86
+    const Owner *window = find_window(hwnd);
+    const u32 style = window ? window->info.style : 0;
+    *parent = window ? window->info.parent : 0;
+#else
+    const Window64 *window = binding(hwnd);
+    const u32 style = window ? window->style | (window->child_of ? 0x40000000u : 0) : 0;
+    *parent = window ? window->parent : 0;
+#endif
+    if (window) link = *parent == UINTPTR_MAX - 2 ? LINK_MESSAGE : style & 0x40000000u ? LINK_CHILD : LINK_OWNED;
+    else if (raw_owner(hwnd)) link = LINK_OWNED; // a top-level window of a system class has no record here
+    leave();
+    PeerInfo peer;
+    if (!link && peer_info(hwnd, &peer)) {
+        *parent = (uintptr_t)peer.parent;
+        link = peer.child ? LINK_CHILD : LINK_OWNED;
+    }
+    return link;
+}
+// GA_PARENT excludes owners, GA_ROOT walks only WS_CHILD parents,
+// GA_ROOTOWNER also follows owners of top-level windows.
 uintptr_t WIN(GetAncestor, 8) GetAncestor(uintptr_t hwnd, u32 kind) {
     if (kind < 1 || kind > 3)
         return fail(87);
     if (hwnd == DESKTOP_WINDOW) return kind == 1 ? 0 : hwnd;
-    uintptr_t result = 0;
-#ifdef _M_X64
-    PeerInfo peer;
-    sync_container(hwnd);
-    enter();
-    int local = hwnd && raw_owner(hwnd);
-    leave();
-    for (unsigned depth = 0; !local && depth < WINDOWS && peer_info(hwnd, &peer); ++depth) {
-        if (kind == 1) return peer.child ? peer.parent : 1;
-        if (!peer.child && (kind == 2 || !peer.parent)) return hwnd;
-        hwnd = peer.parent;
-    }
-#endif
-    enter();
+    uintptr_t parent;
     for (unsigned depth = 0; hwnd && depth < WINDOWS; ++depth) {
-#ifdef _M_IX86
-        const Owner *window = find_window(hwnd);
-        if (!window) break;
-        uintptr_t parent = window->info.parent;
-        u32 style = window->info.style;
-#else
-        const Window64 *window = binding(hwnd);
-        if (!window) {
-            // A top-level window of a system class has no record here.
-            if (raw_owner(hwnd)) result = kind == 1 ? DESKTOP_WINDOW : hwnd;
-            break;
-        }
-        uintptr_t parent = window->parent;
-        u32 style = window->style | (window->child_of ? 0x40000000u : 0);
-#endif
-        int child = (style & 0x40000000u) != 0;
-        int message_only = parent == UINTPTR_MAX - 2;
-        if (kind == 1) {
-            // WXE exposes the desktop through the pseudo-handle 1.
-            result = child || message_only ? parent : 1;
-            break;
-        }
-        if (!parent || parent == 1 || message_only || (!child && kind == 2)) {
-            result = hwnd;
-            break;
-        }
+        const int link = window_link(hwnd, &parent);
+        if (!link) break;
+        // WXE exposes the desktop through the pseudo-handle 1.
+        if (kind == 1) return link == LINK_OWNED ? DESKTOP_WINDOW : parent;
+        if (link == LINK_MESSAGE || !parent || parent == DESKTOP_WINDOW || (link == LINK_OWNED && kind == 2)) return hwnd;
         hwnd = parent;
     }
-    leave();
-    return result ? result : fail(1400);
+    return fail(1400);
 }
 
 // DragAcceptFiles changes the WS_EX_ACCEPTFILES subscription on an
@@ -1105,6 +1091,8 @@ static void release_queue(void *token) {
             for (unsigned j = 0; j < THREADS; ++j)
                 attached[i][j] = attached[j][i] = 0;
             threads[i] = 0;
+            peer_calls[i] = 0;
+            peer_current[i] = NULL; // a call that ended with the thread
         }
     for (unsigned i = 0; i < 64; ++i)
         if (hooks[i].owner == tid)
@@ -1227,11 +1215,9 @@ static int shared_input(u32 a, u32 b) {
             }
     return 0;
 }
-#ifdef _M_X64
 // The anyOS compositor provides the desktop, but no Windows shell has
 // registered a background window. The desktop pseudo-handle is distinct.
 uintptr_t WIN(GetShellWindow, 0) GetShellWindow(void) { return 0; }
-#endif
 
 uintptr_t WIN(GetActiveWindow, 0) GetActiveWindow(void) {
     uintptr_t h = GetForegroundWindow();
@@ -2577,10 +2563,14 @@ int WIN(GetUpdateRect, 12) GetUpdateRect(u32 h, int *rect, int erase) {
 }
 #endif
 
-#ifdef _M_X64
 u32 wxe_menu_count(void);
+#ifdef _M_IX86
+u32 __stdcall GetProcessId(u32);
+u32 __stdcall GetCurrentProcessId(void);
+#else
 u32 wxe_icon_count(void);
 u32 wxe_gdi_count(void);
+#endif
 u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
     if (!process) return fail(6);
     if (process != UINTPTR_MAX) {
@@ -2592,6 +2582,13 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
     if (flags == 2 || flags == 4) return fail(50);
     if (flags > 1) return fail(87);
     u32 live = 0;
+#ifdef _M_IX86
+    if (!flags) return fail(50);
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) live += owners[i].h != 0;
+    leave();
+    live += wxe_menu_count();
+#else
     if (!flags) live = wxe_gdi_count();
     else {
         enter();
@@ -2601,10 +2598,10 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
         leave();
         live += wxe_menu_count() + wxe_icon_count();
     }
+#endif
     SetLastError(0);
     return live;
 }
-#endif
 
 #include "co_wait.h"
 #ifdef _M_X64
@@ -2625,3 +2622,13 @@ int WIN(ExitWindowsEx, 8) ExitWindowsEx(u32 flags, u32 reason) {
 }
 #include "window_misc32.h"
 #endif
+
+#ifdef _M_IX86
+u32 __stdcall GetDpiForSystem(void);
+#endif
+// Default 8-by-16 system cell. Templates with DS_SETFONT use MapDialogRect.
+int WIN(GetDialogBaseUnits, 0) GetDialogBaseUnits(void) {
+    u32 dpi = GetDpiForSystem();
+    if (!dpi) dpi = 96;
+    return (int)(((16 * dpi + 48) / 96 << 16) | ((8 * dpi + 48) / 96));
+}

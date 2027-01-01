@@ -2,15 +2,17 @@
 use super::{t, Device};
 use alloc::format;
 use anyos_std::{fs, sys::PciDeviceInfo};
-use libdevices::products::wifi_model;
+use libdevices::products;
 use libgpu::adapters;
 
 pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
-    if let Some(model) = wifi_model(p) {
-        use anyos_std::net;
+    use anyos_std::net;
+    let radios = (0..8).map_while(|i| Some((net::wifi_intel_location(i)?, net::wifi_intel_status(i)?)));
+    // The AC 9260 is only identified, no driver of ours can start it.
+    let status = products::at(p, radios).filter(|s| s.0 != 9260);
+    if status.is_some() || products::intel_wifi(p) {
         let mut buf = [0; 192];
         let reason = net::wifi_ax201_reason(&mut buf).map(crate::wireless::reason);
-        let status = (0..8).map_while(net::wifi_intel_status).find(|s| s.0 == model);
         let runs = status.is_some_and(|s| s.3 != 0);
         if !runs {
             d.idle = Some(reason.clone().unwrap_or_default());
@@ -58,6 +60,9 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
         }
     }
     if (p.vendor, p.class[0]) == (0x10de, 3) {
+        if products::gap(p) == Some(products::Gap::InventoryOnly) {
+            d.add(t("3D acceleration", "3D-Beschleunigung"), t("Not supported", "Nicht unterstützt"));
+        }
         let bdf = u16::from_be_bytes([p.bus, p.device << 3 | p.function]);
         if let Some(stats) = adapters::stats(bdf).filter(|s| s.vram_total != adapters::UNKNOWN) {
             d.add(t("Dedicated graphics memory", "Dedizierter Grafikspeicher"),

@@ -104,7 +104,7 @@ def find():
 def libraries():
     """Libraries without dependencies of their own, for the tests that use them"""
     built = {}
-    for name in ("libgpu_abi", "libpixel", "libregex", "libphysics"):
+    for name in ("libgpu_abi", "libpixel", "libregex", "libphysics", "librtf"):
         built[name] = OUT / f"lib{name}.rlib"
         flags = ["--cfg", 'feature="host"'] if name == "libphysics" else []
         subprocess.run(["rustc", "--edition", "2021", "-Awarnings", "-O", "--crate-type", "rlib", "--crate-name", name,

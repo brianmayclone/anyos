@@ -98,7 +98,7 @@ alongside them. [SHA-256 checksums](../drivers/network/wifi.sha256) cover
 these files and both firmware license texts. The same
 [release manifest](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/WHENCE)
 lists the AX210 and AX211 platform NVM files under the Intel notice.
-The build also fetches the AX201 QuZ HR microcode from the same release.
+The build also fetches the AX201 and AC 9560 microcode for the QuZ, Qu and SO chipsets from the same release.
 It verifies the [microcode checksum](../drivers/network/iwl_wifi/ucode.sha256)
 and includes the unchanged binary alongside the Intel license.
 The image build downloads both NVM files unchanged and verifies the
@@ -126,8 +126,25 @@ Every file carries `GPL-2.0 OR BSD-3-Clause`. anyOS uses them under the
 "anyOS:" in the source: the card address falls back to the card memory, and
 beacons report their signal level. `acpi.c` is left out.
 
-The image build downloads `rtw8922a_fw-1.bin` from the linux-firmware release
-above and verifies its [checksum](../drivers/network/wlan/firmware.sha256).
+The image build downloads `rtw8922a_fw-1.bin`, `rtw8852c_fw-1.bin`,
+`rtw8852a_fw.bin`, `rtw8852bt_fw.bin` and `rtw8851b_fw.bin` from the linux-firmware release
+above and verifies their [checksums](../drivers/network/wlan/firmware.sha256).
+
+## rtw88
+
+`rtw88` holds files of the older Realtek driver from
+[Linux v6.12](https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw88).
+Every file carries `GPL-2.0 OR BSD-3-Clause`. anyOS uses them under the
+[BSD-3-Clause terms](rtw88/LICENSE). Three places are changed and marked with
+"anyOS:" in the source: a received length beyond the buffer drops the frame,
+an unknown PCI bridge counts as one that needs care, and the receive rings have
+256 entries. `debug.c` and `wow.c` are left out, as are the USB and SDIO transport
+implementations and other chips. The shared code includes USB and SDIO headers.
+
+The image build downloads `rtw8723d_fw.bin`, `rtw8821c_fw.bin`,
+`rtw8822b_fw.bin` and `rtw8822c_fw.bin` from the linux-firmware release above and verifies their
+[checksums](../drivers/network/wlan/rtw88.sha256). The terms are in
+`sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt`.
 
 ## FFmpeg
 

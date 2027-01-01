@@ -597,10 +597,15 @@ void set_guest_code(u64 start, size_t length, bool executable) {
   for (auto l = library_code.begin(); l != library_code.end();) l = l->first < end && l->second > start ? library_code.erase(l) : std::next(l);
 }
 
+// The others, and maybe the caller too, still finish the block they are in. That
+// is enough: a program needs an ISB after such a change, and a block ends there.
 void discard_code(u64 start, size_t length) {
   const SignalsWait wait;
   std::lock_guard guard(thread_lock);
-  for (Thread* t : threads) a64_discard(t->cpu, start, length);
+  for (Thread* t : threads) {
+    a64_discard(t->cpu, start, length);
+    if (code_cache()) break;  // it has the translations of all threads
+  }
 }
 
 void add_thread(Thread* t) {

@@ -442,6 +442,7 @@ pub(crate) fn submit_form(tab_index: usize, submitter: usize) -> bool {
             revision,
             width: w.clamp(1, 1920) as u32,
             height: h.clamp(1, 1200) as u32,
+            scale_percent: page.scale_percent(),
             runs_scripts: libwebview::sandbox::runs_scripts(dom, node_id),
             saves_files: libwebview::sandbox::saves_files(dom, node_id),
             generation: tab.load_state.generation,

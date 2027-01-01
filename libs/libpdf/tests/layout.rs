@@ -61,7 +61,7 @@ fn pages_and_ranges() {
 #[test]
 fn a_picture_fits_and_is_not_enlarged() {
     let place = |w, h| {
-        let picture = Picture { width: 2, height: 1, pixels: vec![255; 8], stencil: false };
+        let picture = Picture { width: 2, height: 1, pixels: vec![255; 8].into(), stencil: false };
         let d = Document::open(picture_page("", picture, (w, h), &SHEET).unwrap()).unwrap();
         d.draw(0).into_iter().find_map(|c| if let Command::Transform(m) = c { Some(m) } else { None }).unwrap()
     };
@@ -80,4 +80,15 @@ fn outlines_of_truetype() {
     assert_eq!(path.iter().filter(|s| matches!(s, Segment::Curve(_))).count(), 5);
     assert!(matches!(path[path.len() - 2], Segment::Curve(c) if near(c[2], [0.5, 0.])));
     assert!(truetype(&[[1, 1, 3]], 1.).is_empty());
+}
+
+/// What is printed can be searched and copied.
+#[test]
+fn text_is_found() {
+    let d = print("Grüße aus\tder Küche\nZweite Zeile", &SHEET);
+    let drawing = d.show(0);
+    let text: String = drawing.letters.iter().map(|l| l.text.as_str()).collect();
+    for part in ["Title", "Grüße aus", "der Küche", "Zweite Zeile", "1 / 1"] {
+        assert!(text.contains(part), "{part}: {text:?}");
+    }
 }

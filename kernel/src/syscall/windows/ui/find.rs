@@ -151,16 +151,16 @@ pub(super) fn window(
         }
     }
     // Both NULL handles in FindWindowEx include message-only windows.
-    for (i, slot) in p.helper_windows.iter().enumerate().rev() {
-        let handle = HELPER_BASE + i as u64;
-        if slot.is_some_and(|w| {
+    for w in p.helper_windows.iter().rev().flatten() {
+        let handle = w.handle;
+        if {
             let visible = if w.popup {
                 !messages
             } else {
                 messages || (extended && parent == 0 && after == 0)
             };
             visible && matches(handle, w.class_atom)
-        }) {
+        } {
             return Some(handle);
         }
     }

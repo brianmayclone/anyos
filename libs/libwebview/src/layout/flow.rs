@@ -168,6 +168,11 @@ pub(crate) fn layout_children_ex_with_budget(
         && before_block.is_none()
         && parent.node_id == Some(_parent_node);
 
+    // The top margin quirk concerns the first box in normal flow.
+    // An empty block already counts even when margins collapse through it.
+    let mut body_start = dom.quirks() && dom.tag(_parent_node) == Some(Tag::Body)
+        && parent.node_id == Some(_parent_node) && parent.children.is_empty() && before_block.is_none();
+
     // Generated blocks move below floats even if they are empty and have no
     // box here.
     let before_clear = pseudo.before.get(_parent_node)
@@ -254,6 +259,7 @@ pub(crate) fn layout_children_ex_with_budget(
             && generated_line(marker.take(), before_inline.take().as_ref(), None, parent, &mut float_ctx, &mut cursor_y)
         {
             can_collapse_top = false;
+            body_start = false;
             prev_margin_bottom = 0;
             prev_negative = 0;
         }
@@ -275,6 +281,7 @@ pub(crate) fn layout_children_ex_with_budget(
             );
             cursor_y += inner.height;
             can_collapse_top &= inner.height == 0;
+            body_start &= inner.children.is_empty();
             parent.children.push(inner);
             i += 1;
             continue;
@@ -295,12 +302,15 @@ pub(crate) fn layout_children_ex_with_budget(
             continue;
         }
 
+        let suppress_top = body_start && style.ua_margin_top && style.float == FloatVal::None;
+        let top_margin = if suppress_top { 0 } else { style.margin_top };
+
         // Handle `clear` property — advance cursor past cleared floats.
         // A float with it only moves itself, not what comes after it.
         let floats = style.float != FloatVal::None && is_block_level(dom, cid, style);
         if style.clear != ClearVal::None && !floats {
             let clear_to = float_ctx.clear_y(style.clear);
-            let margin = if is_block_level(dom, cid, style) { style.margin_top } else { 0 };
+            let margin = if is_block_level(dom, cid, style) { top_margin } else { 0 };
             // The border edge meets the float, unless the margin alone
             // already moves it past that (CSS 2, section 9.5.2).
             let edge = if can_collapse_top {
@@ -327,6 +337,7 @@ pub(crate) fn layout_children_ex_with_budget(
             }
 
             // ── Normal block flow ──
+            body_start = false;
             let parent_style = &styles[_parent_node];
             let child_style = &styles[cid];
             // A plain block keeps its width next to floats, only its lines
@@ -336,7 +347,7 @@ pub(crate) fn layout_children_ex_with_budget(
             let mut edge = if can_collapse_top {
                 cursor_y
             } else {
-                cursor_y + adjoining_margins(prev_margin_bottom, prev_negative, child_style.margin_top, 0).0 - prev_margin_bottom
+                cursor_y + adjoining_margins(prev_margin_bottom, prev_negative, top_margin, 0).0 - prev_margin_bottom
             };
             if !beside && !float_ctx.floats.is_empty() {
                 let edges = if child_style.box_sizing == BoxSizing::BorderBox { 0 } else { inline_edges(child_style) };
@@ -346,7 +357,7 @@ pub(crate) fn layout_children_ex_with_budget(
                     let y = float_ctx.find_y_for_float(FloatVal::None, wide, 1, edge);
                     if y > edge {
                         edge = y;
-                        cursor_y = y - child_style.margin_top;
+                        cursor_y = y - top_margin;
                         prev_margin_bottom = 0;
                         prev_negative = 0;
                         can_collapse_top = false;
@@ -423,8 +434,7 @@ pub(crate) fn layout_children_ex_with_budget(
                     dom, styles, pseudo, _parent_node, &child_ids[from..=i], space, images, viewport_w,
                 )
             } else {
-                let child_margin_top = child_style.margin_top;
-                let (collapsed, _) = adjoining_margins(prev_margin_bottom, prev_negative, child_margin_top, 0);
+                let (collapsed, _) = adjoining_margins(prev_margin_bottom, prev_negative, top_margin, 0);
                 let child_y = cursor_y + collapsed - prev_margin_bottom;
                 let ordinal = if dom.tag(cid) == Some(Tag::Li)
                     && core::ptr::eq(child_ids, pseudo.children(dom, _parent_node))
@@ -456,7 +466,7 @@ pub(crate) fn layout_children_ex_with_budget(
                         layout_budget_bottom,
                         fitting,
                         None,
-                        ordinal,
+                        Some(block::FlowPosition { ordinal, suppress_top }),
                         None,
                     )
                 };
@@ -734,7 +744,9 @@ pub(crate) fn layout_children_ex_with_budget(
                     }
                 }
             }
-            let blank = line_boxes.iter().all(inline::is_blank_line) && placed_floats.is_empty();
+            let empty_lines = line_boxes.iter().all(inline::is_blank_line);
+            body_start &= empty_lines;
+            let blank = empty_lines && placed_floats.is_empty();
             can_collapse_top &= line_boxes.is_empty() || blank;
             if parent.children.is_empty() {
                 parent.children = line_boxes.into();

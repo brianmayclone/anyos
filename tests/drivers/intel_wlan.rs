@@ -168,6 +168,9 @@ fn shared_cnvi_ids_reject_other_radios() {
         let id = candidate(device, |at| c[at as usize / 4]).unwrap();
         let radio = |rf| identify(id, |at| if at == 0x28 { 0x370 } else { rf });
         assert_eq!(radio(0x10d000), Ok(Family::Ax211));
+        // The AX201 and AX203 of these chipsets
+        assert_eq!(radio(0x10a100), Ok(Family::Ax201So));
+        assert!(radio(0x1010a100).is_err() && radio(0x10c100).is_err() && radio(0x105100).is_err());
         // SO with GF and concurrent dual-band is AX411, even when the
         // subsystem is not one of the known Killer IDs.
         assert!(radio(0x1010d000).is_err(), "CDB accepted on {device:04x}");
@@ -377,7 +380,7 @@ fn comet_lake_integrated_mac_needs_both_board_and_radio_identity() {
             assert!(radio(rev, rf).is_err());
         }
     }
-    for subsystem in [0x007417aa, 0x16518086, 0x16528086, 0x00848086, 0x00008086] {
+    for subsystem in [0x007417aa, 0x165117aa, 0x00741a56, 0x15521a56, 0x00848086, 0x00008086] {
         pci[11] = subsystem;
         assert!(candidate(0x02f0, |a| pci[a as usize / 4]).is_err());
     }
@@ -414,11 +417,26 @@ fn qu_step_selects_image_and_chipset_selects_timing() {
             (0x0310, !matches!(device, 0x43f0 | 0xa0f0)),
             (0x6074, matches!(device, 0x4df0 | 0xa0f0)),
             (0x0a10, device == 0xa0f0),
-            (0x0030, false),
-            (0x1651, false),
+            (0x0030, true),
+            (0x2030, true),
+            (0x1030, false),
+            (0x1550, false),
         ] {
             pci[11] = board << 16 | 0x8086;
             assert_eq!(candidate(device, |a| pci[a as usize / 4]).is_ok(), allowed);
+        }
+    }
+    // Killer boards carry one of two vendor IDs, and still need the HR2 radio.
+    for device in [0x02f0, 0x06f0, 0x34f0, 0x3df0, 0x4df0, 0x43f0, 0xa0f0] {
+        for subsystem in [0x16518086, 0x16528086, 0x16511a56, 0x16521a56] {
+            let mut pci = config(device);
+            pci[11] = subsystem;
+            let id = candidate(device, |a| pci[a as usize / 4]).unwrap();
+            let radio = |rf| identify(id, |a| if a == 0x28 { 0x351 } else { rf });
+            assert_eq!(radio(0x10a100), Ok(Family::Ax201), "{device:x} {subsystem:x}");
+            for other in [0x105100, 0x10c100, 0x1010a100] {
+                assert!(radio(other).is_err(), "{device:x} {subsystem:x} {other:x}");
+            }
         }
     }
     assert_eq!(preflight::soc(0x02f0), [4, 500]);
@@ -428,10 +446,57 @@ fn qu_step_selects_image_and_chipset_selects_timing() {
 }
 
 #[test]
+fn boards_with_another_radio_need_exactly_that_radio() {
+    let mut cases = vec![];
+    for device in [0x02f0, 0x06f0] {
+        cases.push((device, 0x351, Family::Ax201, Family::Ac9560));
+    }
+    for device in [0x34f0, 0x3df0, 0x4df0, 0x43f0, 0xa0f0] {
+        cases.push((device, 0x331, Family::Ax201QuB, Family::Ac9560QuB));
+        cases.push((device, 0x332, Family::Ax201QuC, Family::Ac9560QuC));
+        cases.push((device, 0x351, Family::Ax201, Family::Ac9560));
+    }
+    for device in [0x51f0, 0x51f1, 0x54f0, 0x7a70, 0x7af0] {
+        cases.push((device, 0x370, Family::Ax201So, Family::Ac9560So));
+    }
+    let (jf2, jf1, hr1, hr2) = (0x105100, 0x108100, 0x10c100, 0x10a100);
+    for (device, rev, hr, jf) in cases {
+        for (board, radio, family) in [
+            (0x0034, jf2, jf), (0x4234, jf2, jf), (0x0064, jf1, jf), (0x02a4, jf1, jf),
+            (0x0244, hr1, hr), (0x4244, hr1, hr),
+        ] {
+            let mut pci = config(device);
+            pci[11] = board << 16 | 0x8086;
+            let id = candidate(device, |a| pci[a as usize / 4]).unwrap();
+            let found = |rev, rf| identify(id, |a| if a == 0x28 { rev } else { rf });
+            assert!(id.station());
+            assert_eq!(id.single_chain(), radio == hr1);
+            assert_eq!(found(rev, radio), Ok(family), "{device:x} {board:x}");
+            assert_eq!(family.regions(), if radio == hr1 { 8 } else { 3 });
+            for other in [jf2, jf1, hr1, 0x1000_0000 | radio, 0] {
+                assert!(other == radio || found(rev, other).is_err(), "{board:x} {other:x}");
+            }
+            // The HR2 boards of the newer chipsets are not listed one by one.
+            assert_eq!(found(rev, hr2).is_ok(), hr == Family::Ax201So);
+            for strange in [0x320, 0x340, 0x430] {
+                assert!(found(strange, radio).is_err());
+            }
+            // Another vendor uses the number for something else.
+            pci[11] = board << 16 | 0x17aa;
+            let foreign = candidate(device, |a| pci[a as usize / 4]);
+            assert!(foreign.map_or(true, |id| {
+                identify(id, |a| if a == 0x28 { rev } else { radio }).is_err()
+            }));
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires the staged Intel Qu-HR API 77 files in ANYOS_WIFI_DIR"]
 fn qu_images_match_pins_and_never_stand_in_for_each_other() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
-    let all = [Family::Ax201, Family::Ax201QuB, Family::Ax201QuC];
+    let all = [Family::Ax201, Family::Ax201QuB, Family::Ax201QuC, Family::Ax201So,
+        Family::Ac9560, Family::Ac9560QuB, Family::Ac9560QuC, Family::Ac9560So];
     for family in all {
         let bytes = std::fs::read(dir.join(family.file().0)).unwrap();
         for other in all {

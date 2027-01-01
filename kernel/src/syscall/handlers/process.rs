@@ -18,97 +18,9 @@ fn mmap_diag_mark(_mark: u8) {}
 #[inline(always)]
 fn mmap_diag_log(_label: &[u8], _tid: u32, _size: u32, _pd: u64, _addr: u32) {}
 
-/// sys_exit - Terminate the current process
-pub fn sys_exit(status: u32) -> u32 {
-    // Single atomic lock acquisition — no TOCTOU gaps between reads
-    let (tid, pd, _) = crate::task::scheduler::current_exit_info();
-    crate::debug_println!("sys_exit({}) TID={}", status, tid);
-
-    crate::syscall::linux::release_robust_list();
-    let clear_child_tid = crate::task::scheduler::current_thread_linux_clear_child_tid();
-    if clear_child_tid != 0 && super::helpers::is_user_range_writable(clear_child_tid, 4) {
-        unsafe {
-            (clear_child_tid as *mut u32).write_unaligned(0);
-        }
-        crate::syscall::linux::futex_wake_addr(clear_child_tid, 1);
-    }
-
-    // Close all open file descriptors and decref global resources.
-    // Must happen before destroying the page directory.
-    {
-        use crate::fs::fd_table::FdKind;
-        let closed = crate::task::scheduler::close_all_fds_for_thread(tid);
-        for kind in closed.iter().map(|entry| &entry.kind) {
-            match kind {
-                FdKind::File { global_id } => {
-                    crate::fs::vfs::decref(*global_id);
-                }
-                FdKind::PipeRead { pipe_id } => {
-                    crate::ipc::anon_pipe::decref_read(*pipe_id);
-                }
-                FdKind::PipeWrite { pipe_id } => {
-                    crate::ipc::anon_pipe::decref_write(*pipe_id);
-                }
-                FdKind::PipeReadWrite { pipe_id } => {
-                    crate::ipc::anon_pipe::decref_duplex(*pipe_id);
-                }
-                FdKind::UnixPty { end } => { end.decref(); }
-                FdKind::LinuxProc { file, pid, .. } => crate::syscall::linux::release_proc_fd(*file, *pid),
-                FdKind::LinuxPath { id } => {
-                    crate::syscall::linux::path_decref(*id);
-                }
-                FdKind::LinuxEvent { id } => {
-                    crate::syscall::linux::event_decref(*id);
-                }
-                FdKind::LinuxSocket { socket_id } => {
-                    crate::syscall::linux::socket_decref(*socket_id);
-                }
-                FdKind::Tty
-                | FdKind::PtySlave { .. }
-                | FdKind::LinuxFramebuffer { .. }
-                | FdKind::None => {}
-            }
-        }
-    }
-
-    // Write back while the user's address space is still active.
-    // The VMA registry drops backing metadata on final PD retirement.
-    if let Some(pd_phys) = pd {
-        crate::syscall::linux::shared_mmap_writeback_on_exit(pd_phys);
-    }
-
-    // Clean up TCP connections/listeners owned by this thread
-    crate::net::tcp::cleanup_for_thread(tid);
-    crate::net::udp::cleanup_for_thread(tid);
-
-    // Switch to kernel CR3 before exit_current — the scheduler will destroy
-    // the user page directory exclusively (in exit_current) after marking the
-    // thread Terminated and setting page_directory = None.  Destroying here
-    // would double-free the PML4 frame: exit_current still sees Some(pd) and
-    // calls destroy_user_page_directory again, by which time the frame may
-    // have been reallocated to a new process.
-    if pd.is_some() {
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
-            core::arch::asm!("mov cr3, {}", in(reg) kernel_cr3);
-        }
-        #[cfg(target_arch = "aarch64")]
-        unsafe {
-            // ARM64: switch TTBR0_EL1 to kernel page table before destroying user PD
-            let kernel_ttbr = crate::memory::virtual_mem::kernel_cr3();
-            core::arch::asm!(
-                "msr ttbr0_el1, {}",
-                "isb",
-                in(reg) kernel_ttbr,
-                options(nostack),
-            );
-        }
-    }
-
-    crate::task::scheduler::exit_current(status);
-    0 // unreachable
-}
+mod exit;
+pub use exit::sys_exit;
+pub(crate) use exit::linux_thread_exit;
 
 /// sys_kill - Send a signal to a thread.
 /// If sig == 0: check existence only.
@@ -1008,10 +920,10 @@ pub fn sys_spawn_redirected(path_ptr: u64, terminal: u32, args_ptr: u64, stdin_p
     spawn_with_stdio(path_ptr, terminal, args_ptr, stdin_pipe, Stdio::Redirected { fd, pipe })
 }
 
-/// Start a program whose output or errors go to files that the caller has
-/// open for writing. It shares the position in them and gets nothing else.
-/// arg2=output pipe, arg4=stdin pipe. With u32::MAX and 0, everything that is
-/// not in a file is what the caller has itself.
+/// Start a program sharing the positions of selected open files.
+/// arg2=output pipe, arg4=stdin pipe. With arg2=u32::MAX, inherit the
+/// caller's streams except where replaced by files. Then arg4 is zero
+/// or a readable file descriptor plus one (up to 0xffff) for stdin.
 /// arg5=descriptor for 1, plus 1 | the same for 2 << 16 | 1 << 32 for pipes
 /// as they are, otherwise the program has a terminal over both. With pipes as
 /// they are, << 33 is one more that a terminal reads, for errors without a
@@ -1023,13 +935,16 @@ pub fn sys_spawn_files(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pip
     let (output, errors) = (file(0), file(16));
     let streams = files >> 32 & 1 != 0;
     let shown = (files >> 33) as u32;
-    let inherits = pipes == [INHERIT_STDIO, 0] && !streams;
+    let inherits = stdout_pipe == INHERIT_STDIO && stdin_pipe <= 0xffff && !streams;
+    let input = if inherits { stdin_pipe.checked_sub(1) } else { None };
     if !inherits && (pipes.iter().any(|&p| p == 0 || p == u32::MAX) || stdout_pipe == stdin_pipe)
-        || shown != 0 && (!streams || shown == stdin_pipe) || output.is_none() && errors.is_none() && shown == 0
+        || shown != 0 && (!streams || shown == stdin_pipe)
+        || input.is_none() && output.is_none() && errors.is_none() && shown == 0
     {
         return u32::MAX;
     }
-    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Files { output, errors, streams, shown })
+    let stdin_pipe = if inherits { 0 } else { stdin_pipe };
+    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Files { input, output, errors, streams, shown })
 }
 
 enum Stdio {
@@ -1039,8 +954,8 @@ enum Stdio {
     Redirected { fd: u32, pipe: u32 },
     /// The pipes as they are.
     Streams,
-    /// One of both, with files of the caller for 1 and 2.
-    Files { output: Option<u32>, errors: Option<u32>, streams: bool, shown: u32 },
+    /// One of both, with selected files for standard descriptors.
+    Files { input: Option<u32>, output: Option<u32>, errors: Option<u32>, streams: bool, shown: u32 },
 }
 
 /// Start a protocol peer with byte streams. A PTY would echo requests
@@ -1199,8 +1114,8 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
 
     // Held until the program is loaded, also if another thread closes them.
     let mut held = None;
-    if let Stdio::Files { output, errors, .. } = kind {
-        held = crate::task::scheduler::InheritedFiles::outputs([output, errors]);
+    if let Stdio::Files { input, output, errors, .. } = kind {
+        held = crate::task::scheduler::InheritedFiles::stdio_files([input, output, errors]);
         if held.is_none() {
             return u32::MAX;
         }
@@ -1228,7 +1143,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
     };
 
     if let Some(held) = &held {
-        stdio.choose_files(held.output_files());
+        stdio.choose_files(held.file_ids());
     }
 
     match crate::task::loader::load_and_run_with_args_stdio(path, name, args, stdio) {

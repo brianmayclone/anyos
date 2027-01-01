@@ -256,7 +256,7 @@ impl Artwork {
                 view: icon,
                 size,
                 category: pkg.category.clone(),
-                windows: pkg.product.is_some(),
+                windows: pkg.windows.is_some(),
                 doom: pkg.name == "doom",
             };
             self.show_debian(&entry);
@@ -265,13 +265,13 @@ impl Artwork {
             }
             return icon;
         }
-        Self::fallback(icon, size, &pkg.category, pkg.product.is_some(), pkg.name == "doom");
+        Self::fallback(icon, size, &pkg.category, pkg.windows.is_some(), pkg.name == "doom");
         icon
     }
 
     fn fallback(icon: ui::ImageView, size: u32, category: &str, windows: bool, doom: bool) {
-        // A Windows catalog title is not an icon identity. Keep unknown
-        // products out of native title and category fallbacks.
+        // Both catalog entries and standalone Windows shortcuts can lack
+        // artwork. Their titles and categories cannot identify an icon.
         if windows {
             placeholder(&icon, size);
             return;

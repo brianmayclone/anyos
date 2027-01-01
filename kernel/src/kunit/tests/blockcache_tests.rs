@@ -54,6 +54,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "exfat_rename_leaves_one_name",
+            run: crate::fs::exfat::rename_note_test::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "exfat_rename_changes_only_case",
             run: crate::fs::exfat::links_test::test_change_case,
         },

@@ -141,6 +141,19 @@ pub(super) fn pidfd_open(pid: i32, flags: u32) -> u64 {
     install(Arc::new(Object::Pid(target, nonblock)), flags | CLOEXEC)
 }
 
+/// Snapshot identity and status flags before entering the scheduler wait.
+/// Closing or reusing the descriptor cannot change the selected child.
+pub(super) fn pidfd_wait(fd: u32) -> Result<(scheduler::LinuxChildren, bool), i32> {
+    let FdKind::LinuxEvent { id } = scheduler::current_fd_get(fd).ok_or(EBADF)?.kind else {
+        return Err(EBADF);
+    };
+    let object = lookup(id).ok_or(EBADF)?;
+    let Object::Pid(target, flag) = &*object else {
+        return Err(EBADF);
+    };
+    Ok((scheduler::LinuxChildren::PidFd(*target), flag.load(Ordering::Acquire)))
+}
+
 pub(super) fn legacy_create(size: i32) -> u64 {
     if size <= 0 {
         return linux_err(EINVAL);

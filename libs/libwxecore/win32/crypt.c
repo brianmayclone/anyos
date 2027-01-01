@@ -965,6 +965,9 @@ int WIN(CryptHashPublicKeyInfo, 28)
     return 1;
 }
 
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+void *__stdcall LocalAlloc(u32, size_t);
+void *__stdcall LocalFree(void *);
 #include "cert_query.h"
 #include "cert_name.h"
 #include "cms_verify.h"
@@ -1017,3 +1020,5 @@ int WIN(CryptDecodeObject, 28)
     *size = probe.used;
     return 1;
 }
+
+#include "cert_issuer.h"

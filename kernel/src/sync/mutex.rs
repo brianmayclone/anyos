@@ -137,6 +137,14 @@ impl<T> Mutex<T> {
         tid != 0 && self.owner.load(Ordering::Acquire) == u64::from(tid) + 1
     }
 
+    /// End a lock whose guard was forgotten, and wake whoever is next.
+    ///
+    /// # Safety
+    /// Only for the thread that holds the mutex.
+    pub unsafe fn unlock(&self) {
+        drop(MutexGuard { mutex: self });
+    }
+
     /// Force-release the mutex unconditionally.
     ///
     /// # Safety

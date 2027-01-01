@@ -167,3 +167,53 @@ fn destination_created_during_transfer_is_preserved() {
         fs::remove_file(path).unwrap();
     });
 }
+
+#[test]
+fn cache_file_type_must_match_even_with_a_valid_digest() {
+    in_directory("cache-type", |dir, _| {
+        let mut i = sample();
+        let base = "https://cdn.storeedgefd.dsx.mp.microsoft.com/eus2/cachedpackages";
+        let id = "12345678-1234-4567-89ab-0123456789ab";
+        for (payload, digest, kind) in [
+            (
+                &b"MZexample"[..],
+                "21f932e17c7404319b93d460a4d92c792d30472b409565af82792e041101b630",
+                "exe",
+            ),
+            (
+                &b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"[..],
+                "6dda1524c96123bdeaba431bb8bcf4eaae977606559d411919ffdda50edf3efe",
+                "msi",
+            ),
+        ] {
+            i.sha256 = digest.into();
+            for ext in ["exe", "msi"] {
+                i.kind = ext.into();
+                i.url = if ext == "exe" {
+                    format!("{base}/{id}_{digest}")
+                } else {
+                    format!("{base}/12345678/{id}/{digest}/file")
+                };
+                assert!(valid_installer(&i));
+                let path = dir.join(format!("setup.{ext}"));
+                let result = save(
+                    &i,
+                    path.to_str().unwrap(),
+                    |_, _| {},
+                    |put| {
+                        assert!(put(payload, None));
+                        true
+                    },
+                );
+                if kind == ext {
+                    result.unwrap();
+                    assert_eq!(fs::read(&path).unwrap(), payload);
+                    fs::remove_file(path).unwrap();
+                } else {
+                    assert_eq!(result, Err("Invalid installer"));
+                }
+                assert_eq!(dir.read_dir().unwrap().count(), 0);
+            }
+        }
+    });
+}

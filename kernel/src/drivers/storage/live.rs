@@ -69,8 +69,7 @@ struct Segment {
 #[derive(Clone, Copy)]
 enum Medium {
     Disc(Drive),
-    /// Disk number
-    Disk(u8),
+    Disk(Attachment),
     #[cfg(feature = "kunit")]
     Test(fn(u32, &mut [u8]) -> bool),
 }
@@ -80,7 +79,7 @@ enum Piece {
     /// It has already been copied.
     Done,
     Medium,
-    Disk(u8, u32),
+    Disk(Attachment, u32),
 }
 
 /// The volume as it is on the medium
@@ -105,20 +104,15 @@ fn u32_at(data: &[u8], at: usize) -> u32 {
 }
 
 /// Every access is one of this module and goes around the sector cache.
-fn disk_read(disk: u8, lba: u32, buf: &mut [u8]) -> bool {
-    super::read_sectors_raw_chunked(Attachment::capture(disk), lba, (buf.len() / 512) as u32, buf, IO_OP_READ)
+fn disk_read(disk: Attachment, lba: u32, buf: &mut [u8]) -> bool {
+    super::read_sectors_raw_chunked(disk, lba, (buf.len() / 512) as u32, buf, IO_OP_READ)
 }
 
-fn disk_write(disk: u8, lba: u32, buf: &[u8]) -> bool {
+fn disk_write(disk: Attachment, lba: u32, buf: &[u8]) -> bool {
     let count = (buf.len() / 512) as u32;
-    let done = super::write_sectors_raw_chunked(Attachment::capture(disk), lba, count, buf, IO_OP_WRITE);
-    super::note_disk_write(disk, lba, count as u64);
+    let done = super::write_sectors_raw_chunked(disk, lba, count, buf, IO_OP_WRITE);
+    super::note_disk_write(disk.disk, lba, count as u64);
     done
-}
-
-/// Bring what was written to the disk below, past its cache.
-fn disk_flush(disk: u8) -> bool {
-    super::flush_disk_now(Attachment::capture(disk))
 }
 
 impl Medium {
@@ -150,7 +144,7 @@ impl Volume {
     pub(crate) fn find(iso: &Iso9660Fs, disk: Option<u8>) -> Option<Self> {
         let medium = match (iso.drive(), disk) {
             (Some(drive), _) => Medium::Disc(drive),
-            (None, disk) => Medium::Disk(disk?),
+            (None, disk) => Medium::Disk(Attachment::capture(disk?)),
         };
         let data = iso.read_file_to_vec(DESCRIPTION).ok()?;
         Self::parse(medium, &data, iso.total_blocks)
@@ -228,7 +222,8 @@ pub(crate) struct Extent {
 
 /// A store on a disk
 struct Saved {
-    disk: u8,
+    // A replacement disk in the same slot must never receive this store's writes.
+    disk: Attachment,
     extents: Vec<Extent>,
     /// First block after the map
     data: u32,
@@ -383,7 +378,7 @@ impl Saved {
 
     /// Bring the map to the disk, after everything it refers to.
     fn flush(&mut self, free: &mut Vec<u32>) -> bool {
-        if !disk_flush(self.disk) {
+        if !self.disk.flush() {
             return false;
         }
         if self.changed.is_empty() {
@@ -402,7 +397,7 @@ impl Saved {
             }
             done.push(sector);
         }
-        if !disk_flush(self.disk) {
+        if !self.disk.flush() {
             return false;
         }
         for sector in done {
@@ -446,6 +441,7 @@ impl Live {
             slots -= 1;
         }
         let map_blocks = slots.div_ceil(ENTRIES * SECTORS);
+        let disk = Attachment::capture(disk);
         let mut saved = Saved {
             disk,
             extents,
@@ -486,7 +482,7 @@ impl Live {
             at += count;
         }
         // The header comes last, so that an interrupted start is repeated.
-        if !old && !(disk_flush(disk) && saved.write_header(&volume, slots) && disk_flush(disk)) {
+        if !old && !(disk.flush() && saved.write_header(&volume, slots) && disk.flush()) {
             return Err(StoreError::Disk);
         }
         let mut map = Map::new(volume.blocks);
@@ -551,7 +547,7 @@ impl Live {
     }
 
     /// Sector of a slot on the disk, and how many slots follow it there
-    fn place(&self, slot: u32) -> Option<(u8, u32, u32)> {
+    fn place(&self, slot: u32) -> Option<(Attachment, u32, u32)> {
         match &self.store {
             Store::Memory(_) => None,
             Store::Saved(saved) => saved.locate(saved.data + slot).map(|(lba, there)| (saved.disk, lba, there)),
@@ -800,7 +796,7 @@ pub(crate) fn start(live: Live) -> Result<blockdev::BlockDevice, FsError> {
         .find(|&n| n != 10 && !super::has_io_override(n) && blockdev::find_device(n, None).is_none())
         .ok_or(FsError::Busy)?;
     if let Store::Saved(saved) = &live.store {
-        HOST.store(saved.disk, Ordering::Release);
+        HOST.store(saved.disk.disk, Ordering::Release);
     }
     if let Medium::Disc(drive) = live.volume.medium {
         *DRIVE.lock() = Some(drive);

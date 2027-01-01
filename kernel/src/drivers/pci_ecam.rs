@@ -113,9 +113,24 @@ pub fn offset(device: u8, function: u8, reg: u16) -> Option<u64> {
     Some((u64::from(device) << 15) | (u64::from(function) << 12) | u64::from(reg))
 }
 
+/// The end of an access by a driver. Beyond 256 bytes it may only read.
+pub fn access_end(offset: u32, bytes: u32, write: bool) -> Option<u32> {
+    offset.checked_add(bytes).filter(|end| *end <= if write { 256 } else { 4096 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drivers_write_to_the_first_part_only() {
+        assert_eq!(access_end(252, 4, true), Some(256));
+        assert_eq!(access_end(252, 5, true), None);
+        assert_eq!(access_end(256, 4, true), None);
+        assert_eq!(access_end(256, 4, false), Some(260));
+        assert_eq!(access_end(0, 4096, false), Some(4096));
+        assert_eq!(access_end(4096, 1, false), None);
+        assert_eq!(access_end(u32::MAX, 2, false), None);
+    }
     #[test]
     fn aml_configuration_headers_only() {
         use AmlRegion::*;

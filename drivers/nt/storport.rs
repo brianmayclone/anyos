@@ -862,7 +862,8 @@ fn start(adapter: &'static Adapter) -> Result<(), &'static str> {
         set(w.extension.ptr, 56, adapter as *const Adapter as usize);
         let mut count = 0;
         for i in 0..6 {
-            if let Some(bar) = pci::bar(p, i) {
+            // The length has 32 bits here.
+            if let Some(bar) = pci::bar(p, i).filter(|b| b.bytes <= u32::MAX as usize) {
                 let at = w.ranges.ptr.add(count * 16);
                 set(at, 0, bar.base);
                 set(at, 8, bar.bytes as u32);
@@ -1008,7 +1009,7 @@ fn publish(adapter: &'static Adapter, at: Address) -> Result<bool, &'static str>
     crate::serial_println!("NT driver: disk {} ready, {} MiB", disk, sectors >> 11);
     // Reading the partition table needs this thread to keep serving.
     PUBLISHED.lock().push(disk);
-    if scheduler::spawn_worker(partitions, 50, "nt_partitions") == 0 {
+    if scheduler::spawn_worker(partitions, context::DRIVERS, "nt_partitions") == 0 {
         crate::serial_println!("NT driver: partitions not read");
     }
     Ok(true)

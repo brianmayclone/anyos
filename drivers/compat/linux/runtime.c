@@ -10,6 +10,7 @@ void lx_free(const void *p) { if (p) host_free((void *)p); }
 struct block { u32 size; u32 used; struct block *prev; u8 pad[48]; };
 _Static_assert(sizeof(struct block) == 64, "block header");
 static struct { u8 *base; u64 bus; size_t size; } area;
+static u64 reach = DMA_BIT_MASK(32); /* highest address the adapter can form */
 void wlan_memory(void *p, u64 bus, size_t n)
 {
 	area.base = p; area.bus = bus; area.size = n & ~63ul;
@@ -64,6 +65,11 @@ dma_addr_t lx_dma_map(void *p, size_t n)
 		lx_log(0, "wlan: buffer outside the DMA area\n");
 		return 0;
 	}
+	/* Drivers cut addresses to the width they asked for. */
+	if (area.bus + (b - area.base) + n - 1 > reach) {
+		lx_log(0, "wlan: DMA area out of reach of the adapter\n");
+		return 0;
+	}
 	return area.bus + (b - area.base);
 }
 void *lx_dma_alloc(size_t n, dma_addr_t *bus)
@@ -72,6 +78,10 @@ void *lx_dma_alloc(size_t n, dma_addr_t *bus)
 	if (p) {
 		memset(p, 0, n);
 		*bus = lx_dma_map(p, n);
+		if (!*bus) {
+			dma_give(p);
+			return NULL;
+		}
 	}
 	return p;
 }
@@ -292,23 +302,36 @@ static void run_due(void)
 /* ---- PCI and firmware ---- */
 int lx_pci_read(struct pci_dev *p, int o, int n, u32 *v) { return host_config_read(o, n, v); }
 int lx_pci_write(struct pci_dev *p, int o, int n, u32 v) { return host_config_write(o, n, v); }
-int lx_pcie_capability(struct pci_dev *p, int reg, u16 *out)
+static int pcie_capability(void)
 {
 	u32 at = 0, v = 0;
-	*out = 0;
 	if (host_config_read(0x34, 1, &at))
 		return -EIO;
 	for (int i = 0; i < 48 && at >= 0x40; i++) {
 		if (host_config_read(at & 0xfc, 2, &v))
 			return -EIO;
-		if ((v & 0xff) == 0x10) {
-			int r = host_config_read((at & 0xfc) + reg, 2, &v);
-			*out = v;
-			return r;
-		}
+		if ((v & 0xff) == 0x10)
+			return at & 0xfc;
 		at = v >> 8;
 	}
 	return -EINVAL;
+}
+int lx_pcie_capability(struct pci_dev *p, int reg, u16 *out)
+{
+	u32 v = 0;
+	int at = pcie_capability();
+	*out = 0;
+	if (at < 0)
+		return at;
+	int r = host_config_read(at + reg, 2, &v);
+	*out = v;
+	return r;
+}
+int lx_pcie_capability_set(struct pci_dev *p, int reg, u16 bits)
+{
+	u16 v;
+	int r = lx_pcie_capability(p, reg, &v);
+	return r ? r : host_config_write(pcie_capability() + reg, 2, v | bits);
 }
 int lx_pci_ext_capability(struct pci_dev *p, int id)
 {
@@ -405,4 +428,11 @@ int lx_request_firmware(const char *name, void *arg, lx_firmware_callback callba
 	return 0;
 }
 
-int lx_dma_mask(u64 mask) { return area.bus + area.size - 1 <= mask ? 0 : -EIO; }
+int lx_dma_mask(u64 mask)
+{
+	if (area.bus + area.size - 1 > mask)
+		return -EIO;
+	reach = mask;
+	return 0;
+}
+void lx_dma_reset(void) { reach = DMA_BIT_MASK(32); }

@@ -232,7 +232,9 @@ pub(super) fn downlink(rx: Layout, data: &mut [u8]) -> Option<&[u8]> {
         return None;
     }
     let status = word(data, 12);
-    if status & 0x80b != 3 || !matches!(status & 0x700, 0 | 0x700) {
+    // Bit 3 names a key of the firmware. It can be set for a frame that is still
+    // encrypted, so only bit 11 (decrypted) counts. CCMP checks the content.
+    if status & 0x803 != 3 || !matches!(status & 0x700, 0 | 0x700) {
         return None;
     }
     let length = usize::from(u16::from_le_bytes([data[0], data[1]]));
@@ -319,6 +321,7 @@ pub(crate) struct Transport<'a> {
     queues: super::traffic::Queues,
     chain: u32,
     soc: [u32; 2],
+    regions: usize,
     associated: bool,
     scanning: bool,
     done: bool,
@@ -355,6 +358,7 @@ impl<'a> Transport<'a> {
             queues: Default::default(),
             chain: 0,
             soc: ctx.soc,
+            regions: ctx.regions,
             associated: false,
             scanning: false,
             done: false,
@@ -808,7 +812,8 @@ impl Transport<'_> {
             .ok_or("Intel WLAN selected AP no longer matches")?;
         let local = self.station.ok_or("Intel WLAN missing station address")?;
         self.chain = info.tx & info.tx.wrapping_neg();
-        self.setup = Some((Config::new(info, board, self.receiver.gen3, local, target)?, 0));
+        let tables = (self.receiver.six_ghz, self.regions);
+        self.setup = Some((Config::new(info, board, tables, local, target)?, 0));
         self.advance_station(bus)
     }
 

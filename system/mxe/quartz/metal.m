@@ -39,7 +39,36 @@ static void hand_over(MXEMetalFrame *f) {
   IOSurfaceUnlock(f->shown, 0, NULL);
 }
 
-@interface CAMetalLayer : CALayer { NSCondition *_turn; NSMutableArray *_frames; MXEMetalFrame *_front; CGSize _size; BOOL _sized; }
+// MXE_METAL=trace measures intervals between layer updates, including
+// readback. The compositor may combine updates before monitor scanout.
+typedef struct {
+  double first, last, reported, longest;
+  unsigned long count, slowest;
+  BOOL enabled;
+} PictureTimes;
+
+static void report(const PictureTimes *t, void *layer) {
+  if (t->last <= t->first) return;
+  fprintf(stderr, "MXE Metal layer %p: %.2f pictures per second, longest picture %.3f ms at %lu of %lu in %.3f s\n",
+          layer, (t->count - 1) / (t->last - t->first), t->longest * 1000, t->slowest, t->count, t->last - t->first);
+}
+
+// Called under _turn. Keep the longest interval across reporting periods.
+static BOOL measure(PictureTimes *t) {
+  double now = CACurrentMediaTime();
+  if (!t->count) t->first = t->reported = now;
+  ++t->count;
+  if (t->count > 1 && now - t->last > t->longest) {
+    t->longest = now - t->last;
+    t->slowest = t->count;
+  }
+  t->last = now;
+  if (now - t->reported < 1) return NO;
+  t->reported = now;
+  return YES;
+}
+
+@interface CAMetalLayer : CALayer { NSCondition *_turn; NSMutableArray *_frames; MXEMetalFrame *_front; CGSize _size; BOOL _sized; PictureTimes _times; }
 @property (retain) id device; @property NSUInteger pixelFormat, maximumDrawableCount; @property BOOL framebufferOnly, presentsWithTransaction, displaySyncEnabled, allowsNextDrawableTimeout, wantsExtendedDynamicRangeContent; @property CGSize drawableSize; @property (nonatomic) CGColorSpaceRef colorspace; @property (copy) NSDictionary *developerHUDProperties; @property (retain) id EDRMetadata;
 - (void)_give:(MXEMetalFrame *)f; - (void)_show:(MXEMetalFrame *)f;
 @end
@@ -55,14 +84,19 @@ static void hand_over(MXEMetalFrame *f) {
 @end
 
 @implementation CAMetalLayer
-- (id)init { if ((self = [super init])) { _turn = [NSCondition new]; _frames = [NSMutableArray new]; _pixelFormat = BGRA8; _maximumDrawableCount = MOST; _framebufferOnly = _displaySyncEnabled = _allowsNextDrawableTimeout = YES; [self setOpaque:YES]; } return self; }
-- (void)dealloc { [_device release]; [_frames release]; [_front release]; [_turn release]; [_developerHUDProperties release]; [_EDRMetadata release]; CGColorSpaceRelease(_colorspace); [super dealloc]; }
+- (id)init { if ((self = [super init])) { const char *mode = getenv("MXE_METAL"); _times.enabled = mode && !strcmp(mode, "trace"); _turn = [NSCondition new]; _frames = [NSMutableArray new]; _pixelFormat = BGRA8; _maximumDrawableCount = MOST; _framebufferOnly = _displaySyncEnabled = _allowsNextDrawableTimeout = YES; [self setOpaque:YES]; } return self; }
+- (void)dealloc { if (_times.last > _times.reported) report(&_times, self); [_device release]; [_frames release]; [_front release]; [_turn release]; [_developerHUDProperties release]; [_EDRMetadata release]; CGColorSpaceRelease(_colorspace); [super dealloc]; }
 - (void)setColorspace:(CGColorSpaceRef)s { CGColorSpaceRetain(s); CGColorSpaceRelease(_colorspace); _colorspace = s; } - (id)preferredDevice { return _device; }
 - (CGSize)drawableSize { if (_sized) return _size; CGSize s = [self bounds].size; CGFloat k = [self contentsScale]; return CGSizeMake(round(s.width * k), round(s.height * k)); } - (void)setDrawableSize:(CGSize)s { _size = s; _sized = YES; }
 - (void)_give:(MXEMetalFrame *)f { [_turn lock]; f->lent = NO; [_turn broadcast]; [_turn unlock]; }
 - (void)_show:(MXEMetalFrame *)f {
   hand_over(f); [CATransaction begin]; [CATransaction setDisableActions:YES]; [self setContents:(id)f->shown]; [CATransaction commit];
-  [_turn lock]; MXEMetalFrame *before = _front; _front = [f retain]; if (before && before != f) before->lent = NO; [_turn broadcast]; [_turn unlock]; [before release];
+  [_turn lock]; MXEMetalFrame *before = _front; _front = [f retain]; if (before && before != f) before->lent = NO;
+  PictureTimes sample;
+  BOOL due = _times.enabled && measure(&_times);
+  if (due) sample = _times;
+  [_turn broadcast]; [_turn unlock]; [before release];
+  if (due) report(&sample, self);
 }
 - (MXEMetalFrame *)_frameOf:(size_t)w height:(size_t)h {
   Class c = NSClassFromString(@"MTLTextureDescriptor"); MXETextureDescriptor *d = [c texture2DDescriptorWithPixelFormat:_pixelFormat width:w height:h mipmapped:NO]; d.usage = _framebufferOnly ? USE_TARGET : USE_TARGET | USE_READ | USE_WRITE;

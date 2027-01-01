@@ -88,6 +88,8 @@ pub(super) fn init_storage_and_userspace(
     #[cfg(not(test))]
     drivers::network::selection::begin(params);
     #[cfg(not(test))]
+    drivers::network::realtek::correct(params);
+    #[cfg(not(test))]
     drivers::network::iwl_wifi::inspect_installed(acpi_info.as_ref(), params);
     #[cfg(not(test))]
     drivers::network::rtw89::inspect_installed(acpi_info.as_ref());
@@ -485,6 +487,8 @@ fn start_application_processors(acpi_info: Option<&arch::x86::acpi::AcpiInfo>) {
             arch::x86::smp::start_aps(&info.processors);
         }
     }
+    #[cfg(not(test))]
+    drivers::nt::start_cards();
 }
 
 fn load_boot_dlls() {

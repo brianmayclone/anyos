@@ -132,7 +132,14 @@ pub fn to_rgb(file: &File, space: &Value, v: &[f64], deep: usize) -> [f64; 3] {
         1 => [u(0); 3],
         3 if kind.is("Lab") => [(v[0] / 100.).clamp(0., 1.); 3],
         3 => [u(0), u(1), u(2)],
-        4 => core::array::from_fn(|i| (1. - u(i)) * (1. - u(3))),
+        4 => {
+            // Printed inks are not as pure as light. Between their mixtures the
+            // colour is interpolated.
+            const INKS: [[f64; 3]; 8] = [[1., 1., 1.], [0., 0.68, 0.94], [0.93, 0., 0.55], [0.18, 0.19, 0.57],
+                [1., 0.95, 0.], [0., 0.65, 0.31], [0.93, 0.11, 0.14], [0.21, 0.21, 0.22]];
+            let share = |n: usize| (0..3).map(|i| if n >> i & 1 == 1 { u(i) } else { 1. - u(i) }).product::<f64>();
+            core::array::from_fn(|k| (0..8).map(|n| share(n) * INKS[n][k]).sum::<f64>() * (1. - u(3)))
+        }
         _ => [0.; 3],
     }
 }

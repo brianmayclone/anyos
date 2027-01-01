@@ -349,6 +349,13 @@ static EMERGENCIES: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(target_arch = "x86_64")]
 fn try_drain(max: usize) {
+    drain(max, true);
+}
+
+/// `again`: the port may interrupt as soon as it takes more. Without that the rest
+/// waits for the next call.
+#[cfg(target_arch = "x86_64")]
+fn drain(max: usize, again: bool) {
     const IDLE: u8 = DRAIN_IDLE;
     const ACTIVE: u8 = DRAIN_ACTIVE;
     const PENDING: u8 = 2;
@@ -399,7 +406,7 @@ fn try_drain(max: usize) {
             DRAIN_STATE.store(IDLE, Ordering::SeqCst);
             // The end of an emergency message starts the consumer again.
             // Until then the interrupt would only come back at once.
-            if ASYNC_TX.load(Ordering::Acquire) && EMERGENCIES.load(Ordering::SeqCst) == 0 {
+            if again && ASYNC_TX.load(Ordering::Acquire) && EMERGENCIES.load(Ordering::SeqCst) == 0 {
                 unsafe { outb(COM1 + 1, 0x02); }
             }
             return;
@@ -502,12 +509,90 @@ fn write_byte(byte: u8) {
 #[cfg(target_arch = "x86_64")]
 fn serial_irq_handler(_irq: u8) {
     if ASYNC_TX.load(Ordering::Acquire) {
-        try_drain(256);
+        if UNLIMITED || crate::task::scheduler::cpu_idle(crate::arch::hal::cpu_id()) {
+            try_drain(64);
+        } else {
+            // A virtual port is ready again at once. Its next interrupt would come before
+            // the thread below has done anything, until nothing waits any more. Off
+            // before the first byte, or the port asks for another turn meanwhile.
+            unsafe { outb(COM1 + 1, 0); }
+            drain(SHARE, false);
+            HELD.store(true, Ordering::Release);
+        }
     } else {
         unsafe {
             let _ = inb(COM1 + 2);
         }
     }
+}
+
+/// Bytes in each millisecond that may hold up a thread. A real port at 115200 baud
+/// sends fewer.
+#[cfg(target_arch = "x86_64")]
+const SHARE: usize = 16;
+/// For the search for a fault that hangs the whole machine: it must not take the last
+/// lines with it. Programs wait for the output again.
+#[cfg(target_arch = "x86_64")]
+const UNLIMITED: bool = cfg!(feature = "serial-unlimited");
+/// The rest waits for the timer.
+#[cfg(target_arch = "x86_64")]
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// From the timer interrupt of the first processor, which always has one
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn tick() {
+    if HELD.load(Ordering::Relaxed) && HELD.swap(false, Ordering::AcqRel) {
+        // Nothing goes out here, only the interrupt is allowed again.
+        try_drain(0);
+    }
+}
+
+/// While much waits, a thread that computes keeps most of its time, and the output
+/// still goes on. Needs a thread of its own: the processor of the tests counts as idle.
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) fn kunit_share() -> bool {
+    use crate::{arch::x86::pit, task::scheduler};
+    static DONE: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn compute() {
+        // Another thread may print meanwhile and send for itself.
+        let good = (0..5).any(|_| {
+            let saved = output_lock_acquire();
+            for _ in 0..600 {
+                for byte in *b"serial: the output waits while a thread computes\r\n" {
+                    let _ = tx_push(byte);
+                }
+            }
+            // The interrupt may come before the next line of this function.
+            let (from, begun) = (TX_TAIL.load(Ordering::Acquire), pit::elapsed_100ns());
+            output_lock_release(saved);
+            let (mut last, mut away) = (begun, 0);
+            while last - begun < 200_000 {
+                core::hint::spin_loop();
+                let now = pit::elapsed_100ns();
+                away = (now - last).max(away);
+                last = now;
+            }
+            let sent = TX_TAIL.load(Ordering::Acquire).wrapping_sub(from) & (TX_BUF_SIZE - 1);
+            let ms = (pit::elapsed_100ns() - begun) as usize / 10_000;
+            let away = away / 10;
+            crate::serial_println!("serial: {} bytes in {} ms beside a thread, away for {} us at most", sent, ms, away);
+            // A processor that is away takes no other interrupt either.
+            sent > 0 && sent <= 256 + SHARE * (ms + 2) && away < 5000
+        });
+        DONE.store(1 + usize::from(good), Ordering::Release);
+        scheduler::exit_current(0);
+    }
+    // Only after the start the port has its interrupt.
+    if UNLIMITED || !ASYNC_TX.load(Ordering::Acquire) {
+        return UNLIMITED;
+    }
+    DONE.store(0, Ordering::Release);
+    scheduler::spawn(compute, 100, "kunit-serial");
+    let begun = pit::elapsed_100ns();
+    while DONE.load(Ordering::Acquire) == 0 && pit::elapsed_100ns() - begun < 30_000_000 {
+        scheduler::sleep_until(pit::get_ticks().wrapping_add(2));
+    }
+    DONE.load(Ordering::Acquire) == 2
 }
 
 impl fmt::Write for SerialPort {

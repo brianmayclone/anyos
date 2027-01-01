@@ -5,7 +5,8 @@
 use alloc::{string::String, vec::Vec};
 
 pub const PAGE: usize = 4096;
-const LIMIT: usize = 64 << 20;
+/// The driver of NVIDIA takes 98 MiB.
+const LIMIT: usize = 128 << 20;
 
 pub struct Section {
     pub start: usize,
@@ -77,6 +78,11 @@ pub fn size(file: &[u8]) -> Result<usize> {
 /// for a file that is no driver of a known kind.
 pub fn model(file: &[u8]) -> Option<&'static str> {
     size(file).ok()?;
+    // First, because such a driver may look like another kind as well. It must
+    // not start without the order that display drivers need.
+    if display(file) {
+        return Some("display");
+    }
     let pe = u32_at(file, 60).ok()?;
     let opt = pe + 24;
     let count = u16_at(file, pe + 6).ok()?;
@@ -133,6 +139,12 @@ pub fn model(file: &[u8]) -> Option<&'static str> {
         (.., true) => Some("wdf"),
         _ => None,
     }
+}
+
+/// Display drivers name the device of the display kernel instead of a library.
+pub(super) fn display(file: &[u8]) -> bool {
+    let name: Vec<u8> = "\\Device\\DxgKrnl\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    file.windows(name.len()).any(|w| w == name)
 }
 
 /// `import` returns the address of a function. An unknown one fails the load

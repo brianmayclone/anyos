@@ -145,6 +145,8 @@ impl Compositor {
     /// Returns `true` if any damage was processed (screen content changed).
     pub fn compose(&mut self) -> bool {
         #[cfg(not(test))]
+        self.check_renderer();
+        #[cfg(not(test))]
         self.gpu_scene.begin();
         #[cfg(not(test))]
         self.update_glass();
@@ -187,45 +189,56 @@ impl Compositor {
             self.draw_outline_to_bb(&outline);
         }
 
-        if self.hw_double_buffer {
-            let back_offset = if self.current_page == 0 {
-                self.page_height()
-            } else {
-                0
-            };
-            for i in 0..self.prev_damage.len() {
-                let rect = self.prev_damage[i];
-                // Consecutive animation frames often have identical bounds.
-                if !self.compositing_damage.iter().take(12).any(|r| r.fully_contains(&rect)) {
-                    self.flush_region(&rect, back_offset);
-                }
-            }
-            for i in 0..self.compositing_damage.len() {
-                let rect = self.compositing_damage[i];
-                self.flush_region(&rect, back_offset);
-            }
-            self.gpu_cmds.push([GPU_FLIP, 0, 0, 0, 0, 0, 0, 0, 0]);
-            self.current_page = 1 - self.current_page;
-            // Move compositing_damage into prev_damage (swap to reuse allocation)
-            core::mem::swap(&mut self.compositing_damage, &mut self.prev_damage);
-            self.compositing_damage.clear();
-        } else {
+        if !self.hw_double_buffer {
             for i in 0..self.compositing_damage.len() {
                 let rect = self.compositing_damage[i];
                 self.flush_visible_region(&rect);
             }
             self.compositing_damage.clear();
+            self.prepare_flush();
         }
-
-        // Issue sfence for any VRAM writes done above.  The actual GPU command
-        // submission (ipc::gpu_command) is intentionally deferred: callers that
-        // hold the compositor lock must drain gpu_cmds and submit outside the
-        // lock (via Desktop::compose_deferred + Compositor::submit_cmds) so that
-        // a potentially-blocking kernel call never stalls the management thread.
-        // For callers that do not use the deferred pattern, Desktop::compose()
-        // calls flush_gpu() after this returns, which submits all queued commands.
-        self.prepare_flush();
         true
+    }
+
+    /// Include the pointer and drag image before publishing the finished page.
+    /// The other page still needs the damage from the preceding frame.
+    pub fn finish_scanout(&mut self) {
+        if !self.hw_double_buffer || self.compositing_damage.is_empty() {
+            return;
+        }
+        let next = 1 - self.current_page;
+        let height = self.page_height();
+        let back_offset = next * height;
+        for i in 0..self.prev_damage.len() {
+            let rect = self.prev_damage[i];
+            // Consecutive animation frames often have identical bounds.
+            if !self.compositing_damage.iter().take(12).any(|r| r.fully_contains(&rect)) {
+                self.flush_region(&rect, back_offset);
+            }
+        }
+        for i in 0..self.compositing_damage.len() {
+            let rect = self.compositing_damage[i];
+            self.flush_region(&rect, back_offset);
+        }
+        self.prepare_flush();
+        // Word 8 requests a synchronous try-lock, never a queued toggle.
+        let flip = [GPU_FLIP, next, self.fb_pitch, height, 0, 0, 0, 0, 1];
+        if anyos_std::ipc::gpu_command(&[flip]) == 1 {
+            self.current_page = next;
+            static REPORTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+            if !REPORTED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+                anyos_std::println!("compositor: scanout page switch confirmed");
+            }
+        } else {
+            // The old page is still visible. Finish this frame there too.
+            for i in 0..self.compositing_damage.len() {
+                let rect = self.compositing_damage[i];
+                self.flush_region(&rect, self.current_page * height);
+            }
+            self.prepare_flush();
+        }
+        core::mem::swap(&mut self.compositing_damage, &mut self.prev_damage);
+        self.compositing_damage.clear();
     }
 
     /// Composite all layers within a damage rect into the back buffer.
@@ -246,17 +259,13 @@ impl Compositor {
         if !transformed && self.paint_opaque_center(rect, opaque) {
             return;
         }
-        #[cfg(not(test))]
-        if self.gpu_available() {
-            let candidate = if self.gpu_scene.mesh_active() { None } else { opaque };
-            if let Some(end) = self.try_gpu_region(*rect, candidate) {
-                // A frosted layer above an animated window must sample the
-                // transformed pixels. Continue on the CPU at that exact layer.
-                self.paint_cpu(rect, end, self.layers.len(), None, false);
-                return;
+        self.paint_region(rect, opaque, |this| {
+            #[cfg(not(test))]
+            if this.gpu_available() {
+                return this.try_gpu_region(*rect, if transformed { None } else { opaque });
             }
-        }
-        self.paint_cpu(rect, opaque.unwrap_or(0), self.layers.len(), opaque, opaque.is_none());
+            None
+        });
     }
 
     fn paint_opaque_center(&mut self, rect: &Rect, opaque: Option<usize>) -> bool {

@@ -464,6 +464,7 @@ impl Desktop {
                 self.compositor.move_layer(layer_id, new_x, new_y);
             }
         }
+        self.preview_drop();
 
         // Handle resize (show outline)
         if let Some(ref resize) = self.resizing {
@@ -922,7 +923,7 @@ impl Desktop {
                 // If the clicked window has a modal child, block the click and
                 // redirect focus to the modal child instead.
                 if self.blocked_by_dialog(win_id) {
-                    self.show_with_dialogs(win_id);
+                    // focus_window will walk the chain to the topmost modal
                     self.focus_window(win_id);
                     return;
                 }
@@ -1105,22 +1106,13 @@ impl Desktop {
             // End drag, with edge snapping
             if let Some(ref drag) = self.dragging {
                 let win_id = drag.window_id;
-                // Edge snapping: snap to half-screen when dragged to screen edge.
-                // Only activate if the mouse actually moved during the drag —
-                // otherwise a simple click on the title bar near a screen edge
-                // would trigger an unwanted snap (e.g. after "Fenster anordnen").
+                // Only if the mouse actually moved during the drag. A simple
+                // click on a title bar near an edge must not place the window.
                 if drag.moved {
-                    let snap_margin = 20i32;
-                    let mx = self.mouse_x;
-                    let sw = self.screen_width as i32;
-                    if mx <= snap_margin {
-                        self.snap_window_to_half(win_id, 0); // left half
-                    } else if mx >= sw - snap_margin - 1 {
-                        self.snap_window_to_half(win_id, 1); // right half
-                    }
+                    self.drop_at_edge(win_id);
                     // Notify the app of the final window-frame position so
                     // its cached x/y (used by Window::get_position) reflects
-                    // the drag. snap_window_to_half above also moves the
+                    // the drag. drop_at_edge above also moves the
                     // window — read the post-snap coords back out so the
                     // event carries the truth either way.
                     if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
@@ -1257,10 +1249,21 @@ impl Desktop {
         if self.locked() {
             return self.locked_key(scancode, chr, mods, down);
         }
+        if !self.may_type(scancode, chr, mods, down) {
+            return;
+        }
         self.current_modifiers = mods;
         let key_code = encode_scancode(scancode);
         let ctrl = mods & 2 != 0;
         let alt = mods & 4 != 0;
+
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        if self.session && key_code == KEY_F12 && ctrl && alt {
+            if down {
+                self.compositor.request_photo();
+            }
+            return;
+        }
 
         // Debug: log Escape key events
         if key_code == KEY_ESCAPE && down {
@@ -1758,6 +1761,9 @@ impl Desktop {
             return;
         }
         if let Some(win_id) = self.focused_window {
+            if down {
+                self.typing.typed(win_id, scancode, chr, mods, anyos_std::sys::uptime_ms());
+            }
             self.push_event(win_id, event);
         }
     }
@@ -1924,9 +1930,13 @@ impl Desktop {
         // Reuse the hardware path — volume-key intercept is intentionally skipped
         // for injected events so vncd cannot mute/unmute the system.
         self.current_modifiers = mods;
+        if !self.locked() && !self.may_type(scancode, char_val, mods, down) { return; }
         if let Some(win_id) = self.focused_window {
             let key_code = encode_scancode(scancode);
             let evt_type = if down { EVENT_KEY_DOWN } else { EVENT_KEY_UP };
+            if down {
+                self.typing.typed(win_id, scancode, char_val, mods, anyos_std::sys::uptime_ms());
+            }
             self.push_event(win_id, [evt_type, key_code, char_val, mods, 0]);
         }
     }

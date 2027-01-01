@@ -12,6 +12,7 @@ use crate::memory::vma;
 pub static SUITE: TestSuite = TestSuite {
     name: "memory::vma",
     cases: &[
+        TestCase { name: "placeholder_boundaries", run: test_placeholder_boundaries },
         TestCase {
             name: "shared_file_fork_and_hole",
             run: test_shared_file_fork_and_hole,
@@ -408,5 +409,32 @@ fn test_pe32_window(ctx: &mut TestContext) {
     ctx.expect_true(vma::alloc_region(pd, 4096).is_some(), "a smaller request can still fit");
     vma::free_region(pd, PE32_BASE as u32, 0x100_0000);
     ctx.expect_eq(vma::alloc_region(pd, 0x100_0000), Some(PE32_BASE as u32), "freed gap is searchable");
+    vma::destroy_process(pd);
+}
+
+// A dummy address space tests only metadata. No committed pages are touched.
+fn test_placeholder_boundaries(ctx: &mut TestContext) {
+    use vma::reservation as r;
+    ctx.expect_eq(r::test_piece_lengths(1), Some((1, 1)), "one page needs one slot");
+    ctx.expect_eq(r::test_piece_lengths(512), Some((512, 512)), "full piece");
+    ctx.expect_eq(r::test_piece_lengths(515), Some((512, 3)), "short final piece");
+    let pd = PhysAddr::new(0xdead_3105_0000);
+    vma::init_process(pd, 0x7000_0000);
+    let whole = 3 * 4096;
+    if let Some(base) = r::reserve_placeholder(pd, None, whole, false, false) {
+        let middle = base + 4096;
+        ctx.expect_true(!r::commit(pd, base, middle, 4), "cannot commit a vacant placeholder");
+        ctx.expect_true(!r::free_placeholder(pd, base, whole, 0x8002), "split needs a proper subset");
+        ctx.expect_true(r::free_placeholder(pd, middle, 4096, 0x8002), "split both sides");
+        ctx.expect_true(!r::replace_placeholder(pd, base, whole, 4, false), "no multi-region replace");
+        ctx.expect_true(r::replace_placeholder(pd, middle, 4096, 4, false), "replace middle");
+        ctx.expect_true(!r::free_placeholder(pd, base, whole, 0x8001), "live middle prevents merge");
+        ctx.expect_true(r::free_placeholder(pd, middle, 0, 0x8002), "preserve after private use");
+        ctx.expect_true(!r::free_placeholder(pd, base, whole + 4096, 0x8001), "no gap on right");
+        ctx.expect_true(r::free_placeholder(pd, base, whole, 0x8001), "merge three pieces");
+        ctx.expect_eq(r::query(pd, middle).map(|v| v.1), Some(base + whole), "full range restored");
+    } else {
+        ctx.expect_true(false, "reserve placeholder");
+    }
     vma::destroy_process(pd);
 }

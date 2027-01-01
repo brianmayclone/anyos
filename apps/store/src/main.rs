@@ -103,6 +103,8 @@ struct AppState {
     artwork: art::Artwork,
     fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
+    refresh_failed: bool,
+    refresh_pending: bool,
     starting: bool,
     catalog_job: Option<axe::Refresh>,
     catalog_ring: Option<anyui::Spinner>,
@@ -440,7 +442,13 @@ fn refresh() {
     if state.catalog_job.is_none() {
         state.catalog_job = axe::refresh(false);
     }
-    state.refresh_pid = Some(process::spawn("/System/bin/apkg", "apkg update"));
+    let pid = process::spawn("/System/bin/apkg", "apkg update");
+    if matches!(pid, 0 | u32::MAX) {
+        state.finish_refresh(false);
+    } else {
+        state.refresh_pid = Some(pid);
+    }
+    state.render();
 }
 
 fn poll() {
@@ -450,7 +458,7 @@ fn poll() {
     if state.market_dirty && state.detail.is_none(){
         state.filter();
     }
-    if state.edition_page.gallery.poll() { state.edition_page.update_photos(state); }
+    if state.edition_page.gallery.poll() { state.edition_page.update_photos(); }
     // Present the initial window before scanning package databases.
     if state.starting {
         state.starting = false;
@@ -582,6 +590,12 @@ fn poll() {
         return;
     }
     state.artwork.originals.get_mut().poll();
+    if let Some(pid) = state.refresh_pid {
+        let code = process::try_waitpid(pid);
+        if code != process::STILL_RUNNING {
+            state.finish_refresh(code == 0);
+        }
+    }
     // Never change a selected package while the user is confirming it. An
     // Android app has nothing to confirm yet while its catalog is updated.
     let waiting = state.catalog_job.is_some()
@@ -589,20 +603,11 @@ fn poll() {
     if state.detail.is_some() && !waiting {
         return;
     }
-    let mut reload = false;
+    let mut reload = core::mem::take(&mut state.refresh_pending);
     if let Some(pid) = state.catalog_job.as_ref().map(|job| job.pid) {
         let code = process::try_waitpid(pid);
         if code != process::STILL_RUNNING {
             state.catalog_job = None;
-            reload = true;
-        }
-    }
-    if let Some(pid) = state.refresh_pid {
-        if process::try_waitpid(pid) != process::STILL_RUNNING {
-            state.refresh_pid = None;
-            if state.installing.is_empty() {
-                state.status.set_text("");
-            }
             reload = true;
         }
     }
@@ -744,6 +749,8 @@ fn main() {
             artwork: art::Artwork::new(),
             fetch,
             refresh_pid: None,
+            refresh_failed: false,
+            refresh_pending: false,
             starting: true,
             catalog_job: None,
             catalog_ring: None,
@@ -782,11 +789,14 @@ fn main() {
         if e.ctrl() && !e.shift() && !e.alt() && !e.altgr()
             && matches!(char::from_u32(e.char_code), Some('f' | 'F'))
         {
-            app().sidebar.search.focus();
+            if app().agreement.is_none() {
+                app().sidebar.search.focus();
+            }
         } else if e.alt() && !e.ctrl() && !e.shift() && !e.altgr() && e.keycode == anyui::KEY_LEFT {
             app().leave_detail();
         }
     });
+    app().win.on_focus(|_| app().check_windows_shortcuts());
     app().win.on_resize(|_| app().render());
     app().win.on_theme_changed(|_| app().render());
     app().win.on_close_request(|_| close());

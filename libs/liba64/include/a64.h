@@ -18,7 +18,8 @@ extern "C" {
 typedef struct a64_cpu a64_cpu;
 
 /* Translated code, shared by the threads that name it in their a64_config and
- * optionally kept in a file. */
+ * optionally kept in a file. They run the same copy of it, so all of them need
+ * the same callbacks, apart from `user`. */
 typedef struct a64_cache a64_cache;
 
 /* General registers 0 to 30, then: */
@@ -45,7 +46,7 @@ typedef struct {
      * threads have their own translations: tell them too. Without the
      * callback only this thread drops them. */
     void (*code_changed)(void *user, a64_cpu *cpu, uint64_t address, size_t length);
-    size_t cache_size; /* bytes for translated code, 0 for the default */
+    size_t cache_size; /* bytes for translated code, 0 for the default. Of all threads with the same cache. */
     a64_cache *cache;  /* optional, has to outlive the cpu */
     /* Which code goes into the cache: code that is at the same address again
      * and does not change while it is translated. Required with a cache. Short
@@ -90,7 +91,9 @@ uint64_t *a64_registers(a64_cpu *cpu);
 uint64_t (*a64_vectors(a64_cpu *cpu))[2];
 
 /* Drop translations of a range after code there was changed or unmapped.
- * Allowed from any thread. */
+ * Allowed from any thread. The translations in the cache are dropped for all its
+ * threads. The others may still finish a block that they are in: tell each of
+ * them if that matters, or if they have no cache. */
 void a64_discard(a64_cpu *cpu, uint64_t address, size_t length);
 
 a64_cache *a64_cache_create(void);

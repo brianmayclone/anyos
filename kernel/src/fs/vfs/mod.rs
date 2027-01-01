@@ -2516,7 +2516,7 @@ pub(crate) fn open_readable(path: &str) -> Result<FileDescriptor, FsError> {
 fn open_routed(
     path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
-    confined::open(path, &flags)?;
+    let required = if confined::open(path, &flags)? { 0 } else { required };
     confinement::open(path, flags.write || flags.create || flags.truncate || flags.append)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
@@ -5240,6 +5240,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
             if let Some(name) = mp.path.strip_prefix(folder) {
                 if !name.contains('/') && !name.is_empty() {
                     entries.push(DirEntry {
+                        atime: 0,
                         mtime_nsec: 0,
                         mtime: 0,
                         dos_attrs: 0,
@@ -5319,6 +5320,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                 let mut out = Vec::with_capacity(entries.len());
                 for e in entries {
                     out.push(DirEntry {
+                        atime: 0,
                         mtime_nsec: 0,
                         mtime: 0,
                         dos_attrs: 0,
@@ -5438,6 +5440,7 @@ fn add_virtual_root_entries_snapshot(
 ) {
     if add_boot && !entries.iter().any(|e| e.name == "boot") {
         entries.push(DirEntry {
+            atime: 0,
             mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,
@@ -5452,6 +5455,7 @@ fn add_virtual_root_entries_snapshot(
     }
     if add_dev {
         entries.push(DirEntry {
+            atime: 0,
             mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,
@@ -5466,6 +5470,7 @@ fn add_virtual_root_entries_snapshot(
     }
     if add_mnt {
         entries.push(DirEntry {
+            atime: 0,
             mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,

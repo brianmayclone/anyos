@@ -2,7 +2,8 @@
 
 Use `gpuinfo --adapters` to identify a card, its PCI address and its role.
 A notebook may boot on an integrated display even when a discrete GPU is
-present. [The adapter inventory](../kernel/src/drivers/gpu/adapters.rs)
+present. [Programs draw on the faster card](../tests/graphics/routing.md#who-draws) that has a
+renderer. [The adapter inventory](../kernel/src/drivers/gpu/adapters.rs)
 includes PCI display controllers of class 03, including unbound devices.
 An entry alone does not give the compositor permission to submit work.
 

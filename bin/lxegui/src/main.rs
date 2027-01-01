@@ -76,6 +76,18 @@ fn open_page(address: &str) -> bool {
     tid != u32::MAX && process::detach(tid)
 }
 
+/// Whether a card draws for the Vulkan library of anyOS, and Mesa can translate
+/// OpenGL to it. Without a card Mesa's own renderer needs fewer steps.
+/// A program may be of 32 bits or start one, so that side needs the library too.
+fn opengl_through_vulkan(rootfs: &str) -> bool {
+    let exists = |path: &str| anyos_std::fs::stat(&alloc::format!("{rootfs}{path}"), &mut [0; 7]) == 0;
+    const LIBRARIES: &str = "/usr/local/share/vulkan/icd.d";
+    let wide = exists("/usr/lib/x86_64-linux-gnu/dri/zink_dri.so") && exists(&alloc::format!("{LIBRARIES}/anyos.x86_64.json"));
+    let narrow = !exists("/usr/lib/i386-linux-gnu/dri") ||
+        (exists("/usr/lib/i386-linux-gnu/dri/zink_dri.so") && exists(&alloc::format!("{LIBRARIES}/anyos.i686.json")));
+    wide && narrow && exists("/usr/local/bin/lxe-tray-session") && libgpu::card_with_vulkan()
+}
+
 fn launch(args: &str) -> Result<(), &'static str> {
     let (mode, args) = args.split_once(' ')
         .filter(|(mode, _)| matches!(*mode, "--virgl" | "--indirect" | "--software"))
@@ -83,13 +95,13 @@ fn launch(args: &str) -> Result<(), &'static str> {
     if !args.starts_with('/') || !ui::init() {
         return Err("expected an absolute Linux path and a running desktop");
     }
+    use anyos_std::i18n::{self, t};
+    i18n::init();
     let mut config = LxeConfig::launch_paths();
     let mut wait_window = None;
     let lease = daemon::acquire_gui(&mut config, |preparing| {
         use ui::Widget;
         wait_window.get_or_insert_with(|| {
-            use anyos_std::i18n::{self, t};
-            i18n::init();
             let win = ui::Window::new(t("Linux application"), -1, -1, 396, 120);
             let label = ui::Label::new(if preparing { t("Your Linux folder is being prepared once.") } else { t("The Linux environment is being updated.") });
             label.set_position(16, 12);
@@ -117,8 +129,6 @@ fn launch(args: &str) -> Result<(), &'static str> {
         Err(message) if message == "launch cancelled" => return Ok(()),
         Err(message) => {
             let Some(text) = explanation(&message) else { return Err("lxed unavailable") };
-            use anyos_std::i18n::{self, t};
-            i18n::init();
             ui::MessageBox::show(ui::MessageBoxType::Warning, t(text), Some(t("OK")));
             return Err(text);
         }
@@ -147,10 +157,12 @@ fn launch(args: &str) -> Result<(), &'static str> {
             &mut [0; 7]) == 0 => virpipe::Server::new().ok(),
         _ => None,
     };
+    let via_card = mode.is_empty() && !direct && mesa.is_none() && opengl_through_vulkan(&config.rootfs);
     let render = match mode {
         "--software" => "LIBGL_ALWAYS_SOFTWARE=1 ",
         "--indirect" => "LIBGL_ALWAYS_INDIRECT=1 ",
         _ if mesa.is_some() => "GALLIUM_DRIVER=virpipe ",
+        "" if via_card => "LXE_TRY_ZINK=1 ",
         _ => "",
     };
     let program = args.strip_prefix("/usr/local/bin/lxe-user ").unwrap_or(args)
@@ -158,6 +170,12 @@ fn launch(args: &str) -> Result<(), &'static str> {
     // Debian puts games and their helper programs outside the default
     // shell PATH. Keep existing precedence and allow long argv as before.
     let mut cmd = alloc::format!("DISPLAY={}:{} {}", if local.is_some() { "" } else { "127.0.0.1" }, display, render);
+    if via_card {
+        let generation = libgpu::card_generation();
+        if generation != 0 {
+            cmd.push_str(&alloc::format!("LXE_ZINK_SERVICE={generation} "));
+        }
+    }
     const GAME_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games ";
     if program.starts_with("/usr/games/") {
         cmd.push_str(GAME_PATH);
@@ -170,6 +188,11 @@ fn launch(args: &str) -> Result<(), &'static str> {
     // each one, blend and send them back. So it draws a frame in its own
     // memory and only sends the result.
     cmd.push_str("GDK_CORE_DEVICE_EVENTS=1 GDK_RENDERING=image ");
+    // lxe-user already starts the session helper after dropping privileges.
+    // Other launches need only its GL check, without the desktop helpers.
+    if via_card && !args.starts_with("/usr/local/bin/lxe-user ") {
+        cmd.push_str("LXE_GL_ONLY=1 /usr/local/bin/lxe-tray-session ");
+    }
     cmd.push_str(args);
     if cmd.len() >= process::ARGS_MAX {
         return Err("argument list too long");

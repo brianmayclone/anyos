@@ -228,6 +228,7 @@ pub(crate) fn management_loop(
             last_display_poll_ms = now_ms;
             let mut remap = false;
             let mut primary_scale = None;
+            let (mut hotplug, mut mode) = (false, false);
             loop {
                 match anyos_std::display::poll_event() {
                     DisplayEvent::None => break,
@@ -238,10 +239,22 @@ pub(crate) fn management_loop(
                         primary_scale = Some(scale);
                         remap |= changed;
                     }
-                    DisplayEvent::HotplugChanged | DisplayEvent::PreferredModeChanged { .. } => {
+                    DisplayEvent::HotplugChanged => {
                         remap = true;
+                        hotplug = true;
+                    }
+                    DisplayEvent::PreferredModeChanged { .. } => {
+                        remap = true;
+                        mode = true;
                     }
                 }
+            }
+            // Only this loop reads the kernel's events, so it tells the
+            // owner of the layout. Neither call waits for an answer.
+            if hotplug {
+                libdisplay_client::notify_hotplug();
+            } else if mode {
+                libdisplay_client::notify_mode_change();
             }
             if remap || primary_scale.is_some() {
                 acquire_lock();
@@ -441,7 +454,7 @@ pub(crate) fn management_loop(
                     continue;
                 }
                 acquire_lock();
-                unsafe { desktop_ref() }.session = true;
+                unsafe { desktop_ref() }.set_session(true);
                 release_lock();
                 if let Some(username) = username {
                     anyos_std::env::set("USER", username);
@@ -573,9 +586,11 @@ pub(crate) fn management_loop(
         }
 
         let had_ipc = handle_ipc_commands(compositor_channel, compositor_sub, &mut ipc_buf);
-        let (had_sys, resume) = handle_system_events(compositor_channel, sys_sub);
+        let (had_sys, resume, ended) = handle_system_events(compositor_channel, sys_sub);
         resume_system = resume;
-        let should_reap = now_ms.wrapping_sub(last_reap_ms) >= REAP_INTERVAL_MS;
+        // The kernel reports the end of a program once. A window can belong to
+        // another of its threads, and until it is gone it takes the keys.
+        let should_reap = ended || now_ms.wrapping_sub(last_reap_ms) >= REAP_INTERVAL_MS;
         let reaped_tids = if should_reap {
             last_reap_ms = now_ms;
             acquire_lock();
@@ -744,7 +759,13 @@ fn user_name(uid: u32, buf: &mut [u8; 32]) -> Option<&str> {
 }
 
 fn save_last_login() {
-    if let Some(name) = user_name(SIGNED_IN_UID.load(Ordering::Acquire), &mut [0u8; 32]) {
+    let uid = SIGNED_IN_UID.load(Ordering::Acquire);
+    // Match the sign-in picker. A rescue visit must leave the previous
+    // personal selection intact. Older installations can still offer root.
+    if uid == 0 && anyos_std::users::administrator_exists() {
+        return;
+    }
+    if let Some(name) = user_name(uid, &mut [0u8; 32]) {
         persist_last_login_user(name);
     }
 }
@@ -768,6 +789,13 @@ fn persist_last_login_user(username: &str) {
     ) {
         println!("compositor: could not save last login: {:?}", err);
     }
+}
+
+/// The card for programs that start to draw. The kernel keeps the desktop on the
+/// card with the screen, and uses another one if this one is gone.
+pub(crate) fn apply_graphics_card() {
+    let wanted = libconf_schema::profile("compositor").read_i64("graphics_card").unwrap_or(0);
+    libgpu::adapters::prefer(wanted as u64);
 }
 
 /// Use a language for the system menu and for every program started from now on.
@@ -824,6 +852,7 @@ fn load_profile(uid: u16) {
     };
     let lang = migrate("language", "/System/settings/language.conf");
     apply_language(lang.as_deref());
+    apply_graphics_card();
     let _ = migrate("accent", "/System/compositor/themes/current_style");
     let motion = profile.read_i64("motion_mode").unwrap_or(0).clamp(0, 2) as u32;
     let glass_mode = profile.read_i64("glassy_mode").unwrap_or(0).clamp(0, 2) as u32;

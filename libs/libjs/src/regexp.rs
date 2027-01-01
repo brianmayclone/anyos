@@ -444,7 +444,19 @@ impl<'a> RegexParser<'a> {
     }
 
     fn parse(&mut self) -> Vec<Node> {
-        self.parse_alternation()
+        let nodes = self.parse_alternation();
+        if self.peek().is_some() {
+            self.invalid = Some("Unmatched closing parenthesis");
+        }
+        nodes
+    }
+
+    fn group_body(&mut self) -> Vec<Node> {
+        let body = self.parse_alternation();
+        if !self.eat(')') {
+            self.invalid = Some("Unterminated group");
+        }
+        body
     }
 
     fn parse_alternation(&mut self) -> Vec<Node> {
@@ -481,31 +493,26 @@ impl<'a> RegexParser<'a> {
                 if self.eat('?') {
                     if self.eat(':') {
                         // Non-capturing group (?:...)
-                        let body = self.parse_alternation();
-                        self.eat(')');
+                        let body = self.group_body();
                         Some(Node::NonCapGroup { body })
                     } else if self.eat('=') {
                         // Positive lookahead (?=...)
-                        let body = self.parse_alternation();
-                        self.eat(')');
+                        let body = self.group_body();
                         Some(Node::Lookahead(body))
                     } else if self.eat('!') {
                         // Negative lookahead (?!...)
-                        let body = self.parse_alternation();
-                        self.eat(')');
+                        let body = self.group_body();
                         Some(Node::NegLookahead(body))
                     } else if self.eat('<') {
                         if self.peek() == Some('=') {
                             // Positive lookbehind (?<=...)
                             self.advance();
-                            let body = self.parse_alternation();
-                            self.eat(')');
+                            let body = self.group_body();
                             Some(Node::Lookbehind(body))
                         } else if self.peek() == Some('!') {
                             // Negative lookbehind (?<!...)
                             self.advance();
-                            let body = self.parse_alternation();
-                            self.eat(')');
+                            let body = self.group_body();
                             Some(Node::NegLookbehind(body))
                         } else {
                             // Named capturing group (?<name>...)
@@ -521,8 +528,7 @@ impl<'a> RegexParser<'a> {
                             self.group_count += 1;
                             let idx = self.group_count;
                             self.named_groups.push((name, idx));
-                            let body = self.parse_alternation();
-                            self.eat(')');
+                            let body = self.group_body();
                             Some(Node::NamedGroup {
                                 index: idx,
                                 body,
@@ -539,8 +545,7 @@ impl<'a> RegexParser<'a> {
                 } else {
                     self.group_count += 1;
                     let idx = self.group_count;
-                    let body = self.parse_alternation();
-                    self.eat(')');
+                    let body = self.group_body();
                     Some(Node::Group { index: idx, body })
                 }
             }
@@ -719,7 +724,7 @@ impl<'a> RegexParser<'a> {
         while let Some(ch) = self.peek() {
             if ch == ']' {
                 self.advance();
-                break;
+                return members;
             }
             if self.flags.unicode_sets {
                 if ch == '[' {
@@ -745,6 +750,7 @@ impl<'a> RegexParser<'a> {
             }
             self.parse_class_member(&mut members);
         }
+        self.invalid = Some("Unterminated character class");
         members
     }
 

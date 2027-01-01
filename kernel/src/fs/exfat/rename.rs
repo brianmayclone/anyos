@@ -6,12 +6,12 @@ use super::*;
 
 /// An entry set where it lies in its directory.
 pub(super) struct Place {
-    part: DirPart,
+    pub(super) part: DirPart,
     pub(super) found: FoundEntry,
 }
 
 impl Place {
-    fn range(&self) -> core::ops::Range<usize> {
+    pub(super) fn range(&self) -> core::ops::Range<usize> {
         let at = self.found.file_entry_offset;
         at..at + (1 + self.found.secondary_count as usize) * 32
     }
@@ -24,6 +24,11 @@ impl Place {
     fn in_one_sector(&self) -> bool {
         let range = self.range();
         range.start / 512 == (range.end - 1) / 512
+    }
+
+    fn shares_sector(&self, other: &Place) -> bool {
+        self.part.cluster() == other.part.cluster() && self.in_one_sector() && other.in_one_sector()
+            && self.range().start / 512 == other.range().start / 512
     }
 
     /// Put a set here that is not longer than the present one.
@@ -146,12 +151,18 @@ impl ExFatFs {
     pub fn rename_entry(
         &mut self, old_parent: u32, old_name: &str, new_parent: u32, new_name: &str,
     ) -> Result<(), FsError> {
-        let result = self.rename_entry_now(old_parent, old_name, new_parent, new_name);
+        let before = self.notes_written();
+        let mut first = 0;
+        let mut sector = None;
+        let result = self.rename_entry_now(old_parent, old_name, new_parent, new_name, &mut first, &mut sector);
+        self.note_done(before, first);
+        if result.is_ok() { self.after_rename(old_parent, old_name, sector); }
         self.changed(&[old_parent, new_parent], result)
     }
 
     fn rename_entry_now(
-        &mut self, old_parent: u32, old_name: &str, new_parent: u32, new_name: &str,
+        &mut self, old_parent: u32, old_name: &str, new_parent: u32, new_name: &str, first: &mut u32,
+        sector: &mut Option<(u32, usize)>,
     ) -> Result<(), FsError> {
         if old_parent == new_parent && old_name == new_name {
             return Ok(());
@@ -160,6 +171,10 @@ impl ExFatFs {
         if source.found.attributes & ATTR_DIRECTORY != 0 && self.is_growing(source.found.first_cluster) {
             // Its size is about to change.
             self.link_barrier()?;
+            source = self.place(old_parent, old_name)?;
+        }
+        *first = source.found.first_cluster;
+        if self.settle_rename(*first)? {
             source = self.place(old_parent, old_name)?;
         }
         let found = source.found;
@@ -182,12 +197,32 @@ impl ExFatFs {
             }
             self.check_replace(&target.found)?;
         }
+        let mut target = target;
         let same_name = target.is_none() && old_parent == new_parent
             && Self::names_equal_utf16(&Self::encode_name_utf16(old_name), &utf16);
         if found.link().is_some() {
             // An interruption can leave both names. The next mount counts them.
             self.begin_link_change()?;
             source = self.place(old_parent, old_name)?;
+        }
+
+        // Two steps, between which the file has both names
+        let len = (2 + utf16.len().div_ceil(15)) * 32;
+        let fits = old_parent == new_parent && len <= source.range().len();
+        let at_once = match &target {
+            Some(target) => source.shares_sector(target),
+            None => fits && (same_name || source.in_one_sector()),
+        };
+        if at_once && source.in_one_sector() {
+            *sector = Some((source.part.cluster(), source.range().start / 512));
+        }
+        let settled = self.order_rename(new_parent, new_name, *sector)?;
+        let changed = !at_once && self.note_rename(&found, old_parent, old_name, new_parent, &utf16)?;
+        if settled || changed {
+            source = self.place(old_parent, old_name)?;
+            if target.is_some() {
+                target = Some(self.place(new_parent, new_name)?);
+            }
         }
 
         let (set, entry) = self.renamed_set(&source, &utf16)?;
@@ -201,8 +236,7 @@ impl ExFatFs {
             }
             return self.replace(source, old_parent, old_name, target, new_parent, new_name, &set, entry);
         }
-        let fits = old_parent == new_parent && set.len() <= source.range().len();
-        if !(fits && (same_name || source.in_one_sector())) {
+        if !at_once {
             match self.insert_entry_set(new_parent, new_name, &set, entry) {
                 Ok(()) => return self.leave_old_name(old_parent, old_name, new_parent, new_name),
                 Err(FsError::NoSpace) if fits => {}
@@ -233,7 +267,6 @@ impl ExFatFs {
     /// times and the valid length stay as they are.
     pub(super) fn renamed_set(&mut self, source: &Place, name: &[u16]) -> Result<(Vec<u8>, FoundEntry), FsError> {
         let found = source.found;
-        let old = &source.part.data[source.range()];
         // Do not trust that a file without FAT links is still contiguous: a
         // reader would follow a missing chain or read foreign clusters.
         let chained = found.contiguous && found.first_cluster >= 2 && found.data_length > 0;
@@ -243,7 +276,16 @@ impl ExFatFs {
             // before a directory entry can stop using the contiguous flag.
             self.link_barrier()?;
         }
-        let contiguous = found.contiguous && !chained;
+        let set = Self::set_with_name(source, name, found.contiguous && !chained);
+        let entry = FoundEntry {
+            contiguous: found.contiguous && !chained, file_entry_offset: 0, secondary_count: set[1], ..found
+        };
+        Ok((set, entry))
+    }
+
+    pub(super) fn set_with_name(source: &Place, name: &[u16], contiguous: bool) -> Vec<u8> {
+        let found = source.found;
+        let old = &source.part.data[source.range()];
         let mut set = Self::build_entry_set_from_utf16(
             name, found.attributes, found.first_cluster, found.data_length, contiguous,
             found.uid, found.gid, found.mode,
@@ -255,10 +297,7 @@ impl ExFatFs {
         }
         let checksum = Self::entry_set_checksum(&set, set.len() / 32);
         set[2..4].copy_from_slice(&checksum.to_le_bytes());
-        let entry = FoundEntry {
-            contiguous, file_entry_offset: 0, secondary_count: set[1], ..found
-        };
-        Ok((set, entry))
+        set
     }
 
     /// The new entry exists. Remove the old one, or the new one on failure.
@@ -277,9 +316,8 @@ impl ExFatFs {
             Err(_) => (new_parent, new_name),
         };
         if result.is_err() {
-            if let Ok(mut added) = self.place(new_parent, new_name) {
-                let _ = self.clear(&mut added);
-            }
+            let undone = self.place(new_parent, new_name).and_then(|mut added| self.clear(&mut added));
+            if undone.is_err() { self.keep_note(); }
         }
         self.dir_cache_remove(parent, name);
         result
@@ -301,9 +339,7 @@ impl ExFatFs {
             return Err(FsError::NotSupported);
         }
         let before = target.part.data[target.range()].to_vec();
-        let together = source.part.cluster() == target.part.cluster()
-            && source.in_one_sector() && target.in_one_sector()
-            && source.range().start / 512 == target.range().start / 512;
+        let together = source.shares_sector(&target);
         if together {
             let range = source.range();
             self.change(&mut target, |place| {
@@ -317,13 +353,14 @@ impl ExFatFs {
                 self.clear(&mut source)
             });
             if let Err(e) = cleared {
-                if let Ok(mut target) = self.place(new_parent, new_name) {
+                let undone = self.place(new_parent, new_name).and_then(|mut target| {
                     // The original set can have been longer than the new one.
                     let at = target.found.file_entry_offset;
-                    let _ = self.change(&mut target, |place| {
+                    self.change(&mut target, |place| {
                         place.part.data[at..at + before.len()].copy_from_slice(&before);
-                    });
-                }
+                    })
+                });
+                if undone.is_err() { self.keep_note(); }
                 self.dir_cache_remove(new_parent, new_name);
                 return Err(e);
             }

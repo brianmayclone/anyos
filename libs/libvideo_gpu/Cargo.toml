@@ -1,0 +1,14 @@
+[package]
+name = "libvideo_gpu"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+ash = { version = "=0.38.0", default-features = false }
+
+[target.'cfg(target_os = "none")'.dependencies]
+libvulkan_client = { path = "../libvulkan_client" }
+
+[workspace]
+resolver = "2"

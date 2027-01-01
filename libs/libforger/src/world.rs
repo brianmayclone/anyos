@@ -20,6 +20,8 @@ pub mod flood;
 pub mod ice;
 #[path = "world/lay.rs"]
 mod lay;
+#[path = "world/load.rs"]
+mod load;
 #[path = "world/rain.rs"]
 pub mod rain;
 #[path = "world/sea.rs"]
@@ -29,6 +31,9 @@ pub mod skyline;
 
 /// Blocks around a change below ground where the light of day changes too.
 const GLOOM: i32 = 7;
+/// Blocks to the north and south within which something shades the land from
+/// the sun, one more than in `mesh/sunny.rs`.
+const SHADE: i32 = 10;
 const CHUNK_X: usize = 16;
 pub const CHUNK_Y: usize = 256;
 const CHUNK_Z: usize = 16;
@@ -238,6 +243,13 @@ impl Chunk {
     #[inline]
     pub fn get(&self, x: usize, y: usize, z: usize) -> block::Id {
         self.blocks.get(index(x, y, z)).copied().unwrap_or(block::AIR)
+    }
+
+    /// Sixteen cells along x, empty above everything.
+    #[inline]
+    pub fn row(&self, y: usize, z: usize) -> &[block::Id] {
+        let at = index(0, y, z);
+        self.blocks.get(at..at + CHUNK_X).unwrap_or(&[])
     }
 
     #[inline]
@@ -627,6 +639,9 @@ impl World {
         if self.stirred.len() < STIRRED && (id == block::LAVA || self.near_lava([x, y, z])) {
             self.stirred.push([x, y, z]);
         }
+        let crown = block::is_leaves(id) || block::is_leaves(self.get_block(x, y, z));
+        let lit = block::is_light_source(id) || block::is_light_source(self.get_block(x, y, z));
+        let high = self.top(x, z);
         let cx = chunk_coord(x);
         let cz = chunk_coord(z);
         if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
@@ -641,9 +656,15 @@ impl World {
             self.journal.push(([x, y, z], id));
         }
         self.mark_neighbor_chunks_dirty(x, z);
+        if crown || self.top(x, z) != high {
+            self.shade(x, z);
+        }
         // Light goes far through tunnels, and a new roof keeps it out.
         if y < self.top(x, z) || !self.is_solid(x, y - 1, z) {
             self.reach(x, z, GLOOM);
+        }
+        if lit {
+            self.reach(x, z, block::FIRELIGHT);
         }
         if (SEA_LEVEL..=SEA_LEVEL + 1).contains(&y) {
             self.reroute(x, z);
@@ -733,6 +754,15 @@ impl World {
     fn reach(&mut self, x: i32, z: i32, far: i32) {
         for (dx, dz) in AROUND {
             if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x + dx * far), chunk_coord(z + dz * far))) {
+                chunk.dirty = true;
+            }
+        }
+    }
+
+    /// Snow lasts where the sun does not come, see `mesh/sunny.rs`.
+    fn shade(&mut self, x: i32, z: i32) {
+        for (dx, dz) in [-1, 0, 1].into_iter().flat_map(|dx| [-SHADE, SHADE].map(|dz| (dx, dz))) {
+            if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x + dx), chunk_coord(z + dz))) {
                 chunk.dirty = true;
             }
         }

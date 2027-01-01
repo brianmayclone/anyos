@@ -4,70 +4,75 @@
 // The same program outside the job can do all of that.
 #define I __declspec(dllimport)
 typedef unsigned short W;
-typedef unsigned long long P;
+typedef __UINTPTR_TYPE__ P;
+typedef unsigned long long u64;
 typedef unsigned u32;
-I void ExitProcess(u32);
-I W *GetCommandLineW(void);
-I int CloseHandle(P);
-I u32 GetModuleFileNameW(void *, W *, u32);
-I int CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
-I u32 WaitForSingleObject(P, u32);
-I int GetExitCodeProcess(P, u32 *);
-I int TerminateProcess(P, u32);
-I u32 ResumeThread(P);
-I int SetPriorityClass(P, u32);
-I u32 GetPriorityClass(P);
-I int GetThreadPriority(P);
-I int SetProcessInformation(P, u32, const void *, u32);
-I int GetProcessInformation(P, u32, void *, u32);
-I int SetThreadPriority(P, int);
-I u32 GetLastError(void);
-I P CreateJobObjectW(void *, const W *);
-I P OpenProcess(u32, int, u32);
-I P OpenJobObjectW(u32, int, const W *);
-I P CreateEventW(void *, int, int, const W *);
-I int SetInformationJobObject(P, u32, const void *, u32);
-I int QueryInformationJobObject(P, u32, void *, u32, u32 *);
-I int AssignProcessToJobObject(P, P);
-I int TerminateJobObject(P, u32);
-I P CreateIoCompletionPort(P, P, P, u32);
-I int GetQueuedCompletionStatus(P, u32 *, P *, P *, u32);
-I void Sleep(u32);
-I P GetStdHandle(u32);
-I int GetConsoleMode(P, u32 *);
-I int GetProcessMitigationPolicy(P, u32, void *, P);
-I int SetProcessMitigationPolicy(u32, const void *, P);
-I void *AddVectoredExceptionHandler(u32, int (*)(u32 **));
-I u32 NtClose(P);
-I int InitializeProcThreadAttributeList(void *, u32, u32, P *);
-I int UpdateProcThreadAttribute(void *, u32, P, const void *, P, void *, P *);
-I void DeleteProcThreadAttributeList(void *);
-I void *VirtualAlloc(void *, P, u32, u32);
-I int VirtualFree(void *, P, u32);
-I unsigned short GlobalAddAtomW(const W *);
-I unsigned short GlobalDeleteAtom(unsigned short);
-I P CreateWindowExW(u32, const W *, const W *, u32, int, int, int, int, P, P, P, void *);
-I int GetWindowRect(P, int *);
-I int PostMessageW(P, u32, P, P);
+I void __stdcall ExitProcess(u32);
+I W *__stdcall GetCommandLineW(void);
+I int __stdcall CloseHandle(P);
+I u32 __stdcall GetModuleFileNameW(void *, W *, u32);
+I int __stdcall CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
+I u32 __stdcall WaitForSingleObject(P, u32);
+I int __stdcall GetExitCodeProcess(P, u32 *);
+I int __stdcall TerminateProcess(P, u32);
+I u32 __stdcall ResumeThread(P);
+I int __stdcall SetPriorityClass(P, u32);
+I u32 __stdcall GetPriorityClass(P);
+I int __stdcall GetThreadPriority(P);
+I int __stdcall SetProcessInformation(P, u32, const void *, u32);
+I int __stdcall GetProcessInformation(P, u32, void *, u32);
+I int __stdcall SetThreadPriority(P, int);
+I u32 __stdcall GetLastError(void);
+I P __stdcall CreateJobObjectW(void *, const W *);
+I P __stdcall OpenProcess(u32, int, u32);
+I P __stdcall OpenJobObjectW(u32, int, const W *);
+I P __stdcall CreateEventW(void *, int, int, const W *);
+I int __stdcall SetInformationJobObject(P, u32, const void *, u32);
+I int __stdcall QueryInformationJobObject(P, u32, void *, u32, u32 *);
+I int __stdcall AssignProcessToJobObject(P, P);
+I int __stdcall TerminateJobObject(P, u32);
+I P __stdcall CreateIoCompletionPort(P, P, P, u32);
+I int __stdcall GetQueuedCompletionStatus(P, u32 *, P *, P *, u32);
+I void __stdcall Sleep(u32);
+I P __stdcall GetStdHandle(u32);
+I int __stdcall GetConsoleMode(P, u32 *);
+I int __stdcall GetProcessMitigationPolicy(P, u32, void *, P);
+I int __stdcall SetProcessMitigationPolicy(u32, const void *, P);
+I void *__stdcall AddVectoredExceptionHandler(u32, int (__stdcall *)(u32 **));
+I u32 __stdcall NtClose(P);
+I int __stdcall InitializeProcThreadAttributeList(void *, u32, u32, P *);
+I int __stdcall UpdateProcThreadAttribute(void *, u32, P, const void *, P, void *, P *);
+I void __stdcall DeleteProcThreadAttributeList(void *);
+I void *__stdcall VirtualAlloc(void *, P, u32, u32);
+I int __stdcall VirtualFree(void *, P, u32);
+I unsigned short __stdcall GlobalAddAtomW(const W *);
+I unsigned short __stdcall GlobalDeleteAtom(unsigned short);
+I P __stdcall CreateWindowExW(u32, const W *, const W *, u32, int, int, int, int, P, P, P, void *);
+I int __stdcall GetWindowRect(P, int *);
+I int __stdcall PostMessageW(P, u32, P, P);
 #define CHECK(x) do { ++step; if (!(x)) ExitProcess(step); } while (0)
 typedef struct { P process, thread; u32 pid, tid; } Child;
 typedef struct {
-    P times[2];
+    u64 times[2];
     u32 flags;
     P sets[2];
     u32 active;
     P affinity;
     u32 priority, scheduling;
-    P io[6], process_memory, job_memory, peaks[2];
+    u64 io[6];
+    P process_memory, job_memory, peaks[2];
 } Limits;
-_Static_assert(sizeof(Limits) == 144, "JOBOBJECT_EXTENDED_LIMIT_INFORMATION");
+enum { WIDE = sizeof(P) == 8 };
+_Static_assert(sizeof(Limits) == (WIDE ? 144 : 112), "JOBOBJECT_EXTENDED_LIMIT_INFORMATION");
 enum { MIB = 1 << 20, LIMIT = 64 * MIB };
 static W path[300], line[340];
+#ifdef _WIN64
 static u32 raised;
-static int count_invalid(u32 **info) {
+static int __stdcall count_invalid(u32 **info) {
     raised += *info[0] == 0xc0000008;
     return -1; // Go on behind the call
 }
+#endif
 static u32 step;
 void *memset(void *out, int value, P size) {
     for (P i = 0; i < size; ++i) ((volatile char *)out)[i] = (char)value;
@@ -75,15 +80,16 @@ void *memset(void *out, int value, P size) {
 }
 
 static int start(char mode, P window, u32 flags, void *list, Child *child) {
-    P startup[14] = {list ? 112 : 104};
-    startup[13] = (P)list;
+    enum { LIST = WIDE ? 13 : 17 }; // behind STARTUPINFOW
+    P startup[LIST + 1] = {(LIST + !!list) * sizeof(P)};
+    startup[LIST] = (P)list;
     u32 n = 0;
     line[n++] = '"';
     for (u32 i = 0; path[i]; ++i) line[n++] = path[i];
     line[n++] = '"';
     line[n++] = ' ';
     line[n++] = mode;
-    for (int i = 60; i >= 0; i -= 4) line[n++] = 'a' + (window >> i & 15);
+    for (int i = 60; i >= 0; i -= 4) line[n++] = 'a' + ((u64)window >> i & 15);
     line[n] = 0;
     return CreateProcessW(path, line, 0, 0, 0, flags | (list ? 0x80000 : 0), 0, 0, startup, child);
 }
@@ -100,7 +106,7 @@ static void member(int limited, P window) {
     step = 100;
     Child child;
     int rect[4];
-    char *space = VirtualAlloc(0, 1024ull * MIB, 0x2000, 4); // address space is free
+    char *space = VirtualAlloc(0, 512 * MIB, 0x2000, 4); // address space is free
     CHECK(space);
     CHECK(VirtualAlloc(space, 16 * MIB, 0x1000, 4));
     CHECK(VirtualAlloc(space, 16 * MIB, 0x1000, 4)); // no second charge
@@ -135,7 +141,10 @@ void mainCRTStartup(void) {
         P window = 0;
         for (u32 i = n - 16; i < n; ++i) window = window << 4 | (s[i] - 'a');
         if (s[n - 17] == 'x') ExitProcess(44);
-        if (s[n - 17] == 'w') Sleep(60000);
+        if (s[n - 17] == 'w') {
+            Sleep(60000);
+            ExitProcess(0);
+        }
         if (s[n - 17] == 'q') ExitProcess(start('w', 0, 0, 0, &(Child){0}) ? 42 : 49);
         if (s[n - 17] == 'p') { // room for one more, which stays
             step = 200;
@@ -185,7 +194,7 @@ void mainCRTStartup(void) {
     CHECK(!SetInformationJobObject(job, 4, &(u32){0x100}, 4) && GetLastError() == 87);
     CHECK(QueryInformationJobObject(job, 4, &seen, 4, &size) && seen == 0xff && size == 4);
     Limits now;
-    CHECK(QueryInformationJobObject(job, 9, &now, sizeof now, &size) && size == 144);
+    CHECK(QueryInformationJobObject(job, 9, &now, sizeof now, &size) && size == sizeof now);
     CHECK(now.flags == 0x2508 && now.active == 1 && now.process_memory == LIMIT);
 
     // Assigned before it runs
@@ -217,12 +226,17 @@ void mainCRTStartup(void) {
     // Born in the job
     P storage[16], bytes = sizeof storage;
     CHECK(InitializeProcThreadAttributeList(storage, 2, 0, &bytes));
-    CHECK(UpdateProcThreadAttribute(storage, 0, 0x2000d, &job, 8, 0, 0));
+    CHECK(UpdateProcThreadAttribute(storage, 0, 0x2000d, &job, sizeof job, 0, 0));
     // The creation options on offer are accepted, any other is refused.
-    P mask[2] = {0}, other[2] = {1ull << 28, 0}; // WIN32K_SYSTEM_CALL_DISABLE
+    u64 mask[2] = {0}, other[2] = {1ull << 28, 0}; // WIN32K_SYSTEM_CALL_DISABLE
     u32 dep[2] = {0};
+#ifdef _WIN64
     CHECK(GetProcessMitigationPolicy((P)-1, 5, mask, 16) && (mask[0] & 1) && !(mask[0] & other[0]));
     CHECK(GetProcessMitigationPolicy((P)-1, 0, dep, 8) && dep[0] == 1 && dep[1] == 1);
+#else
+    (void)dep;
+    mask[0] = 1; // DEP
+#endif
     CHECK(!UpdateProcThreadAttribute(storage, 0, 0x20007, other, 16, 0, 0) && GetLastError() == 50);
     mask[1] = 0;
     CHECK(UpdateProcThreadAttribute(storage, 0, 0x20007, mask, 16, 0, 0));
@@ -308,6 +322,7 @@ void mainCRTStartup(void) {
     CHECK((again = CreateEventW(0, 0, 0, L"wxe-named-job")) && !GetLastError());
     CHECK(!CreateJobObjectW(0, L"wxe-named-job") && GetLastError() == 6 && CloseHandle(again));
 
+#ifdef _WIN64
     // Strict handle checks turn a bad handle into an exception for good.
     u32 strict = 9;
     CHECK(AddVectoredExceptionHandler(1, count_invalid));
@@ -320,5 +335,6 @@ void mainCRTStartup(void) {
     CHECK(WaitForSingleObject(port, 0) == 0xffffffffu && raised == 2);
     CHECK(NtClose(port) == 0xc0000008 && raised == 3);
     CHECK((job = CreateJobObjectW(0, 0)) && CloseHandle(job) && raised == 3);
+#endif
     ExitProcess(0);
 }

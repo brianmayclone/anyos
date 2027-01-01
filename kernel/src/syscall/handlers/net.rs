@@ -1426,7 +1426,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     if crate::net::namespace::current().id() != 0 {
         // Read-only capability and scan-count queries report no radio.
         return match cmd {
-            0 | 1 | 3 | 7 | 9 | 10 | 11 | 14 => 0,
+            0 | 1 | 3 | 7 | 9 | 10 | 11 | 14 | 15 => 0,
             _ => u32::MAX,
         };
     }
@@ -1597,7 +1597,10 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         #[cfg(target_arch="x86_64")]
         10 => crate::drivers::network::iwl_wifi::diagnostic(buf_ptr as usize),
         #[cfg(not(target_arch="x86_64"))]
-        10 => 0,
+        10 | 15 => 0,
+        // PCI address of the Intel radio that command 10 describes
+        #[cfg(target_arch="x86_64")]
+        15 => crate::drivers::network::iwl_wifi::location(buf_ptr as usize),
         #[cfg(all(target_arch="x86_64", not(test)))]
         13 => crate::drivers::network::iwl_wifi::scan_boot() as u32,
         // Static AX201 failure reason. No network identifiers or firmware contents.
@@ -1632,8 +1635,13 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
             #[cfg(target_arch="x86_64")]
             {
                 use crate::drivers::{pci,usb,network::rtl8188eu};
+                // The host tests leave the radio driver out.
+                #[cfg(not(test))]
+                use crate::drivers::network::wlan::recognized;
+                #[cfg(test)]
+                let recognized = |_: &pci::PciDevice| false;
                 if pci::devices().iter().any(|dev| dev.class_code == 2 && dev.subclass == 0x80 &&
-                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || matches!((dev.vendor_id, dev.device_id), (0x10ec, 0x8922) | (0x10ec, 0xb852))))
+                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || recognized(dev)))
                     || usb::devices().iter().any(rtl8188eu::detected) {
                     return 1;
                 }

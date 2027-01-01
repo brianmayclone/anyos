@@ -35,6 +35,12 @@ impl Creature {
         self.species == Species::Bat && self.still > 0.3 && !self.is_down()
     }
 
+    /// The tips of the folded wings just touch the ceiling.
+    fn perch(&mut self, ceiling: i32) {
+        let scale = if self.farm.genes.female { 1.0 } else { 1.08 };
+        self.pos[1] = ceiling as f32 - self.size().1 * scale;
+    }
+
     /// Fly or swim on, and turn where there is no way.
     pub(super) fn drift(&mut self, world: &World, people: &[Person], dark: bool, random: &mut Random, dt: f32) {
         self.hurt += dt;
@@ -52,7 +58,7 @@ impl Creature {
         }
         if bat && self.mind.age > FLIES && !dark && roost(world, here) {
             // Feet to the ceiling.
-            self.pos[1] = here[1] as f32 + 1.0 - self.size().1;
+            self.perch(here[1] + 1);
             self.vel = [0.0; 3];
             return;
         }
@@ -114,8 +120,9 @@ impl Life {
                 // They hang close together.
                 for (dx, dz) in [(0, 0), (1, 0), (0, 1)] {
                     if roost(world, [x + dx, up, z + dz]) {
-                        let y = (up + 1) as f32 - Species::Bat.size().1;
-                        self.add(Species::Bat, [(x + dx) as f32 + 0.5, y, (z + dz) as f32 + 0.5]).still = 1.0;
+                        let bat = self.add(Species::Bat, [(x + dx) as f32 + 0.5, up as f32, (z + dz) as f32 + 0.5]);
+                        bat.perch(up + 1);
+                        bat.still = 1.0;
                     }
                 }
                 break;

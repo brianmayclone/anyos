@@ -15,10 +15,37 @@ kept-drivers = ["signed-drivers"]
 signed-drivers = []
 # Ask every PS/2 mouse whether it is a Synaptics touchpad, and read its fingers.
 ps2-synaptics = []
+# Try such a touchpad on the SMBus first. An attempt, never seen on a notebook.
+smbus-touchpad = ["ps2-synaptics"]
 # Synthetic QEMU firmware fixture for the ACPI touchpad path.
 acpi-pad-guest-test = []
 # Take the first MiB of an emulated Intel card as the firmware's picture.
 intel-boot-guest-test = []
+# Try memory and work of display drivers with tests/drivers/nt/gpusim.c.
+display-engine-guest-test = []
+# Hand private data of programs to the display driver of their card. For tests.
+display-escape-test = []
+# Start drivers of real graphics cards on an order. Only for tests with a card that
+# is given to a virtual machine.
+display-real-card-test = []
+# Give the emulated VirtIO graphics card the numbers of a built-in card of AMD, so that
+# its driver takes it. It finds none of its registers there. Only for virtual machines.
+display-disguise-test = []
+# The same with the numbers of the Intel graphics of a notebook.
+display-disguise-intel-test = ["display-disguise-test"]
+# The thread for interrupts of a graphics card stays on the first processor, where the log
+# is sent. Only to measure how long they wait there, never in a release.
+display-first-processor-test = []
+# A virtual card shows the picture of the firmware, as real ones do, because anyOS does
+# not use its own driver for it. Only for virtual machines.
+display-firmware-picture-test = []
+# Leave threads of a stopped driver in their loops, as if nothing could end them.
+display-held-test = []
+# A graphics card with 3D draws without a pause after its self test. Never in a release.
+display-endurance-test = []
+# Send the log to the serial port without a limit, also beside programs. Only to find
+# a fault that hangs the whole machine, never for measurements or in a release.
+serial-unlimited = []
 # Enable in-kernel KUnit self-tests.  Tests run during boot after heap init
 # and report results via serial output.  Never enable in production builds.
 kunit = []

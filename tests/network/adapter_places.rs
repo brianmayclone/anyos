@@ -74,7 +74,7 @@ fn the_first_with_a_link_is_preferred() {
     add(&t, 2, true);
     add(&t, 3, true);
     assert_eq!(preferred(&t), Some(2));
-    assert!(t.remove(|d| d.name() == "even").is_some());
+    assert!(t.remove(|d| d.name == "even").is_some());
     assert_eq!(preferred(&t), Some(3), "one with a link comes before one without");
     assert!(t.remove(|_| false).is_none());
 }
@@ -149,7 +149,7 @@ fn removal_and_replacement_under_load() {
             // The same address again replaces it.
             all.push(add(&t, mac, true));
         }
-        assert!(t.remove(|d| d.get_mac()[5] == mac && d.retire()).is_some());
+        assert!(t.retire(|s| s.mac[5] == mac, |d| d.retire()).is_some());
         assert_eq!(preferred(&t), Some(1));
     }
     stop.store(true, SeqCst);
@@ -164,8 +164,65 @@ fn removal_and_replacement_under_load() {
 fn one_that_cannot_stop_stays_in_use() {
     let t = table();
     let w = add(&t, 101, true);
-    assert!(t.remove(|d| d.retire()).is_none());
+    assert!(t.retire(|_| true, |d| d.retire()).is_none());
     assert_eq!((preferred(&t), w.dropped.load(SeqCst)), (Some(101), 0));
+}
+
+#[test]
+fn an_adapter_is_stopped_without_a_lock() {
+    let t = table();
+    let (even, odd) = (add(&t, 2, true), add(&t, 3, true));
+    let changed = t.retire(|s| s.name == "even", |d| {
+        // Nobody reaches it, and the table and the other one are free.
+        assert!(t.with_preferred(|_| ()).is_none());
+        assert!(t.cable().is_some() && t.with_mac([2, 0, 0, 0, 0, 3], |d| d.transmit(&[])) == Some(true));
+        d.retire()
+    });
+    assert_eq!(changed.unwrap().preferred.map(|s| s.mac[5]), Some(3));
+    assert_eq!((preferred(&t), even.dropped.load(SeqCst), even.late.load(SeqCst)), (Some(3), 1, false));
+    assert_eq!(odd.dropped.load(SeqCst), 0);
+    assert!(t.retire(|s| s.name == "even", |_| panic!("it is gone")).is_none());
+}
+#[test]
+fn one_that_is_unplugged_while_it_stops_does_not_come_back() {
+    // The first can stop, the second cannot. What its adapter may still write
+    // to is not freed.
+    for (mac, freed) in [(2, 1), (102, 0)] {
+        let t = table();
+        let w = add(&t, mac, true);
+        add(&t, 3, true);
+        let changed = t.retire(|s| s.mac[5] == mac, |d| {
+            let gone = t.remove(|s| s.place == Some((mac, 0, 0))).expect("found without its driver");
+            assert_eq!(gone.preferred.map(|s| s.mac[5]), Some(3));
+            d.retire()
+        });
+        assert_eq!((changed.is_some(), preferred(&t)), (freed == 1, Some(3)));
+        assert!(!t.any(|s| s.mac[5] == mac));
+        assert_eq!(w.dropped.load(SeqCst), freed);
+    }
+}
+#[test]
+fn one_that_is_replaced_while_it_stops_does_not_take_the_new_one_along() {
+    let t = table();
+    let old = add(&t, 2, true);
+    let mut new = None;
+    assert!(t.retire(|_| true, |d| { new = Some(add(&t, 2, true)); d.retire() }).is_some());
+    assert_eq!((preferred(&t), old.dropped.load(SeqCst), new.unwrap().dropped.load(SeqCst)), (Some(2), 1, 0));
+}
+
+#[test]
+fn the_others_hear_of_one_that_is_unplugged_while_it_stops() {
+    // Not the preferred one, and it cannot be stopped.
+    let t = table();
+    add(&t, 3, true);
+    let w = add(&t, 102, true);
+    let changed = t.retire(|s| s.mac[5] == 102, |d| {
+        let (driver, changed) = t.take(|s| s.place == Some((102, 0, 0))).expect("nobody would hear of it");
+        assert!(driver.is_none() && changed.preferred.is_none());
+        d.retire()
+    });
+    assert!(changed.is_none() && !t.any(|s| s.mac[5] == 102));
+    assert_eq!((preferred(&t), w.dropped.load(SeqCst)), (Some(3), 0));
 }
 
 #[test]
@@ -197,7 +254,7 @@ fn radio_and_cable_change_places() {
     assert_eq!(preferred(&t), Some(1));
     assert!(t.remove_radio("even") && !t.remove_radio("even"));
     let (driver, changed) = t.take(|s| s.place == Some((1, 0, 0))).unwrap();
-    assert_eq!((driver.get_mac()[5], changed.preferred.unwrap().mac[5]), (1, 2));
+    assert_eq!((driver.unwrap().get_mac()[5], changed.preferred.unwrap().mac[5]), (1, 2));
 }
 
 /// Like the driver of the USB adapters: one address for all its objects, the
@@ -234,7 +291,7 @@ fn an_adapter_comes_back_after_it_was_started_anew() {
     let back = t.outside(at, |d| {
         // Nobody waits for it, and nobody reaches it.
         assert!(t.with(at, |_| ()).is_none() && t.with_preferred(|_| ()).is_none());
-        assert!(!t.refresh(at) && t.remove(|d| d.name() == "even").is_none());
+        assert!(!t.refresh(at));
         assert_eq!(d.get_mac()[5], 2);
     });
     assert!(back.is_none());
@@ -249,13 +306,13 @@ fn an_adapter_that_is_unplugged_while_it_starts_anew_does_not_return() {
     add(&t, 2, true);
     add(&t, 3, true);
     let at = t.cable().unwrap();
-    let back = t.outside(at, |_| assert!(t.take(|s| s.name == "even").is_none()));
+    let back = t.outside(at, |_| assert!(t.take(|s| s.name == "even").unwrap().0.is_none()));
     assert_eq!(back.map(|d| d.get_mac()[5]), Some(2));
     assert_eq!(preferred(&t), Some(3), "the other one takes over");
     // Another one came into the place.
     let at = t.cable().unwrap();
     let back = t.outside(at, |_| {
-        assert!(t.take(|s| s.name == "odd").is_none());
+        assert!(t.take(|s| s.name == "odd").unwrap().0.is_none());
         add(&t, 5, true);
         add(&t, 7, true);
     });

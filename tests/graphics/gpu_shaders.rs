@@ -97,13 +97,17 @@ mod rich;
 mod fsr;
 #[path = "../../apps/forger/src/render/traced_shader.rs"]
 mod traced;
+#[path = "../../apps/forger/src/render/material.rs"]
+mod material;
 
 /// Drivers refuse a second variable of the same name, the compiler of anyOS
 /// does not notice.
 #[test]
 fn no_name_is_declared_twice_in_the_shader_of_the_land() {
     let [_, layered] = rich::layered();
-    for land in [rich::FS_TERRAIN, &layered] {
+    let full = material::rich(&rich::furnished(&layered)).unwrap();
+    let traced = traced::shader(&full).unwrap();
+    for land in [rich::FS_TERRAIN, &layered, &full, &traced] {
         let mut names = std::collections::BTreeSet::new();
         for line in land.split("void main()").nth(1).unwrap().lines() {
             let Some(rest) = line.strip_prefix("    ").filter(|l| !l.starts_with(' ')) else { continue };
@@ -173,6 +177,14 @@ fn rich_programs_translate_and_fit_one_submission() {
     assert!(sky.contains(rich::SKY_LINEAR));
     assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains("float glitter"));
     let [layered_vs, layered_fs] = rich::layered();
+    // So has what the materials are like, which only layers have.
+    let full = material::rich(&rich::furnished(&layered_fs)).expect("the shader of the land has changed");
+    assert!(full.contains("uniform sampler2DArray uStuff;") && !full.contains("DEPTH") && traced::shader(&full).is_some());
+    // No puddle below a roof, on snow or on a slope, whatever the map says.
+    let line = |name: &str| full.lines().find(|l| l.trim_start().starts_with(name)).unwrap();
+    assert!(line("float flatly =").contains("* open * (1.0 - snow) *") && line("float flatly =").contains("n.y * 12.0 - 11.0"));
+    assert!(line("float pool =").contains("* flatly *") && line("float pool =").contains("uRain.z"));
+    assert!(rich::FS_SPRAYS.contains("* max(n.y, 0.0) * open;"));
     // What a hall needs has its place in both, and goes with traced light.
     for fs in [rich::FS_TERRAIN, &layered_fs[..]] {
         let full = rich::furnished(fs);
@@ -188,6 +200,7 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("layered", &layered_vs[..], &layered_fs[..]),
         ("terrain", rich::VS_TERRAIN, rich::FS_TERRAIN),
         ("sprays", rich::VS_TERRAIN, rich::FS_SPRAYS),
+        ("boughs", rich::VS_SHADOW, forger::FS_SHADOW),
         ("tint", rich::VS_TINT, rich::FS_TINT),
         ("sky", forger::VS_SKY, &sky),
         ("reflection", forger::VS_WATER, &water),

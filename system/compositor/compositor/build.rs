@@ -1,6 +1,4 @@
-extern crate alloc;
 mod shader;
-use shader::types;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");

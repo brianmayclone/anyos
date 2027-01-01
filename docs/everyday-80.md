@@ -241,6 +241,46 @@ simulierten Tastendrücke in Surf und anschließendes Kopieren und Einfügen
 in Firefox ESR ergaben die vollständige Adresse. Einfluss des Eingabehelfers
 offen. Bei einem dritten Versuch nach dem Download kam die vollständige Adresse an [#2925](https://github.com/brianmayclone/anyos/issues/2925).
 
+Die [separate Eingabeprobe](../tests/compat/firefox_address.py) auf
+`5647ae911dbe` mit Firefox ESR 140.12.0esr und UID 1000 ergab offline
+in zwei Läufen je dreimal dieselben 38 Bytes. Bei 50 ms Haltedauer betrug die Pause einmal
+70 ms pro Zeichen und einmal 70 ms pro beteiligter Taste. Beim dritten
+Durchgang mit 70 ms pro Zeichen entstanden zusätzlich Bildschirmbilder
+nach dem vierten und achten Sendebefehl. Die Probe vergleicht den in
+Notepad gespeicherten Text nach dem Abschalten. Die gleichzeitigen
+Arbeiten in Finder und Store fehlen in diesem Versuch.
+
+Am 1. Januar 2027 lief dieselbe Probe mit `--copy-load` auf derselben
+Basis und Firefox-Version. Ein separates Shellskript kopierte im Gast
+wiederholt 1 MiB mit `cp`. Zwischen Beginn und Ende der Tasteneingabe
+enthielt das serielle Protokoll jeweils fünf, fünf und sechs vollständige
+Kopiervorgänge mit Exit 0. Die gespeicherten drei Adressen und die letzte
+Dateikopie stimmten bytegenau.
+
+Mit `--store-load` kopierte Finder einen erzeugten Ordner von 512 MiB,
+während der App Store die Debian-Ausgabe von Inkscape 1.2.2-2+b1
+entpackte. Die gesamte Eingabe lag zwischen den Meldungen zum Entpacken
+und Einrichten von Inkscape. In diesem Intervall protokollierte exFAT
+329 verschiedene Finder-Ziele und 256 temporäre Inkscape-Dateien.
+Vier Stichproben der Finder-Kopie stimmten bytegenau und gehörten UID 1000.
+Auch die in Notepad gespeicherte Adresse enthielt alle 38 Zeichen.
+Der LXE-Installationsprozess endete mit Status 0. Die Probe auf
+`5647ae911dbe` verwendete ein frisch eingerichtetes Konto und simulierte
+Tasten.
+
+Mit [`--gimp DMG`](../tests/compat/firefox_gimp.py) öffnete Finder das
+Originalabbild von GIMP 3.2.8 für ARM64. Während Firefox ESR die 38
+simulierten Tasteneingaben erhielt, meldete exFAT Schreibvorgänge für
+438 verschiedene Dateien im GIMP-Paket und 659 temporäre Dateien von
+Inkscape. Nach dem Abschalten stimmten alle 38 Bytes der in Notepad
+gespeicherten Adresse. Der Test wertet je Ziel den ersten bestätigten
+Schreibvorgang während der Eingabe aus. Im Protokoll muss mindestens ein
+solcher Eintrag zwischen zwei Einträgen des anderen Pakets liegen.
+Ob der Store die Installation abschloss, blieb ungeprüft. Der Lauf
+verwendete dieselbe Basis mit einem frisch eingerichteten Konto.
+Die Wiederholung nach unvollständiger Einrichtung und der Vergleich
+mit einer physischen Tastatur bleiben offen.
+
 Beim parallelen Schreiben dauerte es vom Start des Activity Monitor bis
 zum ersten Fenster rund 31 Sekunden. Im Gast wurden 4,3 von 5,9 GiB RAM
 belegt. Die IO-Wartezeit des Hosts war gleichzeitig hoch. Aus diesem
@@ -631,6 +671,16 @@ Der Dateizugriff der Mac-Version von Firefox wurde dabei nicht geprüft.
 | M06, M18 | Während des GIMP-Starts zu einer anderen Anwendung wechseln. Startbild und später erscheinende Fenster getrennt erfassen. In VS Code prüfen, ob der Editor auf Eingaben reagiert (#2934, #2941, #2969). |
 | M13 | In DBeaver ohne Datenbankverbindung ein SQL-Skript schreiben, speichern und wieder öffnen (#2987). |
 | M20 | In Zotero über File → New Item → Book einen lokalen Eintrag anlegen (#2977). Über die Werkzeugleiste Book und Journal Article getrennt versuchen (#2985). Jeweils einen eigenen Titel verwenden und nach Neustart einzeln suchen. |
+
+## Nachtest am 1. Januar 2027
+
+Entwicklungsstand nach 0.7.11207, normales Konto. Die Erstwertung oben bleibt.
+Laden mit Surf, dann installieren, benutzen und über die Einstellungen entfernen.
+
+| Nummer | Programm | Laden | Installieren | Start | Aufgabe | Entfernen | Beobachtung |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| R046 | Everything 1.4.1.1032 x64 | ja | ja | ja | ja | ja | Lizenz angenommen. Ordner in den Optionen ergänzt und darin eine Datei gefunden. Das Setup wartete vorher eine Minute ([#3141](https://github.com/brianmayclone/anyos/issues/3141)), drei Auswahlpunkte fehlten ([#3142](https://github.com/brianmayclone/anyos/issues/3142)). Offen: flaches Suchfeld ([#2512](https://github.com/brianmayclone/anyos/issues/2512)), neue Dateien erscheinen nicht von selbst ([#3150](https://github.com/brianmayclone/anyos/issues/3150)), das Programm läuft nach dem Entfernen weiter ([#3151](https://github.com/brianmayclone/anyos/issues/3151)). |
+| R027 | PuTTY 0.85 x64 MSI | ja | ja | ja | ja | ja | Telnet zu einem eigenen Testserver, SSH bis zur Rückfrage zum Schlüssel, ohne Anmeldung. [#2964](https://github.com/brianmayclone/anyos/issues/2964) tritt nicht mehr auf. |
 
 ## Wiederholen
 

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="tilegraphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5461"/><stop offset="1" stop-color="#20252d"/></linearGradient>
+</defs>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilegraphite)"/>
+<g clip-path="url(#tile)">
+<rect x="3" y="3" width="7" height="10" rx="1.200" fill="#9fb4d0"/>
+<rect x="6" y="3" width="8" height="10" rx="1.200" fill="#ffffff"/>
+<path d="M10 11C9.200 9.600 7.400 8.600 7.400 7C7.400 5.900 8.100 5.400 8.800 5.400C9.400 5.400 9.800 5.800 10 6.300C10.200 5.800 10.600 5.400 11.200 5.400C11.900 5.400 12.600 5.900 12.600 7C12.600 8.600 10.800 9.600 10 11z" fill="#d8414a"/>
+</g>
+</svg>

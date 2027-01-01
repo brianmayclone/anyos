@@ -63,6 +63,7 @@ pub struct BochsVgaGpu {
     fb_phys: u64,
     vram: u32,
     reported_vram: bool,
+    owns_aperture: bool,
     supported: alloc::vec::Vec<(u32, u32)>,
     width: u32,
     height: u32,
@@ -85,12 +86,24 @@ impl BochsVgaGpu {
 
         if double_buffered {
             crate::serial_verbose_println!(
-                "  Bochs VGA: double-buffering enabled (virt_height={})",
+                "  Bochs VGA: double-buffering available (virt_height={})",
                 virt_height
             );
         }
 
+        // The firmware may display on another adapter even if DISPI ports
+        // respond. Only extend a mapping for the unique matching VGA BAR.
+        let owner = crate::drivers::framebuffer::info().and_then(|fb| fb.gop_owner);
+        let mut cards = crate::drivers::pci::devices().into_iter()
+            .filter(|p| (p.vendor_id, p.device_id) == (0x1234, 0x1111));
+        let owns_aperture = cards.next().is_some_and(|p| {
+            (p.class_code, p.subclass) == (3, 0) && p.bars[0] & 7 == 0
+                && (p.bars[0] & !15) as u64 == fb_phys && fb_phys != 0
+                && owner.is_none_or(|id| id == (p.bus, p.device, p.function))
+        }) && cards.next().is_none();
+
         BochsVgaGpu {
+            owns_aperture,
             fb_phys,
             vram,
             reported_vram: !matches!(units, 0 | u16::MAX),
@@ -202,12 +215,38 @@ impl GpuDriver for BochsVgaGpu {
             return alloc::vec::Vec::new();
         }
         let bytes = (self.height as usize) * (self.pitch as usize);
+        let bytes = if self.scanout_page().is_some() { bytes * 2 } else { bytes };
         let n = (bytes + crate::memory::FRAME_SIZE - 1) / crate::memory::FRAME_SIZE;
         let mut v = alloc::vec::Vec::with_capacity(n);
         for i in 0..n {
             v.push(self.fb_phys + (i as u64) * crate::memory::FRAME_SIZE as u64);
         }
         v
+    }
+
+    fn scanout_page(&self) -> Option<u32> {
+        let bytes = self.pitch.checked_mul(self.height)?;
+        // Capture maps whole frames. Do not extend the mapping using an
+        // inferred VRAM size or beyond the compositor mapping limit.
+        (self.owns_aperture && self.double_buffered && self.reported_vram && bytes != 0
+            && bytes <= 0x0200_0000 && bytes <= self.vram / 2
+            && bytes as usize % crate::memory::FRAME_SIZE == 0
+            && self.fb_phys % crate::memory::FRAME_SIZE as u64 == 0
+            && self.height <= u16::MAX as u32).then_some(self.front_page)
+    }
+
+    fn select_page(&mut self, page: u32) -> bool {
+        if page > 1 || self.scanout_page().is_none() {
+            return false;
+        }
+        let offset = (page * self.height) as u16;
+        dispi_write(VBE_DISPI_INDEX_Y_OFFSET, offset);
+        if dispi_read(VBE_DISPI_INDEX_Y_OFFSET) != offset {
+            return false;
+        }
+        self.front_page = page;
+        MOVED.store(page != 0, core::sync::atomic::Ordering::Release);
+        true
     }
 
     fn has_double_buffer(&self) -> bool {

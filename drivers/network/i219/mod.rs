@@ -1,6 +1,7 @@
-//! Intel 82577, 82579, I217, I218 and I219, single-queue polled Ethernet.
+//! Intel 82562, 82566, 82567, 82577 to 82579, I217, I218 and I219, single-queue polled Ethernet.
 mod controller;
 mod desktop;
+mod older;
 mod pch;
 use super::{dma::Ring, watch::{self, Sign}, NetworkDriver};
 use crate::{

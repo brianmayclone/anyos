@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Runs inside dbus-run-session after lxe-user has established the desktop
-// user. Keep the application as the direct child and preserve its exit code.
+// Runs after lxe-user has established the desktop user, inside dbus-run-session
+// if D-Bus is installed. Keep the application as the direct child and preserve its exit code.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <poll.h>
@@ -43,10 +43,19 @@ static void note_bus(const char *runtime) {
     close(file);
 }
 
+void choose_graphics(char **args);
+
 int main(int argc, char **argv) {
     if (argc < 2 || argv[1][0] != '/') return 126;
+    choose_graphics(argv + 1);
+    if (getenv("LXE_GL_ONLY")) {
+        unsetenv("LXE_GL_ONLY");
+        execv(argv[1], argv + 1);
+        return 127;
+    }
     struct pollfd ready[2] = {{-1, POLLIN, 0}, {-1, POLLIN, 0}};
-    ready[0].fd = start_helper("/usr/local/bin/lxe-tray", "lxe-tray", NULL, NULL);
+    // Symbols in the menu bar come over the bus.
+    if (getenv("DBUS_SESSION_BUS_ADDRESS")) ready[0].fd = start_helper("/usr/local/bin/lxe-tray", "lxe-tray", NULL, NULL);
 
     // Each start of a program has its own sound server, see bin/lxe/linux/sound.
     // It may lack the permission to execute it, see user.c.

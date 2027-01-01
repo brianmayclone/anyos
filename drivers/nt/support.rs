@@ -7,7 +7,11 @@ use super::{
 };
 use core::sync::atomic::AtomicU32;
 
-const NOT_FOUND: u32 = 0xc000_0034;
+pub(super) mod devices;
+fn owner() -> Option<usize> {
+    super::context::domain().map(|domain| core::ptr::from_ref(domain) as usize)
+}
+
 const INVALID: u32 = 0xc000_000d;
 const RANGE: i32 = 34;
 
@@ -176,9 +180,6 @@ extern "win64" fn zero() -> u64 {
 extern "win64" fn one() -> u64 {
     1
 }
-extern "win64" fn not_found() -> u32 {
-    NOT_FOUND
-}
 extern "win64" fn bad_handle() -> u32 {
     0xc000_0008
 }
@@ -189,7 +190,8 @@ extern "win64" fn unsupported() -> u32 {
 extern "win64" fn priority_hint() -> u32 {
     2
 }
-/// All requests come from the system process.
+/// Native IRPs have no program requestor recorded. Do not substitute
+/// the identity of a thread processing the IRP later.
 extern "win64" fn system_process() -> u64 {
     4
 }
@@ -228,29 +230,29 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlIsServicePackVersionInstalled" => version_available as *const () as usize,
         "KeQueryActiveProcessorCount" => active_processors as *const () as usize,
         "KeQueryDpcWatchdogInformation" => dpc_watchdog as *const () as usize,
+        "MmCopyMemory" => super::memory::copy_memory as *const () as usize,
         "MmIsAddressValid" => valid_address as *const () as usize,
         "IoSetCompletionRoutineEx" => completion as *const () as usize,
         "IoGetIoPriorityHint" => priority_hint as *const () as usize,
-        "IoGetRequestorProcessId" | "PsGetCurrentProcessId" => {
-            system_process as *const () as usize
-        }
+        "IoGetRequestorProcessId" => system_process as *const () as usize,
+        "PsGetCurrentProcessId" => return super::executive::find(name),
         "KeQueryGroupAffinity" | "KeQueryActiveGroupCount" => one as *const () as usize,
-        "IoGetDevicePropertyData" | "ZwOpenEvent" => not_found as *const () as usize,
+        "IoGetDevicePropertyData" => devices::get_property as *const () as usize,
+        "IoSetDevicePropertyData" => devices::set_property as *const () as usize,
+        "ZwOpenEvent" => super::executive::events::open as *const () as usize,
         "ZwQueryKey" => bad_handle as *const () as usize,
         "ExSetFirmwareEnvironmentVariable" | "PoFxPowerOnCrashdumpDevice"
         | "PoFxRegisterCrashdumpDevice" => unsupported as *const () as usize,
+        "IoInvalidateDeviceRelations" => super::wddm::relations::invalidate as *const () as usize,
+        "IoRequestDeviceEject" => super::wddm::relations::eject as *const () as usize,
         // Nothing to do, or an event that never comes
-        "IoSetDevicePropertyData"
-        | "IoRegisterBootDriverReinitialization"
-        | "IoRegisterShutdownNotification"
-        | "IoUnregisterShutdownNotification"
-        | "IoInvalidateDeviceRelations"
-        | "IoRequestDeviceEject"
+        "IoRegisterBootDriverReinitialization"
         | "KeSetSystemAffinityThread"
-        | "PsSetCreateProcessNotifyRoutineEx"
         | "PoRegisterSystemState"
         | "PoUnregisterSystemState" => zero as *const () as usize,
-        _ => return None,
+        _ => return super::asked::find(name)
+            .or_else(|| super::access::find(name))
+            .or_else(|| super::registers::find(name)),
     };
     Some(f as u64)
 }

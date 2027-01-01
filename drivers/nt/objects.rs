@@ -2,7 +2,7 @@
 //! Kernel functions around dispatcher objects, request packets, registry
 //! text and parsing. They complete the table in `kernel.rs`.
 use super::{
-    context,
+    callbacks, context,
     kernel::{self, object, take},
     memory,
     storport::{field, set},
@@ -71,21 +71,9 @@ unsafe extern "win64" fn wait_many(
     });
     if ready { hit } else { 0x102 }
 }
-/// Handles of threads are the addresses of their objects.
-unsafe extern "win64" fn object_by_handle(
-    handle: u64,
-    _access: u32,
-    _kind: u64,
-    _mode: u8,
-    out: *mut u64,
-    _information: u64,
-) -> u32 {
-    out.write(handle);
-    0
-}
 extern "win64" fn delay(_mode: u8, _alertable: u8, interval: *const i64) -> u32 {
     let ms = unsafe { kernel::limit(interval) }.unwrap_or(0);
-    context::outside(|| context::pause(ms.clamp(1, u32::MAX.into()) as u32));
+    context::outside(|| context::sleep(ms.clamp(1, u32::MAX.into()) as u32));
     0
 }
 unsafe extern "win64" fn version(major: *mut u32, minor: *mut u32, build: *mut u32, pack: *mut u8) -> u8 {
@@ -102,36 +90,88 @@ unsafe extern "win64" fn version(major: *mut u32, minor: *mut u32, build: *mut u
 extern "win64" fn zero() -> u64 {
     0
 }
-extern "win64" fn unsupported() -> u32 {
-    UNSUPPORTED
-}
 extern "win64" fn missing() -> u32 {
     NOT_FOUND
 }
-unsafe extern "win64" fn callback(out: *mut u64) -> u32 {
+static CALLBACKS: Spinlock<callbacks::Table> = Spinlock::new(callbacks::Table::new());
+fn owner() -> Option<usize> {
+    context::domain().map(|d| core::ptr::from_ref(d) as usize)
+}
+unsafe extern "win64" fn callback(out: *mut u64, attributes: *const u8, create: u8, several: u8) -> u32 {
     out.write(0);
-    NOT_FOUND
+    let Some(owner) = owner().filter(|_| !attributes.is_null()) else { return INVALID };
+    let name = unicode(field(attributes, 0x10));
+    let found = CALLBACKS.lock().open(owner, &name, create != 0, several != 0);
+    crate::serial_println!("NT driver: callback object {}, create {}: {}", name, create != 0, found.is_some());
+    let Some(object) = found else { return NOT_FOUND };
+    out.write(object);
+    0
 }
-extern "win64" fn raise_exception() -> ! {
-    context::abandon("driver raised an exception")
+extern "win64" fn callback_register(object: u64, routine: u64, context: u64) -> u64 {
+    owner().and_then(|o| CALLBACKS.lock().register(o, object, (routine, context))).unwrap_or(0)
 }
-extern "win64" fn handler() -> u32 {
-    // Exceptions stop the driver before any handler could run.
-    1
+extern "win64" fn callback_end(id: u64) {
+    if let Some(owner) = owner() {
+        CALLBACKS.lock().end(owner, id);
+        // The driver may unload the code of the routine right after this.
+        let thread = crate::task::scheduler::current_tid();
+        context::wait(None, || !CALLBACKS.lock().busy(id, thread));
+    }
+}
+unsafe extern "win64" fn callback_notify(object: u64, first: u64, second: u64) {
+    // The routines may register others, so the list is free while they run.
+    let all = owner().map(|o| CALLBACKS.lock().routines(o, object)).unwrap_or_default();
+    let thread = crate::task::scheduler::current_tid();
+    for id in all {
+        let Some((routine, context)) = CALLBACKS.lock().begin(id, thread) else { continue };
+        call!(routine, context, first, second);
+        CALLBACKS.lock().done(id, thread);
+    }
 }
 
 // ---- hardware ---------------------------------------------------------------------
 static MAPS: Spinlock<Vec<DeviceMapping>> = Spinlock::new(Vec::new());
-pub(super) extern "win64" fn map_io(address: u64, bytes: usize, _protection: u32) -> u64 {
+static LARGE: Spinlock<Vec<memory::Registers>> = Spinlock::new(Vec::new());
+/// The window of the kernel has 16 MiB for all devices.
+const SMALL: usize = 1 << 20;
+/// MmWriteCombined. Everything else is not cached.
+const COMBINED: u32 = 2;
+/// The same for MmMapIoSpaceEx, whose third number is the protection
+const PAGE_COMBINED: u32 = 0x400;
+extern "win64" fn map_io_ex(address: u64, bytes: usize, protection: u32) -> u64 {
+    map_io(address, bytes, if protection & PAGE_COMBINED != 0 { COMBINED } else { 0 })
+}
+pub(super) extern "win64" fn map_io(address: u64, bytes: usize, caching: u32) -> u64 {
     let page = address & !4095;
-    let span = ((address - page) as usize + bytes).next_multiple_of(4096);
-    let Some(map) = DeviceMapping::new(page, span) else { return 0 };
-    let base = map.base();
-    MAPS.lock().push(map);
+    let combine = caching == COMBINED;
+    let end = bytes.checked_add((address - page) as usize).and_then(|end| end.checked_next_multiple_of(4096));
+    let Some(span) = end else { return 0 };
+    let base = if span <= SMALL && !combine {
+        DeviceMapping::new(page, span).map(|map| {
+            let base = map.base();
+            MAPS.lock().push(map);
+            base
+        })
+    } else {
+        memory::Registers::new(page, span, combine).map(|map| {
+            let base = map.base;
+            LARGE.lock().push(map);
+            base
+        })
+    };
+    let Some(base) = base else {
+        crate::serial_println!("NT driver: no mapping for {:#x} bytes of a device at {:#x}", bytes, address);
+        return 0;
+    };
     base + (address - page)
 }
-extern "win64" fn unmap_io(address: u64, _bytes: usize) {
+pub(super) extern "win64" fn unmap_io(address: u64, _bytes: usize) {
     MAPS.lock().retain(|m| m.base() != address & !4095);
+    let gone = {
+        let mut large = LARGE.lock();
+        large.iter().position(|m| m.base == address & !4095).map(|i| large.swap_remove(i))
+    };
+    drop(gone);
 }
 pub(super) unsafe fn read_config(p: &PciDevice, at: u32, out: *mut u8, bytes: u32) -> u32 {
     let end = at.saturating_add(bytes).min(256);
@@ -240,9 +280,34 @@ unsafe extern "win64" fn reuse_request(p: *mut u8, status: u32) {
 unsafe extern "win64" fn free_request(p: *mut u8) {
     memory::free(p);
 }
+extern "win64" fn reference(object: u64) -> u64 {
+    if let Some(count) = super::executive::events::adjust(object, true) { return count; }
+    super::wddm::stack::reference(object).unwrap_or_else(|| super::wmi::reference(object))
+}
+
+unsafe extern "win64" fn dereference(object: u64) -> u64 {
+    if let Some(count) = super::executive::events::adjust(object, false) { return count; }
+    let Some((count, free)) = super::wddm::stack::release(object) else {
+        return super::wmi::dereference(object);
+    };
+    if free { free_device(object as *mut u8); }
+    count
+}
+
+unsafe extern "win64" fn delete_device(device: *mut u8) {
+    super::system::notifications::forget(device as u64);
+    if !super::wddm::stack::forget(device as u64) { return; }
+    free_device(device);
+}
+
+unsafe fn free_device(device: *mut u8) {
+    super::support::devices::forget(device as u64);
+    memory::free(device);
+}
 pub(super) unsafe extern "win64" fn new_device(
     driver: u64, extra: u32, _name: u64, kind: u32, _: u32, _: u8, out: *mut u64,
 ) -> u32 {
+    if out.is_null() { return INVALID; }
     let p = memory::allocate(0x150 + extra as usize);
     if p.is_null() {
         return NO_MEMORY;
@@ -254,12 +319,12 @@ pub(super) unsafe extern "win64" fn new_device(
     set(p, 0x40, if extra != 0 { p as u64 + 0x150 } else { 0 });
     set(p, 0x48, kind);
     set(p, 0x4c, 1u8);
+    if !super::wddm::stack::remember(p as u64) {
+        memory::free(p);
+        return NO_MEMORY;
+    }
     out.write(p as u64);
     0
-}
-/// The device below becomes the target of the new one.
-extern "win64" fn attach(_source: u64, target: u64) -> u64 {
-    target
 }
 type Queue1 = unsafe extern "win64" fn(*mut u8, u64);
 type Lock = unsafe extern "win64" fn(*mut u8, *mut u8);
@@ -602,33 +667,36 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeWaitForMultipleObjects" => wait_many as *const () as usize,
         "KeDelayExecutionThread" => delay as *const () as usize,
         "KeSetPriorityThread"
-        | "ObfDereferenceObject"
-        | "ObfReferenceObject"
-        | "PoSetSystemState"
-        | "ExUnregisterCallback" => zero as *const () as usize,
-        "ObReferenceObjectByHandle" => object_by_handle as *const () as usize,
-        // System notifications such as power changes do not exist here.
+        | "PoSetSystemState" => zero as *const () as usize,
+        "ObReferenceObjectByHandle" => super::executive::handles::reference as *const () as usize,
         "ExCreateCallback" => callback as *const () as usize,
-        "ExRegisterCallback" => zero as *const () as usize,
-        "RtlRaiseException" => raise_exception as *const () as usize,
-        "__C_specific_handler" => handler as *const () as usize,
+        "ExRegisterCallback" => callback_register as *const () as usize,
+        "ExUnregisterCallback" => callback_end as *const () as usize,
+        "ExNotifyCallback" => callback_notify as *const () as usize,
+        "RtlRaiseException" => super::seh::raise_exception as *const () as usize,
+        "__C_specific_handler" => super::seh::handler as *const () as usize,
         "__chkstk" => nt_check_stack as *const () as usize,
-        "MmMapIoSpaceEx" | "MmMapIoSpace" => map_io as *const () as usize,
+        "MmMapIoSpace" => map_io as *const () as usize,
+        "MmMapIoSpaceEx" => map_io_ex as *const () as usize,
         "MmUnmapIoSpace" => unmap_io as *const () as usize,
         "IoGetAttachedDeviceReference" | "IoGetAttachedDevice" => attached as *const () as usize,
         "IoBuildSynchronousFsdRequest" => build_request as *const () as usize,
         "IoAllocateIrp" => allocate_request as *const () as usize,
         "IoReuseIrp" => reuse_request as *const () as usize,
-        "IoFreeIrp" | "IoDeleteDevice" => free_request as *const () as usize,
+        "IoDeleteDevice" => delete_device as *const () as usize,
+        "IoFreeIrp" => free_request as *const () as usize,
         "IoCreateDevice" => new_device as *const () as usize,
-        "IoAttachDeviceToDeviceStack" => attach as *const () as usize,
-        "IoDetachDevice" => zero as *const () as usize,
+        "IoAttachDeviceToDeviceStack" => super::wddm::stack::attach as *const () as usize,
+        "IoDetachDevice" => super::wddm::stack::detach as *const () as usize,
         "PoCallDriver" => call_driver as *const () as usize,
         "IofCallDriver" => call_driver as *const () as usize,
         "IoCsqInitialize" => init_queue as *const () as usize,
         "IoCsqInsertIrp" => queue_insert as *const () as usize,
         "IoCsqRemoveNextIrp" => queue_remove as *const () as usize,
-        "IoWMIOpenBlock" | "IoWMIQueryAllData" => unsupported as *const () as usize,
+        "IoWMIOpenBlock" => super::wmi::open as *const () as usize,
+        "IoWMIQueryAllData" => super::wmi::query as *const () as usize,
+        "ObfReferenceObject" => reference as *const () as usize,
+        "ObfDereferenceObject" => dereference as *const () as usize,
         "ZwOpenKey" | "ZwQueryValueKey" => missing as *const () as usize,
         "RtlInitAnsiString" | "RtlInitString" => init_ansi as *const () as usize,
         "RtlAnsiStringToUnicodeString" => ansi_to_unicode as *const () as usize,

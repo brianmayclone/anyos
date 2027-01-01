@@ -2,10 +2,21 @@
 //! CRT file searches use their own record layout and handle table.
 use super::*;
 
-fn write_crt_entry(entry: &crate::fs::file::DirEntry, out: u64, wide: bool) -> Option<()> {
+fn write_crt_entry(
+    entry: &crate::fs::file::DirEntry,
+    exact: Option<crate::fs::timestamps::FileTimes>,
+    out: u64,
+    wide: bool,
+) -> Option<()> {
     let mut buf = [0u8; 560];
     buf[0] = (flags(entry.file_type, entry.mode, entry.dos_attrs) & !FILE_ATTRIBUTE_NORMAL) as u8;
-    buf[8..32].fill(0xff); // directory entries do not carry timestamps
+    // Creation, access and write. No file system reports when a file was
+    // created, so the write time stands in. -1 is a time that is not known.
+    let times = exact.unwrap_or_else(|| entry_times(entry));
+    for (field, seconds) in buf[8..32].chunks_exact_mut(8).zip([times.mtime, times.atime, times.mtime]) {
+        let value = if seconds == 0 { -1 } else { i64::from(seconds) };
+        field.copy_from_slice(&value.to_le_bytes());
+    }
     buf[32..40].copy_from_slice(&entry.size.to_le_bytes());
     let size = if wide {
         for (pair, unit) in buf[40..558]
@@ -31,11 +42,23 @@ pub(super) fn run(op: u32, arg: u64, out: u64) -> Result<u64, u32> {
         let path = dos_path_to_native(&pattern).ok_or(123u32)?;
         let mut search = search_entries(&path)?;
         let first = search.next().ok_or(2u32)?; // ERROR_FILE_NOT_FOUND
-        write_crt_entry(&first, out, wide).ok_or(87u32)?;
+        let exact = if path.contains(['*', '?']) || matches!(first.name.as_str(), "." | "..") {
+            None
+        } else {
+            // Use the spelling returned by the case-insensitive match.
+            let (dir, _) = path.rsplit_once('/').ok_or(123u32)?;
+            query_stat(&alloc::format!("{dir}/{}", first.name))
+                .ok()
+                .map(|stat| stat.times)
+        };
+        write_crt_entry(&first, exact, out, wide).ok_or(87u32)?;
         let mut table = WXE_PROCESSES.lock();
         let process = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
         let slots = &mut process.crt_searches;
-        let i = slots.iter().position(Option::is_none).unwrap_or(slots.len());
+        let i = slots
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(slots.len());
         if i >= 32 {
             return Err(4); // ERROR_TOO_MANY_OPEN_FILES
         }
@@ -57,7 +80,7 @@ pub(super) fn run(op: u32, arg: u64, out: u64) -> Result<u64, u32> {
         let cursor = slot.as_mut().ok_or(6u32)?;
         let entry = cursor.next().ok_or(18u32)?; // ERROR_NO_MORE_FILES
         drop(table);
-        write_crt_entry(&entry, out, wide).ok_or(87u32)?;
+        write_crt_entry(&entry, None, out, wide).ok_or(87u32)?;
     }
     Ok(0)
 }

@@ -2,13 +2,24 @@
 //! Optional entry points and correct pixels are both required to use 2D.
 use super::{resolve, Adapter, Draw2d, Strip, Vertex, SOURCE_OVER};
 
+mod strips;
+mod target;
+pub use target::CompositionTarget;
+
+#[cfg(test)]
+mod tests;
+
+enum Draw {
+    Native(Draw2d),
+    Vulkan(strips::Strips),
+}
+
 pub(super) struct Functions {
-    start: extern "C" fn(u32, u32) -> u32,
-    init: extern "C" fn() -> u32,
+    draw: Draw,
+    // If absent, even a full replacement requires a working rect upload.
+    replace: Option<extern "C" fn(u32, *const u8, u32, u32, u32) -> u32>,
     paints: Option<extern "C" fn() -> u32>,
     stop: extern "C" fn(),
-    replace: extern "C" fn(u32, *const u8, u32, u32, u32) -> u32,
-    draw: Draw2d,
     update: Option<super::UpdateRect2d>,
     prefer_rect: Option<super::PreferRect2d>,
     upload: extern "C" fn(u32, *const u8, u32, u32, u32) -> u32,
@@ -24,26 +35,34 @@ pub struct Device2d {
     paints: u32,
 }
 
+pub(super) struct Plugin {
+    start: extern "C" fn(u32, u32) -> u32,
+    init: extern "C" fn() -> u32,
+    api: Functions,
+}
+
 impl Adapter {
-    pub(super) fn composition(&self) -> Option<Functions> {
+    pub(super) fn composition(&self) -> Option<Plugin> {
         if !self.isolated || self.features & SOURCE_OVER == 0 {
             return None;
         }
         let h = self.driver.as_ref()?;
         unsafe {
-            Some(Functions {
+            Some(Plugin {
                 start: resolve(h, "drv_init")?,
                 init: resolve(h, "drv_init_2d")?,
-                paints: resolve(h, "drv_enable_paints_2d"),
-                stop: resolve(h, "drv_deinit")?,
-                draw: resolve(h, "drv_draw_2d")?,
-                update: resolve(h, "drv_replace_rect_2d"),
-                prefer_rect: resolve(h, "drv_prefer_rect_2d"),
-                upload: resolve(h, "drv_upload_texture")?,
-                replace: resolve(h, "drv_surface_upload")?,
-                release: resolve(h, "drv_release_texture")?,
-                resize: resolve(h, "drv_resize")?,
-                readback: resolve(h, "drv_readback")?,
+                api: Functions {
+                    paints: resolve(h, "drv_enable_paints_2d"),
+                    stop: resolve(h, "drv_deinit")?,
+                    draw: Draw::Native(resolve(h, "drv_draw_2d")?),
+                    replace: Some(resolve(h, "drv_surface_upload")?),
+                    update: resolve(h, "drv_replace_rect_2d"),
+                    prefer_rect: resolve(h, "drv_prefer_rect_2d"),
+                    upload: resolve(h, "drv_upload_texture")?,
+                    release: resolve(h, "drv_release_texture")?,
+                    resize: resolve(h, "drv_resize")?,
+                    readback: resolve(h, "drv_readback")?,
+                },
             })
         }
     }
@@ -53,10 +72,75 @@ impl Device2d {
     /// One device per process. Resolve the 2D entry points
     /// independently of shader support.
     pub fn open() -> Option<Self> {
-        let api = Adapter::detect().composition()?;
-        if (api.start)(1, 1) == 0 {
+        let Plugin { start, init, api } = Adapter::detect().composition()?;
+        if start(1, 1) == 0 {
             return None;
         }
+        Self::checked(api, init() != 0)
+    }
+
+    /// Probe the selected Vulkan renderer on a worker thread.
+    pub fn open_vulkan_2d(
+        target: CompositionTarget,
+        vertex: &[u32],
+        fragment: &[u32],
+    ) -> Option<Self> {
+        let drv = target.driver()?;
+        let resize = drv.drv_resize?;
+        let readback = drv.drv_readback?;
+        let upload = drv.drv_upload_texture?;
+        let release = drv.drv_release_texture?;
+        let stop = drv.drv_deinit;
+        let update = drv.drv_replace_rect;
+        if (drv.drv_init)(1, 1) == 0 {
+            return None;
+        }
+        if !target.matches_opened(
+            |name| unsafe { resolve(&drv._handle, name) },
+            CompositionTarget::current,
+        ) {
+            target.explain_fallback();
+            stop();
+            return None;
+        }
+        let Some(renderer) = strips::Strips::new(drv, vertex, fragment) else {
+            stop();
+            return None;
+        };
+        Self::checked(
+            Functions {
+                draw: Draw::Vulkan(renderer),
+                replace: None,
+                paints: None,
+                stop,
+                update,
+                prefer_rect: None,
+                upload,
+                release,
+                resize,
+                readback,
+            },
+            true,
+        )
+    }
+
+    pub fn uses_vulkan(&self) -> bool {
+        matches!(self.api.draw, Draw::Vulkan(_))
+    }
+
+    /// Extra passes must use the context owning the retained textures.
+    pub fn graphics(&self) -> Option<super::GpuDrv> {
+        match &self.api.draw {
+            Draw::Native(_) => Adapter::detect().graphics(),
+            Draw::Vulkan(renderer) => {
+                let mut driver = super::resolve_graphics(renderer.drv._handle)?;
+                driver.spirv = true;
+                Some(driver)
+            }
+        }
+    }
+
+    fn checked(api: Functions, ready: bool) -> Option<Self> {
         let mut dev = Self {
             api,
             width: 1,
@@ -64,7 +148,7 @@ impl Device2d {
             paints: 0,
         };
         // Include a resize in the probe. It must preserve the viewport origin.
-        if (dev.api.init)() == 0 || !dev.resize(4, 2) || !dev.probe() {
+        if !ready || !dev.resize(4, 2) || !dev.probe() {
             return None;
         }
         Some(dev)
@@ -121,7 +205,15 @@ impl Device2d {
             [1., -1., 1., 1.],
         ];
         let mut out = [0; 8];
-        let ok = a != 0 && b != 0 && self.render(&strips, &vertices, &mut out);
+        // Retain both textures across a resize. Every scaled sample must
+        // still use the same nearest texel, including both sides of the strip seam.
+        let mut scaled = [0; 32];
+        let ok = a != 0
+            && b != 0
+            && self.render(&strips, &vertices, &mut out)
+            && self.resize(8, 4)
+            && self.render(&strips, &vertices, &mut scaled)
+            && self.resize(4, 2);
         // A nonzero offset and unrelated surrounding source pixels catch
         // origin, stride, channel and accidental full-texture writes.
         if ok && self.supports_updates() {
@@ -142,16 +234,23 @@ impl Device2d {
                 || !self.render(&strips[..1], &vertices[..4], &mut after)
                 || after != expected
             {
+                #[cfg(not(test))]
                 libsyscall::serial_println!("[libgpu] partial upload disabled");
                 self.api.update = None;
             }
         }
         self.release(1);
         self.release(2);
-        if !ok {
+        if !ok || (self.api.replace.is_none() && !self.supports_updates()) {
             return false;
         }
-        for i in 0..8 {
+        for (i, &pixel) in out.iter().chain(&scaled).enumerate() {
+            let i = if i < 8 {
+                i
+            } else {
+                let pos = i - 8;
+                (pos / 16) * 4 + (pos % 8) / 2
+            };
             let alpha = top[i] >> 24;
             for shift in [0, 8, 16, 24] {
                 let src = if shift == 24 {
@@ -160,8 +259,13 @@ impl Device2d {
                     (top[i] >> shift) & 255
                 };
                 let expected = (src * alpha + ((bottom[i] >> shift) & 255) * (255 - alpha)) / 255;
-                if ((out[i] >> shift) & 255).abs_diff(expected) > 1 {
-                    libsyscall::serial_println!("[libgpu] source-over probe failed: {:08x?}", out);
+                if ((pixel >> shift) & 255).abs_diff(expected) > 1 {
+                    #[cfg(not(test))]
+                    libsyscall::serial_println!(
+                        "[libgpu] 2D probe failed at texel {}: {:08x}",
+                        i,
+                        pixel
+                    );
                     return false;
                 }
             }
@@ -220,7 +324,10 @@ impl Device2d {
         if handle == 0 || count == 0 || count as usize != pixels.len() || count > u32::MAX / 4 {
             return false;
         }
-        (self.api.replace)(handle, pixels.as_ptr().cast(), count * 4, w, h) == 0
+        match self.api.replace {
+            Some(replace) => replace(handle, pixels.as_ptr().cast(), count * 4, w, h) == 0,
+            None => strips::replace(self.api.update, handle, pixels, w, h),
+        }
     }
 
     /// Keys identify retained textures. Release the old key before resizing.
@@ -248,26 +355,29 @@ impl Device2d {
         };
         if out.len() != bytes as usize / 4
             || strips.is_empty()
-            || strips
-                .iter()
-                .any(|d| d.mode > super::MODE_FILTERED
+            || strips.iter().any(|d| {
+                d.mode > super::MODE_FILTERED
                     || (self.paints == 0 && d.mode > super::MODE_COPY)
-                    || (d.mode == super::MODE_FILTERED && !self.filtered_paints()))
+                    || (d.mode == super::MODE_FILTERED && !self.filtered_paints())
+            })
             || vertices.is_empty()
             || strips.len() > u32::MAX as usize
             || vertices.len() > u32::MAX as usize
         {
             return false;
         }
-        let drawn = unsafe {
-            (self.api.draw)(
-                strips.as_ptr(),
-                strips.len() as u32,
-                vertices.as_ptr(),
-                vertices.len() as u32,
-            )
+        let drawn = match &self.api.draw {
+            Draw::Vulkan(renderer) => renderer.draw(self.width, self.height, strips, vertices),
+            Draw::Native(draw) => unsafe {
+                draw(
+                    strips.as_ptr(),
+                    strips.len() as u32,
+                    vertices.as_ptr(),
+                    vertices.len() as u32,
+                ) != 0
+            },
         };
-        drawn != 0 && (self.api.readback)(out.as_mut_ptr().cast(), bytes) == 0
+        drawn && (self.api.readback)(out.as_mut_ptr().cast(), bytes) == 0
     }
 }
 

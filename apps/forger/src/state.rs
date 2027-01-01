@@ -102,6 +102,8 @@ pub struct GameState {
     pub night: crate::rest::Night,
     /// Last look at the rockets of a feast.
     pub feast: u32,
+    pub wakes: crate::wake::Wakes,
+    pub wake_luck: crate::math::Random,
     /// When somebody last looked at the calendar.
     pub almanac: u32,
     pub terminal: crate::terminal::Terminal,
@@ -111,6 +113,8 @@ pub struct GameState {
     /// Its pages as a picture, made when they are first seen.
     pub paper: core::cell::RefCell<crate::ui::tome::Paper>,
     pub caverns: crate::caverns::Caverns,
+    pub chimes: crate::chimes::Chimes,
+    pub treesnow: crate::treesnow::Treesnow,
     /// Fades from one after a blow.
     pub struck: f32,
     /// Until the next click of the reel.
@@ -250,12 +254,16 @@ impl GameState {
             abed: None,
             night: Default::default(),
             feast: 0,
+            wakes: Default::default(),
+            wake_luck: crate::math::Random(7),
             almanac: 0,
             terminal: Default::default(),
             tome: None,
             reader: Default::default(),
             paper: Default::default(),
             caverns: Default::default(),
+            chimes: Default::default(),
+            treesnow: Default::default(),
             struck: 0.0,
             rattle: 0.0,
             hit_at: 0,

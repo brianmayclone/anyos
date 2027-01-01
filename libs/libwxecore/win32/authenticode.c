@@ -757,7 +757,10 @@ static uint32_t microsoft_message(Bytes signature, const uint8_t digest[32], con
     for (unsigned i = 0; i < 2 && signer == (uint32_t)AUTH_OFFLINE; i++)
         signer = revocation(store->signing2024_crl[i], store->now, &signing.issuer, &signing.signer, NULL);
     status = auth_both(status, signer);
-    status = auth_both(status, revocation(store->timestamp_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL));
+    uint32_t clock = revocation(store->timestamp_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL);
+    if (clock == (uint32_t)AUTH_OFFLINE)
+        clock = revocation(store->timestamp2010_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL);
+    status = auth_both(status, clock);
     const Certificate *chain[] = {&signing.signer, &signing.issuer, anchor};
     if (!status && store->record && !store->record(store->context, chain, &msg.signer, at, anchor != &root))
         return AUTH_NO_MEMORY;
@@ -770,7 +773,7 @@ static uint32_t microsoft_message(Bytes signature, const uint8_t digest[32], con
 static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store,
                                enum FileKind kind) {
     uint32_t status = microsoft_message(signature, digest, store, kind);
-    if (!status || !store || !store->legacy)
+    if (!status || !store || (!store->legacy && !store->revoked))
         return status;
     // A file of Microsoft keeps its own error, such as a missing list.
     uint32_t vendor = vendor_message(signature, digest, store, kind);

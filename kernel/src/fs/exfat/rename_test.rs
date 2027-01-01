@@ -89,7 +89,13 @@ fn round(seed: u64, failed: &mut u32, twice: &mut u32) -> Result<(), String> {
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let fail = |e: FsError| format!("setup {e:?}");
     format();
-    let mut fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
+    // Exercise retry on images written by older kernels without notes.
+    let protected = seed % 2 == 0;
+
+    super::rename_note_test::WITHOUT.store(!protected, AtomicOrdering::Relaxed);
+    let fs = ExFatFs::new(DISK as u32, 0);
+    super::rename_note_test::WITHOUT.store(false, AtomicOrdering::Relaxed);
+    let mut fs = fs.map_err(fail)?;
     let dirs = [fs.root_cluster, fs.create_dir(fs.root_cluster, "d").map_err(fail)?];
     let from = dirs[random.below(2)];
     let to = dirs[random.below(2)];
@@ -132,7 +138,7 @@ fn round(seed: u64, failed: &mut u32, twice: &mut u32) -> Result<(), String> {
         if let Err(e) = &result { return Err(format!("rename {e:?}")); }
     }
 
-    let check = |fs: &ExFatFs, crashed: bool| -> Result<(), String> {
+    let check = |fs: &ExFatFs, crashed: bool, remounted: bool| -> Result<(), String> {
         forget_caches(fs, dirs);
         let (at_old, at_new) = (file_at(fs, from, &old)?, file_at(fs, to, &new)?);
         let target = exists.then_some(2);
@@ -140,15 +146,20 @@ fn round(seed: u64, failed: &mut u32, twice: &mut u32) -> Result<(), String> {
         let after = at_new == Some(1) && (case_only || at_old.is_none());
         let ok = match (crashed, &result) {
             (false, Ok(())) => after,
-            // Without a disk nothing can be undone. The file has both names.
-            (false, Err(_)) => before || (kind == 2 && at_old == Some(1) && at_new == Some(1)),
+            // Without a disk nothing can be undone. The file has both names,
+            // and the next mount completes the rename.
+            (false, Err(_)) => before || (kind == 2 && at_new == Some(1)
+                && (at_old == Some(1) || remounted && at_old.is_none())),
             // Both names of the renamed file can be stored.
             (true, _) => (at_old == Some(1) || at_new == Some(1))
                 && (at_new == Some(1) || at_new == target),
         };
+        // Not both, unless the file has several names anyway.
+        let single = !remounted || case_only || !matches!((at_old, at_new), (Some(1), Some(1)))
+            || matches!(inode_of(fs, from, &old), Ok((_, _, Some(_))));
         let names = [from, to].map(|dir| fs.read_dir(dir).unwrap_or_default());
         let exact = !case_only || crashed || result.is_err() || names[0].iter().any(|e| e.name == new);
-        if ok && exact { Ok(()) } else {
+        if ok && exact && single { Ok(()) } else {
             Err(format!("crash {crashed}: {result:?}, old name {at_old:?}, new name {at_new:?}"))
         }
     };
@@ -156,7 +167,7 @@ fn round(seed: u64, failed: &mut u32, twice: &mut u32) -> Result<(), String> {
         "{e} (kind {kind}, full {full}, exists {exists}, case {case_only}, same directory {}, {} to {})",
         from == to, old.len(), new.len(),
     );
-    check(&fs, false).map_err(context)?;
+    check(&fs, false, false).map_err(context)?;
     let crash = random.below(2) == 0;
     if crash {
         crate::fs::blockcache::writeback_flush(DISK);
@@ -167,8 +178,11 @@ fn round(seed: u64, failed: &mut u32, twice: &mut u32) -> Result<(), String> {
     }
     drop(fs);
     crate::fs::blockcache::invalidate_disk(DISK);
-    let mut fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
-    check(&fs, crash).map_err(context)?;
+    super::rename_note_test::WITHOUT.store(!protected, AtomicOrdering::Relaxed);
+    let fs = ExFatFs::new(DISK as u32, 0);
+    super::rename_note_test::WITHOUT.store(false, AtomicOrdering::Relaxed);
+    let mut fs = fs.map_err(fail)?;
+    check(&fs, crash, protected).map_err(context)?;
     if !case_only && again(&mut fs, from, &old, to, &new).map_err(context)? { *twice += 1; }
     Ok(())
 }

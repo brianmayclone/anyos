@@ -7,6 +7,15 @@ pub const RENDER: u32 = 2;
 pub const HAS_3D: u32 = 4;
 pub const ISOLATED: u32 = 8;
 pub const PINNED: u32 = 16;
+/// The driver crashed or the card no longer answers.
+pub const FAILED: u32 = 32;
+/// Shares the memory of the processor.
+pub const INTEGRATED: u32 = 64;
+/// The card that the user has chosen, see `PREFER`.
+pub const PREFERRED: u32 = 128;
+/// The driver of its maker runs it and has passed its test. Then `driver` is the
+/// name of the card, and `submissions` is the work that the card has reported as done.
+pub const MAKER: u32 = 256;
 
 #[derive(Default, Debug, Clone, Copy)]
 #[repr(C)]
@@ -21,6 +30,22 @@ pub struct AdapterInfo {
     pub driver: [u8; 32],
 }
 const _: () = assert!(core::mem::size_of::<AdapterInfo>() == 44);
+
+/// The user's card for programs that start to draw, `pack`ed, or zero for the
+/// automatic choice. Only the compositor may set it.
+pub const PREFER: u32 = 12;
+const CHOSEN: u64 = 1 << 63;
+
+pub const fn pack(bdf: u16, vendor: u16, device: u16) -> u64 {
+    CHOSEN | (device as u64) << 32 | (vendor as u64) << 16 | bdf as u64
+}
+/// Address, vendor and device
+pub const fn unpack(wanted: u64) -> Option<(u16, u16, u16)> {
+    if wanted & CHOSEN == 0 {
+        return None;
+    }
+    Some((wanted as u16, (wanted >> 16) as u16, (wanted >> 32) as u16))
+}
 
 pub const STATS: u32 = 10;
 /// Static diagnostic text for the Intel boot display (00:02.0).

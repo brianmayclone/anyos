@@ -184,7 +184,7 @@ unsafe extern "win64" fn memmove_s(out: *mut u8, size: usize, from: *const u8, n
     if n > size {
         return RANGE;
     }
-    core::ptr::copy(from, out, n);
+    super::context::moving(out, from, n, || core::ptr::copy(from, out, n));
     0
 }
 /// Drive, folder, name and extension. Any of the outputs may be absent.

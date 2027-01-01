@@ -38,11 +38,12 @@ impl Bus for Device {
                         assert_eq!(self.reset, 2);
                     } else {
                         // No CNVi power gating and no HPM on a card.
-                        assert!(self.prph.is_empty() && self.hipm.is_empty());
+                        assert!(self.prph.keys().eq(&[0x03005c00]) && self.hipm.is_empty());
                         assert_eq!(self.csr[&0xd4], 0x88fa88fa);
                         assert_eq!(self.csr[&0] & 0xff8f, 0x9000);
                         assert_eq!(self.reset, 1);
                     }
+                    assert_eq!(self.prph[&0x03005c00], 1 << 24);
                     self.started = true;
                     self.csr.insert(INTA, 1);
                 } else {
@@ -50,15 +51,15 @@ impl Bus for Device {
                     if address == 0x03003458 {
                         self.hipm.push(val)
                     }
-                    if self.scenario == 1 && address == 0x03003480 {
-                        return;
-                    }
                     self.prph.insert(address, val);
                 }
             }
             0 if self.scenario == 15 && self.reset > 0 => val &= !OWN,
-            GP if self.scenario != 13 => val |= CLOCK,
-            0x448 => assert_eq!(
+            // The management engine lets go only when it is asked to.
+            0 if self.scenario == 19 && val & 1 << 27 == 0 => val &= !OWN,
+            // The clock needs the end of the initialization, not just a request.
+            GP if self.scenario != 13 && val & 4 != 0 => val |= CLOCK,
+            0x448 if !matches!(val, 0x03003440 | 0x03004d00) => assert_eq!(
                 self.read(GP) & (CLOCK | 8 | RF_ON | SLEEP),
                 CLOCK | 8 | RF_ON
             ),
@@ -161,6 +162,10 @@ fn run(
     match scenario {
         2 => {
             prph.insert(0x03003440, 1 << 12);
+            prph.insert(0x03004d00, 1 << 12);
+        }
+        18 => {
+            prph.insert(0x03003440, 1 << 12 | 5);
         }
         3 => c.pins[DATA].data[0] = 132,
         5 => c.pins[DATA + 1].data[6] = 1,
@@ -178,7 +183,7 @@ fn run(
         11 => c.pins[DATA].data[10] = 1,
         12 => c.pins[DATA + 1].data[4] = 0,
         14 => {
-            prph.insert(0x03003440, u32::MAX);
+            prph.insert(0x03003440, 0xa5a5a5a2); // the clock is off
         }
         _ => {}
     }
@@ -194,13 +199,17 @@ fn run(
         scenario,
         revision,
     };
+    if scenario == 1 {
+        // The firmware of the computer used the radio before the start.
+        dev.csr.extend([(0, OWN), (GP, RF_ON | CLOCK | 4 | 8), (MASK, 0x80000001), (INTA, 1)]);
+    }
     let blocks = c.blocks();
     let result = diagnose(&mut dev, c);
     assert!(!dev.master);
     if revision == 0x340 {
         // Firmware and queue protocol are shared, only the reset count and
         // the power path differ.
-        assert!(dev.started && dev.hipm.is_empty() && dev.prph.is_empty());
+        assert!(dev.started && dev.hipm.is_empty() && dev.prph.len() == 1);
         if scenario != 16 {
             assert_eq!((dev.reset, live.get(), dev.read(0) & OWN), (2, 0, 0));
         }
@@ -219,17 +228,19 @@ fn run(
         assert_eq!(dev.reset, 1);
         assert_eq!(dev.read(RESET), 0);
         assert!(dev.hipm.is_empty())
-    } else if matches!(scenario, 2 | 13 | 14) {
-        assert_eq!(dev.read(GP) & 8, 0);
-        if scenario == 13 {
-            assert_eq!(dev.read(0x448), 0)
-        }
-        assert_eq!(dev.reset, 0)
+    } else if scenario == 2 {
+        assert_eq!((dev.read(GP) & 8, dev.reset), (0, 0));
+        assert_eq!(dev.prph[&0x03003440], 1 << 12);
+    } else if scenario == 13 {
+        assert_eq!(dev.reset, 2);
     } else {
         assert_eq!(dev.hipm, [1024, 1027, 3]);
         assert_eq!(dev.reset, 3);
     }
-    assert_eq!(dev.started, !matches!(scenario, 1 | 2 | 13 | 14 | 15));
+    if scenario == 18 {
+        assert_eq!(dev.prph[&0x03003440], 5);
+    }
+    assert_eq!(dev.started, !matches!(scenario, 2 | 13 | 15));
     (result, dev.commands)
 }
 
@@ -261,12 +272,15 @@ fn reject_repeated_alive_and_rf_kill_before_command() {
 #[ignore = "uses the pinned QuZ-HR API 77 image in ANYOS_WIFI_DIR"]
 fn qu_steps_share_the_cnvi_boot_sequence() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
-    for (family, revision) in [(Family::Ax201QuB, 0x331), (Family::Ax201QuC, 0x332)] {
+    for (family, revision) in [
+        (Family::Ax201QuB, 0x331), (Family::Ax201QuC, 0x332), (Family::Ac9560, 0x351),
+        (Family::Ac9560QuB, 0x331), (Family::Ac9560QuC, 0x332),
+    ] {
         let bytes = std::fs::read(dir.join(family.file().0)).unwrap();
         let parts = verify(family, &bytes).unwrap().sections.unwrap();
-        for scenario in 0..=16 {
+        for scenario in 0..=19 {
             let (result, _) = run(&parts, scenario, revision);
-            assert_eq!(result.is_ok(), matches!(scenario, 0 | 9), "case {scenario}");
+            assert_eq!(result.is_ok(), matches!(scenario, 0 | 1 | 9 | 14 | 17..=19), "case {scenario}");
         }
     }
 }
@@ -277,9 +291,9 @@ fn quz_hr_dqa_boot_and_failure_paths() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
     let bytes = std::fs::read(dir.join(Family::Ax201.file().0)).unwrap();
     let parts = verify(Family::Ax201, &bytes).unwrap().sections.unwrap();
-    for scenario in 0..=17 {
+    for scenario in 0..=19 {
         let (result, sent) = run(&parts, scenario, 0x351);
-        if matches!(scenario, 0 | 9 | 17) {
+        if matches!(scenario, 0 | 1 | 9 | 14 | 17..=19) {
             assert_eq!(
                 result,
                 Ok(Some(Info {
@@ -292,7 +306,7 @@ fn quz_hr_dqa_boot_and_failure_paths() {
             assert_eq!(sent, [1, 2, 3])
         } else {
             assert!(result.is_err(), "case {scenario}");
-            if matches!(scenario, 1..=4 | 11) {
+            if matches!(scenario, 2..=4 | 11) {
                 assert!(sent.is_empty())
             }
             if scenario == 8 {
@@ -857,6 +871,7 @@ impl Bus for Gen3Device {
             0x44c if self.read(0x444) == 0x03d05c44 => {
                 self.csr.insert(INTA, 1);
             }
+            0x44c if self.read(0x444) == 0x03d05c00 => assert_eq!(val, 1 << 24),
             0x44c | 0x1c80 | 0x460 => {
                 self.rings.push(reg);
                 // The second command is answered by its reply and, without
@@ -886,20 +901,38 @@ fn gen3_continues_from_platform_data_to_nvm() {
         (0x51f0, 0x00908086, 0x370),
         (0x7f70, 0x16718086, 0x370),
         (0x7f70, 0x16728086, 0x370),
+        (0x51f0, 0x00748086, 0x370),
+        (0x51f0, 0x00348086, 0x370),
+        (0x51f0, 0x02448086, 0x370),
     ] {
+        let radio = match subsystem {
+            0x00748086 => 0x10a100,
+            0x00348086 => 0x105100,
+            0x02448086 => 0x10c100,
+            _ => 0x10d000,
+        };
+        let plain = radio != 0x10d000;
         let mut pci = crate::config(device);
         pci[11] = subsystem;
         let card = crate::preflight::loader_candidate(device, |a| pci[a as usize / 4]).unwrap();
         let family =
-            crate::preflight::identify(card, |at| if at == 0x28 { revision } else { 0x10d000 })
+            crate::preflight::identify(card, |at| match at {
+                0x28 => revision,
+                _ => radio,
+            })
                 .unwrap();
         let image = std::fs::read(dir.join(family.file().0)).unwrap();
-        let pnvm = std::fs::read(dir.join(crate::gen3::filename(family).unwrap())).unwrap();
+        // Without platform data only an empty SKU is acceptable.
+        let pnvm = match crate::gen3::filename(family) {
+            Ok(name) => std::fs::read(dir.join(name)).unwrap(),
+            Err(_) => vec![],
+        };
+        assert_eq!(pnvm.is_empty(), plain);
         let parts = verify(family, &image).unwrap().sections.unwrap();
         let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
         // 0 regular, 1 unprogrammed SKU needs no platform data,
         // 2 unknown SKU, 3 repeated PNVM reply, 4 missing NVM reply
-        for case in 0..5 {
+        for case in if plain { 1..3 } else { 0..5 } {
             let live = Cell::new(0);
             let mut c = Context::stage_mode(revision, &parts, extra, Mode::Scan, |n| {
                 let base = 0x140000000 + live.get() as u64 * 65536;
@@ -913,6 +946,7 @@ fn gen3_continues_from_platform_data_to_nvm() {
             .unwrap();
             c.soc = crate::preflight::soc(device);
             assert!(c.is_station());
+            assert_eq!(c.blocks(), live.get());
             let mut replies = vec![
                 [148u8, 0, 0, 0, 1, 0, 0, 128, 0xfe, 0xca, 0, 0],
                 [8, 0, 0, 0, 0xfe, 12, 0, 128, 0, 0, 0, 0],
@@ -931,7 +965,8 @@ fn gen3_continues_from_platform_data_to_nvm() {
                 c.pins[DATA + i].data[..12].copy_from_slice(header);
             }
             if case != 1 {
-                c.pins[DATA].data[124..136].copy_from_slice(&pnvm[8..20]);
+                let sku = pnvm.get(8..20).unwrap_or(&[7; 12]);
+                c.pins[DATA].data[124..136].copy_from_slice(sku);
             }
             if case == 2 {
                 c.pins[DATA].data[125] ^= 1;
@@ -976,19 +1011,32 @@ fn station_uses_bss_basic_rate_in_tx_v9() {
 }
 
 fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::Range<usize>) {
-    run_station_on(0x351, None, 6, rates, extended, expected, cases)
+    run_station_on(0x351, None, 6, rates, extended, expected, cases, 8)
+}
+
+#[test]
+fn jf_station_sends_three_regional_profiles() {
+    run_station_on(0x351, None, 6, &[130], &[], 0, 0..24, 3);
+    run_station_on(0x331, None, 36, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1, 3);
 }
 
 #[test]
 #[ignore = "requires Intel images and PNVM staged by the image build"]
 fn gen3_station_uses_newer_descriptors_and_commands() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
-    for (family, revision) in [(Family::Ax210, 0x420), (Family::Ax211, 0x370)] {
+    for (family, revision) in
+        [(Family::Ax210, 0x420), (Family::Ax211, 0x370), (Family::Ax201So, 0x370),
+            (Family::Ac9560So, 0x370)]
+    {
+        let regions = family.regions();
         let image = std::fs::read(dir.join(family.file().0)).unwrap();
-        let pnvm = std::fs::read(dir.join(crate::gen3::filename(family).unwrap())).unwrap();
+        let pnvm = match crate::gen3::filename(family) {
+            Ok(name) => std::fs::read(dir.join(name)).unwrap(),
+            Err(_) => vec![],
+        };
         let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
-        run_station_on(revision, extra, 6, &[130], &[], 0, 0..24);
-        run_station_on(revision, extra, 36, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1);
+        run_station_on(revision, extra, 6, &[130], &[], 0, 0..24, regions);
+        run_station_on(revision, extra, 36, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1, regions);
     }
 }
 
@@ -1000,8 +1048,11 @@ fn run_station_on(
     extended: &[u8],
     expected: u32,
     cases: core::ops::Range<usize>,
+    regions: usize,
 ) {
     let gen3 = extra.is_some();
+    // The power tables of HR radios keep the format of the AX201.
+    let six = extra.is_some_and(|(_, pnvm)| !pnvm.is_empty());
     let five = channel > 14;
     use libwifi::WifiSecurity;
     for case in cases {
@@ -1021,6 +1072,7 @@ fn run_station_on(
             })
         })
         .unwrap();
+        ctx.regions = regions;
         let mut prefix = [0; 28];
         prefix[8] = 3;
         prefix[20] = 1;
@@ -1106,8 +1158,8 @@ fn run_station_on(
         result.unwrap();
         for (i, (cmd, n, group, version)) in [
             (0x98, 4, 1, 0),
-            (0x9f, if gen3 { 112 } else { 44 }, 1, 0),
-            (5, if gen3 { 104 } else { 72 }, 4, 0),
+            (0x9f, if six { 112 } else { 44 }, 1, 0),
+            (5, if six { 104 } else { 8 + 8 * regions }, 4, 0),
             (8, 32, 1, 0),
             (8, 32, 5, 2),
             (0x28, 148, 1, 0),
@@ -1132,18 +1184,23 @@ fn run_station_on(
                 0 => assert_eq!(bytes, [1, 0, 0, 0]),
                 1 => {
                     assert_eq!(bytes[0], 2);
-                    let bands = if gen3 { 22 } else { 10 };
+                    let bands = if six { 22 } else { 10 };
                     assert_eq!(&bytes[16..16 + 2 * bands], &[42, 0].repeat(bands));
                     assert!(bytes[16 + 2 * bands..].iter().all(|&b| b == 0));
                 }
                 2 => {
                     assert_eq!(&bytes[..12], &[0, 0, 0, 0, 0, 0, 1, 2, 3, 0, 4, 5]);
-                    if gen3 {
+                    if six {
                         assert_eq!(&bytes[12..16], &[6, 0, 7, 8]);
                         assert_eq!(&bytes[96..], &[69, 0, 70, 71, 1, 0, 0, 0]);
                     } else {
                         assert_eq!(&bytes[12..16], &[9, 0, 10, 11]);
-                        assert_eq!(&bytes[64..], &[66, 0, 67, 68, 1, 0, 0, 0]);
+                        // Last profile, then the South Korea selector
+                        let last = 9 * regions as u8 - 6;
+                        assert_eq!(
+                            &bytes[8 * regions..],
+                            &[last, 0, last + 1, last + 2, 1, 0, 0, 0]
+                        );
                     }
                 }
                 3 => assert_eq!(&bytes[8..13], &[channel, 0, 0, 0, u8::from(!five)]),
@@ -1516,6 +1573,10 @@ fn padded_software_qos_keeps_ccmp_envelope() {
     let f = scan::downlink(scan::V1, &mut copy).unwrap();
     assert_eq!(f.len(), 58);
     assert_eq!(f[26..], [0x12; 32]);
+    // Unknown cipher with the key bit set, still encrypted
+    let mut marked = bytes;
+    marked[12..14].copy_from_slice(&0x71bu16.to_le_bytes());
+    assert_eq!(scan::downlink(scan::V1, &mut marked).unwrap()[26..], [0x12; 32]);
     for (where_, val) in [
         (0, 31),
         (0, 65),

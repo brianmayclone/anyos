@@ -507,6 +507,23 @@ mod tests {
     }
 
     #[test]
+    fn app_template_installs_the_host_linker_even_if_rust_is_present() {
+        let fresh = collect(&[APPS], |_| false, |_| false).commands("install");
+        let rust = fresh.iter().position(|c| c == "lxe --progress toolchain install rust").unwrap();
+        for package in ["gcc", "libc6-dev"] {
+            assert!(fresh[..rust].iter().any(|c| c.starts_with("lxe --progress apt install -y ")
+                && c.split_ascii_whitespace().any(|word| word == package)));
+        }
+
+        // A previous installation can already have Rust and all the other tools.
+        for (missing, package) in [("/usr/bin/gcc", "gcc"), ("/usr/include/stdio.h", "libc6-dev")] {
+            let repair = collect(&[APPS], |file| file != missing, |_| true);
+            assert_eq!(repair.commands("install"), [format!("lxe --progress apt install -y {package}")]);
+        }
+        assert!(collect(&[APPS], |_| true, |_| true).commands("install").is_empty());
+    }
+
+    #[test]
     fn drivers_and_apps_have_their_tools() {
         assert_eq!(ALL[DRIVERS].title, "anyOS Drivers");
         assert_eq!(ALL[KERNEL].title, "anyOS Kernel");

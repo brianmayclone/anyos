@@ -1,5 +1,6 @@
 UuidToStringA=forward:wxegdi.dll!UuidToStringA
 UuidCreate=forward:wxegdi.dll!UuidCreate
+UuidCreateSequential=forward:wxegdi.dll!UuidCreateSequential
 UuidFromStringA=forward:wxegdi.dll!UuidFromStringA
 UuidFromStringW=forward:wxegdi.dll!UuidFromStringW
 UuidToStringW=forward:wxegdi.dll!UuidToStringW
@@ -65,3 +66,4 @@ NdrOleFree=forward:wxegdi.dll!NdrOleFree
 RpcMgmtSetComTimeout=forward:wxegdi.dll!RpcMgmtSetComTimeout
 RpcNetworkIsProtseqValidW=forward:wxegdi.dll!RpcNetworkIsProtseqValidW
 RpcStringBindingParseW=forward:wxegdi.dll!RpcStringBindingParseW
+RpcServerRegisterIfEx=forward:wxegdi.dll!RpcServerRegisterIfEx

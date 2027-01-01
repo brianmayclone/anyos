@@ -127,8 +127,7 @@ static uintptr_t stage_action(const Unit *path, const Byte *image, unsigned size
     return UINTPTR_MAX;
 }
 
-#ifdef _M_X64
-static unsigned run_host32(unsigned session, const char *entry, const Byte *image, unsigned size, int ignore_result) {
+static unsigned run_host(unsigned session, const char *entry, const Byte *image, unsigned size, int ignore_result) {
     Unit directory[64], host[80], dll[80];
     unsigned n = action_path(directory);
     if (!n || !CreateDirectoryW(directory, NULL))
@@ -142,7 +141,7 @@ static unsigned run_host32(unsigned session, const char *entry, const Byte *imag
     unsigned result = ACTION_FAILED;
     uintptr_t binary = stage_action(dll, image, size);
     if (binary != UINTPTR_MAX) {
-        uintptr_t program = stage_action(host, host32, sizeof host32);
+        uintptr_t program = stage_action(host, host_program, sizeof host_program);
         if (program != UINTPTR_MAX) {
             result = exchange_action(session, host, entry, ignore_result);
             CloseHandle(program);
@@ -158,8 +157,6 @@ static unsigned run_host32(unsigned session, const char *entry, const Byte *imag
     return result;
 }
 
-#endif
-
 static unsigned load_action(struct ActionModule *out, const Byte *image, unsigned size,
                             unsigned session, const char *entry, int *hosted, int ignore_result) {
     if (size < 64 || u16(image) != 0x5a4d)
@@ -167,21 +164,13 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
     unsigned pe = u32(image + 60);
     if (pe > size - 26 || u32(image + pe) != 0x4550 || !(u16(image + pe + 22) & 0x2000))
         return OPEN_FAILED;
-#ifdef _M_IX86
-    (void)session;
-    (void)entry;
-    (void)hosted;
-    (void)ignore_result;
-    if (u16(image + pe + 4) != 0x14c || u16(image + pe + 24) != 0x10b)
+    const int narrow = u16(image + pe + 4) == 0x14c && u16(image + pe + 24) == 0x10b;
+    if (!narrow && (u16(image + pe + 4) != 0x8664 || u16(image + pe + 24) != 0x20b))
         return BAD_PLATFORM;
-#else
-    if (u16(image + pe + 4) == 0x14c && u16(image + pe + 24) == 0x10b) {
+    if (narrow != (sizeof(void *) == 4)) {
         *hosted = 1;
-        return run_host32(session, entry, image, size, ignore_result);
+        return run_host(session, entry, image, size, ignore_result);
     }
-    if (u16(image + pe + 4) != 0x8664 || u16(image + pe + 24) != 0x20b)
-        return BAD_PLATFORM;
-#endif
     Unit path[64];
     unsigned n = action_path(path);
     if (!n)
@@ -347,13 +336,17 @@ static unsigned run_dll_action(unsigned session, struct Session *state, unsigned
         if (action && type == (1 | 0x40 | 0x80))
             return start_async(session, module, action);
 #endif
-        if (!action) return ACTION_FAILED;
+        // Continue also covers a function that the DLL lacks. Citrix ships one.
+        if (!action) return ignore_result ? 0 : ACTION_FAILED;
         result = call_custom_action(action, session, ignore_result);
     }
     return result;
 }
 
-static unsigned run_property_action(unsigned session, unsigned row) {
+static unsigned move_directory(unsigned session, struct Database *db, const Unit *name, const Unit *value);
+
+// Sets a property, or the place of a directory of the package `db`.
+static unsigned run_property_action(unsigned session, unsigned row, struct Database *db) {
     Unit name[256];
     unsigned n = 256;
     unsigned status = MsiRecordGetStringW(row, 3, name, &n);
@@ -364,7 +357,7 @@ static unsigned run_property_action(unsigned session, unsigned row) {
     if (!status)
         status = expand_properties(&output, session, pattern.text);
     if (!status)
-        status = MsiSetPropertyW(session, name, output.text);
+        status = db ? move_directory(session, db, name, output.text) : MsiSetPropertyW(session, name, output.text);
     discard(output.text);
     discard(pattern.text);
     return status;
@@ -510,10 +503,13 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         if (scheduled != NO_MORE)
             return scheduled;
     }
+    // An action may run others of its session, on its own thread.
+    const int inside = !kind && inside_action(session);
     lock_slots();
     struct Slot *slot = lookup(session, SESSION);
-    if (!slot || slot->action_running || (slot->session->script_mode != 0) != (kind != 0))
+    if (!slot || (slot->action_running && !inside) || (slot->session->script_mode != 0) != (kind != 0))
         return finish(slot ? 170 : BAD_HANDLE);
+    const unsigned outer = slot->action_running;
     unsigned db = add_slot(DATABASE, slot->db, NULL, 0);
     if (!db)
         return finish(NO_MEMORY);
@@ -524,7 +520,7 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     if (status != NO_MORE) {
         MsiCloseHandle(db);
         lock_slots();
-        slot->action_running = 0;
+        slot->action_running = outer;
         return finish(status);
     }
     unsigned row = 0;
@@ -538,26 +534,26 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         result = (unsigned)MsiRecordGetInteger(row, 2) == kind
             ? run_dll_action(session, state, db, row, kind) : NOT_SUPPORTED;
     } else if (!result) {
-        unsigned type = MsiRecordGetInteger(row, 2);
+        // FirstSequence, OncePerProcess and ClientRepeat tell in which of the
+        // sequences an action runs. There is only one, and an explicit call
+        // runs it in any case. NoImpersonate concerns only the script, and
+        // HideTarget only the log.
+        unsigned type = (unsigned)MsiRecordGetInteger(row, 2) & ~(0x300u | 0x800 | 0x2000);
         switch (type) {
 #ifdef _M_IX86
         case 1 | 0x40 | 0x80: // DLL, Continue, Async
 #endif
         case 1:
-        // FirstSequence changes scheduling between UI and execute sequences.
-        // An explicit immediate invocation still calls the DLL synchronously.
-        case 1 | 0x100:
-        case 1 | 0x40: // Continue applies only to the invoked DLL result.
-        case 1 | 0x100 | 0x40: // FirstSequence + Continue
+        case 1 | 0x40: // Continue, whether the function fails or is missing.
             result = run_dll_action(session, state, db, row, type);
             break;
         case 19: // The condition for ending the installation holds.
             OutputDebugStringA("[wxe-msi] the package ends the installation with a message\n");
             result = ACTION_FAILED;
             break;
+        case 35:
         case 51:
-        case 51 | 0x100: // FirstSequence does not change an explicit invocation.
-            result = run_property_action(session, row);
+            result = run_property_action(session, row, type == 35 ? slot->db : NULL);
             break;
         default:
             result = NOT_SUPPORTED;
@@ -566,7 +562,7 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     MsiCloseHandle(row);
     MsiCloseHandle(db);
     lock_slots();
-    slot->action_running = 0;
+    slot->action_running = outer;
     return finish(result);
 }
 

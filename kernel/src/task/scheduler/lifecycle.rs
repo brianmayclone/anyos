@@ -255,6 +255,7 @@ pub(super) fn cleanup_thread_resources(tid: u32) {
     crate::ipc::anon_pipe::cancel_wait(tid);
     crate::syscall::linux::cancel_futex_wait(tid);
     crate::syscall::windows::waits::forget(tid);
+    crate::syscall::windows::forget_clipboard(tid);
     crate::syscall::linux::cancel_semaphore_wait(tid);
     // Pipeline stages: the downstream reader sees EOF once this writer is gone.
     let (out_pipe, in_pipe) = super::thread_config::end_stdio_pipes(tid);
@@ -679,7 +680,7 @@ fn terminate_same_pd_threads_for_fault(
             sched.threads[idx].exit_code = Some(code);
             sched.threads[idx].terminated_at_tick = Some(tick);
         }
-        sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+        sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
         // A worker can crash the process. Its status belongs to the leader.
         if !sched.publish_linux_crash(idx, code) && !sched.native_crash_waited(idx) {
             sched.detach_crashed(idx);
@@ -799,6 +800,7 @@ pub fn exit_current(mut code: u32) {
     close_windows_files(tid);
     let parent_tid;
     let waiter;
+    let worker;
     let abi_tag: u32;
     let pd_to_destroy: Option<PhysAddr>;
     let mut killed_children: super::cascade::ChildExits;
@@ -850,6 +852,8 @@ pub fn exit_current(mut code: u32) {
         let retiring = sched.threads[idx].linux_retire_requested;
         if sched.threads[idx].retirement_requested() {
             code = sched.threads[idx].exit_code.unwrap_or(code);
+        } else if let Some(last) = sched.threads[idx].linux_leader_exit {
+            code = last;
         }
         parent_tid = sched.threads[idx].parent_tid;
         waiter = sched.threads[idx].exit_waiter_tid;
@@ -875,6 +879,7 @@ pub fn exit_current(mut code: u32) {
         } else {
             None
         };
+        worker = leader.is_some();
         if retiring {
             killed_children = Default::default();
         } else if let Some(leader) = leader {
@@ -882,6 +887,9 @@ pub fn exit_current(mut code: u32) {
             let user = exiting.user_ticks();
             for child in &mut sched.threads {
                 if child.tid == leader {
+                    if let Some(last) = &mut child.linux_leader_exit {
+                        *last = code;
+                    }
                     child.linux_retired_ticks = child.linux_retired_ticks.saturating_add(ticks);
                     child.linux_retired_user = child.linux_retired_user.saturating_add(user);
                 }
@@ -963,14 +971,17 @@ pub fn exit_current(mut code: u32) {
             killed_children.count
         );
     }
-    crate::serial_verbose_println!(
-        "lxe exit: tid={} parent={} code={} waiter={} children_killed={}",
-        tid,
-        parent_tid,
-        code,
-        waiter.unwrap_or(0),
-        killed_children.count
-    );
+    // A program can end hundreds of threads at once. Only its own end is news.
+    if !worker || code != 0 {
+        crate::serial_verbose_println!(
+            "lxe exit: tid={} parent={} code={} waiter={} children_killed={}",
+            tid,
+            parent_tid,
+            code,
+            waiter.unwrap_or(0),
+            killed_children.count
+        );
+    }
 
     crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
         crate::ipc::event_bus::EVT_PROCESS_EXITED,
@@ -1041,7 +1052,7 @@ pub fn try_exit_current(code: u32) -> bool {
         sched.threads[idx].exit_code = Some(code);
         sched.threads[idx].cleanup.request(Cleanup::Exit { code, abi_tag, retire });
         sched.threads[idx].terminated_at_tick = Some(tick);
-        sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+        sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
         sched.report_crash(idx, code);
 
         let idle_idx = sched.ensure_idle_thread(cpu_id);
@@ -1141,7 +1152,7 @@ pub extern "C" fn bad_rsp_recovery() -> ! {
                     if let Some(waiter_tid) = sched.threads[idx].exit_waiter_tid {
                         sched.wake_thread_inner(waiter_tid);
                     }
-                    sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+                    sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
                     if !sched.native_crash_waited(idx) {
                         sched.detach_crashed(idx);
                     }
@@ -1222,7 +1233,7 @@ pub fn fault_kill_tid_and_idle(tid: u32, exit_code: u32) -> ! {
                 sched.threads[idx].exit_code = Some(exit_code);
                 sched.threads[idx].cleanup.request(Cleanup::Exit { code: exit_code, abi_tag, retire });
                 sched.threads[idx].terminated_at_tick = Some(tick);
-                sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+                sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
                 sched.report_crash(idx, exit_code);
             }
         }

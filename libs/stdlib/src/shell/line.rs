@@ -12,11 +12,3 @@ pub fn expand_line(line: &str, cwd: &str) -> Vec<String> {
     }
     expand_args(line, cwd)
 }
-
-/// The line without `&` at its end, and whether there was one
-pub fn split_background(line: &str) -> (&str, bool) {
-    match line.strip_suffix('&') {
-        Some(rest) if !rest.trim().is_empty() && !rest.ends_with('\\') => (rest.trim_end(), true),
-        _ => (line, false),
-    }
-}

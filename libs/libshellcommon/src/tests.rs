@@ -124,3 +124,46 @@ fn a_part_of_a_variable_can_be_removed() {
         assert_eq!(shell::expand_args(words, "/"), [result], "{words}");
     }
 }
+
+#[test]
+fn typed_blocks_go_to_sh_as_one_command() {
+    let typed = |line: &str| -> Vec<String> {
+        crate::keep_blocks_whole(shell::split_logical_operators(line).unwrap()).into_iter().map(|part| part.1).collect()
+    };
+    assert_eq!(typed("for f in a b; do echo $f; done"), ["sh -c 'for f in a b;do echo $f;done'"]);
+    assert_eq!(typed("cd /tmp && if true; then echo 'a b'; fi"),
+               ["cd /tmp", "sh -c 'if true;then echo '\"'\"'a b'\"'\"';fi'"]);
+    assert_eq!(typed("if true; then job & echo done; fi"), ["sh -c 'if true;then job & echo done;fi'"]);
+    assert_eq!(typed("echo for; echo if"), ["echo for", "echo if"]);
+    // The words that sh gets are the line again, and it runs.
+    for (line, output) in [
+        ("for f in a b; do echo $f && echo -; done; echo end", &["echo a&&echo -", "echo b&&echo -", "echo end"][..]),
+        ("case x in x) echo 'one two';; *) echo no;; esac", &["echo 'one two'"][..]),
+    ] {
+        let words = shell::expand_args(&typed(line)[0], "/");
+        assert_eq!(words[..2], ["sh", "-c"]);
+        assert_eq!(run(&words[2]), output, "{line}");
+    }
+}
+
+#[test]
+fn background_separators_keep_the_job_marker_on_the_left() {
+    use shell::LogicalOp::{And, None as First, Or, Semicolon};
+    let split = |line| shell::split_logical_operators(line).unwrap_or_default();
+    assert_eq!(split("a & b"), [(First, "a &".into()), (Semicolon, "b".into())]);
+    assert_eq!(split("a&b&"), [(First, "a&".into()), (Semicolon, "b&".into())]);
+    assert_eq!(split("echo ${missing:-a&b} & c"), [(First, "echo ${missing:-a&b} &".into()), (Semicolon, "c".into())]);
+    assert_eq!(split("a>out& b &"), [(First, "a>out&".into()), (Semicolon, "b &".into())]);
+    assert_eq!(split("a 2>&1 & b &>log"), [(First, "a 2>&1 &".into()), (Semicolon, "b &>log".into())]);
+    assert_eq!(split("a && b & c || d; e & f"), [
+        (First, "a".into()), (And, "b &".into()), (Semicolon, "c".into()),
+        (Or, "d".into()), (Semicolon, "e &".into()), (Semicolon, "f".into()),
+    ]);
+    for line in ["job &  ", "job&", "a 2>&1", "a >&2", "a &>log", "a &>>log",
+                 r#"a '&' "x&y" \& $(x & y) `x & y`"#] {
+        assert!(split(line).is_empty(), "{line}");
+    }
+    assert_eq!(shell::split_background(r"job \\&"), (r"job \\", true));
+    assert_eq!(shell::split_background("echo 'a&"), ("echo 'a&", false));
+    assert_eq!(shell::split_background("a &&"), ("a &&", false));
+}

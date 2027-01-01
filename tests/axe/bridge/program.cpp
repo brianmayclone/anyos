@@ -31,6 +31,37 @@ static int fresh_code(int value) {
   return result;
 }
 
+// Threads that run a function all the time get its new version once it is changed.
+static bool change_for_all_threads() {
+  auto* page = static_cast<unsigned*>(mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  if (page == MAP_FAILED) return false;
+  const auto write = [&](int value) {
+    __atomic_store_n(page, 0x52800000u | value << 5, __ATOMIC_RELEASE);  // mov w0, value
+    __builtin___clear_cache(reinterpret_cast<char*>(page), reinterpret_cast<char*>(page + 1));
+  };
+  page[1] = 0xd65f03c0;  // ret
+  __builtin___clear_cache(reinterpret_cast<char*>(page), reinterpret_cast<char*>(page + 2));
+  write(0);
+  constexpr int kThreads = 4, kVersions = 500;
+  std::atomic<int> seen[kThreads]{};
+  std::atomic<bool> done{false};
+  std::thread all[kThreads];
+  for (int i = 0; i < kThreads; i++) all[i] = std::thread([&, i] { while (!done) seen[i] = reinterpret_cast<int (*)()>(page)(); });
+  bool right = true;
+  for (int version = 1; right && version <= kVersions; version++) {
+    write(version);
+    for (auto& s : seen) {
+      for (int wait = 0; s != version && wait < 5000; wait++) usleep(1000);
+      right &= s == version;
+    }
+  }
+  done = true;
+  for (auto& t : all) t.join();
+  munmap(page, 4096);
+  printf("changed code in all threads: %s\n", right ? "ok" : "FAILED");
+  return right;
+}
+
 // Forks while other threads need translations all the time.
 static bool fork_while_translating() {
   // The C++ library of this program sets itself up with the first thread. A child
@@ -91,6 +122,7 @@ int main(int argc, char** argv) {
   check("posix_spawn", [&](char** a) { pid_t p = -1; posix_spawn(&p, self, nullptr, nullptr, a, environ); return p; });
   check("posix_spawnp", [&](char** a) { pid_t p = -1; posix_spawnp(&p, name, nullptr, nullptr, a, environ); return p; });
   failed += !fork_while_translating();
+  failed += !change_for_all_threads();
   int sum = 0;
   std::thread([&] { sum = argc; }).join();
   puts(failed || sum != argc || !constructed ? "FAILED" : "all ok");

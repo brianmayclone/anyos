@@ -503,6 +503,31 @@ u32 WIN(GetNetworkParams, 8) GetNetworkParams(NetworkParams *out, u32 *bytes) {
     return 0;
 }
 
+// IP_PER_ADAPTER_INFO: the name server of one interface.
+typedef struct {
+    u32 configured, active; // automatic private addresses, which WXE does not give
+    Address *current;
+    Address servers;
+} PerAdapter;
+_Static_assert(sizeof(PerAdapter) == (sizeof(void *) == 4 ? 52 : 64), "IP_PER_ADAPTER_INFO");
+u32 WIN(GetPerAdapterInfo, 12) GetPerAdapterInfo(u32 index, PerAdapter *out, u32 *bytes) {
+    Adapter info;
+    unsigned char live[24];
+    u32 n = sizeof info;
+    if (!bytes) return 87;
+    u32 error = adapter_info(&info, &n, live);
+    if (error) return error;
+    if (index != info.index) return 87;
+    if (!out || *bytes < sizeof *out) {
+        *bytes = sizeof *out;
+        return 111;
+    }
+    *out = (PerAdapter){0};
+    if (nonzero_ip(live + 12)) ipv4(out->servers.address, live + 12);
+    *bytes = sizeof *out;
+    return 0;
+}
+
 #ifndef _M_IX86
 // Win64 DHCP client queries share the same capability checks and live
 // interface as IP Helper. No persistent requests or outbound DHCPINFORM.

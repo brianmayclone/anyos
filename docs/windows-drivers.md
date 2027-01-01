@@ -23,7 +23,7 @@ Imports of the 14 amd64 drivers for Windows 11 in virtio-win 0.1.302:
 | vioscsi (disk) | 5 | storport 17 |
 | netkvm (network) | 31 | ndis 73 |
 | vioinput, vioser, balloon and others (KMDF) | 10 to 36 | wdfldr 5 |
-| viogpudo (display only, not planned) | 57 | tables passed at run time |
+| viogpudo (display only) | 57 | tables passed at run time |
 | All 14 together | 120 | |
 
 These counts describe small, clean drivers. Vendor drivers need more, and
@@ -83,6 +83,8 @@ What both need has to exist once:
 4. A Windows driver starts by itself when the device has no driver. If the
    user chose it in Device Manager it also replaces the built-in one, which
    stops first and releases the device.
+   Drivers of graphics cards start last, once all processors work
+   (`start_cards`). They wait in loops for their own work items and interrupts.
 5. If a driver fails, the built-in driver takes the device back. After two
    starts that did not reach a running system, one start leaves all Windows
    drivers out, so that the package can be removed. A start has succeeded after
@@ -110,7 +112,11 @@ loader can load a package itself.
   several devices, for example one that anyOS Install Preparation added. It
   stays then, and a line `skip=VVVV:DDDD` in its `install.conf` keeps the
   package away from the device whose driver was removed.
-  Installation needs an administrator.
+  The question for an administrator comes when the button is pressed, and says so if
+  the package has no valid signature. `sysupdate driver-add` gets the digest of
+  the chosen files, copies them to a folder that only administrators can change, and
+  checks and installs that copy. Files exchanged after the answer are refused.
+  `sysupdate driver-remove` takes the package out again.
 - **At the first sign-in** of an administrator, a card appears before the
   desktop when devices have no driver; after an installation it is a page of the
   introduction. It does not come back at later starts, however it ended. It searches, installs and starts drivers by itself and shows the state
@@ -125,7 +131,10 @@ loader can load a package itself.
   the device up in the Microsoft Update Catalog, downloads the archive from the
   update servers of Microsoft, checks its digest, unpacks it with `libs/libcab`
   and keeps it only if its signature is valid and its INF fits. The computer of
-  the user gets the driver from Microsoft, anyOS does not hand it on. Verified
+  the user gets the driver from Microsoft, anyOS does not hand it on. The
+  search runs without rights and fills `.cache/drivers` in the folder of the
+  user. Only `driver-add` needs an administrator. It compares the digest and
+  installs a copy that nobody else can change. Verified
   with the RTL8922AE and an emulated 82574L, 82576, vmxnet3 and PVSCSI.
 - The properties of a device show whether an anyOS driver or a Windows driver
   runs, and what became of the Windows package.
@@ -156,8 +165,11 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 | 5 | Wireless: WDI message interface, connected to anyOS Wi-Fi | The Windows driver of the RTL8922AE on the physical card |
 | 6 | Audio, I2C, GPIO and sensors, by need of real notebooks | Physical devices |
 
-Graphics is not part of this work. anyOS gets its own drivers for Intel, AMD
-and NVIDIA graphics.
+Graphics cards use the drivers of their makers as well
+([#3105](https://github.com/brianmayclone/anyos/issues/3105)). NVIDIA's
+unmodified driver runs on a physical GeForce RTX 5090, and Windows and Linux programs
+draw in 3D with it. See [Graphics packages](#graphics-packages) and
+[Display drivers](#display-drivers).
 
 ## Disk drivers (step 1)
 
@@ -192,7 +204,8 @@ null pointer faults instead of changing it.
 
 Current limits: 512-byte sectors, up to eight requests at a time, one message
 interrupt thread per adapter, no driver parameters, no unload, no power
-management, and no exception handlers inside drivers (`__C_specific_handler`).
+management, and no exception handlers of C++ inside drivers. A wrong address in `memcpy_s`,
+`memmove_s` or `RtlZeroMemory` stops the device even inside `__try`.
 
 ### Tests
 
@@ -404,6 +417,170 @@ rtw89 already runs through `drivers/compat`. Many Ethernet drivers of Linux are
 GPL only. For those chips anyOS keeps its own drivers. GPL only code and files
 from Microsoft or vendors without such a license stay out.
 
+## Graphics packages
+
+A package of the class Display is stored, checked and then started in the running
+system, without a restart and without a question. This holds for the cards of NVIDIA,
+AMD and Intel and for those of virtual machines. A driver that does not work is reset,
+and anyOS goes back to its standard display.
+
+- The kernel gives the compositor a picture in memory, stops its own driver of
+  the card and starts the new one. The desktop keeps its size if the driver
+  offers it, and its windows in any case.
+- If no picture comes within 30 seconds, six in a virtual machine, or the driver stops or hangs later,
+  the driver of anyOS gets the card back and the desktop moves again. A message
+  says so. If that driver shows nothing either, the screen stays dark and
+  anyOS goes on: the power button turns it off without a menu. The computer never
+  restarts by itself. The driver is noted as failed on the disk.
+- A card that shows the picture of the firmware goes over in the same way, with 30
+  seconds for the first picture. That picture stays as long as the driver has not
+  started the card: if the driver does not load, nothing is reset and the former
+  picture goes on. Later it cannot come back. So a driver that crashes or hangs gets
+  one more start after a reset of the card, but not twice within a minute and at most
+  five times in one start of the computer. If that fails too, the screen stays dark
+  until the next start, and the driver is noted as failed.
+- Switching off the driver of such a card, or removing its package, counts from the
+  next start. `driverctl graphics-use off` ends with 3 then.
+- Each change leaves the picture memory and the buffers of the virtio driver
+  behind until the next start.
+- The computer does not sleep while such a driver runs.
+- A driver that hangs with interrupts switched off cannot be ended: the timer
+  does not reach its thread. Then only switching the computer off helps, and
+  the driver does not start again.
+- `/System/Drivers/nt.cards/bb-dd-f` remembers for the card in each slot the
+  checksum of its driver, the answer of the user and what became of the driver
+  (`libwindrivers::attempts`). The record is safely on the disk before the driver
+  starts, else nothing starts. If the file cannot be read, the driver stays off
+  until somebody switches it on in Device Manager.
+- `attempts::rule` is the one place that says which cards start their driver:
+  those of virtual machines and all of NVIDIA, AMD and Intel. The others only
+  store one. Nobody is asked: the driver starts right after it was stored and
+  checked. The kernel has the same list (`abi::may_start`) and ignores orders for
+  other cards. `driverctl
+  graphics-use on|off BB:DD.F` switches a driver on or off, as Device Manager
+  does. Off holds for later versions too.
+- A driver has passed once it has drawn and answered for 30 seconds. If the
+  computer stops before that, this version does not start by itself again. If it
+  stops later without being switched off in order, the driver gets one more try.
+  After ten minutes a crash does not count against it. If the computer is switched
+  off in order during the first 30 seconds, the driver gets one more try too. A new
+  version after a failure has its own try.
+- The computer counts as switched off in order from the moment the shutdown begins
+  (`/System/Drivers/nt.ended`). A driver that hangs after that is not noted.
+- If the firmware does not say which card shows its picture, every card counts as
+  that one, unless anyOS shows the desktop on another. The answer of the start
+  holds, also if the picture changes its size.
+- The order for the running system ends with `live`. The next start of the
+  computer deletes one that a power cut left behind and starts nothing.
+- The entries "Without the manufacturer's graphics driver" and "No graphics
+  acceleration" in the start menu start without any of these drivers.
+- At every start of anyOS `driverctl graphics-start` does the same once the
+  desktop is there.
+- Removing the package brings the desktop back at once, except on a card that showed
+  the picture of the firmware.
+
+A card without the desktop starts its driver in the background, also one with 3D.
+Such a driver has to draw a picture and read it back first (`proof.rs`). A
+thread stops a driver that hangs.
+
+A driver stays stored if the card shows the desktop and
+
+- anyOS draws with the card itself (VirGL), or
+- it shows the picture of the firmware, there are more cards, and nobody knows which one
+  that picture belongs to.
+
+A driver that replaces a running Windows driver starts with the next start.
+
+- The INF must fit the card, and a list signed by Microsoft must cover the INF
+  and the driver. Packages without a valid signature are refused.
+- Every file that the INF names is stored, also the libraries for programs.
+  Each is checked against the list while it is copied. Files that the maker
+  packed as `name.dl_` are unpacked first. 1 GiB of the disk stays free.
+- Removal deletes the package and calls off a planned test.
+- Install Preparation skips these packages.
+- System Update stores the package that Microsoft offers for the card, also at
+  the first login and without a question. It asks the catalog for the exact
+  board first and reads there which boards a package serves, so nothing is
+  loaded that does not fit. Archives up to 2 GiB are unpacked piece by piece.
+
+`driverctl` does the same for a command line. It asks for an administrator and
+takes only packages with a valid signature:
+
+```
+driverctl package-install 01:00.0 /path/driver.inf
+driverctl package-try 01:00.0
+driverctl package-cancel 01:00.0
+driverctl package-remove 01:00.0
+```
+
+Device Manager gives the chosen package to `sysupdate driver-add`, like every
+other driver. The digest covers all files that are stored. They are copied once,
+to a folder that only administrators can change, and compared before they take
+their place. It also opens `.inf` files and selects the device that fits. `package-try` writes `/System/Drivers/nt.display`, which asks
+for one test at the next start. The line names the place, the device, the board
+as `device:vendor`, the revision and the SHA-256 of the driver:
+
+```
+01:00.0 10de:2b85 4199:1458 a1 <sha256>
+```
+
+The kernel must delete the file before it loads the driver, so that a failed
+start is not repeated.
+
+Device Manager offers this test for every card whose driver anyOS starts
+(`libdevices::display::testable`), and so does `driverctl package-try`.
+
+`tests/drivers/nt/package.py` stores the unmodified package of viogpudo in a VM,
+refuses changed, unsigned and incomplete ones, plans and calls off the test, and
+removes the package. `tests/drivers/nt/live.py` moves the desktop of a VM to
+viogpudo and back, also from a driver that hangs. A virtual card proves nothing
+about a real one. `driver_add.py` takes the way of Device Manager,
+and also gives a network card to `netkvm.sys` and back.
+
+`wxe --prepare-system` runs at every start, and `wxe --refresh-graphics` when a
+driver starts or stops later. While the kernel reports `running`
+for the card, it writes what Windows programs look for: `Enum\PCI` with the
+place of the card, the class key with the libraries that the INF names, and a
+link to the package in `DriverStore\FileRepository`. `VulkanDriverName` is left
+out: programs use the Vulkan driver through the graphics service only. Otherwise
+they would find the card twice.
+It also writes `/System/Drivers/nt.running` for programs of anyOS and the other
+layers. The file is absent while no such driver runs:
+
+```
+card=01:00.0 10de:2b85
+name=NVIDIA GeForce RTX 5090
+version=32.0.16.2147
+vulkan=/System/Drivers/nt/10de-2b85/nv-vk64.json
+vulkan32=/System/Drivers/nt/10de-2b85/nv-vk32.json
+```
+
+Otherwise only the device is there, without a driver, so that a setup finds the
+card and programs use the parts of anyOS.
+
+A setup program for Windows calls `newdev.dll`, for example `DiInstallDriver`,
+or the driver lists of `setupapi.dll`. If an administrator approved the setup,
+the kernel starts `driverctl package-setup` with the INF. It checks the
+signature of every file, stores its own copy for the card that fits and answers.
+The setup gets no rights in the kernel, and the driver does not start by that.
+Success means that the package is stored. A package without a valid signature
+gets `TRUST_E_NOSIGNATURE`. For a program without approval, and for other kinds
+of drivers, WXE opens the INF with Device Manager. The user decides there after
+the call has returned, so it fails with `ERROR_CANCELLED` (1223).
+
+`tests/drivers/nt/setup_handover.py` runs this in a VM with the unmodified
+package of viogpudo: programs of both widths install it in both ways, a changed
+one is refused, and after an order for one test the driver runs at the next
+start and is in the registry. `tests/drivers/nt/windows_update.py` does the same
+with the package that the VM loads from Microsoft itself.
+
+Checked on the host with the unmodified packages NVIDIA 621.47 (RTX 5090),
+Intel 31.0.101.2146 (8086:9b41) and AMD 32.0.21045.1000 (1002:744c of Dell): the INFs
+match, and the signatures of INF and driver are valid. `tests/drivers/nt/needs.py` lists the kernel functions
+that a driver imports and anyOS lacks, and those that only return a constant. With
+`--table` it compares all drivers in a folder of unpacked packages.
+It compares names and says nothing about behaviour.
+
 ## Limits
 
 - PCI devices only. Windows drivers for USB devices need a USB interface in
@@ -412,7 +589,7 @@ from Microsoft or vendors without such a license stay out.
   support. A device that is plugged in gets its built-in network driver or its
   driver package. Bridges, such as those in docks, are not set up, and only one
   wired network adapter is in use at a time.
-- 64-bit x86 only. No 32-bit, no ARM and no graphics drivers.
+- 64-bit x86 only. No 32-bit, no ARM and no running graphics drivers yet.
 - Drivers that hook into Windows internals, such as anti-cheat and antivirus
   filters, are out of scope.
 - A driver that works on Windows 11 may still fail here. Support is recorded
@@ -505,3 +682,210 @@ so this is no proof for a physical notebook. Not done yet: Windows drivers for
 devices that exist only in ACPI, such as AMD controllers and special keys of
 notebooks, for GPIO controllers (GpioClx), and touchpads on SMBus, which work as
 a PS/2 mouse meanwhile.
+
+## Display drivers
+
+Work in progress ([#3105](https://github.com/brianmayclone/anyos/issues/3105)).
+The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
+
+| Driver, unmodified | Where | Result |
+| --- | --- | --- |
+| `viogpudo.sys` | Second card in a VM | Picture with every point compared |
+| `nvlddmkm.sys` 621.47 | Physical RTX 5090 given to a VM | Starts about 15 s after the boot, reports 11 outputs, draws test pictures with every point right, stops cleanly |
+| The same, Windows programs | The same card | Vulkan, OpenGL and Direct3D 11 draw a scene with every point right, about 320, 210 and 360 pictures per second |
+| The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 100 pictures per second |
+
+These runs are from 2027-01-01, with the physical card (10de:2b85) handed to a virtual
+machine and no monitor connected to it. Direct3D 12 does not run on the card yet. In three later
+runs the card drew wrong points, hung or did not answer at the start. The cause is being looked
+for. AMD's driver loaded on a physical graphics unit (1002:13c0) and then refused to start. It
+starts on a model of it. Intel's driver has run on a model only.
+
+The Intel 32.0.101.7092 display package imports both thread information
+calls. WDDM can report basic information for the calling thread. A system
+thread created by the driver can set its priority and reads the same number
+back. The scheduler does not follow it: below the programs such a thread
+could hold a lock and get no time, and the whole driver would wait. Ke calls
+use the live object of that thread. Zw calls also accept the current-thread
+pseudo-handle. No call changes another thread. AMD's query for disabled APCs
+tracks the current IRQL. APC level and above disable all APCs. This
+display environment has no guarded regions.
+
+The same Intel package imports `BCryptSetProperty` and `BCryptKeyDerivation`
+from KSECDD. AES providers and keys accept CBC and report it back. For PBKDF2
+the driver must specify SHA-256 and a salt. Limits are 128 password bytes,
+4096 salt bytes, 1 to 100000 iterations (default 10000) and up to 32 bytes
+of output. Unsupported modes and parameters fail. Host tests use known
+answers. The actual calls made by the Intel driver remain unverified.
+
+NVIDIA 621.47 and 617.68 import `IoForwardIrpSynchronously`. A PCI
+device can receive the caller's parameters in the next stack frame. The
+return value reports forwarding. The request itself receives the bus status
+and the number of bytes read from configuration space. Completion remains
+with the caller. A host test models a synchronous bus and checks both
+successful reads and rejected requests.
+
+AMD imports `ZwEnumerateKey` and NVIDIA imports `ZwEnumerateValueKey`.
+Basic key information lists direct children in the driver's volatile
+store, with normalized names and no recorded write time. Value enumeration
+reports basic, full and partial information for the package and the
+driver's keys. It uses the same text and type conversions as value queries.
+The store still limits newly created key names to ASCII.
+
+The Quadro P520 package 32.0.15.7357 for the ThinkPad P15s imports
+`RtlFindSetBits` and `RtlFindClearBits`. The host test covers a run
+that crosses both the hint and a word boundary. It checks that neither
+search changes the bitmap. This is an import check and a host test only.
+
+Each display driver has 64 ETW registration slots. The configured
+serial trace level belongs to that driver for its lifetime. With tracing
+off, registration supplies a handle without an enable callback. Writes
+check the handle in its own domain and skip the payload. This still uses
+the existing lookup of the current driver thread. With tracing on,
+`EtwProviderEnabled` and both write calls apply the same level limit and
+allow all keywords. Unregistering or stopping the driver invalidates the
+handles. The serial output does not preserve activity correlation or
+support provider traits. Classic WPP remains separate.
+
+The display service is permanent. With driver tracing enabled, a
+`ZwUnloadDriver` request reports the status that rejecting the request
+would give. A request for DxgKrnl would get `STATUS_INVALID_DEVICE_REQUEST`
+because the built-in service has no unload routine. The trace omits the
+service path. The current compatibility reply still returns success and
+leaves the service loaded. Both viogpudo and NVIDIA import this function.
+Compare startup and shutdown with each driver before changing the reply.
+The [ZwUnloadDriver contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwunloaddriver)
+describes the failure for drivers without an unload routine.
+
+A display driver does not import `dxgkrnl.sys`. It opens the device
+`\Device\DxgKrnl` and asks for the registration function with request 0x230043
+(measured in viogpudo.sys). Drivers with 3D use the requests 0x23003F and 0x230047
+(measured in nvlddmkm.sys). anyOS offers the interface of WDDM 2.7, which belongs to the Windows
+build it reports.
+
+Such a driver needs an order for each start. `/System/Drivers/nt.display` has
+it in one line: place, device, subsystem, revision, and the SHA-256 of the
+driver file.
+
+    01:00.0 1af4:1050 1100:1af4 01 <64 hexadecimal digits>
+
+The word `look` at the end only starts the card and asks about it, without work
+for it. The log then lists the functions that the driver calls and the answers
+that failed. The word `trace` does the same with work. `tests/drivers/nt/card.py` starts a VM for this, `--rehearse` with a
+virtual card.
+
+An order that ends with `live` starts the driver in the running system, and
+`live second` does the same with another test picture. `second` alone shows that one at
+the next start. No point of it has the color of the first, so a picture that stayed is
+noticed. Both pictures appear on the first output with a monitor. A card with 3D copies
+the picture back from its memory, and the log says how many points are wrong there.
+
+A driver may report a monitor while it is still asked for it, and give the older answer.
+After such a report it is asked again, up to five times in all. Only its answer counts.
+If a monitor is needed, a driver that calls all outputs free is also asked again without a
+report, the third time so that it may disturb pictures. The desktop needs one, and so do
+orders with `first` for the usual test picture or `second`, also after `live`. `first` may
+follow `trace` as well. An error is never a reason to ask again.
+
+A driver with 3D finds the devices of the PCI bus and may change the configuration
+of its own card only. Registry keys that it makes are kept in memory until the
+computer stops. The driver may call ACPI methods of its own card
+and of the devices below it, with `DxgkCbEvalAcpiMethod` or the requests of `acpiioct.h`. On a
+notebook the BIOS of the second card (`_ROM`) and its power settings (`_DSM`) are often only there.
+The power worker runs them, and the driver waits up to five seconds. A card that the
+firmware does not describe gets the answer "not supported".
+
+The order is deleted before the driver is loaded. An order that lies there when
+anyOS starts leaves a card with an active built-in driver alone. Other threads reach the driver only through
+`Adapter::request`, which runs their work on the thread of the card.
+### Stopping and starting again
+
+`cards.rs` stops a driver in the running system, and another start may follow
+without a restart of the computer.
+
+1. New calls of programs for this card are refused, and those that run are finished.
+2. The driver stops its card itself (`DxgkDdiStopDevice`, `RemoveDevice`, `Unload`).
+   It has 40 seconds for this. After that it is cut off.
+3. Programs lose the memory of the card. Their fences then read as finished, as on
+   Windows, so nobody waits for ever. Each further call returns an error.
+4. The system waits for the threads of the driver and resets the card.
+
+A stop during the start waits until the driver has drawn its test picture, or has ended.
+One that fails the test stops its card itself and is not cut off meanwhile.
+
+The watch of a card cuts a driver off that does not answer for ten seconds. That also
+holds for a reset or a single routine for interrupts, deferred calls or timers that takes
+so long, during the start as well. The start as a whole may take two minutes. The watch
+counts time in which the whole computer stood still only in part. It belongs to one start
+and never ends the driver after it.
+
+The threads of a driver have the priority of programs, except the one for interrupts.
+So a driver in a loop takes no more of the processor than a program does.
+
+If a thread does not come back from the driver, the card stays off the bus and gets no
+other driver until the computer starts again. This also holds after a crash.
+
+On a GeForce RTX 5090 the driver has stopped its card in order three times, in half a
+second to seven seconds, and once it started again in the same system and drew right
+pictures. No program had used the card. Everything else here ran with the model card
+of the tests only.
+
+### Memory and work of drivers with 3D
+
+`engine` holds the programs, addresses, allocations and queues of one card. It
+runs on the thread of the card only. After a hang the card is reset and every
+program has to start anew.
+
+While such a driver sets up a process, device or context, it can ask for memory of
+its own, map it into the program's addresses, fill it, and keep addresses for
+itself. Only calls on the thread of the card get an answer. One such allocation can
+have 32 MiB at most if the driver has to fill it. For the context of the system, which
+moves all memory, it can ask only while that is made (`engine/own.rs`). The processor
+empties and shows that memory, and the driver fills it as the first work of the card.
+
+A program can also give pages that it already has. They only appear in an aperture
+and are never copied, and they stay taken until the card cannot reach them.
+
+An output shows a picture from memory of the card (`engine/screen.rs`). The driver
+describes it and keeps its layout to itself. So the system writes to a second picture
+with known rows, and the driver makes the commands that copy the changed parts. After
+a reset the screen is lost like any program and has to be made again. The way to an
+output ran with the model card of the tests only so far, because no monitor was connected to the RTX 5090.
+
+The card can also copy that picture back into one with known rows (`engine/readback.rs`).
+At each start of the engine `proof.rs` draws a picture that way, compares every point and
+writes the result to the log. It needs no monitor, and does not show that an output works.
+
+A program can look at the values of its fences and at locked memory without asking.
+Locked memory stays where it is, and after a reset its room is given to nobody else
+until it is unlocked. The part for programs has to take its pages out of the program
+before it unlocks. Fences need a card that writes 64 bits at once.
+
+These cards are refused for now: page tables or paging buffers outside the
+memory that the interface names for them here (page tables on the card, paging
+buffers in memory of the computer, which a driver may also name by its aperture),
+page tables changed through addresses of the card, and segments with holes.
+
+Large cards show the processor only the parts of their memory that somebody asks
+for (`engine/windows.rs`, the CPU host aperture). The range for protected video is
+never used. Page tables name pages of the computer directly. Only what parts of the
+card use without page tables, such as a picture for an output, gets a place in the
+aperture as well.
+So are cards whose memory is neither behind a BAR nor given to the driver by
+anyOS, such as memory that the firmware keeps for integrated graphics.
+Hardware scheduling is not offered. The RTX 5090 was refused at first, with two
+segments and three levels of tables. Whether cards of AMD or Intel fall under
+this is not known.
+
+| Test | What it covers |
+| --- | --- |
+| `tests/drivers/nt/wddm.rs` | Order, registration table and layouts, on the host |
+| `tests/drivers/nt/wddm_methods.rs`, `tests/power/graphics.c` | Methods of the firmware: the structures of the driver, and the interpreter with a model of a notebook, on the host |
+| `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
+| `tests/drivers/nt/card.py` | A driver on a real card that is given to a VM, or a rehearsal without one. With `--forger` the game Forger plays on it through the graphics service |
+| `tests/drivers/nt/power_cut.py` | Power cuts, crashes, hangs, stops and new starts of a driver in a VM. The case `held` needs a kernel with the feature `display-held-test`. `spins` and `begins` let a routine run for ever, `asked` stops a driver during its start, `firmware` gives the BIOS of the card only through ACPI (needs `iasl`), `taken` lets a driver take over the picture of the firmware and needs a kernel with `display-firmware-picture-test`, `moved` compares both test pictures |
+| `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |
+| `tests/drivers/nt/wddm_memory.rs`, `wddm_paging.rs`, `wddm_schedule.rs`, `wddm_work.rs`, `wddm_full.rs` | The parts of the engine, on the host |
+| `tests/drivers/nt/wddm_driver.rs` | The engine with the test driver `gpusim.c`, whose card exists only in memory, on the host |
+| `tests/drivers/nt/engine.py` | The same driver as a `.sys` file in a VM. The case `order` needs a kernel with the feature `display-engine-guest-test`, `second` does not |
+| `tests/drivers/nt/wddm_lifecycle.sh` | Linux x86-64 host check before a release. Four starts of the simulated adapter, eight frames each. Two program contexts queue work behind one fence. Check completion, every pixel after presentation and cleanup before each restart. One thread drives both queues. Compilation and execution share a 110 second timeout. |

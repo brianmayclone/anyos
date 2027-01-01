@@ -20,7 +20,7 @@ NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "documents", "table", "image",
          "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "textedit", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
-         "share", "fork", "sound", "more", "xdr", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
+         "share", "fork", "sound", "more", "xdr", "langinfo", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
 BROKEN = "/Applications/Broken.app/Contents/MacOS/Broken"
 
@@ -143,7 +143,7 @@ def main():
                    ("mac foundation | grep -i -e checks -e fail", "foundation: 745 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 144 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
-                   ("mac appkit | grep -i -e checks -e fail", "107 checks, 0 failures"),
+                   ("mac appkit | grep -i -e checks -e fail", "132 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "139 checks, 0 failures"),
                    ("mac documents", "82 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "61 checks, 0 failures"),
@@ -153,7 +153,7 @@ def main():
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 84 checks, 0 failures"),
                    ("mac shapes | grep -i -e checks -e fail", "shapes: 47 checks, 0 failures"),
-                   ("mac pieces | grep -i -e checks -e fail", "pieces: 210 checks, 0 failures"),
+                   ("mac pieces | grep -i -e checks -e fail", "pieces: 219 checks, 0 failures"),
                    ("mac glyphs | grep -i -e checks -e fail", "glyphs: 44 checks, 0 failures"),
                    ("mac textedit | grep -i -e checks -e fail", "textedit: 97 checks, 0 failures"),
                    ("mac film | grep -i -e checks -e fail", "film: 164 checks, 0 failures"),
@@ -167,7 +167,7 @@ def main():
                    ("mac quick | grep -i -e checks -e fail", "6637 checks, 0 failures"),
                    ("mac limit | grep -i -e checks -e fail", "limit: 11 checks, 0 failures"),
                    ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),
-                   ("mac places | grep -i -e checks -e fail", "places: 93 checks, 0 failures"),
+                   ("mac places | grep -i -e checks -e fail", "places: 100 checks, 0 failures"),
                    ("mac arrays | grep -i -e checks -e fail", "arrays: 68 checks, 0 failures"),
                    ("mac matrices | grep -i -e checks -e fail", "matrices: 47 checks, 0 failures"),
                    ("mac layers | grep -i -e checks -e fail", "layers: 104 checks, 0 failures"),
@@ -191,6 +191,7 @@ def main():
                    # Two more where files have extended attributes, which anyOS lacks.
                    ("mac more | grep -i -e checks -e fail", "more: 158 checks, 0 failures"),
                    ("mac xdr | grep -i -e checks -e fail", "xdr: 35 checks, 0 failures"),
+                   ("mac langinfo | grep -i -e checks -e fail", "langinfo: 13 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 18 checks, 0 failures")]
         if args.metal_library:

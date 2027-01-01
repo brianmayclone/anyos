@@ -393,7 +393,7 @@ fn own(t: &mut Table) {
         "fls" => image::fls, "flsl" => image::flsl, "flsll" => image::flsl, "gethostuuid" => image::host_uuid,
         "sysdir_start_search_path_enumeration" => image::start_search_path,
         "sysdir_get_next_search_path_enumeration" => image::next_search_path,
-        "strncasecmp_l" => image::strncasecmp_l, "nl_langinfo" => image::langinfo, "strcasecmp_l" => image::strcasecmp_l,
+        "strncasecmp_l" => image::strncasecmp_l, "nl_langinfo" => image::langinfo, "nl_langinfo_l" => locale::langinfo_l, "strcasecmp_l" => image::strcasecmp_l,
         "qos_class_main" => image::default_qos, "qos_class_self" => image::default_qos,
         "pthread_is_threaded_np" => image::one, "pthread_main_thread_np" => pthread::main_thread,
         "setxattr" => extra::setxattr, "fsetxattr" => extra::fsetxattr, "fgetxattr" => extra::fgetxattr, "flistxattr" => extra::flistxattr, "fremovexattr" => extra::fremovexattr,

@@ -361,6 +361,9 @@ impl Client {
             }
             c.grounded = true;
             c.pose(dt);
+            if c.is_animal() {
+                c.make_room(&sim.world);
+            }
         }
         for f in &mut sim.angling.shoal.fish {
             if let Some(&goal) = self.fishes.get(&f.id) {

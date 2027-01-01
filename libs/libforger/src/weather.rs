@@ -220,6 +220,12 @@ impl Weather {
         }
     }
 
+    /// How dark the ground is from rain. It soaks up the first drops and dries
+    /// last, after the puddles, which follow `wet` itself.
+    pub fn damp(&self) -> f32 {
+        (self.wet * 2.5).min(1.0)
+    }
+
     /// Warm enough for snow to get wet and slide.
     pub fn thaws(&self) -> bool {
         self.cold() < 0.5 && self.flakes < 0.5
@@ -291,7 +297,7 @@ impl Weather {
         toward(&mut self.flakes, cold, dt / 20.0);
         let rain = self.fall * (1.0 - self.flakes);
         let falling = self.fall * self.flakes;
-        toward(&mut self.wet, if rain > 0.1 { 1.0 } else { 0.0 }, dt * if rain > 0.1 { rain / 25.0 } else { 0.012 });
+        toward(&mut self.wet, if rain > 0.1 { 1.0 } else { 0.0 }, dt * if rain > 0.1 { rain / 25.0 } else { 0.007 });
         if falling > 0.05 {
             toward(&mut self.snow, 1.0, dt * falling / 60.0);
         } else {

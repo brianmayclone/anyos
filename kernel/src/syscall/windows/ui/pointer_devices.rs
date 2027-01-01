@@ -54,9 +54,7 @@ pub(super) fn register(pd: u64, hwnd: u64, range: bool) -> Result<u64, u32> {
     let mut table = WXE_PROCESSES.lock();
     let p = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
     let slot = if hwnd >= HELPER_BASE {
-        p.helper_windows
-            .get_mut((hwnd - HELPER_BASE) as usize)
-            .and_then(Option::as_mut)
+        helper_mut(&mut p.helper_windows, hwnd)
             .map(|w| &mut w.pointers)
     } else {
         p.ui.windows
@@ -86,11 +84,9 @@ pub(super) fn poll(pd: u64, ptr: u64) -> Option<u64> {
     let helpers = p
         .helper_windows
         .iter_mut()
-        .enumerate()
-        .filter_map(|(index, slot)| {
-            let w = slot.as_mut().filter(|w| w.owner == owner)?;
-            Some((HELPER_BASE as u32 + index as u32, &mut w.pointers))
-        });
+        .flatten()
+        .filter(|w| w.owner == owner)
+        .map(|w| (w.handle as u32, &mut w.pointers));
     let (hwnd, (change, device)) = windows
         .chain(helpers)
         .find_map(|(hwnd, watch)| Some((hwnd, watch.as_mut()?.next(current)?)))?;

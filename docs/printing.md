@@ -148,13 +148,16 @@ and tells the user how it went.
 
 ```rust
 libprint::print(Some(&win), "Notes.txt", |options| {
-    libprint::text("Notes.txt", &text, 4, options)   // or libprint::picture, or an own PDF
+    libprint::text("Notes.txt", &text, 4, options)   // or libprint::picture, libprint::formatted for a RichTextEditor, or an own PDF
 });
 ```
 
 The app needs `print` and `thread` in the `capabilities` of its `Info.conf`.
 `make` returns the PDF file, or nothing if the chosen range has no page. A program
 that ends right after printing calls `libprint::tend` until it returns `false`.
+
+`libprint::print_from` also takes the folder of the document, where the dialog for a
+PDF file then begins.
 
 ## Formats and limits
 

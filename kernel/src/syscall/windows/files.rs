@@ -191,6 +191,13 @@ pub(super) fn redirected(slot: u32) -> bool {
     scheduler::current_thread_pty_id() != 0 || pipe() != 0
 }
 
+pub(super) fn is_folder(handle: u64) -> bool {
+    use crate::fs::{fd_table::FdKind, file::FileType, vfs};
+    let entry = map_fd_handle(handle).and_then(crate::task::scheduler::current_fd_get);
+    matches!(entry.map(|e| e.kind), Some(FdKind::File { global_id })
+        if matches!(vfs::fstat(global_id), Ok((FileType::Directory, ..))))
+}
+
 pub(super) fn file_type(handle: u64) -> Option<u64> {
     use crate::fs::fd_table::FdKind;
     let slot = map_fd_handle(handle)?;
@@ -252,7 +259,7 @@ fn named_path(name: &str) -> Result<String, u32> {
 
 pub(super) fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
     use crate::fs::vfs::{self, FsError};
-    if matches!(vfs::confined::read(path), Err(FsError::PermissionDenied)) { return Err(5); }
+    if matches!(vfs::confined::query(path), Err(FsError::PermissionDenied)) { return Err(5); }
     match vfs::lstat(path) {
         Ok(st) => Ok(st),
         Err(FsError::NotFound) => {
@@ -695,6 +702,7 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
         for name in [".", ".."] {
             if matches_name(pattern, name) && !entries.iter().any(|e| e.name == name) {
                 entries.push(crate::fs::file::DirEntry {
+                    atime: 0,
                     mtime_nsec: 0,
                     mtime: 0,
                     dos_attrs: 0,
@@ -735,14 +743,18 @@ fn write_find_data(attrs: &[u8; 36], title: &str, out: u64) -> Option<()> {
     helpers::copy_to_user_bytes(out, &data, data.len()).then_some(())
 }
 
+/// The times of a listed file. One without an own access time counts as used
+/// when it was written.
+fn entry_times(entry: &crate::fs::file::DirEntry) -> crate::fs::timestamps::FileTimes {
+    let atime = if entry.atime != 0 { entry.atime } else { entry.mtime };
+    crate::fs::timestamps::FileTimes { atime, mtime: entry.mtime, mtime_nsec: entry.mtime_nsec }
+}
+
 fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
     let mut attrs = [0u8; 36];
     let flags = if entry.is_symlink { 0x400 } else { flags(entry.file_type, entry.mode, entry.dos_attrs) };
     attrs[..4].copy_from_slice(&flags.to_le_bytes());
-    if entry.mtime != 0 {
-        let ticks = (entry.mtime as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ + entry.mtime_nsec as u64 / 100;
-        attrs[20..28].copy_from_slice(&ticks.to_le_bytes());
-    }
+    attrs[4..28].copy_from_slice(&file_times(&entry_times(entry)));
     attrs[28..32].copy_from_slice(&((entry.size >> 32) as u32).to_le_bytes());
     attrs[32..36].copy_from_slice(&(entry.size as u32).to_le_bytes());
     write_find_data(&attrs, &entry.name, out)
@@ -1125,7 +1137,7 @@ use crate::task::users::windows_setup::installer;
 // get_permissions can fall back to 0xFFF on lookup failure. Never widen
 // access when the backing directory could not be inspected.
 fn checked_parent(path: &str, create: bool, require_drive: bool) -> Result<Option<u16>, crate::fs::vfs::FsError> {
-    use crate::fs::permissions::{check_permission, PERM_CREATE, PERM_DELETE};
+    use crate::fs::permissions::{check_permission, needed_to_delete, PERM_CREATE};
     use crate::fs::vfs::{self, FsError};
     let (parent, _) = path.rsplit_once('/').ok_or(FsError::NotFound)?;
     let parent = if parent.is_empty() { "/" } else { parent };
@@ -1135,10 +1147,13 @@ fn checked_parent(path: &str, create: bool, require_drive: bool) -> Result<Optio
     }
     let st = vfs::stat(parent)?;
     let modify = create || vfs::tmpfs::volume(parent).is_some();
-    if !check_permission(st.uid, st.gid, st.mode, if modify { PERM_CREATE } else { PERM_DELETE }) {
+    if !check_permission(st.uid, st.gid, st.mode, if modify { PERM_CREATE } else { needed_to_delete(st.mode) }) {
         return Err(FsError::PermissionDenied);
     }
-    Ok((mapped && installer(st.uid) && matches!(st.mode, 0xf00 | 0xf11)).then_some(st.mode))
+    // Below the shared folders everything of a program belongs to who installed
+    // it, see `mode_of_new` for the first level.
+    let passes_on = installer(st.uid) || places::programs(parent);
+    Ok((mapped && passes_on && matches!(st.mode, 0xf00 | 0xf11)).then_some(st.mode))
 }
 
 pub(super) fn inherited_directory_mode(path: &str) -> Result<Option<u16>, crate::fs::vfs::FsError> {
@@ -1223,7 +1238,10 @@ pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
 /// Create a directory with one of the three modes that stand for a Windows
 /// access list (private to root, readable by all, open to all), or give it to an `existing` file or directory. Mode zero
 /// restores what the parent directory passes on.
-pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Result<u64, u32> {
+/// `what` is 0 for a new directory, 1 for an existing entry and 2 to ask
+/// whether 1 is allowed, without a change.
+pub(super) fn restricted_directory(ptr: u64, mode: u64, what: u64) -> Result<u64, u32> {
+    let existing = what != 0;
     use crate::task::users::windows_setup;
     // The account alone is not enough: a sandbox has no such right.
     let (uid, _, limits) = crate::task::scheduler::current_thread_credentials();
@@ -1235,12 +1253,12 @@ pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Resul
         return Err(87);
     }
     if existing {
-        return protect_existing(ptr, mode as u16);
+        return protect_existing(ptr, mode as u16, what == 2);
     }
     mkdir_mode(ptr, Some(mode as u16))
 }
 
-fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
+fn protect_existing(ptr: u64, mode: u16, ask: bool) -> Result<u64, u32> {
     use crate::fs::vfs::{self, FsError};
     let code = |error| match error {
         FsError::NotFound | FsError::NotADirectory => 2u32,
@@ -1258,11 +1276,22 @@ fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
     if st.is_symlink || !installer(st.uid) || (caller != 0 && caller != st.uid) {
         return Err(5);
     }
+    // A program opens and closes its own folders, not those that all share.
+    if crate::fs::permissions::posix::sticky(st.mode) || mode == 0xfff && vfs::protected::shared_windows(&path) {
+        return Err(5);
+    }
     let mode = if mode != 0 { mode } else {
         let (parent, _) = path.rsplit_once('/').ok_or(5u32)?;
-        vfs::stat(parent).map_err(code)?.mode
+        // Not the rights of a shared folder: they are for folders only.
+        match vfs::stat(parent).map_err(code)?.mode {
+            mode if crate::fs::permissions::posix::sticky(mode) => 0xf11,
+            0xfff if vfs::protected::shared_windows(&path) => 0xf11,
+            mode => mode,
+        }
     };
-    vfs::windows_shared::protect(&path, st.uid, mode).map_err(code)?;
+    if !ask {
+        vfs::windows_shared::protect(&path, st.uid, mode).map_err(code)?;
+    }
     Ok(1)
 }
 

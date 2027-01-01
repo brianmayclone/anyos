@@ -108,7 +108,7 @@ pub(crate) const PAGE_WRITABLE: u64 = 1 << 1;
 pub(crate) const PAGE_USER: u64 = 1 << 2;
 /// Page table entry flag: Page-level Write-Through.
 /// With PAT1 reprogrammed to WC, PWT=1 selects Write-Combining.
-const PAGE_PWT: u64 = 1 << 3;
+pub(crate) const PAGE_PWT: u64 = 1 << 3;
 /// Page directory/table flag: leaf entry maps a huge page.
 const PAGE_HUGE: u64 = 1 << 7;
 
@@ -607,6 +607,16 @@ pub(crate) fn map_device_page(virt: VirtAddr, phys: PhysAddr, write: bool, cachi
 /// Remove a driver's pages from any address space that the caller keeps
 /// alive. Returns whether there were any, the caller then has to flush.
 pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
+    change_device_pages(pd, start, end, None)
+}
+/// The same, but the program sees `instead` in the place of each page, with the same
+/// rights. That page is ordinary memory which stays for ever.
+pub(crate) fn replace_device_pages(pd: PhysAddr, start: u64, end: u64, instead: PhysAddr) -> bool {
+    change_device_pages(pd, start, end, Some(instead))
+}
+fn change_device_pages(pd: PhysAddr, start: u64, end: u64, instead: Option<PhysAddr>) -> bool {
+    // Bit 7 of an entry for 4 KiB chooses the kind of caching, as the two others.
+    const CACHING: u64 = PAGE_PWT | 1 << 4 | 1 << 7;
     let saved = lock_page_table_mutation();
     let mut removed = false;
     let mut addr = start;
@@ -620,7 +630,8 @@ pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
             entry = unsafe { slot.read_volatile() };
             if shift == 12 {
                 if entry & PAGE_PRESENT != 0 && entry & PTE_PRIVATE_DEVICE != 0 {
-                    unsafe { slot.write_volatile(0) };
+                    let next = instead.map_or(0, |p| entry & !(ADDR_MASK | CACHING) | p.as_u64());
+                    unsafe { slot.write_volatile(next) };
                     removed = true;
                 }
                 addr += FRAME_SIZE as u64;
@@ -1891,7 +1902,8 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         return None;
     }
     let mut result = None;
-    let native = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AnyOs;
+    use crate::task::abi::AbiPersonality::{AnyOs, WindowsI386, WindowsX86_64};
+    let own_table = matches!(crate::task::scheduler::current_thread_abi(), AnyOs | WindowsI386 | WindowsX86_64);
     super::vma::with_area(pd, addr, |maps, reserved| {
         let i = maps.regions.partition_point(|m| m.end <= addr);
         let shared = match maps.regions.get(i).filter(|m| m.start <= addr) {
@@ -1901,9 +1913,9 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
                 }
                 Some(m.shared)
             }
-            // Native programs: the entry itself tells what kind of page it is.
+            // Native and Windows programs: the entry itself tells what kind of page it is.
             // Those from the graphics service are shared.
-            None if reserved && native => None,
+            None if reserved && own_table => None,
             None => return,
         };
         let saved = lock_page_table_mutation();

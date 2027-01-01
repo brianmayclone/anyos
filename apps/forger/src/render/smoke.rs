@@ -163,12 +163,13 @@ impl Smoke {
                 let vel = [-x * 0.9, 0.7 + tall * 1.3, -z * 0.9];
                 self.tongues.push(Puff { pos: add(foot, [x, 0.0, z]), vel, age: 0.0, life: 0.3 + 0.45 * tall, size: 0.09 + half * 0.55 * tall, grows: 0.0, light: HOT, dense: 0.72, calm: false });
             }
-            if self.random.unit() < dt * rate * 0.09 && self.tongues.len() < TONGUES {
+            if self.random.unit() < dt * rate * if half > 0.035 { 0.09 } else { 0.02 } && self.tongues.len() < TONGUES {
                 // A spark.
                 let vel = add([wind[0] * 0.5, 2.2 + size, wind[1] * 0.5], self.random.vector(0.8));
                 self.tongues.push(Puff { pos: add(foot, [0.0, 0.4, 0.0]), vel, age: 0.0, life: 1.3, size: 0.016, grows: 0.0, light: HOT, dense: 1.0, calm: false });
             }
-            if self.random.unit() < dt * (rate * 0.14).min(2.4) * size {
+            // A torch or a burner hardly smokes.
+            if half > 0.035 && self.random.unit() < dt * (rate * 0.14).min(2.4) * size {
                 self.puff(add(foot, [0.0, 0.7 + size * 0.5, 0.0]), [wind[0] * 0.3, 1.5, wind[1] * 0.3], 3.6, 0.16 + half * 0.2, 0.5 + half * 0.4, 0.3, 0.3 + half * 0.2);
             }
         }

@@ -13,6 +13,9 @@ use super::{is_compositor, is_display_owner, COMPOSITOR_PD, COMPOSITOR_TID, DISP
 
 use core::sync::atomic::Ordering;
 
+#[cfg(target_arch = "x86_64")]
+mod outputs;
+
 // Only expose elapsed time to the system scheduler. No input data is retained.
 static LAST_DESKTOP_INPUT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -229,6 +232,16 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn notify_resolution_changed(width: u32, height: u32, managed: bool) {
+    notify_mode(width, height, managed, false);
+}
+/// Another driver shows the desktop, perhaps in the same size. Every mapping of
+/// the picture is new. Called by a thread of the kernel.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn notify_new_card(width: u32, height: u32) {
+    notify_mode(width, height, false, true);
+}
+#[cfg(target_arch = "x86_64")]
+fn notify_mode(width: u32, height: u32, managed: bool, new_card: bool) {
     #[cfg(target_arch = "x86_64")]
     cover_new_mode();
     // Update kernel-side cursor bounds for the new resolution
@@ -243,7 +256,7 @@ pub(crate) fn notify_resolution_changed(width: u32, height: u32, managed: bool) 
         width,
         height,
         managed as u32, // LayoutApplied owns the compositor remap.
-        0,
+        new_card as u32,
     ));
 }
 
@@ -579,7 +592,8 @@ pub fn sys_map_framebuffer(out_info_ptr: u64) -> u32 {
     let Some(Some((mode, fb_phys, retired, changed))) = crate::drivers::gpu::with_gpu(|g| {
         let mode = g.get_mode();
         let (_, height, pitch, _) = mode;
-        let size = (height as usize).checked_mul(pitch as usize)?;
+        let frames = if g.scanout_page().is_some() { 2 } else { 1 };
+        let size = (height as usize).checked_mul(pitch as usize)?.checked_mul(frames)?;
         if size == 0 || size > 0x0400_0000 {
             return None;
         }
@@ -716,6 +730,9 @@ pub fn sys_gpu_command(cmd_buf_ptr: u64, cmd_count: u32) -> u32 {
     if count == 1 && raw[32..36] == 1u32.to_le_bytes() {
         let cmd: [u32; 9] =
             core::array::from_fn(|i| u32::from_le_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap()));
+        if cmd[0] == 7 {
+            return crate::drivers::gpu::try_select_page(cmd[1], cmd[2], cmd[3]) as u32;
+        }
         if matches!(cmd[0], 2 | 3) {
             return crate::drivers::gpu::try_scanout_blit(cmd);
         }
@@ -1302,10 +1319,11 @@ pub(super) fn capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> Resu
             // temporary mapping supervisor-only and remove it on every exit.
             let pages = g.framebuffer_pages();
             let count = (height as usize * pitch as usize).div_ceil(4096);
-            if pages.len() < count { return 1; }
+            let start = g.scanout_page().unwrap_or(0) as usize * count;
+            let Some(pages) = pages.get(start..start + count) else { return 1 };
             let address = |i: usize| VirtAddr::new(0x3000_0000 + (i * 4096) as u64);
             let mut mapped = 0;
-            for &page in &pages[..count] {
+            for &page in pages {
                 let v = address(mapped);
                 if virtual_mem::virt_to_phys(v).is_some()
                     || !virtual_mem::map_page(v, PhysAddr::new(page), 1) {
@@ -1463,7 +1481,8 @@ pub fn sys_vram_map(target_tid: u32, vram_offset: u32, num_bytes: u32) -> u32 {
 ///
 /// (0, 0) releases the previous registration before its pages can be freed.
 /// (0, size) returns 1 for matching off-screen RAM, 2 for a matching live
-/// firmware aperture requiring no update commands, 0 otherwise.
+/// firmware aperture requiring no update commands, 3 + visible page for
+/// paired scanout mappings, 0 otherwise.
 /// (ptr, size) registers an actual DMA buffer. Register and release return
 /// 0 on success and u32::MAX on failure.
 #[cfg(target_arch = "x86_64")]
@@ -1477,16 +1496,19 @@ pub fn sys_gpu_register_backbuffer(buf_ptr: u64, buf_size: u32) -> u32 {
             _ => u32::MAX,
         };
     }
-    let Some((packed_size, direct, live)) = crate::drivers::gpu::with_gpu(|g| {
+    let Some((packed_size, direct, live, page)) = crate::drivers::gpu::with_gpu(|g| {
         let (w, h, pitch, _) = g.get_mode();
         let size = w.checked_mul(4).and_then(|row| row.checked_mul(h));
         let direct = g.supports_direct_scanout() && w.checked_mul(4) == Some(pitch);
         let live = g.live_scanout() && pitch.checked_mul(h) == Some(buf_size);
-        (size, direct, live)
+        (size, direct, live, g.scanout_page().filter(|_| pitch.checked_mul(h) == Some(buf_size)))
     }) else {
         return u32::MAX;
     };
     if buf_ptr == 0 {
+        if let Some(front) = page {
+            return 3 + front;
+        }
         if live {
             return 2;
         }
@@ -1722,7 +1744,8 @@ pub fn sys_gpu_venus(operation: u64, index: u64) -> u32 {
 /// 6 = Venus protocol capset, 7 = physical device records (both accept
 /// a 256 byte buffer and return bytes written or zero).
 /// 8 | (index << 16) = PCI adapter inventory, 9 = select a renderer for
-/// this process before creating any contexts (dst = BDF or AUTO, len = 0).
+/// this process before creating any contexts (dst = BDF or AUTO, len = 0),
+/// 12 = the user's card for all programs (dst = packed card or 0, len = 0).
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     use crate::drivers::gpu::adapters;
@@ -1738,6 +1761,13 @@ pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     }
     if query_type == SELECT {
         return (len == 0 && adapters::select(dst)) as u32;
+    }
+    if query_type == libgpu_abi::adapter::PREFER {
+        let allowed = len == 0 && is_compositor();
+        if allowed {
+            adapters::prefer(dst);
+        }
+        return allowed as u32;
     }
     if query_type & 0xffff == STATS {
         let size = core::mem::size_of::<Stats>();
@@ -2256,11 +2286,7 @@ pub fn sys_gpu_3d_resource_destroy(_resource_id: u32) -> u32 {
 
 /// Wire format for SYS_DISPLAY_LIST entries.
 ///
-/// 64 bytes per output, fixed layout — keeps userspace marshalling
-/// trivial and the syscall ABI versionable. Mirrors the kernel
-/// `OutputInfo` struct minus the variable-length mode list (which is
-/// queried separately in a future SYS_DISPLAY_MODES syscall to keep the
-/// per-call buffer bounded).
+/// 72 bytes per output on x86-64. Mode lists use SYS_DISPLAY_MODES.
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct DisplayInfoFfi {
@@ -2273,12 +2299,23 @@ pub struct DisplayInfoFfi {
     pub refresh_mhz: u32,    // 24
     pub bpp: u32,            // 28
     pub physical_mm: u32,    // 32  (low u16 = width mm, high u16 = height mm)
-    pub edid_hash: u64,      // 36
-    pub manufacturer: u32,   // 44  (4 ASCII bytes, null-terminated)
-    pub flags: u32,          // 48  (bit 0 = primary, bit 1 = mirror)
-    pub mirror_of: u32,      // 52  (0xFFFFFFFF = none)
-    pub _reserved: [u32; 2], // 56..64
+    pub edid_hash: u64,      // 40 (live settings key)
+    pub manufacturer: u32,   // 48  (4 ASCII bytes, null-terminated)
+    pub flags: u32,          // 52  (bit 0 = primary, bit 1 = mirror)
+    pub mirror_of: u32,      // 56  (0xFFFFFFFF = none)
+    pub _reserved: [u32; 2], // 60, 64 (original EDID hash, low word first)
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    assert!(size_of::<DisplayInfoFfi>() == 72);
+    assert!(offset_of!(DisplayInfoFfi, edid_hash) == 40);
+    assert!(offset_of!(DisplayInfoFfi, manufacturer) == 48);
+    assert!(offset_of!(DisplayInfoFfi, flags) == 52);
+    assert!(offset_of!(DisplayInfoFfi, mirror_of) == 56);
+    assert!(offset_of!(DisplayInfoFfi, _reserved) == 60);
+};
 
 /// Wire format for SYS_DISPLAY_SET_LAYOUT entries (36 bytes each).
 #[repr(C)]
@@ -2337,59 +2374,7 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
     let entry_size = core::mem::size_of::<DisplayInfoFfi>();
     // Build entries in a kernel-side Vec, then copy out via the
     // mapping-validated helper.
-    let result = crate::drivers::gpu::with_gpu(|g| {
-        let total = g.display_count().min(buf_count) as u32;
-        let mut entries: alloc::vec::Vec<DisplayInfoFfi> =
-            alloc::vec![DisplayInfoFfi::default(); total as usize];
-        for i in 0..total {
-            let info = match g.output_info(i) {
-                Some(v) => v,
-                None => continue,
-            };
-            let mut e = DisplayInfoFfi::default();
-            e.id = info.id;
-            if i == crate::drivers::gpu::PRIMARY_OUTPUT.load(Ordering::Relaxed) {
-                e.flags |= 1;
-            }
-            e.connected = if info.connected { 1 } else { 0 };
-            if let Some(m) = info.current_mode {
-                e.current_w = m.width;
-                e.current_h = m.height;
-                e.refresh_mhz = m.refresh_mhz;
-                e.bpp = m.bpp as u32;
-            }
-            if let Some(m) = info.preferred_mode {
-                e.preferred_w = m.width;
-                e.preferred_h = m.height;
-                if e.refresh_mhz == 0 {
-                    e.refresh_mhz = m.refresh_mhz;
-                }
-            }
-            e.physical_mm = (info.physical_mm.0 as u32) | ((info.physical_mm.1 as u32) << 16);
-            // A virtual connector can lack EDID entirely. Give it a stable
-            // key across mode changes so displayd can persist its settings.
-            e.edid_hash = if info.edid_hash == 0 && info.connected {
-                let key = crate::drivers::gpu::output::edid_hash(g.name().as_bytes());
-                (key & !0xff) | 0x80 | i as u64
-            } else {
-                info.edid_hash
-            };
-            if info.connected {
-                e.edid_hash = crate::drivers::gpu::output::settings_key(e.edid_hash, info.id, |key| {
-                    entries[..i as usize].iter().any(|old| old.connected != 0 && old.edid_hash == key)
-                });
-            }
-            e.manufacturer = u32::from_le_bytes(info.manufacturer);
-            if let Some(target) = info.mirror_of {
-                e.flags |= 2;
-                e.mirror_of = target;
-            } else {
-                e.mirror_of = u32::MAX;
-            }
-            entries[i as usize] = e;
-        }
-        entries
-    });
+    let result = crate::drivers::gpu::with_gpu(|g| outputs::snapshot(g, buf_count));
     let entries = match result {
         Some(v) => v,
         None => return u32::MAX,
@@ -2561,12 +2546,18 @@ pub fn sys_display_map_fb(output_id: u32, out_info_ptr: u64) -> u32 {
     // hasn't been initialized yet or this scanout was disabled in the cold-boot
     // layout — either way map_fb must fail rather than try to allocate phys
     // pages now under user CR3 (which only identity-maps the first 64 MiB).
-    let mode = crate::drivers::gpu::with_gpu(|g| g.mode_for_output(output_id)).flatten();
+    // A mirror shows the image of its source, which is mapped already.
+    let mode = crate::drivers::gpu::with_gpu(|g| {
+        if g.output_info(output_id)?.mirror_of.is_some() {
+            return None;
+        }
+        g.mode_for_output(output_id)
+    }).flatten();
     let (width, height, pitch, fb_phys) = match mode {
         Some(m) => m,
         None => {
             crate::serial_println!(
-                "[!] sys_display_map_fb: output {} has no active mode (set at boot only)",
+                "[!] sys_display_map_fb: output {} has no image of its own",
                 output_id
             );
             return u32::MAX;
@@ -2585,8 +2576,12 @@ pub fn sys_display_map_fb(output_id: u32, out_info_ptr: u64) -> u32 {
             fb_user_base + (i * crate::memory::FRAME_SIZE) as u64,
         );
         let flags = 0x0F | crate::memory::virtual_mem::PTE_VRAM;
-        crate::memory::virtual_mem::map_page(virt_addr, phys_addr, flags);
+        if !crate::memory::virtual_mem::map_page(virt_addr, phys_addr, flags) {
+            return u32::MAX;
+        }
     }
+    // Other compositor threads may retain translations of an earlier image.
+    crate::memory::virtual_mem::flush_user_translations();
     if out_info_ptr != 0 {
         let mut out = [0u8; 16];
         out[0..4].copy_from_slice(&(fb_user_base as u32).to_le_bytes());

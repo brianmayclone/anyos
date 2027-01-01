@@ -1003,7 +1003,7 @@ impl Dom {
 
     /// Width in CSS pixels that the page announces for an image.
     fn source_size(&self, id: NodeId) -> i32 {
-        crate::css::source_size(self.attr(id, "sizes").unwrap_or(""), self.viewport)
+        crate::css::source_size(self.attr(id, "sizes").unwrap_or(""), self.viewport, self.scale_percent)
     }
 
     pub(crate) fn requested_image_source(&self, id: NodeId) -> Option<ImageSource<'_>> {
@@ -1036,7 +1036,7 @@ impl Dom {
                         continue;
                     }
                     if self.attr(child_id, "media").is_some_and(|media| {
-                        !crate::css::MediaQuery::parse(media).matches(self.viewport.0, self.viewport.1)
+                        !crate::css::MediaQuery::parse(media).matches_scaled(self.viewport.0, self.viewport.1, self.scale_percent)
                     }) {
                         continue;
                     }
@@ -1610,6 +1610,13 @@ impl ValidationResult {
 /// Works for `<input>`, `<select>`, and `<textarea>` elements.
 /// Uses only DOM attributes — does not need layout or renderer state.
 pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
+    validate_with_attrs(dom, node_id, |key| dom.attr(node_id, key))
+}
+
+/// Selector queries can see mutations that have not yet reached the DOM.
+pub(crate) fn validate_with_attrs<'a>(
+    dom: &Dom, node_id: NodeId, attr: impl Fn(&str) -> Option<&'a str>,
+) -> ValidationResult {
     let mut r = ValidationResult::default();
     let tag = dom.tag(node_id);
     let is_input = tag == Some(Tag::Input);
@@ -1619,12 +1626,18 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
         return r;
     }
 
-    let value = dom.attr(node_id, "value").unwrap_or("");
+    let value = attr("value").unwrap_or("");
     let input_type = if is_input {
-        dom.attr(node_id, "type").unwrap_or("text")
+        attr("type").unwrap_or("text")
     } else {
         ""
     };
+
+    let email = input_type.eq_ignore_ascii_case("email");
+    let multiple = email && attr("multiple").is_some();
+    let value = if email { trim_address(value) } else { value };
+    let entries = || value.split(move |ch| multiple && ch == ',')
+        .map(move |part| if multiple { trim_address(part) } else { part });
 
     // Skip validation for hidden, submit, reset, button, image types.
     match input_type {
@@ -1632,34 +1645,34 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
         _ => {}
     }
 
-    let is_required = dom.attr(node_id, "required").is_some();
-    let is_disabled = dom.attr(node_id, "disabled").is_some();
+    let is_required = attr("required").is_some();
+    let is_disabled = attr("disabled").is_some();
 
     // Disabled controls are barred from constraint validation (§4.10.21.3).
     if is_disabled {
         return r;
     }
-    if is_select && dom.attr(node_id, "multiple").is_none() {
+    if is_select && attr("multiple").is_none() {
         if !is_required { return r; }
         r.value_missing = dom.select_value_missing(node_id);
         return r;
     }
     // Readonly controls skip most validation but not valueMissing.
-    let is_readonly = dom.attr(node_id, "readonly").is_some();
+    let is_readonly = attr("readonly").is_some();
 
     // ── valueMissing (§4.10.21.4.2) ──
     if is_required && value.is_empty() {
         if is_input {
             match input_type {
                 "checkbox" => {
-                    if dom.attr(node_id, "checked").is_none() {
+                    if attr("checked").is_none() {
                         r.value_missing = true;
                     }
                 }
                 "radio" => {
                     // Radio: at least one in the group must be checked.
                     // Simplified: check this one.
-                    if dom.attr(node_id, "checked").is_none() {
+                    if attr("checked").is_none() {
                         r.value_missing = true;
                     }
                 }
@@ -1690,16 +1703,14 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
         if is_textarea && !is_readonly {
             let text = dom.text_content(node_id);
             let len = text.len();
-            if let Some(ml) = dom
-                .attr(node_id, "maxlength")
+            if let Some(ml) = attr("maxlength")
                 .and_then(|s| s.parse::<usize>().ok())
             {
                 if len > ml {
                     r.too_long = true;
                 }
             }
-            if let Some(ml) = dom
-                .attr(node_id, "minlength")
+            if let Some(ml) = attr("minlength")
                 .and_then(|s| s.parse::<usize>().ok())
             {
                 if len > 0 && len < ml {
@@ -1711,36 +1722,23 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
     }
 
     // ── typeMismatch (§4.10.21.4.3) ──
-    match input_type {
-        "email" => {
-            // Simplified email validation: must contain @ with non-empty parts.
-            let is_multiple = dom.attr(node_id, "multiple").is_some();
-            if is_multiple {
-                for part in value.split(',') {
-                    let trimmed = part.trim();
-                    if !trimmed.is_empty() && !is_valid_email(trimmed) {
-                        r.type_mismatch = true;
-                        break;
-                    }
-                }
-            } else if !is_valid_email(value) {
-                r.type_mismatch = true;
-            }
-        }
-        "url" => {
-            // Must have a scheme (simplified: starts with a letter followed by ://).
-            if !is_valid_url(value) {
-                r.type_mismatch = true;
-            }
-        }
-        _ => {}
+    if email {
+        r.type_mismatch = entries().any(|entry| !is_valid_email(entry));
+    } else if input_type.eq_ignore_ascii_case("url") {
+        r.type_mismatch = !is_valid_url(value);
     }
 
-    // ── patternMismatch (§4.10.21.4.4) ──
-    if !is_readonly {
-        if let Some(pattern) = dom.attr(node_id, "pattern") {
-            if !pattern.is_empty() && !simple_pattern_match(value, pattern) {
-                r.pattern_mismatch = true;
+    // Use the same whole-value regular expression as the script validity API.
+    // An empty pattern rejects nonempty entries. Invalid expressions are ignored.
+    if !is_readonly && ["text", "search", "tel", "url", "email", "password"]
+        .iter().any(|kind| input_type.eq_ignore_ascii_case(kind))
+    {
+        if let Some(pattern) = attr("pattern") {
+            // Grouping can accidentally balance unmatched parentheses in the source.
+            if let Ok(re) = libjs::regexp::Regex::new(pattern, "v")
+                .and_then(|_| libjs::regexp::Regex::new(&alloc::format!("^(?:{pattern})$"), "v"))
+            {
+                r.pattern_mismatch = entries().any(|entry| !entry.is_empty() && !re.test(entry, 0));
             }
         }
     }
@@ -1748,16 +1746,14 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
     // ── tooLong / tooShort (§4.10.21.4.5–6) ──
     if !is_readonly {
         let char_len = value.len(); // Simplified: byte length (close enough for ASCII).
-        if let Some(ml) = dom
-            .attr(node_id, "maxlength")
+        if let Some(ml) = attr("maxlength")
             .and_then(|s| s.parse::<usize>().ok())
         {
             if char_len > ml {
                 r.too_long = true;
             }
         }
-        if let Some(ml) = dom
-            .attr(node_id, "minlength")
+        if let Some(ml) = attr("minlength")
             .and_then(|s| s.parse::<usize>().ok())
         {
             if char_len > 0 && char_len < ml {
@@ -1770,14 +1766,14 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
     match input_type {
         "number" | "range" => {
             if let Ok(v) = value.parse::<f64>() {
-                if let Some(min_s) = dom.attr(node_id, "min") {
+                if let Some(min_s) = attr("min") {
                     if let Ok(min_v) = min_s.parse::<f64>() {
                         if v < min_v {
                             r.range_underflow = true;
                         }
                     }
                 }
-                if let Some(max_s) = dom.attr(node_id, "max") {
+                if let Some(max_s) = attr("max") {
                     if let Ok(max_v) = max_s.parse::<f64>() {
                         if v > max_v {
                             r.range_overflow = true;
@@ -1790,12 +1786,12 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
         }
         "date" | "month" | "week" | "time" | "datetime-local" => {
             // Date/time range: compare as strings (ISO 8601 sorts lexicographically).
-            if let Some(min_s) = dom.attr(node_id, "min") {
+            if let Some(min_s) = attr("min") {
                 if !min_s.is_empty() && value < min_s {
                     r.range_underflow = true;
                 }
             }
-            if let Some(max_s) = dom.attr(node_id, "max") {
+            if let Some(max_s) = attr("max") {
                 if !max_s.is_empty() && value > max_s {
                     r.range_overflow = true;
                 }
@@ -1806,12 +1802,11 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
 
     // ── stepMismatch (§4.10.21.4.9) ──
     if matches!(input_type, "number" | "range") {
-        if let Some(step_s) = dom.attr(node_id, "step") {
+        if let Some(step_s) = attr("step") {
             if step_s != "any" {
                 if let (Ok(v), Ok(step)) = (value.parse::<f64>(), step_s.parse::<f64>()) {
                     if step > 0.0 {
-                        let min_v: f64 = dom
-                            .attr(node_id, "min")
+                        let min_v: f64 = attr("min")
                             .and_then(|s| s.parse().ok())
                             .unwrap_or(0.0);
                         let diff = v - min_v;
@@ -1830,15 +1825,19 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
     r
 }
 
-/// Simplified email validation: local@domain, no empty parts.
+fn trim_address(value: &str) -> &str {
+    value.trim_matches([' ', '\t', '\n', '\r', '\x0c'])
+}
+
 fn is_valid_email(s: &str) -> bool {
-    let at_pos = match s.find('@') {
-        Some(p) => p,
-        None => return false,
-    };
-    let local = &s[..at_pos];
-    let domain = &s[at_pos + 1..];
-    !local.is_empty() && !domain.is_empty() && domain.contains('.')
+    let Some((local, domain)) = s.split_once('@') else { return false };
+    !local.is_empty()
+        && local.bytes().all(|c| c.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&c))
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-') && !label.ends_with('-')
+                && label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
 }
 
 /// Simplified URL validation: must start with a scheme followed by ://.
@@ -1854,50 +1853,6 @@ fn is_valid_url(s: &str) -> bool {
         }
     }
     false
-}
-
-/// Simplified regex-free pattern matching.
-/// Returns true if the entire value matches the pattern.
-/// Supports: `.` (any char), `*` (zero or more of preceding), `+` (one or more),
-/// `?` (optional), `[abc]` (character class), `[a-z]` (ranges), `^`/`$` (anchored).
-/// For full regex support, a proper regex engine would be needed.
-/// This is a best-effort implementation that handles common form patterns.
-fn simple_pattern_match(value: &str, pattern: &str) -> bool {
-    // Per HTML spec, the pattern is anchored: it must match the entire value.
-    // Wrap in ^(pattern)$ for full-match semantics.
-    // For common patterns like `[0-9]+`, `\d+`, `[a-zA-Z]+`, `.+` this works.
-    // Fallback: if pattern contains complex regex, accept the value.
-    let vb = value.as_bytes();
-    let pb = pattern.as_bytes();
-
-    // Fast path: literal string match (no regex metacharacters).
-    let has_meta = pb.iter().any(|&b| {
-        matches!(
-            b,
-            b'.' | b'*'
-                | b'+'
-                | b'?'
-                | b'['
-                | b']'
-                | b'('
-                | b')'
-                | b'|'
-                | b'{'
-                | b'}'
-                | b'\\'
-                | b'^'
-                | b'$'
-        )
-    });
-    if !has_meta {
-        return value == pattern;
-    }
-
-    // For patterns that are just character classes like [0-9]+, [a-zA-Z0-9]+, .+, .*, etc.,
-    // do a simplified match.
-    // Full regex would be ideal but in no_std we do best-effort.
-    // Accept the value if we can't parse the pattern (avoid false :invalid).
-    true
 }
 
 /// no_std-friendly floor approximation for f64.

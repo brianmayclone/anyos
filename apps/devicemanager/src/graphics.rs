@@ -1,6 +1,6 @@
 //! Present the kernel's single graphics trial. Cancellation refers to the
 //! displayed request, even if the device disappears before confirmation.
-use super::{model::Hardware, stayed, t, Class, Manager, Node};
+use super::{model::Hardware, package, stayed, t, Class, Manager, Node};
 use alloc::{format, rc::Rc, string::String};
 use anyos_std::graphics_trial::{Always, State};
 use core::cell::RefCell;
@@ -45,6 +45,9 @@ fn always(m: &Manager) -> bool {
 }
 
 pub(super) fn describe(m: &Manager) -> Option<(&'static str, String)> {
+    if let Some(field) = package::describe(m) {
+        return Some(field);
+    }
     let choice = choice(m);
     m.graphics.set_visible(choice.is_some());
     let key = t("Intel driver", "Intel-Treiber");
@@ -115,6 +118,9 @@ pub(super) fn connect(state: &Rc<RefCell<Manager>>) {
     let button = state.borrow().graphics;
     let state = state.clone();
     button.on_click(move |_| {
+        if package::click(&state) {
+            return;
+        }
         let m = state.borrow();
         let Some(([bus, slot, function], mode)) = choice(&m) else {
             return;

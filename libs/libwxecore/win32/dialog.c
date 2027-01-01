@@ -70,6 +70,7 @@ int WIN(MapDialogRect, 8) MapDialogRect(u32 hwnd, int *rect) {
 }
 static u32 class_atom;
 #include "class_storage.h"
+#include "static_box.h"
 _Static_assert(sizeof(Extended) == 48, "WNDCLASSEXW");
 static u32 WxeWindowClassAtom(u32 h, int kind) { return wxe_call(0x14f, h, kind, 0, 0); }
 static u16 WxeLookupClassW(const u16 *key, Handle instance) {
@@ -189,6 +190,8 @@ void wxe_child_layer(uintptr_t, int); // sibling_layer.h
 u32 wxe_make_carrier(u32 parent, u32 style); // carrier32.h
 void wxe_drop_carrier(u32), wxe_keep_carrier(u32 h, u32 carrier);
 u32 wxe_named_parent(u32);
+int wxe_peer_window(u32), wxe_peer_place(u32, const void *, u32); // foreign32.h
+u32 wxe_peer_parent(u32), wxe_foreign_container(u32);
 static void order_new(u32 h, u32 style) {
     if (wxe_starts_behind(h, style) && wxe_call12(0x128, h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS, 0, 0, 0, 0, 0))
         wxe_child_layer(h, 0);
@@ -209,7 +212,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     u16 key[256];
     if (cls == LISTBOX_ATOM) cls = wide ? U(L"ListBox") : U("ListBox");
     if (cls == SCROLLBAR_ATOM) cls = wide ? U(L"ScrollBar") : U("ScrollBar");
-    if (!(style & 0x40000000) && builtin_index(cls, wide) == 2) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
+    if (builtin_index(cls, wide) == 2 && own_static_box(style, PTR(title), wide)) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
     int text = cls >= 65536 && copy_name(key, cls, wide);
     if (text) wxe_classic_class(key);
     u32 derived = builtin_index(cls, wide) < 0 ? WxeLookupClassW(text ? key : PTR(cls), instance) - 0xc000u : UINT32_MAX;
@@ -501,7 +504,7 @@ int __stdcall IsWindowEnabled(u32);
 int wxe_startup_show(u32 style, int mode);
 void wxe_apply_style(u32); // window_style32.h
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
-    if (hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
+    if ((hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) || wxe_peer_window(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
     show = wxe_startup_show(GetWindowLongW(hwnd, -16), show);
     if (show && hwnd < 0x40000000) wxe_apply_style(hwnd);
     int before = wxe_call(0x117, hwnd, show, 0, 0);
@@ -595,11 +598,14 @@ u32 WIN(FindWindowW, 8) FindWindowW(u32 cls, u32 title) { return wxe_call(0x167,
 u32 WIN(FindWindowA, 8) FindWindowA(u32 cls, u32 title) { return wxe_call(0x168, cls, title, 0, 0); }
 u32 WIN(GetTopWindow, 4) GetTopWindow(u32 hwnd) { return wxe_call(0x161, hwnd, 0, 0, 0); }
 int wxe_departing(uintptr_t);
+u32 wxe_key_root(u32);
 uintptr_t __stdcall GetAncestor(uintptr_t, u32);
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     Session *s = dialog_for(hwnd);
     if (s && s->owner) return s->owner;
-    u32 parent = wxe_named_parent(hwnd);
+    u32 parent = wxe_foreign_container(hwnd);
+    if (!parent) parent = wxe_peer_parent(hwnd);
+    if (!parent) parent = wxe_named_parent(hwnd);
     if (!parent) parent = wxe_call(0x12c, hwnd, 0, 0, 0);
     if (!parent && wxe_departing(hwnd)) {
         parent = GetAncestor(hwnd, 1); // GA_PARENT
@@ -633,6 +639,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w,
     // The kernel moves top-level windows for every thread.
     if ((hwnd >= 0x40000000 || !(flags & 1)) && wxe_elsewhere(hwnd))
         return SendMessageW(hwnd, PLACE_WINDOW, 0, U(&p));
+    if (wxe_peer_window(hwnd)) return wxe_peer_place(hwnd, &p, flags);
     DialogProc proc = wxe_own_proc(hwnd);
     if (proc && !(flags & 0x400)) { // SWP_NOSENDCHANGING
         proc(hwnd, 0x46, 0, U(&p));
@@ -917,53 +924,12 @@ static void first_shown(Session *s, u32 window, u32 x, u32 y) {
     if (!s->done) tell(window, 3, 0, (u16)x | (u32)(u16)y << 16);
 }
 
-u32 __stdcall CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
-
-u32 __stdcall CreateCompatibleDC(u32);
-u32 __stdcall SelectObject(u32, u32);
-int __stdcall GetTextExtentPoint32W(u32, const u16 *, int, int *);
-int __stdcall DeleteDC(u32);
-
-static int face_is(const u16 *face, const u16 *lower) {
-    while (*lower && (*face | 32) == *lower) { ++face; ++lower; }
-    return !*face && !*lower;
-}
-
-static void measure_units(u32 font, int *ux, int *uy) {
-    static const u16 alphabet[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    u32 dc = CreateCompatibleDC(0);
-    if (!dc) return;
-    int size[2];
-    if (SelectObject(dc, font) && GetTextExtentPoint32W(dc, alphabet, 52, size) &&
-        size[0] >= 26 && size[1] > 0) {
-        // Horizontal units are quarters of the rounded alphabet average.
-        // Session stores both axes in eighths.
-        *ux = 2 * ((size[0] / 26 + 1) / 2);
-        *uy = size[1];
-    }
-    DeleteDC(dc);
-}
+#include "dialog_units.h"
 
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
-    int dpi = GetDpiForSystem();
-    if (!dpi) dpi = 96;
-    // Keep eighths on both axes. Legacy MS Sans Serif at 8 pt has a
-    // 6 x 13 dialog base, unlike the default 8 x 16 fixed-width face.
-    int ux = MulDiv(t->font * 2, dpi, 96), uy = ux;
-    if (t->frame.style & 0x40) {
-        s->font = CreateFontW(-MulDiv(t->font, dpi, 72), 0, 0, 0, t->weight, t->italic,
-                              0, 0, t->charset, 0, 0, 0, 0, t->face ? t->face : L"MS Shell Dlg");
-        if (!s->font) return -1;
-        // Preserve the two legacy 8 pt raster layouts when GDI substitutes
-        // an outline font for the requested face.
-        const u16 *face = t->face ? t->face : L"MS Shell Dlg";
-        if (t->font == 8 && face_is(face, L"ms sans serif")) {
-            ux = 2 * MulDiv(6, dpi, 96);
-            uy = MulDiv(13, dpi, 96);
-        } else if (t->font != 8 || !face_is(face, L"ms shell dlg")) {
-            measure_units(s->font, &ux, &uy);
-        }
-    }
+    int ux, uy;
+    s->font = dialog_units(t, s->parent, &ux, &uy);
+    if ((t->frame.style & 0x40) && !s->font) return -1;
     s->unit_x = ux;
     s->unit_y = uy;
     Item *f = &t->frame;
@@ -1335,6 +1301,12 @@ int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
     if (!msg || (msg[1] != 0x100 && msg[1] != 0x104))
         return 0;
     uint64_t wide[6] = {msg[0], msg[1], msg[2], msg[3], 0, 0};
+    if (wxe_call(0x12e, U(wide), 0, 0, 0)) return 1;
+    // key_target.h passed the key on to a field. Its character is waiting under
+    // the address of the top-level window.
+    const u32 root = wxe_key_root(msg[0]);
+    if (!root) return 0;
+    wide[0] = root;
     return wxe_call(0x12e, U(wide), 0, 0, 0);
 }
 

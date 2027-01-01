@@ -194,21 +194,23 @@ impl Shell {
     pub(crate) fn submit(
         &mut self,
         buf: &mut TerminalBuffer,
+        heredoc: Option<Vec<u8>>,
     ) -> (bool, Option<ForegroundProcess>, Option<String>) {
-        self.submit_with_newline(buf, true)
+        self.submit_with_newline(buf, heredoc.is_none(), heredoc)
     }
 
     fn submit_with_newline(
         &mut self,
         buf: &mut TerminalBuffer,
         echo_newline: bool,
+        heredoc: Option<Vec<u8>>,
     ) -> (bool, Option<ForegroundProcess>, Option<String>) {
         let raw_line = self.line.text.trim_matches(|c: char| c == ' ').to_string();
         if echo_newline {
             buf.write_char('\n');
         }
 
-        if !raw_line.is_empty() && !self.suppress_history {
+        if heredoc.is_none() && !raw_line.is_empty() && !self.suppress_history {
             self.history.push(&raw_line);
             self.history.save();
         }
@@ -220,6 +222,10 @@ impl Shell {
             return (true, None, None);
         }
 
+        if !self.enter_folder(&raw_line, buf) {
+            return (true, None, None);
+        }
+
         // Check for logical operators (&&, ||, ;)
         // Split and execute sequentially. If an external command is encountered,
         // save the remaining chain in pending_chain and return — poll_fg_processes
@@ -228,7 +234,7 @@ impl Shell {
             self.pending_chain.clear();
             // Feed the full chain into pending_chain and fall through to
             // resume_pending_chain() which will execute the first command.
-            self.pending_chain = chain;
+            self.pending_chain = libshellcommon::keep_blocks_whole(chain);
             return self.resume_pending_chain(buf);
         }
 
@@ -247,17 +253,21 @@ impl Shell {
         };
 
         // Parse input redirect (< file) first, then output redirects
-        let (expanded_line, input_redir) = parse_input_redirect(&expanded_line, &self.cwd);
+        let (expanded_line, background) = anyos_std::shell::split_background(&expanded_line);
+        let (expanded_line, mut input_redir) = parse_input_redirect(expanded_line, &self.cwd);
 
         // Parse output redirects
         let (line, mut redirect) = parse_redirects(&expanded_line, &self.cwd);
         substitution::show_errors(buf);
-        if let Err(path) = anyos_std::shell::open_redirect(&mut redirect) {
-            buf.current_fg = COLOR_FG;
-            buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
-            self.status = 1;
-            return (true, None, None);
-        }
+        let background_input = match anyos_std::shell::open_job_files(background, &line, &mut input_redir, &mut redirect) {
+            Ok(file) => file,
+            Err(path) => {
+                buf.current_fg = COLOR_FG;
+                buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
+                self.status = 1;
+                return (true, None, None);
+            }
+        };
 
         // If there's an output redirect, enable capture mode for builtins
         if redirect.as_ref().is_some_and(|r| !r.errors) {
@@ -284,13 +294,12 @@ impl Shell {
                 self.status = 1;
                 return (true, None, None);
             }
-            None => None,
+            None => heredoc,
         };
 
         let mut parts = line.splitn(2, ' ');
         let cmd = parts.next().unwrap_or("");
-        // Commands of the shell itself end at once, also with "&" behind them.
-        let (cmd_line, background) = anyos_std::shell::split_background(&line);
+        let cmd_line = line.as_str();
 
         // POSIX-style expansions: tilde (~) and glob (*, ?, [...]). Once for
         // the whole line, as `$(command)` runs here.
@@ -350,7 +359,7 @@ impl Shell {
                     let saved_cursor = self.line.cursor;
                     self.line.cursor_end();
                     self.status = before;
-                    let (cont, fg, su) = self.submit(buf);
+                    let (cont, fg, su) = self.submit(buf, None);
                     self.line.text = saved_input;
                     self.line.cursor = saved_cursor;
                     if !cont {
@@ -559,7 +568,9 @@ impl Shell {
                     // Only output for a file needs pipes, `poll_session` empties them.
                     let (mut pipe_id, mut stdin_pipe, mut output) = (0, 0, None);
                     let tid = if anyos_std::shell::is_app(&path) {
-                        process::launch_app(&path, full_args)
+                        process::launch_app_in(&self.cwd, &path, full_args)
+                    } else if background_input.is_some() {
+                        anyos_std::shell::spawn_background(&path, full_args, redirect.take(), background_input)
                     } else if redirect.is_some() {
                         pipe_id = anyos_std::shell::create_job_pipe();
                         stdin_pipe = anyos_std::shell::create_job_pipe();
@@ -603,7 +614,7 @@ impl Shell {
                     }
                 } else if anyos_std::shell::is_app(&path) {
                     // GUI app: launch via sessionhost, return prompt immediately (fire-and-forget)
-                    let tid = process::launch_app(&path, full_args);
+                    let tid = process::launch_app_in(&self.cwd, &path, full_args);
                     if tid == u32::MAX {
                         buf.current_fg = COLOR_FG;
                         buf.write_str(anyos_std::i18n::t("Unknown command: "));
@@ -768,7 +779,7 @@ impl Shell {
         let saved_cursor = self.line.cursor;
         self.line.cursor_end();
         self.suppress_history = true;
-        let result = self.submit_with_newline(buf, false);
+        let result = self.submit_with_newline(buf, false, None);
         self.suppress_history = false;
         self.line.text = saved_input;
         self.line.cursor = saved_cursor;

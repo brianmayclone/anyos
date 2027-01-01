@@ -7,6 +7,7 @@ typedef H (*Proc)(H, U, H, H);
 #define API __declspec(dllimport)
 #define CHECK(code, cond) do { if (!(cond)) ExitProcess(code); } while (0)
 API __declspec(noreturn) void ExitProcess(U);
+API U GetLastError(void);
 API H GetModuleHandleA(const char *);
 API H CreateDialogParamW(H, H, H, Proc, H);
 API H GetDlgItem(H, int);
@@ -15,6 +16,11 @@ API H GetSubMenu(H, int);
 API int IsMenu(H);
 API int GetMenuItemCount(H);
 API U GetMenuItemID(H, int);
+typedef struct { int left, top, right, bottom; } Rect;
+typedef struct { int x, y; } Point;
+API int ClientToScreen(H, Point *);
+API int ShowWindow(H, int);
+API int GetMenuItemRect(H, H, U, Rect *);
 API H SendMessageW(H, U, H, H);
 API int DestroyWindow(H);
 
@@ -54,6 +60,26 @@ static H dialog(H hwnd, U msg, H w, H l) {
     return 0;
 }
 
+static void check_bar(H window, H bar) {
+    // The desktop can place a newly shown window between the two calls.
+    // Compare screen rectangles only while the client origin stays fixed.
+    for (U i = 0; i < 4; ++i) {
+        Point before = {0}, after = {0};
+        Rect first = {0}, second = {0};
+        CHECK(26, ClientToScreen(window, &before));
+        CHECK(20, GetMenuItemRect(window, bar, 0, &first) && GetMenuItemRect(window, bar, 1, &second));
+        CHECK(27, ClientToScreen(window, &after));
+        if (before.x != after.x || before.y != after.y) continue;
+        CHECK(21, first.right > first.left && first.bottom > first.top &&
+                  second.right > second.left && second.bottom > second.top);
+        CHECK(22, first.right <= second.left);
+        CHECK(28, first.top == second.top && first.bottom == second.bottom);
+        CHECK(29, first.left == before.x && first.bottom == before.y);
+        return;
+    }
+    ExitProcess(30);
+}
+
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(0);
     H a = CreateDialogParamW(module, 101, 0, dialog, 0);
@@ -67,6 +93,15 @@ void mainCRTStartup(void) {
     CHECK(7, other != bar && child != popup && IsMenu(child));
     CHECK(8, DestroyWindow(a) && !IsMenu(bar) && !IsMenu(popup));
     CHECK(9, IsMenu(other) && GetMenu(b) == other && GetSubMenu(other, 0) == child);
+    // Measure the attached bar by position, without opening the submenu.
+    CHECK(19, AppendMenuW(other, 0, 408, L"&Help") && SetMenu(b, other));
+    check_bar(b, other);
+    ShowWindow(b, 5);
+    check_bar(b, other);
+    Rect second = {0};
+    CHECK(23, !GetMenuItemRect(b, other, 2, &second) && GetLastError() == 1456);
+    CHECK(24, !GetMenuItemRect(b, child, 0, &second) && GetLastError() == 1401);
+    CHECK(25, !GetMenuItemRect(a, other, 0, &second) && GetLastError() == 1400);
     U id = GetMenuItemID(child, 0);
     CHECK(10, id == ACTION && !commands);
     // Exercise command dispatch without requiring a mouse or popup selection.

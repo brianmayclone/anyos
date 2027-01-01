@@ -3,17 +3,19 @@
 //! message and wakes the thread. Messages are edge triggered, so nothing
 //! has to be silenced at the device before that.
 use crate::{
-    arch::x86::{apic, pad_host::DeviceMapping},
+    arch::{hal::cpu_count, x86::{apic, pad_host::DeviceMapping, smp}},
     drivers::{pci, pci_msi},
     task::scheduler,
 };
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 #[derive(Default)]
 pub(super) struct Line {
     pub(super) pending: AtomicU32,
     pub(super) thread: AtomicU32,
+    /// When the first of the pending ones came
+    pub(super) since: AtomicU64,
     /// All interrupts so far
     pub(super) count: AtomicU32,
 }
@@ -40,6 +42,9 @@ fn handler(vector: u8) {
     let target = TARGETS[vector as usize].load(Ordering::Acquire);
     if target != 0 {
         let line = unsafe { &*((target & !3) as *const Line) };
+        if line.pending.load(Ordering::Relaxed) == 0 {
+            line.since.store(super::delay::now(), Ordering::Relaxed);
+        }
         line.pending.fetch_or(1 << (target & 3), Ordering::AcqRel);
         line.count.fetch_add(1, Ordering::Relaxed);
         line.wake();
@@ -78,6 +83,38 @@ pub(super) fn route(p: &pci::PciDevice, entry: u32, to: Option<&Message>, masked
         }
     }
     true
+}
+
+/// The driver has ended: the device sends no message any more, and its vectors are free
+/// for others. How many there were
+pub(super) fn end(p: &pci::PciDevice, line: &'static Line) -> usize {
+    const ON: u32 = 0x8000;
+    let access = |at, v| pci::config_access(p.bus, p.device, p.function, at, 2, v);
+    if let Some(cap) = pci_msi::find_msix_cap(p) {
+        if let Some(control) = access(cap.offset + 2, None) {
+            access(cap.offset + 2, Some(control & !ON));
+        }
+    }
+    if let Some(cap) = pci_msi::find_msi_cap(p) {
+        if let Some(control) = access(cap.offset + 2, None) {
+            access(cap.offset + 2, Some(control & !1));
+        }
+    }
+    let mut count = 0;
+    for vector in 0..=255u8 {
+        let target = &TARGETS[usize::from(vector)];
+        if target.load(Ordering::Acquire) & !3 == line as *const Line as usize {
+            target.store(0, Ordering::Release);
+            pci_msi::free_vector(vector);
+            count += 1;
+        }
+    }
+    count
+}
+
+/// The processor that gets this message: the one where the driver was started
+pub(super) fn processor(m: &Message) -> Option<usize> {
+    (0..cpu_count()).find(|cpu| smp::lapic_id_for_cpu(*cpu).is_some_and(|id| u32::from(id) == m.address >> 12 & 0xff))
 }
 
 /// Devices without a message table send one message.

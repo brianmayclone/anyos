@@ -37,34 +37,65 @@
   // Validation (HTML 4.10.20).
   class ValidityState {}
   w.ValidityState && Object.defineProperty(w, 'ValidityState', { value: ValidityState, writable: true, configurable: true, enumerable: false });
-  var messages = new WeakMap(), dirty = new WeakMap();
-  function own(node) { return node.closest('form'); }
+  var messages = new WeakMap();
   function barred(node) {
     var type = node.type;
-    return node.disabled || node.readOnly || type === 'hidden' || type === 'button' || type === 'reset' || !!node.closest('datalist') || !!node.closest('fieldset[disabled]');
+    var readOnly = node.readOnly && (node.localName === 'textarea' ||
+      /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/.test(type));
+    return readOnly || type === 'hidden' || type === 'button' || type === 'reset' ||
+      node.matches(':disabled') || !!node.closest('datalist');
   }
+  function trimAddress(m) { return m.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''); }
   function state(node) {
     var v = new ValidityState(), value = node.value === undefined || node.value === null ? '' : String(node.value), type = node.type, input = node.localName === 'input';
-    var pattern = input && node.getAttribute('pattern'), min = node.getAttribute('min'), max = node.getAttribute('max'), number = type === 'number' || type === 'range';
+    if (type === 'email') value = trimAddress(value);
+    var text = input && /^(text|search|url|tel|email|password)$/.test(type);
+    var pattern = text && node.getAttribute('pattern'), min = node.getAttribute('min'), max = node.getAttribute('max'), number = type === 'number' || type === 'range';
     v.valueMissing = false;
     if (node.hasAttribute('required')) {
       if (type === 'checkbox') v.valueMissing = !node.checked;
-      else if (type === 'radio') v.valueMissing = !Array.prototype.some.call((own(node) || document).querySelectorAll('input[type=radio]'), function (r) { return r.getAttribute('name') === node.getAttribute('name') && r.checked; });
-      else if (node.localName === 'select' && !node.multiple) {
+      else if (type === 'radio') {
+        var name = node.getAttribute('name'), owner = node.form;
+        v.valueMissing = !node.checked && (!name || !Array.prototype.some.call(
+          node.getRootNode().querySelectorAll('input[type=radio i]'), function (r) {
+            return r.getAttribute('name') === name && r.form === owner && r.checked;
+          }));
+      }
+      else if (node.localName === 'select') {
         var index = node.selectedIndex;
-        v.valueMissing = index < 0 || (index === 0 && value === '' &&
+        v.valueMissing = index < 0 || (!node.multiple && index === 0 && value === '' &&
           !(+node.getAttribute('size') > 1) && node.options[0].parentNode === node);
       } else v.valueMissing = value === '';
     }
-    v.typeMismatch = value !== '' && (type === 'email' ? !(node.hasAttribute('multiple') ? value.split(',') : [value]).every(function (m) { return /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(m.trim()); }) : type === 'url' ? !/^[a-z][a-z0-9+.-]*:\S+$/i.test(value) : false);
+    // Email lists share the same trimmed entries for syntax and pattern checks.
+    var values = type === 'email' && node.hasAttribute('multiple') ?
+      value.split(',').map(trimAddress) : [value];
+    v.typeMismatch = value !== '' && (type === 'email' ? !values.every(function (m) {
+      return /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(m);
+    }) : type === 'url' ? !/^[a-z][a-z0-9+.-]*:\S+$/i.test(value) : false);
     v.patternMismatch = false;
-    if (pattern && value !== '') { try { v.patternMismatch = !new RegExp('^(?:' + pattern + ')$', 'u').test(value); } catch (e) {} }
+    // An empty pattern matches only the empty string. A missing or invalid
+    // pattern imposes no constraint.
+    if (text && pattern !== null && value !== '') {
+      var constraint;
+      try {
+        new RegExp(pattern, 'v');
+        constraint = new RegExp('^(?:' + pattern + ')$', 'v');
+      } catch (e) {}
+      if (constraint) v.patternMismatch = values.some(function (entry) {
+        return entry !== '' && !constraint.test(entry);
+      });
+    }
     var length = value.length, longest = parseInt(node.getAttribute('maxlength'), 10), shortest = parseInt(node.getAttribute('minlength'), 10);
-    v.tooLong = longest >= 0 && length > longest && !!dirty.get(node); v.tooShort = shortest >= 0 && length > 0 && length < shortest && value !== node.getAttribute('value');
+    var edited = (text || node.localName === 'textarea') && !!node['\0userEdited'];
+    v.tooLong = edited && longest >= 0 && length > longest;
+    v.tooShort = edited && shortest >= 0 && length > 0 && length < shortest;
     v.rangeUnderflow = value !== '' && min !== null && min !== '' && (number ? +value < +min : /^(date|month|week|time|datetime-local)$/.test(type) && value < min);
     v.rangeOverflow = value !== '' && max !== null && max !== '' && (number ? +value > +max : /^(date|month|week|time|datetime-local)$/.test(type) && value > max);
     var step = node.getAttribute('step'), size = step === null || !(+step > 0) ? 1 : +step;
-    v.stepMismatch = number && value !== '' && step !== 'any' && Math.abs(Math.round((+value - (+min || 0)) / size) * size - (+value - (+min || 0))) > 1e-9;
+    var base = min !== null && min !== '' && isFinite(+min) ? +min : +node.getAttribute('value') || 0;
+    var delta = +value - base;
+    v.stepMismatch = number && value !== '' && step !== 'any' && Math.abs(Math.round(delta / size) * size - delta) > 1e-9;
     v.badInput = number && value !== '' && isNaN(+value);
     v.customError = !!messages.get(node);
     v.valid = !(v.valueMissing || v.typeMismatch || v.patternMismatch || v.tooLong || v.tooShort || v.rangeUnderflow || v.rangeOverflow || v.stepMismatch || v.badInput || v.customError);
@@ -74,8 +105,19 @@
     if (barred(node)) return ''; var v = state(node);
     return v.valid ? '' : v.customError ? messages.get(node) : v.valueMissing ? 'Bitte füllen Sie dieses Feld aus.' : v.typeMismatch ? (node.type === 'email' ? 'Bitte geben Sie eine E-Mail-Adresse ein.' : 'Bitte geben Sie eine URL ein.') : 'Bitte korrigieren Sie die Eingabe.';
   }
-  function check() { if (barred(this) || state(this).valid) return true; this.dispatchEvent(new Event('invalid', { cancelable: true })); return false; }
-  function report() { var ok = check.call(this); if (!ok && this.focus) this.focus(); return ok; }
+  // Snapshot failures before firing invalid. Canceling the event suppresses
+  // reporting for that field, but never turns a failure into a valid entry.
+  function validate(fields, show) {
+    var bad = fields.filter(function (n) { return !barred(n) && !state(n).valid; });
+    var first;
+    bad.forEach(function (n) {
+      if (n.dispatchEvent(new Event('invalid', { cancelable: true })) && !first) first = n;
+    });
+    if (show && first && first.focus) first.focus();
+    return bad.length === 0;
+  }
+  function check() { return validate([this], false); }
+  function report() { return validate([this], true); }
   ['Input', 'TextArea', 'Select', 'Button'].forEach(function (name) {
     var proto = P(name);
     property(proto, 'validity', function () { return state(this); });
@@ -103,8 +145,10 @@
 
   var CONTROLS = 'button,fieldset,input,object,output,select,textarea', form = P('Form');
   property(form, 'elements', function () {
-    var self = this, found = Array.prototype.filter.call(this.querySelectorAll(CONTROLS), function (n) { return n.type !== 'image' && (!n.hasAttribute('form') || n.getAttribute('form') === self.id); });
-    if (this.id && this.isConnected) Array.prototype.forEach.call(document.querySelectorAll('[form]'), function (n) { if (n.getAttribute('form') === self.id && n.matches(CONTROLS) && found.indexOf(n) < 0) found.push(n); });
+    var self = this, root = this.id && this.isConnected ? this.getRootNode() : this;
+    var found = Array.prototype.filter.call(root.querySelectorAll(CONTROLS), function (n) {
+      return n.type !== 'image' && n.form === self;
+    });
     return controls(found);
   });
   Object.defineProperty(form, '\0field', { value: function (fields, name) {
@@ -133,8 +177,16 @@
     if (!prefix) Object.defineProperty(proto, 'encoding', Object.getOwnPropertyDescriptor(proto, 'enctype'));
   }
   submission(form, '', true); submission(P('Input'), 'form', false); submission(P('Button'), 'form', false);
-  method(form, 'checkValidity', function () { return Array.from(this.elements).map(function (n) { return n.checkValidity ? n.checkValidity() : true; }).every(Boolean); });
-  method(form, 'reportValidity', function () { var bad = Array.from(this.elements).filter(function (n) { return n.checkValidity && !n.checkValidity(); }); if (bad[0]) bad[0].focus(); return !bad.length; });
+  function validateForm(form, show) {
+    return validate(Array.from(form.elements).filter(function (n) {
+      return /^(input|textarea|select|button)$/.test(n.localName);
+    }), show);
+  }
+  method(form, 'checkValidity', function () { return validateForm(this, false); });
+  method(form, 'reportValidity', function () { return validateForm(this, true); });
+  Object.defineProperty(form, '\0validate', { value: function () {
+    return validateForm(this, true);
+  }});
 
   // Native selection and script selection both mark the option itself.
   // Its position distinguishes options even when their values are identical.

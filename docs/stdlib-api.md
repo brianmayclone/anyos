@@ -1594,6 +1594,8 @@ let both  = i18n::either("Install driver", "Treiber installieren");
 
 Shared POSIX-style shell utilities used by both `terminal` (GUI) and `textmode_console` (nogui). Provides tokenization, variable expansion, redirect parsing, glob expansion, and pipeline execution.
 
+A loop or condition typed on one line in the Terminal runs in a `sh` of its own, together with the rest of the line. `for f in a b; do echo $f; done; cd /tmp` therefore leaves the folder of the Terminal as it is, and variables set there are gone afterwards. Commands in front of the loop still run in the Terminal.
+
 ### Types
 
 ```rust

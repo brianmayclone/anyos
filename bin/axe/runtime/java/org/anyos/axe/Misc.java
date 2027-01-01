@@ -166,7 +166,7 @@ final class Misc {
         void setPrimaryClip(ClipData c, String p, String a, int u, int d) {
             clip = c;
             if (c.getItemCount() > 0 && c.getItemAt(0).getText() != null)
-                Host.send(Host.CLIPBOARD, c.getItemAt(0).getText().toString());
+                Host.copyToDesktop(c.getItemAt(0).getText());
             changed();
         }
         /** Text copied in another desktop program. */

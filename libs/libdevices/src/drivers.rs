@@ -118,6 +118,8 @@ pub struct Bundle {
     info: Vec<u8>,
     data: Vec<u8>,
     exec: String,
+    /// Where it was found, empty for one from the network
+    folder: String,
 }
 
 fn valid_exec(exec: &str) -> bool {
@@ -137,7 +139,12 @@ impl Bundle {
             return Err(invalid());
         }
         let data = read(&format!("{folder}/{exec}"), MAX_IMAGE)?;
-        Self::validate(info, data, hw, false)
+        let mut bundle = Self::validate(info, data, hw, false)?;
+        bundle.folder = folder.into();
+        Ok(bundle)
+    }
+    pub fn folder(&self) -> &str {
+        &self.folder
     }
 
     fn validate(info: Vec<u8>, data: Vec<u8>, hw: Hardware, online: bool) -> Result<Self> {
@@ -178,6 +185,7 @@ impl Bundle {
             info,
             data,
             exec: manifest.exec,
+            folder: String::new(),
         })
     }
 
@@ -188,7 +196,14 @@ impl Bundle {
         name.map(str::trim).unwrap_or(&self.exec)
     }
 
-    fn approved(&self) -> bool {
+    /// Identifies both files, so that nobody can exchange them after a choice.
+    pub fn digest(&self) -> String {
+        let parts = [digest::sha256(&self.info), digest::sha256(&self.data)].concat();
+        digest::sha256(&parts).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The system lists this package as one that may run.
+    pub fn approved(&self) -> bool {
         // Pin both files. Changing a PCI match rule must invalidate approval too.
         let Ok(list) = read("/System/Drivers/approved.sha256", 256 * 1024) else {
             return false;

@@ -79,7 +79,8 @@ impl PrintDialog {
         let name = if setup { t("Page Setup") } else { t("Print") };
         let caption = if title.is_empty() { String::from(name) } else { format!("{name}: {title}") };
         let flags = WIN_FLAG_NOT_RESIZABLE | WIN_FLAG_NO_MINIMIZE | WIN_FLAG_NO_MAXIMIZE;
-        let win = Window::new_with_flags(&caption, -1, -1, 460, if setup { 212 } else { 392 }, flags);
+        // Wide enough for the longest state of the printer in every language
+        let win = Window::new_with_flags(&caption, -1, -1, if setup { 460 } else { 530 }, if setup { 212 } else { 392 }, flags);
         if win.id() == 0 {
             done(None);
             return;

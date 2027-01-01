@@ -7,16 +7,17 @@ impl WebView {
         let Some(form_id) = self.find_form_for_node(node_id) else {
             return true;
         };
-        let submitter = self.node_is_submit_button(node_id);
-        if self.submission_method(form_id, node_id).eq_ignore_ascii_case("dialog") {
-            self.dispatch_dom_event_and_apply(form_id, "submit", &js::EventData::DialogSubmit {
-                submitter: submitter.then_some(node_id as i64),
-            });
-            return false;
-        }
-        self.dispatch_dom_event_and_apply(form_id, "submit", &js::EventData::Submit {
-            submitter: submitter.then_some(node_id as i64),
-        })
+        let submitter = self.node_is_submit_button(node_id).then_some(node_id as i64);
+        let dialog = self.submission_method(form_id, node_id).eq_ignore_ascii_case("dialog");
+        let event = if dialog {
+            js::EventData::DialogSubmit { submitter }
+        } else {
+            js::EventData::Submit { submitter }
+        };
+        let previous = self.dom_focus();
+        let allowed = self.dispatch_dom_event_and_apply(form_id, "submit", &event);
+        self.sync_click_focus(previous);
+        allowed && !dialog
     }
 
     /// Dispatch a cancelable `submit` event for the form containing a control.

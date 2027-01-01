@@ -21,6 +21,7 @@ wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
 wxe shell [--builtin]
 wxe install-powershell
 wxe apps
+wxe uninstall [--name] <shortcut below drive C>
 wxe package info|add <native-package-path>
 wxe package remove <full-name>
 wxe inspect <windows-pe>
@@ -305,10 +306,33 @@ The source is [`cmd.c`](../../libs/libwxecore/win32/cmd.c).
 - Not available: pipes, `for /f`, `for /r`, `del /s`, `dir`. They end the batch
   file or set `ERRORLEVEL`, and say so. They are never skipped without a word.
 
+For cleanup scripts that run after an installer closes, the shell first looks
+for `timeout` on the normal command search path. If it finds no command,
+it handles finite waits such as `timeout /t 2 /nobreak >nul`. The fallback
+accepts 0 to 99,999 seconds and checks for Ctrl+C while waiting. Positive
+delays require `/nobreak`. The fallback does not implement a countdown,
+an indefinite wait or early return on an ordinary keypress.
+
+In a batch file, `(goto) 2>nul & del "%~f0"` stops reading new lines
+and executes the deletion on the already expanded line. A named jump,
+`goto :eof` and `exit /b` still skip the remaining commands on that line.
+
 A `cmd.exe` of Windows that you place in `System32` or `SysWOW64` stays there
 and is used instead.
-[`windows_batch.cmd`](../../tests/compat/windows_batch.cmd) checks all this and
-ends with 42.
+[`windows_batch.cmd`](../../tests/compat/windows_batch.cmd) runs five child commands
+and ends with 42. Run it under both command processors with a kernel and
+WXE built from the same revision. An older kernel can start a PE32 child
+without returning the process handle its parent expects ([#3165](https://github.com/brianmayclone/anyos/issues/3165)).
+
+```sh
+python3 tests/compat/windows_batch.py --base build/common-base/clean \
+  --kernel-elf build/kernel/x86_64-anyos/release/anyos_kernel.elf \
+  --wxe build/sysroot/System/bin/wxe --output build/batch-check
+```
+
+The runner records input hashes in `inputs.json` and saves a log for each
+architecture. It matches the five child exit codes (3010, 7, 7, 0, 9) to
+the parent before checking the final batch output and launcher status.
 
 Required built-ins:
 

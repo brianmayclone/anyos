@@ -37,7 +37,7 @@ fn node(path: &str) -> Option<(Instance, bool, u32)> {
             crate::fs::vfs::tmpfs::volume(&pts)
                 .and_then(|(v, _)| v.quota.devpts)
                 .unwrap_or(Instance::DEFAULT)
-        } else if ram.quota.devtmpfs && abs.starts_with("/dev/pts/") {
+        } else if ram.quota.devtmpfs && abs.strip_prefix("/dev/pts/") == Some(name) {
             Instance::DEFAULT
         } else {
             return None;
@@ -188,13 +188,16 @@ fn install(instance: Instance, master: bool, id: u32, flags: u64) -> u64 {
         }
         Endpoint::create(instance, uid, gid, access)
     } else {
-        let Some((_, _, _, number)) = Endpoint::owner(id, true) else {
+        let Some((_, group, _, number)) = Endpoint::owner(id, true) else {
             return linux_err(ENOENT);
         };
         if !devices::allowed(false, 136, number, mask) {
             return linux_err(EPERM);
         }
-        Endpoint::open(id, uid, gid, access)
+        // Check membership before taking the PTY lock. The open path
+        // compares the group number again if ownership changed meanwhile.
+        let member = gid == group || scheduler::linux_group_member(group as u32).unwrap_or(false);
+        Endpoint::open(id, uid, group, member, access)
     };
     let end = match result {
         Ok(end) => end,
@@ -251,6 +254,17 @@ pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
     Some(install(instance, master, id, flags))
 }
 
+/// Only live Unix98 slaves have mutable attributes. The master device
+/// and window terminals are not ordinary slave nodes.
+pub(super) fn slave_id(path: &str) -> Option<u32> {
+    let name = path.rsplit('/').next()?;
+    if !name.as_bytes().first()?.is_ascii_digit() || !scheduler::current_thread_abi().is_linux() {
+        return None;
+    }
+    let (_, master, id) = node(path)?;
+    (!master && window(path).is_none()).then_some(id)
+}
+
 pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
     if let Some(id) = window(path) {
         let own = id == scheduler::current_thread_pty_id();
@@ -260,7 +274,7 @@ pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
     let (uid, gid, bits) = if master {
         (0, 0, instance.ptmxmode)
     } else {
-        let Some((uid, gid, _, _)) = Endpoint::owner(id, true) else {
+        let Some((uid, gid, instance, _)) = Endpoint::owner(id, true) else {
             return Some(linux_err(ENOENT));
         };
         (uid, gid, instance.mode)

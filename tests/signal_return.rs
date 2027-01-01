@@ -163,6 +163,9 @@ struct Thread {
     unwatched_helper: bool,
     linux_job: Job,
     linux_stopped: bool,
+    linux_leader_exit: Option<u32>,
+    process_serial: u64,
+    fd_table_released: bool,
 }
 impl Thread {
     fn retirement_requested(&self) -> bool {

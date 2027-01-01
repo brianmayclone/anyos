@@ -13,6 +13,8 @@ pub mod crypto {
 }
 #[path = "../libs/libupdate/src/journal.rs"]
 mod journal;
+#[path = "../libs/libupdate/src/loader.rs"]
+mod loader;
 #[path = "../libs/libupdate/src/manifest.rs"]
 mod manifest;
 #[path = "../libs/libupdate/src/replacement.rs"]
@@ -130,6 +132,17 @@ pub mod fs {
         }
         Ok(0)
     }
+    pub fn read_to_vec(path: &str) -> Result<Vec<u8>, ()> {
+        disk().get(path).cloned().flatten().ok_or(())
+    }
+    pub struct StatFs {
+        pub free_bytes: u64,
+    }
+    /// The boot volume is full as soon as there are three loaders.
+    pub fn statfs(_: &str) -> Option<StatFs> {
+        let loaders = disk().keys().filter(|name| name.starts_with("/boot/EFI/BOOT/")).count();
+        Some(StatFs { free_bytes: if loaders < 2 { 1 << 20 } else { 0 } })
+    }
     pub fn write_bytes(path: &str, data: &[u8]) -> Result<(), ()> {
         change(|disk| disk.insert(path.into(), Some(data.into())));
         Ok(())
@@ -159,13 +172,13 @@ pub mod fs {
             return 1;
         }
         change(|disk| {
-            assert!(!new.starts_with("/boot/EFI"), "the running system can not do that");
-            if new.starts_with("/boot") && disk.contains_key(new) {
+            let swap = new.starts_with("/esp") || new.starts_with("/boot/EFI");
+            if new.starts_with("/boot") && !swap && disk.contains_key(new) {
                 return 1;
             }
             let Some(data) = disk.remove(old) else { return 1 };
             let previous = disk.insert(new.into(), data);
-            if let Some(previous) = previous.filter(|_| new.starts_with("/esp")) {
+            if let Some(previous) = previous.filter(|_| swap) {
                 // Both names change in one sector.
                 assert!(disk.insert(old.rsplit_once('.').unwrap().0.to_string() + ".bak", previous).is_none());
             }
@@ -355,6 +368,79 @@ fn a_journal_of_the_installer_is_finished_by_the_running_system() {
     assert_eq!(journal::recover(RUNNING), Ok(Outcome::Changed));
     assert_eq!(disk()["/System/init"], Some(vec![2; 8]));
     assert_eq!(disk()[loader], Some(vec![1; 8]));
+}
+
+const LOADER: [&str; 3] =
+    ["/boot/EFI/BOOT/BOOTX64.EFI", "/boot/EFI/BOOT/bootx64.new", "/boot/EFI/BOOT/bootx64.bak"];
+
+/// The smallest file that counts as an EFI program
+fn program(release: u8) -> Vec<u8> {
+    let mut data = vec![release; 200];
+    data[..2].copy_from_slice(b"MZ");
+    data[60..64].copy_from_slice(&64u32.to_le_bytes());
+    data[64..70].copy_from_slice(b"PE\0\0\x64\x86");
+    data[156..158].copy_from_slice(&10u16.to_le_bytes());
+    data
+}
+
+fn with_loaders(active: Vec<u8>, stored: Option<Vec<u8>>) {
+    old_system(RUNNING);
+    change(|disk| {
+        disk.insert(LOADER[0].into(), Some(active));
+        disk.insert(LOADER[2].into(), Some(program(0)));
+        if let Some(stored) = stored {
+            disk.insert(loader::STORED.into(), Some(stored));
+        }
+    });
+}
+
+#[test]
+fn the_computer_always_has_a_complete_boot_loader() {
+    for first in 0.. {
+        for second in 0.. {
+            with_loaders(program(1), Some(program(2)));
+            let done = cut(first, loader::refresh);
+            let active = || disk()[LOADER[0]].clone().unwrap();
+            assert!(active() == program(1) || active() == program(2), "after {first} steps");
+            if let Some(result) = done {
+                assert_eq!(result, Ok(true));
+                assert_eq!(disk()[LOADER[2]], Some(program(1)), "the former one stays as backup");
+                assert!(first > 3 && !disk().contains_key(LOADER[1]));
+                return;
+            }
+            let again = cut(second, loader::refresh);
+            assert!(active() == program(1) || active() == program(2), "after {first} and {second} steps");
+            loader::refresh().unwrap();
+            assert_eq!(active(), program(2));
+            assert!(!disk().contains_key(LOADER[1]));
+            assert_eq!(loader::refresh(), Ok(false));
+            if again.is_some() {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_boot_loader_replaces_the_boot_loader() {
+    let mut other_processor = program(2);
+    other_processor[68] = 0;
+    let mut window_program = program(2);
+    window_program[156] = 2;
+    for stored in [vec![], vec![0; 200], b"MZ".to_vec(), program(2)[..100].to_vec(), other_processor, window_program] {
+        with_loaders(program(1), Some(stored));
+        let before = disk();
+        assert!(loader::refresh().is_err());
+        assert_eq!(disk(), before);
+    }
+    // Nothing to do: the same one, none stored, a computer without our boot volume
+    with_loaders(program(1), Some(program(1)));
+    assert_eq!(loader::refresh(), Ok(false));
+    with_loaders(program(1), None);
+    assert_eq!(loader::refresh(), Ok(false));
+    old_system(RUNNING);
+    change(|disk| disk.insert(loader::STORED.into(), Some(program(2))));
+    assert_eq!(loader::refresh(), Ok(false));
 }
 
 /// Files of earlier releases: the first two go, the others are not in the list

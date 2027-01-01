@@ -34,6 +34,8 @@ pub fn sync_selected_block(inventory: &Inventory, player: &mut player::Player) {
 pub fn reset_mining(s: &mut crate::state::GameState) {
     s.mining_target = None;
     s.mining_progress = 0.0;
+    s.renderer.movers.grasp.swing.rest();
+    s.renderer.movers.grasp.progress = 0.0;
 }
 
 pub fn update_canvas_size(s: &mut crate::state::GameState) {
@@ -398,7 +400,9 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
     // Rods of everybody who fishes, and the own one as soon as it is in the hand.
     let mut rods: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.angling.line(o.id).is_some()).map(|o| (o.id, o.pos, crate::net::server::turned(o.yaw))).collect();
-    if s.inventory.selected_block() == Some(block::ROD) && s.player.seat.is_none() && !crate::angling::dives(&s.sim.world, me.1) {
+    // Digging takes both hands.
+    let digs = s.renderer.movers.grasp.swing.shown() && !s.outside;
+    if s.inventory.selected_block() == Some(block::ROD) && (!digs || s.sim.angling.line(me.0).is_some()) && s.player.seat.is_none() && !crate::angling::dives(&s.sim.world, me.1) {
         rods.push(me);
     }
     // Those at the lake: in the hands of who sits there, or in their forks.
@@ -422,9 +426,12 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
         [sy * cp, -sp, -cy * cp]
     };
     let mut bowmen: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.archery.pull(o.id) > 0.0).map(|o| ([o.pos[0], o.pos[1] + player::EYE_HEIGHT, o.pos[2]], look(o.yaw, o.pitch), s.sim.archery.pull(o.id))).collect();
-    if s.inventory.selected_block() == Some(block::BOW) && s.player.seat.is_none() {
+    if s.inventory.selected_block() == Some(block::BOW) && !digs && s.player.seat.is_none() {
         bowmen.push(([x, y + player::EYE_HEIGHT, z], look(s.player.yaw, s.player.pitch), s.sim.archery.pull(me.0)));
     }
+    let grasp = &mut s.renderer.movers.grasp;
+    grasp.look = (!s.outside && s.player.seat.is_none()).then(|| look(s.player.yaw, s.player.pitch));
+    (grasp.gear, grasp.own) = (s.vitals.outfit(), me.0);
     let mood = crate::plants::swarm::Mood { hour: crate::clock::hour(now), ..s.sim.mood() };
     let mood = if s.settings.weather { mood } else { crate::plants::swarm::Mood { season: 1.4, cold: 0.0, fall: 0.0, wind: 0.0, ..mood } };
     let angry: alloc::vec::Vec<_> = s.sim.plants.bees.angry.iter().map(|a| crate::sim::middle(a.0)).collect();
@@ -440,6 +447,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     crate::eruption::show(s, wind);
     show_feast(s, [x, y, z], wind, now);
     show_breath(s, &others, now);
+    crate::wake::show(s, &others, now);
 }
 
 /// Rockets over the village while the end of the story is told.
@@ -450,8 +458,13 @@ fn show_feast(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     for (at, amount, force) in s.sim.bodies.sprays.drain(..) {
         s.renderer.spray.burst(at, amount, force, &mut s.renderer.smoke);
     }
+    for (id, at, amount) in s.sim.bodies.clouds.drain(..) {
+        s.renderer.spray.cloud(id, at, amount);
+    }
     s.renderer.spray.step(&s.sim.world, dt);
     crate::caverns::step(s, dt);
+    crate::tinkle::step(s, dt);
+    crate::treesnow::step(s, dt);
     s.renderer.fireworks.step(feast.then_some(well), wind, dt);
     if let Some(sound) = &mut s.sound {
         for at in &s.renderer.fireworks.bangs {
@@ -611,6 +624,7 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     for (cell, _) in &s.sim.uses.acid {
         s.renderer.smoke.vapour([cell[0] as f32 + 0.5, cell[1] as f32 + 1.05, cell[2] as f32 + 0.5], 2.0);
     }
+    fires.extend(s.renderer.torches(&s.sim.world, eye).into_iter().map(|p| (p, 0.03, 0.16)));
     s.renderer.smoke.burn(&fires, eye, wind);
     for (&cell, &(id, done)) in &s.sim.hearths.spits {
         let id = if done > 0.6 { crate::hearth::roasted(id).unwrap_or(id) } else { id };
@@ -691,7 +705,8 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
 fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
-    s.renderer.under = s.sim.world.is_under(eye);
+    let under = s.sim.world.is_under(eye);
+    s.renderer.submerge(under.then(|| s.sim.world.daylight_below(eye)), now);
     s.renderer.molten = s.sim.world.get_block(player::floor(eye[0]), player::floor(eye[1]), player::floor(eye[2])) == block::LAVA;
     // Another way of drawing: waves and distant shadows come with the card.
     if s.sim.world.sea.fine != s.renderer.shows_waves() {
@@ -703,7 +718,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     s.renderer.look_far(&s.sim.world, x, z);
     crate::almanac::step(s, now);
     s.terminal.step(now);
-    s.renderer.spread_light(&s.sim.world, eye, now);
+    s.renderer.spread_light(&s.sim.world, eye, s.player.position().into(), now);
 }
 
 fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
@@ -842,7 +857,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             let low = s.canvas_h as i32 - if s.vitals.survival { 106 } else { 66 };
             crate::ui::chosen::name(&p, s.canvas_w as i32 / 2, low, id, s.held.seen(now));
         }
-        if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|_| s.inventory.count(block::COUNTER) > 0 && !s.backpack) {
+        if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|rays| crate::ui::panel::shows(&s.inventory, *rays) && !s.backpack) {
             crate::ui::panel::draw_counter(&s.canvas, s.canvas_w, s.canvas_h, rays);
         }
         if let Some(text) = crate::slumber::waiting(s) {
@@ -890,6 +905,7 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
     };
 
     s.mining_progress = (s.mining_progress + dt / break_time).min(1.0);
+    s.renderer.movers.grasp.dig([target.x, target.y, target.z], target.block_id, tool, break_time, s.mining_progress);
     if s.mining_progress >= 1.0 {
         crate::session::dig(s, [target.x, target.y, target.z]);
         learn(s, crate::lessons::Deed::Dig);

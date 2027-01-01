@@ -40,6 +40,7 @@ pub fn run(action: &str, mut args: core::str::SplitAsciiWhitespace<'_>) -> Resul
     if install && process::getuid() != 0 {
         return Err("admin");
     }
+    let _only = if install { Some(super::only_one(super::DRIVERS)?) } else { None };
     let src = if action.ends_with("-local") {
         let path = args
             .next()

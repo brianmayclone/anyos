@@ -1333,12 +1333,12 @@ fn main() {
                                                 }
                                             }
                                         }
-                                        libshellcommon::interpreter::ShellAction::RunBackground { path, args, command } => {
+                                        libshellcommon::interpreter::ShellAction::RunBackground { path, args, command, redirect, input } => {
                                             let tid = if anyos_std::shell::is_app(&path) {
                                                 process::launch_app(&path, &args)
                                             } else {
                                                 // Without a pipe, as nobody would read it.
-                                                process::spawn(&path, &args)
+                                                anyos_std::shell::spawn_background(&path, &args, redirect, input)
                                             };
                                             if tid == u32::MAX {
                                                 let msg = format!("shell: {}: command not found\n", command);

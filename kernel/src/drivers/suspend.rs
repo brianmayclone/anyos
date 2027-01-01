@@ -105,7 +105,16 @@ static KNOWN: &[Ops] = &[
     Ops { name: "TPM 2.0 *", early: crate::arch::x86::acpi::tpm2::rest, ..PASSIVE },
     // Registers of these are read or set up again with every access.
     Ops { name: "PS/2 Mouse", ..PASSIVE },
+    #[cfg(not(feature = "smbus-touchpad"))]
     Ops { name: "SMBus Controller", ..PASSIVE },
+    #[cfg(feature = "smbus-touchpad")]
+    Ops {
+        name: "SMBus Controller",
+        early: super::input::smbus_pad::rest,
+        stop: super::input::smbus_pad::rested,
+        late: super::input::smbus_pad::wake,
+        ..PASSIVE
+    },
     Ops { name: "Serial Port (COM1)", ..PASSIVE },
     Ops { name: "Monitor", ..PASSIVE },
     Ops { name: "Intel PCH thermal sensor", ..PASSIVE },
@@ -170,6 +179,7 @@ const WIRED_NAMES: &[(&str, &str)] = &[
     (network::broadcom::NAME, network::broadcom::NAME),
     (network::yukon::NAME, network::yukon::NAME),
     (network::nforce::NAME, network::nforce::NAME),
+    (network::aquantia::NAME, network::aquantia::NAME),
 ];
 static RELEASED: Spinlock<Vec<pci::PciDevice>> = Spinlock::new(Vec::new());
 fn release_wired() {

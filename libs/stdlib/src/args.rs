@@ -319,9 +319,26 @@ pub fn parse<'a>(raw: &'a str, opts_with_values: &[u8]) -> ParsedArgs<'a> {
     result
 }
 
+/// Between the parts of a start request to the sessionhost.
+pub(crate) const PART_END: char = '\x1F';
+
+/// The folder for a start request, or none if the request cannot name it.
+pub(crate) fn request_folder(folder: &str) -> &str {
+    if folder.contains(PART_END) { "" } else { folder }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_request_names_only_folders_it_can_separate() {
+        for folder in ["/Users/anna/My files", ""] {
+            assert_eq!(request_folder(folder), folder);
+        }
+        assert_eq!(request_folder("/a\x1F/b"), "");
+        assert_eq!(request_folder("/a\x1F"), "");
+    }
 
     #[test]
     fn no_file_of_a_long_list_is_dropped() {

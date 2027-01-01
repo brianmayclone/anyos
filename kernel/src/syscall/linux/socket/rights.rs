@@ -195,7 +195,7 @@ pub(super) fn send(
     let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
     match anon_pipe::write_with_info(tx, &data, nonblock, true, info, packet || flags & MSG_NOSIGNAL != 0) {
         anon_pipe::RIGHTS_LIMIT => Err(109), // ETOOMANYREFS
-        anon_pipe::INTERRUPTED => Err(EINTR),
+        anon_pipe::INTERRUPTED => Err(ERESTARTSYS),
         u32::MAX => Err(32),
         0 if !data.is_empty() => Err(EAGAIN),
         anon_pipe::FULL => Err(EAGAIN),
@@ -226,7 +226,7 @@ pub(super) fn receive(
     let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
     let mut data = alloc::vec![0u8; limit];
     let actual = match anon_pipe::read_with_info(rx, &mut data, nonblock, true, &mut meta) {
-        anon_pipe::INTERRUPTED => return Err(EINTR),
+        anon_pipe::INTERRUPTED => return Err(ERESTARTSYS),
         u32::MAX => return Err(EAGAIN),
         n => n as usize,
     };

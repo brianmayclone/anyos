@@ -18,6 +18,10 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "own_private_folder", run: own_private_folder },
         TestCase { name: "reads_for_asker", run: reads_for_asker },
         #[cfg(target_arch = "x86_64")]
+        TestCase { name: "windows_of_asker", run: windows_of_asker },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "helper_handles", run: helper_handles },
+        #[cfg(target_arch = "x86_64")]
         TestCase { name: "execution_level", run: execution_level },
     ],
 };
@@ -46,6 +50,8 @@ fn reserved(ctx: &mut TestContext) {
 
 fn passes_on_folders(ctx: &mut TestContext) {
     ctx.expect_true(keeps(UID, 0xF11) && keeps(UID, 0xF00), "closed folders of the account");
+    let shared = crate::fs::permissions::posix::encode(0o1777, true);
+    ctx.expect_true(keeps(UID, shared) && !keeps(0, shared), "folders that all accounts share");
     ctx.expect_true(!keeps(UID, 0xFFF), "not an open folder");
     ctx.expect_true(!keeps(0, 0xF11) && !keeps(1000, 0xF11), "not the folders of others");
 }
@@ -81,6 +87,34 @@ fn reads_for_asker(ctx: &mut TestContext) {
     let asked = Limits { asker: 1000, ..Limits::NONE };
     ctx.expect_true(asked.inherited().asker == 1000, "what the installation starts belongs to it");
     ctx.expect_true(crate::task::scheduler::current_asker() == 0, "the kernel itself has none");
+}
+
+#[cfg(target_arch = "x86_64")]
+fn windows_of_asker(ctx: &mut TestContext) {
+    use crate::syscall::windows::window_reached as reached; // owner of the window, caller, who has asked
+    ctx.expect_true(reached(1000, 1000, 0) && reached(UID, UID, 1000), "windows of the own account");
+    ctx.expect_true(reached(1000, UID, 1000), "an approved setup talks to the program that asked for it");
+    ctx.expect_true(!reached(1001, UID, 1000), "not to another user");
+    ctx.expect_true(!reached(1000, UID, 0) && !reached(0, UID, 0), "not without an approval");
+    ctx.expect_true(!reached(UID, 1000, 0), "and nobody talks to the setup");
+}
+
+/// Handles of windows without pixels, also when all are in use.
+#[cfg(target_arch = "x86_64")]
+fn helper_handles(ctx: &mut TestContext) {
+    use crate::syscall::windows::HelperHandles;
+    let Some(mut taken) = HelperHandles::new() else { return ctx.expect_true(false, "memory for the map") };
+    ctx.expect_true(taken.free_from(0) == Some(0) && taken.free_from(70) == Some(70), "the next one while it is free");
+    (70..200).for_each(|n| taken.mark(n));
+    ctx.expect_true(taken.free_from(70) == Some(200), "past those in use");
+    ctx.expect_true(taken.free_from(0x1_0000) == Some(0), "from the start again after the last one");
+    (0..0x1_0000).filter(|n| *n != 65).for_each(|n| taken.mark(n));
+    ctx.expect_true([0, 64, 65, 66, 127, 0xffff].iter().all(|n| taken.free_from(*n) == Some(65)), "the only free one from everywhere");
+    taken.mark(65);
+    let begin = crate::syscall::handlers::sys_uptime_ms();
+    ctx.expect_true((0..1000).all(|n| taken.free_from(n * 61).is_none()), "none when all are in use");
+    let took = crate::syscall::handlers::sys_uptime_ms().wrapping_sub(begin);
+    ctx.expect_true(took < 1000, "1000 searches of a full map in less than a second");
 }
 
 #[cfg(target_arch = "x86_64")]

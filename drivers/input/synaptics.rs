@@ -61,6 +61,21 @@ pub(crate) fn version([minor, id, major]: [u8; 3]) -> Option<(u8, u8)> {
     (id == IDENTITY).then_some((major & 15, minor))
 }
 
+/// Whether it can go to the SMBus, and what has to be known there: if the whole
+/// surface is a button, and if the buttons of the stick are wired to it.
+pub(crate) fn on_smbus(port: &mut impl Port, version: (u8, u8)) -> Option<(bool, bool)> {
+    let able = query(port, 2)?[0];
+    if able & 0x80 == 0 || able >> 4 & 7 < 4 {
+        return None;
+    }
+    let [first, second, _] = query(port, 0x0c)?;
+    if second & 0x40 == 0 {
+        return None;
+    }
+    let stick = version >= (7, 5) && query(port, 1)?[0] & 2 != 0 && query(port, 0x10)?[0] & 1 != 0;
+    Some((first & 0x10 != 0 || second & 1 != 0, stick))
+}
+
 /// Switches it over. After None the caller has to restore the defaults.
 /// Reporting is still off afterwards.
 pub(crate) fn begin(port: &mut impl Port, version: (u8, u8)) -> Option<Pad> {

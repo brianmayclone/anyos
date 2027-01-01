@@ -102,6 +102,7 @@ kbdfr.dll
 kbdpl1.dll
 kbdsp.dll
 sensapi.dll
+winscard.dll
 winmm.dll
 msi.dll
 normaliz.dll
@@ -160,6 +161,8 @@ api-ms-win-shcore-obsolete-l1-1-0.dll
 api-ms-win-shcore-stream-winrt-l1-1-0.dll
 psapi.dll
 hid.dll
+newdev.dll
+sfc.dll
 ncrypt.dll
 wsock32.dll
 cabinet.dll
@@ -176,6 +179,12 @@ xinput1_2.dll
 xinput1_3.dll
 xinput1_4.dll
 xinput9_1_0.dll
+cryptbase.dll
+cryptnet.dll
+devobj.dll
+drvstore.dll
+msasn1.dll
+wldp.dll
 ";
 
 /// What each generated DLL exports, from `routes/dll`. Put together by `routes.rs`.
@@ -324,6 +333,7 @@ const BASE_DLLS: &[&str] = &[
     "kbdpl1.dll",
     "kbdsp.dll",
     "sensapi.dll",
+    "winscard.dll",
     "winmm.dll",
     "msi.dll",
     "normaliz.dll",
@@ -402,6 +412,8 @@ const BASE_DLLS: &[&str] = &[
     "api-ms-win-core-util-l1-1-0.dll",
     "psapi.dll",
     "hid.dll",
+    "newdev.dll",
+    "sfc.dll",
     "ncrypt.dll",
     "wsock32.dll",
     "cabinet.dll",
@@ -418,6 +430,12 @@ const BASE_DLLS: &[&str] = &[
     "xinput1_3.dll",
     "xinput1_4.dll",
     "xinput9_1_0.dll",
+    "cryptbase.dll",
+    "cryptnet.dll",
+    "devobj.dll",
+    "drvstore.dll",
+    "msasn1.dll",
+    "wldp.dll",
 ];
 
 /// Native path of services.exe if it has an automatic service to start.
@@ -481,7 +499,7 @@ fn expected_files(config: &WxeConfig) -> Vec<Expected> {
         (dll("wxegdi.dll"), WXEGDI),
     ]);
     files.extend(XINPUT.into_iter().map(|(name, image)| (dll(name), image)));
-    files.extend(MSCOREE.into_iter().chain(PROGRAMS).map(|(path, image)| (drive(path), image)));
+    files.extend(MSCOREE.into_iter().chain(PROGRAMS).chain(tools::FILES.iter().copied()).map(|(path, image)| (drive(path), image)));
     files.extend(METADATA_PATHS.iter().map(|path| (drive(path), METADATA)));
     files.extend(DISM_PATHS.iter().map(|path| (drive(path), DISM)));
     files.extend(AOS_PATHS.iter().map(|path| (drive(path), AOS)));
@@ -519,6 +537,7 @@ fn rest_ready(config: &WxeConfig) -> bool {
         || !crate::typelib_registry::present(&config.drive_c)
         || !crate::time_zones::present(&config.drive_c)
         || !crate::keyboard_layouts::present(&config.drive_c)
+        || !crate::network_order::present(&config.drive_c)
     {
         return false;
     }
@@ -719,6 +738,7 @@ static MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/System32/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree64.dll"))),
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
+mod tools;
 /// System programs for each width.
 static PROGRAMS: [(&str, &[u8]); 9] = [
     ("Windows/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer64.exe"))),
@@ -803,7 +823,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok &= fs::write_bytes(&join(&config.system32(), "nativeimages.exe"), NATIVE_IMAGES).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
-    for (path, image) in MSCOREE.into_iter().chain(PROGRAMS) {
+    for (path, image) in MSCOREE.into_iter().chain(PROGRAMS).chain(tools::FILES.iter().copied()) {
         ok &= fs::write_bytes(&join(&config.drive_c, path), image).is_ok();
     }
     for (path, image) in COMMAND {
@@ -906,6 +926,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         && crate::typelib_registry::seed(&config.drive_c)
         && crate::time_zones::seed(&config.drive_c)
         && crate::keyboard_layouts::seed(&config.drive_c)
+        && crate::network_order::seed(&config.drive_c)
 }
 
 /// Copy `contrib/cmd.exe` into System32 so `wxe shell` (COMSPEC) can launch it.

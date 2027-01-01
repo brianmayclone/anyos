@@ -4,11 +4,13 @@
  * number of a notification. After a notification `_WED` returns its data.
  *
  * GUIDs, layouts and key codes follow the public Linux drivers wmi, dell-wmi,
- * hp-wmi, asus-wmi, acer-wmi, msi-wmi, huawei-wmi and ideapad-laptop as a
- * description of the interface. Keys that these computers also send through
- * the keyboard are left out here, or they would count twice. */
+ * hp-wmi, asus-wmi, acer-wmi, msi-wmi, huawei-wmi, ideapad-laptop,
+ * lg-laptop, xiaomi-wmi and redmi-wmi as a description of the interface. Keys
+ * that these computers also send through the keyboard are left out here, or
+ * they would count twice. */
 
-enum { WMI_DELL = 1, WMI_HP, WMI_ASUS, WMI_ACER, WMI_MSI, WMI_HUAWEI, WMI_LENOVO };
+enum { WMI_DELL = 1, WMI_HP, WMI_ASUS, WMI_ACER, WMI_MSI, WMI_HUAWEI, WMI_LENOVO,
+       WMI_LG, WMI_XIAOMI, WMI_REDMI };
 enum { WMI_BLOCK_EXPENSIVE = 1, WMI_BLOCK_METHOD = 2, WMI_BLOCK_EVENT = 8 };
 
 /* The bytes of a GUID as `_WDG` holds them */
@@ -24,6 +26,10 @@ static const struct { uacpi_u8 guid[16], vendor; } wmi_events[] = {
     {WMI_GUID(0xabbc0f5cu, 0x8ea1, 0x11d1, 0xa0, 0x00, 0xc9, 0x06, 0x29, 0x10, 0x00, 0x00), WMI_HUAWEI},
     {WMI_GUID(0x59142400u, 0xc6a3, 0x40fa, 0xba, 0xdb, 0x8a, 0x26, 0x52, 0x83, 0x41, 0x00), WMI_HUAWEI},
     {WMI_GUID(0x8fc0de0cu, 0xb4e4, 0x43fd, 0xb0, 0xf3, 0x88, 0x71, 0x71, 0x1c, 0x12, 0x94), WMI_LENOVO},
+    {WMI_GUID(0xe4fb94f9u, 0x7f2b, 0x4173, 0xad, 0x1a, 0xcd, 0x1d, 0x95, 0x08, 0x62, 0x48), WMI_LG},
+    {WMI_GUID(0x37be1ac0u, 0xc3f2, 0x4b1f, 0xbf, 0xbe, 0x8f, 0xde, 0xaf, 0x28, 0x14, 0xd6), WMI_LG},
+    {WMI_GUID(0x409b028du, 0xf06b, 0x4c7c, 0x8b, 0xbb, 0xee, 0x13, 0x3a, 0x6b, 0xd8, 0x7e), WMI_XIAOMI},
+    {WMI_GUID(0x46c93e13u, 0xee9b, 0x4262, 0x84, 0x88, 0x56, 0x3b, 0xca, 0x75, 0x7f, 0xef), WMI_REDMI},
 };
 /* Blocks that a vendor's keys need besides the event */
 static const uacpi_u8 wmi_dell_descriptor[16] =
@@ -37,7 +43,7 @@ static const uacpi_u8 wmi_huawei_key[16] =
 
 struct wmi_block { uacpi_namespace_node *node; char letters[2]; uacpi_u8 flags; };
 static struct {
-    struct { uacpi_namespace_node *node; uacpi_u8 number, vendor; } event[8];
+    struct { uacpi_namespace_node *node; uacpi_u8 number, vendor; } event[12];
     unsigned events;
     struct wmi_block dell, hp, asus, huawei;
     uacpi_bool dell_several; /* events in one buffer */
@@ -140,6 +146,12 @@ static const struct wmi_key wmi_lenovo[] = {
     {0x01, EVENT_FAVORITE}, {0x44, EVENT_FAVORITE}, {0x3e, EVENT_MIC_MUTE}, {0x3f, EVENT_WIRELESS},
     {0x29, EVENT_TOUCHPAD}, {0, 0}
 };
+static const struct wmi_key wmi_lg[] = {
+    {0x70, EVENT_SETTINGS}, {0x74, EVENT_TOUCHPAD}, {0x10000000, EVENT_KEYBOARD_LIGHT}, {0, 0}
+};
+static const struct wmi_key wmi_redmi[] = {
+    {0x1b01, EVENT_SETTINGS}, {0x11801, EVENT_FAVORITE}, {0, 0}
+};
 static void wmi_press(const struct wmi_key *list, uacpi_u32 code)
 {
     for (; list->meaning; ++list) {
@@ -196,6 +208,7 @@ static void wmi_number_event(uacpi_u8 vendor, uacpi_u64 value)
     if (vendor == WMI_ASUS) wmi_press(wmi_asus, (uacpi_u32)value & 0xffff);
     if (vendor == WMI_MSI) wmi_press(wmi_msi, (uacpi_u32)value);
     if (vendor == WMI_LENOVO) wmi_press(wmi_lenovo, (uacpi_u32)value);
+    if (vendor == WMI_LG) wmi_press(wmi_lg, (uacpi_u32)value);
     if (vendor == WMI_HUAWEI) {
         if (value == 0x80) { /* The key itself is in a block. */
             uacpi_object *obj = wmi_read(&wmi_keys.huawei);
@@ -215,8 +228,10 @@ static uacpi_bool wmi_notify(uacpi_namespace_node *node, uacpi_u64 number)
         if (!arg) return UACPI_TRUE;
         uacpi_status st = uacpi_eval(node, "_WED", &(uacpi_object_array){&arg, 1}, &obj);
         uacpi_object_unref(arg);
-        if (st != UACPI_STATUS_OK || !obj) return UACPI_TRUE;
         uacpi_u8 vendor = wmi_keys.event[i].vendor;
+        /* This event stands for a single key and may come without data. */
+        if (vendor == WMI_XIAOMI) anyos_power_event(EVENT_FAVORITE, 0);
+        if (st != UACPI_STATUS_OK || !obj) return UACPI_TRUE;
         uacpi_data_view data;
         uacpi_u64 value;
         if (uacpi_object_get_type(obj) == UACPI_OBJECT_INTEGER) {
@@ -226,6 +241,7 @@ static uacpi_bool wmi_notify(uacpi_namespace_node *node, uacpi_u64 number)
             if (vendor == WMI_HP) wmi_hp_event(data.const_bytes, data.length);
             if (vendor == WMI_ACER && data.length == 8 && data.const_bytes[0] == 1)
                 wmi_press(wmi_acer, data.const_bytes[1]);
+            if (vendor == WMI_REDMI && data.length >= 32) wmi_press(wmi_redmi, wmi_long(data.const_bytes));
         }
         uacpi_object_unref(obj);
         return UACPI_TRUE;
@@ -256,7 +272,7 @@ static uacpi_bool wmi_device(uacpi_namespace_node *node)
             wmi_remember(&wmi_keys.asus, wmi_asus_calls, node, entry);
             wmi_remember(&wmi_keys.huawei, wmi_huawei_key, node, entry);
             for (unsigned i = 0; entry[19] & WMI_BLOCK_EVENT && i < sizeof wmi_events / sizeof *wmi_events; ++i)
-                if (wmi_same(wmi_events[i].guid, entry) && wmi_keys.events < 8) {
+                if (wmi_same(wmi_events[i].guid, entry) && wmi_keys.events < 12) {
                     wmi_keys.event[wmi_keys.events].node = node;
                     wmi_keys.event[wmi_keys.events].number = entry[16];
                     wmi_keys.event[wmi_keys.events++].vendor = wmi_events[i].vendor;

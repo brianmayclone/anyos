@@ -17,6 +17,16 @@ pub fn reach(map: u32) -> f32 {
 /// over them. The sun does not get far in that time.
 pub const STILL: u32 = 200;
 
+/// The same where the shadows of the boughs move with the wind. Smaller maps
+/// are chosen for weaker cards.
+pub fn swaying(map: u32) -> u32 {
+    match map {
+        0..=1024 => 100,
+        1025..=2048 => 50,
+        _ => 15,
+    }
+}
+
 /// The map as it was drawn last.
 #[derive(Clone, Copy)]
 struct Drawn {

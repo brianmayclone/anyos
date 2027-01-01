@@ -4,8 +4,8 @@
 // a PKCS#9 countersignature or an RFC 3161 token. Everything is verified: file,
 // signer, time and both chains. Without a time the chain has to be valid today.
 // A root counts only by its pinned SHA-256 fingerprint, wherever its bytes come
-// from. The revocation lists of these authorities are not loaded, so only
-// callers that ask for no revocation check may use this profile.
+// from. A caller that wants a revocation check gives a function for it. As by
+// default on Windows, a list that cannot be loaded is no error.
 #pragma once
 
 static const uint8_t vendor_roots[][32] = {
@@ -138,6 +138,10 @@ static uint32_t vendor_message(Bytes signature, const uint8_t digest[32], const 
     status = vendor_chain(msg.leaf, msg.certificates, store, at, 0, chain);
     if (status)
         return status;
+    for (int i = 0; store->revoked && i < 2; i++)
+        if (store->revoked(&chain[i + 1], &chain[i]) == (uint32_t)AUTH_REVOKED ||
+            (proof.leaf.n && store->revoked(&timer[i + 1], &timer[i]) == (uint32_t)AUTH_REVOKED))
+            return AUTH_REVOKED;
     const Certificate *found[] = {&chain[0], &chain[1], &chain[2]};
     return store->record && !store->record(store->context, found, &msg.signer, at, 0) ? AUTH_NO_MEMORY : 0;
 }

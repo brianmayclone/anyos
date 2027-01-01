@@ -2,7 +2,7 @@
 //! name them. A property that an action, a search or the caller can change is
 //! left out: a removal could not work out its value again.
 use super::{action_width, options::Options, word, Streams};
-use alloc::{collections::{BTreeMap, BTreeSet}, string::String};
+use alloc::{collections::{BTreeMap, BTreeSet}, string::String, vec::Vec};
 
 /// Names that the installer itself fills in. Text that uses one of them must
 /// not silently lose it.
@@ -18,20 +18,27 @@ pub(super) fn installer(name: &str) -> bool {
     INSTALLER.contains(&name)
 }
 
-/// Whether a formatted field of the Registry table names the directory of the
-/// package.
-pub(super) fn reads_source(db: &Streams, pool: &[&str]) -> Option<bool> {
-    let Some(table) = db.get("!Registry") else { return Some(false) };
-    let n = table.len() / 12;
-    for at in 2 * n..5 * n {
-        if pool.get(word(table, 2 * at)?)?.contains("[SourceDir]") {
-            return Some(true);
+/// Texts of the package that become a part of the registry or of an INI file.
+pub(super) fn texts<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut texts = Vec::new();
+    for (name, width, columns) in
+        [("!Registry", 12, 2..5), ("!RemoveRegistry", 10, 2..4), ("!IniFile", 16, 3..6), ("!RemoveIniFile", 16, 3..6)]
+    {
+        let table = db.get(name).map_or(&[][..], |t| &t[..]);
+        let n = table.len() / width;
+        for at in columns.start * n..columns.end * n {
+            texts.push(*pool.get(word(table, 2 * at)?)?);
         }
     }
-    Some(false)
+    Some(texts)
 }
 
-/// References in formatted fields of the Registry table to properties that
+/// Whether one of these texts names the directory of the package.
+pub(super) fn reads_source(db: &Streams, pool: &[&str]) -> Option<bool> {
+    Some(texts(db, pool)?.iter().any(|text| text.contains("[SourceDir]")))
+}
+
+/// References in these texts to properties that
 /// nothing defines. Windows Installer replaces them with an empty text.
 pub(super) fn undefined<'a>(
     db: &Streams,
@@ -56,29 +63,24 @@ pub(super) fn undefined<'a>(
         take("!CustomAction", action_width(db, pool)?, 2)?;
     }
     let mut result = BTreeSet::new();
-    let Some(table) = db.get("!Registry") else { return Some(result) };
-    let n = table.len() / 12;
-    for column in 2..5 {
-        for r in 0..n {
-            let text = *pool.get(word(table, 2 * (column * n + r))?)?;
-            for part in text.split('[').skip(1) {
-                let Some((name, _)) = part.split_once(']') else { continue };
-                if super::sequence::identifier(name)
-                    && !defined.contains(name)
-                    && options.get(name).is_none()
-                    && super::folders::canonical(name).is_none()
-                    && !INSTALLER.contains(&name)
-                    && !name.starts_with("Version")
-                {
-                    result.insert(name);
-                }
+    for text in texts(db, pool)? {
+        for part in text.split('[').skip(1) {
+            let Some((name, _)) = part.split_once(']') else { continue };
+            if super::sequence::identifier(name)
+                && !defined.contains(name)
+                && options.get(name).is_none()
+                && super::folders::canonical(name).is_none()
+                && !INSTALLER.contains(&name)
+                && !name.starts_with("Version")
+            {
+                result.insert(name);
             }
         }
     }
     Some(result)
 }
 
-/// Files in formatted fields of the Registry table without a File row. Files
+/// Files in these texts without a File row. Files
 /// that exist but are not installed are left out, so that they stay an error.
 pub(super) fn missing_files<'a>(db: &Streams, pool: &[&'a str]) -> Option<BTreeSet<&'a str>> {
     let mut known = BTreeSet::new();
@@ -88,17 +90,12 @@ pub(super) fn missing_files<'a>(db: &Streams, pool: &[&'a str]) -> Option<BTreeS
         }
     }
     let mut result = BTreeSet::new();
-    let Some(table) = db.get("!Registry") else { return Some(result) };
-    let n = table.len() / 12;
-    for column in 2..5 {
-        for r in 0..n {
-            let text = *pool.get(word(table, 2 * (column * n + r))?)?;
-            for part in text.split('[').skip(1) {
-                let Some((token, _)) = part.split_once(']') else { continue };
-                let Some(id) = token.strip_prefix(['#', '!']) else { continue };
-                if super::sequence::identifier(id) && !known.contains(id) {
-                    result.insert(id);
-                }
+    for text in texts(db, pool)? {
+        for part in text.split('[').skip(1) {
+            let Some((token, _)) = part.split_once(']') else { continue };
+            let Some(id) = token.strip_prefix(['#', '!']) else { continue };
+            if super::sequence::identifier(id) && !known.contains(id) {
+                result.insert(id);
             }
         }
     }
@@ -110,8 +107,16 @@ pub(super) fn fixed<'a>(
     pool: &[&'a str],
     options: &Options,
 ) -> Option<BTreeMap<&'a str, String>> {
+    if options.session {
+        // The live session has delivered every value.
+        let names = super::session::formatted(db, pool)?.into_iter();
+        let value = |name| Some((name, super::session::value(db, pool, options, name)?.into()));
+        return Some(names.filter_map(value).collect());
+    }
     let text = |table: &[u8], at: usize| pool.get(word(table, at)?).copied();
     let mut changing = BTreeSet::new();
+    let mut searched = BTreeSet::new();
+    let mut missing = BTreeSet::new();
     if let Some(table) = db.get("!CustomAction").filter(|t| !t.is_empty()) {
         // Action, Type, Source and Target. Type 51 sets the property "Source".
         let n = table.len() / action_width(db, pool)?;
@@ -121,18 +126,33 @@ pub(super) fn fixed<'a>(
             }
         }
     }
+    let mut result = BTreeMap::new();
     if let Some(table) = db.get("!AppSearch") {
         for r in 0..table.len() / 4 {
-            changing.insert(text(table, 2 * r)?);
+            let name = text(table, 2 * r)?;
+            // The search is over. Without a result the package's value stays.
+            match options.search.as_ref().and_then(|s| s.values.get(name)) {
+                Some(None) => _ = missing.insert(name),
+                Some(Some(value)) if !changing.contains(name) => {
+                    result.insert(name, value.clone());
+                    searched.insert(name);
+                }
+                _ => _ = searched.insert(name),
+            }
         }
     }
     let table = db.get("!Property")?;
     let n = table.len() / 4;
-    let mut result = BTreeMap::new();
     for r in 0..n {
         let (name, value) = (text(table, 2 * r)?, text(table, 2 * (n + r))?);
-        if !changing.contains(name) && options.get(name).is_none_or(|v| v == value) {
+        if !changing.contains(name) && !searched.contains(name) && options.get(name).is_none_or(|v| v == value) {
             result.insert(name, value.into());
+        }
+        missing.remove(name);
+    }
+    for name in missing {
+        if !changing.contains(name) && options.get(name).is_none() {
+            result.insert(name, String::new());
         }
     }
     Some(result)
@@ -141,7 +161,6 @@ pub(super) fn fixed<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec::Vec;
 
     #[test]
     fn only_constant_properties_are_fixed() {
@@ -163,5 +182,20 @@ mod tests {
         assert_eq!(found, BTreeMap::from([("Constant", String::from("1.0"))]));
         options.values.insert("Given".into(), "1.0".into());
         assert_eq!(fixed(&db, &pool, &options).unwrap().len(), 2);
+        let place = String::from("C:\\Found");
+        options.search = Some(super::super::appsearch::Search {
+            values: BTreeMap::from([("Found".into(), Some(place.clone()))]),
+            ..Default::default()
+        });
+        let found = fixed(&db, &pool, &options).unwrap();
+        assert_eq!((found.len(), found.get("Found")), (3, Some(&place)));
+        options.search.as_mut().unwrap().values.insert("Found".into(), None);
+        assert_eq!(fixed(&db, &pool, &options).unwrap().get("Found"), Some(&"1.0".into()));
+        let mut db = db;
+        db.insert("!Property".into(), table(&[2, 3]));
+        assert_eq!(fixed(&db, &pool, &options).unwrap().get("Found"), Some(&String::new()));
+        // An action may still change it.
+        db.insert("!CustomAction".into(), table(&[1, 0x8000 + 51, 5, 3]));
+        assert!(!fixed(&db, &pool, &options).unwrap().contains_key("Found"));
     }
 }

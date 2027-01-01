@@ -203,6 +203,12 @@ u32 WIN(RoActivateInstance, 8) RoActivateInstance(const String *id, void **out) 
     return activation(id, NULL, out);
 }
 
-#ifdef _WIN64
+// Classes of a program for other programs. Those are not announced here, so
+// that nobody waits for a call that never comes.
+u32 WIN(RoRegisterActivationFactories, 16) RoRegisterActivationFactories(String *const *ids, void **get, u32 count, void **cookie) {
+    if (cookie) *cookie = NULL;
+    return !ids || !get || !count || !cookie ? INVALID : 0x80040154; // REGDB_E_CLASSNOTREG
+}
+void WIN(RoRevokeActivationFactories, 4) RoRevokeActivationFactories(void *cookie) { (void)cookie; }
+
 #include "ro_error.h"
-#endif

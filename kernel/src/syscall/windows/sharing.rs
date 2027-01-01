@@ -68,7 +68,8 @@ pub(super) fn completion(handle: u64, op: u64, ptr: u64) -> Result<(), u32> {
             }
         }
         5 => {
-            let file = file()?;
+            // A folder may also be watched by a call that blocks.
+            let file = io(fd).ok_or(6u32)?;
             if !file.list_directory || !super::super::syscall_capability_allowed(super::super::SYS_READDIR) {
                 return Err(5);
             }

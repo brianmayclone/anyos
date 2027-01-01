@@ -1,4 +1,4 @@
-//! Icon and product name of a Windows program. Reads only the headers and the
+//! Icon, product name and version of a Windows program. Reads only the headers and the
 //! resources it needs, and trusts none of the sizes in the file.
 #![cfg_attr(not(test), no_std)]
 
@@ -157,6 +157,102 @@ pub fn icon(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>, index: i32) -> 
     resources(read)?.icon(index)
 }
 
+/// One length-delimited block of a VERSIONINFO resource. All offsets are
+/// relative to a DWORD boundary. Only text values count UTF-16 units.
+struct VersionBlock<'a> {
+    key: &'a [u8],
+    text: bool,
+    value: &'a [u8],
+    children: &'a [u8],
+}
+
+impl<'a> VersionBlock<'a> {
+    fn parse(data: &'a [u8]) -> Option<Self> {
+        let block = data.get(..u16_at(data, 0)? as usize)?;
+        let text = match u16_at(block, 4)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let end = 6 + 2 * block.get(6..)?.chunks_exact(2).position(|w| w == [0, 0])?;
+        let key = block.get(6..end)?;
+        let start = (end + 2).next_multiple_of(4);
+        let len = u16_at(block, 2)? as usize * if text { 2 } else { 1 };
+        let value = block.get(start..start + len)?;
+        let children = block.get((start + len).next_multiple_of(4)..).unwrap_or_default();
+        Some(Self { key, text, value, children })
+    }
+
+    fn named(&self, key: &str) -> bool {
+        self.key.chunks_exact(2).map(|w| u16::from_le_bytes([w[0], w[1]])).eq(key.encode_utf16())
+    }
+
+    fn children(&self) -> impl Iterator<Item = Self> + 'a {
+        let mut rest = self.children;
+        core::iter::from_fn(move || {
+            let len = u16_at(rest, 0)? as usize;
+            let child = Self::parse(rest)?;
+            rest = rest.get(len.next_multiple_of(4)..).unwrap_or_default();
+            Some(child)
+        })
+    }
+
+    fn product_text(&self) -> Option<String> {
+        if !self.text || !self.named("ProductVersion") || self.value.len() > 2 * (64 + 1) {
+            return None;
+        }
+        // This is a single field in Info.conf. Never copy a partial value,
+        // internal NUL, whitespace or an assignment from an executable.
+        let mut version = String::new();
+        for w in self.value.strip_suffix(&[0, 0])?.chunks_exact(2) {
+            if w[1] != 0 || !(w[0].is_ascii_alphanumeric() || b".+-_".contains(&w[0])) {
+                return None;
+            }
+            version.push(w[0] as char);
+        }
+        if version.starts_with(['v', 'V']) && version.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+            version.remove(0);
+        }
+        version.bytes().any(|b| b.is_ascii_digit()).then_some(version)
+    }
+}
+
+/// Product version for display in a launcher. Prefer the publisher's string
+/// and fall back to the product fields of VS_FIXEDFILEINFO, never FileVersion.
+pub fn product_version(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<String> {
+    let data = resources(read)?.data(RT_VERSION, Some(1), 64 * 1024)?;
+    let root = VersionBlock::parse(&data)?;
+    if root.text || !root.named("VS_VERSION_INFO") {
+        return None;
+    }
+    let fixed = root.value;
+    if !fixed.is_empty() && (fixed.len() != 52 || u32_at(fixed, 0)? != 0xfeef_04bd) {
+        return None;
+    }
+    for strings in root.children().filter(|b| b.named("StringFileInfo") && b.value.is_empty()) {
+        for table in strings.children() {
+            if table.key.len() == 16 && table.value.is_empty()
+                && table.key.chunks_exact(2).all(|w| w[1] == 0 && w[0].is_ascii_hexdigit())
+            {
+                if let Some(version) = table.children().find_map(|s| s.product_text()) {
+                    return Some(version);
+                }
+            }
+        }
+    }
+    let (a, b) = (u32_at(fixed, 16)?, u32_at(fixed, 20)?);
+    if a == 0 && b == 0 {
+        return None;
+    }
+    let mut version = alloc::format!("{}.{}.{}.{}", a >> 16, a & 0xffff, b >> 16, b & 0xffff);
+    for _ in 0..2 {
+        if version.ends_with(".0") {
+            version.truncate(version.len() - 2);
+        }
+    }
+    Some(version)
+}
+
 fn resources(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<Resources<'_>> {
     let head = read(0, 4096)?;
     let pe = u32_at(&head, 60)? as usize;
@@ -182,6 +278,7 @@ fn resources(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<Reso
 
 #[cfg(test)]
 mod tests {
+    include!("version_tests.rs");
     use super::*;
 
     /// One section at 0x400, loaded at 0x1000, with icon 7 and a version.

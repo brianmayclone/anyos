@@ -13,6 +13,8 @@ use anyos_std::{ipc, println, process, sys, Vec};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+#[cfg(all(feature = "desktop-proof", not(test)))]
+use crate::compositor::photo;
 use crate::config::Program;
 use crate::desktop::wallpaper::{self, Choice};
 
@@ -52,6 +54,8 @@ struct Wishes {
     /// `saved_wallpaper` is not on the screen yet.
     saved_waits: bool,
     refit_wallpaper: bool,
+    #[cfg(all(feature = "desktop-proof", not(test)))]
+    photo: Option<photo::Image>,
     zone: Zone,
 }
 
@@ -81,6 +85,8 @@ static SHARED: Shared = Shared {
         saved_wallpaper: None,
         saved_waits: false,
         refit_wallpaper: false,
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        photo: None,
         zone: Zone::UTC,
     }),
 };
@@ -136,12 +142,34 @@ fn serve() {
         // Take the messages first. A wish that comes later ends the wait.
         while ipc::evt_chan_poll(channel, sub, &mut [0; 5]) {}
         while fulfil() {}
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        if let Some((image, session)) = with(|w| w.photo.take().map(|image| (image, w.session))) {
+            photo::save(image, session);
+        }
         if sys::uptime_ms().wrapping_sub(read_at) >= ZONE_MS {
             read_zone();
             read_at = sys::uptime_ms();
         }
         ipc::evt_chan_wait(channel, sub, ZONE_MS);
     }
+}
+
+#[cfg(all(feature = "desktop-proof", not(test)))]
+pub(crate) fn queue_photo(image: photo::Image) -> bool {
+    if THREAD.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let queued = with(|w| {
+        if w.closed || w.photo.is_some() {
+            return false;
+        }
+        w.photo = Some(image);
+        true
+    });
+    if queued {
+        wake();
+    }
+    queued
 }
 
 enum Job {
@@ -346,6 +374,10 @@ pub(super) fn close() -> bool {
         if !w.closed {
             w.closed = true;
             w.session = w.session.wrapping_add(1);
+        }
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        {
+            w.photo = None;
         }
         w.search = false;
         w.search_tid = None;

@@ -370,6 +370,49 @@ static void checkMainWindow(void) {
     [a close];
 }
 
+static void checkColorPanel(void) {
+    NSColorPanel *panel = NSColorPanel.sharedColorPanel;
+    NSView *content = panel.contentView, *palette = nil;
+    NSSize size = content.frame.size;
+    NSView *well = nil;
+    for (NSView *v in content.subviews) {
+        if ([v isKindOfClass:NSControl.class]) well = v;
+        else if (v.frame.size.width >= 288 && v.frame.size.height >= 144) palette = v;
+    }
+    CHECK(well && palette && NSContainsRect(content.bounds, palette.frame));
+    NSColor *original = panel.color;
+    CellTarget *target = [CellTarget new];
+    [panel setTarget:target]; [panel setAction:@selector(hit:)];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    __block int notices = 0;
+    id token = [center addObserverForName:NSColorPanelColorDidChangeNotification object:panel queue:nil
+                              usingBlock:^(NSNotification *note) { notices++; }];
+    for (int i = 0; i < 2; i++) {
+        if (i) {
+            // Qt wraps the native content in a larger view, leaving space for its buttons.
+            [panel setContentSize:NSMakeSize(size.width + 80, size.height + 100)];
+            panel.contentView = [[NSView alloc] initWithFrame:content.bounds];
+            content.frame = NSMakeRect(32, 60, size.width, size.height - 40);
+            [panel.contentView addSubview:content];
+        }
+        panel.color = NSColor.blueColor;
+        CHECK(notices == i && target->hits == i);
+        NSPoint point = [palette convertPoint:NSMakePoint(12, 12) toView:nil];
+        CHECK(well && NSContainsRect(content.bounds, well.frame) && palette && NSContainsRect(content.bounds, palette.frame) && [panel.contentView hitTest:point] == palette);
+        if (palette) for (int up = 0; up < 2; up++)
+            [panel sendEvent:[NSEvent mouseEventWithType:up ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown
+                location:point modifierFlags:0 timestamp:1 windowNumber:panel.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+        NSColor *rgb = [panel.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        CHECK(rgb.redComponent > .9 && rgb.greenComponent < .1 && rgb.blueComponent < .1);
+        CHECK(notices == i + 1 && target->hits == i + 1);
+    }
+    [center removeObserver:token];
+    [panel setAction:NULL]; [panel setTarget:nil];
+    panel.color = original;
+    panel.contentView = content;
+    [panel setContentSize:size];
+}
+
 static void checkHiding(void) {
     [NSApplication sharedApplication];
     NSWindow *normal = testWindow([NSWindow class], 100), *fixed = testWindow([OwnWindow class], 300), *unseen = testWindow([NSWindow class], 500);
@@ -613,6 +656,7 @@ int main(void) {
         checkMenuCopy();
         checkMenuSize();
         checkFontContext();
+        checkColorPanel();
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

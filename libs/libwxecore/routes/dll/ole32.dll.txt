@@ -80,6 +80,7 @@ StringFromIID=forward:wxegdi.dll!StringFromIID
 CreateStreamOnHGlobal=forward:wxegdi.dll!CreateStreamOnHGlobal
 GetHGlobalFromStream=forward:wxegdi.dll!GetHGlobalFromStream
 CoMarshalInterThreadInterfaceInStream=forward:wxegdi.dll!CoMarshalInterThreadInterfaceInStream
+RoGetAgileReference=forward:wxegdi.dll!RoGetAgileReference
 CoGetInterfaceAndReleaseStream=forward:wxegdi.dll!CoGetInterfaceAndReleaseStream
 CoMarshalInterface=forward:wxegdi.dll!CoMarshalInterface
 CoUnmarshalInterface=forward:wxegdi.dll!CoUnmarshalInterface

@@ -20,6 +20,7 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 |  |  | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
 | [Intel UHD Graphics (Comet Lake)](#p15s-uhd-i915-0.6.8798) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | ✓ |  | On the computer | 2026-12-29 | 0.6.8798 |
+| [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-windows-driver-20270101) | Desktop PC | ✓ |  |  | ◐ | Handed to a VM | 2027-01-01 | 0.7.11604 |
 
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
@@ -59,6 +60,33 @@ With Intel's open driver i915, which is in the image but switched off, chosen fo
 - **Build** 0.6.8798, `4952f96b2e`, tested on 2026-12-29
 - **Driver** [gpu.intel-gen9-comet](driver-compatibility.md#driver-gpu-intel-gen9-comet)
 - **Test** [tests/graphics/i915-trial.md](../tests/graphics/i915-trial.md)
+
+<a id="rtx5090-windows-driver-20270101"></a>
+### NVIDIA GeForce RTX 5090, with a Windows driver in Desktop PC
+
+Development build with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. Windows programs drew with Vulkan, OpenGL and Direct3D 11, Linux programs with Vulkan and OpenGL. Every point of the test pictures was right. Three later runs failed: wrong points, a hang of the card, and a start without an answer of the card. The cause is open. Not checked: Direct3D 12, a monitor at the card, long use (#3105).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.11604, `d12921805c`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
+
+<details><summary>Older tests: 1</summary>
+
+**2027-01-01: Driver starts ✓, 3D acceleration ✓, Computing ✓**
+
+MXE Metal on a physical RTX 5090 (subsystem 1458:4199) assigned to a VM. A diagnostic build of the graphics service recorded nvoglv64.dll on the first successful nonempty Vulkan submission for each of three clients. The x86_64 and ARM64 probes each read back four correct pixels and 32 correct compute results. Shotcut played a local clip. The Windows driver failed to stop within 46.8 seconds and the run ended with status 1 (#3105, #2224).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.11604, `2d7537b7b7`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/mxe/README.md](../docs/mxe/README.md), [tests/compat/mxe_graphics_card.py](../tests/compat/mxe_graphics_card.py), [tests/mxe/metal.m](../tests/mxe/metal.m)
+
+</details>
 
 ## Input
 

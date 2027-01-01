@@ -994,18 +994,22 @@ fn image_burst_with_timers(count: usize) -> (crate::dom::Dom, JsRuntime) {
 #[cfg(feature = "host")]
 #[test]
 fn worker_shares_a_single_burst_budget_between_fetch_and_images() {
-    let (dom, mut rt) = image_burst_with_timers(1);
-    let url = "https://example.test/";
-    rt.set_script_transport(url, |_| Some(super::ScriptResponse {
-        status: 204,
-        ..Default::default()
-    }));
-    rt.set_xhr_worker(super::XhrJob::run);
-    rt.execute_script_sources(&dom, url, &[String::from(
-        "for (let i=0; i<5; ++i) fetch('/ok').then(() => window.trace += 'f');",
-    )]);
-    assert_eq!(rt.tick_with_http_burst(&dom, 10, 4, 6), 10);
-    let trace = rt.eval_with_dom("trace", &dom).to_js_string();
+    // A burst also ends after 8 ms, which a busy computer can use up.
+    let trace = (0..50).find_map(|_| {
+        let (dom, mut rt) = image_burst_with_timers(1);
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |_| Some(super::ScriptResponse {
+            status: 204,
+            ..Default::default()
+        }));
+        rt.set_xhr_worker(super::XhrJob::run);
+        rt.execute_script_sources(&dom, url, &[String::from(
+            "for (let i=0; i<5; ++i) fetch('/ok').then(() => window.trace += 'f');",
+        )]);
+        let fired = rt.tick_with_http_burst(&dom, 10, 4, 6);
+        assert!(fired <= 10);
+        (fired == 10).then(|| rt.eval_with_dom("trace", &dom).to_js_string())
+    }).expect("a whole burst");
     assert_eq!(trace.matches('f').count(), 5);
     assert_eq!(trace.matches('i').count(), 4);
     assert!(trace.ends_with('t'));

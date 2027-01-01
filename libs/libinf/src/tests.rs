@@ -122,7 +122,7 @@ fn survives_damaged_files() {
     }
 }
 /// Vendor packages in the folder INF_FILES, one line per file and device:
-/// name of the file, vendor, device, subsystem vendor and device
+/// name of the file, vendor, device, subsystem vendor and device, and perhaps the revision
 #[test]
 fn finds_devices_in_vendor_packages() {
     let Ok(folder) = std::env::var("INF_FILES") else { return };
@@ -130,7 +130,7 @@ fn finds_devices_in_vendor_packages() {
     for line in list.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let n = |i: usize| u16::from_str_radix(f[i], 16).unwrap();
-        let hw = Hardware { usb: false, vendor: n(1), device: n(2), subsystem: Some([n(3), n(4)]), revision: 1 };
+        let hw = Hardware { usb: false, vendor: n(1), device: n(2), subsystem: Some([n(3), n(4)]), revision: if f.len() > 5 { n(5) } else { 1 } };
         let bytes = fs::read(Path::new(&folder).join(f[0])).unwrap();
         assert!(mentions(&bytes, &[hw]), "{line}");
         let inf = Inf::parse(&bytes).unwrap();
@@ -229,4 +229,59 @@ fn choices_of_the_user() {
     assert_eq!(crate::chosen(text), [(0x8086, 0x10d3), (1, 2)]);
     assert_eq!(crate::skipped(text), [(0x8087, 0x0026)]);
     assert!(crate::skipped(b"").is_empty() && crate::skipped(b"\xff\xfe").is_empty());
+}
+
+const GRAPHICS: &str = r#"
+[Version]
+Signature="$WINDOWS NT$"
+Class=Display
+ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+[Manufacturer]
+%M%=Cards,NTamd64.10.0...16299
+[Cards.NTamd64.10.0...16299]
+"Card"=Section1, PCI\VEN_10DE&DEV_2B85&SUBSYS_41991458
+[Section1]
+CopyFiles=Kernel,User
+AddReg=Libraries,More
+[Kernel]
+card.sys,,,0x100
+[User]
+card_um.dll,,,0x100
+card_vk.json
+tool.exe
+[Libraries]
+HKR,,UserModeDriverName,%MULTI%,%13%\card_um.dll,%13%\card_um.dll,"%13%\card_um.dll"
+HKR,,VulkanDriverName,,%13%\card_vk.json
+HKR,,Features,%MULTI%,one,two
+HKR,Sub,Other,,x.dll
+HKR,,Blob,1,01,02
+[More]
+HKR,,UserModeDriverName,0x00010008,extra.dll
+[Section1.Services]
+AddService=card,2,Service
+[Service]
+ServiceBinary=%13%\card.sys
+[Strings]
+M="Maker"
+MULTI=0x00010000
+"#;
+#[test]
+fn keeps_the_libraries_of_a_graphics_driver() {
+    let card = Hardware { usb: false, vendor: 0x10de, device: 0x2b85, subsystem: Some([0x1458, 0x4199]), revision: 0xa1 };
+    let inf = Inf::parse(GRAPHICS.as_bytes()).unwrap();
+    let setup = inf.setup(&inf.find(&card).unwrap()).unwrap();
+    assert!(setup.display && setup.image == "card.sys");
+    assert_eq!(setup.needed().count(), 4);
+    let um = "%13%\\card_um.dll";
+    assert_eq!(setup.user, [
+        ("UserModeDriverName".into(), std::vec![um.into(), um.into(), um.into(), "extra.dll".into()]),
+        ("VulkanDriverName".into(), std::vec!["%13%\\card_vk.json".into()]),
+    ]);
+    // Another board of the same chip, and a class that only looks like it
+    assert_eq!(inf.find(&Hardware { subsystem: Some([0x1458, 1]), ..card }), None);
+    let other = GRAPHICS.replace("4d36e968", "4d36e972");
+    let inf = Inf::parse(other.as_bytes()).unwrap();
+    let setup = inf.setup(&inf.find(&card).unwrap()).unwrap();
+    assert!(!setup.display && setup.user.is_empty());
+    assert_eq!(setup.needed().collect::<Vec<_>>(), ["card.sys", "card_vk.json"]);
 }

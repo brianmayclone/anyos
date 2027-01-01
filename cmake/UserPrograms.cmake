@@ -386,7 +386,8 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.c" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.gradle" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.sed"
   "${CMAKE_SOURCE_DIR}/libs/libgl/src/rasterizer/terrain.glsl"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/build.rs"
-  "${CMAKE_SOURCE_DIR}/libs/libwxecore/keyboard_tables.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/routes/*.txt"
   "${CMAKE_SOURCE_DIR}/kernel/src/drivers/input/layout/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/msvcrt.asm"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/win32/*.asm"
@@ -409,6 +410,8 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/utilities/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/src/*.frag"
+  "${CMAKE_SOURCE_DIR}/system/compositor/compositor/src/*.vert"
+  "${CMAKE_SOURCE_DIR}/libs/libgl/src/compile_shaders.rs"
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/shader.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgl/src/compiler/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgl/src/types.rs"
@@ -422,6 +425,7 @@ file(GLOB _WS_TOMLS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/compositor/*/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/system/utilities/*/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libgl/shader-build/Cargo.toml"
 )
 file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/build.rs"
@@ -746,6 +750,7 @@ include("${CMAKE_SOURCE_DIR}/cmake/Direct3DCompiler.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/VulkanLoader.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/OpenGL.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/GraphicsService.cmake")
+include("${CMAKE_SOURCE_DIR}/cmake/WindowsGraphicsService.cmake")
 add_dll(uisys ${CMAKE_SOURCE_DIR}/libs/uisys)
 add_dll(libimage ${CMAKE_SOURCE_DIR}/libs/libimage)
 add_dll(librender ${CMAKE_SOURCE_DIR}/libs/librender)
@@ -1424,6 +1429,9 @@ add_app(eventviewer ${CMAKE_SOURCE_DIR}/system/utilities/eventviewer  "Event Vie
 add_app(anybout    ${CMAKE_SOURCE_DIR}/system/compositor/anybout     "About anyOS")
 add_app(anytrace    ${CMAKE_SOURCE_DIR}/system/utilities/anytrace     "anyTrace")
 add_app(notepad     ${CMAKE_SOURCE_DIR}/apps/notepad        "Notepad")
+add_app(anypage     ${CMAKE_SOURCE_DIR}/apps/anypage        "anyPage")
+# Older builds of this folder have them, anyPage took their place.
+file(REMOVE_RECURSE "${SYSROOT_DIR}/Applications/Texts.app" "${SYSROOT_DIR}/Applications/PDF Editor.app")
 add_app(imgview     ${CMAKE_SOURCE_DIR}/apps/imgview        "Image Viewer")
 add_app(videoplayer ${CMAKE_SOURCE_DIR}/apps/videoplayer    "Video Player")
 add_app_in_folder(diagnostics ${CMAKE_SOURCE_DIR}/apps/diagnostics    "Diagnostics" "Management")
@@ -1432,6 +1440,7 @@ if(ANYOS_DRIVER_ASSISTANCE)
   add_app(driverassist ${CMAKE_SOURCE_DIR}/apps/driverassist "Remote Driver Assistance")
 endif()
 add_app(calc        ${CMAKE_SOURCE_DIR}/apps/calc           "Calculator")
+add_app(anycal      ${CMAKE_SOURCE_DIR}/apps/anycal         "anyCal")
 add_app(fontviewer  ${CMAKE_SOURCE_DIR}/apps/fontviewer     "Font Viewer")
 add_app(clock       ${CMAKE_SOURCE_DIR}/apps/clock          "Clock")
 add_app(screenshot  ${CMAKE_SOURCE_DIR}/apps/screenshot     "Screenshot")
@@ -1443,6 +1452,8 @@ add_app(demo_anyui  ${CMAKE_SOURCE_DIR}/apps/demo_anyui     "anyUI Demo")
 add_app(anycode     ${CMAKE_SOURCE_DIR}/apps/anycode        "anyOS Studio")
 add_app(paint       ${CMAKE_SOURCE_DIR}/apps/paint          "Paint")
 add_app(minesweeper ${CMAKE_SOURCE_DIR}/apps/minesweeper   "Minesweeper")
+add_app(solitaire   ${CMAKE_SOURCE_DIR}/apps/solitaire     "Solitaire")
+add_app(sudoku      ${CMAKE_SOURCE_DIR}/apps/sudoku        "Sudoku")
 add_app(webmanager  ${CMAKE_SOURCE_DIR}/apps/webmanager    "Web Manager")
 add_app(diff        ${CMAKE_SOURCE_DIR}/apps/diff           "Diff")
 add_app(mdview      ${CMAKE_SOURCE_DIR}/apps/mdview         "Markdown Viewer")
@@ -1504,6 +1515,7 @@ add_app(keyboard     ${CMAKE_SOURCE_DIR}/apps/keyboard      "Keyboard")
 add_app(updater      ${CMAKE_SOURCE_DIR}/apps/updater       "Software Update")
 add_app(diskusage    ${CMAKE_SOURCE_DIR}/apps/diskusage     "Disk Usage")
 add_app(anysonar     ${CMAKE_SOURCE_DIR}/apps/anysonar      "anysonar")
+add_app(anysky       ${CMAKE_SOURCE_DIR}/apps/anysky        "anySky")
 add_system_app(accounts     ${CMAKE_SOURCE_DIR}/apps/accounts              "Accounts")
 add_system_app(runner       ${CMAKE_SOURCE_DIR}/system/utilities/runner     "Runner")
 
@@ -1771,6 +1783,23 @@ add_custom_command(
   COMMENT "Populating sysroot from tools/sysroot"
 )
 
+# One lazy fallback face shared by all clients of libfont.
+option(ANYOS_CJK_FONT "Include Droid Sans Fallback for East Asian text" ON)
+set(ANYOS_CJK_FONT_FILE "" CACHE FILEPATH "Existing AOSP DroidSansFallbackFull.ttf")
+set(_cjk_font "${SYSROOT_DIR}/System/fonts/DroidSansFallbackFull.ttf")
+if(ANYOS_CJK_FONT)
+  add_custom_command(
+    OUTPUT "${_cjk_font}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${ANYOS_CJK_FONT_FILE}" "-DOUTPUT=${_cjk_font}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/StageCjkFont.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/cmake/StageCjkFont.cmake" ${ANYOS_CJK_FONT_FILE}
+    COMMENT "Verifying and staging Droid Sans Fallback"
+    VERBATIM)
+  list(APPEND RUST_USER_BINS "${_cjk_font}")
+else()
+  file(REMOVE "${_cjk_font}")
+endif()
+
 # Copy bootloader binaries to sysroot so the installer can find them
 add_custom_command(
   OUTPUT ${SYSROOT_DIR}/boot/stage1.bin ${SYSROOT_DIR}/boot/stage2.bin
@@ -1809,7 +1838,8 @@ endforeach()
 set(_wifi_downloads
   "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/pnvm.sha256"
   "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/ucode.sha256"
-  "${CMAKE_SOURCE_DIR}/drivers/network/wlan/firmware.sha256")
+  "${CMAKE_SOURCE_DIR}/drivers/network/wlan/firmware.sha256"
+  "${CMAKE_SOURCE_DIR}/drivers/network/wlan/rtw88.sha256")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_wifi_downloads})
 foreach(_manifest IN LISTS _wifi_downloads)
   file(STRINGS "${_manifest}" _entries)
@@ -1817,6 +1847,13 @@ foreach(_manifest IN LISTS _wifi_downloads)
     string(REGEX REPLACE "^[a-f0-9]+ +" "" _name "${_entry}")
     list(APPEND NETWORK_FIRMWARE "${SYSROOT_DIR}/System/Drivers/wifi/${_name}")
   endforeach()
+endforeach()
+set(_wired_downloads "${CMAKE_SOURCE_DIR}/drivers/network/realtek/firmware.sha256")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_wired_downloads}")
+file(STRINGS "${_wired_downloads}" _entries)
+foreach(_entry IN LISTS _entries)
+  string(REGEX REPLACE "^[a-f0-9]+ +" "" _name "${_entry}")
+  list(APPEND NETWORK_FIRMWARE "${SYSROOT_DIR}/System/Drivers/ethernet/${_name}")
 endforeach()
 add_custom_command(
   OUTPUT ${NETWORK_FIRMWARE}
@@ -1827,7 +1864,7 @@ add_custom_command(
     "${SYSROOT_DIR}/.stamp"
     "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
     "${CMAKE_SOURCE_DIR}/kernel/src/drivers/network/rtw89/firmware.sha256"
-    "${_wifi_manifest}" ${_wifi_downloads} ${_wifi_sources}
+    "${_wifi_manifest}" ${_wifi_downloads} ${_wired_downloads} ${_wifi_sources}
   COMMENT "Staging verified network firmware and licenses"
 )
 include("${CMAKE_SOURCE_DIR}/cmake/AmdGraphics.cmake")

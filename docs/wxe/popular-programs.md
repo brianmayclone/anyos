@@ -2,10 +2,10 @@
 
 [Prüfreihe #2863](https://github.com/brianmayclone/anyos/issues/2863) · [Downloads im Finder #2412](https://github.com/brianmayclone/anyos/issues/2412) · [Kompatibilitätsübersicht](../app-compatibility.md#windows-apps)
 
-## Stand am 30.12.2026
+## Stand am 01.01.2027
 
-200 Produkte ausgewählt. Einzelversuche für 18 Produkte (R001–017 und R021),
-davon 16 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
+200 Produkte ausgewählt. Einzelversuche für 22 Produkte (R001–017, R021, R027, R032, R038 und R050),
+davon 20 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
 40 zusätzlichen Firefox-Prüfungen sind offen. Die [gemeinsame Alltagsreihe](../everyday-80.md)
 zählt getrennt und verwendet eine einzige fortlaufende Installation.
 
@@ -32,6 +32,96 @@ zählt getrennt und verwendet eine einzige fortlaufende Installation.
 | R016 | admin | Surf | Foxit PDF Reader | nein | ? | ? | ? | ? | Nach Cookie-Ablehnung und erneut nach Zurück erscheint statt der Downloadseite eine leere Facebook-Seite [#2887](https://github.com/brianmayclone/anyos/issues/2887). |
 | R017 | admin | Surf | CutePDF Writer 4.0, PE32 EXE | ja | nein | ? | ? | ? | CuteWriter.exe, 7813952 Bytes. ShellExecuteEx verweigert Zugriff mit Code 5 [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 | R021 | admin | Surf | VS Code User x64 1.151.1 | ja | ? | ? | ? | ? | 261851472 Bytes. Lizenzdialog zeigt RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). |
+| R027 | admin | Surf | PuTTY 0.85 x64 MSI | ja | ja | ja | ? | ja | 0.7.10701. Download über den direkten Herstellerlink. Beim schnellen Feldwechsel landete das letzte Zeichen des Hostnamens im Portfeld (#3189). Nach der Deinstallation zeigte die geöffnete App-Liste drei veraltete Einträge. |
+| R032 | admin | Surf | WinDirStat 2.9.3 x64 MSI | ja | nein | ? | ? | ? | 0.7.10701. Nach der Systemfreigabe scheiterte die Installation mit Status 1603. Kein Treffer im Appmenü (#2511). |
+| R038 | admin | Surf | gVim 9.2.1600 x64, PE32-Setup | ja | ? | ? | ? | ? | 0.7.10701, im Finder geöffnet. Englisch gewählt, am Lizenzdialog abgebrochen. ZIP separat geprüft. |
+| R050 | admin | Surf | SumatraPDF 3.6.1 x64 EXE | ja | ja | ja | ja | ja | 0.7.10701. Beim zweiten Start war die PDF wieder offen. Nach dem Entfernen blieben der Programmordner und eine temporäre Batchdatei. |
+
+**R027 auf 0.7.10701.** Die Downloadseite ließ sich in Surf auch nach
+zwei Wiederholungen nicht öffnen. Auf dem Host brach die Verbindung
+ebenfalls ab. Der direkte Download von `the.earth.li` in Surf gelang
+(3 846 144 Bytes, SHA-256
+`2213ebacf962b709411d654a40087508a694756bc4e41c5a1c24ad86596b2511`).
+Nach der Installation aus dem Finder startete PuTTY zweimal über das
+Appmenü. Beim zweiten Start war das Hostfeld leer und der Port stand
+auf 22. Nach „Load“ zeigte „Probe27“ den Port 2227 und `example.invali`.
+Schon das Bild nach dem Speichern zeigt diesen verkürzten Namen.
+Die Eingabefolge enthielt `example.invalid`. Der Netzwerkzugriff
+für PuTTY war ausgeschaltet.
+
+Nach dem Entfernen über die Einstellungen fand die Suche nach „putty“
+keine App mehr. In der geöffneten Liste standen weiterhin Pageant, PSFTP
+und PuTTYgen. Nach dem Herunterfahren fehlten für alle vier Programme
+jeweils die EXE, der Starter und die Windows-Startmenüverknüpfung.
+Die [Korrektur der App-Liste](https://github.com/brianmayclone/anyos/issues/3086)
+kam erst nach diesem Release.
+
+Auf einer zweiten frischen Installation stand der Cursor nach „Ende“
+direkt hinter dem letzten `i`. Die Registrierung enthielt für „Probe27“
+den Wert `example.invali` und für „Kurz27“ den vollständigen Namen
+`lab.test`, jeweils mit Port 2227.
+
+Bei vier weiteren Starts auf derselben Testinstallation gab der Test
+`example.invalid` mit 70 ms Pause pro Taste ein. Beim Klick auf „Port“
+nach der üblichen Schrittpause von 200 ms zeigte das Bild `example.invali`
+im Hostfeld und `22d` im Portfeld. Mit und ohne anschließende Änderung
+des Ports auf 2227 fehlte das `d` im gespeicherten Hostnamen. Wartete
+der Test vor dem Klick zwei Sekunden länger, enthielten beide Profile
+den vollständigen Namen. Die Registrierung bestätigte in beiden
+Varianten die Ports 22 und 2227. Ob der Klick die letzte Taste bereits
+in QEMU überholte, bleibt [offen](https://github.com/brianmayclone/anyos/issues/3189).
+Die Benutzung bleibt in der Tabelle ungeklärt.
+
+**R032 auf 0.7.10701.** Surf lud das x64-Paket von der Herstellerseite
+(2 486 272 Bytes, SHA-256
+`96c4c4beb63c7c5ad6b1a206f96560d7a9a2b6063f3cd175a82f392977a9af5d`).
+Nach dem Doppelklick im Finder und der Freigabe meldete Windows Installer
+„The installation could not be completed“. Beide 64-Bit-MSI-Prozesse endeten
+mit Status 1603. Unmittelbar vor dem Abbruch meldete `AppSearch`
+Status 50. Die Ursache ist offen. Die Suche nach „windir“ blieb leer.
+Auf der gestoppten Platte fehlte der Ordner `WinDirStat` unter
+`Program Files` und `Program Files (x86)`. Beim früheren
+[Alltagstest](../everyday-10009.md) auf 0.6.10009 endete dasselbe Paket im 32-Bit-Installer
+mit Status 1620 ([#2511](https://github.com/brianmayclone/anyos/issues/2511)).
+
+**R050 auf 0.7.10701.** Surf lud den Installer von der Herstellerseite
+(11 075 960 Bytes, SHA-256
+`1eee71cccd2ea6e94d5bcea54ee2f759844da3e1a0ee2f6045035b1d17b94381`).
+Nach der Installation aus dem Finder öffnete das Programm die
+[Testdatei des W3C](https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf)
+aus Downloads. Nach Schließen und erneutem Start über das Appmenü war
+„Dummy PDF file“ schon vor Strg+O sichtbar. Auch die erneute Auswahl
+derselben Datei gelang. Beide Programmstarts endeten mit Status 0.
+Seiten- und Suchfeld blieben schwarz ([#3022](https://github.com/brianmayclone/anyos/issues/3022)).
+
+Nach der Deinstallation über die Einstellungen fand die App-Suche
+keinen Treffer. Auf der ausgeschalteten Platte fehlten beide Starter,
+die EXE und die drei geprüften DLLs. Der Programmordner und
+`sumatra-self-del.bat` (123 Bytes) blieben zurück. Das Skript endete
+mit Status 1. Der [Nachtest mit neuerer WXE](README.md#removing-sumatrapdf-from-settings)
+zählt getrennt.
+
+R038, [offizielle Ausgabe 9.2.1600](https://github.com/vim/vim-win32-installer/releases/tag/v9.2.1600).
+Surf hat die beiden Dateien über die direkten Projektlinks geladen. Nach dem Herunterfahren
+stimmten beide SHA-256-Werte mit den Angaben im Release überein.
+
+- `gvim_9.2.1600_x64.exe`, 12496901 Bytes, `bfa73edca70b375719b1d716b02568c262cf7f56e02d467a4a0a70e2de64940f`
+- `gvim_9.2.1600_x64.zip`, 21819165 Bytes, `0e478f35349cf40d55eda9f5e44722aab89af6dc65b99ec796ed343ab8337bd9`
+
+**Portable Ausgabe** im selben Konto mit 7-Zip 26.07 x64 aus dem Finder entpackt.
+Beide Starts von `vim/vim92/gvim.exe` zeigten nur zwei Zeilen
+([#3131](https://github.com/brianmayclone/anyos/issues/3131)).
+Nach dem Maximieren zwei Zeilen in Dokumente gespeichert, gVim beendet,
+erneut geöffnet, die zweite Zeile ergänzt und die Datei neu geladen.
+Beide Prozesse endeten mit Status 0. Alle 35 Bytes einschließlich beider
+CRLF-Zeilenenden stimmten auf der ausgeschalteten Platte.
+
+**Nachtest mit geändertem WXE** auf einer Kopie desselben Kontos.
+Bei beiden Starts der unveränderten portablen Ausgabe zeigte
+`:set lines? columns?` vor dem Maximieren 25 Zeilen und 80 Spalten
+bei 1024 × 768. Beide Zeilen von `VimProbe.txt` waren beim Öffnen sichtbar.
+Beide Prozesse endeten mit Status 0. Die Datei blieb bytegleich.
+Das Setup wurde dabei nicht erneut ausgeführt.
 
 R003, `Firefox Setup 162.0.2.exe`, 97498784 Bytes, Finder 92,9 MB.
 [Mozilla-Sollwert](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA256SUMS)
@@ -45,7 +135,7 @@ R011 x64, `7z2607-x64.exe`, 1662272 Bytes, SHA-256 bestätigt
 `8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49`.
 Für R013 und R015 liegen keine im Gast verglichenen Hashes vor.
 
-Die admin-Beobachtungen stammen aus der Installation von 0.6.9436 (`84c2e0fd67`), VGA, persönliche Erstkontoplatte mit wegwerfbarem Overlay.
+Die admin-Beobachtungen für R027, R032, R038 und R050 stammen von 0.7.10701. Die übrigen admin-Beobachtungen stammen aus der Installation von 0.6.9436 (`84c2e0fd67`), VGA, persönliche Erstkontoplatte mit wegwerfbarem Overlay.
 
 Die root-Beobachtungen stammen vom 30.12., 9436-LXE,
 VGA, root. Das Manifest nennt `5e8414f8ff`. Surf, Finder und WXE stimmen
@@ -54,6 +144,38 @@ mit dem Release 0.6.9436 überein. Für R011 stimmt die Datei mit dem
 überein, unabhängig vom Fehler im installierten Programm.
 `7z2607.exe`, 1363342 Bytes, SHA-256
 `7c6d5ef34280b52054b140a7879556bb355e409ca78614f5f93069b2bfe73506`.
+
+**Separater Nachtest zu R011, 7-Zip 26.07 x86 (EXE)** auf einem frischen
+persönlichen Konto unter 0.7.10701. Surf lud `7z2607.exe` von der
+Herstellerseite. Im Finder gestartet und unter `Program Files (x86)`
+installiert. Beim Start über das Appmenü wurden Internet und Audio für
+den File Manager ausgeschaltet.
+
+In Downloads packte „Add“ die Installationsdatei als `7z2607.7z`
+(1 346 598 Bytes). „Test“ meldete keine Fehler. „Extract“ schrieb die
+Datei in den Unterordner `7z2607`. „CRC SHA → SHA-256“ zeigte dort die
+oben angegebene Prüfsumme der x86-Ausgabe. Setup, File Manager und die
+drei Hilfsprozesse liefen als PE32 und endeten mit Status 0. Nach dem
+Herunterfahren waren Original, entpackte Datei und der mit libarchive
+gelesene einzige Archiveintrag bytegleich (je 1 363 342 Bytes).
+Die ursprünglichen Wertungen für R011 bleiben erhalten. Die MSI-Ausgabe
+und das Entfernen wurden in diesem Lauf nicht geprüft.
+
+**Separater Nachtest zu R011, 7-Zip 26.07 x86 (MSI)** auf einer weiteren
+frischen Kopie mit persönlichem Konto unter 0.7.10701. Surf lud
+`7z2607.msi` von der Herstellerseite. Nach dem Doppelklick im Finder und
+der Freigabe meldete Windows Installer „7-Zip 26.07 is installed“.
+Der File Manager startete über das Appmenü aus `Program Files (x86)`.
+
+„Add“ packte die MSI in `7z2607.7z` (1 517 952 Bytes). „Test“ meldete
+keine Fehler. Nach „Extract“ zeigte „CRC SHA → SHA-256“ für die Kopie
+im Unterordner `7z2607` die [veröffentlichte Prüfsumme](https://github.com/ip7z/7zip/releases/tag/26.07)
+`003ecddbc16b91045c670c18fd1f1653b9f4e53d9b5eebb10e4c25f41aae8986`.
+Beide Installerprozesse, File Manager und drei Hilfsprozesse liefen als
+PE32 und endeten mit Status 0. Nach dem Herunterfahren stimmten Original,
+entpackte Kopie und der mit libarchive gelesene einzige Archiveintrag
+in allen 1 574 912 Bytes überein. Die Installation über eine vorhandene
+x64-Ausgabe und das Entfernen wurden hier nicht geprüft.
 
 **Separater Nachtest zu R003** mit lokalem WXE aus `466a1804ef`.
 Im Vergleichslauf zu [#2866](https://github.com/brianmayclone/anyos/issues/2866)

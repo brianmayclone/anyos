@@ -67,6 +67,10 @@ fn register_3d_owner(owner: u64) {
 /// Called only after the last thread left this address space, before CR3 reuse.
 pub fn release_process(owner: u64) {
     crate::syscall::handlers::release_screen(owner);
+    // The crash handler could not wait. Here another access ends soon.
+    while !adapters::cut_off() {
+        core::hint::spin_loop();
+    }
     let Some(secondary) = GPU_OWNERS.lock().retire(owner) else { return; };
     #[cfg(target_arch = "x86_64")]
     {
@@ -263,7 +267,8 @@ pub trait GpuDriver: Send {
     }
 
     /// Per-page physical addresses of the active primary framebuffer,
-    /// in scanline order. Length == ceil(height * pitch / FRAME_SIZE).
+    /// in scanline order. Each frame has ceil(height * pitch / FRAME_SIZE)
+    /// pages. Only scanout_page() drivers expose a second frame.
     /// Default returns a single-entry list synthesised from `get_mode`
     /// for legacy contiguous-only drivers; modern drivers (virtio-gpu)
     /// override this with the actual scatter-gather page list.
@@ -389,6 +394,11 @@ pub trait GpuDriver: Send {
     /// Flip front/back buffers (page flip).
     fn flip(&mut self) {}
 
+    /// Some only for two adjacent, page-aligned frames in framebuffer_pages().
+    /// Drivers opting in must support synchronous page selection without waiting.
+    fn scanout_page(&self) -> Option<u32> { None }
+    fn select_page(&mut self, _page: u32) -> bool { false }
+
     /// Get the physical address of the current back buffer.
     fn back_buffer_phys(&self) -> Option<u32> {
         None
@@ -448,6 +458,11 @@ pub trait GpuDriver: Send {
 
     /// Can the compositor render while other address spaces use 3D?
     fn isolated_3d(&self) -> bool {
+        false
+    }
+
+    /// The card no longer answers. Programs that start to draw get another one.
+    fn stopped(&self) -> bool {
         false
     }
 
@@ -945,6 +960,14 @@ pub trait GpuDriver: Send {
 /// the `None` case gracefully.
 static GPU: Mutex<adapters::Devices> = Mutex::new(adapters::Devices::new());
 
+// Only accessed under the GPU mutex. Never hold this lock across driver I/O.
+static SETTINGS_KEYS: crate::sync::spinlock::Spinlock<output::SettingsKeys> =
+    crate::sync::spinlock::Spinlock::new(output::SettingsKeys::new());
+
+pub(crate) fn settings_keys(outputs: &[(u32, u64)]) -> [u64; MAX_OUTPUTS] {
+    SETTINGS_KEYS.lock().assign(outputs)
+}
+
 /// Per-output rotation table, in 90° steps (0..=3). 0 = native landscape
 /// (the boot default). Updated by `apply_layout` whenever a layout is
 /// committed; read by `sys_display_get_rotation` so the compositor can
@@ -1031,9 +1054,10 @@ pub fn set_output_rotation(output_id: u32, rotation: u8) {
 /// Clears the poison flag if set from a previous crash.
 pub fn register(driver: Box<dyn GpuDriver>, display_id: Option<u16>) {
     crate::serial_verbose_println!("  GPU: registered '{}'", driver.name());
+    let card = display_id.and_then(adapters::card_at);
     let mut gpu = GPU.lock();
-    gpu.display_id = display_id;
-    gpu.display = Some(driver);
+    gpu.show(driver, display_id, card);
+    *SETTINGS_KEYS.lock() = output::SettingsKeys::new();
     // Replacing scanout alone cannot recover a poisoned render queue.
     if gpu.offload.is_none() {
         GPU_POISONED.store(false, Ordering::Release);
@@ -1090,7 +1114,10 @@ fn access<R>(fixed: Option<bool>, bind: bool, f: impl FnOnce(&mut dyn GpuDriver)
     if !validate_gpu_vtable(driver) {
         return None;
     }
-    Some(f(driver))
+    adapters::working(secondary);
+    let result = f(driver);
+    adapters::working(false);
+    Some(result)
 }
 
 /// Last observed GPU trait-object raw pointers for crash diagnostics.
@@ -1124,7 +1151,8 @@ pub(crate) fn lock_owner() -> Option<u32> {
 
 /// Force-release the GPU mutex from a crash/fault handler.
 ///
-/// Poisons the GPU: all subsequent `with_gpu()` calls return `None` until
+/// If the second card was at work, only that one is out of use. Otherwise this
+/// poisons the GPU: all subsequent `with_gpu()` calls return `None` until
 /// the GPU driver is re-registered. This prevents use of potentially corrupt
 /// driver state (partially modified DMA buffers, inconsistent virtqueue, etc.)
 /// that caused the original crash.
@@ -1133,7 +1161,11 @@ pub(crate) fn lock_owner() -> Option<u32> {
 /// Only call when the current thread is known to hold the GPU mutex and is
 /// about to be terminated.
 pub unsafe fn force_unlock_gpu() {
-    GPU_POISONED.store(true, Ordering::Release);
+    if adapters::offload_crashed() {
+        crate::serial_println!("  GPU: the second graphics card is out of use, the screen keeps working");
+    } else {
+        GPU_POISONED.store(true, Ordering::Release);
+    }
     GPU.force_unlock();
 }
 
@@ -1164,6 +1196,17 @@ pub(crate) fn try_scanout_blit(cmd: [u32; 9]) -> u32 {
     } else {
         done as u32
     }
+}
+
+/// The compositor holds its scene lock. Never block on another GPU operation.
+pub(crate) fn try_select_page(page: u32, pitch: u32, height: u32) -> bool {
+    let Some(mut devices) = try_lock_gpu() else { return false };
+    let Some(g) = devices.display.as_deref_mut() else { return false };
+    if is_gpu_poisoned() || !validate_gpu_vtable(g) || page > 1 {
+        return false;
+    }
+    let (_, h, stride, _) = g.get_mode();
+    (stride, h) == (pitch, height) && g.scanout_page().is_some() && g.select_page(page)
 }
 
 /// Non-blocking GPU access (for use during panic/RSOD where yielding is not safe).

@@ -298,6 +298,23 @@ impl Shell {
         anyos_std::env::unset(key);
     }
 
+    /// Programs inherit the folder of this process, which all tabs and panes
+    /// share. Before each command it has to be the one that the prompt shows.
+    /// If that folder is gone or closed, only `cd` and `exit` go on: anything
+    /// else could work in the folder of another tab.
+    pub(crate) fn enter_folder(&mut self, command: &str, buf: &mut TerminalBuffer) -> bool {
+        anyos_std::env::set("PWD", &self.cwd);
+        if fs::chdir(&self.cwd) == 0
+            || matches!(command.split_whitespace().next(), Some("cd" | "exit"))
+        {
+            return true;
+        }
+        buf.current_fg = COLOR_FG;
+        buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&self.cwd]));
+        self.status = 1;
+        false
+    }
+
     pub(crate) fn cmd_cd(&mut self, args: &str, buf: &mut TerminalBuffer) {
         let home = anyos_std::shell::home_folder();
         let target = match args.trim() {

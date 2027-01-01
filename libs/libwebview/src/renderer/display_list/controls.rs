@@ -32,6 +32,9 @@ impl DisplayList {
                 letter_spacing: 0,
                 synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                 text: label_text,
+                rtl: bx.text_rtl,
+                logical_dx: bx.text_logical_dx,
+                visual: None,
             },
         );
         self.pop_clip();
@@ -100,6 +103,9 @@ impl DisplayList {
             letter_spacing: 0,
             synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
             text: String::from(text),
+            rtl: bx.text_rtl,
+            logical_dx: bx.text_logical_dx,
+            visual: None,
         });
     }
 

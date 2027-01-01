@@ -70,8 +70,37 @@ pub const EVT_PROFILE_LOADED: u32 = 0x7012;
 pub const CMD_GET_OUTPUT_CONFIG: u32 = 0x7013;
 pub const EVT_OUTPUT_CONFIG_DATA: u32 = 0x7014;
 
+/// Try a complete layout without saving it, then keep or cancel it. displayd
+/// cancels by itself after 15 seconds and when the connected displays change.
+pub const CMD_PREVIEW: u32 = 0x7015;
+pub const EVT_PREVIEW: u32 = 0x7016;
+pub const CMD_KEEP: u32 = 0x7017;
+pub const EVT_KEEP: u32 = 0x7018;
+pub const CMD_CANCEL: u32 = 0x7019;
+pub const EVT_CANCEL: u32 = 0x701A;
+
+/// A request with this sender gets no answer.
+const NO_REPLY: u32 = u32::MAX;
+
+/// Tell displayd that displays were connected or removed. Never waits, so the
+/// desktop can call it between two frames.
+pub fn notify_hotplug() {
+    let chan = ipc::evt_chan_create(CHANNEL_NAME);
+    if chan != u32::MAX {
+        ipc::evt_chan_emit(chan, &[CMD_PROBE_HOTPLUG, NO_REPLY, 0, 0, 0]);
+    }
+}
+
+/// Like [`notify_hotplug`], for the same displays with another preferred mode.
+pub fn notify_mode_change() {
+    let chan = ipc::evt_chan_create(CHANNEL_NAME);
+    if chan != u32::MAX {
+        ipc::evt_chan_emit(chan, &[CMD_REAPPLY_LAYOUT, NO_REPLY, 0, 0, 0]);
+    }
+}
+
 /// Per-output settings as persisted in confd. Marshalled to displayd
-/// via SHM (96 bytes), see CMD_SET_OUTPUT_CONFIG.
+/// via SHM (104 bytes), see CMD_SET_OUTPUT_CONFIG.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OutputConfig {
@@ -170,7 +199,7 @@ impl DisplaydClient {
         self.wait_response(EVT_LAYOUT_CHANGED).map(|e| e[1])
     }
 
-    /// Force a hotplug check now (otherwise polled once a second).
+    /// Force a hotplug check now and wait until it is done.
     pub fn probe_hotplug(&self) -> Option<()> {
         let req = [CMD_PROBE_HOTPLUG, self.sub, 0, 0, 0];
         ipc::evt_chan_emit(self.chan, &req);
@@ -304,6 +333,60 @@ impl DisplaydClient {
         ipc::shm_unmap(shm);
         ipc::shm_destroy(shm);
         result
+    }
+
+    /// Show a layout without saving it. `outputs` holds every connected
+    /// display once. Returns the token for [`keep`](Self::keep) and
+    /// [`cancel`](Self::cancel), or the status of displayd.
+    pub fn preview(&self, global: &GlobalConfig, outputs: &[OutputConfig]) -> Result<u32, u32> {
+        if outputs.is_empty() || outputs.len() > 16 {
+            return Err(u32::MAX);
+        }
+        let head = core::mem::size_of::<GlobalConfig>();
+        let shm = ipc::shm_create((head + core::mem::size_of_val(outputs)) as u32);
+        if shm == u32::MAX {
+            return Err(u32::MAX);
+        }
+        let addr = ipc::shm_map(shm);
+        if addr == 0 {
+            ipc::shm_destroy(shm);
+            return Err(u32::MAX);
+        }
+        // SAFETY: the new region holds the header and all outputs.
+        unsafe {
+            let to = addr as *mut u8;
+            core::ptr::copy_nonoverlapping(global as *const GlobalConfig as *const u8, to, head);
+            core::ptr::copy_nonoverlapping(
+                outputs.as_ptr() as *const u8,
+                to.add(head),
+                core::mem::size_of_val(outputs),
+            );
+        }
+        ipc::evt_chan_emit(self.chan, &[CMD_PREVIEW, self.sub, shm, outputs.len() as u32, 0]);
+        let answer = self.wait_for(EVT_PREVIEW, MODE_TIMEOUT_MS);
+        ipc::shm_unmap(shm);
+        ipc::shm_destroy(shm);
+        match answer {
+            Some([_, 0, token, ..]) => Ok(token),
+            Some([_, status, ..]) => Err(status),
+            None => Err(u32::MAX),
+        }
+    }
+
+    /// Save the layout that is being tried. `Some(0)` if it is saved. Any
+    /// other status means that it is not saved, but not that the former
+    /// layout is back. Without an answer it may be saved.
+    pub fn keep(&self, token: u32) -> Option<u32> {
+        ipc::evt_chan_emit(self.chan, &[CMD_KEEP, self.sub, token, 0, 0]);
+        self.wait_for(EVT_KEEP, MODE_TIMEOUT_MS).map(|e| e[1])
+    }
+
+    /// Go back to the former layout. Only `Some(0)` confirms that it is back:
+    /// another status stands for an old token as well as for a failure. Use
+    /// [`reapply_layout`](Self::reapply_layout) then.
+    pub fn cancel(&self, token: u32) -> Option<u32> {
+        ipc::evt_chan_emit(self.chan, &[CMD_CANCEL, self.sub, token, 0, 0]);
+        self.wait_for(EVT_CANCEL, MODE_TIMEOUT_MS).map(|e| e[1])
     }
 
     fn send_named_profile(&self, cmd: u32, want: u32, name: &str) -> Option<u32> {

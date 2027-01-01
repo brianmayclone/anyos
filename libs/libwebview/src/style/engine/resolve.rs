@@ -494,6 +494,15 @@ fn resolve_styles_prepared_impl(
         // Phase 1b: Presentational hints from HTML attributes (specificity 0,
         // per HTML spec §15.3.3). Applied after UA styles but before author rules.
         if let NodeType::Element { tag, attrs, .. } = &node.node_type {
+            if let Some(dir) = dom.attr(id, "dir") {
+                if dir.eq_ignore_ascii_case("rtl") {
+                    style.direction = crate::style::Direction::Rtl;
+                    set_flags |= SET_DIRECTION;
+                } else if dir.eq_ignore_ascii_case("ltr") {
+                    style.direction = crate::style::Direction::Ltr;
+                    set_flags |= SET_DIRECTION;
+                }
+            }
             // `align` attribute on div, main, nav, header, footer, section,
             // article, aside, hgroup, address, center, p, h1-h6, blockquote,
             // figure, figcaption, details, summary, dialog, search.
@@ -657,6 +666,7 @@ fn resolve_styles_prepared_impl(
                     apply_decls(
                         &mut style,
                         inline_decls,
+                        false,
                         important,
                         false,
                         parent_style,
@@ -1233,6 +1243,7 @@ fn apply_author_rules(
             apply_decls(
                 style,
                 declarations,
+                rule.is_some_and(|idx| rule_scopes[idx] == RuleScope::UserAgent),
                 important,
                 phase == BASIS_NORMAL || phase == BASIS_IMPORTANT,
                 parent_style,

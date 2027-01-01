@@ -1,6 +1,7 @@
 //! Static details are generated only on a dirty chunk. The voxel data still
 //! drives mining, collision, saves and the coarser reflected silhouettes.
 use super::skylight::Sky;
+use super::damp::Waters;
 use super::shelter::{Roofs, Shelter};
 use crate::math;
 use super::{block, push_vertex, textures, visible_face_cell, MaskCell, Vec, World, FACE_NORMALS};
@@ -32,6 +33,8 @@ pub(super) struct Plants<'a> {
     ground: &'a super::ground::Ground,
     pub roofs: Roofs,
     pub sky: Option<Sky>,
+    /// Where waves keep the land wet. `None` from afar.
+    pub waters: Option<Waters>,
     /// Without what is too small to be seen from afar.
     far: bool,
     /// Without cutout shoots, see `foliage::without_shoots`.
@@ -65,7 +68,7 @@ impl<'a> Plants<'a> {
     }
 
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool, bare: bool) -> Self {
-        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, bare, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), detail: Vec::new() }
+        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, waters: (!far).then(|| Waters::new(world, cx, cz)), far, bare, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -74,6 +77,7 @@ impl<'a> Plants<'a> {
         cell.shelter = self.roofs.over(x + nx, y + ny, z + nz);
         cell.exact = !self.far;
         cell.single |= self.sky.as_ref().is_some_and(|s| s.uneven(x + nx, y + ny, z + nz));
+        cell.single |= self.waters.as_ref().is_some_and(|w| w.uneven([x, y, z]));
         match cell.block_id {
             // These turn with the sun, see `render/field.rs`.
             id @ (block::SUNFLOWER | block::SPROUT) => {
@@ -91,7 +95,7 @@ impl<'a> Plants<'a> {
                 }
                 return None;
             }
-            id if block::is_shaped(id) && id != block::TORCH => {
+            id if block::is_shaped(id) => {
                 // Nobody looks into a room from so far away.
                 if face == 0 && !(self.far && cell.shelter == Shelter::Roof) {
                     super::devices::device(&mut self.trees, world, [x, y, z], id);
@@ -103,9 +107,16 @@ impl<'a> Plants<'a> {
             block::LEAVES if super::cove::old_crown(world, [x, y, z]) => {
                 let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
                 super::cove::shoots(
-                    &mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z),
+                    &mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z), block::LEAVES,
                     world.in_flower(x, z), self.far || self.bare,
                 );
+                return None;
+            }
+            // The end of a bough that grew past the trunk of another tree. What
+            // somebody planted keeps the shape of a hedge.
+            block::NEEDLES if !world.modifications.contains_key(&(x, y, z)) => {
+                let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
+                super::cove::shoots(&mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z), block::NEEDLES, false, self.far || self.bare);
                 return None;
             }
             block::LEAVES | block::NEEDLES => {

@@ -33,6 +33,7 @@ static int failed(int code) {
 }
 static int file_error(void) {
     const u32 e = GetLastError();
+    SYSTEM_ERRNO = e;
     return failed(e == 5 || e == 32 ? 13 : e == 183 || e == 80 ? 17 : e == 145 ? 41 : 2);
 }
 
@@ -199,3 +200,29 @@ static int is_program(u32 a, u32 b, u32 c) {
     }
 STAT(_stat, char, GetFileAttributesExA)
 STAT(_wstat, u16, GetFileAttributesExW)
+
+// struct _stati64: only the size has 64 bits, after four bytes without meaning.
+typedef struct {
+    u32 drive;
+    u16 ino, mode;
+    int16_t links, uid, gid, pad;
+    u32 rdev, unused, size[2];
+    int accessed, modified, created, end;
+} StatI64;
+_Static_assert(sizeof(StatI64) == 48 && offsetof(StatI64, size) == 24, "struct _stati64");
+CRT int _stati64(const char *path, StatI64 *out) {
+    u32 data[9];
+    size_t n = 0;
+    if (!path || !out) return failed(22);
+    if (!GetFileAttributesExA(path, 0, data)) return file_error();
+    while (path[n]) ++n;
+    const u32 high = data[7], low_part = data[8];
+    data[7] = data[8] = 0; // the 32-bit record does not hold every size
+    Stat s;
+    const int program = n > 4 && path[n - 4] == '.' && is_program((u8)path[n - 3], (u8)path[n - 2], (u8)path[n - 1]);
+    if (status(data, program, &s)) return -1;
+    const int folder = data[0] & 16;
+    *out = (StatI64){s.drive, s.ino, s.mode, s.links, s.uid, s.gid, 0, s.rdev, 0,
+                     {folder ? 0 : low_part, folder ? 0 : high}, s.accessed, s.modified, s.created, 0};
+    return 0;
+}

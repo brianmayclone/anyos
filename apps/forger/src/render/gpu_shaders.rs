@@ -3,23 +3,57 @@
 //! The compiler of libgl inlines only main() and knows no loops, hence the
 //! macros. Rendered textures start with their top row.
 
-pub const VS_TERRAIN: &str = "attribute vec3 aPosition;
+/// How a bough at `place` gives way to the wind, in the picture and in its
+/// shadow. `less` tells how far it moves, see foliage::sway.
+macro_rules! bough {
+    () => {
+        "        // Gusts run over the land with the wind, and a bough swings in them.
+        float gust = 0.6 + 0.4 * sin(uWind.x - place.x * 0.16 - place.z * 0.07);
+        float swing = sin(uWind.y - place.x * 0.41 + place.z * 0.33) * gust;
+        float give = less * (0.30 * gust + 0.12 * swing);
+        place += vec3(uGale.x * give, less * length(uGale.xy) * (0.10 * swing - 0.08 * gust), uGale.y * give);
+"
+    };
+}
+
+/// How much a place where somebody has trodden lays a blade down, and where to.
+macro_rules! tread {
+    ($name:literal) => {
+        concat!("            foot = place - ", $name, ".xyz;
+            near = ", $name, ".w > 0.02 ? clamp(1.6 - 1.6 * length(foot.xz) / ", $name, ".w, 0.0, 1.0) * clamp(1.5 - abs(foot.y), 0.0, 1.0) * min(", $name, ".w * 2.0, 1.0) : 0.0;
+            lay += foot.xz / max(length(foot.xz), 0.05) * near;
+            down = max(down, near);
+")
+    };
+}
+
+pub const VS_TERRAIN: &str = concat!("attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
 attribute vec3 aNormal;
 attribute float aTranslucency;
 uniform mat4 uMVP;
 uniform mat4 uLightMVP;
+uniform vec4 uTread0;
+uniform vec4 uTread1;
+uniform vec4 uTread2;
+uniform vec4 uTread3;
+uniform vec4 uTread4;
+uniform vec4 uTread5;
+uniform vec4 uTread6;
+uniform vec4 uTread7;
 uniform vec3 uWind;
 uniform vec3 uEye;
 uniform vec3 uMorph;
 uniform vec3 uTurf;
 uniform vec3 uSunDir;
+uniform vec2 uGround;
+uniform vec3 uGale;
 varying vec2 vTexCoord;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vSurface;
-varying vec3 vShadow;
+varying vec4 vShadow;
 void main() {
     vec3 place = aPosition;
     // Above the light value stands how high the horizon is in the north and in
@@ -35,10 +69,10 @@ void main() {
     vec3 normal = aNormal;
     if (aTexCoord.x < 0.0 && uMorph.z > 0.5) {
         float turned = clamp((length(place.xz - uEye.xz) - uMorph.x) * uMorph.y, 0.0, 1.0);
-        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
-        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land * turned;
+        float ground = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * ground * turned;
         float number = abs(normal.x) + abs(normal.y) + abs(normal.z);
-        if (land < 0.5 && number > 1.9) {
+        if (ground < 0.5 && number > 1.9) {
             normal /= number;
             number = floor(number - 1.5);
             float third = floor(number * 0.00048828125);
@@ -48,13 +82,37 @@ void main() {
             place.y += uMorph.z < 1.5 ? mix(off.x, off.y, turned) : uMorph.z < 2.5 ? mix(off.y, off.z, turned) : off.z;
         }
     }
+    // Boughs and points of the land in the shade have shorter normals, see
+    // foliage::sway and mesh::sunny. Steep land has longer ones.
+    float size = length(aNormal);
+    float land = aTexCoord.x < 0.0 && aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+    float less = clamp(5.0 - size / (size > 6.0 ? 8.0 : size > 3.0 ? 4.0 : 1.0) * 5.0, 0.0, 1.0);
+    if (aTexCoord.x < 0.0 && land < 0.5 && less > 0.004) {
+", bough!(), "    }
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
     if (aTexCoord.x < 0.0 && aTranslucency > 0.1) {
-        float bend = aTranslucency < 0.5 ? (light - 0.44) * 0.16 : 0.035;
+        // The head of a sunflower moves as one, see mesh::sunflower.
+        float tip = abs(aTranslucency - 0.22) < 0.005 ? 0.88 : light;
+        float bend = aTranslucency < 0.5 ? (tip - 0.44) * 0.16 : 0.035;
         float slow = sin(uWind.x + place.x * 0.35 + place.z * 0.22);
         float fast = sin(uWind.y + place.x * 1.7 - place.z * 1.3 + place.y * 0.9);
         place += vec3(0.8 * slow + 0.35 * fast, 0.0, 0.5 * slow - 0.4 * fast) * bend * uWind.z;
+        // Whoever goes there bends them aside, see `tread.rs`.
+        if (aTranslucency < 0.5) {
+            float give = clamp((tip - 0.3) * 1.5, 0.0, 1.0);
+            vec3 foot;
+            float near;
+            vec2 lay = vec2(0.0);
+            float down = 0.0;
+", tread!("uTread0"), tread!("uTread1"), tread!("uTread2"), tread!("uTread3"), tread!("uTread4"), tread!("uTread5"), tread!("uTread6"), tread!("uTread7"), "            lay /= max(length(lay), 1.0);
+            place.xz += lay * give * 0.42;
+            place.y -= down * give * 0.13;
+            // Grass that lies throws the light back another way, so a track
+            // is seen from afar.
+            normal = normalize(normal + vec3(lay.x, 0.0, lay.y) * 0.8);
+            light *= 1.0 - 0.25 * down;
+        }
         // Blades sink into the ground with the distance, each at its own, see
         // mesh/turf.rs.
         if (uTurf.x > 0.0) {
@@ -67,11 +125,42 @@ void main() {
     vTexCoord = aTexCoord;
     vWorld = aPosition;
     vNormal = normal;
-    vSurface = vec4(light, aTranslucency, gl_Position.w, ridge > 0.0 ? sunny : 1.0);
+    // Beyond the shadow map trees and houses still make the land dark.
+    float away = clamp((length(place.xz - uEye.xz) - 50.0) * 0.03, 0.0, 1.0);
+    vSurface = vec4(light, aTranslucency, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
+    // Little light gets to the heart of a shoot or through it, see
+    // mesh::foliage::heart. Leaves stay above 0.5 and keep their season.
+    if (aTexCoord.x < 0.0 && (abs(aTranslucency - 0.47) < 0.005 || abs(aTranslucency - 0.67) < 0.005)) {
+        vSurface.yw = vec2(aTranslucency > 0.5 ? 0.51 : 0.1, vSurface.w * 0.4);
+    }
     vec4 shadow = uLightMVP * world;
-    vShadow = vec3(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5);
+    // In the thaw snow goes first where the sun comes, for less time below
+    // trees and between mountains, and lasts in the shade.
+    float ridges = (south + code - south * 32.0) * 0.0241935;
+    float sun = (1.0 - 0.9 * land * less) * clamp(1.0 - ridges * 0.9, 0.0, 1.0) * (0.6 + 0.4 * abs(normal.y) / max(length(normal), 0.001));
+    float cover = min(uGround.x * 1.5 + uGale.z * (0.55 * clamp(uGround.x * 10.0, 0.0, 1.0) - 0.9 * sun), max(uGround.x * 1.5, 0.675));
+    vShadow = vec4(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5, cover);
 }
-";
+");
+
+/// The shadows of boughs move with them.
+pub const VS_SHADOW: &str = concat!("attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+attribute vec3 aNormal;
+attribute float aTranslucency;
+uniform mat4 uLightMVP;
+uniform vec3 uWind;
+uniform vec3 uGale;
+void main() {
+    vec3 place = aPosition;
+    float size = length(aNormal);
+    float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+    float less = clamp(5.0 - size / (size > 6.0 ? 8.0 : size > 3.0 ? 4.0 : 1.0) * 5.0, 0.0, 1.0);
+    if (aTexCoord.x < 0.0 && land < 0.5 && less > 0.004) {
+", bough!(), "    }
+    gl_Position = uLightMVP * vec4(place, 1.0);
+}
+");
 
 macro_rules! shadow_tap {
     ($x:literal, $y:literal) => {
@@ -124,7 +213,7 @@ pub const FS_SPRAYS: &str = concat!(
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vSurface;
-varying vec3 vShadow;
+varying vec4 vShadow;
 uniform sampler2D uSprays;
 uniform float uThinning;
 uniform sampler2D uShadowMap;
@@ -157,8 +246,9 @@ void main() {
     vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
     if (vSurface.y > 0.5) pigment *= vec3(0.90, 0.87, 0.90);
     pigment = mix(pigment, tone.rgb * luma, leaf * tone.a);
-    float snow = clamp((uGround.x * 1.5 - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0);
-    pigment = mix(pigment * (1.0 - 0.22 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
+    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
+    float snow = clamp((vShadow.w - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0) * open;
+    pigment = mix(pigment * (1.0 - 0.34 * uGround.y * open), vec3(0.49, 0.53, 0.60), snow);
     float skyward = 0.5 + n.y * 0.5;
     float sunlit = vSurface.w;
     if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
@@ -193,7 +283,7 @@ pub const FS_TERRAIN: &str = concat!(
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vSurface;
-varying vec3 vShadow;
+varying vec4 vShadow;
 uniform sampler2D uTexture;
 uniform sampler2D uNormalMap;
 uniform sampler2D uVariation;
@@ -327,15 +417,17 @@ void main() {
     // Between the blades of grass it is darker, see mesh/turf.rs.
     float deep = n.y > 0.5 && vSurface.y > -0.01 && vSurface.y < 0.09 && uBelowTurf > 0.0 ? clamp(1.0 - vSurface.z * uBelowTurf, 0.0, 1.0) : 0.0;
     albedo *= 1.0 - 0.45 * green * deep;
-    // Rain and snow reach only what lies open.
-    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
+    // Rain and snow reach only what lies open, and nothing stays on what glows.
+    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
     float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
-    float snow = open * level * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
+    float snow = open * level * clamp((vShadow.w - wide) * 4.0, 0.0, 1.0);
     float wet = open * uGround.y * (1.0 - snow);
-    // The waves keep the shore wet, and it is dark there.
-    float shore = open * clamp(65.65 - vWorld.y, 0.0, 0.45);
-    albedo = mix(albedo * (1.0 - max(0.38 * wet, shore)), vec3(0.49, 0.53, 0.60), snow);
-    bumped = normalize(mix(bumped, n, snow * 0.8));
+    float soak = vSurface.y < -0.05 ? 0.0 : 0.9;
+    // Waves keep the shore wet and dark, but no dry pit.
+    float shore = min(open, 1.0 + vSurface.y * 250.0) * clamp(65.65 - vWorld.y, 0.0, 0.45);
+    // Water in the pores makes a colour deeper, a dark one most of all.
+    albedo = mix(albedo * (1.0 - max((0.58 - 0.5 * albedo) * wet * soak, shore)), vec3(0.49, 0.53, 0.60), snow);
+    bumped = normalize(mix(bumped, n, snow));
 
     float facing = dot(n, uSunDir);
     float direct = max(dot(bumped, uSunDir), 0.0) * clamp(facing * 6.0, 0.0, 1.0);
@@ -378,14 +470,12 @@ void main() {
     // Where no sky is left the sun never comes, whatever the map has seen.
     lit *= clamp(vSurface.x * 24.0, 0.0, 1.0);
     vec3 halfway = normalize(uSunDir - ray);
-    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish * (1.0 + wet * 3.0);
+    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish;
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
     vec3 light = sky + sun * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
-    // A wet floor mirrors a little of the sky, but not the porous black rock.
-    float slant = 1.0 + ray.y;
     // Only flames have a light value above that of the brightest leaf.
     light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
-    vec3 color = albedo * light + sun * lit * gloss * direct + uSkyLight * wet * level * polish * slant * slant * slant * 0.55;
+    vec3 color = albedo * light + sun * lit * gloss * direct;
 
     // Polished things have a negative value here: lacquer up to a half, then
     // bare metal. They mirror sky, horizon and ground.
@@ -425,11 +515,11 @@ pub fn layered() -> [alloc::string::String; 2] {
     const CELL: &str = " * vec2(0.0625, 0.16666667);";
     let vs = VS_TERRAIN
         .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;")
-        .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
+        .replace("varying vec4 vShadow;", "varying vec4 vShadow;\nvarying vec3 vLocal;")
         .replace("    vWorld = aPosition;", "    vWorld = aPosition;\n    vLocal = aPosition - uNear;");
     let fs = FS_TERRAIN
         .replace("uniform sampler2D uTexture;", "uniform sampler2DArray uTexture;\nuniform float uFine;")
-        .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
+        .replace("varying vec4 vShadow;", "varying vec4 vShadow;\nvarying vec3 vLocal;")
         .replace("uniform sampler2D uNormalMap;", "uniform sampler2DArray uNormalMap;")
         .replace("vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y))", "vec2(mix(vLocal.x, vLocal.z, side.x), mix(-vLocal.y, vLocal.z, side.y))")
         .replace(&alloc::format!("uv = (face + fract(flat) * 0.8 + 0.1){CELL}"), "uv = flat;")
@@ -502,7 +592,19 @@ void main() {
 
 /// Turn the last line of the sky and water shaders into linear light.
 pub const SKY_END: &str = "gl_FragColor = vec4(sky, 1.0);";
-pub const SKY_LINEAR: &str =
+/// One height of the veil of light: a folded curtain, seen from below.
+macro_rules! veil {
+    ($high:literal, $color:literal) => {
+        concat!("        at = ray.xz / (ray.y + 0.12) * ", $high, ";
+        fold = at.y - 0.9 + sin(at.x * 0.9 + uCurtain.y * 3.0) * 0.55 + sin(at.x * 2.3 - uCurtain.y * 5.0) * 0.20;
+        other = at.y + 1.5 + sin(at.x * 0.7 - uCurtain.y * 2.0 + 1.7) * 0.7 + sin(at.x * 1.9 + uCurtain.y * 4.0) * 0.18;
+        rays = 0.62 + 0.38 * sin(at.x * 11.0 + sin(at.x * 4.3 + uCurtain.y * 7.0) * 2.0 + uCurtain.y * 9.0);
+        veil += ", $color, " * rays * (1.0 / (1.0 + fold * fold * thin) + 0.6 / (1.0 + other * other * thin * 0.75));
+")
+    };
+}
+
+pub const SKY_LINEAR: &str = concat!(
     "float night = clamp(1.0 - dot(uSkyHorizon, vec3(1.2)), 0.0, 1.0);
     vec3 field = ray * 85.0;
     vec3 spot = floor(field);
@@ -523,9 +625,19 @@ pub const SKY_LINEAR: &str =
     float trail = clamp(1.0 - (uFall.x - passed) * 1.7, 0.0, 1.0);
     float glint = trail * trail * clamp(1.0 - beside * (300.0 + 500.0 * (uFall.x - passed)), 0.0, 1.0) * step(passed, uFall.x) * step(0.0, passed) * step(0.001, uFall.y);
     dark += vec3(0.85, 0.93, 1.0) * (uFall.y * glint);
+    if (uCurtain.x > 0.0 && ray.y > 0.0) {
+        vec3 veil = vec3(0.0);
+        vec2 at;
+        float fold;
+        float other;
+        float rays;
+        // Far away the heights lie apart, there they have to flow together.
+        float thin = mix(3.0, 60.0, clamp(ray.y * 2.6 - 0.15, 0.0, 1.0));
+", veil!("1.00", "vec3(0.05, 0.60, 0.26)"), veil!("1.07", "vec3(0.05, 0.50, 0.28)"), veil!("1.15", "vec3(0.05, 0.36, 0.30)"), veil!("1.24", "vec3(0.10, 0.22, 0.34)"), veil!("1.34", "vec3(0.18, 0.11, 0.34)"), veil!("1.45", "vec3(0.20, 0.05, 0.26)"), "        dark += veil * (0.34 * uCurtain.x * clamp(ray.y * 5.0, 0.0, 1.0));
+    }
     cover *= edge;
     dark = dark * (1.0 - cover * 0.7) + vec3(2.6, 2.7, 2.5) * moon * (1.0 - cover * 0.6);
-    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0 - clamp(glint * 4.0, 0.0, 1.0));";
+    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0 - clamp(glint * 4.0, 0.0, 1.0));");
 pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";
 /// The haze of the land, or a far lake would stand out of it.
 pub const WATER_HAZE: &str = "clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);";
@@ -1187,6 +1299,7 @@ uniform vec3 uSun;
 uniform vec2 uFog;
 uniform vec3 uGround;
 uniform vec4 uMap;
+uniform float uRise;
 void main() {
     vec3 eye = vWorld - uEye;
     float distance = length(eye);
@@ -1200,7 +1313,9 @@ void main() {
     float torn = mix(1.0, known.r, near) + (grain - 0.45) * 0.22;
     float broken = known.g * near;
     cm = min(cm, torn > 0.93 ? 90.0 : torn * uMap.z);
-    float cover = clamp(cm * 0.9, 0.0, 1.0) * vFlat * clamp((vDeep + 0.86) * 9.0, 0.0, 1.0);
+    // High water shows the edge that the bank hides else, there it frays out.
+    float edge = mix((vDeep + 0.86) * 9.0, (vDeep + 0.72 + (fine - 0.45) * 0.9 + (wide - 0.45) * 0.5) * 3.5, clamp(uRise * 5.0, 0.0, 1.0));
+    float cover = clamp(cm * 0.9, 0.0, 1.0) * vFlat * clamp(edge, 0.0, 1.0);
     float thick = clamp(cm * 0.07, 0.0, 1.0);
     // Long cracks run through thick ice, bubbles hang in it.
     float far = clamp(1.0 - distance * 0.018, 0.0, 1.0);

@@ -13,6 +13,101 @@ below. Record the build, account role, package ID, source, version and full
 digest. Keep the system prompt and final Store state in separate screenshots.
 Do not include account details or credentials in reports.
 
+## First Windows menu sync in a new account (#3104)
+
+Use a fresh private overlay with the offline Windows runtime and a personal
+account that has never launched a Windows program. Place synthetic executables
+under `Tools` on drive C and local shortcuts targeting them under
+`ProgramData/Microsoft/Windows/Start Menu/Programs`. Use a text product
+version, a numeric product version and an executable without version data.
+
+1. Run `wxe apps` as the account's first WXE command. Check exit status 0
+   and the saved list in the account's `AppData/Local/anyOS/start-menu`.
+2. Read each new launcher's `Info.conf`. Compare the first two versions
+   with the executable metadata and check for an empty third version.
+3. Repeat the command. Require exit status 0 again, the same version
+   fields and no duplicate launchers.
+
+Check the exit status of each sync independently of the metadata reader.
+The first command can publish all shortcuts yet fail to save the list.
+
+### Check the visible version in Settings
+
+In a fresh snapshot, point the first test shortcut at the 64-bit PuTTY 0.85
+executable. Verify the file against the [publisher's SHA-256 list](https://the.earth.li/~sgtatham/putty/0.85/sha256sums)
+before staging it. Keep the executable outside the repository. No program
+launch is needed. Use the other two shortcuts as controls.
+
+After the sync, open Settings and search for Apps. Compare the three rows
+with their respective `Info.conf` files. PuTTY supplies the text
+`Release 0.85` and a numeric product version of 0.85. The list should show
+`v0.85`, the numeric control should show its own version, and the entry
+without version data should have neither a placeholder nor a lone `v`.
+
+### Refresh existing shortcuts (#3078)
+
+In the same account, create three shortcuts to programs with product version
+1.0 in the personal Windows start menu. Publish them with `wxe apps`. Keep the
+shortcuts in place and replace only their targets with the three files above.
+Run `wxe apps` twice, checking exit status and metadata after **each** run.
+The two known versions must change on the first run and stay the same on the
+second. The third launcher loses its stale version. A legacy 1.0 without a
+`version_source` is hidden in Settings. A real 1.0 from the executable
+remains visible. Compare all fields other than `version` and
+`version_source` byte for byte.
+
+## External removal of a Windows shortcut (#3078)
+
+In a disposable guest with a Windows application installed, open its
+details from **Installed**. Switch to another window and return without
+changing anything. The same details should remain open.
+
+Remove the application in Settings while the Store stays open. Once its
+shortcut is gone, return to the Store without pressing **Refresh**.
+The obsolete detail page should close and the installed list should no
+longer offer that shortcut. Repeat with a different app's details open.
+Those details should remain visible.
+
+For an offline check of the Store alone, add a test bundle to a private
+overlay under `/Applications/Probe.app`. Its `Info.conf` needs a name, an
+ID and a Windows shortcut reference.
+
+```ini
+name=Aaa Probe
+id=test.removed3078
+version=2.3
+wxe_link=Probe.lnk
+```
+
+Rename only this fixture's `Info.conf` in the guest while the Store is in
+the background. Check the same list and detail transitions. This exercises
+shortcut discovery without running an uninstaller or testing permissions.
+
+On the fresh English 1024×768 fixture image, the first two installed apps
+must be Aaa Probe and About anyOS. Run each case on a separate temporary
+snapshot of that same fixture image with Pillow installed on the host.
+
+```sh
+python3 tests/compat/store_shortcut_removed.py --image build/shortcut-fixture.qcow2 --nvme --output build/shortcut-removed
+python3 tests/compat/store_shortcut_removed.py --image build/shortcut-fixture.qcow2 --nvme --output build/shortcut-other --other
+```
+
+Inspect `verify-detail.png` and `verify-returned.png`. The first run should
+return to Installed. The second should stay on About anyOS. In both runs,
+`verify-list.png` should show one fewer app and no Aaa Probe.
+
+## Local shortcut icons (#2322)
+
+Use a clean English 1024×768 guest with Pillow on the host. The test puts
+four synthetic Windows shortcuts into a temporary overlay. Two use the
+Studio icon from this repository. For each category, check the neutral
+placeholder and local artwork in Installed and on the detail page. No
+Windows executable or network connection is required.
+
+```sh
+python3 tests/compat/store_shortcut_icons.py --base build/common-base/clean --nvme --output build/shortcut-icons
+```
+
 ## Offline retry and oversized product information (#3045)
 
 Use a fresh image containing the updated Store and an English 1024×768
@@ -60,10 +155,27 @@ the toggle and Escape to restore the previous setting and search button.
 Open settings again and use Tab twice, then Enter on **Close**. Verify
 that the query and both search options are unchanged.
 
+## First launch without consent
+
+On a fresh English 1024×768 desktop, run the offline check with Pillow.
+The test opens Updates and Installed, returns to Discover, declines the
+terms and checks that the same page appears on the next launch. Compare
+`verify-terms.png` and `verify-reopened.png` to confirm the unchecked box
+and disabled Accept button. Inspect the two maintenance pages separately.
+
+```sh
+python3 tests/compat/store_decline.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-decline
+```
+
 ## Keyboard review of the selected edition
 
-Run the offline regression with Pillow on the host and a clean installed
-image with the bundled catalog. The test uses a temporary snapshot.
+The original offline regression in `store_keyboard.py` assumes that
+the catalog appears immediately after the launch permission prompt.
+On a fresh image with first-use terms, it stops before the search.
+Use `store_decline.py` for that first-launch flow. A failure to focus
+a result while the terms are visible does not establish a keyboard bug.
+
+For images that open directly to the catalog, run the keyboard test with Pillow.
 
 ```sh
 python3 tests/compat/store_keyboard.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-keyboard

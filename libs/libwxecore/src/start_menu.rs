@@ -10,6 +10,10 @@
 use crate::{config::WxeConfig, file_types, profile, registry_store, shell_link};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process, user_dirs};
+use shown::Shown;
+
+mod shown;
+mod version;
 
 const APPLICATIONS: &str = "/Applications";
 const LAUNCHER: &str = "/System/bin/wxelaunch";
@@ -43,7 +47,7 @@ fn taken(path: &str) -> bool {
 }
 
 /// A Windows path of drive C as a path of anyOS.
-fn native(config: &WxeConfig, path: &str) -> Option<String> {
+pub(crate) fn native(config: &WxeConfig, path: &str) -> Option<String> {
     let rest = path.strip_prefix("C:\\").or_else(|| path.strip_prefix("c:\\"))?;
     if rest.contains([':', '"', '\0', '\n', '\r']) || rest.split(['\\', '/']).any(|part| part == "..") {
         return None;
@@ -87,32 +91,64 @@ pub fn program(config: &WxeConfig, link: &shell_link::Link) -> Option<String> {
     (ext.eq_ignore_ascii_case("exe") && size(&path).is_some()).then_some(path)
 }
 
+/// Whether a shortcut in a menu or on a desktop still names this program, a
+/// path of anyOS. The program itself may be gone.
+pub(crate) fn leads_to(config: &WxeConfig, program: &str) -> bool {
+    let own = profile::folder();
+    let (menu, desktop) = (format!("{own}/{}", profile::MENU), format!("{own}/{}", profile::DESKTOP));
+    let mut items = Vec::new();
+    for source in MENUS.into_iter().chain([menu.as_str()]) {
+        collect(&config.drive_c, source, "", 0, &mut items);
+    }
+    // Only sync() can retire a personal shortcut that adopt() moved
+    // out of the user's desktop. Waiting for the installer to remove
+    // that copy would postpone sync() until the link timeout.
+    let managed = user_dirs::account().is_some() && user_desktop().is_some() && size(program).is_none();
+    for source in DESKTOPS.into_iter().chain((!managed).then_some(desktop.as_str())) {
+        collect(&config.drive_c, source, "", MAX_DEPTH, &mut items);
+    }
+    items.iter().any(|item| {
+        let link = read(&format!("{}/{}", config.drive_c, item.link));
+        link.and_then(|link| native(config, &link.target)).is_some_and(|path| path.eq_ignore_ascii_case(program))
+    })
+}
+
 fn icon_file(path: &str, index: i32) -> Option<Vec<u8>> {
     if path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ico")) {
         size(path).filter(|n| *n <= 4 << 20)?;
         return fs::read_to_vec(path).ok();
     }
+    pe_resource(path, |read| libpeinfo::icon(read, index))
+}
+
+fn pe_resource<T>(
+    path: &str,
+    read: impl FnOnce(&mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<T>,
+) -> Option<T> {
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
         return None;
     }
-    let icon = libpeinfo::icon(&mut |at, len| {
+    let mut failed = false;
+    let result = read(&mut |at, len| {
         if fs::lseek64(fd, at as i64, fs::SEEK_SET) != Some(at) {
+            failed = true;
             return None;
         }
         let mut data = alloc::vec![0; len];
         let mut done = 0;
         while done < len {
             match fs::read(fd, &mut data[done..]) {
-                0 | u32::MAX => break,
+                0 => break,
+                u32::MAX => { failed = true; return None; }
                 n => done += n as usize,
             }
         }
         data.truncate(done);
         Some(data)
-    }, index);
+    });
     fs::close(fd);
-    icon
+    if failed { None } else { result }
 }
 
 fn remove(bundle: &str) -> bool {
@@ -142,9 +178,12 @@ fn publish(root: &str, config: &WxeConfig, item: &Item, link: &shell_link::Link,
     if path.len() > 220 || taken(&stage) || fs::mkdir(&stage) != 0 {
         return false;
     }
+    // A shortcut's icon can come from an unrelated DLL. Only the target
+    // executable can supply the product version shown in the app list.
+    let version = pe_resource(program, libpeinfo::product_version).unwrap_or_default();
     let info = format!(
-        "id=org.wxe.{}\nname={}\nexec=Launch\nversion=1.0\ncapabilities=filesystem,network,display,dll,event,thread,pipe,shm,process,audio\n{MARK}{}\n",
-        item.link.replace(|c: char| !c.is_ascii_alphanumeric(), "-"), item.name, item.link
+        "id={}\nname={}\nexec=Launch\nversion={version}\nversion_source=ProductVersion\ncapabilities=filesystem,network,display,dll,event,thread,pipe,shm,process,audio\n{MARK}{}\n",
+        version::launcher_id(&item.link), item.name, item.link
     );
     let icon = native(config, &link.icon)
         .and_then(|file| icon_file(&file, link.index))
@@ -159,6 +198,30 @@ fn publish(root: &str, config: &WxeConfig, item: &Item, link: &shell_link::Link,
         remove(&stage);
     }
     ready
+}
+
+/// Existing launchers may still carry the old constant version. A missing
+/// or unreadable target is not a reason to discard a previous version.
+fn refresh_version(config: &WxeConfig, item: &Item, bundle: &str) -> bool {
+    let Some(value) = read(&format!("{}/{}", config.drive_c, item.link))
+        .and_then(|link| program(config, &link))
+        // A readable replacement without version data clears the stale value.
+        .and_then(|path| pe_resource(&path, |read| Some(libpeinfo::product_version(read).unwrap_or_default())))
+    else { return true };
+    let path = format!("{bundle}/Info.conf");
+    let mut st = [0; 7];
+    if fs::lstat(&path, &mut st) != 0 || st[0] != 0 || st[2] & 1 != 0 || st[1] > 32768 {
+        return true;
+    }
+    // Shared launchers are refreshed by their owner. A personal sync
+    // must not rewrite another account's bundle or fail on a read-only one.
+    if st[3] != process::getuid() as u32 {
+        return true;
+    }
+    let Ok(info) = fs::read_to_string(&path) else { return true };
+    let Some(updated) = version::revised(&info, &item.link, &value) else { return true };
+    matches!(fs::write_bytes(&path, updated.as_bytes()),
+        Ok(()) | Err(anyos_std::error::Error::PermissionDenied))
 }
 
 /// Bundles made from shortcuts, wherever the user moved them.
@@ -267,13 +330,13 @@ fn user_desktop() -> Option<String> {
 /// user with the one of Windows. Programs a user took out of `/Applications`
 /// or off the desktop stay away until `restore` asks for them.
 pub fn sync(config: &WxeConfig, restore: bool) -> bool {
-    let mut ok = mirror(config, &MENUS, 0, APPLICATIONS, &format!("{}/start-menu", config.db), restore);
+    let mut ok = mirror(config, &MENUS, 0, APPLICATIONS, "start-menu", restore);
     let (uid, own) = (process::getuid(), profile::folder());
     // Others cannot read the menu of this user, so it has its own list.
     let account = user_dirs::account().is_some();
     if account {
         let menu = format!("{own}/{}", profile::MENU);
-        ok &= mirror(config, &[&menu], 0, APPLICATIONS, &format!("{}/start-menu-{uid}", config.db), restore);
+        ok &= mirror(config, &[&menu], 0, APPLICATIONS, &format!("start-menu-{uid}"), restore);
     }
     associate(config);
     let Some(desktop) = user_desktop() else { return ok };
@@ -281,9 +344,8 @@ pub fn sync(config: &WxeConfig, restore: bool) -> bool {
     if account {
         adopt(config, &desktop, &format!("{}/{kept}", config.drive_c));
     }
-    let registry = format!("{}/desktop-{uid}", config.db);
     // Only what lies on the desktop itself, not in its folders.
-    mirror(config, &[DESKTOPS[0], DESKTOPS[1], &kept], MAX_DEPTH, &desktop, &registry, restore) && ok
+    mirror(config, &[DESKTOPS[0], DESKTOPS[1], &kept], MAX_DEPTH, &desktop, &format!("desktop-{uid}"), restore) && ok
 }
 
 /// The desktop is the one of anyOS, on which the shortcut of a setup lies as a
@@ -309,7 +371,8 @@ fn adopt(config: &WxeConfig, desktop: &str, kept: &str) {
 }
 
 /// Keeps the bundles below `root` in line with the shortcuts in `sources`.
-fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, registry: &str, restore: bool) -> bool {
+/// `list` names those that were shown before.
+fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, list: &str, restore: bool) -> bool {
     let mut items = Vec::new();
     for source in sources {
         collect(&config.drive_c, source, "", depth, &mut items);
@@ -319,10 +382,9 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
             collect(&config.drive_c, parent, "", MAX_DEPTH, &mut items);
         }
     }
-    let known = fs::read_to_string(registry).unwrap_or_default();
-    let mut names: Vec<String> = known.lines().map(String::from).collect();
-    let unchanged = names.iter().all(|link| items.iter().any(|item| item.link == *link))
-        && items.iter().all(|item| names.contains(&item.link));
+    let shown = Shown::load(config, list);
+    let unchanged = shown.names().iter().all(|link| items.iter().any(|item| item.link == *link))
+        && items.iter().all(|item| shown.has(&item.link));
     if unchanged && !restore {
         return true;
     }
@@ -352,18 +414,24 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
             ok = false;
         }
     }
-    names.retain(|link| items.iter().any(|item| item.link == *link));
+    let mut names: Vec<String> = shown.names().iter().filter(|link| items.iter().any(|item| item.link == **link)).cloned().collect();
     for item in &items {
-        if names.contains(&item.link) && !restore {
+        if shown.has(&item.link) && !restore {
             continue;
         }
-        if !present.iter().any(|(link, _)| *link == item.link) {
+        let mut matches = present.iter().filter(|(link, _)| *link == item.link);
+        if let Some((_, bundle)) = matches.next() {
+            if restore && matches.next().is_none() {
+                ok &= refresh_version(config, item, bundle);
+            }
+        } else {
             let found = read(&format!("{}/{}", config.drive_c, item.link))
                 .and_then(|link| program(config, &link).map(|program| (link, program)));
             if let Some((link, program)) = found {
                 if !publish(root, config, item, &link, &program) {
                     anyos_std::println!("wxe: cannot create an application for {}", item.name);
                     ok = false;
+                    names.retain(|link| *link != item.link);
                     continue;
                 }
             }
@@ -372,6 +440,5 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
             names.push(item.link.clone());
         }
     }
-    let current = names.join("\n");
-    (current == known || fs::write_bytes(registry, current.as_bytes()).is_ok()) && ok
+    shown.save(&names) && ok
 }

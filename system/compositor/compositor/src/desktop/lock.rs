@@ -38,17 +38,10 @@ impl Desktop {
         self.lock.as_ref().is_none_or(|l| l.tid != 0 && l.tid == owner_tid)
     }
     pub(crate) fn focus_allowed(&self, id: u32) -> bool {
-        // A child in another process also leaves the keyboard when its
-        // containing window goes away.
-        let visible = |w: &super::window::WindowInfo| {
-            w.minimized_at.is_none() && !self.hidden_apps.quiet(w.owner_tid)
-                && w.embedded.is_none_or(|e| !e.orphaned())
-        };
-        let Some(win) = self.windows.iter().find(|w| w.id == id) else { return false };
-        self.window_allowed(win.owner_tid) && visible(win) && (win.embedded.is_none()
-            || self.containers(id).into_iter().skip(1).all(|parent| {
-                self.windows.iter().find(|w| w.id == parent).is_some_and(visible)
-            }))
+        // A hidden program does not take the keyboard from the others.
+        !self.hidden_apps.quiet(self.owner_of(id))
+            && (self.lock.is_none()
+                || self.windows.iter().any(|w| w.id == id && self.window_allowed(w.owner_tid)))
     }
 
     /// Lock the session and then sleep, if that is wanted. Without a session
@@ -68,24 +61,37 @@ impl Desktop {
             self.push_event(id, [EVENT_FULLSCREEN_EXIT, 0, 0, 0, 0]);
             self.exit_fullscreen();
         }
-        if let Some((tid, window)) = self.global_drag.as_ref().map(|d| (d.source_tid, d.source_window_id)) {
-            self.drag_cancel(tid, window);
-        }
         if self.shortcut_overlay_visible {
             self.close_shortcut_overlay();
         }
         self.menu_bar.close_dropdown_with_compositor(&mut self.compositor);
+        self.let_go();
+        let focus = self.focused_window;
+        self.drop_focus();
+        // This also drops an accent that waits for its letter.
+        anyos_std::kbd::set_layout(anyos_std::kbd::get_layout());
+        println!("compositor: session locked");
+        self.lock = Some(Lock { tid: start(), since: sys::uptime_ms(), window: None, sleep, focus });
+        self.apply_menubar_layer_visibility();
+        self.compositor.damage_all();
+    }
+
+    /// The pointer lets go of everything. For something that covers the screen
+    /// and takes the input: the release of the button does not get here then,
+    /// and a dragged window would follow the pointer afterwards.
+    pub(super) fn let_go(&mut self) {
+        if let Some((tid, window)) = self.global_drag.as_ref().map(|d| (d.source_tid, d.source_window_id)) {
+            self.drag_cancel(tid, window);
+        }
         self.dragging = None;
         self.resizing = None;
         self.compositor.resize_outline = None;
         self.mouse_down_capture = None;
         self.mouse_buttons = 0;
-        let focus = self.focused_window;
-        self.drop_focus();
-        println!("compositor: session locked");
-        self.lock = Some(Lock { tid: start(), since: sys::uptime_ms(), window: None, sleep, focus });
-        self.apply_menubar_layer_visibility();
-        self.compositor.damage_all();
+        let command = self.action_press.take().map(|(id, _)| id);
+        for id in self.btn_pressed.take().map(|(id, _)| id).into_iter().chain(command) {
+            self.render_titlebar(id);
+        }
     }
 
     /// On every round of the management loop. True if something changed.

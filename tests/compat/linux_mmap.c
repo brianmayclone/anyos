@@ -358,7 +358,9 @@ int main(int argc, char **argv) {
     puts("FIXED RESERVATION PASS");
     // JVM heaps and thread stacks reserve more space than they touch.
     // A replacement must discard the previous bytes and fault independently.
-    const size_t stack = 2 * 1024 * 1024;
+    // A first touch can populate a whole 2 MiB block. Keep the page for
+    // uname outside that block so it still needs an independent fault.
+    const size_t stack = 2 * 1024 * 1024 + 4096;
     p = mmap(NULL, stack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     CHECK(p != MAP_FAILED);
     CHECK(!mincore(p, 4096, &byte) && !(byte & 1));

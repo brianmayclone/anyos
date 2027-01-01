@@ -21,8 +21,9 @@ library user32 GetSystemMetrics GetSystemMetricsForDpi GetDpiForSystem GetDpiFor
     SetThreadDpiAwarenessContext SetThreadDpiHostingBehavior \
     GetThreadDpiAwarenessContext GetThreadDpiHostingBehavior GetWindowDpiAwarenessContext \
     GetAwarenessFromDpiAwarenessContext AreDpiAwarenessContextsEqual IsValidDpiAwarenessContext GetDesktopWindow GetDC ReleaseDC \
-    RegisterClassExA CreateWindowExA GetClientRect PostQuitMessage
-library gdi32 GetDeviceCaps SetDIBitsToDevice
+    RegisterClassExA CreateWindowExA GetClientRect PostQuitMessage \
+    CreateDialogIndirectParamW GetDlgItem SendMessageW GetDialogBaseUnits MapDialogRect DestroyWindow
+library gdi32 GetDeviceCaps SetDIBitsToDevice GetObjectW CreateCompatibleDC SelectObject GetTextExtentPoint32W DeleteDC
 cat > "$tmp/app.manifest" <<'XML'
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

@@ -103,6 +103,9 @@ impl WorldSnapshot {
                 (c.nature, c.master) = (old.nature, old.owner);
                 c.order = if old.stays { Order::Stay } else { Order::Follow };
             }
+            if sim.world.is_loaded(crate::math::floor(c.pos[0]), crate::math::floor(c.pos[2])) {
+                c.make_room(&sim.world);
+            }
         }
         sim.life.village.done = take(&mut self.favours);
         sim.life.village.markets = take(&mut self.markets);

@@ -6,7 +6,7 @@
 //! gone for everybody who comes to its place later.
 //!
 //! Order of the locks: `ROLES`, then the driver of one place at a time, then
-//! `seen`. No register of an adapter is read under `ROLES`, except to stop one.
+//! `seen`. No register of an adapter is read under `ROLES`.
 use super::NetworkDriver;
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -234,34 +234,73 @@ impl Places {
         roles.cable = next.map(|(at, _)| at);
         self.publish(roles).filter(|_| !roles.radio)
     }
-    /// Remove cables. `goes` may stop one for good before it goes.
-    pub fn remove(&self, mut goes: impl FnMut(&mut dyn NetworkDriver) -> bool) -> Option<Changed> {
+    /// Stop cables for good and remove them. That can take seconds, so it
+    /// happens without a lock: the place of the adapter is empty for everybody
+    /// else meanwhile. One that cannot stop comes back.
+    pub fn retire(
+        &self,
+        goes: impl Fn(&Seen) -> bool,
+        mut stop: impl FnMut(&mut dyn NetworkDriver) -> bool,
+    ) -> Option<Changed> {
+        let (mut found, mut preferred) = (false, None);
+        for at in RADIO + 1..PLACES {
+            let (mut driver, instance) = {
+                let mut place = self.all[at].driver.lock();
+                let instance = self.all[at].seen.lock().as_ref().filter(|s| goes(s)).map(|s| s.instance);
+                // Also without a driver while that is started anew
+                let Some((instance, driver)) = instance.and_then(|i| Some((i, place.take()?))) else { continue };
+                (driver, instance)
+            };
+            let stopped = stop(driver.as_mut());
+            found |= stopped;
+            let mut roles = self.roles.lock();
+            let mut place = self.all[at].driver.lock();
+            let mut seen = self.all[at].seen.lock();
+            // It may be gone by now, or another one came into the place.
+            if place.is_some() || !seen.as_ref().is_some_and(|s| s.instance == instance) {
+                if !stopped {
+                    // Its adapter may still write to the memory of the driver.
+                    core::mem::forget(driver);
+                }
+                continue;
+            }
+            if !stopped {
+                *place = Some(driver);
+                continue;
+            }
+            *seen = None;
+            drop(seen);
+            drop(place);
+            if roles.cable == Some(at) {
+                preferred = self.promote(&mut roles);
+            }
+        }
+        found.then_some(Changed { preferred })
+    }
+    /// Remove cables, without stopping them. Also one whose driver is out of
+    /// its place at the moment: it does not come back then.
+    pub fn remove(&self, goes: impl Fn(&Seen) -> bool) -> Option<Changed> {
         let mut roles = self.roles.lock();
         let (mut found, mut lost) = (false, false);
         for at in RADIO + 1..PLACES {
-            let mut place = self.all[at].driver.lock();
-            if !place.as_mut().is_some_and(|d| goes(d.as_mut())) {
+            if !self.seen(at).is_some_and(|s| goes(&s)) {
                 continue;
             }
-            // In one go, nobody may call it again.
-            *self.all[at].seen.lock() = None;
-            let gone = place.take();
-            drop(place);
-            drop(gone);
+            drop(self.clear(at));
             found = true;
             lost |= roles.cable == Some(at);
         }
         let preferred = if lost { self.promote(&mut roles) } else { None };
         found.then_some(Changed { preferred })
     }
-    /// Take a cable out of use, but keep its driver.
-    pub fn take(&self, goes: impl Fn(&Seen) -> bool) -> Option<(Driver, Changed)> {
+    /// Take a cable out of use, but keep its driver. Without one if somebody
+    /// starts or stops it at the moment, who finds its place given up then.
+    pub fn take(&self, goes: impl Fn(&Seen) -> bool) -> Option<(Option<Driver>, Changed)> {
         let mut roles = self.roles.lock();
         let at = (RADIO + 1..PLACES).find(|at| self.seen(*at).is_some_and(|s| goes(&s)))?;
         let driver = self.clear(at);
         let preferred = if roles.cable == Some(at) { self.promote(&mut roles) } else { None };
-        // None while it is started anew. `outside` hands it back then.
-        Some((driver?, Changed { preferred }))
+        Some((driver, Changed { preferred }))
     }
 
     pub fn add_radio(&self, driver: Driver) -> bool {

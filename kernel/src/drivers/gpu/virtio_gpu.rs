@@ -8,6 +8,7 @@
 //! QEMU: `-vga virtio` (virtio-vga with VGA BIOS compat) or `-device virtio-gpu-pci`.
 
 mod grid;
+mod scanout;
 mod venus;
 use super::GpuDriver;
 use crate::drivers::pci::PciDevice;
@@ -388,9 +389,6 @@ struct ScanoutState {
     /// Guest-physical base of this scanout's framebuffer. `0` when the
     /// scanout is currently a mirror (no own backing store).
     fb_phys: u64,
-    /// Number of pages backing `fb_phys`. `0` when this scanout mirrors
-    /// another output.
-    fb_pages: usize,
     /// virtio-gpu resource_id used for `SET_SCANOUT(id, resource_id, …)`.
     /// For mirror entries this is the *source* output's resource_id.
     /// `0` when this scanout is disabled.
@@ -398,6 +396,12 @@ struct ScanoutState {
     /// `Some(source_id)` when this scanout mirrors another output's
     /// framebuffer; `None` for own-framebuffer scanouts.
     mirror_of: Option<u32>,
+    /// Image memory of this output, see `own_image`. It stays while the
+    /// output is a mirror or off.
+    own_phys: u64,
+    own_pages: usize,
+    /// Pages of smaller images that the compositor may still have mapped.
+    outgrown_pages: usize,
 }
 
 impl ScanoutState {
@@ -407,9 +411,11 @@ impl ScanoutState {
             height: 0,
             pitch: 0,
             fb_phys: 0,
-            fb_pages: 0,
             resource_id: 0,
             mirror_of: None,
+            own_phys: 0,
+            own_pages: 0,
+            outgrown_pages: 0,
         }
     }
 }
@@ -498,7 +504,7 @@ pub struct VirtioGpu {
     edid_capable: bool,
 
     // Monitor detection: per-scanout display info cached from GET_DISPLAY_INFO
-    display_infos: Vec<(u32, u32, bool)>, // (width, height, enabled) per scanout
+    display_infos: Vec<scanout::Scanout>,
     enabled_scanout_count: u32,
 
     // 3D (virgl) state
@@ -857,13 +863,12 @@ impl VirtioGpu {
             return;
         }
         let resp = unsafe { &*(self.resp_buf_ptr() as *const RespDisplayInfo) };
-        self.display_infos.clear();
+        self.display_infos
+            .resize(resp.pmodes.len(), scanout::Scanout::default());
         self.enabled_scanout_count = 0;
-        for i in 0..16 {
-            let d = &resp.pmodes[i];
-            let enabled = d.enabled != 0 && d.r_width > 0 && d.r_height > 0;
-            self.display_infos.push((d.r_width, d.r_height, enabled));
-            if enabled {
+        for (state, d) in self.display_infos.iter_mut().zip(&resp.pmodes) {
+            state.update(d.r_width, d.r_height, d.enabled != 0);
+            if matches!(state.mode(), Some((_, _, true))) {
                 self.enabled_scanout_count += 1;
             }
         }
@@ -1546,9 +1551,9 @@ impl GpuDriver for VirtioGpu {
         stats.transfer_bytes = self.transferred;
         // The two command/response pages, four cursor pages, 3D staging
         // area and each distinct scanout backing are guest allocations.
-        // Mirrored outputs own no pages. Host texture residency is unknown.
+        // Mirrored outputs keep their own image. Host texture residency is unknown.
         let pages = 6 + self.staging_pages + self.fb_pages + self.retired_frames.len()
-            + self.extra_scanouts.iter().map(|output| output.fb_pages).sum::<usize>();
+            + self.extra_scanouts.iter().map(|output| output.own_pages + output.outgrown_pages).sum::<usize>();
         stats.shared_buffers = pages as u64 * 4096;
         stats
     }
@@ -1657,6 +1662,10 @@ impl GpuDriver for VirtioGpu {
 
     fn isolated_3d(&self) -> bool {
         self.virgl_capable
+    }
+
+    fn stopped(&self) -> bool {
+        self.controlq.debug_state().4
     }
 
     fn venus_device_data(&self) -> &[u8] {
@@ -2527,7 +2536,7 @@ impl GpuDriver for VirtioGpu {
     }
 
     fn display_info(&self, output: u32) -> Option<(u32, u32, bool)> {
-        self.display_infos.get(output as usize).copied()
+        self.display_infos.get(output as usize)?.mode()
     }
 
     fn refresh_display_info(&mut self) {
@@ -2575,62 +2584,44 @@ impl GpuDriver for VirtioGpu {
         // Tear down whatever was on this scanout previously (mirror or own).
         self.disable_extra_scanout(output_id);
 
-        // Allocate framebuffer pages + resource for this output.
+        // Take the image memory this output already owns, or a larger one.
         let pitch = width * 4;
         let fb_size = (width as usize) * (height as usize) * 4;
         let num_pages = (fb_size + 4095) / 4096;
-        let fb_phys = match physical::alloc_contiguous(num_pages) {
-            Some(p) => p.as_u64(),
-            None => {
-                crate::serial_verbose_println!(
-                    "  VirtIO GPU: scanout {} fb alloc failed ({} pages)",
-                    output_id,
-                    num_pages
-                );
-                return None;
-            }
+        let Some(fb_phys) = self.own_image(idx, num_pages) else {
+            crate::serial_verbose_println!(
+                "  VirtIO GPU: scanout {} fb alloc failed ({} pages)",
+                output_id,
+                num_pages
+            );
+            return None;
         };
         unsafe {
             core::ptr::write_bytes(Self::dma_ptr(fb_phys), 0, num_pages * 4096);
         }
+        // The memory stays with the output when one of these steps fails.
         let res_id = self.next_resource_id;
         self.next_resource_id += 1;
         if !self.cmd_resource_create_2d(res_id, VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM, width, height) {
-            for i in 0..num_pages {
-                physical::free_frame(crate::memory::address::PhysAddr::new(
-                    fb_phys + (i as u64) * 4096,
-                ));
-            }
             return None;
         }
         if !self.cmd_attach_backing(res_id, fb_phys, num_pages) {
             self.cmd_resource_unref(res_id);
-            for i in 0..num_pages {
-                physical::free_frame(crate::memory::address::PhysAddr::new(
-                    fb_phys + (i as u64) * 4096,
-                ));
-            }
             return None;
         }
         if !self.cmd_set_scanout(output_id, res_id, width, height) {
             self.cmd_detach_backing(res_id);
             self.cmd_resource_unref(res_id);
-            for i in 0..num_pages {
-                physical::free_frame(crate::memory::address::PhysAddr::new(
-                    fb_phys + (i as u64) * 4096,
-                ));
-            }
             return None;
         }
-        let idx = (output_id - 1) as usize;
         self.extra_scanouts[idx] = ScanoutState {
             width,
             height,
             pitch,
             fb_phys,
-            fb_pages: num_pages,
             resource_id: res_id,
             mirror_of: None,
+            ..self.extra_scanouts[idx]
         };
         crate::serial_verbose_println!(
             "  VirtIO GPU: scanout {} active {}x{} resource={} fb={:#x}",
@@ -2789,9 +2780,9 @@ impl GpuDriver for VirtioGpu {
             height: src_h,
             pitch: src_pitch,
             fb_phys: src_fb,
-            fb_pages: 0, // mirror owns no pages
             resource_id: src_res,
             mirror_of: Some(source_output_id),
+            ..self.extra_scanouts[idx]
         };
         true
     }
@@ -2802,17 +2793,12 @@ impl GpuDriver for VirtioGpu {
             return None;
         }
         let mut info = OutputInfo::placeholder(output_id);
-        // From cached GET_DISPLAY_INFO. Note: virtio-gpu reports `enabled=0`
-        // for scanouts that have no resource attached yet, even when EDID
-        // is valid and a host monitor is logically attached. Treat "has a
-        // non-zero preferred mode" as the canonical "connected" signal so
-        // user-space layout code (init_secondary_outputs, displayd) sees
-        // the output before it has been activated for the first time.
-        if let Some((w, h, _enabled)) = self.display_infos.get(output_id as usize).copied() {
-            if w > 0 && h > 0 {
-                info.preferred_mode = Some(OutputMode::new(w, h));
-                info.connected = true;
-            }
+        let edid = self.cmd_get_edid(output_id);
+        let state = self.display_infos.get(output_id as usize)
+            .copied().unwrap_or_default();
+        if let Some((w, h)) = state.preferred(edid.as_ref()) {
+            info.preferred_mode = Some(OutputMode::new(w, h));
+            info.connected = true;
         }
         // Current mode (own state, more authoritative than the cached
         // GET_DISPLAY_INFO which may be stale after a mode change).
@@ -2858,7 +2844,7 @@ impl GpuDriver for VirtioGpu {
             }
         }
         // EDID-derived metadata (manufacturer, physical size, hash).
-        if let Some(edid) = self.cmd_get_edid(output_id) {
+        if let Some(edid) = edid {
             info.edid_hash = crate::drivers::gpu::output::edid_hash(&edid);
             let raw = ((edid[8] as u16) << 8) | (edid[9] as u16);
             info.manufacturer[0] = b'A' + (((raw >> 10) & 0x1F) as u8).saturating_sub(1);
@@ -2866,22 +2852,6 @@ impl GpuDriver for VirtioGpu {
             info.manufacturer[2] = b'A' + ((raw & 0x1F) as u8).saturating_sub(1);
             info.manufacturer[3] = 0;
             info.physical_mm = ((edid[21] as u16) * 10, (edid[22] as u16) * 10);
-
-            // Parse EDID detailed timing #1 (bytes 54..71) as a fallback
-            // preferred_mode source. virtio-gpu reports r_width = 0 for
-            // scanouts that have no host-side resource attached yet, even
-            // when EDID is fully populated and the host monitor would
-            // happily run the timing — without this fallback secondary
-            // outputs look "disconnected" to user-space layout code on
-            // the very first cold boot.
-            if info.preferred_mode.is_none() {
-                let h_active = (edid[56] as u32) | (((edid[58] as u32) >> 4) << 8);
-                let v_active = (edid[59] as u32) | (((edid[61] as u32) >> 4) << 8);
-                if h_active >= 640 && v_active >= 480 {
-                    info.preferred_mode = Some(OutputMode::new(h_active, v_active));
-                    info.connected = true;
-                }
-            }
         }
         Some(info)
     }
@@ -2935,13 +2905,30 @@ impl VirtioGpu {
         if prev.mirror_of.is_none() {
             self.cmd_detach_backing(prev.resource_id);
             self.cmd_resource_unref(prev.resource_id);
-            for i in 0..prev.fb_pages {
-                physical::free_frame(crate::memory::address::PhysAddr::new(
-                    prev.fb_phys + (i as u64) * 4096,
-                ));
-            }
         }
-        self.extra_scanouts[idx] = ScanoutState::empty();
+        self.extra_scanouts[idx] = ScanoutState {
+            own_phys: prev.own_phys,
+            own_pages: prev.own_pages,
+            outgrown_pages: prev.outgrown_pages,
+            ..ScanoutState::empty()
+        };
+    }
+
+    /// Image memory of an extra scanout with room for `pages`.
+    ///
+    /// The compositor keeps its mapping while the output is a mirror, is off
+    /// or changes its mode, so these pages are never given back. A larger
+    /// mode gets new memory. Each one is larger than all before it, so only
+    /// a few can come together.
+    fn own_image(&mut self, idx: usize, pages: usize) -> Option<u64> {
+        let state = self.extra_scanouts.get_mut(idx)?;
+        if pages > state.own_pages {
+            let phys = physical::alloc_contiguous(pages)?.as_u64();
+            state.outgrown_pages += state.own_pages;
+            state.own_phys = phys;
+            state.own_pages = pages;
+        }
+        Some(state.own_phys)
     }
 }
 
@@ -3290,20 +3277,11 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         for output_id in 1..gpu.num_scanouts_advertised {
             // Pick preferred mode: from cached GET_DISPLAY_INFO if set,
             // otherwise EDID detailed timing #1, otherwise skip.
-            let (pw, ph) = match gpu.display_infos.get(output_id as usize).copied() {
+            let (pw, ph) = match gpu.display_info(output_id) {
                 Some((w, h, _)) if w >= 640 && h >= 480 => (w, h),
-                _ => match gpu.cmd_get_edid(output_id) {
-                    Some(edid) => {
-                        let h_active = (edid[56] as u32) | (((edid[58] as u32) >> 4) << 8);
-                        let v_active = (edid[59] as u32) | (((edid[61] as u32) >> 4) << 8);
-                        if h_active >= 640 && v_active >= 480 {
-                            (h_active, v_active)
-                        } else {
-                            (0, 0)
-                        }
-                    }
-                    None => (0, 0),
-                },
+                _ => gpu.cmd_get_edid(output_id)
+                    .and_then(|edid| scanout::detailed_mode(&edid))
+                    .unwrap_or((0, 0)),
             };
             if pw == 0 {
                 crate::serial_verbose_println!(
@@ -3336,6 +3314,15 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
 
 /// Probe: initialize VirtIO GPU and return a HAL driver.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
+    #[cfg(feature = "display-firmware-picture-test")]
+    return super::firmware::register(pci, "Firmware framebuffer", "firmware", "VirtIO GPU").then(|| {
+        Box::new(super::GpuHalDriver { name: "Firmware framebuffer", render_only: false }) as _
+    });
+    #[cfg(not(feature = "display-firmware-picture-test"))]
+    probe_card(pci)
+}
+#[cfg_attr(feature = "display-firmware-picture-test", allow(dead_code))]
+fn probe_card(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     if !init_and_register(pci) { return None; }
     let render_only = super::GPU.lock().offload_id == Some(super::adapters::id(pci));
     Some(Box::new(super::GpuHalDriver { name: "VirtIO GPU", render_only }))

@@ -4,6 +4,7 @@
 //! `net::get_interfaces()`.  Shows only kernel-detected NICs.  The "Configure..."
 //! button opens a dedicated dialog for DHCP/static selection and IP entry.
 
+use alloc::vec::Vec;
 use anyos_std::i18n;
 use anyos_std::net;
 use libanyui_client as ui;
@@ -12,115 +13,196 @@ use ui::Widget;
 use crate::{layout, types::BuiltinId};
 mod wireless;
 
-fn wireless_card(panel: &ui::View, available: bool) {
-    use net::WifiState::*;
+/// What the page shows
+struct State {
+    adapters: Vec<net::Adapter>,
+    /// There is a wireless card, with or without a driver
+    detected: bool,
+    wireless: Option<Wireless>,
+}
+
+#[derive(PartialEq)]
+struct Wireless {
+    label: &'static str,
+    /// Name of the joined network
+    joined: Option<Vec<u8>>,
+    networks: Vec<wireless::Network>,
+}
+
+impl State {
+    fn read() -> Self {
+        let adapters = net::adapters();
+        let wireless = net::wifi_available().then(Wireless::read);
+        let detected =
+            wireless.is_some() || adapters.iter().any(|a| a.wifi) || net::wifi_detected();
+        State { adapters, detected, wireless }
+    }
+}
+
+impl Wireless {
+    fn read() -> Self {
+        use net::WifiState::*;
+        let status = net::wifi_status();
+        let label = match status.state {
+            Connected if status.connected => "Connected",
+            Scanning => "Scanning…",
+            Associating | Authenticating => "Joining…",
+            _ => "Disconnected",
+        };
+        let networks = net::wifi_scan_results(128).into_iter().map(|b| wireless::Network {
+            name: b.ssid[..b.ssid_len].to_vec(),
+            // "Open" alone is what a button does with a file.
+            mode: match b.security.label() {
+                "Open" => "Open network",
+                label => label,
+            },
+            signal: b.rssi,
+            active: status.connected && b.bssid == status.bssid,
+        });
+        Wireless {
+            label,
+            joined: status.connected.then(|| status.ssid[..status.ssid_len].to_vec()),
+            networks: wireless::group(networks.collect()),
+        }
+    }
+}
+
+/// Keeps the open page up to date.
+pub struct Watch {
+    timer: u32,
+    wireless: Part,
+    adapters: Part,
+    state: State,
+}
+
+/// A part of the page that is built again on its own. The place stays, so the
+/// page keeps its order and its scroll position.
+struct Part {
+    place: u32,
+    content: u32,
+}
+
+impl Part {
+    fn new(panel: &ui::View, fill: impl FnOnce(&ui::View)) -> Self {
+        let place = section();
+        panel.add(&place);
+        let mut part = Part { place: place.id(), content: 0 };
+        part.build(fill);
+        part
+    }
+
+    fn build(&mut self, fill: impl FnOnce(&ui::View)) {
+        if self.content != 0 {
+            ui::Control::from_id(self.content).remove();
+        }
+        let content = section();
+        fill(&content);
+        ui::View::from_id(self.place).add(&content);
+        self.content = content.id();
+    }
+}
+
+fn section() -> ui::View {
+    let view = ui::View::new();
+    view.set_dock(ui::DOCK_TOP);
+    view.set_auto_size(true);
+    view.set_color(layout::bg());
+    view
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        ui::kill_timer(self.timer);
+    }
+}
+
+extern "C" fn refresh(_: u32, _: u32, _: u64) {
+    if let Some(watch) = crate::app().network_watch.as_mut() {
+        let state = State::read();
+        let old = &watch.state;
+        if (state.detected, &state.wireless) != (old.detected, &old.wireless) {
+            watch.wireless.build(|view| wireless_part(view, &state));
+        }
+        // Apart from the signal strength, which changes all the time: a button
+        // that is built again loses the keyboard.
+        if (state.detected, &state.adapters) != (old.detected, &old.adapters) {
+            watch.adapters.build(|view| adapters_part(view, &state));
+        }
+        watch.state = state;
+    }
+}
+
+fn wireless_card(panel: &ui::View, state: Option<&Wireless>) {
     let card = layout::build_auto_card(panel);
-    if !available {
+    let Some(state) = state else {
         layout::build_info_row(&card, i18n::t("Wi-Fi"), i18n::t("Not available"), true);
         return;
-    }
-    let status = net::wifi_status();
-    let (label, mark) = match status.state {
-        Connected if status.connected => ("Connected", ui::Mark::Success),
-        Scanning => ("Scanning…", ui::Mark::None),
-        Associating | Authenticating => ("Joining…", ui::Mark::None),
-        _ => ("Disconnected", ui::Mark::None),
     };
-    layout::build_info_row_marked(&card, i18n::t("Wi-Fi"), i18n::t(label), mark, true);
+    let mark = |on| if on { ui::Mark::Success } else { ui::Mark::None };
+    let label = i18n::t(state.label);
+    layout::build_info_row_marked(&card, i18n::t("Wi-Fi"), label, mark(state.label == "Connected"), true);
     let measure = |s: &str| ui::measure_text(s, 0, 13).0;
-    if status.connected {
+    if let Some(name) = &state.joined {
         layout::build_separator(&card);
-        let ssid = wireless::title(&status.ssid[..status.ssid_len], measure);
-        layout::build_info_row(
-            &card,
-            i18n::t("Network"),
-            if ssid.is_empty() {
-                i18n::t("Hidden network")
-            } else {
-                &ssid
-            },
-            false,
-        );
+        let name = wireless::title(name, measure);
+        let name = if name.is_empty() { i18n::t("Hidden network") } else { &name };
+        layout::build_info_row(&card, i18n::t("Network"), name, false);
     }
-    let rows = wireless::group(
-        net::wifi_scan_results(128)
-            .into_iter()
-            .map(|b| wireless::Network {
-                name: b.ssid[..b.ssid_len].to_vec(),
-                // "Open" alone is what a button does with a file.
-                mode: match b.security.label() {
-                    "Open" => "Open network",
-                    label => label,
-                },
-                signal: b.rssi,
-                active: status.connected && b.bssid == status.bssid,
-            })
-            .collect(),
-    );
-    if rows.is_empty() {
+    if state.networks.is_empty() {
         return;
     }
     let networks = layout::build_auto_card(panel);
-    layout::build_info_row(
-        &networks,
-        i18n::t("Available networks"),
-        &alloc::format!("{}", rows.len()),
-        true,
-    );
-    for row in rows {
+    let count = alloc::format!("{}", state.networks.len());
+    layout::build_info_row(&networks, i18n::t("Available networks"), &count, true);
+    for row in &state.networks {
         layout::build_separator(&networks);
         let mut detail = alloc::string::String::from(i18n::t(row.mode));
         if row.signal != i8::MIN {
             detail.push_str(&alloc::format!("  ·  {} dBm", row.signal));
         }
-        layout::build_info_row_marked(
-            &networks,
-            &wireless::title(&row.name, measure),
-            &detail,
-            if row.active { ui::Mark::Success } else { ui::Mark::None },
-            false,
-        );
+        let name = wireless::title(&row.name, measure);
+        layout::build_info_row_marked(&networks, &name, &detail, mark(row.active), false);
     }
 }
 
 // ── Build ───────────────────────────────────────────────────────────────────
 
 /// Build the Network settings panel. Returns the panel View ID.
-pub fn build(parent: &ui::ScrollView) -> u32 {
-    let panel = ui::View::new();
-    panel.set_dock(ui::DOCK_TOP);
-    panel.set_auto_size(true);
-    panel.set_color(layout::bg());
-
+pub fn build(parent: &ui::ScrollView, watch: &mut Option<Watch>) -> u32 {
+    let panel = section();
     layout::build_page_header(
         &panel,
         i18n::t("Network"),
         i18n::t("Connection status and interface configuration"),
     );
 
-    let adapters = net::adapters();
-    let available = net::wifi_available();
-    let detected = available || adapters.iter().any(|a| a.wifi) || net::wifi_detected();
-    if detected {
-        wireless_card(&panel, available);
-    }
-    let mut table = [0u8; 1024];
-    let entries = net::get_interfaces(&mut table) as usize;
-    for a in &adapters {
-        adapter_card(&panel, a, find_entry(&table, entries, &a.name));
-    }
-    if adapters.is_empty() && !detected {
-        let no_nic_card = layout::build_auto_card(&panel);
-        layout::build_info_row(
-            &no_nic_card,
-            i18n::t("Interfaces"),
-            i18n::t("No network adapter detected"),
-            true,
-        );
-    }
+    let state = State::read();
+    let wireless = Part::new(&panel, |view| wireless_part(view, &state));
+    let adapters = Part::new(&panel, |view| adapters_part(view, &state));
+    let timer = ui::set_timer_raw(1000, refresh, 0);
+    *watch = Some(Watch { timer, wireless, adapters, state });
 
     parent.add(&panel);
     panel.id()
+}
+
+fn wireless_part(view: &ui::View, state: &State) {
+    if state.detected {
+        wireless_card(view, state.wireless.as_ref());
+    }
+}
+
+fn adapters_part(view: &ui::View, state: &State) {
+    let mut table = [0u8; 1024];
+    let entries = net::get_interfaces(&mut table) as usize;
+    for a in &state.adapters {
+        adapter_card(view, a, find_entry(&table, entries, &a.name));
+    }
+    if state.adapters.is_empty() && !state.detected {
+        let card = layout::build_auto_card(view);
+        let text = i18n::t("No network adapter detected");
+        layout::build_info_row(&card, i18n::t("Interfaces"), text, true);
+    }
 }
 
 const ENTRY: usize = net::INTERFACE_ENTRY;
@@ -290,8 +372,6 @@ fn open_configure_dialog(
                 let w: ui::Window = unsafe { core::mem::transmute(wid) };
                 w.destroy();
                 crate::refresh_page(BuiltinId::Network);
-                // A new address from the router takes a moment.
-                ui::set_timer_raw(3000, look_again, 0);
             }
             Err(text) => {
                 apply_btn.set_enabled(true);
@@ -360,17 +440,12 @@ fn build_dialog_ip_row(
     tf
 }
 
-/// Read an IP address from a text field control.
-extern "C" fn look_again(timer: u32, _: u32, _: u64) {
-    ui::kill_timer(timer);
-    crate::refresh_page(BuiltinId::Network);
-}
-
 fn is_empty(field: u32) -> bool {
     let mut buf = [0u8; 16];
     ui::Control::from_id(field).get_text(&mut buf) == 0
 }
 
+/// Read an IP address from a text field control.
 fn read_ip_field(tf_id: u32) -> Option<[u8; 4]> {
     let ctrl = ui::Control::from_id(tf_id);
     let mut buf = [0u8; 20];
