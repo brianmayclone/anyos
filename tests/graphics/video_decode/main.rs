@@ -19,7 +19,10 @@ fn main() {
         match result {
             Ok(queue) => {
                 created = true;
-                println!("VIDEO session=created queue={} decoded=0", queue);
+                println!(
+                    "VIDEO session=created memory=ready queue={} decoded=0",
+                    queue
+                );
             }
             Err(reason) => println!("VIDEO skipped {}", reason),
         }

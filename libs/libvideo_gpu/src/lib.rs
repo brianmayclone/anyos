@@ -7,6 +7,8 @@ use alloc::{vec, vec::Vec};
 use ash::{khr, vk};
 use core::{ffi::CStr, ptr};
 
+mod session;
+
 #[cfg(test)]
 mod model;
 
@@ -42,7 +44,7 @@ pub fn probe(report: impl FnMut(Adapter, Profile, Result<u32>)) -> Result<()> {
 }
 
 /// One diagnostic session per adapter and profile. Ok(family) only means
-/// that a session could be created and destroyed, without binding memory.
+/// that session setup, including any required memory bindings, succeeded.
 pub fn inspect(
     entry: &ash::Entry,
     mut report: impl FnMut(Adapter, Profile, Result<u32>),
@@ -120,6 +122,7 @@ unsafe fn check(
         }
     }
     for name in [
+        c"vkGetPhysicalDeviceMemoryProperties",
         c"vkGetPhysicalDeviceQueueFamilyProperties2",
         c"vkGetPhysicalDeviceVideoCapabilitiesKHR",
         c"vkGetPhysicalDeviceVideoFormatPropertiesKHR",
@@ -270,21 +273,23 @@ unsafe fn session(
     let device = instance
         .create_device(card, &create, None)
         .map_err(|_| "vkCreateDevice failed")?;
-    let result = if [c"vkCreateVideoSessionKHR", c"vkDestroyVideoSessionKHR"]
-        .iter()
-        .any(|n| {
-            instance
-                .get_device_proc_addr(device.handle(), n.as_ptr())
-                .is_none()
-        }) {
+    let result = if [
+        c"vkCreateVideoSessionKHR",
+        c"vkDestroyVideoSessionKHR",
+        c"vkGetVideoSessionMemoryRequirementsKHR",
+        c"vkBindVideoSessionMemoryKHR",
+        c"vkAllocateMemory",
+        c"vkFreeMemory",
+    ]
+    .iter()
+    .any(|n| {
+        instance
+            .get_device_proc_addr(device.handle(), n.as_ptr())
+            .is_none()
+    }) {
         Err("missing video session command")
     } else {
-        let video = khr::video_queue::Device::new(instance, &device);
-        let mut handle = vk::VideoSessionKHR::null();
-        (video.fp().create_video_session_khr)(device.handle(), info, ptr::null(), &mut handle)
-            .result()
-            .map_err(|_| "vkCreateVideoSessionKHR failed")
-            .map(|()| (video.fp().destroy_video_session_khr)(device.handle(), handle, ptr::null()))
+        session::Session::open(instance, card, &device, info).map(drop)
     };
     device.destroy_device(None);
     result

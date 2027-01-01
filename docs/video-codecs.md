@@ -171,7 +171,12 @@ eine zum Codec passende Warteschlange, Profilgrenzen, Referenzbilder und
 ein auslesbares Zielformat. Für H.264 High und HEVC Main prüft sie NV12,
 für HEVC Main10 P010. Der Versuch mit 1920 × 1088 legt ein Gerät und eine
 [Vulkan-Videositzung](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoSessionCreateInfoKHR.html)
-an und gibt beides wieder frei. Er bindet noch keinen Sitzungsspeicher.
+an. Die Probe ermittelt die Speicheranforderungen, bevorzugt lokalen
+Gerätespeicher und [bindet die angeforderten Blöcke](https://docs.vulkan.org/refpages/latest/refpages/source/vkBindVideoSessionMemoryKHR.html)
+mit den vom Treiber vergebenen Indizes. Bei einem Fehler räumt sie auch
+teilweise zugewiesenen Speicher auf. Sie zerstört zuerst die Sitzung,
+danach die Speicherblöcke und zuletzt das Gerät. Der Sitzungsspeicher
+enthält weder den Eingabestrom noch die Referenz- und Ausgabebilder.
 
 Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
 den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
@@ -199,8 +204,13 @@ Auch Zeitstempel, verzögerte Bilder am Dateiende, Springen und Nachladen
 in Surf gehören zum Test. Erst danach soll `libvideo::Decoder` automatisch
 einen geeigneten Hardwarepfad wählen.
 
-Am 1. Januar 2027 bestand das Vulkan-Modell sieben Fälle mit jeweils drei
-Profilen. Die Standard-VGA-VM auf Basis `5647ae911dbe` meldete Vulkan
+Am 1. Januar 2027 bestand das Vulkan-Modell zwölf Fälle mit jeweils drei
+Profilen. Es prüft unter anderem die Bindungsindizes 3 und 11, fehlende
+oder unvereinbare Speicheranforderungen, doppelte Indizes, einen Abbruch
+bei der zweiten Zuweisung und einen fehlgeschlagenen Bindungsaufruf.
+Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
+
+Die Standard-VGA-VM auf Basis `5647ae911dbe` meldete Vulkan
 1.4.305 auf dem CPU-Gerät `10005:0001`. DXGI kennzeichnete den einzigen
 Adapter als Software- oder Remoteadapter. Beide Proben lehnten die Geräte
 vor dem Erstellen einer Sitzung ab. Die Vulkan-Version gilt nur für das

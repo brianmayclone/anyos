@@ -17,6 +17,11 @@ enum Case {
     Caps,
     Format,
     Session,
+    Empty,
+    Incompatible,
+    Duplicate,
+    Allocate,
+    Bind,
     Ready,
 }
 
@@ -218,6 +223,123 @@ unsafe extern "system" fn drop_session(_: vk::Device, _: vk::VideoSessionKHR, _:
     event('s');
 }
 
+// Type 0 can back both requirements, but only the first can use local memory.
+unsafe extern "system" fn memory_properties(
+    _: vk::PhysicalDevice,
+    out: *mut vk::PhysicalDeviceMemoryProperties,
+) {
+    let mut props = vk::PhysicalDeviceMemoryProperties::default();
+    props.memory_type_count = 2;
+    props.memory_types[0].property_flags = vk::MemoryPropertyFlags::HOST_VISIBLE;
+    props.memory_types[1].property_flags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+    props.memory_heap_count = 1;
+    props.memory_heaps[0].size = 1 << 30;
+    out.write(props);
+}
+
+unsafe extern "system" fn requirements(
+    _: vk::Device,
+    session: vk::VideoSessionKHR,
+    count: *mut u32,
+    out: *mut vk::VideoSessionMemoryRequirementsKHR,
+) -> vk::Result {
+    let case = event('R');
+    if session.as_raw() != 4 {
+        event('!');
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    }
+    if case == Case::Empty {
+        *count = 0;
+        return vk::Result::SUCCESS;
+    }
+    if !out.is_null() {
+        let second = if case == Case::Duplicate { 3 } else { 11 };
+        let bits = if case == Case::Incompatible { 4 } else { 1 };
+        for (i, (index, size, mask)) in [(3, 4096, 3), (second, 8192, bits)]
+            .into_iter()
+            .take(*count as usize)
+            .enumerate()
+        {
+            let item = &mut *out.add(i);
+            item.memory_bind_index = index;
+            item.memory_requirements = vk::MemoryRequirements {
+                size,
+                alignment: 256,
+                memory_type_bits: mask,
+            };
+        }
+    }
+    *count = 2;
+    vk::Result::SUCCESS
+}
+
+unsafe extern "system" fn allocate(
+    _: vk::Device,
+    info: *const vk::MemoryAllocateInfo,
+    _: Alloc,
+    out: *mut vk::DeviceMemory,
+) -> vk::Result {
+    let handle = match ((*info).allocation_size, (*info).memory_type_index) {
+        (4096, 1) => {
+            event('A');
+            5
+        }
+        (8192, 0) => {
+            if STATE.with(|s| s.borrow().0) == Case::Allocate {
+                event('X');
+                return vk::Result::ERROR_OUT_OF_DEVICE_MEMORY;
+            }
+            event('B');
+            6
+        }
+        _ => {
+            event('!');
+            return vk::Result::ERROR_INITIALIZATION_FAILED;
+        }
+    };
+    *out = vk::DeviceMemory::from_raw(handle);
+    vk::Result::SUCCESS
+}
+
+unsafe extern "system" fn free(_: vk::Device, memory: vk::DeviceMemory, _: Alloc) {
+    event(match memory.as_raw() {
+        5 => 'a',
+        6 => 'b',
+        _ => '!',
+    });
+}
+
+unsafe extern "system" fn bind(
+    _: vk::Device,
+    session: vk::VideoSessionKHR,
+    count: u32,
+    bindings: *const vk::BindVideoSessionMemoryInfoKHR,
+) -> vk::Result {
+    let mut seen = 0;
+    if session.as_raw() == 4 && count == 2 && !bindings.is_null() {
+        for b in core::slice::from_raw_parts(bindings, 2) {
+            seen |= match (
+                b.memory_bind_index,
+                b.memory.as_raw(),
+                b.memory_size,
+                b.memory_offset,
+            ) {
+                (3, 5, 4096, 0) => 1,
+                (11, 6, 8192, 0) => 2,
+                _ => 0,
+            };
+        }
+    }
+    if seen != 3 {
+        event('!');
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    }
+    if event('L') == Case::Bind {
+        return vk::Result::ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    vk::Result::SUCCESS
+}
+
 unsafe extern "system" fn device_proc(
     _: vk::Device,
     name: *const c_char,
@@ -235,6 +357,11 @@ unsafe extern "system" fn proc(_: vk::Instance, name: *const c_char) -> vk::PFN_
         b"vkGetPhysicalDeviceQueueFamilyProperties2" => queues as *const (),
         b"vkGetPhysicalDeviceVideoCapabilitiesKHR" => capabilities as *const (),
         b"vkGetPhysicalDeviceVideoFormatPropertiesKHR" => formats as *const (),
+        b"vkGetPhysicalDeviceMemoryProperties" => memory_properties as *const (),
+        b"vkGetVideoSessionMemoryRequirementsKHR" => requirements as *const (),
+        b"vkAllocateMemory" => allocate as *const (),
+        b"vkFreeMemory" => free as *const (),
+        b"vkBindVideoSessionMemoryKHR" => bind as *const (),
         b"vkCreateDevice" => device as *const (),
         b"vkGetDeviceProcAddr" => device_proc as *const (),
         b"vkDestroyDevice" => drop_device as *const (),
@@ -256,6 +383,11 @@ fn discovery_and_release() {
         Case::Caps,
         Case::Format,
         Case::Session,
+        Case::Empty,
+        Case::Incompatible,
+        Case::Duplicate,
+        Case::Allocate,
+        Case::Bind,
         Case::Ready,
     ] {
         STATE.with(|s| *s.borrow_mut() = (case, String::new()));
@@ -271,7 +403,7 @@ fn discovery_and_release() {
                 super::Profile::HevcMain => 1,
                 super::Profile::HevcMain10 => 2,
             }] += 1;
-            if case == Case::Ready {
+            if matches!(case, Case::Ready | Case::Empty) {
                 assert_eq!(result, Ok(1));
             } else {
                 assert!(result.is_err(), "{case:?}");
@@ -280,12 +412,21 @@ fn discovery_and_release() {
         .unwrap();
         assert_eq!(seen, [1; 3], "{case:?}");
         let events = STATE.with(|s| s.borrow().1.clone());
-        let resources: String = events.chars().filter(|c| "IiDdSs".contains(*c)).collect();
-        let expected = match case {
-            Case::Ready => "IDSsdDSsdDSsdi",
-            Case::Session => "IDSdDSdDSdi",
-            _ => "Ii",
+        // A/B allocate, X fails the second allocation, L binds both.
+        // Destroy the session (s) before freeing memory (b/a) and device (d).
+        let resources: String = events
+            .chars()
+            .filter(|c| "IiDdSsRABXLab!".contains(*c))
+            .collect();
+        let per_profile = match case {
+            Case::Ready | Case::Bind => "DSRRABLsbad",
+            Case::Allocate => "DSRRAXsad",
+            Case::Duplicate | Case::Incompatible => "DSRRsd",
+            Case::Empty => "DSRsd",
+            Case::Session => "DSd",
+            _ => "",
         };
+        let expected = std::format!("I{}i", per_profile.repeat(3));
         assert_eq!(resources, expected, "{case:?} {events}");
         match case {
             Case::Cpu | Case::Extension | Case::Queue => assert!(!events.contains('C')),
