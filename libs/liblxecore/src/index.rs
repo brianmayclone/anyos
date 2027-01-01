@@ -2,7 +2,15 @@
 //! dependency resolution. Only the packages selected for installation need
 //! owned metadata. In particular, dropping the index does not return hundreds
 //! of thousands of small strings to the userspace free list.
-use alloc::collections::BTreeMap;
+use alloc::collections::{btree_map::Entry, BTreeMap};
+
+#[derive(Default)]
+struct Record<'a> {
+    package: Option<&'a str>,
+    matches_arch: bool,
+    has_filename: bool,
+    has_provides: bool,
+}
 
 pub(crate) struct PackageLookup<'a> {
     packages: BTreeMap<&'a str, &'a [u8]>,
@@ -16,44 +24,38 @@ impl<'a> PackageLookup<'a> {
             providers: BTreeMap::new(),
         };
         let mut start = 0;
-        let mut line_start = 0;
-        for (i, &b) in index.iter().enumerate() {
-            if b != b'\n' {
-                continue;
+        let mut offset = 0;
+        let mut record = Record::default();
+        for raw in index.split_inclusive(|&b| b == b'\n') {
+            let line = raw.strip_suffix(b"\n").unwrap_or(raw);
+            if raw == b"\n" || raw == b"\r\n" {
+                lookup.insert(record, &index[start..offset]);
+                record = Record::default();
+                start = offset + raw.len();
+            } else if let Some(value) = line.strip_prefix(b"Package: ") {
+                record.package = core::str::from_utf8(value.trim_ascii()).ok();
+            } else if let Some(value) = line.strip_prefix(b"Architecture: ") {
+                let value = value.trim_ascii();
+                record.matches_arch = value == b"all" || value == arch.as_bytes();
+            } else if let Some(value) = line.strip_prefix(b"Filename: ") {
+                record.has_filename = !value.trim_ascii().is_empty();
+            } else if line.starts_with(b"Provides: ") {
+                record.has_provides = true;
             }
-            if i == line_start || &index[line_start..i] == b"\r" {
-                lookup.insert(arch, &index[start..line_start]);
-                start = i + 1;
-            }
-            line_start = i + 1;
+            offset += raw.len();
         }
-        lookup.insert(arch, &index[start..]);
+        lookup.insert(record, &index[start..]);
         lookup
     }
 
-    fn insert(&mut self, arch: &str, paragraph: &'a [u8]) {
-        let mut package = None;
-        let mut matches_arch = false;
-        let mut has_filename = false;
-        let mut has_provides = false;
-        for line in paragraph.split(|&b| b == b'\n') {
-            if let Some(value) = line.strip_prefix(b"Package: ") {
-                package = core::str::from_utf8(value.trim_ascii()).ok();
-            } else if let Some(value) = line.strip_prefix(b"Architecture: ") {
-                let value = value.trim_ascii();
-                matches_arch = value == b"all" || value == arch.as_bytes();
-            } else if let Some(value) = line.strip_prefix(b"Filename: ") {
-                has_filename = !value.trim_ascii().is_empty();
-            } else if line.starts_with(b"Provides: ") {
-                has_provides = true;
-            }
-        }
-        let Some(name) = package else { return };
-        if !matches_arch || !has_filename || name.is_empty() || self.packages.contains_key(name) {
+    fn insert(&mut self, record: Record<'a>, paragraph: &'a [u8]) {
+        let Some(name) = record.package else { return };
+        if !record.matches_arch || !record.has_filename || name.is_empty() {
             return;
         }
-        self.packages.insert(name, paragraph);
-        if !has_provides {
+        let Entry::Vacant(slot) = self.packages.entry(name) else { return };
+        slot.insert(paragraph);
+        if !record.has_provides {
             return;
         }
         let mut collecting = false;
@@ -108,3 +110,7 @@ mod tests {
         assert!(lookup.find("absent").is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "index/tests.rs"]
+mod extra_tests;

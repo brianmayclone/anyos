@@ -71,6 +71,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Linux, Mac and Android programs
 
 - Linux programs can query the scheduling interval with sched_rr_get_interval on x86-64 and i386 (#3128).
+- LXE reads package names and architectures while finding the records in the Debian package list, reducing the time to prepare a package lookup (#3127).
 - VLC for macOS shows H.264 films correctly from the start. Before, the picture was grey and distorted for the first seconds (#3115).
 - The menus of VLC for macOS no longer end in an error while a film plays (#3116).
 - Icons in DBeaver have the right size, their small buttons are no longer blue squares, and texts that were black on dark grey are readable. (#3100)
