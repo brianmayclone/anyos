@@ -742,28 +742,37 @@ unsafe extern "win64" fn pool_free(p: *mut u8, _tag: u32) {
 }
 
 // ---- strings with a length ----------------------------------------------------------
-unsafe extern "win64" fn append_unicode(out: *mut u8, from: *const u8) -> u32 {
-    let (used, room) = (*out.cast::<u16>(), *out.add(2).cast::<u16>());
-    let n = *from.cast::<u16>();
+/// Length, room and place of a text. A wrong address stops the driver, not the system.
+unsafe fn counted(p: *const u8) -> (u16, u16, *mut u8) {
+    context::moving(p, p, 16, || {
+        (p.cast::<u16>().read(), p.add(2).cast::<u16>().read(), p.add(8).cast::<*mut u8>().read())
+    })
+}
+/// Puts `n` bytes of text behind the first `used` ones.
+unsafe fn place_text(out: *mut u8, used: u16, from: *const u8, n: u16) -> u32 {
+    let (_, room, target) = counted(out);
     if u32::from(used) + u32::from(n) > room.into() {
         return 0xc000_0023;
     }
-    let target = out.add(8).cast::<*mut u8>().read().add(used.into());
-    core::ptr::copy(from.add(8).cast::<*const u8>().read(), target, n.into());
+    let target = target.add(used.into());
+    context::moving(from, target, n.into(), || core::ptr::copy(from, target, n.into()));
     *out.cast::<u16>() = used + n;
-    if used + n + 2 <= room {
-        target.add(n.into()).cast::<u16>().write_unaligned(0);
+    if u32::from(used) + u32::from(n) + 2 <= room.into() {
+        let end = target.add(n.into());
+        context::moving(end, end, 2, || end.cast::<u16>().write_unaligned(0));
     }
     0
 }
+unsafe extern "win64" fn append_unicode(out: *mut u8, from: *const u8) -> u32 {
+    let (n, _, text) = counted(from);
+    place_text(out, counted(out).0, text, n)
+}
 unsafe extern "win64" fn copy_unicode(out: *mut u8, from: *const u8) {
+    let room = counted(out).1;
     *out.cast::<u16>() = 0;
     if !from.is_null() {
-        let mut cut = [0u64; 2];
-        let p = cut.as_mut_ptr().cast::<u8>();
-        p.copy_from_nonoverlapping(from, 16);
-        *p.cast::<u16>() = (*p.cast::<u16>()).min(*out.add(2).cast::<u16>());
-        append_unicode(out, p);
+        let (n, _, text) = counted(from);
+        place_text(out, 0, text, n.min(room));
     }
 }
 

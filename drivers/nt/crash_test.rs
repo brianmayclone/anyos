@@ -372,12 +372,28 @@ fn copies(out: u64, from: u64) -> Vec<u8> {
     code
 }
 
+/// A driver that copies a text with its length.
+fn copies_text(out: u64, from: u64) -> Vec<u8> {
+    let function = super::super::kernel::find("RtlCopyUnicodeString").unwrap_or(0);
+    let mut code = Vec::from([0x48, 0x83, 0xec, 0x28, 0x48, 0xb9]);
+    code.extend(out.to_le_bytes());
+    code.extend([0x48, 0xba]);
+    code.extend(from.to_le_bytes());
+    code.extend([0x48, 0xb8]);
+    code.extend(function.to_le_bytes());
+    code.extend([0xff, 0xd0, 0x48, 0x83, 0xc4, 0x28, 0xc3]);
+    code
+}
+
 pub(crate) fn test_crashes(ctx: &mut crate::kunit::TestContext) {
     // xor eax, eax / mov rax, [rax] / ret, and a call through an empty pointer
     let empty: Vec<u8> = Vec::from([0x31, 0xc0, 0x48, 0x8b, 0x00, 0xc3]);
     let jump: Vec<u8> = Vec::from([0x48, 0x83, 0xec, 0x28, 0x31, 0xc0, 0xff, 0xd0]);
     let mut good = Box::new([0u8; 64]);
     let good = good.as_mut_ptr() as u64;
+    // Length and room of a text, then its place
+    let (mut target, lost) = (Box::new([32u64 << 16, good]), Box::new([16u64 << 16 | 16, 8]));
+    let (target, lost) = (target.as_mut_ptr() as u64, lost.as_ptr() as u64);
     let all = [
         ("empty pointer", empty.clone(), How::Usual),
         ("on a thread of the driver", empty.clone(), How::Started),
@@ -386,6 +402,8 @@ pub(crate) fn test_crashes(ctx: &mut crate::kunit::TestContext) {
         ("wild jump on an unknown thread", jump, How::Lost),
         ("copy to an empty pointer", copies(0, good), How::Usual),
         ("copy from no address at all", copies(good, 0x4346_e800_0000_21ba), How::Usual),
+        ("text in an empty object", copies_text(target, 8), How::Usual),
+        ("text without a place", copies_text(target, lost), How::Usual),
     ];
     for (name, code, how) in all {
         let Some(code) = super::super::memory::test_code(&code) else {
