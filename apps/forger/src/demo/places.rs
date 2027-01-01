@@ -76,9 +76,9 @@ pub fn tree(s: &mut GameState, needles: bool, away: i32) -> Demo {
                 foot -= 1;
             }
             let tall = (0..12).take_while(|i| world.get_block(x, foot + i, z) == block::WOOD_LOG).count() as i32;
-            let free = (3..14).all(|d| (1..6).all(|up| (-2..=2).all(|k| world.get_block(x + k, foot + up, z + d) == block::AIR)));
+            let free = (if needles { 5..10 } else { 3..14 }).all(|d| (1..6).all(|up| (-1..=1).all(|k| world.get_block(x + k, foot + up, z + d) == block::AIR)));
             let level = (world.height(x, z + 8) - foot).abs() < 3 && world.height(x, z + 8) > 65;
-            (tall >= if needles { 6 } else { 5 } && world.get_block(x, foot + tall, z) == leaves && free && level).then_some((x, foot, z, tall))
+            (tall >= 5 && world.get_block(x, foot + tall, z) == leaves && free && level).then_some((x, foot, z, tall))
         });
         if found.is_some() {
             break;

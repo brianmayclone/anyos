@@ -267,7 +267,7 @@ fn bark(u: f32, v: f32) -> Point {
     let own = (number >> 6 & 31) as f32 / 31.0 - 0.5 + ((piece >> 5 & 15) as f32 / 15.0 - 0.5) * 0.7;
     let crest = smooth(0.25, 0.75, gap);
     let light = own * 17.0 + fibre * 20.0 + rough * 22.0 + crest * 15.0 - tear * 30.0;
-    let color = blend([50.0, 37.0, 28.0], [126.0, 108.0, 90.0], ridge * 0.92);
+    let color = blend([50.0, 37.0, 28.0], [124.0, 99.0, 76.0], ridge * 0.92);
     (tint(color, light * (0.35 + 0.65 * ridge)), ridge * 8.5 + crest * 2.2 + own * 1.6 * ridge + fibre * 0.8 + rough * 1.1 - tear * 3.2 - 3.0)
 }
 
