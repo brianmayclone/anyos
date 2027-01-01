@@ -21,7 +21,9 @@ PANEL = (424, 203, 790, 558)
 
 def changes(a, b, rect):
     diff = ImageChops.difference(a.crop(rect), b.crop(rect))
-    return sum(max(pixel) > 40 for pixel in diff.getdata())
+    red, green, blue = diff.split()
+    brightest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    return sum(brightest.histogram()[41:])
 
 
 def verify(folder):
