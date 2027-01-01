@@ -184,7 +184,7 @@ impl Branches {
         use super::{gpu_shaders, program};
         let fs = if mighty {
             // Their smaller pictures keep the gaps, see `sprays::smaller`.
-            let sprays = super::splendour::sheer(gpu_shaders::FS_SPRAYS).replace(
+            let sprays = super::natural::crowns(&super::splendour::sheer(gpu_shaders::FS_SPRAYS)).replace(
                 "float cut = mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));",
                 "float cut = vTexCoord.y > 0.5 ? 0.5 : mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));",
             );
@@ -247,6 +247,7 @@ impl Branches {
         scene.drift(self.program);
         let sheer = scene.splendour.is_some_and(|own| own.has(super::splendour::SHEER));
         gl::uniform1f(gl::get_uniform_location(self.program, "uSheer"), sheer as u8 as f32);
+        gl::uniform1f(gl::get_uniform_location(self.program, "uCrown"), scene.natural(super::splendour::DEEP, eye));
         gl::disable(gl::GL_CULL_FACE);
         for a in self.attributes {
             gl::enable_vertex_attrib_array(a);

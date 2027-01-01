@@ -61,7 +61,10 @@ impl Renderer {
         let sky_program = compile_program(VS_SKY, &sky_source);
         let shadow_program = compile_program(if rich { gpu_shaders::VS_SHADOW } else { VS_SHADOW }, FS_SHADOW);
 
-        let water = [Water::new(FS_WATER, rich, traces), Water::new(FS_REFLECT, rich, traces)];
+        let water = [FS_WATER, FS_REFLECT].map(|fs| {
+            let fs = if rich && mighty { super::natural::clear_water(fs) } else { fs.into() };
+            Water::new(&fs, rich, traces)
+        });
         let glass = Water::of(compile_program(VS_GLASS, if rich { FS_GLASS_REFRACT } else { FS_GLASS }));
         let resolution = crate::textures::CLOUD_SIZE as u32;
         let clouds = texture(

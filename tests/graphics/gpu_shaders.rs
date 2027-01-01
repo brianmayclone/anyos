@@ -104,6 +104,8 @@ mod traced;
 mod material;
 #[path = "../../apps/forger/src/render/splendour.rs"]
 mod splendour;
+#[path = "../../apps/forger/src/render/natural.rs"]
+mod natural;
 
 /// The effects of strong cards are put into shaders by their text. Where that
 /// has changed they would be missing without a word.
@@ -127,6 +129,20 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     assert!(hot.contains("uniform vec2 uHot;") && hot.contains("look += vec2(sin"));
     let deep = splendour::deep_colours(&hot);
     assert_eq!(deep.matches("uDeep").count(), 5);
+    let layers = natural::layers(&deep);
+    assert!(layers.contains("uniform vec3 uBlue;") && layers.contains("color = color * clear + uBlue"));
+    let crowns = natural::crowns(&sheer);
+    assert!(crowns.contains("uniform float uCrown;") && crowns.contains("(1.0 - inside) +"));
+}
+
+/// Water is changed four times by its text, and once more for traced light.
+#[test]
+fn clear_water_fits_every_shader_of_the_water() {
+    for source in [forger::FS_WATER, forger::FS_REFLECT, forger::FS_MIRRORED] {
+        let clear = natural::clear_water(source);
+        assert_eq!(clear.matches("uClear").count(), 4);
+        assert_eq!(traced::water(&rich::linear_water(&clear)).is_some(), traced::water(&rich::linear_water(source)).is_some());
+    }
 }
 
 /// Drivers refuse a second variable of the same name, the compiler of anyOS

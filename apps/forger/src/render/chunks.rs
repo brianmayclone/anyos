@@ -164,8 +164,8 @@ impl Renderer {
         }
         // Not at the start: small devices never need it. Not when water comes
         // into view either, that would halt the game.
-        let traces = self.traced.ready;
-        self.mirror.get_or_insert_with(|| mirror::with_water(traces));
+        let (traces, mighty) = (self.traced.ready, self.splendour.is_some());
+        self.mirror.get_or_insert_with(|| mirror::with_water(traces, mighty));
         let mvp = mat4_mul(&perspective(self.fov, size[0] as f32 / size[1] as f32, post::NEAR, post::FAR), &look_matrix(eye[0], eye[1], eye[2], self.yaw, self.pitch));
         let level = self.chunk_vbos.iter()
             .filter_map(|(key, c)| Some((self.visible_chunk_delta(key.0, key.1, eye[0], eye[2])?.2, c.ranges.water_level(&mvp, self.rise, eye[1])?)))

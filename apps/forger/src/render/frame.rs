@@ -533,6 +533,9 @@ impl Renderer {
         let air = rich.map_or([fog_start, fog_end], |(_, [thick, reach], _)| [thick * 0.52, reach]);
         gl::uniform2f(water.fog, air[0], air[1]);
         gl::uniform1f(water.brightness, sun.brightness * (0.5 + 0.5 * sun.direct));
+        if self.splendour.is_some() {
+            gl::uniform1f(gl::get_uniform_location(water.program, "uClear"), self.natural(super::splendour::CLEAR, eye));
+        }
         if self.traced.ready {
             self.traced.wet(water.program, terrain.view.as_ref(), width, height);
         }
@@ -717,7 +720,7 @@ impl Renderer {
                 faint: self.faint,
                 heats: air::heats(&self.fires, eye, lens),
                 pattern: self.clouds,
-                light: self.splendour.map(|own| self.light(own, frame)),
+                light: self.splendour.map(|own| self.light(own, frame, light[3])),
                 now: frame.now,
             };
             let movers = motion::Movers { vbo: self.movers_vbo, was: self.past_vbo, count: (self.past.was.len() / motion::EACH) as i32 };
@@ -737,8 +740,19 @@ impl Renderer {
         }
     }
 
-    fn light(&self, own: super::splendour::Splendour, frame: &Frame) -> post::Light {
-        use super::splendour::{CONTACT, DEEP, HEAT, SHAFTS};
+    /// How much of an effect of `natural.rs` there is where the eye is.
+    pub(super) fn natural(&self, what: u32, eye: [f32; 3]) -> f32 {
+        let away = self.movers.bench.map(|c| crate::math::length([c.pos[0] as f32 - eye[0], 0.0, c.pos[2] as f32 - eye[2]]));
+        if self.splendour.is_some_and(|own| own.has(what)) { super::natural::strength(away) } else { 0.0 }
+    }
+
+    /// Blocks up to which there is land to see.
+    fn reach(&self) -> f32 {
+        if self.wide { self.horizon } else { self.fog_distance.max(16.0) }
+    }
+
+    fn light(&self, own: super::splendour::Splendour, frame: &Frame, fog: [f32; 3]) -> post::Light {
+        use super::splendour::{CONTACT, DEEP, HEAT, LAYERS, SHAFTS};
         let sun = &frame.sun;
         let day = sun.visible_opacity * sun.direct;
         let w = &self.weather;
@@ -753,6 +767,9 @@ impl Renderer {
             small: if own.has(CONTACT) { day } else { 0.0 },
             hot: if own.has(HEAT) { self.air.sand() * day * smoothstep(0.35, 0.8, sun.elevation) * (1.0 - w.wet) } else { 0.0 },
             deep: if own.has(DEEP) && !self.under { 0.3 + 0.7 * smoothstep(-0.05, 0.25, sun.elevation) } else { 0.0 },
+            // Rain and thick fog hide the hills by themselves.
+            layers: [self.natural(LAYERS, frame.eye) * 1.5 * (1.0 - w.fall) * (1.0 - self.mist).max(0.0) / self.reach(), self.air.low(), self.reach()],
+            blue: [fog[0] * 0.50, fog[1] * 0.66, fog[2] * 0.86],
         }
     }
 

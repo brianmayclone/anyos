@@ -236,6 +236,10 @@ pub struct Light {
     pub hot: f32,
     /// How dark shade gets, less at night.
     pub deep: f32,
+    /// Blue air for each block, the height of the valleys, and how far the
+    /// land reaches. Then the colour of that air.
+    pub layers: [f32; 3],
+    pub blue: [f32; 3],
 }
 
 /// What is in the air of this picture.
@@ -285,7 +289,7 @@ impl Post {
             mist: Pass::new(FS_MIST),
             beams: Pass::new(FS_BEAMS),
             focus: Pass::new(FS_FOCUS),
-            picture: if mighty { Pass::new(&splendour::deep_colours(&splendour::hot_air(FS_PICTURE))) } else { Pass::new(FS_PICTURE) },
+            picture: if mighty { Pass::new(&super::natural::layers(&splendour::deep_colours(&splendour::hot_air(FS_PICTURE)))) } else { Pass::new(FS_PICTURE) },
             smooth: Pass::new(FS_SMOOTH),
             gather: Pass::new(FS_GATHER),
             moves: Pass::new(FS_MOVES),
@@ -517,6 +521,12 @@ impl Post {
             let level = 0.5 + lens.forward[1] / (lens.up[1].max(0.2) * sy);
             gl::uniform2f(p.at("uHot"), haze.light.as_ref().map_or(0.0, |l| l.hot), level);
             gl::uniform1f(p.at("uDeep"), haze.light.as_ref().map_or(0.0, |l| l.deep));
+            if let Some(light) = &haze.light {
+                let ([a, b, c], [r, g, blue]) = (light.layers, light.blue);
+                gl::uniform3f(p.at("uLayers"), if haze.under { 0.0 } else { a }, b, c);
+                gl::uniform3f(p.at("uBlue"), r, g, blue);
+                gl::uniform3f(p.at("uSlant"), haze.place[1], lens.forward[1], lens.up[1] * sy);
+            }
             for (name, h) in ["uHeat0", "uHeat1", "uHeat2", "uHeat3"].into_iter().zip(haze.heats) {
                 gl::uniform4f(p.at(name), h[0], h[1], h[2], h[3]);
             }

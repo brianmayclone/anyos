@@ -14,9 +14,11 @@ pub const BLOWN: u32 = 16;
 pub const SHEER: u32 = 32;
 pub const DEEP: u32 = 64;
 pub const FLOOR: u32 = 128;
+pub const LAYERS: u32 = 256;
+pub const CLEAR: u32 = 512;
 
 /// What the settings show: a bit, its name and what it does.
-pub const ALL: [(u32, &str, &str); 8] = [
+pub const ALL: [(u32, &str, &str); 10] = [
     (SHAFTS, "Sunbeams", "Light falls through leaves, windows and dust"),
     (CLOUDS, "Shadows of clouds", "They wander over the land below the clouds"),
     (CONTACT, "Fine shadows", "Dark right below things, soft further away"),
@@ -25,6 +27,8 @@ pub const ALL: [(u32, &str, &str); 8] = [
     (SHEER, "Glowing leaves", "The sun shines through them from behind"),
     (DEEP, "Deep colours", "Dark shade and clear light instead of haze"),
     (FLOOR, "Forest floor", "Fallen leaves, ferns and high grass"),
+    (LAYERS, "Blue distance", "Hills behind one another get paler and bluer"),
+    (CLEAR, "Clear water", "Dark where it is deep, a mirror further away"),
 ];
 
 /// Pictures per second below which there is less of it, and how long.
@@ -61,7 +65,7 @@ impl Splendour {
 
     pub fn has(&self, what: u32) -> bool {
         // The others cost next to nothing.
-        self.wished & what != 0 && (self.step < 2 || what & (CLOUDS | HEAT | SHEER | DEEP | FLOOR) != 0)
+        self.wished & what != 0 && (self.step < 2 || what & (CLOUDS | HEAT | SHEER | DEEP | FLOOR | LAYERS | CLEAR) != 0)
     }
 
     /// Looks along a ray, half as many where it is tight.
