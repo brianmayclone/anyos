@@ -23,6 +23,8 @@ mod mesh;
 mod noise;
 #[path = "../../apps/forger/src/render/cracks.rs"]
 mod cracks;
+#[path = "../../apps/forger/src/render/debris.rs"]
+mod debris;
 #[path = "../../apps/forger/src/render/waves.rs"]
 mod waves;
 #[path = "../../apps/forger/src/render/sheet.rs"]

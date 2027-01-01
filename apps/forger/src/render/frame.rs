@@ -326,6 +326,9 @@ impl Renderer {
         gl::uniform_matrix4fv(self.u_light_mvp, false, &frame.light_mvp);
         super::foliage::ground(self.u_rich[9], self.u_rich[10], &self.weather);
         super::foliage::wind(self.u_rich[6], turn(now), self.weather.fall);
+        if self.post.is_some() {
+            super::tread::show(self.block_program, &self.trodden);
+        }
         let rich = self.post.is_some().then(|| self.set_rich_light(sun, eye, now));
         let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {
             eye,
@@ -626,6 +629,9 @@ impl Renderer {
         self.smoke.also(rockets.collect(), mvp, eye, right, up, air);
         self.smoke.also(self.movers.insects.discs(), mvp, eye, right, up, air);
         self.smoke.also(self.spray.discs(), mvp, eye, right, up, air);
+        for (tone, discs) in self.spray.clouds() {
+            self.smoke.also(discs, mvp, eye, right, up, [0, 1, 2].map(|k| air[k] * tone[k]));
+        }
         self.bubbles.draw(mvp, eye, right, up, if self.under { [0.42, 0.78, 0.82].map(|c| c * (0.15 + sun.brightness * 0.85)) } else { air });
         if self.weather.fall > 0.01 {
             // Drops take the light of the air around them.

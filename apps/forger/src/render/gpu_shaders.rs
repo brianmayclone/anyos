@@ -16,6 +16,18 @@ macro_rules! bough {
     };
 }
 
+/// A blade near a place where somebody has trodden: its tip goes away from it
+/// and down.
+macro_rules! tread {
+    ($name:literal) => {
+        concat!("            foot = place - ", $name, ".xyz;
+            near = ", $name, ".w > 0.02 ? clamp(1.0 - length(foot.xz) / ", $name, ".w, 0.0, 1.0) * clamp(1.5 - abs(foot.y), 0.0, 1.0) * min(", $name, ".w * 3.0, 1.0) : 0.0;
+            place.xz += foot.xz / max(length(foot.xz), 0.05) * near * give * 0.28;
+            place.y -= near * give * 0.30;
+")
+    };
+}
+
 pub const VS_TERRAIN: &str = concat!("attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
@@ -23,6 +35,14 @@ attribute vec3 aNormal;
 attribute float aTranslucency;
 uniform mat4 uMVP;
 uniform mat4 uLightMVP;
+uniform vec4 uTread0;
+uniform vec4 uTread1;
+uniform vec4 uTread2;
+uniform vec4 uTread3;
+uniform vec4 uTread4;
+uniform vec4 uTread5;
+uniform vec4 uTread6;
+uniform vec4 uTread7;
 uniform vec3 uWind;
 uniform vec3 uEye;
 uniform vec3 uMorph;
@@ -79,6 +99,12 @@ void main() {
         float slow = sin(uWind.x + place.x * 0.35 + place.z * 0.22);
         float fast = sin(uWind.y + place.x * 1.7 - place.z * 1.3 + place.y * 0.9);
         place += vec3(0.8 * slow + 0.35 * fast, 0.0, 0.5 * slow - 0.4 * fast) * bend * uWind.z;
+        // Whoever goes there bends them aside, see `tread.rs`.
+        if (aTranslucency < 0.5) {
+            float give = clamp((tip - 0.3) * 1.5, 0.0, 1.0);
+            vec3 foot;
+            float near;
+", tread!("uTread0"), tread!("uTread1"), tread!("uTread2"), tread!("uTread3"), tread!("uTread4"), tread!("uTread5"), tread!("uTread6"), tread!("uTread7"), "        }
         // Blades sink into the ground with the distance, each at its own, see
         // mesh/turf.rs.
         if (uTurf.x > 0.0) {

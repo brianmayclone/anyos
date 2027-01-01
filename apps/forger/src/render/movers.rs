@@ -240,7 +240,28 @@ impl Movers {
             }
             // Chips shrink away at the end.
             let left = if c.kind == Kind::Chip { (0.9 + c.half * 9.0 - c.age).min(0.3) / 0.3 } else { 1.0 };
+            if c.kind == Kind::Chip {
+                self.fragment(pos, &c.turn, c.half * 1.25 * left.max(0.0), c.id, c.key);
+                continue;
+            }
             self.cuboid(pos, &c.turn, [c.half * left.max(0.0); 3], c.id, part, 0x3F);
+        }
+    }
+
+    /// A piece of a broken block, each in a shape of its own.
+    pub(super) fn fragment(&mut self, pos: V3, turn: &Turn, half: f32, id: block::Id, number: u32) {
+        if half <= 0.0 {
+            return;
+        }
+        let light = if id == block::TORCH || id == block::LAVA { 5.0 } else { 0.95 };
+        let kind = super::debris::piece(id);
+        let through = if kind == super::debris::Piece::Leaf { block::translucency(id) } else { 0.0 };
+        for (p, n, [s, t]) in super::debris::shape(kind, number, half) {
+            // Each shows another part of the picture.
+            let (u0, v0, u1, v1) = textures::block_uv(textures::face_block_id(id, if n[1] > 0.5 { Face::Top } else { Face::North }));
+            let (a, b) = ((number % 7) as f32 * 0.1, (number / 7 % 7) as f32 * 0.1);
+            let uv = [-(u0 + (u1 - u0) * (a + s * 0.3)), v0 + (v1 - v0) * (b + t * 0.3)];
+            self.vertex(add(pos, turn.apply(p)), uv, light, turn.apply(n), through);
         }
     }
 

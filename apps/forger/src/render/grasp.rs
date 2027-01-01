@@ -122,8 +122,7 @@ impl Movers {
         for c in &own.chips {
             let (s, cos) = sin_cos(c.age * 14.0 + c.vel[0] * 9.0);
             let turn = Turn([[cos, s, 0.0], [-s, cos, 0.0], [0.0, 0.0, 1.0]]);
-            let r = 0.014 * c.size * (1.0 - c.age);
-            self.cuboid(c.pos, &turn, [r, r * 0.7, r], c.id, 0.2, 0x3F);
+            self.fragment(c.pos, &turn, 0.02 * c.size * (1.0 - c.age), c.id, (c.vel[0] * 1e4) as i32 as u32);
         }
         self.grasp = own;
     }

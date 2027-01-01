@@ -458,6 +458,9 @@ fn show_feast(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     for (at, amount, force) in s.sim.bodies.sprays.drain(..) {
         s.renderer.spray.burst(at, amount, force, &mut s.renderer.smoke);
     }
+    for (id, at, amount) in s.sim.bodies.clouds.drain(..) {
+        s.renderer.spray.cloud(id, at, amount);
+    }
     s.renderer.spray.step(&s.sim.world, dt);
     crate::caverns::step(s, dt);
     crate::treesnow::step(s, dt);

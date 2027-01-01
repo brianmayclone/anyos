@@ -79,6 +79,9 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     if has(opts, "--volcano") {
         s.demo = Some(demo::volcano::volcano(s));
     }
+    if has(opts, "--tread") {
+        s.demo = Some(demo::tread::tread(s));
+    }
     if has(opts, "--wade") {
         s.demo = Some(demo::wade::wade(s));
     }

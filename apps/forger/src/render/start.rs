@@ -244,6 +244,8 @@ impl Renderer {
             dived: 0,
             waves: super::waves::Waves::new(),
             waves_changed: true,
+            treads: Default::default(),
+            trodden: Default::default(),
             sheet: super::sheet::Sheet::new(if rich { super::waves::FINE } else { 2 }),
             sheet_vbo: 0,
             cover: None,

@@ -48,8 +48,22 @@ impl Kind {
     }
 }
 
+/// A bit of dust in the colour of what broke.
+struct Dust {
+    pos: V3,
+    vel: V3,
+    age: f32,
+    size: f32,
+    id: block::Id,
+}
+
+/// Seconds until dust has settled, and the most of it in the air.
+const SETTLES: f32 = 1.6;
+const HAZE: usize = 160;
+
 pub struct Spray {
     drops: Vec<Drop>,
+    dust: Vec<Dust>,
     random: Random,
     /// Where drops from the ceiling of a cave have landed.
     pub landed: Vec<V3>,
@@ -61,7 +75,37 @@ pub struct Spray {
 
 impl Spray {
     pub fn new(seed: u32) -> Self {
-        Self { drops: Vec::new(), random: Random(seed | 1), landed: Vec::new(), thumps: Vec::new(), wind: [0.0; 2] }
+        Self { drops: Vec::new(), dust: Vec::new(), random: Random(seed | 1), landed: Vec::new(), thumps: Vec::new(), wind: [0.0; 2] }
+    }
+
+    /// Dust of something that went to pieces.
+    pub fn cloud(&mut self, id: block::Id, at: V3, amount: usize) {
+        let many = (super::debris::dust(id) * amount as f32 * 0.9) as usize;
+        for _ in 0..many.min(18).min(HAZE.saturating_sub(self.dust.len())) {
+            let (pos, mut vel) = (add(at, self.random.vector(0.38)), self.random.vector(0.9));
+            vel[1] = vel[1].abs() * 0.5 + 0.1;
+            let size = 0.13 + 0.17 * self.random.unit();
+            self.dust.push(Dust { pos, vel, age: self.random.unit() * 0.25, size, id });
+        }
+    }
+
+    /// The dust in the air, for each colour apart.
+    pub fn clouds(&self) -> Vec<(V3, Vec<Disc>)> {
+        let mut all: Vec<(block::Id, Vec<Disc>)> = Vec::new();
+        for d in &self.dust {
+            let gone = (d.age / SETTLES).clamp(0.0, 1.0);
+            let wide = d.size * (1.0 + gone * 1.5);
+            let disc = Disc { pos: d.pos, wide, high: wide, light: 1.0, dense: 0.30 * (1.0 - gone) * (d.age * 12.0).min(1.0) };
+            match all.iter_mut().find(|(id, _)| *id == d.id) {
+                Some((_, discs)) => discs.push(disc),
+                None => all.push((d.id, alloc::vec![disc])),
+            }
+        }
+        all.into_iter().map(|(id, discs)| {
+            let (r, g, b) = block::block_color(id, false, false);
+            // Fine dust is paler than the stuff it comes from.
+            ([r, g, b].map(|c| 0.25 + c * 0.9), discs)
+        }).collect()
     }
 
     /// Water breaks up at a place. Where it meets fire, steam rises.
@@ -116,6 +160,13 @@ impl Spray {
     pub fn step(&mut self, world: &World, dt: f32) {
         self.landed.clear();
         self.thumps.clear();
+        for d in &mut self.dust {
+            d.age += dt;
+            let slow = 1.0 - (3.0 * dt).min(1.0);
+            d.vel = [d.vel[0] * slow + self.wind[0] * 0.4 * dt, d.vel[1] * slow - 0.12 * dt, d.vel[2] * slow + self.wind[1] * 0.4 * dt];
+            d.pos = add(d.pos, scale(d.vel, dt));
+        }
+        self.dust.retain(|d| d.age < SETTLES);
         let (landed, thumps, random, wind) = (&mut self.landed, &mut self.thumps, &mut self.random, self.wind);
         let mut dust = Vec::new();
         self.drops.retain_mut(|d| {

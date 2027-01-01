@@ -215,6 +215,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
 - Without a card for 3D, torches, lamps, candles, camp fires and lava light up what is around them. Caves there are no longer almost black. (#2303)
+- What breaks falls into pieces of its own kind: chunks of stone, splinters of wood, lumps of earth, torn leaves and shards of glass, with dust in its colour. (#2303)
+- With a card for 3D, grass bends where somebody walks and stands up again. (#2303)
 - Water gives way: whoever wades pushes a wave ahead, animals leave a wake, and what falls in makes rings that come back from walls. (#2303)
 - After rain puddles stand in the hollows of the ground. (#2303)
 - With a strong card for 3D, materials have depth: joints and stones lie deep or stand out, throw small shadows, and each shines in its own way. (#2303)

@@ -29,6 +29,8 @@ mod sun;
 mod material;
 #[path = "render/waves.rs"]
 pub mod waves;
+#[path = "render/tread.rs"]
+pub mod tread;
 #[path = "render/sheet.rs"]
 mod sheet;
 #[path = "render/tiles.rs"]
@@ -99,6 +101,8 @@ mod flesh;
 mod beasts;
 #[path = "render/cracks.rs"]
 mod cracks;
+#[path = "render/debris.rs"]
+pub mod debris;
 #[path = "render/dents.rs"]
 mod dents;
 #[path = "render/beckon.rs"]
@@ -295,6 +299,9 @@ pub struct Renderer {
     /// The water around the eye gives way.
     pub waves: waves::Waves,
     waves_changed: bool,
+    /// Where grass lies down.
+    pub treads: tread::Treads,
+    pub trodden: [[f32; 4]; tread::COUNT],
     sheet: sheet::Sheet,
     sheet_vbo: u32,
     /// Draws no colour, made when there are waves for the first time.

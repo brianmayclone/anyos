@@ -1,10 +1,12 @@
-//! Whoever moves in the water stirs it: players, animals, ships and what
-//! falls in. See `render/waves.rs`.
+//! Whoever moves leaves something behind. In the water players, animals, ships
+//! and what falls in make waves, see `render/waves.rs`, and in a meadow the
+//! grass bends, see `render/tread.rs`.
 
 use alloc::collections::BTreeMap;
 
 use crate::block;
 use crate::math::*;
+use crate::render::tread::Foot;
 use crate::render::waves::Body;
 use crate::session::Shown;
 use crate::state::GameState;
@@ -28,12 +30,6 @@ pub fn show(s: &mut GameState, others: &[Shown], now: u32) {
     if dt <= 0.0 {
         return;
     }
-    if !s.renderer.stir(world, eye) {
-        // Whoever walks away still sees the last rings run out.
-        s.renderer.waves.step(dt);
-        s.wakes.seen.clear();
-        return;
-    }
     // Who it is, the feet, the width and the height of everybody.
     let mut all: alloc::vec::Vec<((u8, u32), V3, f32, f32)> = alloc::vec::Vec::new();
     let (x, y, z) = s.player.position();
@@ -55,6 +51,16 @@ pub fn show(s: &mut GameState, others: &[Shown], now: u32) {
         }
         let n = b.parts.len() as f32;
         all.push(((4, b.id), [sum[0] / n, low, sum[2] / n], sqrt(n).min(5.0) * 0.8, 2.0));
+    }
+    // On land they tread the grass down. Things that lie there do not.
+    let feet: alloc::vec::Vec<Foot> = all.iter().filter(|a| a.0 .0 < 3).map(|a| (u64::from(a.0 .0) << 32 | u64::from(a.0 .1), a.1, a.2 * 0.5)).collect();
+    s.renderer.treads.step(&feet, eye, dt);
+    s.renderer.trodden = s.renderer.treads.near(&feet, eye);
+    if !s.renderer.stir(world, eye) {
+        // Whoever walks away still sees the last rings run out.
+        s.renderer.waves.step(dt);
+        s.wakes.seen.clear();
+        return;
     }
     let mut seen = BTreeMap::new();
     let (waves, mut splashes) = (&mut s.renderer.waves, alloc::vec::Vec::new());

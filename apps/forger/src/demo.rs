@@ -78,6 +78,7 @@ pub mod guests;
 pub mod hands;
 pub mod samples;
 pub mod wade;
+pub mod tread;
 pub mod treesnow;
 #[cfg(feature = "scenes")]
 pub mod home;

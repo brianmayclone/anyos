@@ -50,6 +50,8 @@ mod smoke {
         pub fn steam(&mut self, _: [f32; 3], _: usize) {}
     }
 }
+#[path = "../../apps/forger/src/render/debris.rs"]
+mod debris;
 #[path = "../../apps/forger/src/render/spray.rs"]
 mod spray;
 
