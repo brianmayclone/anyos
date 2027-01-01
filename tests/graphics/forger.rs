@@ -87,6 +87,23 @@ fn crafting_is_atomic_and_round_trips() {
 }
 
 #[test]
+fn what_was_made_goes_to_the_chosen_slot_of_a_full_bar() {
+    let mut inv = Inventory::new();
+    let bench = inventory::RECIPES.iter().position(|r| r.product == block::WORKBENCH).unwrap();
+    MATERIALS.into_iter().filter(|id| ![block::WORKBENCH, block::WOOD_PLANKS].contains(id)).take(9).for_each(|id| inv.gain(id, 1));
+    inv.gain(block::WOOD_PLANKS, 4);
+    inv.set_selected_slot(2);
+    let before = inv.selected_block().unwrap();
+    assert!(!inv.bind(block::WORKBENCH), "nothing was made yet");
+    assert_eq!(inv.selected_block(), Some(before));
+    assert!(inv.craft(bench, false, 0));
+    assert_eq!(inv.selected_block(), Some(before), "the bar is full");
+    assert!(inv.bind(block::WORKBENCH));
+    assert_eq!(inv.slot_block(2), Some(block::WORKBENCH));
+    assert_eq!(inv.count(before), 1);
+}
+
+#[test]
 fn stale_and_malformed_snapshot_is_sanitized() {
     let mut inv = Inventory::new();
     inv.restore_snapshot(

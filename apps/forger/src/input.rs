@@ -268,6 +268,11 @@ fn press(s: &mut GameState, x: i32, y: i32, button: u32) {
                 }
             }
             game::sync_selected_block(&s.inventory, &mut s.player);
+        } else if button == 2 && s.lab.is_none() {
+            let table = ui::table(s.canvas_w, s.canvas_h, s.page, s.settings.bag);
+            if ui::to_slot(&mut s.inventory, s.page, &s.seek, &table, x, y) {
+                game::sync_selected_block(&s.inventory, &mut s.player);
+            }
         }
         return;
     }

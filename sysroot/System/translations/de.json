@@ -5380,6 +5380,7 @@
   "Crafting bench": "Werkbank",
   "Needed": "Benötigt",
   "1–9, mouse wheel   Choose a slot     Click   Put material on slot {}": "1–9, Mausrad   Platz wählen     Klick   Material auf Platz {} legen",
+  "Right click   Put on slot {}": "Rechtsklick   Auf Platz {} legen",
   "New world": "Neue Welt",
   "Water reflections by shader": "Wasserspiegelungen per Shader",
   "Air": "Luft",

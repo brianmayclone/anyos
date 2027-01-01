@@ -347,7 +347,7 @@ On a CPU renderer, **Normal** uses half resolution on each axis for the scene. T
 | Space | Jump on solid ground or swim up. C descends in water. |
 | G | Toggle flight in building mode. F or Space climbs, C descends. |
 | E | Open the backpack and pause simulation. Press E again to resume with pointer capture. |
-| 1 through 9 | Select a quick slot. In the backpack click a material to assign it to that slot. The wheel cycles through occupied slots while playing. |
+| 1 through 9 | Select a quick slot. In the backpack click a material to assign it to that slot. On the recipe pages the right button assigns what a recipe makes, once there is some in the bag. The wheel cycles through occupied slots while playing. |
 | Hold left button | Strike the block under the crosshair. Look away to cancel. A completed strike adds the material to inventory. |
 | Right button | Place the selected material against the targeted face. Trying to build inside the player leaves the stack unchanged. |
 | Esc | Close an open backpack or release the pointer. Esc with a free pointer returns to the menu. |
