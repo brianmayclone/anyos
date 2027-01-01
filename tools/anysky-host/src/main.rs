@@ -17,6 +17,7 @@
 //!   leak turn tilt far wait until a flange of a steam pipe leaks and look at it
 //!   field x y          mouse over this field       at x y: click this field
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
+//!   known Auftrieb Wind   only these topics are researched, by how their names begin
 //!   study name         sell Gear 10              pass seconds: let time pass without pictures
 //!   noon               let time pass until it is bright and calm
 //!   storm 3            let time pass until a storm of this strength
@@ -241,6 +242,9 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 stage.frame(0.0);
             }
             "study" => stage.session.act(Act::Do(Command::Study(topic(TOPICS.iter().position(|t| t.name.starts_with(word(1))).expect("no such topic") as u8).unwrap()))),
+            "known" => {
+                stage.session.world.known = words[1..].iter().map(|n| 1 << TOPICS.iter().position(|t| t.name.starts_with(n)).expect("no such topic")).sum();
+            }
             "sell" => {
                 let good = *goods::ALL.iter().find(|g| format!("{g:?}") == word(1)).expect("no such good");
                 stage.session.world.orders[good as usize] = Order { deal: Deal::Sell, level: num(2) as u16 };

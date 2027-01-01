@@ -444,6 +444,9 @@ Gemessen am 2026-12-29:
 - Lochkarten mit 80 und 96 Spalten und sechs Stapel Erinnerungskarten (Taste C). Im Script zeigt sie `cards`.
 - LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
+- Forschung als Plan (Taste F, `play/panels/research.rs`): Rohre verbinden jede Karte mit dem, was darauf aufbaut. Messing ist erforscht,
+  Bernstein offen, dunkles Eisen noch verschlossen. Zeigt die Maus auf eine Karte, leuchtet der ganze Weg dorthin. Ziehen und
+  Mausrad bewegen den Plan. Neue Themen brauchen einen Platz in `PLACES`. Im Script legt `known Förder Werkst` fest, was erforscht ist.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
 - Schriftzug auf dem Startbildschirm als Maschine (`view/sign.rs`, Buchstaben aus `view/cast.rs`): Zahnräder, Ziffernröhren, Rauch und ein Luftschiff. Ist das Fenster zu schmal, steht der Name klein im Kasten.
 - Klang und Musik, vom Spiel selbst berechnet (`libanysky/src/sound`).

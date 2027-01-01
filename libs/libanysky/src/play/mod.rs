@@ -12,6 +12,7 @@ mod sketch;
 pub mod settings;
 pub mod shelf;
 mod showcase;
+mod study;
 mod title;
 mod voyage;
 

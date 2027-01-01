@@ -1,6 +1,6 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 498] = [
+pub static WORDS: [(&str, &str); 499] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 8", "1 to 8"),
@@ -260,7 +260,6 @@ pub static WORDS: [(&str, &str); 498] = [
     ("Morgenwerk", "Morning Works"),
     ("Musik", "Music"),
     ("Nach der Ankunft kannst du es absetzen.", "You can set it down after the arrival."),
-    ("Nach: {}", "After: {}"),
     ("Nacht", "night"),
     ("Name des Bauplans", "Blueprint name"),
     ("Name ändern", "Rename"),
@@ -293,6 +292,8 @@ pub static WORDS: [(&str, &str); 498] = [
     ("Rechenleistung: {} von {} belegt", "Computing power: {} of {} in use"),
     ("Rechte Taste", "Right button"),
     ("Regeln", "Rules"),
+    ("Rohre führen zu dem, was darauf aufbaut.", "Pipes lead to what builds on it."),
+    ("Rohre führen zu dem, was darauf aufbaut. Ziehen oder Mausrad bewegt den Plan.", "Pipes lead to what builds on it. Pull or use the wheel to move the plan."),
     ("Rost", "Rust"),
     ("Rot", "Red"),
     ("Rumpf: {}", "Hull: {}"),
