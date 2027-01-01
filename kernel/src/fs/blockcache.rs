@@ -13,6 +13,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod large_reads;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod full;
 pub(crate) mod order;
 
 /// Physical pages held by the reclaimable block buffers. The fixed sector
@@ -395,9 +397,9 @@ impl BlockCache {
         data: &[u8],
         dirty: bool,
         scan_context: &str,
-    ) -> Option<(u8, u32, [u8; 512])> {
+    ) -> bool {
         if self.slots.is_empty() {
-            return None; // Not initialized
+            return false; // Not initialized
         }
         let key = Self::make_key(disk_id, lba);
 
@@ -415,27 +417,15 @@ impl BlockCache {
             }
             self.tick = self.tick.wrapping_add(1);
             slot.tick = self.tick;
-            return None;
+            return true;
         }
 
         let Some(victim) = self.choose_insert_victim(dirty, scan_context) else {
-            return None;
+            return false;
         };
 
         // Remove old entry from hash table
         let old_key = self.slots[victim].key;
-        // If we are about to overwrite a slot whose dirty bytes are not yet on
-        // disk, hand them back to the caller for a synchronous write-through.
-        // Never reuse a dirty slot before its bytes reach the disk.
-        let evicted = if self.slots[victim].dirty && old_key != EMPTY_KEY && self.slot_key_valid(victim) {
-            Some((
-                (old_key >> 32) as u8,
-                (old_key & 0xFFFF_FFFF) as u32,
-                self.data[victim],
-            ))
-        } else {
-            None
-        };
         if old_key != EMPTY_KEY {
             self.remove_from_hash(old_key, victim);
         }
@@ -458,7 +448,7 @@ impl BlockCache {
 
         // Eviction can move a probe chain, so find the free bucket afterwards.
         self.insert_hash(key, victim as u16);
-        evicted
+        true
     }
 
     fn choose_insert_victim(&mut self, dirty: bool, scan_context: &str) -> Option<usize> {
@@ -467,55 +457,17 @@ impl BlockCache {
             return None;
         }
 
-        let scan_limit = CLEAN_INSERT_SCAN_LIMIT.min(len);
-        let mut first_clean = None;
-        let mut dirty_victim = None;
-        let mut min_dirty_tick = u32::MAX;
+        // A clean sector is not worth a long search.
+        let scan_limit = if dirty { len } else { CLEAN_INSERT_SCAN_LIMIT.min(len) };
         for step in 0..scan_limit {
-            let i = (self.next_free_hint + step) % len;
-            self.quarantine_slot(i, scan_context);
-            if self.slots[i].key == EMPTY_KEY {
-                self.next_free_hint = (i + 1) % len;
-                return Some(i);
-            }
-            if !self.slots[i].dirty && first_clean.is_none() {
-                first_clean = Some(i);
-                if !dirty {
-                    break;
-                }
-            }
-            if dirty && !self.slots[i].late && self.slots[i].tick < min_dirty_tick {
-                min_dirty_tick = self.slots[i].tick;
-                dirty_victim = Some(i);
-            }
-        }
-
-        if let Some(i) = first_clean {
-            self.next_free_hint = (i + 1) % len;
-            return Some(i);
-        }
-
-        if !dirty {
-            return None;
-        }
-
-        for step in scan_limit..len {
             let i = (self.next_free_hint + step) % len;
             self.quarantine_slot(i, scan_context);
             if self.slots[i].key == EMPTY_KEY || !self.slots[i].dirty {
                 self.next_free_hint = (i + 1) % len;
                 return Some(i);
             }
-            if !self.slots[i].late && self.slots[i].tick < min_dirty_tick {
-                min_dirty_tick = self.slots[i].tick;
-                dirty_victim = Some(i);
-            }
         }
-
-        // Writers flush long before every place holds an entry of a folder.
-        let i = dirty_victim.unwrap_or(self.next_free_hint);
-        self.next_free_hint = (i + 1) % len;
-        Some(i)
+        None
     }
 
     /// Insert multiple consecutive sectors from a buffer.
@@ -528,17 +480,11 @@ impl BlockCache {
         }
     }
 
-    /// Insert a dirty sector (for write-back caching).
-    /// Insert a dirty (write-back) sector. Returns an evicted-but-unflushed
-    /// dirty sector `(disk_id, lba, data)` that the caller MUST write through
-    /// to disk so it is never lost.
+    /// Insert a dirty (write-back) sector. False if every place holds something
+    /// that is not on the disk yet: then the caller MUST write it in another
+    /// way, see `full`.
     #[must_use]
-    pub fn insert_dirty(
-        &mut self,
-        disk_id: u8,
-        lba: u32,
-        data: &[u8],
-    ) -> Option<(u8, u32, [u8; 512])> {
+    pub fn insert_dirty(&mut self, disk_id: u8, lba: u32, data: &[u8]) -> bool {
         self.insert_with_dirty(disk_id, lba, data, true, "insert-dirty-scan")
     }
 
@@ -933,14 +879,12 @@ pub fn invalidate_disk(disk_id: u8) {
 }
 
 /// Insert sectors as dirty (write-back caching). The data is cached in RAM
-/// and will be written to disk later during writeback.
-pub fn write_back(disk_id: u8, lba: u32, count: u32, data: &[u8]) {
-    write_back_as(disk_id, lba, count, data, order::When::First)
-}
-
-pub(crate) fn write_back_as(disk_id: u8, lba: u32, count: u32, data: &[u8], when: order::When) {
+/// and will be written to disk later during writeback. Returns which of them
+/// have no place.
+fn write_back_as(disk_id: u8, lba: u32, count: u32, data: &[u8], when: order::When) -> Vec<u32> {
+    let mut left = Vec::new();
     if !CACHE_READY.load(Ordering::Acquire) {
-        return;
+        return (0..count).collect();
     }
     if !write_range_allows(disk_id, lba, count) {
         crate::serial_println!(
@@ -949,13 +893,8 @@ pub(crate) fn write_back_as(disk_id: u8, lba: u32, count: u32, data: &[u8], when
             lba,
             count
         );
-        return;
+        return left;
     }
-    // Dirty sectors displaced from the cache while inserting these write-back
-    // entries. They are written through to disk AFTER releasing the cache lock,
-    // so we never (a) lose unflushed dirty data, nor (b) hold the cache spinlock
-    // across disk I/O.
-    let mut evicted: alloc::vec::Vec<(u8, u32, [u8; 512])> = alloc::vec::Vec::new();
     let mut accepted = 0u32;
     {
         let mut cache = BLOCK_CACHE.lock();
@@ -964,9 +903,9 @@ pub(crate) fn write_back_as(disk_id: u8, lba: u32, count: u32, data: &[u8], when
         for i in 0..count {
             let offset = i as usize * 512;
             if offset + 512 <= data.len() {
-                if let Some(ev) = cache.insert_dirty(disk_id, lba + i, &data[offset..offset + 512])
-                {
-                    evicted.push(ev);
+                if !cache.insert_dirty(disk_id, lba + i, &data[offset..offset + 512]) {
+                    left.push(i);
+                    continue;
                 }
                 if late || with_late {
                     if let Some(idx) = cache.find_hash_index(BlockCache::make_key(disk_id, lba + i)) {
@@ -981,12 +920,10 @@ pub(crate) fn write_back_as(disk_id: u8, lba: u32, count: u32, data: &[u8], when
     }
     #[cfg(target_arch = "x86_64")]
     large_reads::invalidate(disk_id, lba, count as u64);
-    for (ev_disk, ev_lba, ev_data) in &evicted {
-        crate::drivers::storage::write_sectors_direct_on_disk(*ev_disk, *ev_lba, 1, ev_data);
-    }
     if (disk_id as usize) < MAX_DISKS && accepted > 0 {
         DIRTY_ESTIMATE[disk_id as usize].fetch_add(accepted, Ordering::Relaxed);
     }
+    left
 }
 
 /// Return true when another write-back batch would push the cache into a

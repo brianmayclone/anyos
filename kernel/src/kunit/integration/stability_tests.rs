@@ -31,12 +31,17 @@ pub static SUITE: TestSuite = TestSuite {
             name: "device_list_names_the_module_that_shows_the_desktop",
             run: crate::drivers::hal::test_card_of_a_module,
         },
-        // The next three use the sector cache, as the running system does. The
+        // The next four use the sector cache, as the running system does. The
         // first one turns it on.
         #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "exfat_files_are_whole_after_a_loss_of_power",
             run: crate::fs::exfat::order_test::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "full_sector_cache_keeps_the_order_and_reports_errors",
+            run: crate::fs::blockcache::full::test,
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {

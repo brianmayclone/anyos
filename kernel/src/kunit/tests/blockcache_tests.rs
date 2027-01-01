@@ -189,11 +189,11 @@ fn test_dirty_update_after_hash_hole_is_unique(ctx: &mut TestContext) {
     cache.init();
 
     for (i, lba) in lbas.iter().enumerate() {
-        cache.insert_dirty(disk_id, *lba, &sector((i + 1) as u8));
+        let _ = cache.insert_dirty(disk_id, *lba, &sector((i + 1) as u8));
     }
 
     cache.invalidate(disk_id, lbas[1]);
-    cache.insert_dirty(disk_id, lbas[5], &sector(0xAB));
+    let _ = cache.insert_dirty(disk_id, lbas[5], &sector(0xAB));
 
     let mut target_writes = 0u32;
     let mut target_first_byte = 0u8;
