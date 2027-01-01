@@ -1021,3 +1021,46 @@ fn the_way_is_heard_and_ends_on_arrival() {
     assert!(away > before * 2.0 && away > after * 2.0, "{before}, {away}, {after}");
     flight(Site::Orbit);
 }
+
+#[test]
+fn the_newspaper_machine_is_worked_by_its_own_parts() {
+    for size in [[1280.0, 800.0], [800.0, 600.0]] {
+        let mut t = Table::new(size);
+        t.s.act(Act::Open(Window::Paper));
+        // Shadows and reflections first, then the plate lies still.
+        (0..60).for_each(|_| t.frame());
+        assert_eq!(t.s.world.paper.column, 0);
+        // The tubes stand for the columns.
+        for n in [2, 1, 0] {
+            t.press(Act::PaperColumn(n));
+            assert_eq!(t.s.world.paper.column, n, "tube {n} at {size:?}");
+            // Nothing on the plate can be hit while it is up.
+            assert!(!t.s.spots.iter().any(|s| matches!(s.1, Act::PaperScene(..) | Act::PaperLens(_))));
+            (0..40).for_each(|_| t.frame());
+        }
+        // A click on the crank is one plate on, a pull upwards one back.
+        t.press(Act::PaperCrank);
+        assert_eq!(t.s.world.paper.column, 1);
+        (0..40).for_each(|_| t.frame());
+        let (a, _) = *t.s.spots.iter().find(|s| s.1 == Act::PaperCrank).unwrap();
+        let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+        t.s.input(Input::Move(x, y));
+        t.s.input(Input::Press(Button::Left));
+        t.frame();
+        t.s.input(Input::Move(x, y - 60.0));
+        t.frame();
+        t.s.input(Input::Release(Button::Left));
+        assert_eq!(t.s.world.paper.column, 0);
+        (0..40).for_each(|_| t.frame());
+        // The glass swings in and out again, also while the machine is turned.
+        t.s.press.yaw = 0.4;
+        t.frame();
+        t.press(Act::PaperLens(2));
+        assert_eq!(t.s.press.lens, Some(2));
+        (0..20).for_each(|_| t.frame());
+        t.press(Act::PaperLens(2));
+        assert_eq!(t.s.press.lens, None);
+        t.press(Act::PaperTitle);
+        assert_eq!(t.s.window, Some(Window::Name));
+    }
+}

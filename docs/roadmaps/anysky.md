@@ -647,18 +647,27 @@ Das ist eine Musterausgabe. Die tatsächliche Flugdauer, Fracht und offene Wüns
 stammen aus dem jeweiligen Spielstand. Der letzte Absatz gehört zur klar markierten
 Humorspalte „Druckfehlerteufel“. Sie erscheint nur gelegentlich und enthält keine
 Spielaufträge. Bei 800 × 600 bleibt die Schlagzeile über die ganze Breite lesbar.
-Die Inselzeitung steckt als Satz gravierter Kupferplatten in einer Messingwalze.
-Bernsteinfarbene Lettern und ätherblau leuchtende Rubriken heben sich vom dunklen Metall ab.
-Mit **N** öffnet man das Lesegerät. Mit gedrückter rechter Maustaste lässt sich das
-3D-Modell drehen und neigen. Die Inselkamera bleibt dabei stehen. Mahagoni, Gusseisen,
-Kupfer und Messing reflektieren das Werkstattlicht je nach Rauheit und Metallanteil.
-Die Druckplatte und die Schrift teilen dieselbe Drehachse. Die Lupe bleibt beim Drehen
-auf der ausgewählten Textstelle. Ein Klick auf die rechte Kurbel oder ein Zug nach
-unten holt die nächste Platte, ein Zug nach oben die vorige. Auch das Mausrad bewegt die
-Walze. Solange es nur eine Ausgabe gibt, wechselt die Kurbel zwischen den drei Rubriken.
-Beim Wechsel spannt sich die Feder, die Platte schwenkt um die obere Achse und rastet
-hörbar ein. Das Ventil lässt Dampf ab. Ein Klick auf den Artikeltext schwenkt die
-Messinglupe über die angeklickte Stelle. Ein weiterer Klick verstaut sie wieder.
+Das Lesegerät steht als Maschine auf einer Werkbank: ein geneigter Eisenrahmen mit
+Messingklammern und dem Schild „Ausgabe N“, darin eine Kupferplatte, auf der die ganze
+Ausgabe in drei Spalten eingraviert ist. Dahinter stehen die übrigen Platten als Fächer auf
+der Walze. Seitlich tragen geschwungene Messingwangen Zahnräder, Federn und zwei
+Kupferkessel. Der Holzschnitt entsteht aus dem Modell des Gebäudes, von dem die
+Titelgeschichte handelt.
+
+| Bedienung | Wirkung |
+| --- | --- |
+| **N** | öffnet das Lesegerät |
+| Kurbel anklicken, nach unten ziehen oder Mausrad | nächste Platte |
+| Kurbel nach oben ziehen | vorige Platte |
+| Glasröhre Handel, Werkstatt oder Land und Leute | wählt die Spalte mit dem festen Platz, die Röhre glüht ätherblau |
+| Artikel anklicken | schwenkt die Messinglupe darüber, ein weiterer Klick verstaut sie |
+| Rechte Maustaste ziehen | dreht und neigt die Maschine, die Inselkamera bleibt stehen |
+
+Solange es nur eine Ausgabe gibt, wechselt die Kurbel zwischen den drei Spalten. Beim Wechsel
+spannt sich die Feder, die Platte schwenkt um die obere Achse und rastet hörbar ein. Das
+Ventil lässt Dampf ab. Schatten, Spiegelungen und Werkstatt werden beim ersten Öffnen über
+mehrere Bilder verteilt berechnet, solange blendet das Lesegerät ein. Ohne Grafikkarte steckt
+das Licht fest in den Farben, Spiegelungen entfallen.
 Das Lesegerät funktioniert unabhängig von der optionalen Zustellung gedruckter Exemplare.
 
 #### Was man mit der Zeitung tun kann

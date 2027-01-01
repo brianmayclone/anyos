@@ -564,7 +564,7 @@ impl Painter {
             gl.draw(program, id, 0, sprites.count());
         }
         if !self.simple {
-            self.corners(gl);
+            self.corners(gl, 0.0);
         }
         if let Some((area, clock)) = self.sign_at {
             let by = sign::Tools {
@@ -647,13 +647,19 @@ impl Painter {
     }
 
     /// The picture gets darker towards its corners.
-    fn corners(&mut self, gl: &mut dyn Gl) {
+    /// `veil` darkens all of it as well.
+    fn corners(&mut self, gl: &mut dyn Gl, veil: f32) {
         const N: usize = 24;
         let mut v = Vec::with_capacity(N * 9 * 8);
         let at = |i: usize, r: f32, dark: f32| { let a = i as f32 * TAU / N as f32; [cos(a) * r, sin(a) * r, WHITE[0] * 0.5, WHITE[1] * 0.5, 0.0, 0.015, 0.015, dark] };
         for i in 0..N {
             for (k, r, d) in [(i, 0.75, 0.0), (i + 1, 0.75, 0.0), (i + 1, 1.5, 0.62), (i, 0.75, 0.0), (i + 1, 1.5, 0.62), (i, 1.5, 0.62)] {
                 v.extend_from_slice(&at(k, r, d));
+            }
+        }
+        if veil > 0.0 {
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                v.extend_from_slice(&[x, y, WHITE[0] * 0.5, WHITE[1] * 0.5, 0.02, 0.012, 0.008, veil]);
             }
         }
         let id = gl.mesh(self.back, &v, true);
@@ -670,13 +676,22 @@ impl Painter {
         gl.state(Blend::Over, false, false, false);
         gl.bind(0, self.plate_page);
         gl.set(self.picture, "uMask", &[0.0]);
-        let mut first=0;
-        if let Some(reader)=front.reader {
-            gl.draw(self.picture,id,0,(reader.first/FLAT) as i32);
-            self.reader.get_or_insert_with(||super::reader::Machine::new(gl)).draw(gl,reader,id,self.plate_page);
-            gl.state(Blend::Over,false,false,false);
-            first=reader.end;
-            gl.set(self.picture,"uMask",&[0.]);
+        let mut first = 0;
+        let mut veil = 0.0;
+        if let Some(reader) = front.reader {
+            if self.reader.as_ref().is_some_and(|m| m.is_simple() != self.simple) {
+                self.reader = None;
+            }
+            let (case, simple) = (&self.letters.case, self.simple);
+            let machine = self.reader.get_or_insert_with(|| super::reader::Machine::new(gl, case, simple));
+            machine.draw(gl, reader, id, case, &front.marks, self.puffs_page);
+            veil = machine.veil(reader.clock);
+            first = reader.end;
+        }
+        if first > 0 {
+            self.corners(gl, veil);
+            gl.state(Blend::Over, false, false, false);
+            gl.bind(0, self.plate_page);
         }
         gl.draw(self.picture, id, (first/FLAT) as i32, ((front.v.len()-first) / FLAT) as i32);
     }

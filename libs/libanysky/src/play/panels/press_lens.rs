@@ -75,13 +75,13 @@ pub(super) fn lens(u: &mut Draw<'_>, plate: Area, since: usize, center: [f32; 2]
     }
     let end = u.p.v.len();
     let k = u.k;
-    let base = [plate.x - 17.0 * k, plate.y + plate.h * 0.64];
+    let base = [plate.x - 22.0 * k, plate.y + plate.h * 0.636];
     let t = progress.clamp(0.0, 1.0);
     let swing = sin(t * crate::math::PI);
     let glass = [mix(base[0], center[0], t), mix(base[1], center[1], t) - swing * 45.0 * k];
     let scale = k * t;
     if let Some(r)=u.p.reader.as_mut() {
-        r.glass=Some([(glass[0]-plate.x)/k-311.,185.-(glass[1]-plate.y)/k,t]);
+        r.glass = Some([(glass[0] - plate.x) / k - 300.0, 220.0 - (glass[1] - plate.y) / k, t]);
     }
     let at = |r: f32, angle: f32| [glass[0] + cos(angle) * r * scale, glass[1] + sin(angle) * r * scale];
     let arc = |p: &mut Plates, r: f32, width: f32, start: f32, finish: f32, color: Color| {
@@ -94,9 +94,9 @@ pub(super) fn lens(u: &mut Draw<'_>, plate: Area, since: usize, center: [f32; 2]
         }
     };
     arc(u.p, 94.0, 12.0, 0.0, TAU, [0.0, 0.0, 0.0, 0.24]);
-    u.p.dot(glass, 90.0 * scale, [0.12,0.07,0.045,1.0]);
+    u.p.dot(glass, 90.0 * scale, [0.80, 0.52, 0.34, 1.0]);
     magnify(u.p, since, end, glass, 85.0 * scale);
-    arc(u.p, 83.0, 3.0, 0.0, TAU, [0.02, 0.11, 0.13, 0.45]);
+    arc(u.p, 83.0, 3.0, 0.0, TAU, [0.20, 0.10, 0.05, 0.35]);
     arc(u.p, 76.0, 6.0, 3.56, 4.14, [0.85, 0.99, 1.0, 0.31]);
     arc(u.p, 76.0, 3.0, 4.20, 4.45, [0.85, 0.99, 1.0, 0.56]);
     arc(u.p, 80.0, 2.0, 0.54, 1.36, [0.69, 0.97, 1.0, 0.52]);

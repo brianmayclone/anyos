@@ -33,7 +33,6 @@ mod crops;
 mod maintenance;
 mod observatory;
 mod paper;
-mod press_frame;
 mod press_lens;
 mod seasons;
 mod bench;

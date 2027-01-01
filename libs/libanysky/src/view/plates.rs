@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use super::buildings;
 use super::dress::{self, Part};
+use super::reader_type::{Face, Type};
 use super::letters::{self, Font, Letters, WHITE};
 use super::shape::{Detail, Shape};
 use super::vehicles;
@@ -23,9 +24,14 @@ pub const RED: Color = [1.0, 0.45, 0.32, 1.0];
 /// Position 2, part of the picture 2, colour 4.
 pub const FLAT: usize = 8;
 
+/// Number of the page that `reader_type` makes.
+pub(super) const TYPE: u8 = 3;
+
 pub struct Plates {
     pub(crate) paper_hits: Vec<(usize,Area)>,
     pub(crate) reader: Option<super::reader::Reader>,
+    /// Names on the newspaper machine.
+    pub(crate) marks: super::reader::Marks,
     pub v: Vec<f32>,
     pub size: [f32; 2],
     pub scale: f32,
@@ -53,7 +59,7 @@ impl Area {
 
 impl Plates {
     pub fn new(size: [f32; 2], scale: f32) -> Plates {
-        Plates { paper_hits:Vec::new(), reader: None, v: Vec::new(), size, scale }
+        Plates { paper_hits:Vec::new(), reader: None, marks: Default::default(), v: Vec::new(), size, scale }
     }
     pub(super) fn corners(&mut self, page: u8, p: [([f32; 2], [f32; 2], Color); 6]) {
         // Upper half: type on the left, brasswork on the right. The
@@ -61,15 +67,33 @@ impl Plates {
         let [du, dv, su] = match page {
             0 => [0.0, 0.0, 0.5],
             1 => [0.0, 0.5, 1.0],
+            // The type case of the newspaper, a page of its own.
+            TYPE => [0.0, 0.0, 1.0],
             _ => [0.5, 0.0, 0.5],
         };
         for ([x, y], [u, v], c) in p {
-            self.v.extend_from_slice(&[x / self.size[0] * 2.0 - 1.0, 1.0 - y / self.size[1] * 2.0, du + u * su, dv + v * 0.5, c[0], c[1], c[2], c[3]]);
+            self.v.extend_from_slice(&[x / self.size[0] * 2.0 - 1.0, 1.0 - y / self.size[1] * 2.0, du + u * su, dv + v * if page == TYPE { 1.0 } else { 0.5 }, c[0], c[1], c[2], c[3]]);
         }
     }
     pub(super) fn sheet(&mut self, page: u8, a: Area, uv: [f32; 4], top: Color, low: Color) {
         let c = [([a.x, a.y], [uv[0], uv[1]], top), ([a.x, a.y + a.h], [uv[0], uv[3]], low), ([a.x + a.w, a.y + a.h], [uv[2], uv[3]], low), ([a.x + a.w, a.y], [uv[2], uv[1]], top)];
         self.corners(page, [c[0], c[1], c[2], c[0], c[2], c[3]]);
+    }
+    /// A piece of the type case, upright or turned over.
+    pub fn press(&mut self, a: Area, uv: [f32; 4], c: Color) {
+        self.sheet(TYPE, a, uv, c, c);
+    }
+    /// A line set from the type case, `k` pixels for a point. Returns its width.
+    pub fn set(&mut self, l: &Letters, face: Face, [x, y]: [f32; 2], k: f32, c: Color, text: &str) -> f32 {
+        let (mut at, before) = (x, Type::bearing(face) * k);
+        for ch in text.chars() {
+            let g = l.case.glyph(face, ch);
+            if ch != ' ' {
+                self.press(Area::new(at - before, y, g.size[0] * k, g.size[1] * k), g.uv, c);
+            }
+            at += g.step * k;
+        }
+        at - x
     }
     /// Let everything since this place in the list fade, 1 leaves it as it is.
     pub fn dim(&mut self, since: usize, much: f32) {

@@ -1,13 +1,21 @@
-//! The Wolkenbote rotary reader. Only the engraved insert rotates around the top axle.
+//! The island newspaper, engraved into copper plates. The machine around them
+//! is a model (`view::reader`), here the sheet is set and the buttons are laid.
 
 use super::*;
 use crate::rules::paper::{Issue, Report, Story};
 use crate::rules::pleas::WISHES;
+use crate::view::letters::WHITE;
+use crate::view::reader::{Marks, Reader};
+use crate::view::reader_body::{NAME_SIZE, SHEET};
+use crate::view::reader_type::{band_place, cut_place, gears_place, Face};
 
-const BLACK: Color = [0.995, 0.86, 0.61, 1.0];
-const RUST: Color = [0.50, 0.92, 0.92, 1.0];
-const BROWN: Color = [0.87, 0.65, 0.39, 1.0];
-const IVORY: Color = [0.11, 0.065, 0.05, 1.0];
+/// What lies deep in the plate, and deeper still on an extra edition.
+const CUT: Color = [0.135, 0.062, 0.032, 0.95];
+const FINE: Color = [0.20, 0.10, 0.055, 0.88];
+const EXTRA: Color = [0.36, 0.045, 0.025, 0.96];
+const COPPER: Color = [0.93, 0.66, 0.46, 1.0];
+/// The names of the columns, which stand on the machine.
+const COLUMNS: [&str; 3] = ["Handel", "Werkstatt", "Land und Leute"];
 
 fn copy(report: Report, people: u32) -> (String, String, Kind) {
     let site = report.site.place().name;
@@ -35,188 +43,252 @@ fn copy(report: Report, people: u32) -> (String, String, Kind) {
     (String::from(words::t(title)), say!("{} · {}", site, text), focus)
 }
 
+/// Places in points of the sheet, from its left upper corner.
+struct Sheet<'a> {
+    p: &'a mut Plates,
+    l: &'a Letters,
+    k: f32,
+}
+impl Sheet<'_> {
+    fn area(&self, x: f32, y: f32, w: f32, h: f32) -> Area {
+        Area::new(x * self.k, y * self.k, w * self.k, h * self.k)
+    }
+    fn rule(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        let a = self.area(x, y, w, h);
+        self.p.press(a, WHITE, c);
+    }
+    fn picture(&mut self, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], c: Color) {
+        let a = self.area(x, y, w, h);
+        self.p.press(a, uv, c);
+    }
+    fn wide(&self, face: Face, size: f32, text: &str) -> f32 {
+        self.l.case.wide(face, text) * size
+    }
+    fn high(&self, face: Face, size: f32) -> f32 {
+        self.l.case.height(face) * size
+    }
+    fn line(&mut self, face: Face, size: f32, x: f32, y: f32, c: Color, text: &str) {
+        self.p.set(self.l, face, [x * self.k, y * self.k], self.k * size, c, text);
+    }
+    /// In the middle of `x` and `w`, smaller if there is no room.
+    fn middle(&mut self, face: Face, size: f32, [x, y, w]: [f32; 3], c: Color, text: &str) {
+        let size = size.min(w / self.wide(face, 1.0, text).max(1.0));
+        self.line(face, size, x + (w - self.wide(face, size, text)) * 0.5, y, c, text);
+    }
+    /// A column with even edges, as a newspaper has it. Returns its height.
+    fn column(&mut self, size: f32, at: [f32; 3], c: Color, text: &str) -> f32 {
+        self.flow(size, at, Some(c), text)
+    }
+    /// The same as large as it fits into this height.
+    fn fitted(&mut self, [x, y, w, h]: [f32; 4], c: Color, text: &str) -> f32 {
+        let size = (0..=12).map(|n| 1.04 - 0.03 * n as f32).find(|k| self.flow(*k, [x, y, w], None, text) <= h).unwrap_or(0.68);
+        self.column(size, [x, y, w], c, text)
+    }
+    /// Without a colour it is only measured.
+    fn flow(&mut self, size: f32, [x, y, w]: [f32; 3], c: Option<Color>, text: &str) -> f32 {
+        let (high, gap) = (self.high(Face::Body, size) * 0.96, self.wide(Face::Body, size, " "));
+        let mut down = 0.0;
+        for paragraph in text.lines() {
+            let words: Vec<&str> = paragraph.split(' ').collect();
+            let mut first = 0;
+            while first < words.len() {
+                let (mut n, mut all) = (first, 0.0);
+                while n < words.len() {
+                    let more = self.wide(Face::Body, size, words[n]);
+                    if n > first && all + gap * (n - first) as f32 + more > w {
+                        break;
+                    }
+                    all += more;
+                    n += 1;
+                }
+                let holes = (n - first - 1) as f32;
+                let wide = if n < words.len() && holes > 0.0 { ((w - all) / holes).min(gap * 2.6) } else { gap };
+                let mut at = x;
+                for word in &words[first..n] {
+                    if let Some(c) = c {
+                        self.line(Face::Body, size, at, y + down, c, word);
+                    }
+                    at += self.wide(Face::Body, size, word) + wide;
+                }
+                down += high;
+                first = n;
+            }
+        }
+        down
+    }
+    /// Lines in the middle, for headlines. Returns their height.
+    fn headline(&mut self, size: f32, [x, y, w]: [f32; 3], c: Color, text: &str) -> f32 {
+        let high = self.high(Face::Head, size) * 0.86;
+        let (mut down, mut line) = (0.0, String::new());
+        for word in text.split(' ') {
+            let mut longer = line.clone();
+            if !longer.is_empty() {
+                longer.push(' ');
+            }
+            longer.push_str(word);
+            if !line.is_empty() && self.wide(Face::Head, size, &longer) > w {
+                self.middle(Face::Head, size, [x, y + down, w], c, &line);
+                down += high;
+                line = String::from(word);
+            } else {
+                line = longer;
+            }
+        }
+        self.middle(Face::Head, size, [x, y + down, w], c, &line);
+        down + high
+    }
+    /// A small title between two lines. Returns where the text below begins.
+    fn title(&mut self, [x, y, w]: [f32; 3], c: Color, text: &str) -> f32 {
+        self.middle(Face::Head, 0.68, [x, y, w], c, &text.to_uppercase());
+        let low = y + self.high(Face::Head, 0.68) + 1.0;
+        self.rule(x + w * 0.25, low, w * 0.5, 0.9, c);
+        self.rule(x + w * 0.5 - 2.5, low - 2.0, 5.0, 5.0, c);
+        low + 5.0
+    }
+}
+
 impl Draw<'_> {
-    /// Ink from a little engraved block. The balloon is hatched with ribs.
-    fn engraving(&mut self, a: Area, space: bool) {
-        let point = |x: f32, y: f32| [a.x + a.w * x, a.y + a.h * y];
-        let k = self.k;
-        self.p.fill(a, BLACK);
-        self.p.fill(a.inner(2.0 * k), IVORY);
-        for j in 0..16 {
-            let y = 0.08 + j as f32 * 0.053;
-            self.p.line(point(0.04, y), point(0.96, y), k * 0.55, BROWN);
-        }
-        self.p.dot(point(0.76, 0.27), a.h * 0.16, RUST);
-        for i in 0..9 {
-            let x = 0.05 + i as f32 * 0.105;
-            let y = [0.80, 0.69, 0.77, 0.73][i % 4];
-            self.p.fill(Area::new(a.x + a.w * x, a.y + a.h * y, a.w * 0.095, a.h * (0.95 - y)), BLACK);
-            self.p.line(point(x + 0.04, y), point(x + 0.04, y - 0.07), 3.0 * k, BLACK);
-            self.p.line(point(x + 0.03, y + 0.08), point(x + 0.06, y + 0.08), 2.0 * k, IVORY);
-        }
-        if space {
-            self.p.line(point(0.30, 0.72), point(0.57, 0.23), 11.0 * k, BLACK);
-            self.p.line(point(0.32, 0.66), point(0.55, 0.24), 2.0 * k, IVORY);
-            self.p.line(point(0.26, 0.78), point(0.37, 0.58), 4.0 * k, RUST);
-        } else {
-            for i in 0..23 {
-                let f = (i as f32 - 11.0) / 11.0;
-                let r = crate::math::sqrt(1.0 - f * f);
-                let x = 0.43 + f * 0.32;
-                self.p.line(point(x, 0.36 - 0.19 * r), point(x, 0.36 + 0.19 * r), a.w * 0.031, BLACK);
-            }
-            for i in -1..2 {
-                let middle = 0.36 + i as f32 * 0.09;
-                self.p.line(point(0.19, 0.36), point(0.43, middle), k, IVORY);
-                self.p.line(point(0.43, middle), point(0.68, 0.36), k, IVORY);
-            }
-            self.p.line(point(0.34, 0.57), point(0.51, 0.57), 4.0 * k, BLACK);
-        }
+    fn sheet(&mut self) -> Sheet<'_> {
+        Sheet { k: self.k, l: self.l, p: self.p }
     }
 
-    fn press_link(&mut self, a: Area, act: Act, text: &str, on: bool) {
-        let hot = self.p.reader.is_some_and(|r|a.has(r.local(self.s.mouse)));
-        let c = if hot { BLACK } else if on { RUST } else { BROWN };
-        self.p.fill(a, c);
-        self.p.fade(a.inner(self.k), [0.28,0.17,0.1,1.0], IVORY);
-        if on || hot { self.p.fill(a.inner(2.0*self.k), c); }
-        self.centered(Font::Text, a, if on || hot { IVORY } else { BLACK }, text);
+    /// Words in a cut frame that lead somewhere.
+    fn press_link(&mut self, r: &Reader, [x, y, w, h]: [f32; 4], act: Act, text: &str) {
+        let mut s = self.sheet();
+        let a = s.area(x, y, w, h);
+        let hot = a.has(r.local(self.s.mouse));
+        s = self.sheet();
+        if hot {
+            s.rule(x, y, w, h, CUT);
+        } else {
+            for (d, t) in [(0.0, 1.3), (2.6, 0.6)] {
+                s.rule(x + d, y + d, w - 2.0 * d, t, CUT);
+                s.rule(x + d, y + h - d - t, w - 2.0 * d, t, CUT);
+                s.rule(x + d, y + d, t, h - 2.0 * d, CUT);
+                s.rule(x + w - d - t, y + d, t, h - 2.0 * d, CUT);
+            }
+        }
+        let high = s.high(Face::Head, 0.58);
+        s.middle(Face::Head, 0.58, [x + 6.0, y + (h - high) * 0.5, w - 12.0], if hot { COPPER } else { CUT }, words::t(text));
         self.spots.push((a, act));
+    }
+
+    /// Frame, title and lines between the columns.
+    fn masthead(&mut self, i: &Issue, mast: &str) {
+        let [w, h] = SHEET;
+        let c = if i.extra { EXTRA } else { CUT };
+        let mut s = self.sheet();
+        for (d, t) in [(9.0, 2.0), (13.0, 0.8)] {
+            s.rule(d, d, w - 2.0 * d, t, FINE);
+            s.rule(d, h - d - t, w - 2.0 * d, t, FINE);
+            s.rule(d, d, t, h - 2.0 * d, FINE);
+            s.rule(w - d - t, d, t, h - 2.0 * d, FINE);
+        }
+        let [u0, v0, u1, v1] = gears_place();
+        s.picture(15.0, h - 110.0, 94.0, 94.0, [u1, v0, u0, v1], FINE);
+        s.picture(w - 109.0, h - 110.0, 94.0, 94.0, [u0, v0, u1, v1], FINE);
+        let title = mast.to_uppercase();
+        let size = (430.0 / s.wide(Face::Mast, 1.0, &title).max(1.0)).min(1.08);
+        let (wide, high) = (s.wide(Face::Mast, size, &title), s.high(Face::Mast, size));
+        let (x, y) = ((w - wide) * 0.5, 38.5 - high * 0.5);
+        s.line(Face::Mast, size, x, y, c, &title);
+        // Scrolls fill what the title leaves.
+        let room = x - 30.0;
+        if room > 30.0 {
+            let [a, b, d, e] = band_place();
+            let part = (d - a) * (room / 210.0).min(1.0);
+            s.picture(20.0, 30.0, room, 16.5, [a, b, a + part, e], FINE);
+            s.picture(w - 20.0 - room, 30.0, room, 16.5, [a + part, b, a, e], FINE);
+        }
+        for (y, t) in [(61.0, 1.6), (64.2, 0.7), (80.0, 0.7), (82.4, 1.6)] {
+            s.rule(20.0, y, w - 40.0, t, FINE);
+        }
+        let y = 72.2 - s.high(Face::Body, 0.72) * 0.5;
+        s.line(Face::Body, 0.72, 24.0, y, CUT, &say!("Tag {}", i.day));
+        let edition = if i.number == 0 { String::from(words::t("Probedruck")) } else { say!("Nr. {}", i.number) };
+        let wide = s.wide(Face::Body, 0.72, &edition);
+        s.line(Face::Body, 0.72, w - 24.0 - wide, y, CUT, &edition);
+        let y = 72.2 - s.high(Face::Head, 0.52) * 0.5;
+        s.middle(Face::Head, 0.52, [100.0, y, w - 200.0], c, words::t(if i.extra { "EXTRABLATT" } else { "MORGENAUSGABE" }));
+        for x in [180.0, 419.0] {
+            s.rule(x, 91.0, 0.9, 236.0, FINE);
+        }
     }
 
     pub(super) fn paper(&mut self) {
         let k = self.k;
         let w = &self.s.world;
         let news = &w.paper;
-        let mut issues = news.issues();
         let count = news.issues().count();
         let press = &self.s.press;
-        let (elapsed, direction, old, prev) = press.turn.map_or((1.0, 1, 0, 0),
-            |(start, d, old, prev)| (self.s.clock - start, d, old, prev));
-        let turn = press.grip.map_or((elapsed * 2.0).min(1.0) * direction as f32,
-            |y| ((self.s.mouse[1] - y) / (340.0*k)).clamp(-0.14, 0.14));
-        let base = Area::new(floor((self.width()-740.0*k)*0.5), floor((self.p.size[1]-482.0*k)*0.5), 740.0*k, 418.0*k);
-        let veil = Area::new(0.0, 0.0, self.width(), self.p.size[1]);
-        self.p.fade(veil, [0.24,0.157,0.10,1.], [0.045,0.028,0.025,1.]);
-        for j in 0..9 {
-            let y=veil.h*j as f32/8.;
-            self.p.fade(Area::new(0.,y,veil.w,veil.h/8.),[0.025,0.012,0.008,0.5],[0.40,0.20,0.075,0.14]);
-            self.p.fill(Area::new(0.,y,veil.w,k),[0.08,0.045,0.025,1.]);
-        }
-        // End grain, desk seams and the plinth's soft contact shadow.
-        for j in 0..320 {
-            let f=j as f32;
-            let strength=0.016+0.013*sin(1.59*f);
-            let y=veil.h*f/320.;
-            self.p.line([0.,y],[veil.w,y+sin(0.25*f)*3.*k],k,[0.96,0.63,0.28,strength]);
-        }
-        for j in 0..18 {
-            let d=j as f32*k;
-            self.p.fill(Area::new(base.x-d,base.y+26.*k-d,base.w+2.*d,base.h-22.*k+2.*d),[0.,0.,0.,0.037]);
-        }
-        self.spots.push((veil, Act::Nothing));
-        let a = Area::new(base.x+55.0*k, base.y+24.0*k, base.w-118.0*k, base.h-48.0*k);
-        let foot = Area::new(base.x, base.y+base.h+18.*k, base.w, 46.0*k);
-        self.p.iron(foot);
-        self.p.frame(foot, false);
-        let current = self.pages(Area::new(a.x, foot.y, a.w, 35.0*k), count);
-        let page = if elapsed < 0.15 { old } else { current };
-        let column = if elapsed < 0.15 { prev } else { news.column };
-        let mut reader=crate::view::reader::Reader::new(self.p,a,turn,elapsed,press.yaw,press.pitch);
-        self.p.reader=Some(reader);
-        let [cx,cy]=reader.screen([346.,0.,24.]);
-        let crank=Area::new((cx-36.*k).clamp(0.,self.width()-72.*k),cy-44.*k,72.*k,88.*k);
-        self.spots.push((crank, Act::PaperCrank));
-        if self.hot(crank) {
-            let hint = words::t("Kurbel ziehen - oben zurück, unten weiter");
-            self.late = Some(((crank.x + crank.w - self.l.width(Font::Text, hint) - 24.0*k).max(0.), crank.y+crank.h,String::from(hint)));
-        }
-        self.button(Area::new(foot.x+foot.w-48.0*k,foot.y+9.0*k,34.0*k,27.0*k),Act::Close,false,"X");
-        let since = self.p.v.len();
-        let fixed_spots = self.spots.len();
+        let (elapsed, direction, old, before) = press.turn.map_or((9.0, 1, 0, 0), |(start, d, old, column)| (self.s.clock - start, d, old, column));
+        let turn = press.grip.map_or(crate::math::smooth(0.0, 0.58, elapsed) * f32::from(direction), |y| ((self.s.mouse[1] - y) / (340.0 * k)).clamp(-0.14, 0.14));
+        self.spots.push((Area::new(0.0, 0.0, self.width(), self.p.size[1]), Act::Nothing));
+        let mut r = Reader::new(self.p, turn, elapsed, press.yaw, press.pitch);
+        r.clock = self.s.clock;
+
+        // While the old plate goes up it still shows what it did.
+        let high = self.p.size[1];
+        let current = self.pages(Area::new(0.0, high - 46.0 * k, self.width() - 14.0 * k, 35.0 * k), count);
+        let lifting = elapsed < 0.20;
+        let page = if lifting { old } else { current };
+        let column = if lifting { before } else { news.column } as usize % 3;
+        r.column = column as u8;
         let bootstrap = Issue { day: (w.now / weather::DAY + 1) as u32, people: w.settlers(1), ..Issue::default() };
-        let i = issues.nth(page).unwrap_or(&bootstrap);
+        let i = news.issues().nth(page).unwrap_or(&bootstrap);
         let ad = if page == 0 { w.paper_ad().or(i.ad) } else { i.ad };
         let lead = i.lead.unwrap_or(Report { site: Site::Home, story: Story::Dawn });
         let (title, body, focus) = copy(lead, i.people);
-        let area = |x: f32, y: f32, width: f32, height: f32| Area::new(a.x + x*k, a.y + y*k, width*k, height*k);
-        let b = a.w / k;
-        self.p.fade(a, [0.27,0.15,0.085,0.24], [0.115,0.065,0.047,0.26]);
-        self.p.fade(a.inner(4.0*k), [0.105,0.074,0.062,0.72], [0.22,0.117,0.076,0.65]);
-        for j in 0..180 {
-            let shine = (j * 71 % 29) as f32 * 0.0016;
-            self.p.fill(area(5.0,5.0+2.0*j as f32,b-10.0,0.7), [1.0,0.7,0.38,shine]);
-        }
-        for x in [4.0,b-5.0] {
-            self.p.fill(area(x,4.0,1.0,362.0),BROWN);
-        }
-        for y in [4.0,365.0] {
-            self.p.fill(area(4.0,y,b-8.0,1.0),BROWN);
-        }
-        let dark = if i.extra { RUST } else { BLACK };
-        let title_area = area(10.0, 9.0, b - 20.0, 28.0);
-        let printed = if page == 0 { &news.name } else { &i.mast };
-        let mast = if printed.is_empty() { words::t("Der Wolkenbote") } else { printed };
-        self.centered(Font::Title, area(10.0,10.0,b-20.0,28.0), [0.03,0.016,0.01,1.0], mast);
-        self.centered(Font::Title, title_area, dark, mast);
-        let gap = (b-self.l.width(Font::Title,mast)/k)*0.5-12.0;
-        if gap > 110.0 {
-            for x in [92.0,b-gap] {
-                self.p.fill(area(x,22.0,gap-92.0,1.0),BROWN);
-                self.p.dot([a.x+(x+(gap-92.0)*0.5)*k,a.y+22.5*k],3.0*k,GOLD);
-            }
-        }
-        self.spots.push((title_area, Act::PaperTitle));
-        self.text(Font::Small, a.x + 14.0*k, a.y + 14.0*k, BROWN, &say!("Tag {}", i.day));
-        let edition = if i.number == 0 { String::from(words::t("Probedruck")) } else { say!("Nr. {}", i.number) };
-        self.centered(Font::Small, area(b - 103.0, 7.0, 96.0, 28.0), dark, &edition);
-        for y in [39.0, 42.0, 194.0, 329.0] {
-            self.p.fill(area(12.0, y, b - 24.0, 1.0), dark);
-        }
-        self.engraving(area(14.0, 55.0, 136.0, 126.0), matches!(lead.story, Story::Flight(_)));
-        let masthead = if i.extra { "EXTRABLATT" } else { "MORGENAUSGABE" };
-        self.text(Font::Small, a.x + 165.0*k, a.y + 52.0*k, RUST, masthead);
-        let headline = self.p.v.len();
-        self.text(Font::Title, a.x + 165.0*k, a.y + 74.0*k, GOLD, &title);
-        if elapsed < 0.46 {
-            // Stagger the letters as the fallboard catches on successive teeth.
-            let height = self.p.size[1];
-            let axis = 1.0 - 2.0*(a.y+85.0*k)/height;
-            for (j, glyph) in self.p.v[headline..].chunks_exact_mut(6*FLAT).enumerate() {
-                let t = (elapsed - 0.15 - j.min(32) as f32 * 0.004).clamp(0.0,0.18);
-                let f = cos(t*34.906586).abs();
-                for v in glyph.chunks_exact_mut(FLAT) { v[1] = axis+(v[1]-axis)*f; }
-            }
-        }
-        self.spots.push((area(160.0,48.0,b-170.0,105.0), Act::PaperLens(0)));
-        self.p.block(self.l, Font::Text, [a.x + 165.0*k, a.y + 101.0*k], (b - 180.0)*k, BLACK, &body);
-        self.press_link(area(165.0, 156.0, 141.0, 25.0), Act::PaperScene(lead.site, focus), "Zum Schauplatz", false);
-        self.spots.push((area(14.0, 55.0, 136.0, 126.0), Act::PaperScene(lead.site, focus)));
+        r.number = i.number;
+        r.cut = (focus, matches!(lead.story, Story::Flight(_)));
 
-        let half = b / 2.0;
-        self.p.fill(area(half, 201.0, 1.0, 120.0), BROWN);
-        let ad_title = if page == 0 && ad != i.ad { "EILANZEIGE" } else { "KLEINANZEIGE" };
-        let left = area(15.0, 204.0, half - 29.0, 115.0);
-        self.spots.push((area(15.0,204.0,half-29.0,84.0),Act::PaperLens(1)));
-        self.text(Font::Small, left.x, left.y, RUST, ad_title);
-        if let Some(ad) = ad {
+        let since = self.p.v.len();
+        let printed = if page == 0 { &news.name } else { &i.mast };
+        let mast = String::from(if printed.is_empty() { words::t("Der Wolkenbote") } else { printed.as_str() });
+        self.masthead(i, &mast);
+        let fixed = self.spots.len();
+        let a = self.sheet().area(90.0, 12.0, 420.0, 48.0);
+        self.spots.push((a, Act::PaperTitle));
+
+        // The story of the day in the middle, below its picture.
+        let mut s = self.sheet();
+        s.picture(190.0, 91.0, 220.0, 147.0, cut_place(), CUT);
+        let lens = s.area(190.0, 240.0, 220.0, 158.0);
+        let mut y = 242.0;
+        y += s.headline(0.84, [188.0, y, 224.0], if i.extra { EXTRA } else { CUT }, &title.to_uppercase()) + 5.0;
+        s.fitted([192.0, y, 216.0, 394.0 - y], CUT, &body);
+        let scene = s.area(190.0, 91.0, 220.0, 147.0);
+        self.spots.push((lens, Act::PaperLens(0)));
+        self.spots.push((scene, Act::PaperScene(lead.site, focus)));
+        self.press_link(&r, [225.0, 399.0, 150.0, 21.0], Act::PaperScene(lead.site, focus), "Zum Schauplatz");
+
+        // Left: who asks for something, below it the figures of the day.
+        let mut s = self.sheet();
+        let lens = s.area(20.0, 90.0, 155.0, 130.0);
+        let y = s.title([22.0, 89.0, 150.0], CUT, words::t(if page == 0 && ad != i.ad { "EILANZEIGE" } else { "KLEINANZEIGE" }));
+        let mut link = None;
+        let end = if let Some(ad) = ad {
             let wish = ad.plea.wish();
             let line = say!("{} sucht {} {} {}.", ad.site.place().name, wish.count, wish.good.name(), wish.what);
-            self.p.block(self.l, Font::Text, [left.x, left.y + 21.0*k], left.w, BLACK, &line);
+            let y = y + s.fitted([22.0, y, 150.0, 80.0], CUT, &line) + 4.0;
             if w.paper_plea(ad.site) == Some(ad.plea) {
-                self.press_link(area(15.0, 290.0, 165.0, 26.0), Act::PaperHouse(ad), "Zum Wohnhaus", true);
+                link = Some(([30.0, y, 134.0, 21.0], ad));
             } else {
-                self.text(Font::Text, left.x, left.y + 86.0*k, BROWN, "Anzeige beendet");
+                s.middle(Face::Body, 0.80, [22.0, y, 150.0], FINE, words::t("Anzeige beendet"));
             }
+            y + 24.0
         } else {
-            self.p.block(self.l, Font::Text, [left.x, left.y + 21.0*k], left.w, BLACK,
-                "Heute keine Gesuche. Ab 30 Bewohnern inserieren hier die ersten Familien.");
+            y + s.fitted([22.0, y, 150.0, 96.0], CUT, words::t("Heute keine Gesuche. Ab 30 Bewohnern inserieren hier die ersten Familien."))
+        };
+        let y = s.title([22.0, end.max(206.0) + 5.0, 150.0], CUT, words::t("Inselchronik"));
+        s.fitted([22.0, y, 150.0, 326.0 - y], CUT, &say!("{} Bewohner auf allen Inseln. Seit gestern hat sich ihre Zahl um {} geändert.", i.people, i.change));
+        self.spots.push((lens, Act::PaperLens(1)));
+        if let Some((a, ad)) = link {
+            self.press_link(&r, a, Act::PaperHouse(ad), "Zum Wohnhaus");
         }
-        let right = area(half + 14.0, 204.0, half - 29.0, 115.0);
-        self.spots.push((right,Act::PaperLens(2)));
-        let names = ["Handel", "Werkstatt", "Land und Leute"];
-        self.text(Font::Small, right.x, right.y, RUST, names[column as usize]);
-        let body = match column {
+
+        // Right: the column that was ordered, below it the issue before.
+        let text = match column {
             0 if !i.market.is_empty() => {
                 let mut list = String::new();
                 for &(g, value) in &i.market {
@@ -227,36 +299,45 @@ impl Draw<'_> {
             }
             0 => String::from(words::t("Kein Verkauf am Hafen. Lege im Handel fest, was die Luftschiffe mitnehmen dürfen.")),
             1 => i.second.map_or_else(|| String::from(words::t("Druckfehlerteufel: Gestern hielten wir den Mond für eine neue Insel.")), |r| copy(r, i.people).1),
-            _ => say!("{} Bewohner auf allen Inseln. Seit gestern hat sich ihre Zahl um {} geändert.", i.people, i.change),
+            _ => copy(Report { site: Site::Home, story: Story::Dawn }, i.people).1,
         };
-        let mut y = right.y + 21.0*k;
-        for paragraph in body.lines() {
-            y += self.p.block(self.l, Font::Text, [right.x, y], right.w, BLACK, paragraph);
+        let mut s = self.sheet();
+        let lens = s.area(425.0, 90.0, 155.0, 236.0);
+        let y = s.title([428.0, 89.0, 150.0], CUT, words::t(COLUMNS[column]));
+        let last = news.issues().nth(page + 1).and_then(|i| i.lead.map(|l| (i, l)));
+        let end = y + s.fitted([428.0, y, 150.0, if last.is_some() { 126.0 } else { 220.0 }], CUT, &text);
+        if let Some(last) = last {
+            let y = s.title([428.0, end.max(206.0) + 5.0, 150.0], CUT, words::t("Zuletzt"));
+            s.fitted([428.0, y, 150.0, 326.0 - y], CUT, &say!("Nr. {}: {}", last.0.number, copy(last.1, last.0.people).0));
         }
-        for (n, label) in names.into_iter().enumerate() {
-            let wide = (b - 32.0) / 3.0;
-            self.press_link(area(12.0 + (wide + 4.0) * n as f32, 336.0, wide, 24.0), Act::PaperColumn(n as u8), label, column == n as u8);
-        }
-        if elapsed < 0.33 {
-            self.spots.truncate(fixed_spots);
+        self.spots.push((lens, Act::PaperLens(2)));
+
+        if elapsed < 0.50 {
+            self.spots.truncate(fixed);
         } else if let Some(n) = press.lens {
-            let focus=[a.x+a.w*press.focus[0],a.y+a.h*press.focus[1]];
-            let center = [focus[0].clamp(a.x+59.0*k,a.x+a.w-59.0*k),
-                          focus[1].clamp(a.y+59.0*k,a.y+a.h-59.0*k)];
-            super::press_lens::lens(self,a,since,center,((self.s.clock-press.swing)/0.25).clamp(0.0,1.0));
-            self.spots.push((Area::new(center[0]-86.0*k,center[1]-86.0*k,172.0*k,172.0*k),Act::PaperLens(n)));
+            let a = r.bed;
+            let inside = |at: f32, from: f32, long: f32| (from + long * at).clamp(from + 59.0 * k, from + long - 59.0 * k);
+            let center = [inside(press.focus[0], a.x, a.w), inside(press.focus[1], a.y, a.h)];
+            self.p.reader = Some(r);
+            super::press_lens::lens(self, a, since, center, ((self.s.clock - press.swing) / 0.25).clamp(0.0, 1.0));
+            r.glass = self.p.reader.and_then(|r| r.glass);
+            self.spots.push((Area::new(center[0] - 86.0 * k, center[1] - 86.0 * k, 172.0 * k, 172.0 * k), Act::PaperLens(n)));
         }
-        for (i,(spot,_)) in self.spots.iter_mut().enumerate().skip(fixed_spots) {
-            self.p.paper_hits.push((i,*spot));
-            *spot=reader.bounds(*spot);
+        for (n, (spot, _)) in self.spots.iter_mut().enumerate().skip(fixed) {
+            self.p.paper_hits.push((n, *spot));
+            *spot = r.bounds(*spot);
         }
-        reader.glass=self.p.reader.and_then(|r|r.glass);
-        reader.first=since;
-        reader.end=self.p.v.len();
-        self.p.reader=Some(reader);
-        super::press_frame::vent(self.p,reader.screen([368.,164.5,13.1]),turn.abs());
-        self.button(area(0.0, 422.0, 136.0, 26.0), Act::PaperTitle, false, "Titel ändern");
-        let press = if !news.press_on {
+        r.first = since;
+        r.end = self.p.v.len();
+        self.p.reader = Some(r);
+        self.machine(&r, i.number);
+
+        // Around the machine only what has no place on it.
+        let y = high - 38.0 * k;
+        self.button(Area::new(self.width() - 46.0 * k, 12.0 * k, 34.0 * k, 27.0 * k), Act::Close, false, "X");
+        self.button(Area::new(14.0 * k, y, 122.0 * k, 27.0 * k), Act::PaperTitle, false, "Titel ändern");
+        self.button(Area::new(142.0 * k, y, 104.0 * k, 27.0 * k), Act::Open(Window::Homes), false, "Bewohner");
+        let name = if !news.press_on {
             "Presse aus"
         } else if !w.paper_workshop() {
             "Makerspace fehlt"
@@ -265,12 +346,35 @@ impl Draw<'_> {
         } else {
             "Presse an"
         };
-        let switch = area(276.0, 422.0, 145.0, 26.0);
-        self.button(switch, Act::PaperPress, news.press_on, press);
+        let switch = Area::new(252.0 * k, y, 138.0 * k, 27.0 * k);
+        self.button(switch, Act::PaperPress, news.press_on, name);
         if self.hot(switch) {
             let text = say!("{} Ausgaben verteilt. Der Makerspace auf der Heimatinsel verbraucht eine Kleidung je Morgen und meldet offene Gesuche.", news.delivered);
-            self.late = Some((a.x, a.y + 330.0*k, text));
+            self.late = Some((14.0 * k, y - 36.0 * k, text));
         }
-        self.button(area(144.0, 422.0, 127.0, 26.0), Act::Open(Window::Homes), false, "Bewohner");
+    }
+
+    /// Crank, tubes and the names on brass.
+    fn machine(&mut self, r: &Reader, number: u32) {
+        let k = self.k;
+        let crank = r.crank();
+        self.spots.push((crank, Act::PaperCrank));
+        if self.hot(crank) {
+            let hint = words::t("Kurbel ziehen - oben zurück, unten weiter");
+            let x = (crank.x + crank.w - self.l.width(Font::Text, hint) - 24.0 * k).max(0.0);
+            self.late = Some((x, crank.y + crank.h, String::from(hint)));
+        }
+        let ink = [0.16, 0.085, 0.035, 0.96];
+        let case = &self.l.case;
+        let issue = if number == 0 { String::from(words::t("Probedruck")) } else { say!("Ausgabe {}", number) };
+        let mut marks = Marks::default();
+        marks.text(case, Face::Head, &Marks::issue(), 0.78, 168.0, ink, &issue.to_uppercase());
+        for (n, name) in COLUMNS.into_iter().enumerate() {
+            marks.text(case, Face::Head, &Marks::name(n), 0.70, NAME_SIZE[0] - 26.0, ink, &words::t(name).to_uppercase());
+            for a in [r.bulb(n), r.tab(n)] {
+                self.spots.push((a, Act::PaperColumn(n as u8)));
+            }
+        }
+        self.p.marks = marks;
     }
 }
