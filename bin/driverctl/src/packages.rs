@@ -6,6 +6,7 @@ use libdevices::{
     about, cards,
     display::{self, Answer},
     model::Hardware,
+    sight,
     windows::{self, Candidate, Trust},
 };
 
@@ -120,6 +121,9 @@ pub fn choose(line: &str, word: &str, place: &str) -> bool {
     if answer == Answer::Yes {
         let live = display::activate(d.at, &d.board);
         println!("{}", display::outcome(live));
+        if live == display::Live::Failed && sight::lost() {
+            sight::restart();
+        }
         if live == display::Live::Restart {
             process::exit(3);
         }
@@ -192,7 +196,7 @@ pub fn setup(path: &str) -> ! {
     // screen, and an earlier package stays away: the setup removed it.
     windows::keep();
     if end == 0 {
-        start_all();
+        start_all(false);
     }
     process::exit(end)
 }
@@ -208,17 +212,18 @@ pub fn start() -> bool {
         println!("driverctl: the last start could not be noted, no graphics driver starts");
         return false;
     }
-    start_all()
+    start_all(true)
 }
 /// Start the graphics drivers of this computer, one after the other.
-fn start_all() -> bool {
+fn start_all(boot: bool) -> bool {
     let cards = sys::driver_targets().into_iter().filter(|t| !t.usb && t.class[0] == 3).filter_map(|t| {
         let [bus, slot, function] = t.place;
         device(&format!("{bus:02x}:{slot:02x}.{function}")).filter(|d| display::installed(d.id))
     });
     let cards: Vec<Device> = cards.collect();
     for d in cards {
-        let live = display::activate(d.at, &d.board);
+        let activate = if boot { display::activate_boot } else { display::activate };
+        let live = activate(d.at, &d.board);
         println!("driverctl: graphics driver of {:04x}:{:04x}: {:?}", d.id[0], d.id[1], live);
     }
     true
@@ -230,7 +235,13 @@ pub fn watch(place: &str) -> bool {
         return false;
     }
     let Some(d) = device(place) else { return false };
-    display::watch(d.at, &d.board);
+    if display::watch(d.at, &d.board) && sight::lost() {
+        sight::wait_for_somebody();
+        // Somebody can have started another driver meanwhile.
+        if sight::lost() {
+            sight::restart();
+        }
+    }
     true
 }
 

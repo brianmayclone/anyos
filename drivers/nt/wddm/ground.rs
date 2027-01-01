@@ -164,6 +164,11 @@ pub(in super::super) fn tell_call() {
     }
 }
 
+/// How often the control thread waited for its card, for how many microseconds, how often
+/// for half a tick or more, and how many of the microseconds it stood at the gate after that
+#[cfg(feature = "display-real-card-test")]
+static RESTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
 impl Ground for Kernel {
     type Pages = Run;
     fn virtual_lists(&self) -> bool {
@@ -279,7 +284,18 @@ impl Ground for Kernel {
     fn rest(&self) {
         // The next report of the card ends it. Each small piece of work for the tables would
         // otherwise cost a whole tick.
-        context::outside(|| self.0.idle.sleep(|| self.0.reports.any()));
+        #[cfg(feature = "display-real-card-test")]
+        let begun = pit::elapsed_100ns();
+        let _woken = context::outside(|| {
+            self.0.idle.sleep(|| self.0.reports.any());
+            pit::elapsed_100ns()
+        });
+        #[cfg(feature = "display-real-card-test")]
+        {
+            let now = pit::elapsed_100ns();
+            let (us, gate) = (now.saturating_sub(begun) / 10, now.saturating_sub(_woken) / 10);
+            RESTS.iter().zip([1, us, u64::from(us >= 500), gate]).for_each(|(sum, n)| drop(sum.fetch_add(n, Ordering::Relaxed)));
+        }
     }
     fn now(&self) -> u64 {
         pit::elapsed_100ns() / 10_000
@@ -430,6 +446,10 @@ impl Own {
             let card: u64 = now_held.iter().map(|(_, mib)| mib.iter().sum::<u64>()).sum();
             crate::serial_println!("MEMORY MiB: {} free, {} files, {} images of Windows ({} unused), {} of programs of the card, {} kernel heap",
                 free, crate::fs::blockcache::buffer_frames() / 256, images / 256, unused / 256, card, crate::memory::heap::heap_stats().0 >> 20);
+        }
+        let [count, us, long, gate] = RESTS.each_ref().map(|n| n.swap(0, Ordering::Relaxed));
+        if count >= 100 {
+            crate::serial_println!("NT display: {} times the card was waited for, {} us each, {} us of them at the gate, {} times 500 us or more", count, us / count, gate / count, long);
         }
         let missed = super::super::context::MISSED.swap(0, core::sync::atomic::Ordering::Relaxed);
         if missed != 0 {

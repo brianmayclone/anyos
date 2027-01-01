@@ -257,6 +257,14 @@ pub fn timer_current_ticks64() -> u64 {
     cnt / divisor
 }
 
+/// The computer runs from its battery. False if nobody knows.
+pub(crate) fn on_battery() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::x86::power::on_battery();
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// Get the timer tick frequency in Hz (~1000 on all platforms).
 ///
 /// This is the effective frequency of `timer_current_ticks()`.

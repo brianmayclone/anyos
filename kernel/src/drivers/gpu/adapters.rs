@@ -1,6 +1,7 @@
 //! Serialize all display and render work under the original GPU mutex. Only
 //! the display driver may program modes, expose a framebuffer or move a cursor.
-use super::routing::{self, choice::{self, Card, Renderer}};
+use super::routing::{self, choice::{self, Card, Renderer, Wish}};
+use super::wishes;
 use super::{GpuDriver, GPU, GPU_OWNERS, GPU_POISONED};
 use crate::drivers::pci::PciDevice;
 use alloc::boxed::Box;
@@ -14,8 +15,6 @@ pub struct Devices {
     pub offload_id: Option<u16>,
     /// The card with the screen and the other one
     cards: [Option<Card>; 2],
-    /// The user's choice, None for the automatic one
-    preferred: Option<Card>,
 }
 
 /// The second card is at work, for the crash handler.
@@ -67,7 +66,6 @@ impl Devices {
             offload: None,
             offload_id: None,
             cards: [None; 2],
-            preferred: None,
         }
     }
 
@@ -108,8 +106,11 @@ impl Devices {
     /// Whether the calling program draws on the second card, unless it has
     /// chosen one itself or already uses one.
     pub fn auto(&self) -> bool {
-        let desktop = crate::syscall::handlers::is_compositor();
-        choice::second(self.renderer(false), self.renderer(true), self.preferred, desktop)
+        self.second(wishes::of(owner()), is_desktop())
+    }
+
+    fn second(&self, wish: Wish, desktop: bool) -> bool {
+        choice::second(self.renderer(false), self.renderer(true), wish, desktop)
     }
 }
 
@@ -138,13 +139,15 @@ pub fn card_at(bdf: u16) -> Option<Card> {
     crate::drivers::pci::devices().iter().find(|p| p.class_code == 3 && id(p) == bdf).map(card)
 }
 
-/// The signed-in user's choice. Programs that already draw keep their card.
-pub fn prefer(wanted: u64) {
-    GPU.lock().preferred = unpack(wanted).map(|(bdf, vendor, device)| Card { bdf, vendor, device });
+/// The calling program draws the desktop.
+pub fn is_desktop() -> bool {
+    crate::syscall::handlers::is_compositor()
 }
 
-pub fn preferred() -> Option<Card> {
-    GPU.lock().preferred
+/// The card with the desktop
+pub fn screen() -> Option<Card> {
+    let known = GPU.lock().cards[0];
+    known.or_else(|| card_at(display_owner()?))
 }
 
 pub fn owner() -> u64 {
@@ -265,7 +268,7 @@ pub fn info(index: u16) -> Option<AdapterInfo> {
         name(&mut info, text);
     }
     let devices = GPU.lock();
-    if devices.preferred == Some(card(p)) {
+    if wishes::card() == Some(card(p)) {
         info.flags |= PREFERRED;
     }
     if GPU_POISONED.load(Ordering::Acquire) {
@@ -368,22 +371,24 @@ pub(crate) fn test_two_cards(ctx: &mut crate::kunit::TestContext) {
     let fake = |name, state: &Arc<AtomicBool>| -> Box<dyn GpuDriver> { Box::new(Fake(name, state.clone())) };
     let fine = Arc::new(AtomicBool::new(false));
 
+    let second = |two: &Devices, wish| two.second(wish, false);
+    let auto = |two: &Devices| second(two, Wish::Performance);
     let mut two = Devices::new();
     two.show(fake("intel", &fine), Some(INTEL.bdf), Some(INTEL));
-    ctx.expect_true(!two.auto(), "a single card draws itself");
+    ctx.expect_true(!auto(&two), "a single card draws itself");
     two.add(fake("nvidia", &stopped), NVIDIA);
-    ctx.expect_true(two.auto(), "the separate card draws");
+    ctx.expect_true(auto(&two), "the separate card draws");
     ctx.expect_true(two.target(true).is_some_and(|d| d.name() == "nvidia"), "and gets the work");
-    two.preferred = Some(INTEL);
-    ctx.expect_true(!two.auto(), "the user's card");
-    two.preferred = None;
+    ctx.expect_true(!second(&two, Wish::Card(INTEL)), "the user's card");
+    ctx.expect_true(!second(&two, Wish::Saving), "the card that saves power");
+    ctx.expect_true(!two.second(Wish::Performance, true), "the desktop stays with the screen");
 
     let mut routes = routing::Routes::new();
-    ctx.expect_true(routes.pin(1, two.auto()) == Some(true), "the first program is on the separate card");
+    ctx.expect_true(routes.pin(1, auto(&two)) == Some(true), "the first program is on the separate card");
     stopped.store(true, Ordering::Relaxed);
-    ctx.expect_true(!two.auto(), "a card that stopped gets no more programs");
-    ctx.expect_true(routes.pin(1, two.auto()) == Some(true), "the first program does not change its card");
-    ctx.expect_true(routes.pin(2, two.auto()) == Some(false), "the next one draws on the other card");
+    ctx.expect_true(!auto(&two), "a card that stopped gets no more programs");
+    ctx.expect_true(routes.pin(1, auto(&two)) == Some(true), "the first program does not change its card");
+    ctx.expect_true(routes.pin(2, auto(&two)) == Some(false), "the next one draws on the other card");
     stopped.store(false, Ordering::Relaxed);
 
     // The real state of this computer, put back below
@@ -392,7 +397,7 @@ pub(crate) fn test_two_cards(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(!offload_crashed(), "a crash of the card with the screen concerns everything");
     working(true);
     ctx.expect_true(offload_crashed(), "a crash of the other one does not");
-    ctx.expect_true(!two.auto() && two.target(true).is_none(), "nobody reaches it any more");
+    ctx.expect_true(!auto(&two) && two.target(true).is_none(), "nobody reaches it any more");
     ctx.expect_true(two.target(false).is_some_and(|d| d.name() == "intel"), "the screen keeps working");
     OFFLOADING.store(before[0], Ordering::Release);
     OFFLOAD_FAILED.store(before[1], Ordering::Release);

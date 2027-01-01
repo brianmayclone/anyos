@@ -140,6 +140,8 @@ pub fn render_thread_entry() {
             );
             #[cfg(feature = "desktop-proof")]
             times.report();
+            #[cfg(feature = "desktop-proof")]
+            crate::compositor::cost::report();
             stat_wakeups = 0;
             stat_damage = 0;
             stat_animations = 0;
@@ -206,11 +208,15 @@ pub fn render_thread_entry() {
                 // evt_chan_emit_to() may block if an app's event queue is full (slow app).
                 // Both calls are now outside the lock: the management thread is free to
                 // process input and IPC commands while we wait on the kernel.
+                #[cfg(feature = "desktop-proof")]
+                let publish = crate::compositor::cost::PUBLISH_MS.start();
                 crate::compositor::Compositor::submit_cmds(&gpu_cmds);
                 if had_damage {
                     process::publish_desktop_frame();
                 }
 
+                #[cfg(feature = "desktop-proof")]
+                drop(publish);
                 // VSync callback — notify apps that their frame is on screen.
                 for (target, window_id) in frame_acks.drain(..) {
                     anyos_std::ipc::evt_chan_emit_to(

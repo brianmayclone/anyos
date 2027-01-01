@@ -10,6 +10,8 @@ const SETTINGS: &str = "/Applications/Settings.app";
 
 pub(crate) struct State {
     last_input: u32,
+    /// When the kernel was told last that somebody is there
+    told: Option<u32>,
     /// The same for rest of the whole computer, which programs can delay
     last_need: u32,
     last_check: u32,
@@ -23,7 +25,7 @@ pub(crate) struct State {
 }
 impl State {
     pub(crate) fn new() -> Self {
-        Self { last_input: sys::uptime_ms(), last_need: sys::uptime_ms(), last_check: 0, dark: false, starting: Some(sys::uptime_ms()), microphone: 80, touchpad_key: None }
+        Self { last_input: sys::uptime_ms(), told: None, last_need: sys::uptime_ms(), last_check: 0, dark: false, starting: Some(sys::uptime_ms()), microphone: 80, touchpad_key: None }
     }
 }
 
@@ -35,6 +37,7 @@ fn due(minutes: u8, idle_ms: u32) -> bool {
 impl Desktop {
     /// Somebody is there. True if this input only lights the display.
     pub(crate) fn note_input(&mut self) -> bool {
+        self.note_use();
         self.power.last_input = sys::uptime_ms();
         if !self.power.dark {
             return false;
@@ -42,6 +45,15 @@ impl Desktop {
         self.power.dark = false;
         power::display_rest(false);
         true
+    }
+
+    /// Input of this computer or of a remote viewer. Once a second is enough.
+    pub(super) fn note_use(&mut self) {
+        let now = sys::uptime_ms();
+        if self.power.told.is_none_or(|told| now.wrapping_sub(told) >= 1000) {
+            self.power.told = Some(now);
+            process::publish_use();
+        }
     }
 
     pub(super) fn power_note_unlock(&mut self) {

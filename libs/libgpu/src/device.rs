@@ -107,7 +107,11 @@ impl Device2d {
         fragment: &[u32],
     ) -> Option<Self> {
         let drv = target.driver()?;
-        let resize = required(drv.drv_resize, "drv_resize")?;
+        // Older drivers have a single uncached target.
+        let resize = required(
+            unsafe { resolve(&drv._handle, "drv_resize_2d_v1") }.or(drv.drv_resize),
+            "drv_resize",
+        )?;
         let readback = required(drv.drv_readback, "drv_readback")?;
         let upload = required(drv.drv_upload_texture, "drv_upload_texture")?;
         let release = required(drv.drv_release_texture, "drv_release_texture")?;

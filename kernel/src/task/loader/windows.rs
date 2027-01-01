@@ -169,11 +169,12 @@ struct WxeRuntimePointers {
     environment_w: u64,
 }
 
-/// Load and run a Windows x86_64 PE through wxe.
-pub fn load_and_run_with_args(path: &str, name: &str, args: &str) -> Result<u32, &'static str> {
-    load_and_run_with_args_stdio(path, name, args, super::SpawnStdio::NONE, None)
+/// Load a Windows x86_64 PE through wxe. Its first thread waits to be resumed.
+pub fn load_suspended(path: &str, name: &str, args: &str) -> Result<u32, &'static str> {
+    load(path, name, args, super::SpawnStdio::NONE, None, true)
 }
 
+/// Load and run a Windows x86_64 PE through wxe.
 pub fn load_and_run_with_args_stdio(
     path: &str,
     name: &str,
@@ -181,14 +182,25 @@ pub fn load_and_run_with_args_stdio(
     stdio: super::SpawnStdio,
     account: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
+    load(path, name, args, stdio, account, false)
+}
+
+fn load(
+    path: &str,
+    name: &str,
+    args: &str,
+    stdio: super::SpawnStdio,
+    account: Option<(u16, u16)>,
+    suspended: bool,
+) -> Result<u32, &'static str> {
     #[cfg(not(target_arch = "x86_64"))]
     {
-        let _ = (path, name, args, stdio, account);
+        let _ = (path, name, args, stdio, account, suspended);
         return Err("wxe: Windows x86_64 ABI requires an x86_64 kernel");
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args::CommandLine::of(args), stdio, None, None, None, 0, None, false, None, None, None,
+    load_and_run_with_args_x86_64(path, name, args::CommandLine::of(args), stdio, None, None, None, 0, None, suspended, None, None, None,
         account.map(|ids| approval::Account { ids, approved: None }), false)
 }
 
@@ -482,6 +494,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
         if let Some(creator) = crate::task::scheduler::current_thread_page_directory() {
             crate::task::env::clone_selected(creator.as_u64(), pd_phys.as_u64(), for_windows);
         }
+    } else {
+        crate::drivers::gpu::wishes::inherit(pd_phys);
     }
     super::apply_spawn_stdio(tid, stdio);
     crate::syscall::windows::console_events::begin(pd_phys.as_u64(), info.console, new_group);
@@ -922,7 +936,7 @@ fn write_utf16_z(
 /// would replace or accompany the variables of Windows. `wxe run --env` and
 /// the registry have their own way, see `default_environment_entries`.
 fn for_windows(name: &str) -> bool {
-    name == "LANG" || (name.starts_with("WXE_") && !name.starts_with("WXE_ENV_"))
+    name == "LANG" || name == libgpu_abi::adapter::PROGRAM_KEY || (name.starts_with("WXE_") && !name.starts_with("WXE_ENV_"))
 }
 
 fn default_environment_entries(wow64: bool) -> Vec<String> {

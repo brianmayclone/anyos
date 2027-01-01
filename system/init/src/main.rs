@@ -118,27 +118,36 @@ fn get_status(buf: &mut [u8; 128]) -> usize {
 
 fn run_service_manager() {
     let path = "/System/bin/svc";
-    // It also prepares what the sign-in screen must not wait for.
     let args = "/System/bin/svc start-all --boot";
-
-    println!("init: spawning '{}' in background", args);
     let tid = process::spawn(path, args);
     if tid == 0 || tid == u32::MAX {
         println!("init: FAILED to spawn '{}'", path);
-        return;
+    } else {
+        #[cfg(target_arch = "x86_64")]
+        if anyos_std::sys::boot_display_package() {
+            // The compositor waits for init before it opens sign-in. Keep
+            // both its event loop and our own splash responsive meanwhile.
+            let since = anyos_std::sys::uptime_ms();
+            while process::try_waitpid(tid) == process::STILL_RUNNING {
+                if anyos_std::sys::uptime_ms().wrapping_sub(since) >= 20_000 {
+                    process::detach(tid);
+                    break;
+                }
+                process::sleep(20);
+            }
+        } else {
+            process::detach(tid);
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        if !process::detach(tid) {
+            process::waitpid(tid);
+        }
     }
-
-    if process::detach(tid) {
-        println!("init: '{}' started in background (TID={})", path, tid);
-        return;
+    #[cfg(target_arch = "x86_64")]
+    if anyos_std::sys::finish_boot_display() {
+        println!("init: no picture from the graphics driver, restarting with the standard display");
+        process::reboot();
     }
-
-    println!(
-        "init: WARNING - failed to detach '{}', waiting for completion",
-        path
-    );
-    let code = process::waitpid(tid);
-    println!("init: '{}' exited (code={})", path, code);
 }
 
 fn wait_for_confd_ready() -> bool {

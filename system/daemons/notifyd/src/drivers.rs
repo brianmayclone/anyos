@@ -2,7 +2,7 @@
 //! package is announced once per device, not on every start.
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, i18n::either as t, sys};
-use libdevices::cards;
+use libdevices::{about, cards};
 
 /// Announced devices and packages, one per line
 const KNOWN: &str = "/System/Drivers/nt.known";
@@ -30,9 +30,24 @@ fn gave_up() -> (&'static str, String) {
     );
     (t("Graphics driver does not work", "Grafiktreiber funktioniert nicht"), text.into())
 }
+/// The same after a restart, when nothing else tells which driver it was
+fn switched_off(driver: &str) -> (&'static str, String) {
+    // One line of a message. More would be cut off.
+    let text = t("More in Settings > Display", "Mehr unter Einstellungen > Anzeige");
+    (t("Graphics driver switched off", "Grafiktreiber abgeschaltet"), format!("{driver}\n{text}").trim().into())
+}
 /// Picture of the device that a message is about
 pub fn picture(title: &str) -> &'static str {
-    if title == gave_up().0 { "graphics" } else { "other" }
+    if title == gave_up().0 || title == switched_off("").0 { "graphics" } else { "other" }
+}
+/// After a restart it takes a while until somebody looks at the screen again.
+pub fn duration(title: &str) -> u32 {
+    if title == switched_off("").0 { 20_000 } else { 5000 }
+}
+/// Maker and version of the driver of a card
+fn driver(at: [u8; 3]) -> String {
+    let card = sys::driver_targets().into_iter().find(|d| !d.usb && d.place == at);
+    card.and_then(|d| about::about(d.id)).map_or_else(String::new, |a| format!("{} {}", a.provider, a.version))
 }
 impl Monitor {
     pub fn new(known: &str) -> Self {
@@ -104,9 +119,12 @@ impl Watch {
     }
     pub fn poll(&mut self) -> Vec<(&'static str, String)> {
         // The computer stopped while it tried the driver of a graphics card.
-        if !core::mem::replace(&mut self.looked, true) && !cards::unreported().is_empty() {
-            cards::mark_reported();
-            return alloc::vec![gave_up()];
+        if !core::mem::replace(&mut self.looked, true) {
+            let all: Vec<_> = cards::unreported().into_iter().map(|at| switched_off(&driver(at))).collect();
+            if !all.is_empty() {
+                cards::mark_reported();
+                return all;
+            }
         }
         let revision = sys::windows_driver_revision();
         if revision == self.revision {
@@ -169,6 +187,13 @@ mod tests {
         assert_eq!(m.next(&entry(back)), None);
         assert_eq!(m.next(&entry("starting")), None);
         assert!(m.next(&entry(back)).is_some());
+    }
+    #[test]
+    fn a_driver_that_was_given_up_is_named_and_fits_into_a_message() {
+        let (title, text) = switched_off("NVIDIA 32.0.16.1088");
+        assert!(text.starts_with("NVIDIA 32.0.16.1088\n") && text.len() <= 128);
+        assert_eq!((picture(title), duration(title)), ("graphics", 20_000));
+        assert!(!switched_off("").1.starts_with('\n'));
     }
     #[test]
     fn reports_a_failure() {

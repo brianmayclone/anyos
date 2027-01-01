@@ -894,6 +894,8 @@ pub(super) fn load_and_run_with_args_x86_64(
     // Attach PTY stdio before wake so bash/readline never observes legacy fds.
     if !is_mac {
         super::inherit_environment(pd_phys);
+    } else {
+        crate::drivers::gpu::wishes::inherit(pd_phys);
     }
     super::apply_spawn_stdio(tid, stdio);
     crate::ipc::pty::enable_signals(stdio.pty_id);

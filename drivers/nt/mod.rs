@@ -194,7 +194,8 @@ impl Driver for Bound {
 
 /// For the built-in Wi-Fi driver, in case it has to take over
 static UNITS: Spinlock<Option<Remappers<'static>>> = Spinlock::new(None);
-static JOBS: Spinlock<Vec<(Package, PciDevice)>> = Spinlock::new(Vec::new());
+type DisplayPermit = alloc::sync::Arc<wddm::desktop::handoff::Permit<'static>>;
+static JOBS: Spinlock<Vec<(Package, PciDevice, Option<DisplayPermit>)>> = Spinlock::new(Vec::new());
 
 /// The driver on this thread serves its device now.
 fn running() {
@@ -379,10 +380,13 @@ fn bound(p: &PciDevice) -> bool {
     hal::bound_pci_devices().iter().any(|b| place(b) == place(p))
 }
 fn launch(package: Package, p: &PciDevice) -> bool {
+    launch_with(package, p, None)
+}
+fn launch_with(package: Package, p: &PciDevice, permit: Option<DisplayPermit>) -> bool {
     if usb::is(p) {
         usb::claim(p);
         report(p, "starting".into());
-        JOBS.lock().push((package, p.clone()));
+        JOBS.lock().push((package, p.clone(), permit));
         return scheduler::spawn_worker(worker, context::DRIVERS, "nt_driver") != 0;
     }
     if served(p, &package) {
@@ -403,9 +407,16 @@ fn launch(package: Package, p: &PciDevice) -> bool {
     hal::register_pci_binding(Box::new(Bound(alloc::format!("Windows: {}", package.service))), p.clone());
     report(p, "starting".into());
     let priority = if package.class == "display" { context::CARDS } else { context::DRIVERS };
-    JOBS.lock().push((package, p.clone()));
+    JOBS.lock().push((package, p.clone(), permit));
     if scheduler::spawn_worker(worker, priority, "nt_driver") == 0 {
-        JOBS.lock().pop();
+        // Another worker may already have picked this job up.
+        let removed = {
+            let mut jobs = JOBS.lock();
+            jobs.iter().position(|(_, d, _)| place(d) == place(p)).map(|i| jobs.remove(i))
+        };
+        if removed.is_none() {
+            return true;
+        }
         hal::unregister_pci_binding(p);
         return false;
     }
@@ -414,7 +425,7 @@ fn launch(package: Package, p: &PciDevice) -> bool {
 /// Make the current choice of driver work without a restart: the driver that
 /// runs stops, the device is reset, and the package or the built-in driver
 /// starts. A device whose driver cannot stop changes at the next start.
-pub(crate) fn activate(at: Place) -> u32 {
+pub(crate) fn activate(at: Place, boot: bool) -> u32 {
     const NONE: u32 = (-19i32) as u32;
     const LATER: u32 = (-95i32) as u32;
     let Some(p) = hardware_list().into_iter().find(|p| place(p) == at) else { return NONE };
@@ -427,7 +438,7 @@ pub(crate) fn activate(at: Place) -> u32 {
     *PACKAGES.lock() = None;
     if p.class_code == 3 && !usb::is(&p) {
         return match windows {
-            false => cards::start(&p),
+            false => cards::start(&p, boot),
             // Its package was removed: the desktop moves back.
             true if wddm::desktop::on(&p) && !wddm::desktop::from_firmware() && !packages().iter().any(|k| {
                 k.class == "display" && k.ids.contains(&(p.vendor_id, p.device_id))
@@ -494,7 +505,7 @@ pub(crate) fn activate(at: Place) -> u32 {
 }
 /// A Windows driver serves this device, or is about to.
 fn serves(p: &PciDevice) -> bool {
-    JOBS.lock().iter().any(|(_, d)| place(d) == place(p))
+    JOBS.lock().iter().any(|(_, d, _)| place(d) == place(p))
         || RUNNING.lock().iter().any(|r| place(&r.device) == place(p))
 }
 /// Devices whose Windows driver starts again after a sleep without power. For
@@ -759,8 +770,8 @@ fn release(own: Option<&'static context::Domain>) {
         }
         // Whatever state the driver left behind, the next one starts afresh.
         let kept = wddm::desktop::untouched(&device);
-        let reset = !kept && pci::reset(&device, context::pause);
-        if !reset && (!kept || wddm::desktop::touched(&device)) {
+        let reset = !kept && !cards::stuck(&device) && pci::reset(&device, context::pause);
+        if !reset && !cards::stuck(&device) && (!kept || wddm::desktop::touched(&device)) {
             pci::bus_master(&device, false);
         }
         if let Some(domain) = own {
@@ -787,7 +798,7 @@ extern "C" fn worker() {
     // One lock for both, so that `serves` never misses the device in between.
     let mut jobs = JOBS.lock();
     let job = jobs.pop();
-    if let Some((package, device)) = &job {
+    if let Some((package, device, _)) = &job {
         RUNNING.lock().push(Running {
             folder: package.path.rsplit_once('/').map_or("", |(f, _)| f).into(),
             thread: scheduler::current_tid(),
@@ -799,8 +810,8 @@ extern "C" fn worker() {
     }
     drop(jobs);
     scheduler::affinity::avoid_first_cpu();
-    if let Some((package, device)) = job {
-        let why = match run(&package, &device) {
+    if let Some((package, device, permit)) = job {
+        let why = match run(&package, &device, permit) {
             Ok(why) => why,
             Err(why) => why,
         };
@@ -817,7 +828,7 @@ extern "C" fn worker() {
 
 /// Every device gets its own copy of the driver. A fault in one leaves the
 /// data of the others alone.
-fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
+fn run(package: &Package, device: &PciDevice, permit: Option<DisplayPermit>) -> image::Result<String> {
     if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf" | "wdm" | "display") {
         return Err(alloc::format!("class {} is not supported yet", package.class));
     }
@@ -954,6 +965,9 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
             if let Some(host) = host {
                 host.parameters.bind(object as u64, &package.values);
             }
+        }
+        if permit.is_some_and(|job| !job.before_entry(|| context::pause(10))) {
+            return Err("display handoff cancelled".into());
         }
         entry(object, string)
     };

@@ -1,5 +1,6 @@
 //! Whether anyOS starts the graphics driver of a card, and what became of it.
-//! Nobody is asked: a driver starts unless the user switched it off or it failed. One file per slot with one line:
+//! A driver starts unless the user switched it off or it failed. Only its picture is
+//! asked about, once, see `waits`. One file per slot with one line:
 //! `vvvv:dddd sha256 answer state`.
 //!
 //! `Trying` is written before the driver starts. If the computer stops at that,
@@ -215,6 +216,11 @@ pub fn next(rule: Rule, kept: &Kept, card: [u16; 2], sum: &[u8; 32]) -> Step {
     Step::Start(Record { card, sum: *sum, answer, state })
 }
 
+/// Line of the file that names the driver whose picture somebody has confirmed
+pub fn seen_line(card: [u16; 2], sum: &[u8; 32]) -> String {
+    let text = Record::new(card, *sum, Answer::Open).text();
+    format!("{}\n", text.rsplitn(3, ' ').last().unwrap_or(""))
+}
 /// Whether the mark of a dark screen means the card with this name. One that names no card
 /// counts for all of them.
 pub fn darkened(mark: &[u8], name: &str) -> bool {
@@ -388,6 +394,12 @@ mod tests {
         }
         assert_eq!(step(&old("no", "new"), INTEL, &ONE), Step::Off);
         assert_eq!(old("perhaps", "new"), Kept::Broken);
+    }
+    #[test]
+    fn a_confirmed_picture_counts_for_its_card_and_version_only() {
+        let seen = seen_line(RTX, &ONE);
+        assert_eq!(seen, format!("10de:2b85 {}\n", "01".repeat(32)));
+        assert!(seen != seen_line(RTX, &TWO) && seen != seen_line(INTEL, &ONE));
     }
     #[test]
     fn records_come_back_the_same() {

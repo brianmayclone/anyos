@@ -25,6 +25,8 @@ mod pointer;
 mod samples;
 #[cfg(not(test))]
 mod card;
+#[cfg(feature = "desktop-proof")]
+pub(crate) mod cost;
 #[cfg(not(test))]
 mod glass;
 #[cfg(not(test))]

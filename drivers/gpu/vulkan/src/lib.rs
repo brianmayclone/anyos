@@ -15,6 +15,7 @@ mod frame;
 mod images;
 mod memory;
 mod passes;
+mod regions;
 pub mod place;
 
 use alloc::collections::BTreeMap;
@@ -43,6 +44,7 @@ pub struct Gl {
     bound: draw::Bound,
 
     images: Vec<Option<images::Image>>,
+    regions: Vec<regions::Region>,
     names: BTreeMap<u32, usize>,
     serials: u32,
     samplers: Vec<([u32; 4], vk::Sampler)>,
@@ -97,7 +99,7 @@ impl Gl {
         let mut gl = Self {
             card, sets, turns, pipeline_layout, pipeline_cache,
             mesh_memory: Default::default(), image_memory: Default::default(), turn: 0, serial: 1, recording: false, bound: Default::default(),
-            images: vec![], names: BTreeMap::new(), serials: 0, samplers: vec![], slots: [None; frame::SLOTS], texture_sets: BTreeMap::new(),
+            images: vec![], regions: vec![], names: BTreeMap::new(), serials: 0, samplers: vec![], slots: [None; frame::SLOTS], texture_sets: BTreeMap::new(),
             size: (0, 0), main: (0, 0), shadow: None, in_shadow: false, target: (None, None), inside: false, clear: (None, None),
             passes: vec![], frames: vec![], shaders: vec![], programs: vec![(0, 0)], program: 0, layouts: vec![], pipelines: BTreeMap::new(),
             modes: Default::default(), viewport: [0, 0, width as i32, height as i32],
@@ -111,6 +113,12 @@ impl Gl {
         if (width, height) == self.size {
             return Ok(());
         }
+        self.new_target(width, height, false)
+    }
+
+    fn new_target(&mut self, width: u32, height: u32, cache: bool) -> Result<()> {
+        #[cfg(all(feature = "desktop-proof", not(feature = "host")))]
+        { self.turns[0].readbacks.targets += 1; }
         let shape = |format| images::Shape { format, size: (width, height), levels: 1, layers: 0, target: true };
         let color = self.create(0, &shape(images::PICTURE))?;
         let depth = match self.create(0, &shape(images::DEPTH)) {
@@ -125,6 +133,10 @@ impl Gl {
         self.main = (color, depth);
         self.size = (width, height);
         if let Some((color, depth)) = old {
+            if cache {
+                self.keep_region((color, depth));
+                return Ok(());
+            }
             self.release(color);
             self.release(depth);
         }
@@ -241,6 +253,14 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
     let Some(gl) = gl().filter(|gl| width != 0 && height != 0 && !gl.in_shadow) else { return 0 };
     let done = gl.resize(width, height);
     gl.check("resize", done).is_some() as u32
+}
+
+/// Only the compositor alternates frequently between regions of different sizes.
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_resize_2d_v1(width: u32, height: u32) -> u32 {
+    let Some(gl) = gl().filter(|gl| width != 0 && height != 0 && !gl.in_shadow) else { return 0 };
+    let done = gl.resize_region((width, height));
+    gl.check("resize region", done).is_some() as u32
 }
 
 // Surfaces belong to the 2D part of other drivers.

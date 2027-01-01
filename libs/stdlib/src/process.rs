@@ -783,6 +783,24 @@ pub fn desktop_idle_ms() -> u32 {
     syscall1(SYS_DESKTOP_SESSION, 5) as u32
 }
 
+/// Time since somebody used the computer, also over a remote desktop and at the
+/// sign-in screen. `u32::MAX` if nobody did since the start, and for callers that are not root.
+pub fn unused_ms() -> u32 {
+    syscall1(SYS_DESKTOP_SESSION, 10)
+}
+/// Allow the next `CMD_ASK_CLOSE` of the compositor. Only root can.
+pub fn allow_close_all() -> bool {
+    syscall1(SYS_DESKTOP_SESSION, 11) == 1
+}
+/// Whether root has allowed it, once. Only for the compositor.
+pub fn take_close_all() -> bool {
+    syscall1(SYS_DESKTOP_SESSION, 12) == 1
+}
+/// Somebody uses the computer. Only the compositor may say so.
+pub fn publish_use() {
+    syscall1(SYS_DESKTOP_SESSION, 9);
+}
+
 /// Publish or revoke the foreground identity. Only the compositor may do this.
 pub fn publish_desktop_session(active: bool) {
     syscall1(SYS_DESKTOP_SESSION, if active { 1 } else { 2 });

@@ -13,9 +13,9 @@ pub mod config;
 mod decode;
 pub use decode::serial::{AvcRecorder, HevcRecorder, HevcResources, VideoResources};
 pub use decode::{
-    verify_avc, verify_avc_clip, verify_dxva_avc, verify_hevc_clip, verify_hevc_clip_traced,
-    verify_hevc_clip_with_limits, verify_idr, verify_idr_with_limits, AvcComparison, AvcQueue,
-    HevcComparison, HevcQueue, Proof,
+    decode_dxva_avc, verify_avc, verify_avc_clip, verify_dxva_avc, verify_hevc_clip,
+    verify_hevc_clip_traced, verify_hevc_clip_with_limits, verify_idr, verify_idr_with_limits,
+    AvcComparison, AvcQueue, HevcComparison, HevcQueue, Nv12Frame, Proof,
 };
 #[cfg(target_os = "none")]
 pub use decode::{

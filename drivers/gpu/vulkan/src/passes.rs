@@ -114,7 +114,8 @@ impl Gl {
         let Some(size) = parts.iter().flatten().find_map(|i| self.image(*i)).map(|i| i.size) else {
             return Err(vk::Result::ERROR_UNKNOWN);
         };
-        let extent = vk::Extent2D { width: size.0, height: size.1 };
+        let draw = if self.opaque() { self.size } else { size };
+        let extent = vk::Extent2D { width: draw.0, height: draw.1 };
         let frame = match self.frames.iter().find(|(k, _)| *k == key) {
             Some((_, frame)) => *frame,
             None => {
@@ -169,6 +170,7 @@ impl Gl {
             return Ok(());
         }
         let size = [self.target.0, self.target.1].into_iter().flatten().find_map(|i| self.image(i)).map_or((0, 0), |i| i.size);
+        let size = if self.opaque() { self.size } else { size };
         let mut parts = Vec::new();
         if let Some(mut float32) = color {
             if self.opaque() {

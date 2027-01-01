@@ -670,6 +670,8 @@ impl Compositor {
             self.focused_layer_id,
             Some(pass),
         )?;
+        #[cfg(feature = "desktop-proof")]
+        let _copy = super::cost::BACK_COPY_MS.start();
         for (row, pixels) in scene.pixels.chunks_exact(area.width as usize).enumerate() {
             let at = (area.y as usize + row) * self.fb_width as usize + area.x as usize;
             self.back_buffer[at..at + pixels.len()].copy_from_slice(pixels);
@@ -679,8 +681,12 @@ impl Compositor {
 
     pub(super) fn compose_card(&mut self) -> bool {
         let start = uptime_ms();
+        #[cfg(feature = "desktop-proof")]
+        let _compose = super::cost::COMPOSE_MS.start();
         self.gpu_scene.trim(&self.layers);
         for i in 0..self.compositing_damage.len() {
+            #[cfg(feature = "desktop-proof")]
+            super::cost::REGIONS.add(1);
             if self.card_region(self.compositing_damage[i]).is_none() {
                 if !self.gpu_scene.discovery.draining() {
                     anyos_std::println!(

@@ -69,7 +69,7 @@ pub struct Block {
     pub buffer: vk::Buffer,
     pub map: *mut u8,
     size: u64,
-    kind: u32,
+    pub(super) kind: u32,
     free: Ranges,
 }
 

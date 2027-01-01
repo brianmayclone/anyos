@@ -1343,6 +1343,26 @@ pub fn windows_display_usable(at: [u8; 3]) -> bool {
 pub fn stop_windows_display(at: [u8; 3]) -> bool {
     windows_display(at, 1) == 0
 }
+/// True if the desktop is on this PCI function.
+pub fn windows_display_owner(at: [u8; 3]) -> bool {
+    windows_display(at, 2) == 1
+}
+/// The firmware handoff has left no confirmed picture.
+pub fn windows_display_dark() -> bool {
+    windows_display([0; 3], 3) == 1
+}
+/// Boot only. Same privilege and package checks as start_windows_driver.
+pub fn start_boot_display(at: [u8; 3]) -> i32 {
+    windows_display(at, 4) as i32
+}
+/// Whether init should wait for a package on the desktop card.
+pub fn boot_display_package() -> bool {
+    windows_display([0; 3], 6) == 1
+}
+/// Called once by init before sign-in. True requests recovery on the next boot.
+pub fn finish_boot_display() -> bool {
+    windows_display([0; 3], 5) == 1
+}
 fn windows_display([bus, slot, function]: [u8; 3], what: u8) -> u32 {
     let request = [bus, slot, function, what];
     syscall3(SYS_DEVIOCTL, 9, 0x071d, request.as_ptr() as u64) as u32

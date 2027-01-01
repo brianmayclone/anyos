@@ -4,7 +4,7 @@
 //! watched, because nobody would see that its driver hangs. Who may start is
 //! decided by `libdevices`, see `attempts.rs` in libwindrivers.
 use super::{
-    choose, context, hardware_list, images, launch, packages, place, report, serves, unplugged, wddm, bound, Package, Place,
+    choose, context, hardware_list, images, launch, packages, place, report, serves, unplugged, wddm, bound, DisplayPermit, Package, Place,
     PACKAGES, READY, REPORTS, REVISION, RUNNING,
 };
 use crate::{
@@ -60,9 +60,10 @@ const START_MS: u32 = 120_000;
 /// A driver whose thread stands still for this long hangs.
 const STILL_MS: u32 = 10_000;
 /// A driver may need this long to stop its card and to unload itself. That of a large
-/// card took up to seven seconds although no program had used it, and one that is cut off
-/// leaves the card in the middle of something.
-const LEAVE_MS: u32 = 40_000;
+/// card took up to seven seconds although no program had used it. Whoever installs another
+/// driver waits for this. One that is cut off leaves the card in the middle of something, so
+/// the card is reset then: a real one drew right pictures with its next driver after that.
+const LEAVE_MS: u32 = 12_000;
 
 /// A driver that lost the picture twice within this time does not get a third start.
 const AGAIN_MS: u64 = 60_000;
@@ -174,7 +175,7 @@ pub(crate) fn stop(at: Place) -> u32 {
 }
 /// Start the ordered driver of a graphics card now. If the card shows the
 /// desktop, that moves to it, and back if no picture comes.
-pub(super) fn start(p: &PciDevice) -> u32 {
+pub(super) fn start(p: &PciDevice, boot: bool) -> u32 {
     const NONE: u32 = (-19i32) as u32;
     const FAILED: u32 = (-5i32) as u32;
     const KEPT: u32 = (-38i32) as u32;
@@ -201,17 +202,115 @@ pub(super) fn start(p: &PciDevice) -> u32 {
         wddm::forget();
         return 0;
     }
+    if BOOT.recovering() || (boot && !BOOT.open()) || serves(p) || !empty(p) {
+        wddm::forget();
+        return KEPT;
+    }
     if !wddm::desktop::begin(p) {
         wddm::forget();
         report(p, "stored, anyOS cannot show the desktop with this driver yet".into());
         return KEPT;
     }
-    if launch(package, p) && wddm::desktop::wait(p) {
+    let firmware = wddm::desktop::from_firmware();
+    let started = if firmware { launch_firmware(package, p, boot) } else { launch_prepared(package, p) };
+    if started && wddm::desktop::wait(p) {
+        if firmware && (!boot || BOOT.picture()) {
+            wddm::desktop::note_dark(None);
+        }
         wddm::desktop::guard();
         return 0;
     }
+    if firmware && boot && BOOT.recovering() {
+        BOOT.failed();
+        crate::serial_println!("NT display: no picture from the driver, standard display on next boot");
+    }
     return_desktop(p);
     FAILED
+}
+static BOOT: wddm::desktop::handoff::Boot = wddm::desktop::handoff::Boot::new();
+
+pub(crate) fn finish_boot() -> bool {
+    BOOT.finish_after(|| {
+        // Allow for PCIe reset and the first-picture wait. Even a stuck
+        // driver or a lost service cannot hold sign-in indefinitely.
+        context::within(wddm::desktop::FIRST_MS + 2_000, || !BOOT.in_progress());
+    })
+}
+pub(crate) fn boot_package() -> bool {
+    if !READY.load(Ordering::Acquire) || crate::boot::NO_DISPLAY_DRIVERS.load(Ordering::Relaxed) {
+        return false;
+    }
+    let devices = hardware_list();
+    packages().iter().any(|k| k.class == "display" && devices.iter().any(|p| {
+        p.class_code == 3 && k.ids.contains(&(p.vendor_id, p.device_id)) && wddm::desktop::on(p)
+    }))
+}
+pub(crate) fn dark() -> bool {
+    wddm::desktop::dark()
+}
+pub(crate) fn shows(at: Place) -> bool {
+    hardware_list().iter().any(|p| p.class_code == 3 && place(p) == at && wddm::desktop::on(p))
+}
+
+/// DISPLAYS serializes ownership. Do not lose the old picture to a
+/// missing driver file, unresolved import or failed worker allocation.
+fn launch_firmware(package: Package, p: &PciDevice, boot: bool) -> bool {
+    let permit = alloc::sync::Arc::new(wddm::desktop::handoff::Permit::new(boot.then_some(&BOOT)));
+    if !super::launch_with(package, p, Some(permit.clone())) {
+        return false;
+    }
+    let prepared = context::within(20_000, || permit.ready() || !serves(p)) && permit.ready();
+    let allow = if !prepared || (boot && !BOOT.open()) {
+        crate::serial_println!("NT display: cannot prepare firmware handoff");
+        false
+    } else if !wddm::desktop::record_dark(p) {
+        crate::serial_println!("NT display: recovery record not secured");
+        false
+    } else if boot && !BOOT.begin() {
+        // Login won the race. No reset, no entry, no dark screen.
+        wddm::desktop::note_dark(None);
+        false
+    } else if wddm::desktop::firmware_flr(p) == Some(false) {
+        STUCK.lock().push(place(p));
+        false
+    } else {
+        true
+    };
+    decide(p, &permit, allow && (!boot || BOOT.waiting()))
+}
+/// Loading can take long on a busy computer. The time for the first picture begins after
+/// it, and a driver that was given up never touches the card that another one has again.
+fn launch_prepared(package: Package, p: &PciDevice) -> bool {
+    let permit = alloc::sync::Arc::new(wddm::desktop::handoff::Permit::new(None));
+    if !super::launch_with(package, p, Some(permit.clone())) {
+        return false;
+    }
+    let prepared = context::within(20_000, || permit.ready() || !serves(p)) && permit.ready();
+    if !prepared {
+        crate::serial_println!("NT display: the driver was not loaded in time");
+    }
+    decide(p, &permit, prepared)
+}
+/// Let the loaded driver begin, or end its thread before the first instruction.
+fn decide(p: &PciDevice, permit: &DisplayPermit, allow: bool) -> bool {
+    permit.release(allow);
+    if !allow {
+        // A job is either still queued or in RUNNING under the same lock.
+        // Never let an old worker release the restored firmware binding.
+        let queued = {
+            let mut jobs = super::JOBS.lock();
+            let mine = jobs.iter().position(|(_, _, job)| {
+                job.as_ref().is_some_and(|j| alloc::sync::Arc::ptr_eq(j, permit))
+            });
+            mine.map(|i| jobs.remove(i))
+        };
+        if queued.is_some() {
+            crate::drivers::hal::unregister_pci_binding(p);
+        } else {
+            context::within(1000, || !serves(p));
+        }
+    }
+    allow
 }
 static WATCHED: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
 /// Without it nobody would notice that the driver hangs, for example in the one
@@ -354,7 +453,7 @@ fn once_more(p: &PciDevice) -> bool {
         return false;
     };
     wddm::desktop::begin_again();
-    if launch(package, p) && wddm::desktop::wait(p) {
+    if launch_prepared(package, p) && wddm::desktop::wait(p) {
         wddm::desktop::note_dark(None);
         wddm::desktop::guard();
         return true;
@@ -381,9 +480,9 @@ pub(super) fn return_desktop(p: &PciDevice) {
         let empty = emptied(p, domain);
         free &= empty;
         let kept = wddm::desktop::untouched(p);
-        let reset = !kept && pci::reset(p, context::pause);
+        let reset = !kept && !stuck(p) && pci::reset(p, context::pause);
         let touched = wddm::desktop::touched(p);
-        if (!kept || touched) && (!reset || !empty) {
+        if !stuck(p) && (!kept || touched) && (!reset || !empty) {
             pci::bus_master(p, false);
         }
         if let Some(domain) = domain {
@@ -395,7 +494,7 @@ pub(super) fn return_desktop(p: &PciDevice) {
         // Before the next try, which may take half a minute: somebody may press the power
         // button meanwhile, and the next start must not go dark again.
         wddm::desktop::note_dark(Some(p));
-        if free && !untouched && once_more(p) {
+        if free && !untouched && !stuck(p) && !BOOT.recovering() && once_more(p) {
             return;
         }
     }
@@ -404,7 +503,8 @@ pub(super) fn return_desktop(p: &PciDevice) {
     if untouched && wddm::desktop::touched(p) && !stuck(p) {
         STUCK.lock().push(place(p));
     }
-    wddm::desktop::give_back(p, free);
+    let back = wddm::desktop::give_back(p, free);
     let why = why.filter(|w| w != "running" && w != "starting").unwrap_or_else(|| "no picture in time".into());
-    report(p, alloc::format!("stopped, the former driver shows the desktop: {}", why));
+    let status = if back { "the former driver shows the desktop" } else { "no picture, standard display on next boot" };
+    report(p, alloc::format!("stopped, {}: {}", status, why));
 }

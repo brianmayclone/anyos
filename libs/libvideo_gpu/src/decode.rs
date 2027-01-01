@@ -70,11 +70,16 @@ enum Picture {
     Hevc(vk::native::StdVideoDecodeH265PictureInfo),
 }
 
+enum Target<'a> {
+    Compare(&'a [u8]),
+    Nv12(&'a Cell<Option<alloc::vec::Vec<u8>>>),
+}
+
 pub(super) struct Frame<'a> {
     pub report: fn(VideoLimits),
     pub clip: Option<clip::Clip<'a>>,
     pub packet: crate::packet::Packet,
-    pub reference: &'a [u8],
+    target: Target<'a>,
     picture: Picture,
     pub layout: Layout,
     pub pending: Cell<bool>,
@@ -209,7 +214,7 @@ unsafe fn verify(
             report,
             clip,
             packet: idr.packet,
-            reference,
+            target: Target::Compare(reference),
             picture,
             layout,
             pending: Cell::new(false),
@@ -235,14 +240,63 @@ pub unsafe fn verify_dxva_avc(
     reference: &[u8],
     report: fn(VideoLimits),
 ) -> Result<Proof> {
+    if parameters.get(4) != Some(&0) {
+        return Err("diagnostic requires DXVA output surface zero");
+    }
+    let pixels = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or("DXVA extent overflow")?;
+    if pixels.checked_add(pixels / 2) != Some(reference.len()) {
+        return Err("wrong IDR reference length");
+    }
+    let decoded = decode_dxva_avc(
+        entry, vendor, device, parameters, matrix, bytes, controls, level_idc, width, height,
+        report,
+    )?;
+    decoded.verify(reference)
+}
+
+/// Owned NV12 after successful fence, query and staging readback. The
+/// destination layer in DXVA is independent of the private Vulkan DPB.
+pub struct Nv12Frame {
+    pub layer: u8,
+    pub sequence: crate::sequence::Sequence,
+    pub bytes: alloc::vec::Vec<u8>,
+    proof: Proof,
+}
+
+impl Nv12Frame {
+    fn verify(mut self, reference: &[u8]) -> Result<Proof> {
+        self.proof.samples = Layout::new(&self.sequence)?
+            .compare(&self.bytes, reference)
+            .map_err(|_| "readback pixel mismatch")?;
+        Ok(self.proof)
+    }
+}
+
+/// Decode one AVC High reference IDR without requiring a reference image.
+/// # Safety
+/// Use only trusted DXVA short buffers and a live Vulkan loader in an
+/// isolated process. Exit after the operation even on uncertain completion.
+pub unsafe fn decode_dxva_avc(
+    entry: &ash::Entry,
+    vendor: u32,
+    device: u32,
+    parameters: &[u8],
+    matrix: &[u8],
+    bytes: &[u8],
+    controls: &[u8],
+    level_idc: u32,
+    width: u32,
+    height: u32,
+    report: fn(VideoLimits),
+) -> Result<Nv12Frame> {
     let idr = crate::sequence::DxvaAvcIdr::parse(
         parameters, matrix, bytes, controls, level_idc, width, height, 1,
     )?;
-    if parameters[4] != 0 {
-        return Err("diagnostic requires DXVA output surface zero");
-    }
     let seq = idr.parameters.sequence;
-    verify_picture(
+    let output = Cell::new(None);
+    let proof = verify_picture(
         entry,
         vendor,
         device,
@@ -252,12 +306,18 @@ pub unsafe fn verify_dxva_avc(
             report,
             clip: None,
             packet: idr.packet,
-            reference,
+            target: Target::Nv12(&output),
             picture: Picture::Avc(idr.picture),
             layout: Layout::new(&seq)?,
             pending: Cell::new(false),
         },
-    )
+    )?;
+    Ok(Nv12Frame {
+        layer: parameters[4],
+        sequence: seq,
+        bytes: output.take().ok_or("missing NV12 readback")?,
+        proof,
+    })
 }
 
 unsafe fn verify_picture(
@@ -273,8 +333,10 @@ unsafe fn verify_picture(
     let samples = (pixels + pixels / 2)
         .checked_mul(frame.clip.as_ref().map_or(1, |c| c.order.len()))
         .ok_or("reference sample count overflow")?;
-    if frame.reference.len() != samples * if seq.bit_depth == 10 { 2 } else { 1 } {
-        return Err("wrong IDR reference length");
+    if let Target::Compare(reference) = frame.target {
+        if reference.len() != samples * if seq.bit_depth == 10 { 2 } else { 1 } {
+            return Err("wrong IDR reference length");
+        }
     }
     let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
     unsafe {
@@ -354,7 +416,11 @@ unsafe fn verify_picture(
                     name,
                     vendor: properties.vendor_id,
                     device: properties.device_id,
-                    samples,
+                    samples: if matches!(frame.target, Target::Compare(_)) {
+                        samples
+                    } else {
+                        0
+                    },
                 })
             });
         if !frame.pending.get() {
@@ -530,7 +596,23 @@ impl Frame<'_> {
                 &mut None,
                 "decoder rejected IDR",
             )?;
-            staging.compare(&self.layout, self.reference)?;
+            match self.target {
+                Target::Compare(reference) => {
+                    staging.compare(&self.layout, reference)?;
+                }
+                Target::Nv12(output) => {
+                    let mut data = alloc::vec::Vec::new();
+                    data.try_reserve_exact(self.layout.len())
+                        .map_err(|_| "NV12 allocation failed")?;
+                    data.resize(self.layout.len(), 0);
+                    staging.read(|planes| {
+                        self.layout
+                            .copy_nv12(planes, &mut data)
+                            .map_err(|_| "invalid NV12 surface")
+                    })?;
+                    output.set(Some(data));
+                }
+            }
             Ok(())
         })();
         if self.pending.get() {

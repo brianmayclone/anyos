@@ -23,6 +23,9 @@ const SURFACE: &[u32] = &[];
 // Shared by all regions and lenses of one frame. While a late card is
 // draining its single request, the desktop never waits for it again.
 const FRAME_MS: u32 = 150;
+/// The first frame after a late one. All its textures are uploaded again, so it takes longer
+/// still. With the usual time a card that is busy would never finish one.
+const AFTER_LATE_MS: u32 = 600;
 const STALL_MS: u32 = 2000;
 const RECHECK_MS: u32 = 30_000;
 const MAX_RECHECKS: u8 = 3;
@@ -199,12 +202,22 @@ fn probe() {
 
 pub(super) struct Client {
     link: Arc<Link>,
+    /// What this frame got, and what is left of it
+    given: u32,
     remaining: u32,
+    /// After a late reply, until a whole frame was in time: when the last picture has to go
+    late_until: Option<u32>,
+    /// Whether this frame had a reply in time
+    answered: bool,
 }
 
 impl Client {
     fn begin(&mut self) {
-        self.remaining = FRAME_MS;
+        if core::mem::take(&mut self.answered) {
+            self.late_until = None;
+        }
+        self.given = if self.late_until.is_some() { AFTER_LATE_MS } else { FRAME_MS };
+        self.remaining = self.given;
     }
 
     fn call(&mut self, job: Job) -> Option<Vec<u32>> {
@@ -213,7 +226,17 @@ impl Client {
         if link.stopped.load(Ordering::Acquire) {
             return None;
         }
-        let already_waited = FRAME_MS - self.remaining;
+        let already_waited = self.given - self.remaining;
+        if let Some(end) = self.late_until {
+            self.remaining = self.remaining.min((end.wrapping_sub(start) as i32).max(0) as u32);
+            if self.remaining == 0 {
+                // Nothing was sent, so there is no reply to wait for.
+                if link.stop() {
+                    link.timed_out.store(true, Ordering::Release);
+                }
+                return None;
+            }
+        }
         if self.remaining > 0 {
             link.request.put(job);
             link.wake(link.worker);
@@ -234,6 +257,7 @@ impl Client {
                         link.reply.put((completed, pixels));
                         break;
                     }
+                    self.answered = true;
                     return Some(pixels);
                 }
                 link.wait(link.desktop, self.remaining - elapsed);
@@ -442,10 +466,11 @@ impl Discovery {
                         } else {
                             anyos_std::println!("compositor: Vulkan 2D pixel test passed");
                         }
-                        let client = Client {
-                            link: link.clone(),
-                            remaining: FRAME_MS,
-                        };
+                        // The last picture stays for STALL_MS in all, however often a card is late.
+                        let since = self.held_since.unwrap_or(link.sent_at.load(Ordering::Relaxed));
+                        let late_until = late.then(|| since.wrapping_add(STALL_MS));
+                        let mut client = Client { link: link.clone(), given: 0, remaining: 0, late_until, answered: false };
+                        client.begin();
                         return Some(Some(Renderer::worker(client)));
                     }
                 }

@@ -100,6 +100,26 @@ impl Layout {
         ]
     }
 
+    /// Copy the visible NV12 samples at their coded positions. Never expose
+    /// decoder padding outside the crop to a consumer of the output texture.
+    pub fn copy_nv12(&self, planes: &[u8], output: &mut [u8]) -> Result<(), Error> {
+        if self.bytes != 1 || planes.len() != self.total || output.len() != self.total {
+            return Err(Error::PlaneSize);
+        }
+        let s = &self.seq;
+        let pitch = s.coded_width as usize;
+        output.fill(0);
+        for (base, div) in [(0, 1), (self.luma, 2)] {
+            let start = base + (s.top / div) as usize * pitch + s.left as usize;
+            for y in 0..(s.height / div) as usize {
+                let row = start + y * pitch;
+                let range = row..row + s.width as usize;
+                output[range.clone()].copy_from_slice(&planes[range]);
+            }
+        }
+        Ok(())
+    }
+
     /// Return the number of matching component samples, or the first
     /// difference in visible component coordinates. P010 stores its ten
     /// significant bits at the high end, yuv420p10le at the low end.

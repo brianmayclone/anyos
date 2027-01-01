@@ -1,6 +1,50 @@
+--- a/src/gallium/drivers/zink/zink_batch.c
++++ b/src/gallium/drivers/zink/zink_batch.c
+@@ -840,8 +840,14 @@
+       ctx->swapchain = NULL;
+    }
+ 
+-   if (screen->device_lost)
++   if (screen->device_lost) {
++      /* nobody submits this any more, so nobody may wait for that */
++      mtx_lock(&bs->usage.mtx);
++      bs->usage.unflushed = false;
++      cnd_broadcast(&bs->usage.flush);
++      mtx_unlock(&bs->usage.mtx);
+       return;
++   }
+ 
+    if (ctx->tc) {
+       set_foreach(&bs->active_queries, entry)
+@@ -1129,6 +1135,8 @@
+ {
+    if (!zink_batch_usage_exists(u))
+       return;
++   if (zink_screen(ctx->base.screen)->device_lost)
++      return;
+    if (zink_batch_usage_is_unflushed(u)) {
+       if (likely(u == &ctx->bs->usage))
+          ctx->base.flush(&ctx->base, NULL, PIPE_FLUSH_HINT_FINISH);
 --- a/src/gallium/drivers/zink/zink_context.c
 +++ b/src/gallium/drivers/zink/zink_context.c
-@@ -5278,6 +5278,10 @@
+@@ -3589,6 +3589,8 @@
+       ctx->rp_tc_info_updated = true;
+    }
+    util_queue_fence_signal(&ctx->flush_fence);
++   /* before the next draw, which would find no memory */
++   check_device_lost(ctx);
+ }
+ 
+ void
+@@ -4123,6 +4125,7 @@
+       pctx->flush(pctx, NULL, PIPE_FLUSH_HINT_FINISH);
+    if (ctx->last_batch_state)
+       stall(ctx);
++   check_device_lost(ctx);
+ }
+ 
+ void
+@@ -5278,6 +5281,10 @@
     bool is_robust = (flags & PIPE_CONTEXT_ROBUST_BUFFER_ACCESS) > 0;
     if (!ctx)
        goto fail;
@@ -167,3 +211,26 @@
     if (!screen) {
        winsys->destroy(winsys);
        return NULL;
+--- a/src/mesa/state_tracker/st_atom_array.cpp
++++ b/src/mesa/state_tracker/st_atom_array.cpp
+@@ -319,6 +319,9 @@
+       u_upload_alloc(uploader, 0, max_size, 16,
+                      &vbuffer[bufidx].buffer_offset,
+                      &vbuffer[bufidx].buffer.resource, (void**)&ptr);
++      uint8_t nowhere[2 * VERT_ATTRIB_MAX * 16];
++      if (!ptr) /* the card is gone, nothing is drawn with this */
++         ptr = nowhere;
+       uint8_t *cursor = ptr;
+ 
+       if (FILL_TC_SET_VB) {
+--- a/src/mesa/state_tracker/st_atom_constbuf.c
++++ b/src/mesa/state_tracker/st_atom_constbuf.c
+@@ -132,6 +132,8 @@
+           */
+          u_upload_alloc(pipe->const_uploader, 0, paramBytes + 12,
+             alignment, &cb.buffer_offset, &cb.buffer, (void**)&ptr);
++         if (!ptr) /* the card is gone */
++            return;
+ 
+          int uniform_bytes = params->UniformBytes;
+          if (uniform_bytes)

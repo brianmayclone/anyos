@@ -94,16 +94,16 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
         instance & service::MARK != 0
     };
     match (op, instance) {
-        (CAPS, 0) if in_service && [a, b, c] == [0, 0, CARD_GENERATION] => service::card_generation(),
+        (CAPS, 0) if in_service && [a, b, c] == [0, 0, CARD_GENERATION] => service_start::generation(),
         (CAPS, 0) if in_service && b == service::CAPS_BYTES as u64 && matches!(c, 0 | ONLY_A_CARD) => match
-            (if c == 0 { service_start::ready() } else { service_start::on_a_card() }).then(service::caps).flatten()
+            (if c == 0 { service_start::ready() } else { service_start::on_a_card() }).and_then(service::caps)
         {
             Some(caps) if c == ONLY_A_CARD && caps[CPU_DRIVER..CPU_DRIVER + 4] == 1u32.to_le_bytes() => 0,
             Some(caps) if helpers::copy_to_user_bytes(a, &caps, caps.len()) => b,
             _ => 0,
         },
         (OPEN, 0) if in_service && [a, b, c] == [0; 3] => {
-            (service_start::ready() && service_start::room()).then(service::open).flatten().unwrap_or(0) as u64
+            service_start::told().filter(|_| service_start::room()).and_then(service::open).unwrap_or(0) as u64
         }
         (CLOSE, 1..) if in_service && [a, b, c] == [0; 3] => service::close(instance) as u64,
         (CAPS, 0) if !in_service && b == 256 && matches!(c, 0 | ONLY_A_CARD) => handlers::sys_gpu_3d_query(6, a, b) as u64,

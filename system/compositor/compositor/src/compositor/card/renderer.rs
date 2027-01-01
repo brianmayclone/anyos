@@ -1,5 +1,7 @@
 //! Keep the native path synchronous. Vulkan jobs own all their input so that
 //! a late driver cannot touch a layer or the back buffer after a timeout.
+#[cfg(feature = "desktop-proof")]
+use crate::compositor::cost;
 use super::Client;
 use crate::compositor::glass::GraphicsProgram;
 use alloc::vec::Vec;
@@ -293,6 +295,8 @@ impl Context {
     }
 
     fn apply(&mut self, change: Change) -> Option<()> {
+        #[cfg(feature = "desktop-proof")]
+        match &change { Change::Upload(..) => &cost::UPLOADS, Change::Release(..) => &cost::RELEASES, _ => &cost::PATCHES }.add(1);
         match change {
             Change::Upload(key, w, h, pixels) => {
                 if self.textures.iter().any(|t| t.key == key) {
@@ -348,6 +352,10 @@ impl Context {
     }
 
     pub(super) fn execute(&mut self, job: Job) -> Option<Vec<u32>> {
+        #[cfg(feature = "desktop-proof")]
+        let _worker = cost::WORK_MS.start();
+        #[cfg(feature = "desktop-proof")]
+        let _filter = (!matches!(&job, Job::Surface { .. })).then(|| { cost::FILTERS.add(1); cost::FILTER_MS.start() });
         match job {
             Job::Surface {
                 size: (w, h),
@@ -359,9 +367,13 @@ impl Context {
                 let mut out = Vec::new();
                 out.try_reserve_exact(n).ok()?;
                 out.resize(n, 0);
+                #[cfg(feature = "desktop-proof")]
+                let apply = cost::APPLY_MS.start();
                 for change in changes {
                     self.apply(change)?;
                 }
+                #[cfg(feature = "desktop-proof")]
+                drop(apply);
                 for strip in &mut strips {
                     strip.texture = self
                         .textures
@@ -369,7 +381,13 @@ impl Context {
                         .find(|t| t.key == strip.texture)?
                         .handle;
                 }
+                #[cfg(feature = "desktop-proof")]
+                let resize = cost::RESIZE_MS.start();
                 self.device.resize(w, h).then_some(())?;
+                #[cfg(feature = "desktop-proof")]
+                drop(resize);
+                #[cfg(feature = "desktop-proof")]
+                let _draw = cost::DRAW_MS.start();
                 self.device
                     .render(&strips, &vertices, &mut out)
                     .then_some(out)

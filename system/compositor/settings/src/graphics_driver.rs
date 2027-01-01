@@ -8,10 +8,10 @@ use libanyui_client as ui;
 use libdevices::{about::{self, About}, date, display, icons, model};
 use ui::Widget;
 
-const W: u32 = 460;
+pub(crate) const W: u32 = 460;
 /// Left edge of the texts, beside the picture
-const X: u32 = 88;
-const LINE: u32 = 16;
+pub(crate) const X: u32 = 88;
+pub(crate) const LINE: u32 = 16;
 const ROW: u32 = 24;
 /// Another driver has the card until then, see `driverctl graphics-use`.
 const RESTART: u32 = 3;
@@ -149,7 +149,7 @@ fn open(card: Card) {
 }
 
 /// Lines of a text that fit into this width
-fn wrapped(text: &str, width: u32) -> (String, u32) {
+pub(crate) fn wrapped(text: &str, width: u32) -> (String, u32) {
     let (mut all, mut line, mut lines) = (String::new(), String::new(), 1);
     for word in text.split(' ') {
         let longer = if line.is_empty() { word.into() } else { format!("{line} {word}") };
@@ -208,8 +208,7 @@ fn show(title: &str, texts: &[&'static str], refuse: &'static str, accept: Optio
 fn ask() {
     let texts = [
         "This driver did not work before.",
-        "The screen may turn black for a moment.",
-        "If it stays dark, turn the computer off and on again. The previous display then comes back.",
+        "The screen turns dark for a moment. If it stays dark, anyOS restarts with the previous display.",
     ];
     show("Try the graphics driver again?", &texts, "Cancel", Some("Try again"));
 }
@@ -228,7 +227,7 @@ fn start() {
     }
     d.tool = Some(tool);
     d.details.set_expanded(false);
-    show("Testing the graphics driver", &["If the screen stays dark, turn the computer off and on again."], "Close", None);
+    show("Testing the graphics driver", &["If the screen stays dark, anyOS restarts with the previous display."], "Close", None);
 }
 fn poll() {
     let Some(d) = dialog() else { return };

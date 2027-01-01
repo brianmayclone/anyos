@@ -541,6 +541,16 @@ impl Desktop {
                 self.focus_app(cmd[1]);
                 None
             }
+            // Everybody can send this, so the kernel says whether root wants it.
+            proto::CMD_ASK_CLOSE if !anyos_std::process::take_close_all() => None,
+            proto::CMD_ASK_CLOSE => {
+                let fixed = WIN_FLAG_NO_CLOSE | WIN_FLAG_DESKTOP | WIN_FLAG_BORDERLESS;
+                let open: Vec<u32> = self.windows.iter().filter(|w| w.flags & fixed == 0).map(|w| w.id).collect();
+                for id in open {
+                    self.push_event(id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
+                }
+                None
+            }
             proto::CMD_HIDE_BY_TID => {
                 self.hide_app(cmd[1]);
                 None
@@ -782,6 +792,7 @@ impl Desktop {
                 let char_val = cmd[2];
                 let is_down = cmd[3] != 0;
                 let mods = cmd[4];
+                self.note_use();
                 self.inject_key_event(scancode, char_val, mods, is_down);
                 None
             }
@@ -801,6 +812,7 @@ impl Desktop {
                 let y = cmd[2] as i32;
                 let buttons = cmd[3] as u8;
                 let is_virtual = cmd[4] != 0;
+                self.note_use();
                 if is_virtual {
                     self.inject_pointer_event_virtual(x, y, buttons);
                 } else {

@@ -295,6 +295,9 @@ impl<'a> Clip<'a> {
         alignment: u64,
         resources: VideoResources,
     ) -> Result<()> {
+        let super::Target::Compare(reference) = frame.target else {
+            return Err("clip requires a reference");
+        };
         // One initial-state buffer per picture, all released with the pool.
         let commands = device
             .allocate_command_buffers(
@@ -306,7 +309,7 @@ impl<'a> Clip<'a> {
             .map_err(|_| "clip command allocation failed")?;
         let Parameters::Hevc(triple) = self.parameters else {
             let mut comparison =
-                AvcComparison::new(device, memory, &frame.layout, self.order, frame.reference)?;
+                AvcComparison::new(device, memory, &frame.layout, self.order, reference)?;
             walk_avc(self.config, self.samples, alignment, |index, plan| {
                 input.write(&plan.packet)?;
                 let result = comparison.execute(instance, queue, commands[index], &resources, plan);
@@ -322,7 +325,7 @@ impl<'a> Clip<'a> {
         let mut stream = HevcStream::new(self.config)?;
         let mut planner = HevcOrder::new(triple);
         let mut comparison =
-            HevcComparison::new(device, memory, &frame.layout, self.order, frame.reference)?;
+            HevcComparison::new(device, memory, &frame.layout, self.order, reference)?;
         for (index, sample) in self.samples.iter().enumerate() {
             let unit = stream.push(sample, alignment)?;
             let plan = planner.plan(&unit, index as u64, |_| {})?;

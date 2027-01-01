@@ -34,6 +34,9 @@ const _: () = assert!(core::mem::size_of::<AdapterInfo>() == 44);
 /// The user's card for programs that start to draw, `pack`ed, or zero for the
 /// automatic choice. Only the compositor may set it.
 pub const PREFER: u32 = 12;
+/// For `PREFER` instead of a card: the one that shares the memory of the processor, or the faster one
+pub const SAVING: u64 = 1;
+pub const PERFORMANCE: u64 = 2;
 const CHOSEN: u64 = 1 << 63;
 
 pub const fn pack(bdf: u16, vendor: u16, device: u16) -> u64 {
@@ -45,6 +48,73 @@ pub const fn unpack(wanted: u64) -> Option<(u16, u16, u16)> {
         return None;
     }
     Some((wanted as u16, (wanted >> 16) as u16, (wanted >> 32) as u16))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Kind {
+    /// Shares the memory of the processor.
+    Integrated,
+    /// Of a virtual machine, or unknown.
+    Other,
+    /// Has memory of its own.
+    Discrete,
+}
+
+/// Graphics inside AMD processors. They sit behind a bridge like a separate
+/// card, so only the number tells them apart.
+const AMD_INTEGRATED: [core::ops::RangeInclusive<u16>; 20] = [
+    0x1304..=0x131d, // Kaveri
+    0x13c0..=0x13c0, // Granite Ridge
+    0x1506..=0x1506, // Mendocino
+    0x150e..=0x150e, // Strix Point
+    0x1586..=0x1586, // Strix Halo
+    0x15bf..=0x15bf, // Phoenix
+    0x15c8..=0x15c8, // Phoenix 2
+    0x15d8..=0x15d8, // Picasso, Raven 2
+    0x15dd..=0x15dd, // Raven
+    0x15e7..=0x15e7, // Barcelo
+    0x1114..=0x1114, // Krackan
+    0x1636..=0x1636, // Renoir
+    0x1638..=0x1638, // Cezanne
+    0x163f..=0x163f, // Van Gogh
+    0x164c..=0x164e, // Lucienne, Rembrandt, Raphael
+    0x1681..=0x1681, // Rembrandt
+    0x1900..=0x1901, // Hawk Point
+    0x9830..=0x985f, // Kabini, Mullins
+    0x9870..=0x9877, // Carrizo
+    0x98e4..=0x98e4, // Stoney
+];
+
+/// Intel's own graphics are always on the first bus, its cards never.
+pub fn kind(bdf: u16, vendor: u16, device: u16) -> Kind {
+    match vendor {
+        0x8086 if bdf >> 8 == 0 => Kind::Integrated,
+        0x8086 | 0x10de => Kind::Discrete,
+        0x1002 if bdf >> 8 == 0 || AMD_INTEGRATED.iter().any(|r| r.contains(&device)) => Kind::Integrated,
+        0x1002 => Kind::Discrete,
+        _ => Kind::Other,
+    }
+}
+
+/// What a program finds here at its start counts for it and all it starts, instead of
+/// the choice for all programs.
+pub const PROGRAM_KEY: &str = "ANYOS_GRAPHICS";
+/// The value for one of the two choices that a single program can have
+pub fn program_word(wanted: u64) -> Option<&'static str> {
+    match wanted {
+        SAVING => Some("saving"),
+        PERFORMANCE => Some("performance"),
+        _ => None,
+    }
+}
+/// The choices for single programs as the user's profile keeps them, a line for each:
+/// the choice, a space and the path of the `.app`. Lines that say nothing are left out.
+pub fn choices(text: &str) -> impl Iterator<Item = (u64, &str)> {
+    text.lines().filter_map(|line| {
+        let (wanted, path) = line.split_once(' ')?;
+        let wanted = wanted.parse().ok().filter(|w| program_word(*w).is_some())?;
+        path.starts_with('/').then_some((wanted, path))
+    })
 }
 
 pub const STATS: u32 = 10;
