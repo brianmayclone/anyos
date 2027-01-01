@@ -23,9 +23,9 @@ use libpdfwrite::layout::{self, Glyph};
 use libpdfwrite::layout::Sheet;
 
 /// The fonts of the system in the order in which a letter is looked for:
-/// JetBrains Mono, then Inter.
+/// JetBrains Mono, then Inter, DejaVu and the one for Chinese and Japanese.
 #[cfg(not(feature = "host"))]
-const FONTS: [u32; 2] = [4, 0];
+const FONTS: [u32; 4] = [4, 0, 6, 8];
 #[cfg(not(feature = "host"))]
 const TEXT_SIZE: f64 = 10.;
 /// Pictures are made smaller than this, about 240 pixels to the inch on A4.
@@ -139,17 +139,29 @@ pub fn text(title: &str, text: &str, tab: usize, options: &PrintOptions) -> Opti
     if !libfont_client::init() {
         return None;
     }
+    let emoji = |c: char| {
+        let picture = coloured(FONTS[0], c)?;
+        let width = libfont_client::measure_fine(FONTS[0], 100, c.encode_utf8(&mut [0; 4])).0;
+        Some(Glyph { advance: width as f64 / 25600., path: Vec::new(), picture: Some(picture) })
+    };
     let glyph = |c: char| FONTS.iter().find_map(|font| outline(*font, c));
     // A letter that no font has shows as an empty place.
-    let blank = Glyph { advance: outline(FONTS[0], ' ').map_or(0.6, |g| g.advance), path: Vec::new() };
+    let blank = Glyph { advance: outline(FONTS[0], ' ').map_or(0.6, |g| g.advance), path: Vec::new(), picture: None };
+    // Joiners and the selectors of emoji show nothing.
+    let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}');
     layout::text_pages(title, text, TEXT_SIZE, tab, &sheet(options), |c| {
-        if c.is_control() { blank.clone() } else { glyph(c).or_else(|| glyph('\u{fffd}')).unwrap_or_else(|| blank.clone()) }
+        if hidden(c) { Glyph::default() } else if c.is_control() { blank.clone() } else { emoji(c).or_else(|| glyph(c)).or_else(|| glyph('\u{fffd}')).unwrap_or_else(|| blank.clone()) }
     })
 }
 fn outline(font: u32, c: char) -> Option<Glyph> {
     let outline = libfont_client::outline(font, c)?;
     let scale = 1. / outline.units_per_em as f64;
-    Some(Glyph { advance: outline.advance as f64 * scale, path: layout::truetype(&outline.points, scale) })
+    Some(Glyph { advance: outline.advance as f64 * scale, path: layout::truetype(&outline.points, scale), picture: None })
+}
+/// A letter that is a picture in the font of the system, as emoji are.
+fn coloured(font: u32, c: char) -> Option<(libpdfwrite::Picture, libpdfwrite::Rect)> {
+    let c = libfont_client::coloured(font, c, false)?;
+    Some((libpdfwrite::Picture { width: c.width, height: c.height, pixels: c.pixels.into(), stencil: false }, c.area))
 }
 
 /// One page with a picture of `0xAARRGGBB` pixels.
