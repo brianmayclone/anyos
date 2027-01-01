@@ -89,6 +89,14 @@ class MetalTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verify(wrong, app=True)
 
+    def test_kernel_timestamp_after_success(self):
+        name = f"Virtio-GPU Venus ({RTX})"
+        data = service(RTX, "nvoglv64.dll") + report(name).rstrip()
+        self.assertEqual(verify(data + b"[42287] [exfat-commit] message\n"), (name, 215))
+        for suffix in (b"1[42287]", b"[]", b"[42x]", b" [42287]", b"[42287", b"error"):
+            with self.assertRaises(RuntimeError):
+                verify(data + suffix)
+
     def test_one_correct_probe_report(self):
         data = service(RTX, "nvoglv64.dll")
         line = report(f"Virtio-GPU Venus ({RTX})")

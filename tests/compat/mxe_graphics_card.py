@@ -17,7 +17,7 @@ from linux_graphics_card import PROCESSOR, WORKER, device_name, frame, changed
 from run import check
 
 PROBES = {"x86_64": "/Users/Shared/mi", "arm64": "/Users/Shared/ma"}
-REPORT = re.compile(r'^MXE_CARD name="([^"\r\n]+)" pixel=ff0000ff compute=966 elapsed_us=([1-9]\d*) failures=0\r?$', re.M)
+REPORT = re.compile(r'^MXE_CARD name="([^"\r\n]+)" pixel=ff0000ff compute=966 elapsed_us=([1-9]\d*) failures=0(?=\r?$|\[[0-9]+\])', re.M)
 
 
 def files(folder, local=False):
