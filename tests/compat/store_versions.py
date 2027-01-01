@@ -4,6 +4,7 @@
 Use --base build/common-base/clean --nvme --output build/store-versions.
 Requires Pillow. Only the disposable overlay receives synthetic apkg records.
 """
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -44,6 +45,67 @@ def fixture(work):
     return [(index, "/System/etc/apkg/index.json"), (installed, "/System/etc/apkg/installed.json")]
 
 
+# Visually checked English 1024x768 guest. Match the label and number
+# independently, ignoring small differences in antialiasing and colour.
+LABELS = {
+    "Installed": "2bcce4efad77cb82c741871927cd0bf235d8ed2ceecbd5a1e3502a7854137f93",
+    "Available": "40cb31b5ba2c864c2db9bbffcf80d7efaca2c9dfac0f0048610e64f0d652181f",
+}
+NUMBERS = {
+    "0.0.0": (
+        ".####.......####........####.",
+        "##..##.....##..##......#...#.",
+        "#....#.....##...##....##...##",
+        "#....##....#....##....##....#",
+        "#....##....#....##....##....#",
+        "#....#.....#....##....##....#",
+        "#....#.....##...##....##...##",
+        "##..##..#...#..##...#..##..#.",
+        ".####...##..####...##...###..",
+    ),
+    "2.0.0": (
+        ".####.......####........####.",
+        "##..##.....##..##......##..##",
+        "....##.....##...##.....#....#",
+        "....##.....#....##....##....#",
+        "...##......#....##....##....#",
+        "..##.......#....##....##....#",
+        ".##........##...##.....#....#",
+        "##......#...#..##...#..##..##",
+        "######..##..####...##...####.",
+    ),
+    "3.0.0": (
+        ".####.......####........####.",
+        "##..##.....##..##......#...#.",
+        ".....#.....##...##....##...##",
+        "....##.....#....##....##....#",
+        "..###......#....##....##....#",
+        "....##.....#....##....##....#",
+        ".....#.....##...##....##...##",
+        "##..##..#...#..##..#...##..#.",
+        ".####...#...####...##...###..",
+    ),
+}
+
+
+def check_version(info, row, expected, label=None):
+    y = 4 + 33 * row
+    stripe = info.crop((0, y, 273, y + 23)).convert("L")
+    if label:
+        mask = stripe.crop((0, 0, 135, 23)).point(lambda c: 255 if c > 90 else 0)
+        check(hashlib.sha256(mask.tobytes()).hexdigest() == LABELS[label], f"expected {label}")
+    value = stripe.crop((135, 0, 273, 23)).point(lambda c: 255 if c > 125 else 0)
+    message = f"expected {label or 'Version'} {expected}"
+    check(value.getbbox() == (104, 7, 133, 16), message)
+    pixels = value.crop(value.getbbox()).tobytes()
+    check(pixels == bytes(255 if c == "#" else 0 for line in NUMBERS[expected] for c in line), message)
+
+
+def check_update(info):
+    check_version(info, 0, "2.0.0", "Installed")
+    check_version(info, 1, "3.0.0", "Available")
+
+
 def exercise(guest, mouse):
     def page(label, x, y):
         mouse((x, y), "left-down", "left-up", (950, 725))
@@ -66,6 +128,10 @@ def exercise(guest, mouse):
     check(info["Aaa"] == info["Aab"], "missing and blank versions differ")
     check(info["Aad"] == info["Aae"], "older catalog replaced the installed version")
     check(info["Aac"] != info["Aad"], "explicit zero and 2.0.0 look identical")
+
+    check_version(info["Aac"], 0, "0.0.0")
+    check_version(info["Aae"], 0, "2.0.0")
+    check_update(info["Aaf"])
 
     # Source moves down by one row for Version, two for Installed + Available.
     def source(name, row):
