@@ -237,6 +237,14 @@ impl Driver for Card {
                 match read(path, 12) {
                     5 => state.1 = (8, 4),
                     0 => state.1 = (0, 0),
+                    3 => {
+                        assert_eq!(state.1, (0, 0), "removed only without a signal");
+                        let (table, topology, paths) = network(a.read());
+                        let (mut count, mut first) = (9u64, 9u64);
+                        assert_eq!((call!(paths, 0, topology, &raw mut count), count), (0, 0), "no path any more");
+                        assert_eq!((call!(paths, 5, topology, &raw mut first), first), (0x401e_034b, 0));
+                        let _ = table;
+                    }
                     other => panic!("flags {other}"),
                 }
             }

@@ -1180,18 +1180,21 @@ fn changes_in_line(test: &mut Test) {
     test.engine.remove_fence(fence);
     test.engine.remove_fence(foreign);
 
-    // The range goes before the change comes. The program is told, all that wait wake up,
-    // and its memory still leaves the page tables before somebody else gets it.
+    // The change cannot be made when its turn comes. The program is told, all that wait wake
+    // up, and its memory still leaves the page tables before somebody else gets it.
     test.add_program();
     let Program { id: c, context, commands } = test.programs.pop().unwrap();
     let z = new(test, c, 0x44);
-    let at = test.engine.reserve(c, 8 * PAGE, (0, 0, 0)).unwrap();
+    let at = test.engine.reserve(c, 4096 * PAGE, (0, 10 << 33, 11 << 33)).unwrap();
     let (fence, _) = test.engine.add_seen_fence(c, 0).unwrap();
-    test.engine.change(c, context, (fence, 1, true), vec![good_for(at, z)]).unwrap();
-    test.engine.unmap(c, at, 8 * PAGE).unwrap();
+    // By then each copy has 2048 pieces.
+    let pieces = Change::Map { at, bytes: 2048 * PAGE, allocation: z, offset: 0, size: PAGE, write: true, execute: false, protection: 0 };
+    let copy = Copy { from: at, at: at + 2048 * PAGE, bytes: 2048 * PAGE };
+    test.engine.change(c, context, (fence, 1, true), vec![pieces]).unwrap();
+    test.engine.change(c, context, (fence, 2, true), vec![copy; 3]).unwrap();
     let seen = test.engine.map(c, z, 0, PAGE, 0, true).unwrap();
     // Work that waits for the change must not come to the card without it.
-    test.engine.push(c, context, Item::Wait { fence, value: 2 }).unwrap();
+    test.engine.push(c, context, Item::Wait { fence, value: 3 }).unwrap();
     unsafe { (test.seen(commands.0, 0) as *mut Line).write(fill(seen)) };
     let job = test.engine.submit(c, context, commands.1, size_of::<Line>() as u32, Vec::new()).unwrap();
     let (mine, other) = ([0; 2].map(|_| Arc::new(Heard::default())), Arc::new(Heard::default()));
@@ -1214,7 +1217,44 @@ fn changes_in_line(test: &mut Test) {
     test.engine.remove_allocation(c, z).unwrap();
     assert!(entries(test) < before, "{seen:#x} still leads to memory that is free");
     test.engine.remove_program(c);
+    addresses_go_first(test);
     changes_have_limits(test);
+}
+
+/// As in Windows: what waits for addresses that are given back is left out, and whoever
+/// gets them next finds nothing of it. The program goes on.
+fn addresses_go_first(test: &mut Test) {
+    use change::Change::{Clear, Copy};
+    test.add_program();
+    let Program { id: c, context, .. } = *test.programs.last().unwrap();
+    let who = test.programs.len() - 1;
+    let z = test.create(c, test.grain(), 1).unwrap();
+    test.engine.want(c, z).unwrap();
+    let limits = (0, 10 << 33, 11 << 33);
+    let (kept, gone) = (test.engine.reserve(c, 8 * PAGE, limits).unwrap(), test.engine.reserve(c, 8 * PAGE, limits).unwrap());
+    let (fence, _) = test.engine.add_seen_fence(c, 0).unwrap();
+    test.engine.change(c, context, (fence, 1, true), vec![good_for(gone, z), good_for(kept, z)]).unwrap();
+    let rest = vec![
+        Copy { from: gone, at: kept + PAGE, bytes: PAGE },
+        Copy { from: kept, at: gone + PAGE, bytes: PAGE },
+        Clear { at: gone, bytes: 8 * PAGE, zero: false },
+        good_for(kept + 2 * PAGE, z),
+    ];
+    test.engine.change(c, context, (fence, 2, true), rest).unwrap();
+    test.engine.unmap(c, gone, 8 * PAGE).unwrap();
+    // Somebody has them again before the turn of the changes comes.
+    assert_eq!(test.engine.reserve(c, 8 * PAGE, (gone, 0, 0)), Ok(gone));
+    test.engine.signal(fence, 1).unwrap();
+    (0..4).for_each(|_| drop(test.engine.poll()));
+    assert!(!test.engine.lost(c), "it has only given back its addresses");
+    assert_eq!(test.engine.fence(fence), Some(3), "all have had their turn");
+    let fill = |b| Line { kind: FILL, count: 1, b, c: 0x66, ..Default::default() };
+    for (at, there) in [(kept, true), (kept + PAGE, false), (kept + 2 * PAGE, true), (gone, false), (gone + PAGE, false)] {
+        let wanted = if there { Outcome::Done } else { Outcome::Fault(at) };
+        assert_eq!(test.draw(who, fill(at)), wanted, "{at:#x}");
+    }
+    test.programs.pop();
+    test.engine.remove_program(c);
 }
 
 /// What a program can take from the driver, the kernel and others with its changes: nothing

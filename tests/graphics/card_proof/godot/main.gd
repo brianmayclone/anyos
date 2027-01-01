@@ -13,6 +13,8 @@ var hold := 3.0
 var wanted := ""
 var show := 0.0
 var showing := false
+var before := 0
+var longest := 0
 var start := 0
 var frames := 0
 var ring := Node3D.new()
@@ -77,6 +79,11 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if showing:
 		frames += 1
+		# The change to the whole screen belongs to the first pictures.
+		var time := Time.get_ticks_usec()
+		if frames == WARM_UP: start = time
+		if frames > WARM_UP: longest = maxi(longest, time - before)
+		before = time
 		ring.rotation.y += delta * 0.6
 	if done: return
 	frames += 1
@@ -109,5 +116,8 @@ func _process(delta: float) -> void:
 		frames = 0
 		showing = true
 		await get_tree().create_timer(show).timeout
-		say("shown: %d pictures in %.1f s, %s" % [frames, show, get_viewport().get_visible_rect().size])
+		var counted := maxi(frames - WARM_UP, 0)
+		var span := maxf((before - start) / 1e6, 0.001)
+		say("shown: %.1f pictures per second, longest picture %d ms, %d in %.1f s, %s" % [counted / span, longest / 1000,
+			counted, span, get_viewport().get_visible_rect().size])
 	get_tree().quit(0 if good else 1)

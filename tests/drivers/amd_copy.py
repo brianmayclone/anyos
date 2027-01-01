@@ -10,6 +10,7 @@ NOP, COPY, WRITE, INDIRECT, FENCE, TRAP, POLL, CONDITION = 0, 1, 2, 4, 5, 6, 8, 
 FILL, TABLE, REGISTER, CACHE = 11, 12, 14, 17
 LENGTH = {COPY: 7, INDIRECT: 6, FENCE: 4, TRAP: 2, CONDITION: 5, FILL: 5, TABLE: 10, REGISTER: 3, CACHE: 5}
 VALID, SYSTEM, LEAF = 1, 2, 1 << 54
+FURTHER = 1 << 56  # an entry of the last table names a table of small pages instead of memory
 ADDRESS = 0xFFFFFFFFF000
 WANTS_MISSING = 0x8000  # GCVM_CONTEXT1_CNTL: an interrupt for a page that is not there
 TABLES = 0x1B  # the unit for addresses, as the sender of an interrupt
@@ -81,22 +82,34 @@ class Engine:
         table, number = context("BASE"), (address >> 12) - context("START")
         if not 0 <= number <= context("END") - context("START"):
             raise Missing(f"address {address:x} is outside the range of space {vmid}")
-        control = card.v.get(card.n.at["GCVM_CONTEXT0_CNTL"] + vmid, 0)
+        control, block = card.v.get(card.n.at["GCVM_CONTEXT0_CNTL"] + vmid, 0), 0
         for level in range(control >> 1 & 3, -1, -1):
             index = number >> 9 * level
             if level != control >> 1 & 3:
                 index &= 511
+            if not level:
+                index >>= block  # each entry stands for that many pages, as a power of two
             if not table & VALID:
                 raise Missing(f"address {address:x} of space {vmid} has no table at level {level}")
             entry = self.physical((table & 0xFFFFFFFFFFC0) + 8 * index, table & SYSTEM, 8)
             table = int.from_bytes(entry, "little")
             if level and table & LEAF:
                 break
+            if level == 1:
+                block = table >> 59
         if not table & VALID:
             raise Missing(f"address {address:x} of space {vmid} is not mapped")
-        size = 4096 << 9 * level
+        size = 4096 << (9 * level or block)
+        if not level and table & FURTHER:
+            index, size = number & (1 << block) - 1, 4096
+            entry = self.physical((table & 0xFFFFFFFFFFC0) + 8 * index, table & SYSTEM, 8)
+            table = int.from_bytes(entry, "little")
+            if not table & VALID:
+                raise Missing(f"address {address:x} of space {vmid} is not mapped")
         within = address & size - 1
-        return (table & ADDRESS & -size) + within, bool(table & SYSTEM), rest
+        # Blocks begin at any page, those of 2 MiB as well: the driver of Windows makes them from
+        # whatever lies together. That the card adds here and does not round is taken from that.
+        return (table & ADDRESS & -4096) + within, bool(table & SYSTEM), rest
 
     def pieces(self, address, size, vmid, write=False):
         while size:

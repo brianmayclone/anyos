@@ -4,10 +4,11 @@
     amd_raphael.py --socket /tmp/gpu.sock [--trace file] [--picture out.png]
 
 Served over the vfio-user protocol, for the driver of AMD for Windows: numbers and
-ranges of the card, its memory, and the list of its parts as Linux shows it. What is
-written to a register can be read again, all others read as zero. Nothing in it works
-yet, so it only shows how far a driver comes with anyOS until the first part has to
-answer. It proves nothing about real hardware.
+ranges of the card, its memory, and the list of its parts as Linux shows it. The
+processors for security, clocks and the picture answer, and the engine for copies works,
+so the driver starts and moves pictures. There is no part that draws and no monitor. The
+order of points within a block is made up, and so is that the card adds to the place of
+a large page and does not round it. It proves nothing about real hardware.
 """
 import argparse
 import collections
@@ -17,8 +18,13 @@ import select
 import socket
 import struct
 import sys
+import time
 
+import amd_raphael_show as show
 import amd_tables
+from amd_raphael_copy import Copies
+from amd_raphael_monitor import Plugged
+from amd_raphael_parts import COMMAND, READY, RUNNING, SHOW_ANSWERED, SHOW_MAIL, Parts
 from dead_card import Card
 from test_board import board
 from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, RESET, SET_IRQS, WRITE, answer
@@ -56,17 +62,19 @@ MORE = [(0x100, 0xB, 1), (0x270, 0x19, 1), (0x2A0, 0xD, 1), (0x2B0, 0xF, 1), (0x
         (0x400, 0x25, 1), (0x410, 0x26, 1)]
 MEMORY_SIZE, BOOT_DONE, LIST_VERSION, INDEX_HIGH = 0xDE3, 0x16061, 0x16A00, 6
 SECURE_SYSTEM = 0x16091
-# What the real card answered to the start of the driver. Only the place of its memory in that of the computer
-# is made up: 2 GiB at 464 GiB.
-SEEN = {0xD35: 0x311C13C0, SECURE_SYSTEM: 0x7C0B01, 0xE20: 3, 0x6A35C // 4: 0x1000,
-        0x6A3B0 // 4: 0x7400, 0x6A3B4 // 4: 0x747F}
+# What the real card answered to the start of the driver. The names are those of Linux. Only the offset, the place
+# of its memory in that of the computer, is made up: 32 GiB.
+MMMC_FB_OFFSET, MMMC_FB_BASE, MMMC_FB_TOP = 0x1A8D7, 0x1A8EC, 0x1A8ED
+HDP_NONSURFACE_BASE = 0xF60  # the same place once more, in steps of 256 bytes
+SEEN = {HDP_NONSURFACE_BASE: 0xF4000000, 0xD35: 0x311C13C0, SECURE_SYSTEM: 0x7C0B01, 0xE20: 3, MMMC_FB_OFFSET: 0x800, MMMC_FB_BASE: 0xF400,
+        MMMC_FB_TOP: 0xF47F}
 # The processor for the clocks: a number of a question goes to MAIL, then ANSWERED is one and RESULT has the answer.
-SEEN_FAR = {0x3B30208: 0x9000B}
+SEEN_FAR = {0x3B30208: 0x9000B, RUNNING: 1}
 MAIL, ANSWERED, RESULT, VERSION = 0x3B10508, 0x58984 // 4, 0x58988 // 4, 0x625400
 FAR_INDEX, FAR_DATA = 0x14, 0x15  # registers of other parts by their address
 
 
-class Raphael(Card):
+class Raphael(Parts, Copies, Card):
     def __init__(self, trace=None, watch=False):
         super().__init__(0x1002, 0x13C0, 0)
         self.ranges, self.trace, self.watch = RANGES, trace, watch
@@ -86,13 +94,15 @@ class Raphael(Card):
         numbered = []
         for ident, version, bases in PARTS:
             numbered.append((ident, sum(p[0] == ident for p in numbered), version, bases))
-        table = amd_tables.parts_list(numbered, SHADERS)
+        table = amd_tables.parts_list(numbered, SHADERS[:22], newer=True)
         self.memory[MEMORY - 65536:MEMORY - 65536 + len(table)] = table
         # What the start of the computer has left: the program that starts the security processor is done.
-        self.v, self.counts = {MEMORY_SIZE: MEMORY // MIB, BOOT_DONE: 1 << 31, LIST_VERSION: 2, ANSWERED: 1,
+        self.v, self.counts = {MEMORY_SIZE: MEMORY // MIB, BOOT_DONE: 1 << 31, LIST_VERSION: 2, ANSWERED: 1, COMMAND: READY, SHOW_ANSWERED: 1,
                   **SEEN}, collections.Counter()
+        self.v.update(show.AT_START)
         self.far = dict(SEEN_FAR)
-        self.ram, self.irq = [], None
+        self.ram, self.irq, self.plugged = [], None, None
+        self.add_engine()
 
     def read(self, at):
         self.counts[at] += 1
@@ -106,7 +116,8 @@ class Raphael(Card):
             value = self.far.get(self.v.get(FAR_INDEX, 0), 0)
             self.note("fr", self.v.get(FAR_INDEX, 0), value)
             return value
-        return self.v.get(at, 0)
+        told = self.plugged.read(at) if self.plugged else None
+        return self.v.get(at, 0) if told is None else told
 
     def write(self, at, value):
         if at in (1, 0xD, 0xF):
@@ -121,17 +132,25 @@ class Raphael(Card):
             place = self.v.get(FAR_INDEX, 0)
             self.note("fw", place, value)
             self.far[place] = value
+            if place == SHOW_MAIL:
+                self.show_asked(value, VERSION)
             if place == MAIL:
                 self.v[ANSWERED] = 1
                 if value == 2:
                     self.v[RESULT] = VERSION
+                self.asked(value, RESULT)
             return None
         self.v[at] = value
+        self.written(at, value)
+        self.copy_written(at, value)
+        show.written(self, at, value)
+        if self.plugged:
+            self.plugged.written(at, value)
         return None
 
     def note(self, kind, at, value):
         if self.trace:
-            print(f"{kind} {at:06x} {value:08x}", file=self.trace)
+            print(f"{kind} {at:06x} {value:08x} {time.monotonic():.4f}", file=self.trace)
 
     def message(self, command, body, fds):
         if command == REGION and struct.unpack_from("<I", body, 8)[0] == 0 and not self.watch:
@@ -175,6 +194,7 @@ class Raphael(Card):
         if region == 2:
             if command == WRITE:
                 self.note("bell", at // 4, int.from_bytes(data[:4], "little"))
+                self.copy_bell(at, int.from_bytes(data, "little"))
             return body[:16] + (bytes(size) if command == READ else b"")
         return super().message(command, body, fds)
 
@@ -186,6 +206,7 @@ def main():
     p.add_argument("--watch", action="store_true", help="also name each access to the memory in the trace, slow")
     p.add_argument("--set", action="append", default=[], metavar="AT:VALUE",
                    help="what a register holds at the start, both in hex, or with c in front a place of the configuration")
+    p.add_argument("--monitor", type=int, metavar="NUMBER", help="a DisplayPort monitor is plugged in at this connector, 0 to 4")
     p.add_argument("--picture", help="not there yet, the card shows nothing")
     args = p.parse_args()
     if os.path.exists(args.socket):
@@ -200,6 +221,8 @@ def main():
             struct.pack_into("<I", card.config, int(at[1:], 16), int(value, 16))
         else:
             card.v[int(at, 16)] = int(value, 16)
+    if args.monitor is not None:
+        card.plugged = Plugged(card, args.monitor)
     connection = listener.accept()[0]
     try:
         while not select.select([connection], [], [])[0] or answer(connection, card):
@@ -208,6 +231,8 @@ def main():
         pass
     if args.trace:
         args.trace.close()
+    if card.engine:
+        print(card.engine.report(), f"{card.sent} interrupts", sep="\n")
     print("most read:", ", ".join(f"{at:x} ({n})" for at, n in card.counts.most_common(16)))
 
 

@@ -53,14 +53,15 @@ def discovery(names):
     return parts_list(found, (4, 5, 0, 4, 16, 1024, 32, 32, 1792, 1024, 512, 32, 16, 32, 64, 1, 2, 4, 4))
 
 
-def parts_list(found, shaders):
+def parts_list(found, shaders, newer=False):
     """`found`: hardware ID, number among those with the same one, version, register bases.
-    `shaders`: the values that describe the 3D part, 19, 22 or 30 by the version of their table"""
+    `shaders`: the values that describe the 3D part, 19, 22 or 30 by the version of their table.
+    `newer`: the fourth form of the list, as cards since 2022 have it, with parts of the same layout"""
     minor = {19: 0, 22: 1, 30: 2}[len(shaders)]
     parts = b"".join(struct.pack("<HBBBBBB", ident, number, len(bases), *version, 0) + struct.pack(f"<{len(bases)}I", *bases)
                      for ident, number, version, bases in found)
-    table = bytearray(struct.pack("<IHHIH", 0x53445049, 1, 0, 0, 1) + bytes(66))
-    start = 12 + 48 + 20  # behind the header with its six tables
+    table = bytearray(struct.pack("<IHHIH", 0x53445049, 4 if newer else 1, 0, 0, 1) + bytes(66))
+    start = 12 + 48 + (0 if newer else 20)  # behind the header with its six tables
     struct.pack_into("<HH", table, 14, 0, start + len(table))
     table += struct.pack("<HH", 0, len(found)) + parts
     struct.pack_into("<H", table, 6, len(table))
@@ -73,7 +74,7 @@ def parts_list(found, shaders):
     struct.pack_into("<HHHH", body, 16, start + len(table) + len(engine), total(off), len(off), 0)
     body += off
     rest = struct.pack("<H", 12 + len(body)) + body  # the checksum covers all behind itself
-    return struct.pack("<IHHH", 0x28211407, 1, 0, total(rest)) + rest
+    return struct.pack("<IHHH", 0x28211407, 1, int(newer), total(rest)) + rest
 
 
 def bios(names, memory):

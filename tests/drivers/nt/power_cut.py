@@ -768,7 +768,7 @@ def named(machine):
 
 def lit(machine):
     """A card with a monitor whose driver never comes back from the plain stop, as that of
-    NVIDIA. It hands the monitor over, and starts again on the same card."""
+    NVIDIA. The output is switched off before, and it starts again on the same card."""
     with machine.start(fresh=True) as guest:
         install(guest, "6")
         for turn in (1, 2):
@@ -777,9 +777,25 @@ def lit(machine):
             machine.until(b"handed over, moved by", 20, turn)
             guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
             machine.until(STOPPED, 20, turn)
-            linux_gui.check(machine.count(b"gives the picture back with 0x0") == turn, "the monitor was not handed over")
+            linux_gui.check(machine.count(b"the monitor sleeps 0x0") == turn, "the monitor was not put to sleep")
             linux_gui.check(not machine.count(CUT_OFF), "the driver was cut off")
     print("PASS lit: stopped with its monitor", flush=True)
+
+
+def messages(machine):
+    """A driver turns the message interrupts of its card off, or a reset of the card does.
+    The system keeps them, and sets them again."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "7")
+        guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
+        machine.until(DRAWS, 60)
+        machine.until(b"to the switches of its messages", 5)
+        machine.until(b"messages of the card set again", 10)
+        time.sleep(3)
+        linux_gui.check(machine.count(b"messages of the card set again") == 1, "set again more than once")
+        guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
+        machine.until(STOPPED, 20)
+    print("PASS messages: kept and set again", flush=True)
 
 
 def firmware(machine):
@@ -1155,13 +1171,13 @@ CASES = {
     "two": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None), "many": (SECOND, None),
     "aside": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
     "both": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
-    "loaded": (SECOND, None), "spins": (SECOND, None), "alone": (SECOND, None), "starts": (SECOND, None), "paused": (SECOND, None), "begins": (SECOND, None), "asked": (SECOND, None), "asked_hang": (SECOND, None), "named": (SECOND, None), "lit": (SECOND, None), "firmware": (SECOND, None),
+    "loaded": (SECOND, None), "spins": (SECOND, None), "alone": (SECOND, None), "starts": (SECOND, None), "paused": (SECOND, None), "begins": (SECOND, None), "asked": (SECOND, None), "asked_hang": (SECOND, None), "named": (SECOND, None), "lit": (SECOND, None), "messages": (SECOND, None), "firmware": (SECOND, None),
     "dark": (DESKTOP, None),
 }
 
 OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "found": found, "busy": busy, "held": held,
           "pointer": pointer, "guarded": guarded, "shared": shared, "gone": gone, "order": order, "ranges": ranges, "events": events, "opened": opened, "lent": lent, "lent_crash": lent_crash, "hung": hung, "quick": quick, "aside": aside, "both": both, "loaded": loaded, "spins": spins, "alone": alone, "starts": starts,
-          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "named": named, "firmware": firmware, "lit": lit, "taken": taken, "moved": moved, "dark": dark, "slow": slow}
+          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "named": named, "firmware": firmware, "lit": lit, "messages": messages, "taken": taken, "moved": moved, "dark": dark, "slow": slow}
 
 
 def run(args, work):
@@ -1211,7 +1227,7 @@ def run(args, work):
              (order, "/System/gfx/order"), (live, "/System/gfx/order-live"), (first, "/System/gfx/order-first"), (second, "/System/gfx/order-second"), (other, "/System/gfx/order9"), (other_live, "/System/gfx/order9-live"),
              (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
     # The self test is cut while the card hangs, so that it surely runs.
-    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "2": "Sim2"}.items():
+    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "7": "Sim7", "2": "Sim2"}.items():
         about = work / f"{letter}.conf"
         about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n")
         files.append((about, f"/System/gfx/{letter}.conf"))

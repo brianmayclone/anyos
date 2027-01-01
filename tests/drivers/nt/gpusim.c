@@ -22,7 +22,8 @@ enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a }
 // h = the card hangs for ever, r = its reset never ends either, c = the driver
 // crashes, w = nothing is drawn, s = it never stops its card,
 // l = it crashes while another thread of it is in a loop for ever,
-// 6 = with a monitor only the stop that hands it over ends,
+// 6 = with a monitor it stops only once that sleeps,
+// 7 = it turns the messages of its card off,
 // y = it has a monitor but refuses every mode, 2 = its start takes 15 seconds, t = its start never ends, v = its start waits for the card for ever,
 // f = the card does not start, z = nothing. These two leave a lock in their data behind.
 static u8 fault;
@@ -277,6 +278,29 @@ __declspec(dllimport) u32 KeDelayExecutionThread(u8 mode, u8 alertable, long lon
 #endif
 #ifdef _WIN32
 #include "gpusim_firmware.h"
+// Turns the messages of its card off, first as a driver may, then past the system, as the
+// reset of a real card does. The card is the last one in the first bus.
+static u32 config(u32 slot, u32 at, u32 write, u32 value) {
+	__asm__ volatile("outl %0, %1" :: "a"(0x80000000u | slot << 11 | (at & 0xfc)), "Nd"((unsigned short)0xcf8));
+	if (write) __asm__ volatile("outl %0, %1" :: "a"(value), "Nd"((unsigned short)0xcfc));
+	else __asm__ volatile("inl %1, %0" : "=a"(value) : "Nd"((unsigned short)0xcfc));
+	return value;
+}
+static u32 messages_off(void) {
+	u32 (*space)(void *, u32, void *, u32, u32, u32 *) API = AT(void *, interface, 16 + 9 * 8);
+	u32 slot = 31, at, head, done, value;
+	while (slot && config(slot, 0, 0, 0) != 0x10501af4) slot--;
+	for (at = config(slot, 0x34, 0, 0) & 0xfc; at; at = head >> 8 & 0xfc) {
+		head = config(slot, at, 0, 0);
+		if ((head & 255) != 0x11) continue;
+		value = head & 0x7fffffff;
+		if (space(AT(void *, interface, 8), 0, &value, at, 4, &done) || done != 4) return 0xe0000001;
+		if (!(config(slot, at, 0, 0) >> 31)) return 0xe0000002;       // it should have stayed on
+		config(slot, at, 1, value);
+		return 0;
+	}
+	return 0xe0000003;
+}
 #endif
 static API u32 start(void *device, void *info, void *kernel, u32 *sources, u32 *children) {
 #ifdef _WIN32
@@ -287,6 +311,7 @@ static API u32 start(void *device, void *info, void *kernel, u32 *sources, u32 *
 	interface = copy;
 #ifdef _WIN32
 	if (fault == 'f') return 0xc0000001;
+	if (fault == '7' && (firm = messages_off())) return firm;
 	long long large = -150000000;              // as long as a large card
 	if (fault == '2') KeDelayExecutionThread(0, 0, &large);
 	for (long long minute = -600000000; fault == 'v';) KeDelayExecutionThread(0, 0, &minute);  // longer than any watch waits
@@ -782,9 +807,15 @@ static API u32 stop(void *device) {
 	return OK;
 }
 #ifdef _WIN32
-// As NVIDIA's driver: with a monitor only the stop below ends.
+// A driver that never comes back from its stop while a monitor is on. What that of NVIDIA
+// waits for is not known.
+static int asleep;
+static API u32 power(void *device, u32 which, u32 state, u32 why) {
+	if (which == 7) asleep = state == 4;
+	return which == 7 && !why && (!out.lit && !sends || state != 4) ? OK : INVALID;
+}
 static API u32 stop_alone(void *device) {
-	while (fault == '6' && described) __asm__ volatile("pause");
+	while (fault == '6' && described && !asleep) __asm__ volatile("pause");
 	return stop(device);
 }
 // The model never touches the real picture of the card, so what the firmware has shown is
@@ -794,11 +825,6 @@ static API u32 stop_and_release(void *device, u32 target, u8 *out) {
 	u32 status = stop(device);
 	if (!status) status = acquire(AT(void *, interface, 8), out);
 	if (!status) AT(u32, out, 24) = target;
-	if (fault == '6' && !status && sends && !AT(u32, out, 0)) {
-		// Its own picture, on the output that still has its signal
-		AT(u32, out, 0) = 1024; AT(u32, out, 4) = 768; AT(u32, out, 8) = 4096; AT(u32, out, 12) = 22;
-		AT(u64, out, 16) = PAGE;
-	}
 	return status ? status : AT(u32, out, 0) ? OK : 0xc00000bb;
 }
 #endif
@@ -906,6 +932,7 @@ void gpusim_table(u64 *f) {
 	f[21] = (u64)standard; f[53] = (u64)present;
 #ifdef _WIN32
 	f[13] = (u64)unload; f[74] = (u64)stop_and_release;
+	f[10] = (u64)power;
 	if (fault == '6') f[2] = (u64)stop_alone;
 #endif
 	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)nothing;
