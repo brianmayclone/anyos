@@ -351,6 +351,7 @@ fn once_more(p: &PciDevice) -> bool {
     };
     wddm::desktop::begin_again();
     if launch(package, p) && wddm::desktop::wait(p) {
+        wddm::desktop::note_dark(false);
         wddm::desktop::guard();
         return true;
     }
@@ -384,8 +385,13 @@ pub(super) fn return_desktop(p: &PciDevice) {
             images::ended(domain, p, reset);
         }
     }
-    if free && wddm::desktop::from_firmware() && !wddm::desktop::untouched(p) && once_more(p) {
-        return;
+    if wddm::desktop::from_firmware() && !wddm::desktop::untouched(p) {
+        // Before the next try, which may take half a minute: somebody may press the power
+        // button meanwhile, and the next start must not go dark again.
+        wddm::desktop::note_dark(true);
+        if free && once_more(p) {
+            return;
+        }
     }
     wddm::desktop::give_back(p, free);
     let why = why.filter(|w| w != "running" && w != "starting").unwrap_or_else(|| "no picture in time".into());

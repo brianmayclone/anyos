@@ -34,7 +34,7 @@ const PATIENCE_MS: u32 = 6_000;
 const FIRST_MS: u32 = 30_000;
 /// Refused pictures in a row before the driver counts as stopped
 const REFUSALS: u32 = 5;
-/// There when no picture came back after a driver
+/// There while no picture has come back after a driver
 const FAILED: &str = "/System/Drivers/nt.failed";
 /// The mapping window of the compositor
 const MOST: usize = 64 << 20;
@@ -85,6 +85,18 @@ pub(super) fn touch(at: Place) {
         let former = FORMER.lock().take();
         drop(former);
     }
+}
+/// Whether the screen is dark because of a driver. `libdevices` finds this at the next start
+/// and leaves the driver off, also if somebody has switched the computer off in order.
+pub(in crate::drivers::nt) fn note_dark(dark: bool) {
+    use crate::fs::{file::FileFlags, vfs};
+    if !dark {
+        let _ = vfs::delete(FAILED);
+    } else if let Ok(fd) = vfs::open(FAILED, FileFlags::CREATE_WRITE) {
+        let _ = vfs::write(fd, b"x");
+        let _ = vfs::close(fd);
+    }
+    vfs::sync_all();
 }
 fn is(phase: Phase) -> bool {
     PHASE.load(Ordering::Acquire) == phase as u32
@@ -373,12 +385,7 @@ pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
         crate::serial_println!("NT display: no driver can show a picture");
         drop(adapters::exchange(ours));
         enter(Phase::Failed);
-        // `libdevices` finds this at the next start and leaves the driver off.
-        if let Ok(fd) = crate::fs::vfs::open(FAILED, crate::fs::file::FileFlags::CREATE_WRITE) {
-            let _ = crate::fs::vfs::write(fd, b"x");
-            let _ = crate::fs::vfs::close(fd);
-        }
-        crate::fs::vfs::sync_all();
+        note_dark(true);
         return;
     };
     crate::serial_println!("NT display: the desktop is back on {}", driver.name());
