@@ -4,6 +4,7 @@
 use super::{config::Config, Profile, Result};
 use alloc::vec::Vec;
 
+mod avc_pps;
 mod idr;
 pub use idr::Idr;
 

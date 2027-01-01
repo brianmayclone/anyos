@@ -15,7 +15,7 @@ from common_base import ROOT, overlay
 from guest_probe import build_probe
 from linux_gui import boot
 from run import check, guest_diagnostics
-from video_samples import samples
+from video_samples import reference_avc_pps, samples
 
 
 def run(args, work):
@@ -33,6 +33,8 @@ def run(args, work):
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"
     files, geometry = samples(work)
+    pps = reference_avc_pps(work / "avc.mp4")
+    pps_line = "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}".format(*pps)
     overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
                          *files])
     args.output.mkdir(parents=True, exist_ok=True)
@@ -46,6 +48,8 @@ def run(args, work):
           "Guest did not verify AVC and HEVC packet layout")
     check(b"VIDEO MP4 samples passed profiles=3 linked=3 missing-pps=rejected" in inventory,
           "Guest did not verify generated AVC High, HEVC Main and Main 10 samples")
+    check(any(line.endswith(pps_line.encode("ascii")) for line in inventory.splitlines()),
+          f"Guest AVC PPS differs from FFmpeg trace_headers, expected {pps_line!r}")
     for name, (visible, depth) in geometry.items():
         marker = f"VIDEO SPS {name} visible={visible} depth={depth}".encode("ascii")
         check(any(line.endswith(marker) for line in inventory.splitlines()),

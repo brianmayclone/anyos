@@ -448,3 +448,130 @@ fn avc_reserved_constraint_bits_do_not_change_geometry() {
     nal[2] |= 3;
     assert_eq!(parse(AvcHigh, &nal).unwrap(), original);
 }
+
+mod avc_picture_parameters {
+    use super::{Bits, Vec};
+    use crate::sequence::avc_pps::parse;
+
+    fn signed(bits: &mut Bits, value: i32) {
+        bits.ue(value.unsigned_abs() * 2 - u32::from(value > 0));
+    }
+
+    fn fields(qp: i32, qs: i32, chroma: i32, groups_minus_one: u32) -> Bits {
+        with_bipred(qp, qs, chroma, groups_minus_one, 2)
+    }
+
+    fn with_bipred(qp: i32, qs: i32, chroma: i32, groups_minus_one: u32, mode: u32) -> Bits {
+        let mut b = Bits::default();
+        b.ue(11); // pic_parameter_set_id
+        b.ue(3); // seq_parameter_set_id
+        b.put(0b10, 2); // CABAC, no bottom-field POC
+        b.ue(groups_minus_one);
+        if groups_minus_one == 1 {
+            b.ue(0); // interleaved slice groups
+            b.ue(0);
+            b.ue(0);
+        }
+        b.ue(2);
+        b.ue(1);
+        b.put(1, 1); // weighted_pred_flag
+        b.put(mode, 2); // weighted_bipred_idc
+        signed(&mut b, qp);
+        signed(&mut b, qs);
+        signed(&mut b, chroma);
+        b.put(0b110, 3); // deblocking control, constrained intra, no redundant pictures
+        b
+    }
+
+    fn finish(mut b: Bits, extension: Option<i32>) -> Vec<u8> {
+        if let Some(second) = extension {
+            b.put(0b10, 2); // 8x8 transform enabled, no scaling matrix
+            signed(&mut b, second);
+        }
+        b.put(1, 1); // rbsp_stop_one_bit, padded by nal()
+        b.nal(&[0x68])
+    }
+
+    #[test]
+    fn converts_base_and_extended_pps_to_stdvideo() {
+        for extension in [None, Some(5)] {
+            let nal = finish(fields(-4, 3, -2, 0), extension);
+            let p = parse(&nal, 11, 3).unwrap();
+            assert_eq!((p.pic_parameter_set_id, p.seq_parameter_set_id), (11, 3));
+            assert_eq!(p.num_ref_idx_l0_default_active_minus1, 2);
+            assert_eq!(p.num_ref_idx_l1_default_active_minus1, 1);
+            assert_eq!(p.weighted_bipred_idc, 2);
+            assert_eq!((p.pic_init_qp_minus26, p.pic_init_qs_minus26), (-4, 3));
+            assert_eq!(p.chroma_qp_index_offset, -2);
+            assert_eq!(
+                p.second_chroma_qp_index_offset,
+                extension.unwrap_or(-2) as i8
+            );
+            assert_eq!(p.flags.entropy_coding_mode_flag(), 1);
+            assert_eq!(p.flags.bottom_field_pic_order_in_frame_present_flag(), 0);
+            assert_eq!(p.flags.weighted_pred_flag(), 1);
+            assert_eq!(p.flags.deblocking_filter_control_present_flag(), 1);
+            assert_eq!(p.flags.constrained_intra_pred_flag(), 1);
+            assert_eq!(p.flags.redundant_pic_cnt_present_flag(), 0);
+            assert_eq!(
+                p.flags.transform_8x8_mode_flag(),
+                u32::from(extension.is_some())
+            );
+            assert_eq!(p.flags.pic_scaling_matrix_present_flag(), 0);
+            assert!(p.pScalingLists.is_null());
+        }
+    }
+
+    #[test]
+    fn signed_values_must_fit_the_eight_bit_profile() {
+        for (low, high, chroma) in [(-26, 25, -12), (25, -26, 12)] {
+            let nal = finish(fields(low, high, chroma, 0), Some(-chroma));
+            assert!(parse(&nal, 11, 3).is_ok());
+        }
+        for n in [-27, 26] {
+            for b in [fields(n, 0, 0, 0), fields(0, n, 0, 0)] {
+                assert!(parse(&finish(b, None), 11, 3).is_err());
+            }
+        }
+        for n in [-13, 13] {
+            assert!(parse(&finish(fields(0, 0, n, 0), None), 11, 3).is_err());
+            assert!(parse(&finish(fields(0, 0, 0, 0), Some(n)), 11, 3).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_wrong_ids_wrong_header_and_bad_trailing_bits() {
+        let mut nal = finish(fields(1, 0, 0, 0), Some(1));
+        assert!(parse(&nal, 12, 3).is_err());
+        assert!(parse(&nal, 11, 4).is_err());
+        for len in 0..nal.len() {
+            assert!(parse(&nal[..len], 11, 3).is_err());
+        }
+        nal[0] = 0x67;
+        assert!(parse(&nal, 11, 3).is_err());
+        nal[0] = 0x68;
+        nal.push(0);
+        assert!(parse(&nal, 11, 3).is_err());
+        *nal.last_mut().unwrap() = 0x80; // extra stop bit after extension
+        assert!(parse(&nal, 11, 3).is_err());
+        let missing_stop = fields(0, 0, 0, 0).nal(&[0x68]);
+        assert!(parse(&missing_stop, 11, 3).is_err());
+    }
+
+    #[test]
+    fn rejects_reserved_bipred_mode() {
+        let nal = finish(with_bipred(0, 0, 0, 0, 3), None);
+        assert!(parse(&nal, 11, 3).is_err());
+    }
+
+    #[test]
+    fn rejects_slice_groups_and_explicit_scaling_lists() {
+        assert!(parse(&finish(fields(0, 0, 0, 1), None), 11, 3).is_err());
+        let mut b = fields(0, 0, 0, 0);
+        b.put(0b111, 3); // 8x8, scaling matrix, first list present
+        signed(&mut b, -8); // use default list
+        b.put(0, 7); // remaining lists absent
+        signed(&mut b, 0);
+        assert!(parse(&finish(b, None), 11, 3).is_err());
+    }
+}

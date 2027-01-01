@@ -61,6 +61,17 @@ fn sample(name: &str, expected: Profile) -> Result<Sequence, &'static str> {
     }
     let idr = config.idr(&sample, 96)?;
     let seq = idr.sequence;
+    if expected == Profile::AvcHigh {
+        let pps = idr.avc_pps()?;
+        println!(
+            "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}",
+            pps.flags.entropy_coding_mode_flag(),
+            pps.flags.transform_8x8_mode_flag(),
+            pps.pic_init_qp_minus26,
+            pps.chroma_qp_index_offset,
+            pps.second_chroma_qp_index_offset
+        );
+    }
     println!(
         "VIDEO IDR {} pps={} sps={} vps={:?}",
         name, idr.pps_id, seq.id, idr.vps_id

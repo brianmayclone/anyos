@@ -231,6 +231,12 @@ im Konfigurationsblock spielt dabei keine Rolle. Fehlende oder mehrdeutige
 Verweise und wechselnde PPS-Kennungen im selben Bild führen zum Abbruch
 der Probe. Sie prüft nur den Beginn der Slice-Köpfe. Ob die Slices
 zusammen ein vollständiges Bild ergeben, ist damit noch offen.
+Für AVC High mit 8 Bit überträgt `Idr::avc_pps` den ausgewählten PPS in
+eine `StdVideoH264PictureParameterSet`-Struktur. Ohne PPS-Erweiterung
+übernimmt der zweite Chroma-Offset den Wert des ersten. Mehrere
+Slice-Gruppen und eigene Skalierungsmatrizen im PPS unterstützt die Probe
+noch nicht. Die Struktur bleibt im Arbeitsspeicher der Probe. Eine
+Übergabe an Vulkan benötigt auch den zugehörigen vollständigen SPS.
 Die Probe lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
 
@@ -260,7 +266,10 @@ beiden Programme. Es benötigt die [gemeinsame VM-Basis](compat-vms.md),
 Clang, LLD und llvm-dlltool. Für `videodecode --samples` erzeugt der Host
 mit FFmpeg, libx264 und libx265 drei kurze MP4-Dateien. Der Gast prüft die
 von ffprobe bestimmten Konfigurationsblöcke und jeweils das erste
-Schlüsselbild. Er vergleicht die aufbereiteten IDR-Slices byteweise mit
+Schlüsselbild. Für den AVC-PPS vergleicht das Skript die Gastwerte für
+CABAC, 8×8-Transformation, den anfänglichen QP-Offset und beide Chroma-Offsets
+mit der Ausgabe des FFmpeg-Filters `trace_headers` auf dem Host.
+Der Gast vergleicht die aufbereiteten IDR-Slices byteweise mit
 den vom Host extrahierten Slices. Dieser Vergleich erfasst die komprimierten
 Daten vor dem Decodieren. Die Testdateien liegen nur im temporären Verzeichnis und
 im privaten Overlay. Die Ausgaben stehen in `native.log` und
