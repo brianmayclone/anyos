@@ -11,6 +11,7 @@ use super::{
     workspace::*,
 };
 use crate::util::path;
+use super::config::Config;
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 
 pub const TEST_DRIVER: &str = "Test Driver";
@@ -53,8 +54,16 @@ pub fn node() -> bool {
 }
 
 /// A Rust compiler with Cargo, from anyOS Studio's tool setup or from Debian.
-pub fn rust() -> bool {
-    own_rust() || (linux("cargo") && linux("rustc"))
+pub fn rust(config: &Config) -> bool {
+    let own = own_rust();
+    let installed = |name: &str, default: &str| {
+        if name == default {
+            own || linux(default)
+        } else {
+            name.starts_with('/') && file(&format!("{LINUX}{name}"))
+        }
+    };
+    installed(&config.cargo_path, "cargo") && installed(&config.rustc_path, "rustc")
 }
 
 fn own_rust() -> bool {
@@ -83,8 +92,8 @@ pub fn managed(project: &Project) -> bool {
     project.dotnet.is_some() || project.root.starts_with("/System/var/lxe/rootfs/")
 }
 
-pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> {
-    let hint = find_tasks(project, tasks);
+pub fn detect(project: &Project, tasks: &mut Vec<Task>, config: &Config) -> Option<&'static str> {
+    let hint = find_tasks(project, tasks, config);
     if project.graphical {
         let (program, before) = launcher(true).split_once(' ').unwrap_or_default();
         for task in tasks.iter_mut().filter(|t| t.category == TaskCategory::Run && t.command == "/System/bin/lxe") {
@@ -97,7 +106,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
     hint
 }
 
-fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> {
+fn find_tasks(project: &Project, tasks: &mut Vec<Task>, config: &Config) -> Option<&'static str> {
     use TaskCategory::*;
     let root = &project.root;
     if let Some(targets) = &project.dotnet {
@@ -140,7 +149,13 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         return Some("The tools for desktop programs are missing. Choose Build > Install Tools.");
     }
     let release = project.active_configuration == BuildConfiguration::Release;
-    let task = |category, label: &str, program: &str, arguments: &str| linux_task_named(root, category, label, program, arguments);
+    let task = |category, label: &str, program: &str, arguments: &str| {
+        if program == "cargo" {
+            rust_task(config, root, category, label, &config.cargo_path, arguments)
+        } else {
+            linux_task_named(root, category, label, program, arguments)
+        }
+    };
     if project.kernel {
         if !own_rust() || !["make", "git", "nasm", "clang", "gcc"].iter().all(|tool| linux(tool)) {
             return Some("The kernel tools are missing. Choose Build > Install Tools.");
@@ -174,7 +189,7 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         tasks.extend(task(category, label, program, arguments));
     };
     let missing = match project.project_type {
-        ProjectType::Cargo if rust() => {
+        ProjectType::Cargo if rust(config) => {
             let profile = if release { " --release" } else { "" };
             add(Build, "Build", "cargo", &format!("build{profile}"));
             for config in &project.run_configs {
@@ -485,6 +500,19 @@ fn built_programs(
 /// Our script for commands of Go that need options with spaces.
 pub const GO_TOOL: &str = "go-tool.sh";
 
+/// Use the same compiler for direct builds and for Cargo's child processes.
+pub fn rust_task(config: &Config, root: &str, category: TaskCategory, label: &str, tool: &str, args: &str) -> Option<Task> {
+    let invocation = super::rust_settings::invocation(tool, args, &config.cargo_path, &config.rustc_path)?;
+    let folder = if own_rust() { RUST } else { "/usr" };
+    let command = rust_command(root, folder, &invocation)?;
+    let mut task = Task::new(label, category, "/System/bin/lxe", &command, root);
+    task.display_label = format!("Linux · {tool} {args}");
+    if tool == config.cargo_path {
+        task.toolchain = super::tasks::ToolchainKind::Cargo;
+    }
+    Some(task)
+}
+
 fn linux_task_named(root: &str, category: TaskCategory, label: &str, program: &str, arguments: &str) -> Option<Task> {
     // Scripts find the same Cargo.
     let command = if program == "node" {
@@ -495,7 +523,7 @@ fn linux_task_named(root: &str, category: TaskCategory, label: &str, program: &s
         super::extensions::script(GO_TOOL).and_then(|script| super::workspace::go_command(root, &format!("sh {script} {arguments}")))
     } else if program == java::TOOL {
         super::extensions::script(java::TOOL).and_then(|script| linux_command(root, "env", &format!("sh {script} {arguments}")))
-    } else if matches!(program, "cargo" | "sh") && own_rust() {
+    } else if matches!(program, "cargo" | "rustc" | "sh") && own_rust() {
         rust_command(root, RUST, &format!("{program} {arguments}"))
     } else {
         linux_command(root, program, arguments)
@@ -519,10 +547,22 @@ pub fn missing_for(project: &Project) -> Option<usize> {
     workload_for(project).filter(missing).or(gtk.filter(missing))
 }
 
+pub fn rust_project(project: &Project) -> bool {
+    if project.dotnet.is_some() || project.driver.is_some() || project.app.is_some() || project.kernel {
+        return false;
+    }
+    matches!(project.project_type, ProjectType::Cargo | ProjectType::RustFolder)
+        || (project.project_type == ProjectType::Generic
+            && ["main.rs", "src/main.rs"].iter().any(|entry| file(&path::join(&project.root, entry))))
+}
+
 /// The workload that builds projects like this one.
 pub fn workload_for(project: &Project) -> Option<usize> {
     if debugger::runs_dotnet(project) {
         return Some(workloads::DOTNET);
+    }
+    if rust_project(project) {
+        return Some(RUST_TOOLS);
     }
     if !managed(project) || project.dotnet.is_some() {
         return None;

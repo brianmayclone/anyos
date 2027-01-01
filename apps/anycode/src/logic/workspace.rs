@@ -196,12 +196,15 @@ pub fn go_command(root: &str, command: &str) -> Option<String> {
     ))
 }
 
+/// LXE exposes the account's own /Users paths under their original names.
+pub fn rust_path(path: &str) -> Option<&str> {
+    let path = relative(path, LINUX).or_else(|| relative(path, "/Users").map(|_| path))?;
+    (!path.chars().any(char::is_whitespace)).then_some(path)
+}
+
 /// `command` with the Rust toolchain in `folder`.
 pub fn rust_command(root: &str, folder: &str, command: &str) -> Option<String> {
-    let dir = relative(root, LINUX)?;
-    if dir.contains(' ') {
-        return None;
-    }
+    let dir = rust_path(root)?;
     limited(format!(
         "run --user /usr/bin/env -C {dir} PATH={folder}/bin:/usr/bin:/bin {command}"
     ))
@@ -482,6 +485,13 @@ Project("{abc}") = "Bin", "bin\bin.vcxproj", "{id}""#;
             rust_command(&format!("{LINUX}/home/src"), "/opt/rust", "cargo build").unwrap(),
             "run --user /usr/bin/env -C /home/src PATH=/opt/rust/bin:/usr/bin:/bin cargo build"
         );
+        assert_eq!(
+            rust_command("/Users/example/Projects/hello", "/opt/rust", "cargo check").unwrap(),
+            "run --user /usr/bin/env -C /Users/example/Projects/hello PATH=/opt/rust/bin:/usr/bin:/bin cargo check"
+        );
+        for root in ["/UsersX/project", "/Users/me/../x", "/Users/me/a b", "/System/bin"] {
+            assert!(rust_command(root, "/opt/rust", "cargo build").is_none());
+        }
         assert!(rust_command(&format!("{LINUX}/a b"), "/opt/rust", "build").is_none());
     }
     #[test]

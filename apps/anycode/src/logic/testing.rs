@@ -7,6 +7,7 @@ use anyos_std::{
     json::Value,
 };
 
+use super::rust_backend::RustBuildBackend;
 use super::coverage::{Coverage, Share};
 use super::lsp::{self, Position};
 use super::project::{Project, ProjectType};
@@ -270,7 +271,7 @@ pub fn run(chosen: Vec<Place>, how: How) {
     let mut remote = Vec::new();
     if everything && cargo(project) && how != How::Debug {
         let workspace = if project.workspace_members.is_empty() { "" } else { " --workspace" };
-        cargo_steps(project, vec![format!("test --no-fail-fast{workspace}")], how, &mut steps);
+        cargo_steps(&s.config, project, vec![format!("test --no-fail-fast{workspace}")], how, &mut steps);
     }
     if everything && go(project) && how != How::Debug {
         go_steps(project, &[String::from("./...")], how, &mut steps);
@@ -298,7 +299,7 @@ pub fn run(chosen: Vec<Place>, how: How) {
                     return status(t("Examples in the documentation cannot be debugged"));
                 }
                 let build = format!("test --no-run{package} {choice}");
-                steps.extend(subsystem::linux_task(project, TaskCategory::Build, "cargo", &build).map(Step::Prepare));
+                steps.extend(RustBuildBackend::from_config(&s.config).cargo(project, TaskCategory::Build, &build).map(Step::Prepare));
                 steps.push(Step::Debug((g, cases[0])));
             }
             Kind::Go { folder, .. } if how == How::Debug => {
@@ -320,7 +321,7 @@ pub fn run(chosen: Vec<Place>, how: How) {
             Kind::Go { .. } => {}
             Kind::Java { .. } if how == How::Debug => steps.push(Step::Debug((g, cases[0]))),
             Kind::Java { .. } => {}
-            Kind::Cargo { .. } if !everything => cargo_steps(project, test_list::cargo_arguments(group, &cases), how, &mut steps),
+            Kind::Cargo { .. } if !everything => cargo_steps(&s.config, project, test_list::cargo_arguments(group, &cases), how, &mut steps),
             Kind::Cargo { .. } => {}
             Kind::CTest | Kind::Driver if how == How::Debug => {
                 build_steps(&mut steps);
@@ -380,7 +381,7 @@ pub fn run(chosen: Vec<Place>, how: How) {
 }
 
 /// The first of these commands that is short enough.
-fn cargo_steps(project: &Project, options: Vec<String>, how: How, steps: &mut Vec<Step>) {
+fn cargo_steps(config: &super::config::Config, project: &Project, options: Vec<String>, how: How, steps: &mut Vec<Step>) {
     if how == How::Coverage {
         let Some(arguments) = options.first() else { return };
         // One report for all.
@@ -389,17 +390,22 @@ fn cargo_steps(project: &Project, options: Vec<String>, how: How, steps: &mut Ve
         }
         let count = steps.len();
         let clear = if count == 0 { format!("rm -rf {CARGO_FOLDER}/data\n") } else { String::new() };
+        // The coverage script runs under sh. Keep configured Linux paths
+        // literal, even if a directory name contains shell punctuation.
+        let quote = |name: &str| format!("'{}'", name.replace('\'', "'\\''"));
+        let cargo = quote(&config.cargo_path);
+        let compiler = quote(&config.rustc_path);
         let script = format!(
             "{clear}export CARGO_TARGET_DIR={CARGO_FOLDER} RUSTFLAGS=\"$RUSTFLAGS -Cinstrument-coverage\"\n\
              export LLVM_PROFILE_FILE=\"$PWD/{CARGO_FOLDER}/data/%p-%m.profraw\"\n\
-             exec cargo {arguments}\n"
+             exec env RUSTC={compiler} {cargo} {arguments}\n"
         );
         steps.extend(script_task(project, CARGO_FOLDER, &format!("test-{count}.sh"), &script, "cargo test").map(Step::Follow));
         steps.push(Step::Report);
         steps.push(Step::Read(Kind::Cargo { package: String::new(), source: String::new(), choice: String::new() }));
         return;
     }
-    let task = options.iter().find_map(|o| subsystem::linux_task(project, TaskCategory::Test, "cargo", o));
+    let task = options.iter().find_map(|o| RustBuildBackend::from_config(config).cargo(project, TaskCategory::Test, o));
     steps.extend(task.map(Step::Follow));
 }
 

@@ -125,7 +125,7 @@ fn build_and_run(
     sidebar_container.set_color(tc.sidebar_bg);
 
     let mut sidebar = sidebar::Sidebar::new();
-    let tools = toolchain::build();
+    let tools = toolchain::build(&config);
     sidebar.explorer_panel.set_visible(open_folder.is_some());
     tools.set_visible(open_folder.is_none());
     sidebar.panel.add(&tools);

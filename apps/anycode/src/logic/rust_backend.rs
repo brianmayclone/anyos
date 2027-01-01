@@ -7,28 +7,34 @@ use crate::logic::ide_model::{
     BuildProfile, BuildTarget, Range, RunConfig, RustWorkspace, TestCase, Workspace,
 };
 use crate::logic::project::{BuildConfiguration, Project, ProjectType, TargetKind};
+use crate::logic::subsystem;
 use crate::logic::tasks::{Task, TaskCategory};
 use crate::util::path;
 
-pub const RUST_BACKEND_ID: &str = "rust.ccargo";
+pub const RUST_BACKEND_ID: &str = "rust.cargo";
 
-pub struct RustBuildBackend {
-    pub ccargo_path: String,
-    pub crust_path: String,
-    pub anyrc_path: String,
+pub struct RustBuildBackend<'a> {
+    config: &'a Config,
 }
 
-impl RustBuildBackend {
-    pub fn from_config(config: &Config) -> Self {
-        Self {
-            ccargo_path: config.ccargo_path.clone(),
-            crust_path: config.crust_path.clone(),
-            anyrc_path: config.crust_path.clone(),
-        }
+impl<'a> RustBuildBackend<'a> {
+    pub fn from_config(config: &'a Config) -> Self {
+        Self { config }
     }
 
     pub fn is_available(&self) -> bool {
-        !self.ccargo_path.is_empty() || !self.crust_path.is_empty() || !self.anyrc_path.is_empty()
+        subsystem::rust(self.config)
+    }
+
+    pub fn cargo(&self, project: &Project, category: TaskCategory, args: &str) -> Option<Task> {
+        subsystem::rust_task(
+            self.config,
+            &project.root,
+            category,
+            "cargo",
+            &self.config.cargo_path,
+            args,
+        )
     }
 
     pub fn workspace_from_project(project: &Project) -> Option<Workspace> {
@@ -96,42 +102,30 @@ impl RustBuildBackend {
     }
 
     pub fn task_for_check(&self, project: &Project) -> Option<Task> {
-        if self.ccargo_path.is_empty() {
+        if self.config.cargo_path.is_empty() {
             return None;
         }
-        let mut task = Task::new(
-            "Rust Check",
-            TaskCategory::Check,
-            &self.ccargo_path,
-            "check",
-            &project.root,
-        );
-        task.display_label = String::from("ccargo check");
+        let mut task = self.cargo(project, TaskCategory::Check, "check")?;
+        task.name = String::from("Rust Check");
         Some(task)
     }
 
     pub fn task_for_build(&self, project: &Project, profile: BuildConfiguration) -> Option<Task> {
-        if self.ccargo_path.is_empty() {
+        if self.config.cargo_path.is_empty() {
             return None;
         }
         let args = match profile {
             BuildConfiguration::Debug => "build",
             BuildConfiguration::Release => "build --release",
         };
-        let mut task = Task::new(
-            "Rust Build",
-            TaskCategory::Build,
-            &self.ccargo_path,
-            args,
-            &project.root,
-        );
-        task.display_label = format!("ccargo {}", args);
+        let mut task = self.cargo(project, TaskCategory::Build, args)?;
+        task.name = String::from("Rust Build");
         Some(task)
     }
 
-    pub fn run_configs(project: &Project, ccargo_path: &str) -> Vec<RunConfig> {
+    pub fn run_configs(&self, project: &Project) -> Vec<RunConfig> {
         let mut configs = Vec::new();
-        if ccargo_path.is_empty() {
+        if self.config.cargo_path.is_empty() {
             return configs;
         }
         for target in &project.cargo_targets {
@@ -140,11 +134,14 @@ impl RustBuildBackend {
                 TargetKind::Example => format!("run --example {}", target.name),
                 _ => continue,
             };
+            let Some(task) = self.cargo(project, TaskCategory::Run, &args) else {
+                continue;
+            };
             configs.push(RunConfig {
                 id: format!("{}:run:{}", RUST_BACKEND_ID, target.name),
                 display_name: target.name.clone(),
-                command: String::from(ccargo_path),
-                args,
+                command: task.command,
+                args: task.args,
                 working_dir: project.root.clone(),
                 build_before_run: false,
             });
@@ -194,7 +191,7 @@ fn scan_tests_file(file_path: &str, tests: &mut Vec<TestCase>) {
     let mut saw_test_attr = false;
     for (idx, line) in text.split('\n').enumerate() {
         let trimmed = line.trim();
-        if trimmed.starts_with("#[test]") || trimmed.starts_with("#[anyrc::test]") {
+        if trimmed.starts_with("#[test]") {
             saw_test_attr = true;
             continue;
         }

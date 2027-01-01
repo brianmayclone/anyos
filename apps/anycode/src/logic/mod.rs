@@ -86,6 +86,7 @@ pub mod notebook_kernel;
 pub mod notebooks;
 pub mod python;
 pub mod rust_backend;
+pub mod rust_settings;
 pub mod search;
 pub mod find_in_files;
 #[path = "../../../../libs/libanyui/src/controls/text_pattern.rs"]

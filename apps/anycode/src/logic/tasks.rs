@@ -45,8 +45,8 @@ pub enum ToolchainKind {
 impl ToolchainKind {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Cargo => "ccargo",
-            Self::RustCompiler => "crust",
+            Self::Cargo => "cargo",
+            Self::RustCompiler => "rustc",
             Self::CCompiler => "C",
             Self::CxxCompiler => "C++",
             Self::Make => "make",
@@ -202,8 +202,12 @@ impl TaskManager {
         self.selected_build_task = 0;
 
         self.hint = None;
-        if super::subsystem::managed(project) {
-            self.hint = super::subsystem::detect(project, &mut self.tasks);
+        let rust = super::subsystem::rust_project(project);
+        // Keep per-manifest tasks for older workspaces and single files.
+        if super::subsystem::managed(project)
+            && !(rust && matches!(project.project_type, ProjectType::RustFolder | ProjectType::Generic))
+        {
+            self.hint = super::subsystem::detect(project, &mut self.tasks, config);
             self.detect_page(project);
             self.normalize_selection();
             if let Some(name) = chosen {
@@ -221,7 +225,25 @@ impl TaskManager {
             ProjectType::Generic => self.detect_generic_tasks(project, config),
         }
 
-        if self.tasks.is_empty()
+        if rust {
+            if !RustBuildBackend::from_config(config).is_available() {
+                self.tasks.clear();
+                self.hint = Some("Rust is missing. Choose Build > Install Tools.");
+            } else {
+                self.tasks.retain_mut(|task| {
+                    let Some(linux) = super::subsystem::rust_task(config,
+                        &task.working_dir, task.category, &task.name, &task.command, &task.args,
+                    ) else { return false };
+                    task.command = linux.command;
+                    task.args = linux.args;
+                    task.toolchain = linux.toolchain;
+                    true
+                });
+                if self.tasks.is_empty() {
+                    self.hint = Some("Open a short Rust project path without spaces in your home or Linux folder.");
+                }
+            }
+        } else if self.tasks.is_empty()
             && matches!(
                 project.project_type,
                 ProjectType::CMake | ProjectType::Make | ProjectType::NodeJS | ProjectType::Cargo
@@ -246,12 +268,11 @@ impl TaskManager {
     }
 
     fn detect_rust_folder_tasks(&mut self, project: &Project, config: &Config) {
-        let rust_backend = RustBuildBackend::from_config(config);
-        let ccargo = rust_backend.ccargo_path.clone();
-        if ccargo.is_empty() {
+        let cargo = config.cargo_path.clone();
+        if cargo.is_empty() {
             return;
         }
-        let cargo_name = command_basename(&ccargo);
+        let cargo_name = command_basename(&cargo);
 
         for cargo_project in &project.cargo_projects {
             let build_args = match project.active_configuration {
@@ -261,7 +282,7 @@ impl TaskManager {
             let mut build = Task::new(
                 &format!("Build: {}", cargo_project.name),
                 TaskCategory::Build,
-                &ccargo,
+                &cargo,
                 build_args,
                 &cargo_project.root,
             );
@@ -272,7 +293,7 @@ impl TaskManager {
             let mut check = Task::new(
                 &format!("Check: {}", cargo_project.name),
                 TaskCategory::Check,
-                &ccargo,
+                &cargo,
                 "check",
                 &cargo_project.root,
             );
@@ -282,7 +303,7 @@ impl TaskManager {
             let mut test = Task::new(
                 &format!("Test: {}", cargo_project.name),
                 TaskCategory::Test,
-                &ccargo,
+                &cargo,
                 "test",
                 &cargo_project.root,
             );
@@ -297,7 +318,7 @@ impl TaskManager {
                         let mut task = Task::new(
                             &label,
                             TaskCategory::Run,
-                            &ccargo,
+                            &cargo,
                             &args,
                             &cargo_project.root,
                         );
@@ -314,7 +335,7 @@ impl TaskManager {
                         let mut task = Task::new(
                             &label,
                             TaskCategory::Run,
-                            &ccargo,
+                            &cargo,
                             &args,
                             &cargo_project.root,
                         );
@@ -348,7 +369,7 @@ impl TaskManager {
                 let mut task = Task::new(
                     &format!("{} / {}", cargo_project.name, run_config.name),
                     TaskCategory::Run,
-                    &ccargo,
+                    &cargo,
                     &args,
                     &cargo_project.root,
                 );
@@ -360,7 +381,7 @@ impl TaskManager {
                     task.working_dir = if run_config.working_dir.starts_with('/') {
                         run_config.working_dir.clone()
                     } else {
-                        format!("{}/{}", cargo_project.root, run_config.working_dir)
+                        format!("{}/{}", cargo_project.root, run_config.working_dir.trim_start_matches("./"))
                     };
                 }
                 self.tasks.push(task);
@@ -372,13 +393,9 @@ impl TaskManager {
 
     fn detect_cargo_tasks(&mut self, project: &Project, config: &Config) {
         let root = &project.root;
-        let rust_backend = RustBuildBackend::from_config(config);
-        let ccargo = rust_backend.ccargo_path.clone();
-        if ccargo.is_empty() {
-            self.detect_rust_fallback_tasks(project, config);
-            return;
-        }
-        let cargo_name = command_basename(&ccargo);
+        let cargo = config.cargo_path.clone();
+        if cargo.is_empty() { return; }
+        let cargo_name = command_basename(&cargo);
 
         // Build configurations
         let active_build_args = match project.active_configuration {
@@ -388,7 +405,7 @@ impl TaskManager {
         let mut build = Task::new(
             &format!("Build ({})", project.active_configuration.display_name()),
             TaskCategory::Build,
-            &ccargo,
+            &cargo,
             active_build_args,
             root,
         );
@@ -402,7 +419,7 @@ impl TaskManager {
         let mut build_alt = Task::new(
             &format!("Build ({})", alternate.0.display_name()),
             TaskCategory::Build,
-            &ccargo,
+            &cargo,
             alternate.1,
             root,
         );
@@ -410,17 +427,17 @@ impl TaskManager {
         self.tasks.push(build_alt);
 
         // Check
-        let mut check = Task::new("Check", TaskCategory::Check, &ccargo, "check", root);
+        let mut check = Task::new("Check", TaskCategory::Check, &cargo, "check", root);
         check.display_label = format!("{} check", cargo_name);
         self.tasks.push(check);
 
         // Clean
-        let mut clean = Task::new("Clean", TaskCategory::Clean, &ccargo, "clean", root);
+        let mut clean = Task::new("Clean", TaskCategory::Clean, &cargo, "clean", root);
         clean.display_label = format!("{} clean", cargo_name);
         self.tasks.push(clean);
 
         // Test
-        let mut test = Task::new("Test", TaskCategory::Test, &ccargo, "test", root);
+        let mut test = Task::new("Test", TaskCategory::Test, &cargo, "test", root);
         test.display_label = format!("{} test", cargo_name);
         self.tasks.push(test);
 
@@ -429,7 +446,7 @@ impl TaskManager {
             let mut task = Task::new(
                 &format!("Test: {}", case.display_name),
                 TaskCategory::Test,
-                &ccargo,
+                &cargo,
                 &args,
                 root,
             );
@@ -443,7 +460,7 @@ impl TaskManager {
                 TargetKind::Binary => {
                     let args = format!("run --bin {}", target.name);
                     let label = format!("Run: {}", target.name);
-                    let mut task = Task::new(&label, TaskCategory::Run, &ccargo, &args, root);
+                    let mut task = Task::new(&label, TaskCategory::Run, &cargo, &args, root);
                     task.target_name = Some(target.name.clone());
                     task.display_label = format!("{} run --bin {}", cargo_name, target.name);
                     self.tasks.push(task);
@@ -451,7 +468,7 @@ impl TaskManager {
                 TargetKind::Example => {
                     let args = format!("run --example {}", target.name);
                     let label = format!("Example: {}", target.name);
-                    let mut task = Task::new(&label, TaskCategory::Run, &ccargo, &args, root);
+                    let mut task = Task::new(&label, TaskCategory::Run, &cargo, &args, root);
                     task.target_name = Some(target.name.clone());
                     task.display_label = format!("{} run --example {}", cargo_name, target.name);
                     self.tasks.push(task);
@@ -459,7 +476,7 @@ impl TaskManager {
                 TargetKind::Test => {
                     let args = format!("test --test {}", target.name);
                     let label = format!("Test: {}", target.name);
-                    let mut task = Task::new(&label, TaskCategory::Test, &ccargo, &args, root);
+                    let mut task = Task::new(&label, TaskCategory::Test, &cargo, &args, root);
                     task.target_name = Some(target.name.clone());
                     task.display_label = format!("{} test --test {}", cargo_name, target.name);
                     self.tasks.push(task);
@@ -467,7 +484,7 @@ impl TaskManager {
                 TargetKind::Bench => {
                     let args = format!("bench --bench {}", target.name);
                     let label = format!("Bench: {}", target.name);
-                    let mut task = Task::new(&label, TaskCategory::Run, &ccargo, &args, root);
+                    let mut task = Task::new(&label, TaskCategory::Run, &cargo, &args, root);
                     task.target_name = Some(target.name.clone());
                     task.display_label = format!("{} bench --bench {}", cargo_name, target.name);
                     self.tasks.push(task);
@@ -480,7 +497,7 @@ impl TaskManager {
         for member in &project.workspace_members {
             let args = format!("build -p {}", member.name);
             let label = format!("Build: {}", member.name);
-            let mut task = Task::new(&label, TaskCategory::Build, &ccargo, &args, root);
+            let mut task = Task::new(&label, TaskCategory::Build, &cargo, &args, root);
             task.display_label = format!("{} build -p {}", cargo_name, member.name);
             self.tasks.push(task);
 
@@ -488,7 +505,7 @@ impl TaskManager {
                 if target.kind == TargetKind::Binary {
                     let args = format!("run -p {} --bin {}", member.name, target.name);
                     let label = format!("Run: {} ({})", target.name, member.name);
-                    let mut task = Task::new(&label, TaskCategory::Run, &ccargo, &args, root);
+                    let mut task = Task::new(&label, TaskCategory::Run, &cargo, &args, root);
                     task.target_name = Some(target.name.clone());
                     task.display_label = format!(
                         "{} run -p {} --bin {}",
@@ -519,7 +536,7 @@ impl TaskManager {
                 args.push_str(" -- ");
                 args.push_str(config.args.trim());
             }
-            let mut task = Task::new(&config.name, TaskCategory::Run, &ccargo, &args, root);
+            let mut task = Task::new(&config.name, TaskCategory::Run, &cargo, &args, root);
             task.auto_detected = false;
             task.target_name = Some(config.target.clone());
             task.display_label = format!("{} {}", cargo_name, args);
@@ -527,7 +544,7 @@ impl TaskManager {
                 task.working_dir = if config.working_dir.starts_with('/') {
                     config.working_dir.clone()
                 } else {
-                    format!("{}/{}", root, config.working_dir)
+                    format!("{}/{}", root, config.working_dir.trim_start_matches("./"))
                 };
             }
             self.tasks.push(task);
@@ -547,31 +564,6 @@ impl TaskManager {
             .position(|t| t.category == TaskCategory::Run)
         {
             self.selected_run_task = idx;
-        }
-    }
-
-    fn detect_rust_fallback_tasks(&mut self, project: &Project, config: &Config) {
-        let root = &project.root;
-        let crust = find_first_tool_path(&["crust", "rustc", "anyrc"], config);
-        if crust.is_empty() {
-            return;
-        }
-
-        let main_rs = format!("{}/src/main.rs", root);
-        if crate::util::path::exists(&main_rs) {
-            let mut build = Task::new(
-                "Build (Rust single target)",
-                TaskCategory::Build,
-                &crust,
-                "src/main.rs -o main",
-                root,
-            );
-            build.display_label = format!("{} src/main.rs -o main", command_basename(&crust));
-            self.tasks.push(build);
-
-            let mut run = Task::new("Run main", TaskCategory::Run, "./main", "", root);
-            run.display_label = String::from("./main");
-            self.tasks.push(run);
         }
     }
 
@@ -816,11 +808,11 @@ impl TaskManager {
         } else {
             ""
         };
-        let crust = find_first_tool_path(&["crust", "rustc", "anyrc"], config);
-        if !rust_entry.is_empty() && !crust.is_empty() {
+        let rustc = config.rustc_path.clone();
+        if !rust_entry.is_empty() && !rustc.is_empty() {
             let args = format!("{} -o main", rust_entry);
-            let mut build = Task::new("Build (Rust)", TaskCategory::Build, &crust, &args, root);
-            build.display_label = format!("{} {}", command_basename(&crust), args);
+            let mut build = Task::new("Build (Rust)", TaskCategory::Build, &rustc, &args, root);
+            build.display_label = format!("{} {}", command_basename(&rustc), args);
             self.tasks.push(build);
 
             let mut run = Task::new("Run", TaskCategory::Run, "./main", "", root);
@@ -984,10 +976,6 @@ impl TaskManager {
 /// Find a tool by name, searching PATH and system directories.
 fn find_tool_path(name: &str, config: &Config) -> String {
     match name {
-        "ccargo" | "cargo" | "acargo" if !config.ccargo_path.is_empty() => {
-            config.ccargo_path.clone()
-        }
-        "crust" | "rustc" | "anyrc" if !config.crust_path.is_empty() => config.crust_path.clone(),
         "make" if !config.make_path.is_empty() => config.make_path.clone(),
         "cc" | "gcc" | "clang" if !config.cc_path.is_empty() => config.cc_path.clone(),
         "c++" | "g++" | "clang++" if !config.cxx_path.is_empty() => config.cxx_path.clone(),
@@ -997,16 +985,6 @@ fn find_tool_path(name: &str, config: &Config) -> String {
         "eslint" if !config.eslint_path.is_empty() => config.eslint_path.clone(),
         _ => crate::logic::config::find_tool(name),
     }
-}
-
-fn find_first_tool_path(names: &[&str], config: &Config) -> String {
-    for name in names {
-        let path = find_tool_path(name, config);
-        if !path.is_empty() {
-            return path;
-        }
-    }
-    String::new()
 }
 
 fn command_basename(cmd: &str) -> &str {

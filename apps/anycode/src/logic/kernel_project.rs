@@ -84,7 +84,7 @@ ANYOS_URL := https://github.com/brianmayclone/anyos.git
 # Cargo reads .gitignore and fails if Git knows it but has not loaded it.
 ANYOS_KERNEL_FOLDERS := /kernel/ /drivers/ /third_party/uacpi/ /third_party/rtw89/ /third_party/wpa_core/ \
 	/third_party/fuse-proto/ \
-	/libs/ !/libs/libwx*/ /libs/libwxeui/ /libs/libwxecore/oleaut32.def !/libs/libwebview/ !/libs/libjs/ !/libs/anyrc*/ \
+	/libs/ !/libs/libwx*/ /libs/libwxeui/ /libs/libwxecore/oleaut32.def !/libs/libwebview/ !/libs/libjs/ \
 	!/libs/libanyui*/ !/libs/libgl*/ !/libs/libc*/ !/libs/libfont*/ \
 	/bin/sysupdate/src/ /bootloader/ /buildsystem/mkimage/ /tests/**/*.rs \
 	/x86_64-anyos.json /Cargo.lock /VERSION /.gitignore

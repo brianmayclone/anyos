@@ -4,6 +4,8 @@ use alloc::vec::Vec;
 use anyos_std::json::{Number, Value};
 use libconf_schema::{default_bool, default_string, manifest, RegistryScope, ServiceSchema};
 
+pub use super::rust_settings::migrate_rust_command;
+use super::rust_settings::{rust_tool, rust_tool_path};
 use crate::util::path;
 
 /// User preferences and editor state persisted by ConfD.
@@ -37,8 +39,8 @@ pub struct Config {
     pub allow_extensions: bool,
     /// Empty for a folder that only this user can look into.
     pub temp_dir: String,
-    pub crust_path: String,
-    pub ccargo_path: String,
+    pub rustc_path: String,
+    pub cargo_path: String,
     pub make_path: String,
     pub cc_path: String,
     pub cxx_path: String,
@@ -108,7 +110,7 @@ const ANYCODE_SYSTEM_SCHEMA: ServiceSchema<'static> =
 const ANYCODE_RUST_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/check_on_save", true),
     default_bool("config/format_on_save", false),
-    default_string("config/check_command", "ccargo check"),
+    default_string("config/check_command", "cargo check"),
 ];
 const ANYCODE_RUST_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/anycode_rust",
@@ -161,6 +163,12 @@ impl Config {
         let _ = ANYCODE_SCHEMA.register();
         let _ = ANYCODE_SYSTEM_SCHEMA.register();
         let _ = ANYCODE_RUST_SCHEMA.register();
+        if let Some(command) = ANYCODE_RUST_SCHEMA.read_string("config/check_command") {
+            let migrated = migrate_rust_command(&command);
+            if migrated != command {
+                let _ = ANYCODE_RUST_SCHEMA.write_string("config/check_command", &migrated);
+            }
+        }
         let _ = ANYCODE_NODE_SCHEMA.register();
         let _ = ANYCODE_LAYOUT_SCHEMA.register();
         let defaults = Self::defaults();
@@ -214,8 +222,8 @@ impl Config {
             allow_extensions: true,
             // "/tmp" was once written for everybody. Nobody chose it.
             temp_dir: Some(json_str(&val, "temp_dir", "")).filter(|f| f.trim_end_matches('/') != "/tmp").unwrap_or_default(),
-            crust_path: json_str(&val, "crust_path", ""),
-            ccargo_path: json_str(&val, "ccargo_path", ""),
+            rustc_path: rust_tool_path(&val, "rustc_path", "crust_path", "rustc"),
+            cargo_path: rust_tool_path(&val, "cargo_path", "ccargo_path", "cargo"),
             make_path: json_str(&val, "make_path", ""),
             cc_path: json_str(&val, "cc_path", ""),
             cxx_path: json_str(&val, "cxx_path", ""),
@@ -312,8 +320,8 @@ impl Config {
         obj.set("inspector_visible", Value::Bool(self.inspector_visible));
         obj.set("syntax_dir", Value::String(self.syntax_dir.clone()));
         obj.set("temp_dir", Value::String(self.temp_dir.clone()));
-        obj.set("crust_path", Value::String(self.crust_path.clone()));
-        obj.set("ccargo_path", Value::String(self.ccargo_path.clone()));
+        obj.set("rustc_path", Value::String(self.rustc_path.clone()));
+        obj.set("cargo_path", Value::String(self.cargo_path.clone()));
         obj.set("make_path", Value::String(self.make_path.clone()));
         obj.set("cc_path", Value::String(self.cc_path.clone()));
         obj.set("cxx_path", Value::String(self.cxx_path.clone()));
@@ -399,8 +407,8 @@ impl Config {
             syntax_dir,
             allow_extensions: true,
             temp_dir: String::new(),
-            crust_path: String::new(),
-            ccargo_path: String::new(),
+            rustc_path: String::from("rustc"),
+            cargo_path: String::from("cargo"),
             make_path: String::new(),
             cc_path: String::new(),
             cxx_path: String::new(),
@@ -495,12 +503,9 @@ impl Config {
 
     /// Auto-discover paths for tools via PATH environment variable.
     pub fn auto_discover(&mut self) {
-        if self.crust_path.is_empty() {
-            self.crust_path = find_first_in_path(&["crust", "rustc", "anyrc"]);
-        }
-        if self.ccargo_path.is_empty() {
-            self.ccargo_path = find_first_in_path(&["ccargo", "cargo", "acargo"]);
-        }
+        // Rust tools resolve in the LXE environment, outside the anyOS PATH.
+        self.rustc_path = rust_tool(&self.rustc_path, "rustc");
+        self.cargo_path = rust_tool(&self.cargo_path, "cargo");
         if self.make_path.is_empty() {
             self.make_path = find_in_path("make");
         }
