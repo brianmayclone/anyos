@@ -345,6 +345,13 @@ void main() {
 }
 ");
 
+/// For water that only has to cover what lies below it.
+pub const FS_COVER: &str = "varying vec3 vSurface;
+void main() {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
+}
+";
+
 macro_rules! water {
     ($sky:expr) => {
         concat!(

@@ -492,13 +492,23 @@ impl Renderer {
             gl::GL_ONE_MINUS_SRC_ALPHA,
         );
         gl::enable(gl::GL_BLEND);
+        let program = water.program;
         let waves = self.lift_water(eye);
         if waves > 0 {
             self.draw_triangles(self.sheet_vbo, 0, waves);
             // The same places once more without a colour, as near as the calm
             // surface, so that the coarse water does not show there.
             gl::blend_func(NOTHING, gl::GL_ONE);
+            let cover = *self.cover.get_or_insert_with(|| super::program::compile_program(super::shaders::VS_WATER, super::shaders::FS_COVER));
+            gl::use_program(cover);
+            let at = |name| gl::get_uniform_location(cover, name);
+            gl::uniform_matrix4fv(at("uMVP"), false, mvp);
+            gl::uniform1f(at("uRise"), self.rise);
+            gl::uniform3f(at("uEye"), eye[0], eye[1], eye[2]);
+            gl::uniform4f(at("uSwell"), swell.0[0], swell.0[1], swell.0[2], swell.0[3]);
+            gl::uniform1f(at("uSwellEnd"), swell.1);
             self.draw_triangles(self.sheet_vbo, waves, waves);
+            gl::use_program(program);
             gl::blend_func_separate(gl::GL_SRC_ALPHA, gl::GL_ONE_MINUS_SRC_ALPHA, gl::GL_ONE, gl::GL_ONE_MINUS_SRC_ALPHA);
         }
         self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);

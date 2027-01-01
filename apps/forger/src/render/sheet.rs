@@ -18,10 +18,16 @@ pub struct Sheet {
     pub vertices: Vec<f32>,
     /// Corners in each of the halves.
     pub count: usize,
+    /// Pieces along a block.
+    fine: i32,
     moves: Vec<bool>,
 }
 
 impl Sheet {
+    pub fn new(fine: i32) -> Self {
+        Self { fine, ..Default::default() }
+    }
+
     /// `water` are the meshes of the water in the chunks around.
     pub fn build<'a>(&mut self, waves: &Waves, water: impl Iterator<Item = &'a [f32]>, eye: V3) {
         self.vertices.clear();
@@ -74,7 +80,8 @@ impl Sheet {
         if !square || ![a, b, c, d].into_iter().all(level) {
             return;
         }
-        let pieces = |from: f32, to: f32| ((floor(sqrt((to - from) * (to - from)) * FINE as f32 + 0.5)).max(1)) as usize;
+        let fine = self.fine.clamp(1, FINE);
+        let pieces = |from: f32, to: f32| ((floor(sqrt((to - from) * (to - from)) * fine as f32 + 0.5)).max(1)) as usize;
         let (across, along) = (pieces(a[0], b[0]), pieces(a[2], c[2]));
         let point = |s: f32, t: f32| -> [f32; N] {
             core::array::from_fn(|k| (a[k] + (b[k] - a[k]) * s) * (1.0 - t) + (c[k] + (d[k] - c[k]) * s) * t)
@@ -125,7 +132,7 @@ fn the_fine_water_has_the_area_of_the_coarse_one() {
     w.follow([0.5, 7.0, 0.5], 5.0, false, |_, _| true);
     // Calm water stays as it is.
     let coarse = surface(-16.0, -16.0, 16.0, 16.0);
-    let mut sheet = Sheet::default();
+    let mut sheet = Sheet::new(FINE);
     sheet.build(&w, core::iter::once(&coarse[..]), [0.5, 7.0, 0.5]);
     assert_eq!(sheet.count, 0);
     w.drop(0.0, 0.0, 0.5, 3.0);

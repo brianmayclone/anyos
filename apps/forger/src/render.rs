@@ -297,6 +297,8 @@ pub struct Renderer {
     waves_changed: bool,
     sheet: sheet::Sheet,
     sheet_vbo: u32,
+    /// Draws no colour, made when there are waves for the first time.
+    cover: Option<u32>,
     dived: u32,
     /// The eye is in lava.
     pub molten: bool,
