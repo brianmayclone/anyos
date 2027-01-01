@@ -439,6 +439,46 @@ fn full_store() -> Result<bool, FsError> {
     Ok(matches!(result, Err(FsError::NoSpace)) && fs.count_free_clusters() == 1)
 }
 
+/// The note sectors before the FAT are protected but the directories are
+/// writable. A cross-directory move must not proceed without its note.
+fn protected_notes() -> Result<bool, FsError> {
+    use crate::fs::blockcache::{invalidate_disk, with_test_write_range};
+    format();
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    let root = fs.root_cluster;
+    let dir = fs.create_dir(root, "d")?;
+    fs.create_file(root, "a")?;
+    let (inode, size) = fs.write_file(0, 0, &content(1), 0)?;
+    fs.update_entry(root, "a", size, inode)?;
+    fs.link_barrier()?;
+    drop(fs);
+    invalidate_disk(DISK);
+    let before = MEDIUM.lock().stored.clone();
+    let sectors = (before.len() / 512) as u64;
+    let blocked = with_test_write_range(DISK, FAT as u64, sectors - FAT as u64, || {
+        let mut fs = ExFatFs::new(DISK as u32, 0)?;
+        let result = fs.rename_entry(root, "a", dir, "b");
+        fs.link_barrier()?;
+        Ok::<_, FsError>(matches!(result, Err(FsError::NotSupported))
+            && fs.lookup_in_dir(root, "a")?.0 == inode
+            && matches!(fs.lookup_in_dir(dir, "b"), Err(FsError::NotFound)))
+    })?;
+    invalidate_disk(DISK);
+    if !blocked || MEDIUM.lock().stored != before { return Ok(false); }
+
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    fs.rename_entry(root, "a", dir, "b")?;
+    fs.link_barrier()?;
+    drop(fs);
+    invalidate_disk(DISK);
+    let fs = ExFatFs::new(DISK as u32, 0)?;
+    let (moved, _, length, ..) = fs.lookup_in_dir(dir, "b")?;
+    let mut data = vec![0; size as usize];
+    Ok(matches!(fs.lookup_in_dir(root, "a"), Err(FsError::NotFound))
+        && moved == inode && length == size
+        && fs.read_file(moved, 0, &mut data)? == data.len() && data == content(1))
+}
+
 /// Foreign data in the gap stays intact when the store is used instead.
 fn foreign_sectors() -> Result<bool, FsError> {
     format();
@@ -519,6 +559,8 @@ pub(crate) fn test(ctx: &mut TestContext) {
     crate::serial_println!("    rename repair without spare sectors: {:?}", file);
     let growth = replace_beside_growth();
     let full = full_store();
+    let protected = protected_notes();
+    crate::serial_println!("    protected rename sectors: {:?}", protected);
     let foreign = foreign_sectors();
     let header = foreign_header();
     UNTIL.store(usize::MAX, AtomicOrdering::Relaxed);
@@ -534,5 +576,6 @@ pub(crate) fn test(ctx: &mut TestContext) {
     ctx.expect_true(matches!(full, Ok(true)), "a full store returns the unused note cluster");
     ctx.expect_true(matches!(file, Ok(1..)), "a volume without gaps survives failed repair");
     ctx.expect_true(matches!(header, Ok(true)), "a foreign note header allows mounting but not reuse");
+    ctx.expect_true(matches!(protected, Ok(true)), "a move needs writable rename sectors");
     ctx.expect_true(matches!(foreign, Ok(true)), "foreign data in the unused sectors stays");
 }
