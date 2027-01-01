@@ -166,7 +166,7 @@ impl Bole {
             let spoke = i as f32 + 0.56 * (unit(shape, 0) - 0.5);
             let (dz, dx) = sin_cos((unit(self.seed, 4) + spoke / count as f32) * TAU);
             let weight = 0.6 * unit(seed, 0) + 0.4 * (i % 2) as f32;
-            let reach = (0.78 + 0.65 * weight) * size;
+            let reach = (0.78 + 0.65 * weight) * size * if self.spruce { 0.65 } else { 1.0 };
             let turn = (unit(seed, 8) - 0.5) * 0.36 * reach;
             let curl = (unit(shape, 8) - 0.5) * 0.19 * reach;
             let width = (0.14 + 0.06 * weight + 0.04 * unit(seed, 16)) * size;
@@ -220,7 +220,10 @@ impl Bole {
         let (u0, v0, u1, v1) = textures::block_uv(if self.spruce { textures::PINE_BARK } else { block::WOOD_LOG });
         let tiles = self.soil(world);
         let meadow = tiles.iter().all(|t| t.is_some_and(|s| s.corners == [self.foot[1]; 4]));
-        if self.height >= 3.0 && tiles[4].is_some() {
+        let [x, y, z] = cell(self.foot);
+        // Keep only the flared trunk above a blanket of snow.
+        let buried = self.spruce && world.get_block(x, y - 1, z) == block::SNOW;
+        if !buried && self.height >= 3.0 && tiles[4].is_some() {
             self.roots(out, &tiles, (u0, v0, u1, v1));
         }
         let low = -(deep * RINGS as f32) as i32;
@@ -369,4 +372,27 @@ fn the_oak_forks_on_a_full_ring() {
             assert!((0.45 * h as f32 - 0.25..=0.59 * h as f32 + 0.25).contains(&fork));
         }
     }
+}
+
+#[test]
+fn snow_covers_the_spreading_roots_of_a_spruce() {
+    let mut scene = World::new(0);
+    let mut chunk = crate::world::Chunk::new();
+    for x in 6..=10 {
+        for z in 6..=10 {
+            chunk.set(x, 3, z, block::SNOW);
+        }
+    }
+    for y in 4..10 { chunk.set(8, y, 8, block::WOOD_LOG); }
+    chunk.survey();
+    scene.chunks.insert((0, 0), chunk);
+    let mut mesh = Vec::new();
+    Bole::new([8, 4, 8], 10, true).build(&mut mesh, 1.0, &scene);
+    let mut width = 0.0f32;
+    for p in mesh.chunks_exact(super::FLOATS_PER_VERTEX) {
+        if (4.0..4.5).contains(&p[1]) {
+            width = width.max(length([p[0] - 8.5, 0.0, p[2] - 8.5]));
+        }
+    }
+    assert!((0.20..0.51).contains(&width), "snow line radius {width}");
 }

@@ -47,12 +47,19 @@ pub fn grown(world: &World, [x, y, z]: [i32; 3]) -> bool {
 
 /// Follow the ray from the middle of the trunk to the first missing cell.
 /// Step at cell boundaries, crossing both axes together at a corner.
-fn extent(world: &World, [x, y, z]: [i32; 3], [dx, dz]: [f32; 2]) -> f32 {
+fn extent(world: &World, at: [i32; 3], dir: [f32; 2]) -> f32 {
+    span(world, at, dir, false)
+}
+
+// Blend alternating wide and narrow whorls only through untouched air.
+// Always require needles next to the stem on the spoke's own layer.
+fn span(world: &World, [x, y, z]: [i32; 3], [dx, dz]: [f32; 2], blend: bool) -> f32 {
     let (sx, sz) = (if dx < 0.0 { -1 } else { 1 }, if dz < 0.0 { -1 } else { 1 });
     let (step_x, step_z) = (1.0 / dx.abs().max(0.001), 1.0 / dz.abs().max(0.001));
     let (mut next_x, mut next_z) = (0.5 * step_x, 0.5 * step_z);
     let (mut i, mut j) = (0, 0);
     let mut found = false;
+    let mut edge = None;
     loop {
         let r = next_x.min(next_z);
         if r == next_x {
@@ -63,8 +70,19 @@ fn extent(world: &World, [x, y, z]: [i32; 3], [dx, dz]: [f32; 2]) -> f32 {
             j += 1;
             next_z += step_z;
         }
-        if i.max(j) > REACH || i + j > REACH + 1 || world.get_block(x + sx * i, y, z + sz * j) != block::NEEDLES {
-            return if found { r } else { 0.0 };
+        let a = x + sx * i;
+        let b = z + sz * j;
+        if i.max(j) > REACH || i + j > REACH + 1 {
+            return edge.map_or(r, |start: f32| start.max(r * 0.86));
+        }
+        let id = world.get_block(a, y, b);
+        if id != block::NEEDLES {
+            if !found { return 0.0; }
+            if !blend || id != block::AIR || world.modifications.contains_key(&(a, y, b))
+                || ![-1, 1].iter().any(|dy| world.get_block(a, y + dy, b) == block::NEEDLES) {
+                return edge.map_or(r, |start| start.max(r * 0.86));
+            }
+            edge.get_or_insert(r);
         }
         found = true;
     }
@@ -139,7 +157,7 @@ fn fine(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, [x, low,
     }
     let bole = super::bole::Bole::new([x, base, z], end + 1, true);
     let leader = world.get_block(x, top, z) == block::NEEDLES;
-    super::crowns::spruce(out, cards, [x, low, z], top, &bole, leader, far, |y, d| extent(world, [x, y, z], d));
+    super::crowns::spruce(out, cards, [x, low, z], top, &bole, leader, far, |y, d| span(world, [x, y, z], d, true));
 }
 
 /// From the lowest boughs up to the last cell of needles.
@@ -385,4 +403,24 @@ fn bare_boughs_have_no_face_twice() {
         count
     };
     assert!(faces(true) > faces(false));
+}
+
+#[test]
+fn the_next_whorl_cannot_cover_a_cut_or_a_wall() {
+    let mut world = World::new(0);
+    let mut chunk = crate::world::Chunk::new();
+    chunk.set(9, 6, 8, block::NEEDLES);
+    for x in 9..=11 {
+        chunk.set(x, 5, 8, block::NEEDLES);
+    }
+    chunk.survey();
+    world.chunks.insert((0, 0), chunk);
+    let east = |world: &World| span(world, [8, 6, 8], [1., 0.], true);
+    assert!(east(&world) > 2.5);
+    world.set_block(10, 6, 8, block::STONE);
+    assert_eq!(east(&world), 1.5);
+    world.set_block(10, 6, 8, block::AIR);
+    assert_eq!(east(&world), 1.5);
+    world.set_block(9, 6, 8, block::AIR);
+    assert_eq!(east(&world), 0.0);
 }

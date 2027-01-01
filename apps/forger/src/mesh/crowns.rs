@@ -100,20 +100,20 @@ impl Oak<'_> {
                 super::limbs::arm(out, path, girth);
                 path
             };
-            let fans = if main { 4 } else { (count - 3 + arm) / arms };
+            let fans = if main { 6 } else { (count + arm) / arms };
             for fan in 0..fans {
                 let i = arm * 8 + fan;
                 let own = hash(seed as i32, i, 745);
                 let tier = (fan as f32 + unit(own, 4)) / fans as f32;
                 let turn = if main { tier * TAU } else { (tier - 0.5) * 1.85 };
                 let (dz, dx) = sin_cos(angle + turn);
-                let r = if main { 0.6 + 0.85 * unit(own, 0) } else { range * (0.92 + 0.25 * unit(own, 0)) };
-                let rise = if main { 0.79 + unit(own, 12) * height } else { level + (unit(own, 12) - 0.45) * 1.62 };
+                let r = if main { 0.89 + 0.90 * unit(own, 0) } else { range * (0.92 + 0.25 * unit(own, 0)) };
+                let rise = if main { 0.49 + 0.65 * unit(own, 12) * height } else { level + (unit(own, 12) - 0.45) * 1.62 };
                 let delta = reach(self.world, self.at, [dx * r + lean * rise, rise, dz * r]);
                 let extent = length(delta);
                 if extent < 0.87 { continue; }
-                let end = add(heart, scale(delta, if main { 0.93 } else { 0.98 }));
-                let start = if fan == 0 { path[2] } else { path[3] };
+                let end = add(heart, scale(delta, if main { 0.80 } else { 0.83 }));
+                let start = if fan % 2 == 0 { path[2] } else { path[3] };
                 if length(sub(end, start)) < 0.15 { continue; }
                 let knee = bough(out, start, end, -0.15 + 0.36 * unit(own, 24), 0.052, 0.024);
                 let way = [start, knee, end];
@@ -162,7 +162,15 @@ impl Oak<'_> {
             let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
             let turn = if k == 0 { 0.35 * (unit(key, 0) - 0.5) } else { sign * (0.55 + 0.6 * unit(key, 0)) };
             let climb = [0.12, -0.55, 0.64, -0.23][k as usize] + 0.44 * (unit(key, 8) - 0.5);
-            let along = normalize(add(add(ahead, scale(flat, turn)), [0.0, climb, 0.0]));
+            // Fan the terminal shoots sideways at the top and let the rim
+            // droop. A steep parent twig need not produce four upright tips.
+            let fan = add(add(ahead, scale(flat, turn)), [0.0, climb, 0.0]);
+            let h = (at[1] - heart[1]).max(0.0);
+            let dir = if length(fan) > 0.05 { normalize(fan) } else { flat };
+            let y = dir[1].min((0.72 - 0.53 * h).max(-0.15));
+            let rim = [dir[0], 0.0, dir[2]];
+            let axis = if length(rim) < 0.01 { [sign, 0.0, 0.0] } else { normalize(rim) };
+            let along = add(scale(axis, sqrt((1.0 - y * y).max(0.0))), [0.0, y, 0.0]);
             let long = 0.70 + 0.26 * unit(key, 16);
             let from_heart = sub(at, heart);
             let n = normalize(add(normalize(from_heart), [0.0, 0.62, 0.0]));
@@ -244,15 +252,15 @@ pub fn spruce(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, [x, low, z]: [i3
     for layer in low..=top {
         let level = hash(tree as i32, layer, 33);
         let down = ((top - layer) as f32 + 0.5) / (top - low + 1) as f32;
-        let cone = (0.30 + 3.24 * down) * spread;
-        let extra = (top - layer) % spacing as i32 == 0 && down > 0.25;
-        let twist = (unit(level, 0) - 0.5) * 0.49;
+        let cone = (0.30 + 2.90 * down) * spread * (1.0 - 0.22 * ((down - 0.85) * 6.0).clamp(0.0, 1.0));
+        let extra = down > 0.22;
+        let twist = (unit(level, 0) - 0.5) * 0.72;
         // Eight principal boughs, with four shorter ones between selected tiers.
         for k in 0..if extra { 12 } else { 8 } {
             let own = hash(level as i32, k, 19);
             let small = k >= 8;
             // Older, shaded whorls lose an occasional secondary spray.
-            if down > 0.69 && small && own & 1 == 0 { continue; }
+            if down > 0.86 && small && own % 4 == 0 { continue; }
             let index = if small { (k - 8) * 2 } else { k };
             let spoke = super::vegetation::RING[index as usize];
             let angle = index as f32 * TAU / 8.0 + if small { 0.39 } else { twist } + (unit(own, 0) - 0.5) * 0.19;
@@ -273,17 +281,19 @@ pub fn spruce(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, [x, low, z]: [i3
             if room == 0.0 {
                 continue;
             }
-            let y = layer as f32 + if small { 0.18 } else { 0.62 } + (unit(own, 24) - 0.5) * 0.30;
+            // Interleave the shorter whorls between the main ones.
+            let stagger = if small { 0.16 } else if k % 2 == 0 { 0.80 } else { 0.52 };
+            let y = layer as f32 + stagger + (unit(own, 24) - 0.5) * 0.30;
             let from = bole.middle(y);
             // Leave room for the projecting end of the frond. Measure the
             // cell boundary from the grid centre, even when the stem leans.
-            let radius = (cone * (0.84 + 0.24 * unit(own, 8)) * if small { 0.64 } else { 1.0 }).min(room * 0.90);
+            let radius = (cone * (0.84 + 0.24 * unit(own, 8)) * if small { 0.94 - 0.05 * spacing } else { 1.0 }).min(room * 0.97);
             let delta = [x as f32 + 0.5 + dx * radius - from[0], 0.0, z as f32 + 0.5 + dz * radius - from[2]];
             let long = length(delta);
             if long < 0.16 {
                 continue;
             }
-            let rise = 0.24 * (1.0 - down) - droop * down;
+            let rise = 0.34 * (1.0 - down) - (0.18 + droop * 0.46) * down;
             let to = add(from, [delta[0], rise * long, delta[2]]);
             // At the skirt the last half rises again, even on a weeping tree.
             let bend = -0.34 * (droop + lift) * down * long;
