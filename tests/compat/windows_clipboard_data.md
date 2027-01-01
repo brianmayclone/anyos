@@ -378,6 +378,9 @@ python3 tests/compat/finder_windows_clipboard.py --probes "$PROBES" \
 
 As a standard user, Finder copies both entries with Ctrl+A and Ctrl+C.
 Each Windows reader checks their display order after Finder exits.
+For each reader and writer, the guest log must show one launch of the
+requested executable with its expected PE architecture, followed by one
+successful WXE result for that process ID.
 Before each Windows writer runs, the native peer replaces the list with
 control text. After the writer exits, the peer checks the URI list in
 reverse order and Finder pastes with Ctrl+V into a new directory.
