@@ -133,6 +133,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Windows programs
 
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
+- Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
 - Windows buttons that allow multiple lines now wrap long labels, including both “Find All” buttons in Notepad++. (#3145)
 - Windows programs can measure the height of their menu bar when sizing a window. On a 1024 × 768 desktop, gVim now opens with 25 rows instead of two. (#3131)

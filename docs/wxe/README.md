@@ -372,8 +372,21 @@ hashes ([#3065](https://github.com/brianmayclone/anyos/issues/3065)).
 The program folder was empty after the cold start. The temporary
 uninstaller executable was gone, but its 123-byte batch file remained.
 The command processor reported an unknown `timeout` command and exited
-with status 1. The script's final self-deletion command needs a separate
-check ([#3152](https://github.com/brianmayclone/anyos/issues/3152)).
+with status 1 ([#3152](https://github.com/brianmayclone/anyos/issues/3152)).
+
+A second test installed and removed the reader in one session. With
+batch cleanup fixed, the script deleted itself, but the launcher was
+still present after 35 seconds. WXE was waiting for the uninstaller to
+delete a copy of the desktop shortcut that WXE itself manages.
+
+With both changes on a fresh copy of the same personal desktop, the
+reader displayed the PDF again. Three seconds after closing the removal
+dialog, Settings no longer listed the reader. A search for `sumatra`
+returned no apps. The cleanup command exited with status 0 after 2,003 ms.
+After shutdown, no launchers, Windows shortcuts or temporary cleanup files
+remained. The program directory still existed. The downloaded installer
+and PDF matched their original hashes
+([#3164](https://github.com/brianmayclone/anyos/issues/3164)).
 
 ### DirectX and other INF packages
 

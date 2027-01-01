@@ -100,7 +100,11 @@ pub(crate) fn leads_to(config: &WxeConfig, program: &str) -> bool {
     for source in MENUS.into_iter().chain([menu.as_str()]) {
         collect(&config.drive_c, source, "", 0, &mut items);
     }
-    for source in DESKTOPS.into_iter().chain([desktop.as_str()]) {
+    // Only sync() can retire a personal shortcut that adopt() moved
+    // out of the user's desktop. Waiting for the installer to remove
+    // that copy would postpone sync() until the link timeout.
+    let managed = user_dirs::account().is_some() && user_desktop().is_some() && size(program).is_none();
+    for source in DESKTOPS.into_iter().chain((!managed).then_some(desktop.as_str())) {
         collect(&config.drive_c, source, "", MAX_DEPTH, &mut items);
     }
     items.iter().any(|item| {
