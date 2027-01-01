@@ -82,7 +82,7 @@ pub fn rivet(s: &mut Shape, p: V3, n: V3, r: f32) {
 }
 
 /// A smooth line through points of height and depth.
-fn curve(p: &[[f32; 2]], fine: usize) -> Vec<[f32; 2]> {
+pub fn curve(p: &[[f32; 2]], fine: usize) -> Vec<[f32; 2]> {
     let mut out = Vec::new();
     for i in 0..p.len() - 1 {
         let q = [p[i.saturating_sub(1)], p[i], p[i + 1], p[(i + 2).min(p.len() - 1)]];
@@ -99,7 +99,7 @@ fn curve(p: &[[f32; 2]], fine: usize) -> Vec<[f32; 2]> {
 }
 /// A band along a line of height and depth, as wide as `x0` to `x1`, from
 /// `out` in front of the line to `back` behind it.
-fn band(s: &mut Shape, line: &[[f32; 2]], [x0, x1]: [f32; 2], out: f32, back: f32) {
+pub fn band(s: &mut Shape, line: &[[f32; 2]], [x0, x1]: [f32; 2], out: f32, back: f32) {
     let normal = |i: usize| {
         let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(line.len() - 1)]);
         let (y, z) = (b[0] - a[0], b[1] - a[1]);
@@ -422,8 +422,23 @@ pub fn body(s: &mut Shape) {
 /// The plate that is read. Its face is laid in small fields for the shadows.
 pub fn leaf(s: &mut Shape) {
     let [w, h] = [SHEET[0] - 3.0, SHEET[1] - 3.0];
-    s.paint([0.80, 0.55, 0.36, 0.35]).of(PATINA);
+    s.paint([0.70, 0.43, 0.29, 0.86]).of(BRUSHED);
     s.block([0.0, -h * 0.5, -3.5], [w, h, 3.0]);
+    // Its back is stiffened, as it swings up on every change.
+    s.within(turned(1, PI), |s| {
+        for y in [-150.0, 0.0, 150.0] {
+            s.paint(OLD_BRASS);
+            casting(s, [0.0, y, 10.0], w - 24.0, 24.0, 6.0, 1.8);
+            for i in -5..=5 {
+                s.paint(BRIGHT);
+                rivet(s, [i as f32 * 52.0, y, 10.0], [0.0, 0.0, 1.0], 4.0);
+            }
+        }
+        for x in [-262.0, -88.0, 88.0, 262.0] {
+            s.paint(RED_COPPER);
+            casting(s, [x, 0.0, 8.0], 20.0, h - 20.0, 4.0, 1.5);
+        }
+    });
     s.paint([0.535, 0.305, 0.195, 0.48]).of(PATINA);
     let k = 1.0 / SIZES[PATINA as usize];
     let at = |i: usize, j: usize| [(i as f32 / 24.0 - 0.5) * w, (j as f32 / 18.0 - 0.5) * h, 0.0];
@@ -433,35 +448,10 @@ pub fn leaf(s: &mut Shape) {
         }
     }
 }
-/// What shows behind it while it is up: springs and wheels that press it.
-pub fn well(s: &mut Shape) {
-    let [w, h] = SHEET;
-    s.paint(DARK).of(ROUGH).block([0.0, -h * 0.5 - 8.0, -52.0], [w + 20.0, h + 16.0, 8.0]);
-    for y in [-130.0, 0.0, 130.0] {
-        s.paint(CAST).of(ROUGH).block([0.0, y - 11.0, -40.0], [w, 22.0, 9.0]);
-        for x in [-2.0, -1.0, 0.0, 1.0, 2.0] {
-            s.paint(OLD_BRASS);
-            rivet(s, [x * 118.0 + 59.0, y, -35.5], [0.0, 0.0, 1.0], 6.0);
-        }
-    }
-    for (x, y, r, teeth, paint) in [(-196.0, 66.0, 78.0, 24, OLD_BRASS), (-90.0, 12.0, 46.0, 14, RED_COPPER), (194.0, -60.0, 82.0, 24, OLD_BRASS), (92.0, -104.0, 42.0, 14, BLUED), (150.0, 110.0, 54.0, 16, RED_COPPER)] {
-        s.within(moved([x, y, -28.0]), |s| {
-            s.paint(paint).gear(r, 9.0, teeth);
-            s.paint(BRIGHT).tube([0.0, 0.0, 4.0], [0.0, 0.0, 12.0], r * 0.16, r * 0.12, 10);
-        });
-    }
-    for x in [-262.0, 0.0, 262.0] {
-        s.paint(BLUED).post([x, -h * 0.5, -26.0], h, 7.0, 10);
-        for i in 0..24 {
-            s.paint(OLD_BRASS).post([x, -h * 0.5 + 12.0 + i as f32 * 17.6, -26.0], 5.0, 12.0, 8);
-        }
-    }
-}
-
 /// One plate of the magazine, its head at the origin, seen from the front.
 pub fn card(s: &mut Shape) {
     let w = 286.0;
     s.paint(RED_COPPER);
-    casting(s, [0.0, -60.0, 0.0], w * 2.0, 120.0, 4.0, 1.4);
+    casting(s, [0.0, -21.0, 0.0], w * 2.0, 42.0, 4.0, 1.4);
     s.paint(OLD_BRASS).block([0.0, -3.2, -2.0], [w * 2.0 - 18.0, 3.6, 5.2]);
 }

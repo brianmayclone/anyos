@@ -4,6 +4,7 @@
 use alloc::vec::Vec;
 
 use super::reader_body::*;
+use super::reader_works;
 use super::shape::*;
 use super::skin::*;
 use crate::math::*;
@@ -16,11 +17,18 @@ pub enum Way {
     Needle,
     /// Gets shorter along y while a plate is on its way.
     Spring,
+    /// A spring that gives way so many times for a plate.
+    Bounce(f32),
+    /// A piston behind the plate and what it stands on, see `reader_works`.
+    Piston(f32),
+    Fill(f32),
 }
 pub struct Mover {
     pub shape: Shape,
     pub at: M4,
     pub way: Way,
+    /// Stands behind the plate and is seen only while that is up.
+    pub inside: bool,
 }
 
 impl Way {
@@ -32,12 +40,15 @@ impl Way {
             Way::Crank => turned(2, -turn * TAU),
             Way::Needle => turned(2, 0.9 - 1.9 * press + 0.02 * sin(clock * 9.0) + 0.03 * sin(clock * 1.7)),
             Way::Spring => sized([1.0, 1.0 - 0.16 * press, 1.0]),
+            Way::Bounce(n) => { let w = sin(PI * n * turn); sized([1.0, 1.0 - 0.24 * w * w, 1.0]) }
+            Way::Piston(phase) => reader_works::piston(phase, turn),
+            Way::Fill(phase) => reader_works::fill(phase, turn),
         }
     }
 }
 
 /// A toothed wheel with a turned rim, a hub and bolts.
-fn wheel(r: f32, thick: f32, teeth: usize, paint: Paint) -> Shape {
+pub fn wheel(r: f32, thick: f32, teeth: usize, paint: Paint) -> Shape {
     let mut shape = Shape::new(Detail::BEST);
     shape.rolls = true;
     let s = &mut shape;
@@ -57,7 +68,7 @@ fn wheel(r: f32, thick: f32, teeth: usize, paint: Paint) -> Shape {
     shape
 }
 
-fn coil(high: f32, r: f32, turns: f32) -> Shape {
+pub fn coil(high: f32, r: f32, turns: f32) -> Shape {
     let mut shape = Shape::new(Detail { fine: false, dot: 0.0 });
     shape.rolls = true;
     let s = &mut shape;
@@ -122,7 +133,7 @@ fn crank() -> Shape {
 
 pub fn movers() -> Vec<Mover> {
     let mut all = Vec::new();
-    let mut add = |shape, at, way| all.push(Mover { shape, at, way });
+    let mut add = |shape, at, way| all.push(Mover { shape, at, way, inside: false });
     for side in [-1.0f32, 1.0] {
         // The train behind the swung cheeks: wheels that stand on edge.
         for (x, y, z, r, thick, teeth, paint, way) in [
@@ -153,6 +164,7 @@ pub fn movers() -> Vec<Mover> {
     needle.paint([0.10, 0.07, 0.06, 0.1]).taper([0.0, -9.0, 4.2], [4.2, 41.0, 1.4], 0.15);
     needle.paint(OLD_BRASS).tube([0.0, 0.0, 3.0], [0.0, 0.0, 7.0], 4.6, 3.4, 12);
     add(needle, dial(), Way::Needle);
+    reader_works::movers(|shape, at, way| all.push(Mover { shape, at, way, inside: true }));
     all
 }
 
@@ -166,20 +178,35 @@ pub fn card_at(n: f32) -> M4 {
     mul(&mul(&moved([0.0, y, z]), &turned(0, -LEAN - 0.55 * u)), &sized([1.0 - 0.035 * u, 1.0, 1.0]))
 }
 
-/// How the plate that is read stands on its hinge above the frame.
-pub fn hinge(elapsed: f32) -> M4 {
+/// Seconds of a change: the plate is up, comes down, sits, and lies still.
+pub const UP: f32 = 0.26;
+pub const DROP: f32 = 1.22;
+pub const SEAT: f32 = 1.50;
+pub const STILL: f32 = 1.66;
+
+/// How far the plate that is read is up, 0 to 1.
+pub fn lift(elapsed: f32) -> f32 {
     // Up against its weight, down on its own, and a short bounce.
-    let lift = if elapsed < 0.20 {
-        smooth(0.0, 0.20, elapsed)
-    } else if elapsed < 0.50 {
-        let t = (elapsed - 0.20) / 0.30;
+    if elapsed < UP {
+        smooth(0.0, UP, elapsed)
+    } else if elapsed < DROP {
+        1.0
+    } else if elapsed < SEAT {
+        let t = (elapsed - DROP) / (SEAT - DROP);
         1.0 - t * t
-    } else if elapsed < 0.64 {
-        let t = (elapsed - 0.50) / 0.14;
+    } else if elapsed < STILL {
+        let t = (elapsed - SEAT) / (STILL - SEAT);
         0.055 * 4.0 * t * (1.0 - t)
     } else {
         0.0
-    };
+    }
+}
+/// How many plates have gone by since the crank was let go.
+pub fn turning(elapsed: f32) -> f32 {
+    smooth(0.0, SEAT - 0.05, elapsed)
+}
+/// It hangs on a hinge above the frame.
+pub fn hinge(elapsed: f32) -> M4 {
     let top = SHEET[1] * 0.5 + 4.0;
-    mul(&moved([0.0, top, 0.0]), &mul(&turned(0, -lift * 1.9), &moved([0.0, -top, 0.0])))
+    mul(&moved([0.0, top, 0.0]), &mul(&turned(0, -lift(elapsed) * 1.9), &moved([0.0, -top, 0.0])))
 }

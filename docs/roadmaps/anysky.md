@@ -663,9 +663,13 @@ Titelgeschichte handelt.
 | Artikel anklicken | schwenkt die Messinglupe darüber, ein weiterer Klick verstaut sie |
 | Rechte Maustaste ziehen | dreht und neigt die Maschine, die Inselkamera bleibt stehen |
 
-Solange es nur eine Ausgabe gibt, wechselt die Kurbel zwischen den drei Spalten. Beim Wechsel
-spannt sich die Feder, die Platte schwenkt um die obere Achse und rastet hörbar ein. Das
-Ventil lässt Dampf ab. Schatten, Spiegelungen und Werkstatt werden beim ersten Öffnen über
+Solange es nur eine Ausgabe gibt, wechselt die Kurbel zwischen den drei Spalten. Ein Wechsel
+dauert anderthalb Sekunden: Die Platte schwenkt um die obere Achse hoch und gibt das Innere
+frei, senkt sich und rastet hörbar ein. Das Ventil lässt Dampf ab. Dahinter arbeiten zwischen
+Messingrippen Zahnräder und Federn wie in den Wangen, drei Glaszylinder mit Kolben auf
+leuchtendem Äther sowie zwei Glaskolben, aus denen Funken durch gläserne Röhren laufen. Wer
+weiterkurbelt, solange die Platte oben ist, bekommt die nächste ohne neues Anheben.
+Schatten, Spiegelungen und Werkstatt werden beim ersten Öffnen über
 mehrere Bilder verteilt berechnet, solange blendet das Lesegerät ein. Ohne Grafikkarte steckt
 das Licht fest in den Farben, Spiegelungen entfallen.
 Das Lesegerät funktioniert unabhängig von der optionalen Zustellung gedruckter Exemplare.

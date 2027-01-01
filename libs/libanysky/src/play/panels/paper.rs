@@ -4,6 +4,7 @@
 use super::*;
 use crate::rules::paper::{Issue, Report, Story};
 use crate::rules::pleas::WISHES;
+use crate::view::reader_drive::{turning, SEAT, UP};
 use crate::view::letters::WHITE;
 use crate::view::reader::{Marks, Reader};
 use crate::view::reader_body::{NAME_SIZE, SHEET};
@@ -222,7 +223,7 @@ impl Draw<'_> {
         let count = news.issues().count();
         let press = &self.s.press;
         let (elapsed, direction, old, before) = press.turn.map_or((9.0, 1, 0, 0), |(start, d, old, column)| (self.s.clock - start, d, old, column));
-        let turn = press.grip.map_or(crate::math::smooth(0.0, 0.58, elapsed) * f32::from(direction), |y| ((self.s.mouse[1] - y) / (340.0 * k)).clamp(-0.14, 0.14));
+        let turn = press.grip.map_or(turning(elapsed) * f32::from(direction), |y| ((self.s.mouse[1] - y) / (340.0 * k)).clamp(-0.14, 0.14));
         self.spots.push((Area::new(0.0, 0.0, self.width(), self.p.size[1]), Act::Nothing));
         let mut r = Reader::new(self.p, turn, elapsed, press.yaw, press.pitch);
         r.clock = self.s.clock;
@@ -230,7 +231,7 @@ impl Draw<'_> {
         // While the old plate goes up it still shows what it did.
         let high = self.p.size[1];
         let current = self.pages(Area::new(0.0, high - 46.0 * k, self.width() - 14.0 * k, 35.0 * k), count);
-        let lifting = elapsed < 0.20;
+        let lifting = elapsed < UP;
         let page = if lifting { old } else { current };
         let column = if lifting { before } else { news.column } as usize % 3;
         r.column = column as u8;
@@ -312,7 +313,7 @@ impl Draw<'_> {
         }
         self.spots.push((lens, Act::PaperLens(2)));
 
-        if elapsed < 0.50 {
+        if elapsed < SEAT {
             self.spots.truncate(fixed);
         } else if let Some(n) = press.lens {
             let a = r.bed;

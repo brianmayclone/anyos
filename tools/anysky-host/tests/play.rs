@@ -431,7 +431,8 @@ fn the_newspaper_crank_and_lens_work_with_the_mouse() {
     let size = [800.0, 600.0];
     let mut t = Table::new(size);
     let settle = |t: &mut Table| {
-        for _ in 0..3 {
+        // A change takes a second and a half.
+        for _ in 0..7 {
             t.s.frame(&mut t.gl, &mut Blank, 0.25);
         }
     };
@@ -512,7 +513,8 @@ fn turning_the_reader_keeps_the_camera_still_and_the_plate_clickable() {
     // Resolve each click against the current projected controls.
     t.press(Act::PaperCrank);
     let settle = |t: &mut Table| {
-        for _ in 0..3 {
+        // A change takes a second and a half.
+        for _ in 0..7 {
             t.s.frame(&mut t.gl, &mut Blank, 0.25);
         }
     };
@@ -1036,12 +1038,12 @@ fn the_newspaper_machine_is_worked_by_its_own_parts() {
             assert_eq!(t.s.world.paper.column, n, "tube {n} at {size:?}");
             // Nothing on the plate can be hit while it is up.
             assert!(!t.s.spots.iter().any(|s| matches!(s.1, Act::PaperScene(..) | Act::PaperLens(_))));
-            (0..40).for_each(|_| t.frame());
+            (0..90).for_each(|_| t.frame());
         }
         // A click on the crank is one plate on, a pull upwards one back.
         t.press(Act::PaperCrank);
         assert_eq!(t.s.world.paper.column, 1);
-        (0..40).for_each(|_| t.frame());
+        (0..90).for_each(|_| t.frame());
         let (a, _) = *t.s.spots.iter().find(|s| s.1 == Act::PaperCrank).unwrap();
         let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
         t.s.input(Input::Move(x, y));
@@ -1051,7 +1053,7 @@ fn the_newspaper_machine_is_worked_by_its_own_parts() {
         t.frame();
         t.s.input(Input::Release(Button::Left));
         assert_eq!(t.s.world.paper.column, 0);
-        (0..40).for_each(|_| t.frame());
+        (0..90).for_each(|_| t.frame());
         // The glass swings in and out again, also while the machine is turned.
         t.s.press.yaw = 0.4;
         t.frame();
@@ -1063,4 +1065,26 @@ fn the_newspaper_machine_is_worked_by_its_own_parts() {
         t.press(Act::PaperTitle);
         assert_eq!(t.s.window, Some(Window::Name));
     }
+}
+
+#[test]
+fn whoever_goes_on_cranking_finds_the_plate_up() {
+    use libanysky::rules::weather::DAY;
+
+    let mut t = Table::new([1280.0, 800.0]);
+    t.s.world.advance(4 * DAY);
+    t.frame();
+    t.press(Act::Open(Window::Paper));
+    assert!(t.s.world.paper.issues().count() >= 4);
+    t.press(Act::PaperCrank);
+    let begun = t.s.press.turn.unwrap().0;
+    (0..25).for_each(|_| t.frame());
+    // It goes on from the open machine: part of the way is done already.
+    t.press(Act::PaperCrank);
+    let again = t.s.press.turn.unwrap().0;
+    assert!(again > begun && again < t.s.clock - 0.2, "{begun} {again} {}", t.s.clock);
+    assert_eq!(t.s.page, 2);
+    assert!(!t.s.spots.iter().any(|s| matches!(s.1, Act::PaperLens(_))));
+    (0..90).for_each(|_| t.frame());
+    assert!(t.s.spots.iter().any(|s| matches!(s.1, Act::PaperLens(_))));
 }
