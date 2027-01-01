@@ -33,6 +33,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Colors
 
 - Color fields and the window with colors can be used with the keyboard: Tab, arrow keys, Space and Enter. (#3094)
+
 ### Notepad
 
 - Text files from Windows show their umlauts and other special letters, and UTF-16 files can be read. Saving keeps the encoding and the line ends of the file. The status bar names the encoding. (#3094)
