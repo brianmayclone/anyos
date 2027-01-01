@@ -49,7 +49,7 @@ fn a_choice_counts_however_slow_it_is() {
 
 #[test]
 fn a_fine_screen_gets_what_its_menus_have() {
-    for (window, canvas, high) in [([5120, 2880], [2560, 1440], 1440), ([3840, 2400], [1920, 1200], 1200), ([2880, 1800], [1440, 900], 1200)] {
+    for (window, canvas, high) in [([5120, 2880], [2560, 1440], 1440), ([3840, 2400], [1920, 1200], 1600), ([5120, 2880], [1706, 960], 1440), ([2880, 1800], [1440, 900], 1200)] {
         assert_eq!(scaled(window, Detail::Auto.part(window, canvas, 0))[1], high, "{window:?}");
     }
 }

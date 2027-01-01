@@ -1008,6 +1008,8 @@
   "Window mode": "Mode de fenêtre",
   "Borderless window": "Fenêtre sans bordure",
   "Frame limit": "Limite de FPS",
+  "Size of menus": "Taille des menus",
+  "The monitor does not take this resolution.": "L'écran n'accepte pas cette résolution.",
   "As the monitor": "Comme l'écran",
   "3D resolution": "Résolution 3D",
   "Less is faster. Menus and text stay sharp.": "Moins, c'est plus rapide. Les menus et le texte restent nets.",

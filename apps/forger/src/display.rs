@@ -2,7 +2,7 @@
 //! other systems can choose, on anyOS the desktop decides.
 
 #[cfg(feature = "native")]
-pub use libanyui_client::display::{changes_modes, limit, points, screens, shape, wear, Mode, Shape};
+pub use libanyui_client::display::{changes_modes, limit, magnify, points, refresh_millihertz, screens, shape, wear, Mode, Shape};
 
 #[cfg(not(feature = "native"))]
 mod desktop {
@@ -48,6 +48,11 @@ mod desktop {
         [0; 2]
     }
     pub fn limit(_: Option<u32>) {}
+    pub fn refresh_millihertz() -> u32 {
+        0
+    }
+    /// Points of the screen for one of the menus, 0 for what suits it.
+    pub fn magnify(_: u32) {}
 }
 #[cfg(not(feature = "native"))]
 pub use desktop::*;
@@ -121,13 +126,47 @@ impl Wish {
         self.shape == Shape::Full && self.mode.is_some() && self != old
     }
 
-    fn put_on(&self) {
+    /// Whether the window is as it was wished. A screen that is gone is no
+    /// failure, the wish stays for the next time.
+    fn put_on(&self) -> Worn {
         let screen = (!self.screen.is_empty()).then_some(self.screen.as_str());
         match wear(self.shape, screen, self.mode.filter(|_| self.shape == Shape::Full)) {
-            Ok(now) if now != self.shape => anyos_std::println!("forger: the window is {:?} instead of {:?}", now, self.shape),
-            Ok(_) => {}
-            Err(why) => anyos_std::println!("forger: the window stays as it is: {}", why),
+            Ok(now) if now != self.shape => {
+                anyos_std::println!("forger: the window is {:?} instead of {:?}", now, self.shape);
+                Worn::Other
+            }
+            Ok(_) => Worn::Asked,
+            Err(why) => {
+                anyos_std::println!("forger: the window stays as it is: {}", why);
+                Worn::Refused
+            }
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Worn {
+    Asked,
+    Other,
+    Refused,
+}
+
+/// What came of other settings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// Somebody has to say that they see something.
+    Doubt,
+    /// The screen does not take it, the old one is back.
+    Refused,
+}
+
+/// Pictures per second that the player or the monitor allows, 0 if nobody knows.
+pub fn most(s: &GameState) -> u32 {
+    let monitor = refresh_millihertz() / 1000;
+    match (s.settings.most, monitor) {
+        (0, n) | (n, 0) => n,
+        (a, b) => a.min(b),
     }
 }
 
@@ -145,6 +184,7 @@ pub fn read(text: &str) -> Option<Mode> {
 /// The window as it was the last time.
 pub fn begin(s: &mut GameState) {
     limit(Some(s.settings.most).filter(|n| *n > 0));
+    magnify(s.settings.menu_size);
     if s.settings.window.shape == Shape::Window {
         return;
     }
@@ -155,22 +195,31 @@ pub fn begin(s: &mut GameState) {
     }
 }
 
-/// The settings are others. Returns whether the player has to say that they
-/// see something.
-pub fn change(s: &GameState, old: &crate::settings::GameSettings) -> bool {
+/// The settings are others.
+pub fn change(s: &mut GameState, old: &crate::settings::GameSettings) -> Outcome {
+    if s.settings.menu_size != old.menu_size {
+        magnify(s.settings.menu_size);
+    }
     if s.settings.most != old.most {
         limit(Some(s.settings.most).filter(|n| *n > 0));
     }
     let new = &s.settings.window;
     if *new == old.window {
-        return false;
+        return Outcome::Done;
     }
     if ONE_SWITCH {
         set_full(s, new.shape != Shape::Window);
-        return false;
+        return Outcome::Done;
     }
-    new.put_on();
-    new.risks(&old.window)
+    match new.put_on() {
+        Worn::Asked if new.risks(&old.window) => Outcome::Doubt,
+        Worn::Refused => {
+            old.window.put_on();
+            s.settings.window = old.window.clone();
+            Outcome::Refused
+        }
+        _ => Outcome::Done,
+    }
 }
 
 /// Keys of the system turned full screen on or off.
@@ -179,9 +228,9 @@ pub fn turned(s: &mut GameState) {
     if screens().is_empty() || now == s.settings.window.shape {
         return;
     }
-    // Not before somebody has said that it can be seen.
+    // Whoever reaches for the keys does not see the new mode.
     if s.menu.doubts() {
-        return;
+        return crate::menu::back(s);
     }
     // Without the mode or the screen that was chosen it is borderless, and the
     // choice stays for the next time.

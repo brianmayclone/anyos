@@ -532,7 +532,11 @@ fn perform(s: &mut GameState, action: Action) {
 /// Change the settings. They apply at once and are kept.
 fn change(s: &mut GameState, new: GameSettings) {
     let old = core::mem::replace(&mut s.settings, new);
-    if crate::display::change(s, &old) {
+    let outcome = crate::display::change(s, &old);
+    if outcome == crate::display::Outcome::Refused {
+        s.menu.status = String::from(t("The monitor does not take this resolution."));
+    }
+    if outcome == crate::display::Outcome::Doubt {
         // Kept only once somebody has seen it, or the next start would show
         // nothing again.
         let mut calm = s.settings.clone();

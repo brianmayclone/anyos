@@ -86,6 +86,16 @@ pub(super) fn draw(v: &mut View, s: &GameState, c: &mut GameSettings, [x, w]: [i
         }
         v.p.text(x + 24, next() + 1, 12, QUIET, t("Less is faster. Menus and text stay sharp."));
     }
+    // As large as the window allows without pages that do not fit.
+    let most = (points()[0] / 1000).min(points()[1] / 560).min(4);
+    if !crate::display::ONE_SWITCH && most > 1 {
+        let names: Vec<_> = (0..=most).map(|n| if n == 0 { String::from(t("Auto")) } else { format!("{} %", n * 100) }).collect();
+        let mut at = c.menu_size.min(most) as usize;
+        if v.pick(x, next(), w, t("Size of menus"), &names, &mut at) {
+            c.menu_size = at as u32;
+            changed = true;
+        }
+    }
     changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
     let real = points();
     if real[0] > 0 {

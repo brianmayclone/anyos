@@ -8,6 +8,12 @@ const PATIENCE: u8 = 8;
 /// How often it can get cheaper.
 const STEPS: u8 = 3;
 
+/// What a rate says about the card if the game or the monitor allows `most`,
+/// 0 for no limit. A card that reaches it could do more.
+pub fn felt(fps: f32, most: u32) -> f32 {
+    if most > 0 && fps >= most as f32 * 0.9 { fps.max(60.0) } else { fps }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Strain {
     seconds: u8,

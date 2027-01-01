@@ -94,11 +94,14 @@ impl Smoothing {
         let small = part.0 * 5 < part.1 * 3;
         let full = part.0 == part.1;
         match self {
-            Self::Card | Self::CardFine | Self::CardFast => match (asked, full, small) {
-                (true, true, _) => (Self::Card, part),
-                (_, _, true) => (Self::CardFast, part),
-                (true, ..) => (Self::CardFine, part),
-                _ => (self, part),
+            // DLSS knows only some sizes, FSR takes any.
+            Self::Card | Self::CardFine | Self::CardFast if part.0 * 2 < part.1 || asked && !full && part != (2, 3) && part != (1, 2) => (if small { Self::Smaller } else { Self::Small }, part),
+            Self::Card | Self::CardFine | Self::CardFast => match (self, full) {
+                _ if small => (Self::CardFast, (1, 2)),
+                (_, true) if asked => (Self::Card, part),
+                (Self::CardFast, _) if !asked => (self, (1, 2)),
+                (Self::Card, true) => (self, part),
+                _ => (Self::CardFine, (2, 3)),
             },
             Self::Small | Self::Smaller if full && asked => (Self::Pictures, part),
             Self::Small | Self::Smaller if !asked => {
@@ -207,6 +210,8 @@ pub struct GameSettings {
     /// as the screen shows.
     pub window: Wish,
     pub most: u32,
+    /// Points of the screen for one of the menus, 0 for what suits the window.
+    pub menu_size: u32,
     /// Leave out details where a phone gets too slow, only with fingers.
     pub sparing: bool,
     /// Pictures per second at most, only with fingers.
@@ -260,6 +265,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/screen", ""),
     default_string("config/resolution", "monitor"),
     default_int("config/most_pictures", 60),
+    default_int("config/menu_size", 0),
     default_bool("config/weather", true),
     default_bool("config/tasks", true),
     default_bool("config/hints", true),
@@ -347,6 +353,7 @@ impl GameSettings {
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
             sparing: schema().read_bool("config/sparing").unwrap_or(true),
             window: Wish { shape: Wish::named(&text("config/window")), screen: text("config/screen"), mode: crate::display::read(&text("config/resolution")) },
+            menu_size: schema().read_i64("config/menu_size").map_or(0, |n| n.clamp(0, 4) as u32),
             most: schema().read_i64("config/most_pictures").and_then(|n| LIMITS.into_iter().find(|l| *l as i64 == n)).unwrap_or(60),
             pace: schema().read_i64("config/pace").unwrap_or(30).clamp(30, 60) as u32,
             tasks: schema().read_bool("config/tasks").unwrap_or(true),
@@ -441,6 +448,9 @@ impl GameSettings {
         }
         if self.window.mode != old.window.mode {
             let _ = schema().write_string("config/resolution", &crate::display::written(self.window.mode));
+        }
+        if self.menu_size != old.menu_size {
+            let _ = schema().write_i64("config/menu_size", self.menu_size as i64);
         }
         if self.most != old.most {
             let _ = schema().write_i64("config/most_pictures", self.most as i64);

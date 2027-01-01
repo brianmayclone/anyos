@@ -708,7 +708,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     let elapsed = now.wrapping_sub(s.fps_last_ms);
     if elapsed >= 1000 {
         report_frames(s, now, elapsed);
-        s.renderer.adapt_view_distance(s.fps_display as f32);
+        s.renderer.adapt_view_distance(crate::render::strain::felt(s.fps_display as f32, crate::display::most(s)));
     }
 
     if now.wrapping_sub(s.autosave_at_ms) >= 1 << 31 || s.current_world_id.is_empty() {

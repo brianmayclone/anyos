@@ -81,7 +81,7 @@ mod overall;
 #[path = "render/fsr.rs"]
 mod fsr;
 #[path = "render/strain.rs"]
-mod strain;
+pub mod strain;
 pub mod size;
 #[path = "render/edges.rs"]
 mod edges;

@@ -6,6 +6,8 @@
 const PLENTY: u32 = 2560 * 1440;
 /// A small window of a fine screen may have this many.
 const FEW: u32 = 1920 * 1080;
+/// Rows of a screen that always gets the whole limit.
+const LARGE: u32 = 2160;
 /// Rows that are never given up by themselves.
 const LEAST: u32 = 720;
 
@@ -43,7 +45,7 @@ impl Detail {
             Self::Auto => {
                 let points = |p: &Part| scaled(window, *p).iter().product::<u32>();
                 // A little more than the limit is no reason to go down.
-                let enough = (canvas[0] * canvas[1]).clamp(FEW, PLENTY);
+                let enough = if window[1] >= LARGE { PLENTY } else { (canvas[0] * canvas[1]).clamp(FEW, PLENTY) };
                 let first = PARTS.iter().position(|p| points(p) <= enough + enough / 8).unwrap_or(PARTS.len() - 1);
                 let last = PARTS.iter().rposition(|p| p.0 * 2 >= p.1 || scaled(window, *p)[1] >= LEAST).unwrap_or(0);
                 PARTS[(first + slow as usize).min(last.max(first))]

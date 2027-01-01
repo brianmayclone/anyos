@@ -25,7 +25,9 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     }
     let mut y = top + TABS;
     // Low pictures have the rows closer together, above the buttons.
-    let rows = if m.part == 0 { ROWS - 1 - !s.renderer.rays_available() as i32 } else { 7 + 2 * crate::touch::on() as i32 };
+    let rows = if m.part == 4 {
+        9
+    } else if m.part == 0 { ROWS - 1 - !s.renderer.rays_available() as i32 } else { 7 + 2 * crate::touch::on() as i32 };
     let step = ((foot - 6 - y) / rows).clamp(30, ROW);
     let mut next = || {
         y += step;

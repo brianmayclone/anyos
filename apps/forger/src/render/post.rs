@@ -314,7 +314,13 @@ impl Post {
     /// for the window.
     pub fn choose(&mut self, way: Smoothing, window: [u32; 2], part: super::size::Part) -> [u32; 2] {
         let small = way.quality().map(|q| enlarge::size(window, q));
-        self.smoothing = if small == Some(None) { Smoothing::Pictures } else { way };
+        self.smoothing = match small {
+            // Without DLSS for this size FSR draws as many points.
+            Some(None) if part.0 == part.1 => Smoothing::Pictures,
+            Some(None) if part.0 * 5 < part.1 * 3 => Smoothing::Smaller,
+            Some(None) => Smoothing::Small,
+            _ => way,
+        };
         self.window = window;
         match self.smoothing {
             Smoothing::Small | Smoothing::Smaller => super::size::scaled(window, part),
