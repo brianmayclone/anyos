@@ -5,6 +5,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use crate::audio::lips::{Lips, Mouth};
 use crate::audio::Sound;
 use crate::audio::recording::Recording;
 use anyos_std::i18n::{self, t};
@@ -29,6 +30,7 @@ type Words = (&'static str, &'static str);
 #[derive(Default)]
 pub struct Talk {
     decoder: Option<Recording>,
+    lips: Lips,
     /// The words of the story on the picture that had their turn.
     told: Option<Words>,
     /// Somebody else has asked for what is heard now.
@@ -89,6 +91,13 @@ pub fn told(s: &GameState) -> f32 {
     (a.mixer.borrow_mut().speech.told() as f32 / a.talk.long as f32).min(1.0)
 }
 
+/// The mouth of whoever speaks now, closed if nobody does.
+pub fn mouth(s: &GameState) -> Mouth {
+    let Some(a) = &s.sound else { return Mouth::default() };
+    let speech = &a.mixer.borrow_mut().speech;
+    if speech.speaks() { a.talk.lips.at(speech.told()) } else { Mouth::default() }
+}
+
 /// Counts everything that was to be read, so one can tell the own words
 /// from those of somebody else.
 pub fn turn(s: &GameState) -> u32 {
@@ -119,6 +128,7 @@ fn play(a: &mut Sound, file: Vec<u8>) -> Option<u32> {
     let long = lasts(&file)?;
     a.talk.decoder = Some(Recording::new(file, false)?);
     a.talk.long = long;
+    a.talk.lips = Lips::default();
     a.mixer.borrow_mut().speech.begin();
     Some(long)
 }
@@ -256,7 +266,10 @@ pub fn tick(s: &mut GameState) {
         speech.left()
     };
     let Some(decoder) = &mut a.talk.decoder else { return };
-    if !decoder.fill(waiting, |pcm| a.mixer.borrow_mut().speech.add(pcm.iter().step_by(2).copied())) {
+    if !decoder.fill(waiting, |pcm| {
+        a.talk.lips.hear(pcm);
+        a.mixer.borrow_mut().speech.add(pcm.iter().step_by(2).copied());
+    }) {
         a.mixer.borrow_mut().speech.more = false;
         a.talk.decoder = None;
     }

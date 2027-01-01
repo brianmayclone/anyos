@@ -1,6 +1,7 @@
 //! Ears of the player: follows what happens around and mixes it. No event
 //! has to be announced by the rules, most of it shows in the world itself.
 
+pub mod lips;
 pub mod sounds;
 pub(crate) mod recording;
 mod soundtrack;
