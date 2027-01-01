@@ -7287,6 +7287,7 @@
   "anyCal could not be started.": "anyCal het nöd chöne gstartet werde.",
   "This table is already open in anyCal.": "Die Tabälle isch scho in anyCal offe.",
   "The table could not be taken over from anyCal.": "D Tabälle het nöd chöne us anyCal übernoh werde.",
+  "The table could not be taken over from anyCal. It is in {}.": "D Tabälle het nöd chöne us anyCal übernoh werde. Si isch in {}.",
   "A table of this document is still open in anyCal. Close it there first.": "E Tabälle vo dem Dokumänt isch no in anyCal offe. Mach sie dert zerscht zue.",
   "Paragraphs with a heading style appear here.": "Da erschiined Abschnitt mit ere Überschrift-Vorlag.",
   "In front of text": "Vor em Text",

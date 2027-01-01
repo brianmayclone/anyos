@@ -51,6 +51,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - anyPage is a new word processor with real pages: margins, page header and footer, page numbers, styles, lists, tables, pictures and footnotes, with an inspector that follows what is selected. It opens and saves Word documents (DOCX), OpenDocument texts (ODT), RTF and text files, opens older Word documents (DOC), opens and changes PDF files, and exports documents as PDF. Parts of a file that it cannot keep are named before it saves. (#3108)
 - Copy and paste between anyPage, anyCal and other programs that copy with formatting keeps letters, lists, tables and pictures. (#3108)
 - The column on the left shows the headings of a text as well as its pages. A click goes to one. (#3108)
+- Insert a table from anyCal into a text. A double click opens it in anyCal, and what you save there appears in the text. (#3108, #3109)
 - PDF files: page overview, zoom and search, select and copy text. Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature, and move, change or delete them later, with undo. (#3093)
 - PDF files: move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. Fill in forms with text, tick boxes and choices. Correct a line of the page itself: choose a word and press Enter. (#3093)
 - Saving a PDF file appends your changes, so the rest of the file stays as it was. anyPage warns before you change a signed file. (#3093)

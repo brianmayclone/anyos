@@ -9952,6 +9952,7 @@
   "anyCal could not be started.": "Nie można uruchomić anyCal.",
   "This table is already open in anyCal.": "Ta tabela jest już otwarta w anyCal.",
   "The table could not be taken over from anyCal.": "Nie można przejąć tabeli z anyCal.",
+  "The table could not be taken over from anyCal. It is in {}.": "Nie można przejąć tabeli z anyCal. Znajduje się w {}.",
   "A table of this document is still open in anyCal. Close it there first.": "Tabela z tego dokumentu jest nadal otwarta w anyCal. Najpierw ją tam zamknij.",
   "Paragraphs with a heading style appear here.": "Tutaj pojawiają się akapity ze stylem nagłówka.",
   "In front of text": "Przed tekstem",

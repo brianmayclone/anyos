@@ -7,7 +7,7 @@ use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::i18n::t;
+use anyos_std::i18n::{t, tf};
 use anyos_std::process::{self, PendingLaunch};
 use anyos_std::{debug, fs, sys};
 use libdocument::layout::Address;
@@ -34,8 +34,11 @@ struct Open {
     program: Program,
     /// Its files without their ending.
     stem: String,
-    /// The workbook that the document has now. None for a table that is not in it yet.
-    data: Option<Rc<Vec<u8>>>,
+    /// The workbooks that the document had, the newest one last, since Undo brings back older
+    /// ones. None for a table that is not in it yet.
+    data: Vec<Rc<Vec<u8>>>,
+    /// The document does not have what was saved last.
+    lost: bool,
     /// Where it stood last.
     place: Option<(Address, usize)>,
 }
@@ -66,7 +69,7 @@ impl Tables {
                 match launch.poll() {
                     None => return true,
                     Some(0 | u32::MAX) => {
-                        failed = Some("anyCal could not be started.");
+                        failed = Some(String::from(t("anyCal could not be started.")));
                         open.clean();
                         return false;
                     }
@@ -75,16 +78,21 @@ impl Tables {
             }
             // It may save and end between the two looks.
             let runs = matches!(open.program, Program::Runs(tid) if runs(tid));
-            if !open.take_over() {
-                failed = Some("The table could not be taken over from anyCal.");
+            if let Some(whole) = open.take_over() {
+                open.lost = !whole;
+                if !whole {
+                    failed = Some(t("The table could not be taken over from anyCal.").into());
+                }
             }
-            if !runs {
+            if !runs && open.lost {
+                failed = Some(tf("The table could not be taken over from anyCal. It is in {}.", &[&open.keep()]));
+            } else if !runs {
                 open.clean();
             }
             runs
         });
         if let Some(text) = failed {
-            dialogs::complain(t(text));
+            dialogs::complain(&text);
         }
     }
 }
@@ -103,7 +111,7 @@ pub fn edit(new: bool) {
     if !new && table.is_none() {
         return;
     }
-    if table.as_ref().is_some_and(|t| a.tables.open.iter().any(|o| o.data.as_ref().is_some_and(|d| Rc::ptr_eq(d, &t.data)))) {
+    if table.as_ref().is_some_and(|t| a.tables.open.iter().any(|o| o.data.iter().any(|d| Rc::ptr_eq(d, &t.data)))) {
         return dialogs::complain(t("This table is already open in anyCal."));
     }
     let Some(folder) = anyos_std::user_dirs::private_temp() else {
@@ -111,7 +119,7 @@ pub fn edit(new: bool) {
     };
     a.tables.made += 1;
     let stem = format!("{folder}/anypage-{}-{}", process::getpid(), a.tables.made);
-    let mut open = Open { program: Program::Runs(0), stem, data: table.as_ref().map(|t| t.data.clone()), place: chosen };
+    let mut open = Open { program: Program::Runs(0), stem, data: table.iter().map(|t| t.data.clone()).collect(), lost: false, place: chosen };
     // Of an earlier program with the same number.
     open.clean();
     let written = table.as_ref().map_or(Ok(()), |table| {
@@ -154,12 +162,22 @@ impl Open {
         ENDINGS.iter().for_each(|ending| drop(fs::unlink(&self.file(ending))));
     }
 
-    /// False for files that are not complete.
-    fn take_over(&mut self) -> bool {
+    /// Puts the workbook where no later table takes its name, and returns its path.
+    fn keep(&self) -> String {
+        let (from, to) = (self.file("xlsx"), format!("{}-{}.xlsx", self.stem, sys::uptime_ms()));
+        if fs::rename(&from, &to) == 0 {
+            self.clean();
+            return to;
+        }
+        from
+    }
+
+    /// None if nothing was saved, false for files that are not complete.
+    fn take_over(&mut self) -> Option<bool> {
         let ready = self.file("part");
         let mut stat = [0u32; 7];
         if fs::stat(&ready, &mut stat) != 0 {
-            return true;
+            return None;
         }
         let read = |ending: &str| {
             let (path, mut stat) = (self.file(ending), [0u32; 7]);
@@ -168,14 +186,16 @@ impl Open {
             }
             fs::read_to_vec(&path).ok()
         };
+        // It goes before the others are read: if anyCal saves again in the meantime, it comes again.
+        let about_it = read("part");
+        fs::unlink(&ready);
         let found = (|| {
-            let (part, width, height) = about(core::str::from_utf8(&read("part")?).ok()?)?;
+            let (part, width, height) = about(core::str::from_utf8(&about_it?).ok()?)?;
             let picture = read("png").filter(|p| matches!(crate::pictures::kind(p), Some(("png", ..))))?;
             Some((part, width, height, read("xlsx").filter(|d| d.starts_with(b"PK"))?, picture))
         })();
-        fs::unlink(&ready);
         let Some((name, width, height, data, picture)) = found else {
-            return false;
+            return Some(false);
         };
 
         let a = app();
@@ -209,7 +229,7 @@ impl Open {
             part: name,
             picture: Picture { media, width: w, height: h, crop: [0; 4], kept: None, ..old_picture },
         }));
-        self.data = Some(data);
+        self.data.push(data);
         match place {
             Some((address, at)) => {
                 a.text.editor.change_object(&address, at, |object| *object = new);
@@ -227,14 +247,13 @@ impl Open {
         // The user looks at anyCal, so the pages stay where they are.
         let done = a.text.changed();
         HOST.react(Reaction { reveal: None, ..done });
-        true
+        Some(true)
     }
 
     /// The table in the document, also after text before it has come or gone.
     fn find(&self) -> Option<(Address, usize)> {
-        let data = self.data.as_ref()?;
         let editor = &app().text.editor;
-        let is_it = |object: &Object| embedded(object).is_some_and(|e| Rc::ptr_eq(&e.data, data));
+        let is_it = |object: &Object| embedded(object).is_some_and(|e| self.data.iter().any(|d| Rc::ptr_eq(&e.data, d)));
         let last = self.place.as_ref().filter(|(address, at)| editor.paragraph(address).and_then(|p| p.object_at(*at)).is_some_and(is_it));
         if let Some(last) = last {
             return Some(last.clone());
