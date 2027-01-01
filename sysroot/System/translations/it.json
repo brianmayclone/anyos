@@ -10247,5 +10247,22 @@
   "Highest value": "Valore massimo",
   "Edit Rule": "Modifica regola",
   "{} comes from Numbers '09 or an older version and cannot be opened.": "{} proviene da Numbers ’09 o da una versione precedente e non può essere aperto.",
-  "Numbers spreadsheet": "Foglio di calcolo Numbers"
+  "Numbers spreadsheet": "Foglio di calcolo Numbers",
+  "Pivot Table": "Tabella pivot",
+  "Pivot Table...": "Tabella pivot...",
+  "Update Pivot Tables": "Aggiorna tabelle pivot",
+  "The pivot tables are out of date": "Le tabelle pivot non sono aggiornate",
+  "This workbook has no pivot tables.": "Questa cartella di lavoro non contiene tabelle pivot.",
+  "Values": "Valori",
+  "Count of numbers": "Conteggio dei numeri",
+  "Product": "Prodotto",
+  "Numbers: {}": "Numeri: {}",
+  "Lowest: {}": "Minimo: {}",
+  "Highest: {}": "Massimo: {}",
+  "Product: {}": "Prodotto: {}",
+  "Every column needs a title in the first row.": "Ogni colonna deve avere un titolo nella prima riga.",
+  "Select cells with titles and at least one row below them first.": "Seleziona prima celle con titoli e almeno una riga sotto.",
+  "Choose at least one field for the rows and one for the values. In rows and columns, each field can be used once.": "Scegli almeno un campo per le righe e uno per i valori. In righe e colonne ogni campo può essere usato una sola volta.",
+  "This pivot table would be too large.": "Questa tabella pivot sarebbe troppo grande.",
+  "There is no room for the pivot table. Nothing else may be in {}.": "Non c’è spazio per la tabella pivot. In {} non deve esserci altro."
 }

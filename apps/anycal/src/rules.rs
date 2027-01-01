@@ -120,12 +120,12 @@ pub fn open() {
     if app().sheet().rules.is_empty() { change(None) } else { list() }
 }
 
-fn close(win: ui::Window) {
+pub fn close(win: ui::Window) {
     win.destroy();
     app().board.canvas.focus();
 }
 
-fn label(text: &str, size: u32, colour: u32, [x, y, w]: [i32; 3], to: &impl Widget) {
+pub fn label(text: &str, size: u32, colour: u32, [x, y, w]: [i32; 3], to: &impl Widget) {
     let label = ui::Label::new(text);
     label.set_position(x, y);
     label.set_size(w as u32, 20);
@@ -135,7 +135,7 @@ fn label(text: &str, size: u32, colour: u32, [x, y, w]: [i32; 3], to: &impl Widg
 }
 
 /// Buttons at the lower right, the first one is the suggested one.
-fn buttons(win: &ui::Window, height: u32, texts: [&str; 2]) -> [ui::Button; 2] {
+pub fn buttons(win: &ui::Window, height: u32, texts: [&str; 2]) -> [ui::Button; 2] {
     let mut right = WIDTH as i32 - MARGIN;
     let mut first = true;
     texts.map(|text| {

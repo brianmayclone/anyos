@@ -10254,5 +10254,22 @@
   "Highest value": "Największa wartość",
   "Edit Rule": "Edytuj regułę",
   "{} comes from Numbers '09 or an older version and cannot be opened.": "{} pochodzi z Numbers ’09 lub starszej wersji i nie można go otworzyć.",
-  "Numbers spreadsheet": "Arkusz kalkulacyjny Numbers"
+  "Numbers spreadsheet": "Arkusz kalkulacyjny Numbers",
+  "Pivot Table": "Tabela przestawna",
+  "Pivot Table...": "Tabela przestawna...",
+  "Update Pivot Tables": "Odśwież tabele przestawne",
+  "The pivot tables are out of date": "Tabele przestawne są nieaktualne",
+  "This workbook has no pivot tables.": "Ten skoroszyt nie zawiera tabel przestawnych.",
+  "Values": "Wartości",
+  "Count of numbers": "Liczba wartości liczbowych",
+  "Product": "Iloczyn",
+  "Numbers: {}": "Wartości liczbowe: {}",
+  "Lowest: {}": "Minimum: {}",
+  "Highest: {}": "Maksimum: {}",
+  "Product: {}": "Iloczyn: {}",
+  "Every column needs a title in the first row.": "Każda kolumna musi mieć tytuł w pierwszym wierszu.",
+  "Select cells with titles and at least one row below them first.": "Najpierw zaznacz komórki z tytułami i co najmniej jednym wierszem poniżej.",
+  "Choose at least one field for the rows and one for the values. In rows and columns, each field can be used once.": "Wybierz co najmniej jedno pole dla wierszy i jedno dla wartości. W wierszach i kolumnach każdego pola można użyć tylko raz.",
+  "This pivot table would be too large.": "Ta tabela przestawna byłaby zbyt duża.",
+  "There is no room for the pivot table. Nothing else may be in {}.": "Brak miejsca na tabelę przestawną. W zakresie {} nie może być nic innego."
 }

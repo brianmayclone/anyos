@@ -50,6 +50,8 @@ pub const GRID: u32 = 65;
 pub const FIT_PAGE: u32 = 7;
 pub const PRINT: u32 = 6;
 pub const PICTURE: u32 = 69;
+pub const PIVOT: u32 = 67;
+pub const REFRESH: u32 = 68;
 /// The first of [`charts::KINDS`]
 pub const CHART: u32 = 70;
 
@@ -114,6 +116,8 @@ pub fn build() -> MenuBarBuilder {
     let bar = charts::KINDS.iter().enumerate().fold(bar, |bar, (n, kind)| bar.item(CHART + n as u32, &chart(kind.1), 0));
     bar.separator()
         .item(PICTURE, t("Picture…"), 0)
+        .item(PIVOT, t("Pivot Table..."), 0)
+        .item(REFRESH, t("Update Pivot Tables"), 0)
         .end_menu()
         .menu(t("Format"))
         .item_with_keys(BOLD, t("Bold"), &keys("Ctrl+B"), 0)

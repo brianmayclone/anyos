@@ -50,6 +50,9 @@ languages English ones. Arguments are separated with `,` in English and with `;`
   then lists the rules of the sheet, to change or delete them.
 - **Pictures:** choose Insert > Picture. Click a picture to move it, or pull a corner to change its
   size. They follow inserted and deleted rows and columns, and are printed.
+- **Pivot tables:** select the cells with their titles and choose Insert > Pivot Table. The result
+  comes on a new sheet. Click into it and choose the same menu to change or delete it. When the
+  source changes, the line at the bottom says so, and Insert > Update Pivot Tables calculates again.
 - **Copy:** other programs get cells as a table with its looks, and a chart as a picture.
 - **Print:** File has a switch that puts all columns on one page.
 
@@ -76,7 +79,8 @@ stays as a value, and anyCal says so. Undo brings the formula back.
 
 ## Not there yet
 
-- Pivot tables are not shown. In an XLSX file they stay when you save it
+- Pivot tables with filters, groups of dates, calculated fields or another order cannot be changed.
+  Their last results are shown, and an XLSX file keeps them. ODS files get only the results
 - Pictures cannot be turned or cut here. Turned and mirrored ones are shown upright, and
   those in groups or of the kinds EMF, WMF and SVG are not shown. An XLSX file keeps all of
   this. When a picture is cut and you save as ODS, all of it is seen again, and anyCal says so

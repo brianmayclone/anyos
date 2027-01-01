@@ -7595,5 +7595,22 @@
   "Highest value": "Gröschte Wärt",
   "Edit Rule": "Regle bearbeite",
   "{} comes from Numbers '09 or an older version and cannot be opened.": "{} chunt us Numbers ’09 oder ere eltere Version und cha nöd ufgmacht werde.",
-  "Numbers spreadsheet": "Numbers-Tabälle"
+  "Numbers spreadsheet": "Numbers-Tabälle",
+  "Pivot Table": "Pivot-Tabälle",
+  "Pivot Table...": "Pivot-Tabälle ...",
+  "Update Pivot Tables": "Pivot-Tabälle aktualisiere",
+  "The pivot tables are out of date": "D Pivot-Tabälle sy nümm aktuell",
+  "This workbook has no pivot tables.": "Die Mappe het kener Pivot-Tabälle.",
+  "Values": "Wärt",
+  "Count of numbers": "Aazahl vo de Zahle",
+  "Product": "Produkt",
+  "Numbers: {}": "Zahle: {}",
+  "Lowest: {}": "Tiefschte Wärt: {}",
+  "Highest: {}": "Höchschte Wärt: {}",
+  "Product: {}": "Produkt: {}",
+  "Every column needs a title in the first row.": "Jedi Spalte bruucht en Überschrift i de erschte Zyle.",
+  "Select cells with titles and at least one row below them first.": "Wähl zerscht Zälle mit Überschrifte und mindischtens ere Zyle drunder uus.",
+  "Choose at least one field for the rows and one for the values. In rows and columns, each field can be used once.": "Wähl mindischtens es Fäld für d Zyle und eis für d Wärt. I Zyle und Spalte cha jedes Fäld nume einisch vorcho.",
+  "This pivot table would be too large.": "Die Pivot-Tabälle wär z gross.",
+  "There is no room for the pivot table. Nothing else may be in {}.": "Für d Pivot-Tabälle het’s ke Platz. I {} darf nüt anders stah."
 }

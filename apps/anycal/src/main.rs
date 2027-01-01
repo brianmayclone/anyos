@@ -26,6 +26,7 @@ mod menu;
 mod numbers;
 mod picture;
 mod pictures;
+mod pivots;
 mod pointer;
 mod printing;
 mod question;
@@ -67,6 +68,7 @@ pub struct App {
     pub chart_clip: Option<(libsheet::chart::Chart, Option<u32>)>,
     pub picture_clip: Option<(libsheet::picture::Picture, Option<u32>)>,
     pub drag: pointer::Drag,
+    pub pivots: pivots::Watch,
     /// Bars, tabs and title do not show the newest state yet.
     pub bars_stale: bool,
 }
@@ -99,6 +101,7 @@ pub fn changed() {
     let a = app();
     a.board.stale = true;
     a.bars_stale = true;
+    a.pivots.changed();
     // Formulas that this program cannot read could not follow the change
     let count = a.doc.take_unread();
     if count > 0 {
@@ -178,6 +181,7 @@ fn main() {
             chart_clip: None,
             picture_clip: None,
             drag: pointer::Drag::None,
+            pivots: pivots::Watch::new(),
             bars_stale: true,
         });
     }
@@ -206,6 +210,7 @@ fn main() {
 fn tick() {
     let a = app();
     pointer::pull();
+    pivots::step();
     a.board.follow();
     if core::mem::take(&mut a.bars_stale) {
         bar::refresh();

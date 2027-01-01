@@ -10250,5 +10250,22 @@
   "Highest value": "Valor máximo",
   "Edit Rule": "Editar regla",
   "{} comes from Numbers '09 or an older version and cannot be opened.": "{} procede de Numbers ’09 o de una versión anterior y no se puede abrir.",
-  "Numbers spreadsheet": "Hoja de cálculo de Numbers"
+  "Numbers spreadsheet": "Hoja de cálculo de Numbers",
+  "Pivot Table": "Tabla dinámica",
+  "Pivot Table...": "Tabla dinámica...",
+  "Update Pivot Tables": "Actualizar tablas dinámicas",
+  "The pivot tables are out of date": "Las tablas dinámicas no están actualizadas",
+  "This workbook has no pivot tables.": "Este libro no tiene tablas dinámicas.",
+  "Values": "Valores",
+  "Count of numbers": "Recuento de números",
+  "Product": "Producto",
+  "Numbers: {}": "Números: {}",
+  "Lowest: {}": "Mínimo: {}",
+  "Highest: {}": "Máximo: {}",
+  "Product: {}": "Producto: {}",
+  "Every column needs a title in the first row.": "Cada columna necesita un título en la primera fila.",
+  "Select cells with titles and at least one row below them first.": "Selecciona primero celdas con títulos y al menos una fila debajo.",
+  "Choose at least one field for the rows and one for the values. In rows and columns, each field can be used once.": "Elige al menos un campo para las filas y otro para los valores. En filas y columnas, cada campo solo se puede usar una vez.",
+  "This pivot table would be too large.": "Esta tabla dinámica sería demasiado grande.",
+  "There is no room for the pivot table. Nothing else may be in {}.": "No hay espacio para la tabla dinámica. En {} no puede haber nada más."
 }

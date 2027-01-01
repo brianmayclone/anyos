@@ -10061,5 +10061,22 @@
   "Highest value": "Größter Wert",
   "Edit Rule": "Regel bearbeiten",
   "{} comes from Numbers '09 or an older version and cannot be opened.": "{} stammt aus Numbers ’09 oder einer älteren Version und kann nicht geöffnet werden.",
-  "Numbers spreadsheet": "Numbers-Tabelle"
+  "Numbers spreadsheet": "Numbers-Tabelle",
+  "Pivot Table": "Pivot-Tabelle",
+  "Pivot Table...": "Pivot-Tabelle ...",
+  "Update Pivot Tables": "Pivot-Tabellen aktualisieren",
+  "The pivot tables are out of date": "Die Pivot-Tabellen sind nicht mehr aktuell",
+  "This workbook has no pivot tables.": "Diese Mappe hat keine Pivot-Tabellen.",
+  "Values": "Werte",
+  "Count of numbers": "Anzahl der Zahlen",
+  "Product": "Produkt",
+  "Numbers: {}": "Zahlen: {}",
+  "Lowest: {}": "Niedrigster Wert: {}",
+  "Highest: {}": "Höchster Wert: {}",
+  "Product: {}": "Produkt: {}",
+  "Every column needs a title in the first row.": "Jede Spalte braucht eine Überschrift in der ersten Zeile.",
+  "Select cells with titles and at least one row below them first.": "Wähle zuerst Zellen mit Überschriften und mindestens einer Zeile darunter aus.",
+  "Choose at least one field for the rows and one for the values. In rows and columns, each field can be used once.": "Wähle mindestens ein Feld für die Zeilen und eines für die Werte. In Zeilen und Spalten kann jedes Feld nur einmal vorkommen.",
+  "This pivot table would be too large.": "Diese Pivot-Tabelle wäre zu groß.",
+  "There is no room for the pivot table. Nothing else may be in {}.": "Für die Pivot-Tabelle ist kein Platz. In {} darf nichts anderes stehen."
 }

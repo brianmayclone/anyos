@@ -13,21 +13,31 @@ pub enum NoRoom {
     Outside,
 }
 
-/// The number format of a column of the source: that of its first filled cell.
-fn format(book: &Workbook, pivot: &Pivot, field: u32) -> Option<alloc::sync::Arc<str>> {
-    let (sheet, area) = (book.sheet(pivot.source.0)?, pivot.source.1);
-    let column = area.first.column + field;
-    let (_, cell) = sheet.cells(Area::new(At::new(area.first.row + 1, column), At::new(area.last.row, column))).find(|(_, c)| !c.value.is_empty())?;
-    Some(book.styles.get(cell.style).format.clone())
+impl Pivot {
+    /// The number format of a column of the source: that of its first filled cell.
+    pub fn format(&self, book: &Workbook, field: u32) -> Option<alloc::sync::Arc<str>> {
+        let (sheet, area) = (book.sheet(self.source.0)?, self.source.1);
+        let column = area.first.column + field;
+        let (_, cell) = sheet.cells(Area::new(At::new(area.first.row + 1, column), At::new(area.last.row, column))).find(|(_, c)| !c.value.is_empty())?;
+        Some(book.styles.get(cell.style).format.clone())
+    }
 }
 
 impl Document {
-    /// Whether the cells of a pivot table still show what its source says.
+    /// Whether the cells of a pivot table still show what its source says. Other programs have
+    /// other words for titles and totals, they do not count.
     pub fn pivot_is_current(&self, sheet: SheetId, number: usize, words: &Words) -> bool {
         let Some((s, placed)) = self.book.sheet(sheet).and_then(|s| Some((s, s.pivots.get(number)?))) else { return true };
         let Ok(table) = placed.pivot.table(&self.book, words) else { return false };
         let size = (placed.area.last.column - placed.area.first.column + 1, placed.area.last.row - placed.area.first.row + 1);
-        size == (table.width as u32, table.height() as u32) && table.cells.iter().enumerate().all(|(n, (value, _))| {
+        size == (table.width as u32, table.height() as u32) && table.cells.iter().enumerate().all(|(n, (value, kind))| {
+            let words = match kind {
+                Kind::Label(_) => matches!(value, Value::Text(text) if **text == *words.blank),
+                kind => !matches!(kind, Kind::Result(..)),
+            };
+            if words {
+                return true;
+            }
             let at = At::new(placed.area.first.row + (n / table.width) as u32, placed.area.first.column + (n % table.width) as u32);
             match (s.value(at), value) {
                 // A file keeps 15 digits
@@ -111,7 +121,7 @@ impl Document {
         let width = pivot.source.1.last.column - pivot.source.1.first.column + 1;
         let formats: Vec<_> = (0..width.min(crate::place::COLUMNS)).map(|f| {
             let used = pivot.rows.contains(&f) || pivot.columns.contains(&f) || pivot.values.iter().any(|v| v.0 == f);
-            used.then(|| format(&self.book, pivot, f)).flatten()
+            used.then(|| pivot.format(&self.book, f)).flatten()
         }).collect();
         let mut known = alloc::collections::BTreeMap::new();
         table.cells.iter().enumerate().map(|(n, (_, kind))| {
