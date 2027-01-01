@@ -4,6 +4,8 @@
 //! preserve delayed display images separately before reusing a slot.
 use super::{Bits, Result};
 mod bindings;
+#[cfg(test)]
+mod dxva_tests;
 mod command;
 pub(crate) use bindings::reference;
 pub(super) use command::Command;
@@ -16,7 +18,7 @@ pub struct HevcReferences {
     pub(super) command: Option<Command>,
     active: [Option<i32>; 16],
     pub(crate) retained: [Option<i32>; 16],
-    reconstruction: Option<u8>,
+    pub(super) reconstruction: Option<u8>,
     pub poc: i32,
     /// Retained reference slot. Temporary reconstructions do not occupy it.
     pub setup: Option<u8>,

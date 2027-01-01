@@ -637,6 +637,15 @@ eine zeitliche Ebene, keine Tiles und keine Skalierungslisten. Das Modell
 vergleicht beide Parameterblöcke mit unabhängig aus `trace_headers`
 erzeugten Referenzen.
 
+Für HEVC-Folgen mit einem Slice je Bild setzt `HevcReferences::dxva_picture`
+die Texturebenen und Bildordnungswerte in `RefPicList` und
+`PicOrderCntValList` ein. Die beiden Kurzzeitmengen verweisen über Indizes
+auf diese Tabelle. Sie enthält auch Bilder, die erst später wieder benötigt
+werden. Nach einem Sprung entfällt der Auftrag für unterdrückte RASL-Bilder.
+Der native Gasttest prüft die Tabellen für `og8` und `og10` mit je 13 Bildern
+gegen die Referenzwerte des Hosts. Er übergibt diese Folgen noch keinem
+D3D11-Gerät.
+
 Im Diagnosedienst führt `/video-check` die drei Schlüsselbilder durch
 die D3D11-Pufferübergabe an einen simulierten Videokontext. Dieser prüft
 bei der Rückgabe jedes Puffers dessen Inhalt gegen die Hostreferenz und

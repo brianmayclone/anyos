@@ -96,6 +96,8 @@ def run(args, work):
               f"Missing open GOP presentation order check for {name}")
         comparison = f"VIDEO comparison model {name} frames=13 samples={13 * 128 * 96 * 3 // 2} decoded=0"
         check(comparison.encode("ascii") in inventory, f"Missing HEVC clip comparison for {name}")
+        check(f"VIDEO DXVA HEVC {name} refs=matched decoded=0".encode() in inventory,
+              f"Missing DXVA reference table check for {name}")
         staging = f"VIDEO staging model {name} frames=13 decoded=0".encode("ascii")
         check(staging in inventory, f"Missing HEVC staged comparison for {name}")
         coincident = f"VIDEO coincident model {name} frames=13 decoded=0".encode("ascii")
