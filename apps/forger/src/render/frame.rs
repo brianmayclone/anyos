@@ -103,6 +103,9 @@ impl Renderer {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
             gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
         }
+        if let Some(living) = &self.living {
+            living.upload(&self.movers.grains);
+        }
         self.traced.movers(self.movers_vbo, &self.movers.vertices);
         if self.post.is_some() && self.smoothing.mixes() {
             self.past.follow(&self.movers.vertices, &self.movers.marks);
@@ -379,6 +382,9 @@ impl Renderer {
         self.draw_distant(Kind::Terrain);
         if let (false, Some(branches), Some(light)) = (self.bare, &self.branches, rich) {
             branches.draw(self, &mvp, &frame.light_mvp, frame.shadows_ready, eye, light, now);
+        }
+        if let (Some(living), Some(light)) = (&self.living, rich) {
+            living.draw(self, &mvp, &frame.light_mvp, frame.shadows_ready, eye, light, now);
         }
         self.phases.mark(12);
         gl::flush();

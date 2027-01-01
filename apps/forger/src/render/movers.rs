@@ -42,6 +42,8 @@ pub struct Movers {
     pieces: BTreeMap<block::Id, Vec<f32>>,
     things: BTreeMap<block::Id, Vec<f32>>,
     pub(super) skin: super::skin::Skin,
+    /// What living things are made of.
+    pub grains: super::living::Grains,
     ropes: super::beasts::Ropes,
     pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
@@ -140,6 +142,7 @@ impl Movers {
     pub fn build(&mut self, world: &World, bodies: &Bodies, lifts: &crate::machines::lift::Lifts, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
         self.marks.clear();
+        self.grains.clear();
         self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {

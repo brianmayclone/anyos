@@ -182,6 +182,7 @@ macro_rules! lamp {
         )
     };
 }
+pub(crate) use lamp;
 
 /// Way of the light from the nearest flame to `spot`, and how much of the
 /// lamps' light can have come this way. Outside the volume all of it.

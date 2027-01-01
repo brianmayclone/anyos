@@ -4,13 +4,26 @@
 pub(super) use super::skin::{Ring, Stand};
 use super::movers::Movers;
 use crate::math::*;
+use crate::mesh::FLOATS_PER_VERTEX;
 use crate::textures;
 
 impl Movers {
     /// A skin over rings. `rough` makes wool of it. Both ends are closed.
     pub(super) fn tube(&mut self, on: &Stand, rings: &[Ring], id: crate::block::Id, rough: f32) {
         let (u0, v0, u1, v1) = textures::block_uv(if on.hurt { textures::RED } else { id });
+        let from = self.vertices.len() / FLOATS_PER_VERTEX;
         self.skin.tube(&mut self.vertices, on, rings, [u0, v0, u1, v1], rough);
+        if let Some(coat) = self.grains.coat {
+            let tone = if on.hurt { [0.82, 0.24, 0.20] } else { coat.tone };
+            let thick = rings.iter().map(|r| r.1.min(r.2)).fold(0.0, f32::max) * on.size;
+            let kind = coat.kind(thick);
+            self.skin.grain(on.size, rings, kind, tone, &mut self.grains.list);
+            let to = self.vertices.len() / FLOATS_PER_VERTEX;
+            self.grains.close(from, to);
+            if kind > floor(kind) as f32 + 0.005 {
+                self.grains.grow(on.pos, from, to);
+            }
+        }
     }
 
     /// An egg around a place, for eyes, noses and wings.

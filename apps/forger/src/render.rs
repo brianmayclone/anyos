@@ -60,6 +60,10 @@ mod tint;
 mod gpu_shaders;
 #[path = "render/basin.rs"]
 mod basin;
+#[path = "render/living_shader.rs"]
+mod living_shader;
+#[path = "render/living.rs"]
+pub mod living;
 #[path = "render/smoke.rs"]
 pub mod smoke;
 #[path = "render/lighthouse.rs"]
@@ -242,6 +246,7 @@ pub struct Renderer {
     branches: Option<foliage::Branches>,
     /// Where puddles stand, for programs that show them.
     basin: Option<basin::Basin>,
+    living: Option<living::Living>,
     normal_tex: u32,
     /// What the materials are like, zero where nobody asks.
     stuff_tex: u32,
