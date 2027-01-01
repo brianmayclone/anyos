@@ -61,9 +61,9 @@ fn one_row_field() {
 fn rows_and_columns() {
     let (book, id) = book(SALES);
     let table = run(&book, &pivot(id, &[0], &[2], &[(3, How::Sum)])).unwrap();
-    assert_eq!(lines(&table), ["Year|2025|2026|Total", "Region|Sum Price|Sum Price|Sum Price", "North|10|6.5|16.5", "South|20||20", "(blank)||7|7", "Total|30|13.5|43.5"]);
+    assert_eq!(lines(&table), ["Sum Price|Year||", "Region|2025|2026|Total", "North|10|6.5|16.5", "South|20||20", "(blank)||7|7", "Total|30|13.5|43.5"]);
     let table = run(&book, &pivot(id, &[], &[2], &[(3, How::Most), (3, How::Least)])).unwrap();
-    assert_eq!(lines(&table), ["Year|2025||2026||Total|", "|Most Price|Least Price|Most Price|Least Price|Most Price|Least Price", "Total|20|10|7|1.5|20|1.5"]);
+    assert_eq!(lines(&table), ["|Year|||||", "|2025||2026||Total|", "|Most Price|Least Price|Most Price|Least Price|Most Price|Least Price", "Total|20|10|7|1.5|20|1.5"]);
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn like_the_functions() {
         }
         let mut column = String::new();
         for (n, cell) in row[2..].iter().enumerate() {
-            let over = show(&rows[0][2 + n].0);
+            let over = show(&rows[1][2 + n].0);
             if !over.is_empty() {
                 column = over;
             }

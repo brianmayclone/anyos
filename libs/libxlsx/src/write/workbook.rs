@@ -1,6 +1,6 @@
 //! `workbook.xml` and the package around it.
 use super::{condition, extras, kept::{self, Links, Used}, sheet::{self, Common}, strings::{flag, Strings}, styles::{self, Looks}, theme, LINKS, MAIN};
-use crate::{own, FOREIGN, FORMAT};
+use crate::{own, read, FOREIGN, FORMAT};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use libopc::{xml::Writer, Builder, Error, Limits, Package};
 use libsheet::{formula::{Body, File}, loss::key, sheet::Kept, Loss, Workbook};
@@ -78,6 +78,9 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     let (mut used, mut strings, mut looks) = (Used::new(), Strings::default(), Looks::of(package)?);
     let mut sheets = Vec::new();
     let mut media = Vec::new();
+    // Numbers that the old ones have stay theirs
+    let old_caches = kept::find(&book.kept, "pivotCaches").into_iter().flat_map(|xml| xml.split("cacheId=\"").skip(1)).filter_map(|rest| rest.split('"').next()?.parse::<u32>().ok());
+    let mut caches = (Vec::new(), old_caches.max().unwrap_or(0).saturating_add(1));
     for (place, one) in book.sheets().iter().enumerate() {
         // A chart on a sheet of its own goes back as it was, unless somebody wrote on it.
         if let Some(id) = kept::find(&one.kept, FOREIGN).filter(|_| one.used().is_none()).and_then(|part| links.old().iter().find(|l| l.target == part)).map(|l| l.id.clone()) {
@@ -87,7 +90,7 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
             }
         }
         let name = format!("xl/worksheets/sheet{}.xml", place + 1);
-        let mut common = Common { book, package, to: &mut to, used: &mut used, strings: &mut strings, looks: &mut looks, losses: &mut losses, media: &mut media };
+        let mut common = Common { book, package, to: &mut to, used: &mut used, strings: &mut strings, looks: &mut looks, losses: &mut losses, media: &mut media, caches: &mut caches };
         let bytes = sheet::write(one, &name, place == book.active, &mut common)?;
         to.add(&name, &format!("{SPREADSHEET}.worksheet+xml"), bytes);
         sheets.push(to.relate(PART, "worksheet", &name));
@@ -107,7 +110,7 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
         to.add("xl/sharedStrings.xml", &format!("{SPREADSHEET}.sharedStrings+xml"), strings.write());
         to.relate(PART, "sharedStrings", "xl/sharedStrings.xml");
     }
-    let main = outline(book, &sheets, macros, &mut links, &mut to, &mut used, &mut losses)?;
+    let main = outline(book, &sheets, &caches.0, macros, &mut links, &mut to, &mut used, &mut losses)?;
     let kind = match kind {
         Kind::Xltx => format!("{SPREADSHEET}.template.main+xml"),
         _ if macros => String::from("application/vnd.ms-excel.sheet.macroEnabled.main+xml"),
@@ -120,7 +123,7 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     Ok((to.finish()?, losses))
 }
 
-fn outline(book: &Workbook, sheets: &[String], macros: bool, links: &mut Links, to: &mut Builder, used: &mut Used, losses: &mut Vec<Loss>) -> Result<Vec<u8>, Error> {
+fn outline(book: &Workbook, sheets: &[String], caches: &[(u32, String)], macros: bool, links: &mut Links, to: &mut Builder, used: &mut Used, losses: &mut Vec<Loss>) -> Result<Vec<u8>, Error> {
     let mut carried = |name: &str, to: &mut Builder| -> Result<Option<String>, Error> {
         let Some(xml) = kept::find(&book.kept, name) else { return Ok(None) };
         let xml = links.xml(xml, to, used)?;
@@ -167,7 +170,20 @@ fn outline(book: &Workbook, sheets: &[String], macros: bool, links: &mut Links, 
     names(&mut out, book);
     out.empty("calcPr", &[("calcId", "191029")]);
     for name in ["pivotCaches", "extLst", own::SETTINGS] {
-        if let Some(xml) = carried(name, to)? {
+        let xml = carried(name, to)?;
+        if name == "pivotCaches" && !caches.is_empty() {
+            out.start(name);
+            // The old ones without the element around them
+            if let Some(xml) = xml {
+                let whole = read::other_caches(&xml, &|_| false)?.unwrap_or_default();
+                out.raw(whole.find('>').zip(whole.rfind("</")).and_then(|(from, to)| whole.get(from + 1..to)).unwrap_or(""));
+            }
+            for (id, part) in caches {
+                let link = to.relate(PART, "pivotCacheDefinition", part);
+                out.empty("pivotCache", &[("cacheId", &id.to_string()), ("r:id", &link)]);
+            }
+            out.end();
+        } else if let Some(xml) = xml {
             out.raw(&xml);
         }
     }

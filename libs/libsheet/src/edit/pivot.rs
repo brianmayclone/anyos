@@ -84,7 +84,8 @@ impl Document {
         let styles = self.pivot_styles(&pivot, &table);
         self.keep_frame(sheet);
         let Some(s) = self.book.sheet_mut(sheet) else { return Err(NoRoom::Outside) };
-        let placed = Placed { pivot, area };
+        let name = s.pivots.get(number).map_or_else(Default::default, |p| p.name.clone());
+        let placed = Placed { name, pivot, area };
         match s.pivots.get_mut(number) {
             Some(there) => *there = placed,
             None => s.pivots.push(placed),

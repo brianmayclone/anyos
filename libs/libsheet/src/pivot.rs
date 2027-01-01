@@ -32,6 +32,8 @@ pub struct Pivot {
 /// A pivot table in a sheet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
+    /// Its name in the file, empty for a new one
+    pub name: alloc::string::String,
     pub pivot: Pivot,
     /// The cells of its result
     pub area: Area,
@@ -161,6 +163,20 @@ fn groups(values: Vec<Value>) -> (Vec<Value>, Vec<u32>) {
 }
 
 impl Pivot {
+    /// How many rows of the result are titles.
+    pub fn titles(&self) -> usize {
+        match self.columns.len() {
+            0 => 1,
+            levels => 1 + levels + (self.values.len() > 1) as usize,
+        }
+    }
+    /// Where the title of a value stands in the result, as row and column.
+    pub fn title_of(&self, value: usize) -> (u32, u32) {
+        if !self.columns.is_empty() && self.values.len() == 1 {
+            return (0, 0);
+        }
+        (self.titles() as u32 - 1, (self.rows.len().max(1) + value) as u32)
+    }
     /// The result. The cells of the source must be calculated.
     pub fn table(&self, book: &Workbook, words: &Words) -> Result<Table, Trouble> {
         let sheet = book.sheet(self.source.0).ok_or(Trouble::Empty)?;
@@ -222,16 +238,34 @@ impl Pivot {
         let front = self.rows.len().max(1);
         let wide = front + blocks.len() * self.values.len();
         let keys: Vec<&Vec<u32>> = results.keys().filter(|k| k.1.is_none()).map(|k| &k.0).collect();
-        let high = keys.len() + self.columns.len() + 1;
+        let high = keys.len() + self.titles();
         if wide * high > MOST || wide > COLUMNS as usize || high > ROWS as usize {
             return Err(Trouble::TooLarge);
         }
 
-        let mut table = Table { width: wide, ..Table::default() };
+        let mut table = Table { width: wide, titles: self.titles(), ..Table::default() };
         let blank = || (Value::Empty, Kind::Blank);
+        let value_title = |(field, how): &(u32, How)| (Value::text(&(words.value)(*how, &title(*field))), Kind::Title);
+        let one = self.values.len() == 1;
+        // The same lines as in Excel: what is calculated and the names of the column fields,
+        // a line for each of these fields, and the names of several values
+        if !self.columns.is_empty() {
+            let mut line: Vec<(Value, Kind)> = (0..wide).map(|_| blank()).collect();
+            if one {
+                line[0] = value_title(&self.values[0]);
+            }
+            // The last one that there is room for names the rest as well
+            for (place, field) in line[front..].iter_mut().zip(&self.columns) {
+                *place = (Value::text(&title(*field)), Kind::Title);
+            }
+            table.cells.extend(line);
+        }
+        let names = |table: &mut Table, last: bool| match self.rows.is_empty() || !last {
+            true => table.cells.extend((0..front).map(|_| blank())),
+            false => table.cells.extend(self.rows.iter().map(|f| (Value::text(&title(*f)), Kind::Title))),
+        };
         for (level, field) in self.columns.iter().enumerate() {
-            table.cells.extend((0..front - 1).map(|_| blank()));
-            table.cells.push((Value::text(&title(*field)), Kind::Title));
+            names(&mut table, one && level + 1 == self.columns.len());
             for (n, block) in blocks.iter().enumerate() {
                 // Like the block before it up to this level, so it is said once
                 let same = n > 0 && matches!((block, &blocks[n - 1]), (Some(a), Some(b)) if a[..=level] == b[..=level]);
@@ -244,14 +278,12 @@ impl Pivot {
                 table.cells.extend((1..self.values.len()).map(|_| blank()));
             }
         }
-        if self.rows.is_empty() {
-            table.cells.push(blank());
+        if self.columns.is_empty() || !one {
+            names(&mut table, true);
+            for _ in &blocks {
+                table.cells.extend(self.values.iter().map(value_title));
+            }
         }
-        table.cells.extend(self.rows.iter().map(|f| (Value::text(&title(*f)), Kind::Title)));
-        for _ in &blocks {
-            table.cells.extend(self.values.iter().map(|(f, how)| (Value::text(&(words.value)(*how, &title(*f))), Kind::Title)));
-        }
-        table.titles = self.columns.len() + 1;
 
         let results = &results;
         let mut line = |key: &[u32], before: Option<&[u32]>| {

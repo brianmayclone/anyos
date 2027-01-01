@@ -4,12 +4,14 @@ mod colour;
 mod comments;
 mod condition;
 mod extras;
+mod pivot;
 mod sheet;
 mod strings;
 mod styles;
 mod tag;
 mod workbook;
 
+pub(crate) use pivot::{others as other_caches, HOWS};
 pub(crate) use strings::unescape;
 pub(crate) use chart::{Anchor, Files};
 pub use colour::INDEXED;

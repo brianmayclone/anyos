@@ -51,6 +51,9 @@ pub fn losses(book: &Workbook) -> Vec<Loss> {
         if sheet.rows().flat_map(|(_, row)| row.cells()).any(|(_, cell)| matches!(&cell.value, Value::Text(text) if text.contains(odd))) {
             losses.add("part", Some(sheet.id()));
         }
+        if !sheet.pivots.is_empty() {
+            losses.add("pivotTable", Some(sheet.id()));
+        }
         // What only the original of a chart had
         if sheet.charts.iter().any(|chart| chart.kept.as_ref().is_some_and(|kept| !kept.data.is_empty())) {
             losses.add("part", Some(sheet.id()));

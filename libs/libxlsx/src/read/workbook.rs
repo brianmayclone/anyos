@@ -51,7 +51,9 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     if styles.simplified {
         losses.push(Loss { key: "style", sheet: None });
     }
-    let mut common = Common { package: &package, strings, styles, losses, cells: 0, copies: Copies::default(), no_results: false, files: Default::default() };
+    let mut common = Common { package: &package, strings, styles, losses, cells: 0, copies: Copies::default(), no_results: false, files: Default::default(), pivots: Default::default() };
+    // Their buttons need the pivot tables of the file
+    common.pivots.locked = links.iter().any(|link| matches!(link.kind.as_str(), "slicerCache" | "timelineCache"));
 
     // All sheets first: formulas can only name those that exist.
     let mut sheets = Vec::new();
@@ -71,6 +73,14 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
         match part {
             Some(part) => sheet::read(&mut book, *id, part, &mut common)?,
             None => common.lose("sheet", *id),
+        }
+    }
+    if let Some(at) = book.kept.iter().position(|k| k.name == "pivotCaches").filter(|_| !common.pivots.own.is_empty()) {
+        let gone = |id: &str| links.iter().any(|l| l.id == id && common.pivots.own.contains(&l.target) && !common.pivots.others.contains(&l.target));
+        let xml = core::str::from_utf8(&book.kept[at].data).unwrap_or("");
+        match super::pivot::others(xml, &gone)? {
+            Some(xml) => book.kept[at] = keep("pivotCaches", &xml),
+            None => drop(book.kept.remove(at)),
         }
     }
     let (losses, no_results) = (common.losses, common.no_results);

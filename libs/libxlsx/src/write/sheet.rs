@@ -1,5 +1,5 @@
 //! One sheet.
-use super::{bit, comments, condition, drawing, extras, kept::{self, Links, Used}, number, strings::{escape, flag, Strings}, styles::Looks, LINKS, MAIN};
+use super::{bit, comments, condition, drawing, extras, kept::{self, Links, Used}, number, pivot, strings::{escape, flag, Strings}, styles::Looks, LINKS, MAIN};
 use crate::{own, read, PIVOT};
 use alloc::{collections::BTreeMap, format, string::{String, ToString}, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader, Writer}, Builder, Error, Package};
@@ -18,6 +18,8 @@ pub struct Common<'a> {
     pub losses: &'a mut Vec<Loss>,
     /// Files of new pictures and their parts
     pub media: &'a mut Vec<(Arc<[u8]>, String)>,
+    /// The sources of new pivot tables with their numbers, and the next free one
+    pub caches: &'a mut (Vec<(u32, String)>, u32),
 }
 
 impl Common<'_> {
@@ -43,6 +45,7 @@ pub fn write(sheet: &Sheet, name: &str, active: bool, common: &mut Common) -> Re
     let mut parts = carried(sheet, &mut links, common)?;
     let tables_fit = parts.contains_key("tableParts") || kept::find(&sheet.kept, "tableParts").is_none();
     notes(sheet, name, &mut links, &mut parts, common)?;
+    pivot::write(sheet, name, common);
     if let Some(xml) = drawing::write(sheet, name, &mut links, common)? {
         parts.insert("drawing".into(), Vec::from([xml]));
     }
