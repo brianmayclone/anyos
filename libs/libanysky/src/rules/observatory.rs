@@ -113,7 +113,8 @@ impl World {
             if isle as usize >= isles { return false; }
             let buildings = if isle == self.here { &self.buildings } else { &self.isles[isle as usize].buildings };
             buildings.get(n as usize).and_then(Option::as_ref).is_some_and(|b| b.kind == Kind::Observatory)
-        }) && self.observatory.cargo.iter().all(|e| kit(e.0).is_some())
+        }) && self.observatory.cargo.iter().all(|&(ship, health, partial)|
+            kit(ship).is_some_and(|k| super::maintenance::valid_packed_wear(k.kind, health, partial)))
            && self.observatory.warnings.iter().all(|e| (e.0 as usize) < isles)
            && self.observatory.releases.iter().all(|e| (e.0 as usize) < isles)
     }

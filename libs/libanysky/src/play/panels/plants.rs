@@ -80,7 +80,7 @@ impl Draw<'_> {
         let x = a.x + 40.0 * k;
         self.text(Font::Text, x, y1, if b.on { GOLD } else { PALE }, spec.name);
         let (state, c) = match goals::trouble(w, n) {
-            _ if !b.on => (String::from(match b.paused { 0 => "Abgeschaltet", 9 => "Von einer Regel angehalten", _ => "Von LOTSE angehalten" }), PALE),
+            _ if !b.on && !w.fusion_locked(n) => (String::from(match b.paused { 0 => "Abgeschaltet", 9 => "Von einer Regel angehalten", _ => "Von LOTSE angehalten" }), PALE),
             Some((text, good)) => (good.map_or(String::from(text), |g| say!("{} {}", text, g.name())), RED),
             None if b.kind == Kind::House => (say!("{}: {}", homes::feeling_name(b.mood), b.mood), homes::feeling(b.mood.into())),
             None => (String::from("Läuft"), GREEN),

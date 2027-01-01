@@ -97,7 +97,7 @@ pub enum Refused {
     Electricians(u8),
     Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing, NoTrack, Short, Trains, Rolling,
     Stream, Wet, Soil, Site, NoAir, Heat, NoYard, NoDock, NoIsle, NoPad, NotOrbit, NoCrew,
-    NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy, Rebuilding,
+    FusionRevision, NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy, Rebuilding,
     NoBench, Parts, PlanName, PlanFull, PlanTaken, PlanUsed,
     NoPuncher, NoReader, DeckFull, Jumbled,
     Steep, Slope, Level,
@@ -119,6 +119,7 @@ impl Refused {
             Refused::Missing(_) => "Es fehlt",
             Refused::Unknown => "Das muss erst erforscht werden",
             Refused::NoLab => "Dafür brauchst du ein Labor",
+            Refused::FusionRevision => "Revision auf 100 % erforderlich",
             Refused::Busy => "Das geht gerade nicht",
             Refused::Unhappy => "Erst muss das Haus voll und zufrieden sein",
             Refused::Apart => "Plattformen müssen an die Insel anschließen",
@@ -232,6 +233,7 @@ impl World {
             Command::Span { span, from, to } => self.span(span, from, to)?,
             Command::Trade { good: Good::Spoil, .. } => return Err(Refused::Nothing),
             Command::Switch { building } => {
+                if self.fusion_locked(building) { return Err(Refused::FusionRevision); }
                 let b = self.building_mut(building).filter(|b| b.kind.switched()).ok_or(Refused::Nothing)?;
                 b.on = !b.on;
                 b.paused = 0;

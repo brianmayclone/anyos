@@ -498,18 +498,18 @@ impl World {
         }
     }
 
-    /// The speed changes in the middle of a round.
-    pub(super) fn set_rate(&mut self, n: u16, rate: u16) {
+    /// Settle work at the old speed. A fusion trip requires another pass over the grid.
+    pub(super) fn set_rate(&mut self, n: u16, rate: u16) -> bool {
         let now = self.now;
-        let Some(b) = self.building_mut(n) else { return };
-        if b.work.is_some_and(|w| (w.rate > 0) != (rate > 0)) {
-            self.maintenance_work(n, rate > 0);
-        }
-        let Some(b) = self.building_mut(n) else { return };
+        let Some(b) = self.building(n) else { return false };
+        let tripped = b.work.is_some_and(|w| (w.rate > 0) != (rate > 0))
+            && self.maintenance_work(n, rate > 0);
+        let rate = if tripped { 0 } else { rate };
+        let Some(b) = self.building_mut(n) else { return tripped };
         b.rate = rate;
-        let Some(w) = &mut b.work else { return };
+        let Some(w) = &mut b.work else { return tripped };
         if w.rate == rate && rate != 0 {
-            return;
+            return tripped;
         }
         w.left = w.left.saturating_sub((now - w.since) * u64::from(w.rate));
         (w.since, w.rate) = (now, rate);
@@ -519,6 +519,7 @@ impl World {
         if rate > 0 {
             self.at(now + left.div_ceil(u64::from(rate)), Event::Done(n, stamp));
         }
+        tripped
     }
 
     fn finish(&mut self, n: u16, stamp: u32) {

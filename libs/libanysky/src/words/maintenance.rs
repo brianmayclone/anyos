@@ -1,6 +1,6 @@
 //! Service desk, parts and repairs.
 
-pub static WORDS: [(&str, &str); 43] = [
+pub static WORDS: [(&str, &str); 48] = [
     ("1 Werkzeug und 1 {} für 45 s Arbeit", "1 tool and 1 {} for 45 s of work"),
     ("4 Buntmetall, 2 Werkzeuge · Signaltechnik", "4 alloy, 2 tools - Signals"),
     ("Ab 50 %. Zwei Werkzeuge bleiben für Notfälle.", "At 50 %. Keep two tools for emergencies."),
@@ -27,6 +27,8 @@ pub static WORDS: [(&str, &str); 43] = [
     ("Manuell", "Manual"),
     ("Nach Sturm: {} % Zustand, {} % Leistung", "After storm: {} % condition, {} % output"),
     ("Nur Aufträge vom Pult.", "Only orders from the desk."),
+    ("Revision auf 100 %", "Overhaul to 100 %"),
+    ("Revision auf 100 % erforderlich", "Overhaul to 100 % required"),
     ("Rückfahrt", "Returning"),
     ("Sparsam", "Thrifty"),
     ("Stromkabel", "Cable"),
@@ -41,7 +43,10 @@ pub static WORDS: [(&str, &str); 43] = [
     ("Werkstatt · {} s Anfahrt", "Workshop - {} s travel"),
     ("Werkzeuge und Ersatzteile kommen aus dem Lager.", "Tools and spare parts come from the depot."),
     ("Zum Ort", "Go there"),
+    ("Zustand {} % · Stopp unter {} %", "Condition {} % - Stops below {} %"),
+    ("Zwangsabschaltung", "Forced shutdown"),
     ("{} Anlagen gemeldet · {} Werkstätten", "{} plants reported - {} workshops"),
     ("{} · Zustand {} % · Leistung {} %", "{} - Condition {} % - Output {} %"),
+    ("{} · Zustand {} % · Revision auf 100 % erforderlich", "{} - Condition {} % - Overhaul to 100 % required"),
     ("{} · {} s", "{} - {} s"),
 ];

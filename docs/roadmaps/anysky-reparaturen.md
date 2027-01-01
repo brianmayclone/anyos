@@ -43,6 +43,11 @@ noch 70 %. Bei null bleibt der Schaden bestehen, bis jemand ihn behebt. Es gibt 
 Abriss noch verlorene Waren. Eine vorbeugende Wartung durch die eigene Kolonne bei 40 bis 50 kostet ein Werkzeug
 und dauert 20 Sekunden. Eine volle Reparatur dauert 45 Sekunden. Beide stellen 100 Punkte her.
 
+Die Fusionskammer schaltet sich unter 25 % Zustand ab und liefert sofort keinen Strom mehr.
+Eine Behelfsreparatur auf 40 % lässt die Startsperre bestehen. Sobald die Werkstatt oder
+der mobile Reparaturdienst die Revision auf 100 % abgeschlossen hat, lässt sich die Kammer
+wieder einschalten.
+
 Pro Insel trifft ein mittlerer Sturm höchstens eine exponierte Stelle für sechs Punkte,
 ein schwerer höchstens zwei verschiedene Stellen für je zwölf. Schwache Stürme bleiben
 folgenlos. Die Auswahl erfolgt bei der regulären Vorwarnung aus ungeschützten Kabeln

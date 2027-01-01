@@ -17,6 +17,7 @@ impl Draw<'_> {
         let line = self.high(Font::Text) + 7.0 * k;
         let house = b.kind == Kind::House;
         let trouble = goals::trouble(w, n);
+        let locked = w.fusion_locked(n);
         let rows = 1.0
             + w.recipe(n).as_ref().map_or(0.0, |r| (r.takes.len() + r.gives.len()) as f32 + 1.0)
             + if house { self.house_rows(n) } else { 0.0 }
@@ -38,6 +39,7 @@ impl Draw<'_> {
             Kind::SmallReader => Some((Window::Cards(1), "Lochkarten")),
             Kind::Computer => Some((Window::Lotse, "LOTSE")),
             Kind::Pad => Some((Window::Space, "Raumfahrt")),
+            _ if locked => Some((Window::Maintenance(n), "Revision auf 100 %")),
             _ if w.condition(n) < 100 => Some((Window::Maintenance(n), "Wartung")),
             _ => None,
         };
@@ -55,6 +57,9 @@ impl Draw<'_> {
         if matches!(b.kind, Kind::Computer | Kind::SynthHall | Kind::Fusion) {
             let (gives, asks) = w.thinking();
             notes.push(say!("Rechenleistung: {} von {} belegt", asks, gives));
+        }
+        if b.kind == Kind::Fusion {
+            notes.push(say!("Zustand {} % · Stopp unter {} %", w.condition(n), crate::rules::maintenance::FUSION_TRIP));
         }
         if b.kind == Kind::TractorYard {
             notes.push(say!("{} von {} Äckern bestellt", b.near.len(), crate::rules::farms::FIELDS));
@@ -121,7 +126,7 @@ impl Draw<'_> {
         match trouble {
             Some((text, good)) => {
                 let t = good.map_or(String::from(text), |g| say!("{} {}", text, g.name()));
-                self.text(Font::Text, x, y, if b.on { RED } else { PALE }, &t);
+                self.text(Font::Text, x, y, if b.on || locked { RED } else { PALE }, &t);
             }
             None if house => { self.text(Font::Text, x, y, homes::feeling(b.mood.into()), homes::feeling_name(b.mood)); }
             None => { self.text(Font::Text, x, y, GREEN, "Läuft"); }
@@ -214,7 +219,7 @@ impl Draw<'_> {
         let half = (wide - 46.0 * k) / 2.0;
         if better.is_some() && b.raise.is_none() {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Upgrade, w.can_upgrade(n).is_ok(), "Aufwerten");
-        } else if b.kind.switched() {
+        } else if b.kind.switched() && !locked {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Switch, false, if b.on { "Anhalten" } else { "Anschalten" });
         }
         if b.kind != Kind::Heart {

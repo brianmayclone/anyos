@@ -310,6 +310,116 @@ fn a_rule_stops_and_starts_machines() {
     assert!(w.building(tank).unwrap().on);
 }
 
+fn fusion_with_load(w: &mut World) -> u16 {
+    // LOTSE's own cores control the chamber even when the grid goes dark.
+    w.lotse.own = 10;
+    let chamber = build(w, Kind::Fusion, 34, 4);
+    w.buildings[chamber as usize].as_mut().unwrap().has = [400, 400];
+    build(w, Kind::Drones, 40, 6);
+    lines(w, 34, 42, 8);
+    chamber
+}
+
+#[test]
+fn fusion_needs_a_full_overhaul_after_an_emergency_stop() {
+    let mut w = rich();
+    people(&mut w, 60);
+    let chamber = fusion_with_load(&mut w);
+    let switch = Command::Switch { building: chamber };
+
+    // Ordinary wear to 40 % must not look like a patched emergency stop.
+    w.advance((20 + 60) * MINUTE);
+    assert_eq!(w.condition(chamber), 40);
+    w.run(switch).unwrap();
+    w.run(switch).unwrap();
+    w.advance(15 * MINUTE);
+    assert_eq!(w.condition(chamber), 25);
+    assert!(w.building(chamber).unwrap().runs());
+    assert!(w.net_of(chamber, true).unwrap().supply > 0);
+    assert_eq!(w.thinking().1, 10);
+
+    w.advance(MINUTE);
+    assert_eq!(w.condition(chamber), 24);
+    assert!(!w.building(chamber).unwrap().on);
+    assert!(!w.building(chamber).unwrap().runs());
+    assert_eq!(w.net_of(chamber, true).unwrap().supply, 0);
+    assert_eq!(w.thinking().1, 0);
+    assert_eq!(w.run(switch), Err(Refused::FusionRevision));
+
+    w.repair_action(chamber, 2).unwrap();
+    w.advance(2 * MINUTE);
+    assert_eq!(w.condition(chamber), 40);
+    let mut w = save::read(&save::write(&mut w)).unwrap();
+    assert!(w.fusion_locked(chamber));
+    assert_eq!(w.run(switch), Err(Refused::FusionRevision));
+    assert_eq!(w.net_of(chamber, true).unwrap().supply, 0);
+
+    w.repair_action(chamber, 1).unwrap();
+    let (_, travel, _) = w.repair_status(chamber).unwrap();
+    w.advance(travel * SECOND);
+    let (_, work, _) = w.repair_status(chamber).unwrap();
+    w.advance(work * SECOND - 1);
+    assert_eq!(w.run(switch), Err(Refused::FusionRevision));
+    w.advance(1);
+    assert_eq!(w.condition(chamber), 100);
+    assert!(!w.fusion_locked(chamber));
+    w.run(switch).unwrap();
+    assert!(w.building(chamber).unwrap().runs());
+    assert!(w.net_of(chamber, true).unwrap().supply > 0);
+}
+
+#[test]
+fn a_legacy_save_stops_a_worn_fusion_chamber_before_the_first_tick() {
+    let mut w = rich();
+    people(&mut w, 60);
+    let chamber = fusion_with_load(&mut w);
+    w.advance(20 * MINUTE);
+    assert!(w.building(chamber).unwrap().runs());
+
+    // Old saves could have an active chamber at 24 % without a shutdown flag.
+    let mut wear = vec![0; 9];
+    wear.extend(1u16.to_le_bytes());
+    wear.extend(chamber.to_le_bytes());
+    wear.push(24);
+    wear.extend(0u32.to_le_bytes());
+    wear.extend(w.now.to_le_bytes());
+    wear.extend(w.now.to_le_bytes());
+    wear.extend([0; 4]);
+    w.maintenance = libanysky::rules::maintenance::decode(&wear).unwrap();
+    let mut w = save::read(&save::write(&mut w)).unwrap();
+    assert_eq!(w.condition(chamber), 24);
+    assert!(!w.building(chamber).unwrap().on);
+    assert!(w.fusion_locked(chamber));
+    assert_eq!(w.net_of(chamber, true).unwrap().supply, 0);
+    assert_eq!(w.thinking().1, 0);
+    assert_eq!(w.run(Command::Switch { building: chamber }), Err(Refused::FusionRevision));
+}
+
+#[test]
+fn a_crane_cannot_bypass_a_fusion_overhaul() {
+    let mut w = two();
+    w.run(Command::Ship { class: Class::Crane, to: 1 }).unwrap();
+    let chamber = fusion_with_load(&mut w);
+    w.advance(96 * MINUTE);
+    assert!(w.fusion_locked(chamber));
+    w.repair_action(chamber, 2).unwrap();
+    w.advance(2 * MINUTE);
+    assert_eq!(w.condition(chamber), 40);
+
+    w.run(Command::Hoist { ship: 0, building: chamber }).unwrap();
+    let mut w = save::read(&save::write(&mut w)).unwrap();
+    w.advance(5 * MINUTE);
+    w.visit(1);
+    let (x, y) = (0..SIDE * SIDE).map(|i| (i % SIDE, i / SIDE))
+        .find(|(x, y)| w.can_build(Kind::Fusion, *x, *y, 0).is_ok()).unwrap();
+    w.run(Command::SetDown { ship: 0, x, y, turn: 0 }).unwrap();
+    let moved = w.field(x, y).building - 1;
+    assert_eq!(w.condition(moved), 40);
+    assert!(!w.building(moved).unwrap().on);
+    assert!(w.fusion_locked(moved));
+    assert_eq!(w.run(Command::Switch { building: moved }), Err(Refused::FusionRevision));
+}
+
 /// From the yard to the ship that goes far away, with everything paid.
 #[test]
 fn the_way_to_the_stars_is_open() {
