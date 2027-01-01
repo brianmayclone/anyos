@@ -2,7 +2,7 @@
 
 Use --nvme --base build/common-base/current --output build/partial-setup.
 Only the disposable overlay receives placeholder files. Decline the terms
-and check both actions without running an installer or removing anything.
+and cancel removal at the approval dialog. Never approve changes.
 """
 import hashlib
 from pathlib import Path
@@ -12,6 +12,7 @@ from PIL import Image
 
 from run import check
 from store_keyboard import launch
+from store_lxe import cancel_removal
 from store_versions import run_guest
 
 
@@ -68,7 +69,7 @@ def exercise(guest, mouse):
     rows = (244, 130, 975, 310)
     first = launch(guest, True)
     listing = page("installed", 110, 222).crop(rows)
-    page("terms", 110, 147)
+    terms = page("terms", 110, 147)
     mouse((770, 662), "left-down", "left-up")
     guest.wait(rb"lxe exit: tid=" + first + rb" parent=\d+ code=0 ", 12)
     check(launch(guest, False) != first, "expected a new Store process")
@@ -83,7 +84,22 @@ def exercise(guest, mouse):
         mouse((800, 420), *(["wheel-up"] * 20), (950, 725))
         check(page(name + "-back", 278, 94).crop(rows) == listing, f"Back failed for {name}")
         check(has_label(bottom, 728, 66, 13, REMOVE), f"missing Remove for {name}")
-    print("PASS partial setups retain Get and Remove after Store restart")
+    print("PASS partial setups retain Get and Remove after Store restart", flush=True)
+
+    # The short Blender page places Remove above the fold at 1024x768.
+    detail = page("before-cancel", 340, 210)
+    check(has_label(detail, 728, 66, 13, REMOVE), "Remove missing before cancellation")
+    cancel_removal(guest, lambda x, y: mouse((x, y), "left-down", "left-up", (950, 725)))
+    restored = capture("restored")
+    check(has_label(restored, 885, 22, 9, GET), "Get missing after cancellation")
+    check(has_label(restored, 728, 66, 13, REMOVE), "Remove missing after cancellation")
+    start = guest.log.stat().st_size
+    retry = page("retry-terms", 896, 167)
+    body = (263, 140, 938, 305)
+    check(retry.crop(body) == terms.crop(body), "retry did not return to first-use terms")
+    check(b"spawn: '/System/bin/lxe'" not in guest.log.read_bytes()[start:],
+          "retry started before accepting the terms")
+    print("PASS cancelled removal restores actions and retry still requires the terms")
 
 
 if __name__ == "__main__":
