@@ -204,21 +204,36 @@ calls — the only added work is the extra `RESOURCE_FLUSH` per mirror.
 2. Driver writes the same bit to `events_clear` to ack.
 3. Driver issues `GET_DISPLAY_INFO`, refreshes its cached
    `Vec<ScanoutState>`.
-4. Driver pushes a `DisplayEvent::Hotplug { added: …, removed: … }` into
-   the kernel display event queue.
-5. Compositor wakes from `SYS_DISPLAY_POLL_EVENT`, forwards the event
-   over IPC as `EVT_OUTPUT_CHANGED`.
-6. `displayd` receives it, looks up the new EDID hashes against the
-   persisted `display.conf`, derives a new layout (re-using saved
-   positions for previously-seen outputs, default-stacking new ones to
-   the right of the primary) and pushes `CMD_APPLY_LAYOUT` to the
-   compositor.
-7. Compositor calls `SYS_DISPLAY_SET_LAYOUT` — kernel validates and
-   applies atomically.
+4. The compositor alone drains the kernel queue with
+   `SYS_DISPLAY_POLL_EVENT`. On a connector or EDID change it should
+   send `CMD_PROBE_HOTPLUG` (0x7005) to displayd. Set the requester
+   to `u32::MAX` for an asynchronous probe without a reply.
+5. Before handling a probe or client request, displayd compares the
+   connected ports, live keys and original EDID hashes with its last
+   snapshot. A change invalidates any pending trial and selects the
+   matching profile. A repeated probe leaves the running layout alone.
+6. As the registered layout owner, displayd calls
+   `SYS_DISPLAY_SET_LAYOUT`. Never schedule a new apply in response
+   to `LayoutApplied`. A preferred mode change with unchanged keys
+   can request an explicit reapply with `CMD_REAPPLY_LAYOUT`.
 
-Failure path: if any step fails, the *previous* layout stays effective.
-There is no intermediate state where some outputs are reconfigured and
-others are not.
+### Confirming a trial layout
+
+`CMD_PREVIEW` (0x7015) takes a shared memory ID and an output count
+in words 2 and 3. The buffer holds a 32-byte GlobalConfig followed by
+one 104-byte OutputConfig per connected display (1 to 16). The daemon
+validates the complete set and applies it in one layout call. Reply
+0x7016 carries status in word 1 and a nonzero trial token in word 2
+on success. Only one trial can be active.
+
+Send the token in word 2 of `CMD_KEEP` (0x7017) to persist the trial
+or `CMD_CANCEL` (0x7019) to restore the previous layout. Replies
+0x7018 and 0x701A return status in word 1. The token can be used
+from a new client connection. After 15 seconds displayd rejects
+confirmation and rolls back on its next timer or request. A changed
+connector set also invalidates the token. Neither cancellation nor
+timeout writes the trial into a profile. Legacy single-edit commands
+still save immediately outside a trial.
 
 ## display.conf format
 
@@ -425,8 +440,8 @@ prior code did, which combined with the new auto-save semantics
 caused an infinite write loop (apply → set_layout →
 LayoutApplied → apply → …). Confd would crash within ~25 s under
 the resulting write storm. Fixed by limiting re-apply triggers
-to `HotplugChanged` and `PreferredModeChanged`; `LayoutApplied`
-just emits `EVT_LAYOUT_CHANGED` for subscribers now.
+to topology and preferred mode changes. The compositor owns the
+kernel queue as described in the hotplug protocol above.
 
 ### ✅ Phase 7 — SPICE vdagent monitors-config
 vdagent parses `VD_AGENT_MONITORS_CONFIG`, builds a `LayoutEntry`
