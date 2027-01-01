@@ -120,7 +120,7 @@ fn leaflet(out: &mut Vec<f32>, ground: &Ground, spot: &Spot, round: usize, order
     };
     let t = (pair as f32 + 1.0) / (PAIRS as f32 + 0.4);
     let reach = long * 0.34 * (0.25 + 1.5 * t).min(1.0) * (1.08 - t);
-    let (from, to) = (rib(t - 0.055), rib(t + 0.055));
+    let (from, to) = (rib(t - 0.036), rib(t + 0.036));
     let middle = rib(t);
     let tip = [
         middle[0] + (cos * 0.45 - sin * side) * reach,
