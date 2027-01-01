@@ -51,9 +51,13 @@ const COMMANDS: u64 = 12;
 const EXCHANGE: u64 = 13;
 /// The answer to commands that are longer than `service::COMMANDS`.
 const TOO_LONG: u64 = 2;
-/// For CAPS: only if a card does the work. Starts the service only for a card,
-/// never for the processor. For programs that bring a driver of their own for that.
+/// For CAPS: only if a card does the work. May start the Windows service to
+/// identify the device. Programs can bring their own driver for the processor.
 pub(super) const ONLY_A_CARD: u64 = 1;
+
+/// Windows services report a processor driver after the Venus capset and wakeup word.
+/// Older services leave this word zero.
+const CPU_DRIVER: usize = 41 * 4;
 
 const MAP_LIMIT: u64 = 4 << 20;
 const MEMORY_LIMIT: u64 = 256 << 20;
@@ -90,6 +94,7 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
         (CAPS, 0) if in_service && b == service::CAPS_BYTES as u64 && matches!(c, 0 | ONLY_A_CARD) => match
             (if c == 0 { service_start::ready() } else { service_start::on_a_card() }).then(service::caps).flatten()
         {
+            Some(caps) if c == ONLY_A_CARD && caps[CPU_DRIVER..CPU_DRIVER + 4] == 1u32.to_le_bytes() => 0,
             Some(caps) if helpers::copy_to_user_bytes(a, &caps, caps.len()) => b,
             _ => 0,
         },

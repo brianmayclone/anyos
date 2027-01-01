@@ -140,6 +140,7 @@ const void *const dx_adapter_methods[] = {
 static struct {
     unsigned state;
     AdapterDesc desc;
+    DxBackend backend;
 } venus_adapters[VENUS_SLOTS];
 
 __declspec(dllexport) uint64_t WxeVenusAdapter(unsigned index, unsigned vendor,
@@ -156,6 +157,11 @@ __declspec(dllexport) uint64_t WxeVenusAdapter(unsigned index, unsigned vendor,
         desc->video = local_bytes;
         // The ordinal is local to the same virtual display's enumeration.
         desc->luid = 0x5758455600000001ull + index;
+        // A later registration in a lower slot must not retarget a device
+        // that already holds this adapter. Publish both objects together.
+        venus_adapters[index].backend = (DxBackend){
+            {dx_adapter_methods, 0}, {dx_factory_methods, 0}, 1, NULL, desc
+        };
         __atomic_store_n(state, 2, __ATOMIC_RELEASE);
     } else {
         while (__atomic_load_n(state, __ATOMIC_ACQUIRE) == 1) __builtin_ia32_pause();
@@ -168,11 +174,14 @@ const AdapterDesc *dx_venus_adapter(unsigned index) {
     return &venus_adapters[index].desc;
 }
 // Use the first registered adapter in the same order as EnumAdapters1.
+DxBackend *dx_first_venus(void) {
+    for (unsigned i = 0; i < VENUS_SLOTS; ++i)
+        if (dx_venus_adapter(i)) return &venus_adapters[i].backend;
+    return NULL;
+}
 uint64_t wxe_display_luid(void) {
-    for (unsigned i = 0; i < VENUS_SLOTS; ++i) {
-        const AdapterDesc *venus = dx_venus_adapter(i);
-        if (venus) return venus->luid;
-    }
+    DxBackend *first = dx_first_venus();
+    if (first) return first->venus->luid;
     AdapterDesc desc;
     dx_adapter_desc(&dx_backends[d3d_gpu_available() ? 1 : 0], &desc);
     return desc.luid;

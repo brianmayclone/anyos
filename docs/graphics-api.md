@@ -125,6 +125,17 @@ a real card yet.
 | Test in a virtual machine | `tests/compat/windows_graphics_service.py` |
 | Test with libgl and Forger, compared with the service for the processor | `tests/graphics/forger_service.py` |
 
+Before advertising a Windows renderer, the service tries to create a device on
+the first physical device returned by the Vulkan driver. It asks for one queue
+from a nonempty family supporting graphics, preferring graphics and compute
+together. This test releases the temporary device and instance. It does not
+choose the queues of later Venus clients. If it fails, the existing service
+fallback to the processor remains available.
+
+The [host model](../tests/graphics/windows_service_probe.c) checks the queue
+choice and failure paths without a driver. It cannot establish that a specific
+card creates a device or draws.
+
 The line `vulkan=` in `/System/Drivers/nt.running` names the JSON file of the
 Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
 may write to it. The driver manager writes it at every start, once the driver in
@@ -457,6 +468,11 @@ Both are requirements, not extras.
 * Every step is measured with the same program and the same driver, once with
   and once without the interface. A step that slows programs down is not done.
 * Without a usable card the processor computes, behind the same calls.
+  The Windows service marks a single CPU device in word 41
+  of the 256-byte capabilities block (word 40 is reserved for wakeups).
+  The kernel withholds that snapshot only for `ONLY_A_CARD`. Older services
+  leave the word zero. A truncated enumeration also leaves it zero because
+  a later device might be a GPU.
 * A program whose renderer ends gets `VK_ERROR_DEVICE_LOST` from the next call
   that can report errors, about a second later. Nothing waits after that. It may
   destroy everything and open Vulkan again. This is
