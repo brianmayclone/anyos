@@ -428,6 +428,21 @@ Die Probe akzeptiert Werte von 1 bis 4096 Byte, auch 96 Byte. Bei nicht kohären
 die Probe die Schreibzugriffe vor dem Aufheben der Abbildung sichtbar.
 Sie reicht keinen dieser Testdatenblöcke zur Decodierung ein.
 
+### AVC High mit einem Referenzbild
+
+`AvcChain` beginnt mit einem IDR und verarbeitet fortlaufend nummerierte
+P-Bilder mit je einem Slice. Unterstützt sind progressive Referenzbilder
+mit POC-Typ 2 und genau einem kurzfristigen Referenzbild. Gewichtete
+Vorhersage, Listenänderungen, adaptive Referenzverwaltung und B-Bilder
+bleiben ausgeschlossen. Nach einer abgelehnten Eingabe bleibt der
+vorige Zustand erhalten. Ein neues IDR beginnt eine neue Kette.
+
+Der Gast vergleicht die Bildnummern, die beiden POC-Werte und die
+wechselnden Referenzplätze für 19 x264-Bilder. Beim Übergang von 15
+auf 0 läuft der POC von 30 auf 32 weiter. FFmpeg prüft die Header und
+ffprobe die Anzeigereihenfolge. Der Test erzeugt Vulkan-Bildparameter
+und sendet keine AVC-Bildfolge an die Karte.
+
 ### HEVC-Clipprüfung für Main und Main10
 
 `videodecode --verify-og8 VENDOR:DEVICE` und

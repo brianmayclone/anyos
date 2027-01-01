@@ -109,9 +109,14 @@ fn slice(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<(u32, u16, u32)> {
     if b.take(1)? != 0 {
         return Err("long-term AVC IDR unsupported");
     }
+    check_qp(&mut b, pps)?;
+    Ok((mb, id, discard))
+}
+
+pub(super) fn check_qp(b: &mut Bits, pps: &Pps) -> Result<()> {
     let qp = 26 + i64::from(pps.pic_init_qp_minus26) + b.signed()?;
     if !(0..=51).contains(&qp) {
-        return Err("invalid AVC intra slice QP");
+        return Err("invalid AVC slice QP");
     }
     if pps.flags.deblocking_filter_control_present_flag() != 0 && b.ue(2)? != 1 {
         for _ in 0..2 {
@@ -120,7 +125,7 @@ fn slice(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<(u32, u16, u32)> {
             }
         }
     }
-    Ok((mb, id, discard))
+    Ok(())
 }
 
 #[cfg(test)]

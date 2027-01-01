@@ -4,6 +4,9 @@
 use super::{config::Config, Profile, Result};
 use alloc::vec::Vec;
 
+mod avc_chain;
+pub(crate) use avc_chain::reference as avc_reference;
+pub use avc_chain::{AvcChain, AvcFrame};
 mod avc_picture;
 mod avc_pps;
 mod avc_sps;

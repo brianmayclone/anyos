@@ -102,16 +102,7 @@ pub(super) unsafe fn record(
     match job.picture {
         Picture::Avc(pic) => {
             // Both field flags clear denote a complete progressive frame.
-            let reference = vk::native::StdVideoDecodeH264ReferenceInfo {
-                flags: vk::native::StdVideoDecodeH264ReferenceInfoFlags {
-                    _bitfield_align_1: [],
-                    _bitfield_1: Default::default(),
-                    __bindgen_padding_0: [0; 3],
-                },
-                FrameNum: pic.frame_num,
-                reserved: 0,
-                PicOrderCnt: pic.PicOrderCnt,
-            };
+            let reference = crate::sequence::avc_reference(pic);
             let mut slot =
                 vk::VideoDecodeH264DpbSlotInfoKHR::default().std_reference_info(&reference);
             let setup = setup.push_next(&mut slot);

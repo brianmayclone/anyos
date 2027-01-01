@@ -17,7 +17,8 @@ from common_base import ROOT, overlay
 from guest_probe import build_probe
 from linux_gui import boot
 from run import check, guest_diagnostics
-from video_samples import reference_avc_headers, reference_hevc_headers, samples, wpp_samples, open_gop
+from video_samples import (avc_chain, open_gop, reference_avc_headers, reference_hevc_headers,
+                           samples, wpp_samples)
 
 
 def run(args, work):
@@ -35,7 +36,7 @@ def run(args, work):
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"
     files, geometry = samples(work)
-    parser_only = wpp_samples(work)
+    parser_only = wpp_samples(work) + avc_chain(work)
     clips = open_gop(work)
     pps, sps = reference_avc_headers(work / "avc.mp4")
     pps_line = "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}".format(*pps)
@@ -64,6 +65,8 @@ def run(args, work):
         (args.output / "wxe.log").write_bytes(d3d)
     check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2" in inventory,
           "Guest did not verify AVC and HEVC packet layout")
+    check(b"VIDEO AVC chain frames=19 wraps=1 decoded=0" in inventory,
+          "Missing AVC reference chain and frame number wrap check")
     for name in ("og8", "og10"):
         marker = f"VIDEO GOP {name} continuous=0 seek=3 eos=3 decoded=0".encode("ascii")
         check(marker in inventory, f"Missing open GOP output check for {name}")

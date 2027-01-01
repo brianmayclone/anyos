@@ -3,6 +3,7 @@
 #![no_main]
 use anyos_std::{format, fs, println, process, Vec};
 anyos_std::entry!(main);
+mod avc_chain;
 mod queue;
 
 use libvideo_gpu::{
@@ -580,7 +581,11 @@ fn main() {
                     "PROOF {} card \"{}\" {:04x}:{:04x}",
                     name, p.name, p.vendor, p.device
                 );
-                let frames = if matches!(name, "og8" | "og10") { 13 } else { 1 };
+                let frames = if matches!(name, "og8" | "og10") {
+                    13
+                } else {
+                    1
+                };
                 println!("PROOF {} matched={} decoded={}", name, p.samples, frames);
                 println!("PROOF {} PASS", name);
             }
@@ -593,6 +598,10 @@ fn main() {
         return;
     }
     if command == "--samples" {
+        if let Err(reason) = avc_chain::check() {
+            println!("VIDEO AVC chain failed {}", reason);
+            process::exit(1);
+        }
         for (name, profile) in [
             ("avc", Profile::AvcHigh),
             ("hevc", Profile::HevcMain),
