@@ -47,6 +47,21 @@ class MetalTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verify(wrong, app=True)
 
+    def test_idle_workers_on_desktop(self):
+        idle = b"graphics open: worker=13\n"
+        data = service(RTX, "nvoglv64.dll")
+        verify(idle + data + idle, app=True)
+        for wrong in (data.replace(b"MXE Metal:", idle + b"MXE Metal:"),
+                      idle + data.replace(b"submit: worker=42", b"submit: worker=13")):
+            with self.assertRaises(RuntimeError):
+                verify(wrong, app=True)
+
+    def test_failed_presentation(self):
+        data = service(RTX, "nvoglv64.dll")
+        verify(data, app=True)
+        with self.assertRaises(RuntimeError):
+            verify(data + b"MXE Metal FAIL: command buffer for presentation failed\n", app=True)
+
     def test_local(self):
         data = f'MXE Metal: local device "{CPU}"\n'.encode() + report(CPU)
         self.assertEqual(verify(data, local=True), (CPU, 215))

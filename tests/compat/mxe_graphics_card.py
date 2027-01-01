@@ -31,6 +31,7 @@ def files(folder, local=False):
 def verify(data, model=False, local=False, app=False):
     """Match the Metal device to the selected backend and submit function for this run."""
     text = data.decode(errors="replace")
+    check("MXE Metal FAIL" not in text, "failed Metal presentation")
     devices = re.findall(r'MXE Metal: (Venus|local) device "([^"\r\n]+)"', text)
     check(devices and len(set(devices)) == 1, "missing or conflicting Metal device traces")
     route, name = devices[0]
@@ -49,8 +50,10 @@ def verify(data, model=False, local=False, app=False):
         check(end > start, "missing Metal result after the device trace")
         submits = re.findall(r"graphics submit: worker=([1-9]\d*) module=(\S+)\r?$", text[start:end], re.M)
         opened = re.findall(r"graphics open: worker=([1-9]\d*)\r?$", text[:start], re.M)
-        check(len(opened) == 1 and text.count("graphics open:") == 1 and
-              text.count("graphics submit:") == len(submits) == 1 and submits[0][0] == opened[0],
+        # Other desktop clients may open a worker without drawing. Require
+        # the most recent open before Metal and exactly one submit trace.
+        check(opened and text[:start].count("graphics open:") == len(opened) and
+              text.count("graphics submit:") == len(submits) == 1 and submits[0][0] == opened[-1],
               "expected one submitting worker for this Metal instance")
         expected = "real.dll" if model else "nvoglv64.dll"
         check(submits[0][1].lower() == expected, "missing or wrong Vulkan submit module")

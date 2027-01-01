@@ -13095,6 +13095,7 @@
       "tests/drivers/nt/wddm_keys.rs",
       "tests/drivers/nt/etw.rs",
       "tests/compat/mxe_graphics_card.py",
+      "tests/compat/test_mxe_graphics_card.py",
       "tests/mxe/metal.m",
       "tests/drivers/nt/wddm_unload.rs"
     ],

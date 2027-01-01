@@ -135,6 +135,21 @@ runs through the graphics service.
 The test harness cut off the run and returned status 1. See
 [the hardware record](../hardware-tests.md) and [issue #3105](https://github.com/brianmayclone/anyos/issues/3105).
 
+### Measuring Metal presentation
+
+Set `MXE_METAL=trace` before starting a program. Each active `CAMetalLayer`
+reports its cumulative frame rate and longest gap in milliseconds about once
+per second. The first handoff starts the clock. Each subsequent handoff adds
+one interval, including time spent waiting for the application and copying
+the image back. The picture number identifies the end of the longest gap.
+These are layer updates. Multiple updates may reach the same monitor refresh,
+and a player may update its interface between video frames.
+
+Run `mxe run /Users/Shared/metalshow --show` with the test executable copied
+to that location. It draws for 18 seconds and checks a changing corner pixel
+in every presented surface. Check the device trace and the service worker's
+submission module separately. CPU rendering can also pass the pixel check.
+
 ### OpenGL
 
 `mxe-host` contains Mesa's llvmpipe, which draws on the processor. Programs get
