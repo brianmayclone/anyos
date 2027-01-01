@@ -5,8 +5,9 @@
  *
  * GUIDs, layouts and key codes follow the public Linux drivers wmi, dell-wmi,
  * hp-wmi, asus-wmi, acer-wmi, msi-wmi, huawei-wmi, ideapad-laptop,
- * lg-laptop, xiaomi-wmi and redmi-wmi as a description of the interface. Keys that these computers also send through
- * the keyboard are left out here, or they would count twice. */
+ * lg-laptop, xiaomi-wmi and redmi-wmi as a description of the interface. Keys
+ * that these computers also send through the keyboard are left out here, or
+ * they would count twice. */
 
 enum { WMI_DELL = 1, WMI_HP, WMI_ASUS, WMI_ACER, WMI_MSI, WMI_HUAWEI, WMI_LENOVO,
        WMI_LG, WMI_XIAOMI, WMI_REDMI };

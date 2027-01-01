@@ -83,21 +83,23 @@ impl Io for Model {
     fn read(&mut self, register: u16) -> u8 {
         match register {
             0 => {
+                // Only the reading that claims it finds the bit clear.
+                let claimed = if self.claimed { 0x40 } else { 0 };
                 self.claimed = true;
                 if self.foreign > 0 {
                     self.foreign -= 1;
-                    return 0x41;
+                    return 1 | claimed;
                 }
                 if self.running {
                     self.left = self.left.saturating_sub(1);
                     if self.left > 0 {
                         // An early flag does not count while it is busy.
-                        return 0x41 | self.outcome & 2;
+                        return 1 | claimed | self.outcome & 2;
                     }
                     self.running = false;
                     self.status |= self.outcome;
                 }
-                self.status | 0x40
+                self.status | claimed
             }
             2 => {
                 self.at = 0;
@@ -115,7 +117,7 @@ impl Io for Model {
         }
     }
     fn write(&mut self, register: u16, value: u8) {
-        assert!(self.foreign == 0, "a transfer of somebody else");
+        assert!(self.foreign == 0 || (register, value) == (0, 0x40), "a transfer of somebody else");
         assert!(self.claimed, "after the release");
         match register {
             0 => {
@@ -231,6 +233,11 @@ fn somebody_else_is_waited_for_and_left_alone() {
     m.patience = 100;
     assert!(m.host().write_block(DEVICE, 5, &[1]).is_none());
     assert!(!m.killed);
+    assert!(!m.claimed, "our claim ends when we give up");
+    // Firmware had claimed the controller before.
+    (m.claimed, m.patience) = (true, 100);
+    assert_eq!(m.host().read_byte(DEVICE, 5), None);
+    assert!(m.claimed, "the claim of somebody else stays");
 }
 
 #[test]

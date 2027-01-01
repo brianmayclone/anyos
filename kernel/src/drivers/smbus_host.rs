@@ -19,7 +19,8 @@ const EXTRA: u16 = 13;
 const BUSY: u8 = 1;
 const DONE: u8 = 2;
 const ERRORS: u8 = 0x1c;
-/// Reading STATUS claims the controller, for firmware that asks for it.
+/// Reading STATUS claims the controller, for firmware that asks for it. The
+/// reading that did so finds the bit still clear.
 const CLAIMED: u8 = 0x40;
 const BYTE_DONE: u8 = 0x80;
 const ALL: u8 = DONE | ERRORS | BYTE_DONE;
@@ -115,11 +116,17 @@ impl<T: Io> Host<'_, T> {
         take: impl FnOnce(&mut T) -> Option<R>,
     ) -> Option<R> {
         let io = &mut *self.io;
-        while io.read(STATUS) & BUSY != 0 {
+        let mut status = io.read(STATUS);
+        let ours = status & CLAIMED == 0;
+        while status & BUSY != 0 {
             if !io.wait() {
-                // Whoever is at work keeps its transfer.
+                // Whoever is at work keeps its transfer, and its claim.
+                if ours {
+                    io.write(STATUS, CLAIMED);
+                }
                 return None;
             }
+            status = io.read(STATUS);
         }
         io.write(STATUS, ALL);
         io.write(ADDRESS, address);
