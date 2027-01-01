@@ -220,6 +220,10 @@ impl Shell {
             return (true, None, None);
         }
 
+        if !self.enter_folder(&raw_line, buf) {
+            return (true, None, None);
+        }
+
         // Check for logical operators (&&, ||, ;)
         // Split and execute sequentially. If an external command is encountered,
         // save the remaining chain in pending_chain and return — poll_fg_processes

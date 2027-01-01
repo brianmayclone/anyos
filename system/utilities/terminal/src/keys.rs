@@ -114,7 +114,7 @@ pub(crate) fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u3
                     let heredoc_text = hd.lines.join("\n");
                     // Execute the command with heredoc as stdin
                     let cmd = hd.command.trim();
-                    if !cmd.is_empty() {
+                    if !cmd.is_empty() && sess.shell.enter_folder(cmd, &mut sess.buf) {
                         let mut cmd_parts = cmd.splitn(2, ' ');
                         let prog = cmd_parts.next().unwrap_or("");
                         let args_str = cmd_parts.next().unwrap_or("");
