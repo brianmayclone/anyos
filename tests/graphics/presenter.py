@@ -6,7 +6,9 @@ python3 tests/graphics/presenter.py --image build/anyos-uefi.img
 import argparse
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -263,6 +265,54 @@ def speaker(args):
         shot("back")
 
 
+def two(args):
+    """Slides on a second display, the view for the speaker on the first. Keys only."""
+    with tempfile.TemporaryDirectory() as work:
+        address = f"unix:path={work}/bus"
+        with subprocess.Popen(["dbus-daemon", "--session", "--nofork", f"--address={address}"]) as bus:
+            try:
+                time.sleep(1)
+                beside(args, address)
+            finally:
+                bus.terminate()
+
+
+def beside(args, address):
+    card = "virtio-vga,id=video,max_outputs=2,xres=1024,yres=768"
+    with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False) as (guest, _):
+        # Nobody looks at the displays of this machine, so they have to be switched on.
+        for number in range(2):
+            subprocess.run(["busctl", f"--address={address}", "call", "org.qemu", f"/org/qemu/Display1/Console_{number}",
+                            "org.qemu.Display1.Console", "SetUIInfo", "qqiiuu", "300", "225", "0", "0", "1024", "768"], check=True)
+        guest.login(False)
+
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("two-" + name)
+            path = args.output.resolve() / f"guest-two-{name}-second.png"
+            guest.send(f'screendump "{path}" -f png video 1')
+
+        shot("desktop")
+        begin(guest)
+        time.sleep(5)
+        for key in ("right", "ret", "tab", "ret"):
+            guest.key(key)
+            time.sleep(.7)
+        guest.text("Zwei Bildschirme")
+        guest.key("esc")
+        guest.key("esc")
+        guest.key("ctrl-m")
+        time.sleep(1)
+        guest.key("f5")
+        shot("show", 3)
+        guest.key("right")
+        shot("next", 2)
+        guest.key("b")
+        shot("black")
+        guest.key("esc")
+        shot("back", 2)
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
@@ -272,6 +322,7 @@ def main():
     parser.add_argument("--moves", action="store_true", help="transitions")
     parser.add_argument("--builds", action="store_true", help="animations of shapes")
     parser.add_argument("--speaker", action="store_true", help="the view for the speaker")
+    parser.add_argument("--two", action="store_true", help="a second display, needs dbus-daemon and busctl")
     parser.add_argument("--files", action="store_true", help="insert a picture, print and write a PDF file")
     parser.add_argument("--picture", default="/media/wallpapers/waves.png", help="a picture in the guest")
     args = parser.parse_args()
@@ -281,6 +332,8 @@ def main():
         return builds(args)
     if args.speaker:
         return speaker(args)
+    if args.two:
+        return two(args)
     if args.files:
         return files(args)
     if args.large:

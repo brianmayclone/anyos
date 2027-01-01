@@ -20,13 +20,13 @@ def options(parser, output):
 
 @contextmanager
 def desktop(args, *, extra_devices=(), reboot=False, memory_mib=2048, vga="std",
-            login=True, snapshot=True, network=False, record=False, extra_drives=()):
+            login=True, snapshot=True, network=False, record=False, extra_drives=(), display="none"):
     args.output.mkdir(parents=True, exist_ok=True)
     log = args.output.resolve() / "guest.log"
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as sock:
         monitor = str(Path(work) / "monitor")
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", str(memory_mib),
-               "-display", "none", "-vga", vga, "-no-reboot", "-nic", "user,model=virtio-net-pci" if network else "none",
+               "-display", display, "-vga", vga, "-no-reboot", "-nic", "user,model=virtio-net-pci" if network else "none",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                "-drive", f"if=none,id=os,format={'qcow2' if str(args.image).endswith('.qcow2') else 'raw'},"
                          f"snapshot={'on' if snapshot else 'off'},file={args.image}",
