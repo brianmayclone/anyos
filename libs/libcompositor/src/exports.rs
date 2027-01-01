@@ -963,6 +963,12 @@ fn clipboard_fetch(
                     // Map compositor-owned SHM, copy data, unmap (do NOT destroy).
                     let shm_addr = syscall::shm_map(comp_shm_id);
                     if shm_addr != 0 {
+                        // A delayed HTML reply can advertise the full document
+                        // length even though only a prefix was requested.
+                        if copy_len > syscall::shm_size(comp_shm_id) as usize {
+                            syscall::shm_unmap(comp_shm_id);
+                            continue;
+                        }
                         unsafe {
                             core::ptr::copy_nonoverlapping(
                                 shm_addr as *const u8,

@@ -1,6 +1,7 @@
 //! Desktop manager — coordinates window management, menubar, wallpaper, cursor, and input.
 
 mod actions;
+mod clipboard;
 mod lock;
 mod authorization;
 mod embedding;
@@ -205,10 +206,7 @@ pub struct Desktop {
     pub(crate) clipboard_sequence: u32,
     /// HTML companion of the text clipboard (format 2); cleared by every text set.
     pub(crate) clipboard_html: Vec<u8>,
-    /// Compositor-owned SHM for clipboard reads (persistent, avoids race conditions).
-    pub(crate) clipboard_shm_id: u32,
-    pub(crate) clipboard_shm_addr: u32,
-    pub(crate) clipboard_shm_cap: u32,
+    pub(crate) clipboard_replies: clipboard::Replies,
     /// Volume HUD overlay (centered-bottom).
     approval: Option<authorization::Dialog>,
     pub(crate) volume_hud: volume_hud::VolumeHud,
@@ -374,9 +372,7 @@ impl Desktop {
             clipboard_format: 0,
             clipboard_sequence: 0,
             clipboard_html: Vec::new(),
-            clipboard_shm_id: 0,
-            clipboard_shm_addr: 0,
-            clipboard_shm_cap: 0,
+            clipboard_replies: clipboard::Replies::default(),
             approval: None,
             volume_hud: volume_hud::VolumeHud::new(),
             power: power::State::new(),

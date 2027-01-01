@@ -103,6 +103,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- Two programs can paste at the same time even when one asks for more text or a different format. (#3136)
 - The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten. Archives above 256 MB can be read too (#3112).
 - In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
 - The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).

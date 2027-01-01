@@ -97,6 +97,7 @@ pub const SYS_SHM_CREATE: u32 = 140;
 pub const SYS_SHM_MAP: u32 = 141;
 pub const SYS_SHM_UNMAP: u32 = 142;
 pub const SYS_SHM_DESTROY: u32 = 143;
+pub const SYS_SHM_SIZE: u32 = 237;
 
 // Event channels
 pub const SYS_EVT_CHAN_CREATE: u32 = 63;
@@ -644,6 +645,13 @@ pub fn shm_map(shm_id: u32) -> u64 {
 
 pub fn shm_unmap(shm_id: u32) -> u32 {
     syscall1(SYS_SHM_UNMAP, shm_id as u64) as u32
+}
+
+pub fn shm_size(shm_id: u32) -> u32 {
+    match syscall1(SYS_SHM_SIZE, shm_id as u64) as u32 {
+        u32::MAX => 0,
+        size => size,
+    }
 }
 
 pub fn shm_destroy(shm_id: u32) -> u32 {
