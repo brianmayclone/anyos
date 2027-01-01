@@ -1286,6 +1286,27 @@ program and common folders. Code 21 checks `ProgramFilesDir` after
 folders still point to `Program Files (x86)`. Code 31 checks the
 registry value after switching back to the 32-bit view.
 
+To test file replacement and removal, put makensis on PATH and run
+`python3 tests/compat/windows_nsis_upgrade.py --nvme --base build/common-base/clean --output build/nsis-upgrade`.
+Use a new output directory. The optional `--wxe` argument selects a local
+WXE binary for the private overlay.
+
+The test installs one sample under `Program Files (x86)\NsProbe`, replaces
+it in place, then installs a different sample under `Program Files\NsProbe`.
+Both copies must coexist. Removing the first must leave the second intact.
+The test checks both temporary uninstallers' exit codes, then reads five
+saved samples and checks that both directories are absent on the stopped
+disk. All three installers are PE32. The samples are data files. This
+checks explicit NSIS folder selection and does not simulate a vendor's
+automatic migration policy.
+
+On a clean offline guest with a matching WXE build and the IsOS correction,
+the three installers, two uninstallers and both temporary workers exited
+with zero. Offline readback found the original, replacement and native
+samples in order. The replacement remained after the native install and the
+native sample survived removal of the replacement. Neither test directory
+remained after the second uninstall.
+
 ### Timing the silent NSIS fixture (#2703)
 
 With makensis on PATH, run
