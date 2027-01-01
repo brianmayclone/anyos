@@ -26,6 +26,7 @@ impl Renderer {
         let w = doc_w.max(1);
         let clear_color = self.tile_background(bg_color);
 
+        self.tile_cache.configure(self.density, w, viewport_h);
         self.doc_w = w;
         self.doc_h = doc_h;
         self.link_cb = link_cb;
@@ -187,6 +188,7 @@ impl Renderer {
         let w = doc_w.max(1);
         let clear_color = self.tile_background(bg_color);
 
+        self.tile_cache.configure(self.density, w, viewport_h);
         self.doc_w = w;
         self.doc_h = doc_h;
         self.last_scroll_y = scroll_y;
@@ -326,6 +328,7 @@ impl Renderer {
         let clear_color = self.tile_background(bg_color);
         let previous_scroll_y = self.last_scroll_y;
 
+        self.tile_cache.configure(self.density, w, viewport_h);
         self.doc_w = w;
         self.doc_h = doc_h;
         self.last_scroll_y = scroll_y;
@@ -439,7 +442,7 @@ impl Renderer {
         } else {
             0
         });
-        self.deactivate_distant_tile_canvases(keep_first, keep_last);
+        let prioritized_rows = self.limit_prefetch(prioritized_rows, keep_first, keep_last);
 
         for row in prioritized_rows {
             let row_is_visible = row >= visible_first_row && row <= visible_last_row;
@@ -535,6 +538,7 @@ impl Renderer {
         let doc_h_i32 = doc_h as i32;
         let max_row = (doc_h - 1) / TILE_HEIGHT;
 
+        self.tile_cache.configure(self.density, w, viewport_h);
         self.doc_w = w;
         self.doc_h = doc_h;
         self.last_scroll_y = scroll_y;
@@ -588,10 +592,9 @@ impl Renderer {
 
         let keep_first = first_row.saturating_sub(32);
         let keep_last = (last_row + 32).min(max_row);
-        self.deactivate_distant_tile_canvases(keep_first, keep_last);
-
         let prioritized_rows =
             Self::prioritized_tile_rows(first_row, last_row, scroll_y, viewport_h);
+        let prioritized_rows = self.limit_prefetch(prioritized_rows, keep_first, keep_last);
         let mut rasterized = 0usize;
         let mut created_canvases = 0usize;
         let mut pending = false;

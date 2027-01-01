@@ -134,6 +134,7 @@ impl DisplayList {
     /// Paint the selection highlight beneath a text command.
     fn paint_selection_highlight(
         &self,
+        logical_cmd: &DrawCmd,
         cmd: &DrawCmd,
         buf: *mut u32,
         stride: u32,
@@ -142,7 +143,7 @@ impl DisplayList {
         clip: (i32, i32, i32, i32),
     ) {
         let Some(sel) = self.selection.as_ref() else { return };
-        let Some((s, e)) = Self::selected_range(cmd, sel) else { return };
+        let Some((s, e)) = Self::selected_range(logical_cmd, sel) else { return };
         let DrawKind::Text { text: logical, visual, .. } = &cmd.kind else { return };
         let text = super::bidi::shown(logical, visual.as_deref());
         let x0 = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, s);

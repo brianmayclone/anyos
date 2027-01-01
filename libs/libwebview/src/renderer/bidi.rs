@@ -4,6 +4,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use unicode_bidi::{bidi_class, BidiClass, Level, ParagraphBidiInfo};
 use unicode_segmentation::UnicodeSegmentation;
 
+#[derive(Clone)]
 pub(super) struct Visual {
     pub text: String,
     // Source byte index for each displayed character. Mirrored punctuation

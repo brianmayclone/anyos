@@ -20,6 +20,8 @@ impl Renderer {
         let signature = self.display_list.tile_signature(
             images, doc_w, tile_y_start, tile_y_end, clear_color, self.selection,
         );
+        let density = self.density.for_width(doc_w);
+        let signature = density.signature(signature);
         let reused = self.tile_cache.reuse(row, signature);
         #[cfg(feature = "host")]
         let verify = {
@@ -32,16 +34,19 @@ impl Renderer {
             return;
         }
 
-        let pixel_count = (doc_w as usize) * (TILE_HEIGHT as usize);
+        let stride = density.width(doc_w);
+        let height = density.height(row, TILE_HEIGHT);
+        let pixel_count = stride as usize * height as usize;
         let mut buf = self.tile_cache.take_buf(pixel_count, clear_color);
-        self.display_list.rasterize_tile(
-            images,
-            buf.as_mut_ptr(),
-            doc_w,
-            TILE_HEIGHT,
-            tile_y_start,
-            tile_y_end,
-        );
+        if density.percent() == 100 {
+            self.display_list.rasterize_tile(
+                images, buf.as_mut_ptr(), stride, height, tile_y_start, tile_y_end,
+            );
+        } else {
+            self.display_list.rasterize_scaled_tile(
+                images, buf.as_mut_ptr(), stride, height, tile_y_start, tile_y_end, density.percent(),
+            );
+        }
         #[cfg(feature = "host")]
         if reused {
             let same = self.tile_cache.get(row) == Some(&buf[..]);
@@ -110,6 +115,7 @@ impl Renderer {
             return;
         }
 
+        let height = height.min(fb.len() / width);
         let doc_w = self.doc_w as usize;
         let copy_w = doc_w.min(width);
         if copy_w == 0 {
@@ -148,14 +154,10 @@ impl Renderer {
 
             let rows = (TILE_HEIGHT as usize - src_start).min(height - dst_start);
             for y in 0..rows {
-                let src_off = (src_start + y).saturating_mul(doc_w);
                 let dst_off = (dst_start + y).saturating_mul(width);
-                if src_off.saturating_add(copy_w) > tile.len()
-                    || dst_off.saturating_add(copy_w) > fb.len()
-                {
-                    break;
-                }
-                fb[dst_off..dst_off + copy_w].copy_from_slice(&tile[src_off..src_off + copy_w]);
+                self.density.for_width(self.doc_w).copy_row(
+                    row, self.doc_w, tile, src_start + y, &mut fb[dst_off..dst_off + copy_w],
+                );
             }
         }
         // The rasterizer accumulates premultiplied components over clear
@@ -204,6 +206,7 @@ impl Renderer {
         }
         self.tile_cache.touch(row);
         let signature = self.tile_cache.signature(row).unwrap_or(0);
+        let density = self.density.for_width(doc_w);
         let pixels = match self.tile_cache.get(row) {
             Some(px) => px,
             None => return false,
@@ -229,7 +232,7 @@ impl Renderer {
                 tc.w = doc_w;
                 tc.h = tile_h;
             }
-            tc.canvas.copy_pixels_from(pixels);
+            density.upload(&tc.canvas, row, doc_w, tile_h, pixels);
             tc.signature = signature;
             tc.dirty = false;
             return true;
@@ -243,7 +246,7 @@ impl Renderer {
                 tc.w = doc_w;
                 tc.h = tile_h;
             }
-            tc.canvas.copy_pixels_from(pixels);
+            density.upload(&tc.canvas, row, doc_w, tile_h, pixels);
             tc.signature = signature;
             tc.canvas.set_position(0, tile_y);
             tc.active = true;
@@ -275,7 +278,7 @@ impl Renderer {
             #[cfg(not(feature = "host"))]
             c.on_event_raw(ui::EVENT_MOUSE_LEAVE, cb, self.link_cb_ud);
         }
-        c.copy_pixels_from(pixels);
+        density.upload(&c, row, doc_w, tile_h, pixels);
         parent.add(&c);
 
         self.tile_canvases.push(TileCanvas {

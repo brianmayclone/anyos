@@ -8,6 +8,7 @@ use crate::renderer::DrawKind;
 
 type Rect = (i32, i32, i32, i32);
 
+#[derive(Clone)]
 pub(in crate::renderer) struct TextShadow {
     pub color: u32,
     pub blur: i32,

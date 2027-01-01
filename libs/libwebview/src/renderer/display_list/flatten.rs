@@ -196,8 +196,28 @@ impl DisplayList {
         tile_y_start: i32,
         tile_y_end: i32,
     ) {
-        for cmd in self.tile_commands(tile_y_start, tile_y_end) {
-            let draw_y = cmd.y - tile_y_start;
+        self.rasterize_scaled_tile(images, buf, stride, buf_h, tile_y_start, tile_y_end, 100);
+    }
+
+    /// The tile index and selection remain in CSS pixels. Only the buffer
+    /// and the commands sent to the rasterizer use physical coordinates.
+    pub(crate) fn rasterize_scaled_tile(
+        &self,
+        images: &ImageCache,
+        buf: *mut u32,
+        stride: u32,
+        buf_h: u32,
+        tile_y_start: i32,
+        tile_y_end: i32,
+        percent: u32,
+    ) {
+        let scale = device::Scale::new(percent);
+        let top = scale.map_or(tile_y_start, |s| s.pixel(tile_y_start));
+        for logical in self.tile_commands(tile_y_start, tile_y_end) {
+            let physical = scale.map(|s| s.command(logical));
+            let cmd = physical.as_ref().unwrap_or(logical);
+            let tile_y_start = top;
+            let draw_y = cmd.y.saturating_sub(tile_y_start);
 
             // Apply clip rect if present (from overflow:hidden parents).
             let (cx, cy, cw, ch) = if let Some((clip_x, clip_y, clip_w, clip_h)) = cmd.clip {
@@ -218,7 +238,7 @@ impl DisplayList {
 
             if self.selection.is_some() && matches!(cmd.kind, DrawKind::Text { .. }) {
                 self.paint_selection_highlight(
-                    cmd, buf, stride, buf_h, tile_y_start, (cx, cy, cw, ch),
+                    logical, cmd, buf, stride, buf_h, tile_y_start, (cx, cy, cw, ch),
                 );
             }
 

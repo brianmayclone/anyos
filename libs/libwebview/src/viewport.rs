@@ -24,6 +24,7 @@ impl WebView {
             return;
         }
         self.scale_percent = scale_percent;
+        self.renderer.set_tile_density(scale_percent);
         self.viewport_width = w as i32;
         self.page_width = self.viewport_width;
         self.paint_width = self.page_width;

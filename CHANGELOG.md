@@ -64,6 +64,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Surf
 
+- Text and high-resolution pictures on web pages stay sharp when you enlarge the desktop to 150% or 200%. (#3119)
 - On pages without a doctype, Surf drops the default top margin of the first body block. Margins set by the page still apply. (#2696)
 - Surf checks each email address against a form’s pattern. An empty pattern allows only an empty value. Invalid patterns are ignored. (#3126, #3163)
 - Arabic and Hebrew text within a single run reads from right to left. Copying preserves the original character order. (#2409)

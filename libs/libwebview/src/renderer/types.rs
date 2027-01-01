@@ -64,6 +64,7 @@ impl FormControl {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// A single draw command in absolute document coordinates.
+#[derive(Clone)]
 pub(super) struct DrawCmd {
     /// Document-space paint bounds used for culling and clip intersection.
     pub(super) x: i32,
@@ -146,6 +147,7 @@ pub(super) struct BorderSides {
     pub dashes: [(i32, i32); 4],
 }
 
+#[derive(Clone)]
 pub(super) enum DrawKind {
     /// A background image that repeats or has its own positioning area.
     Layer(alloc::boxed::Box<MaskLayer>),

@@ -2,6 +2,7 @@ use super::*;
 use super::raster::shadow::{reach, Shadow};
 
 mod borders;
+mod device;
 mod scaling;
 use scaling::Scaling;
 
