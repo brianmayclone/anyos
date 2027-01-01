@@ -1778,6 +1778,23 @@ add_custom_command(
   COMMENT "Populating sysroot from tools/sysroot"
 )
 
+# One lazy fallback face shared by all clients of libfont.
+option(ANYOS_CJK_FONT "Include Droid Sans Fallback for East Asian text" ON)
+set(ANYOS_CJK_FONT_FILE "" CACHE FILEPATH "Existing AOSP DroidSansFallbackFull.ttf")
+set(_cjk_font "${SYSROOT_DIR}/System/fonts/DroidSansFallbackFull.ttf")
+if(ANYOS_CJK_FONT)
+  add_custom_command(
+    OUTPUT "${_cjk_font}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${ANYOS_CJK_FONT_FILE}" "-DOUTPUT=${_cjk_font}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/StageCjkFont.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/cmake/StageCjkFont.cmake" ${ANYOS_CJK_FONT_FILE}
+    COMMENT "Verifying and staging Droid Sans Fallback"
+    VERBATIM)
+  list(APPEND RUST_USER_BINS "${_cjk_font}")
+else()
+  file(REMOVE "${_cjk_font}")
+endif()
+
 # Copy bootloader binaries to sysroot so the installer can find them
 add_custom_command(
   OUTPUT ${SYSROOT_DIR}/boot/stage1.bin ${SYSROOT_DIR}/boot/stage2.bin

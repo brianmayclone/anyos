@@ -34,6 +34,7 @@ mod ligatures;
 pub(crate) mod inflate;
 pub(crate) mod png_decode;
 mod emoji;
+mod cjk;
 mod lookalike;
 pub(crate) mod font_manager;
 pub(crate) mod brotli;
@@ -53,6 +54,7 @@ const FONT_PATHS: [&[u8]; font_manager::SYSTEM_FONTS] = [
     b"/System/fonts/NotoColorEmoji.ttf",
     b"/System/fonts/dejavu-sans.ttf",
     b"/System/fonts/eb-garamond.ttf",
+    b"/System/fonts/DroidSansFallbackFull.ttf",
 ];
 
 /// Get the full disk path for a system font by ID.

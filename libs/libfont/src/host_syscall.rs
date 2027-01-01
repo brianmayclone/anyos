@@ -63,5 +63,10 @@ pub fn read_file(path: &[u8]) -> Option<alloc::vec::Vec<u8>> {
             }
         }
     }
+    if path_str == "/System/fonts/DroidSansFallbackFull.ttf" {
+        let staged = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/sysroot/System/fonts/DroidSansFallbackFull.ttf");
+        return std::fs::read(std::env::var_os("ANYOS_CJK_FONT_FILE").map_or(staged, Into::into)).ok();
+    }
     std::fs::read(path_str).ok()
 }

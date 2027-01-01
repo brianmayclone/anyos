@@ -67,6 +67,8 @@ pub const SYSTEM_FONT_MONO: u16 = 4;
 pub const SYSTEM_FONT_EMOJI: u16 = 5;
 /// Symbols, phonetic letters and further scripts that the others lack.
 pub const SYSTEM_FONT_SYMBOLS: u16 = 6;
+/// Han characters, kana and East Asian punctuation. The serif face keeps ID 7.
+const SYSTEM_FONT_CJK: u16 = 8;
 /// Where characters without a glyph are looked up, in this order.
 const TEXT_FALLBACKS: [u16; 3] = [SYSTEM_FONT_ID, SYSTEM_FONT_SYMBOLS, SYSTEM_FONT_MONO];
 
@@ -236,7 +238,8 @@ impl FontManager {
 
     fn add_font(&mut self, ttf: TtfFont) -> u16 {
         let font = LoadedFont::new(ttf);
-        for (i, slot) in self.fonts.iter_mut().enumerate() {
+        // Even a missing optional system face keeps its fallback ID.
+        for (i, slot) in self.fonts.iter_mut().enumerate().skip(SYSTEM_FONTS) {
             if matches!(slot, FontSlot::Failed) {
                 *slot = FontSlot::Loaded(font);
                 return i as u16;
@@ -316,6 +319,14 @@ impl FontManager {
             if font != primary { continue; }
             if let Some(gid) = self.get_font_mut(other).map(|font| font.char_to_glyph_cached(ch as u32)).filter(|&gid| gid != 0) {
                 return (gid, other);
+            }
+        }
+        // Try the CJK outlines only when needed. A missing Latin symbol or
+        // an Arabic letter should not cause a 4 MB font to be loaded.
+        if primary != SYSTEM_FONT_CJK && crate::cjk::may_cover(ch) {
+            if let Some(font) = self.get_font_mut(SYSTEM_FONT_CJK) {
+                let gid = font.char_to_glyph_cached(ch as u32);
+                if gid != 0 { return (gid, SYSTEM_FONT_CJK); }
             }
         }
         // Symbols such as arrows and hearts are text unless asked otherwise.
@@ -734,7 +745,7 @@ impl Drop for ManagerLock {
 
 // ─── Public API (called from extern "C" exports) ────────────────────────
 
-pub const SYSTEM_FONTS: usize = 8;
+pub const SYSTEM_FONTS: usize = 9;
 
 /// System font filenames, indexed by font ID.
 const FONT_FILENAMES: [&[u8]; SYSTEM_FONTS] = [
@@ -746,6 +757,7 @@ const FONT_FILENAMES: [&[u8]; SYSTEM_FONTS] = [
     b"NotoColorEmoji.ttf",  // ID 5 — emoji
     b"dejavu-sans.ttf",     // ID 6 — symbols and further scripts
     b"eb-garamond.ttf",     // ID 7 — serif for books, lazy
+    b"DroidSansFallbackFull.ttf", // ID 8 — CJK, lazy
 ];
 
 /// Initialize the font manager.
@@ -1473,6 +1485,13 @@ mod rendering_tests {
             }
         }
         unload_font(id);
+    }
+
+    #[test]
+    fn missing_system_fonts_keep_their_ids() {
+        let mut fonts = FontManager::new();
+        fonts.fonts.resize_with(SYSTEM_FONTS, || FontSlot::Failed);
+        assert_eq!(fonts.add_font(TtfFont::parse(INTER.to_vec()).unwrap()) as usize, SYSTEM_FONTS);
     }
 
     #[test]
