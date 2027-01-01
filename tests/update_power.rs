@@ -41,8 +41,9 @@ use manifest::FileEntry;
 use replacement::{announce, prepare, publish, Change};
 use std::{cell::RefCell, collections::BTreeMap};
 
-/// The content of a folder is `None`.
+/// The content of a folder is `None`. A link starts with `LINK`.
 type Disk = BTreeMap<String, Option<Vec<u8>>>;
+const LINK: &[u8] = b"link to ";
 #[derive(Default)]
 struct State {
     disk: Disk,
@@ -127,10 +128,20 @@ pub mod fs {
     }
     pub fn lstat_result(path: &str, stat: &mut [u32; 7]) -> Result<u32, error::Error> {
         match disk().get(path).ok_or(error::Error::NotFound)? {
-            Some(data) => stat[1] = data.len() as u32,
+            Some(data) => {
+                stat[1] = data.len() as u32;
+                stat[2] = data.starts_with(LINK) as u32;
+            }
             None => stat[0] = 1,
         }
         Ok(0)
+    }
+    pub fn readlink(path: &str, target: &mut [u8]) -> u32 {
+        let data = disk().get(path).cloned().flatten().unwrap_or_default();
+        let Some(data) = data.strip_prefix(LINK) else { return u32::MAX };
+        let len = data.len().min(target.len());
+        target[..len].copy_from_slice(&data[..len]);
+        len as u32
     }
     pub fn read_to_vec(path: &str) -> Result<Vec<u8>, ()> {
         disk().get(path).cloned().flatten().ok_or(())
@@ -460,16 +471,24 @@ fn with_earlier_files() -> (Disk, Disk) {
             line(b"second", "/System/sbin/old"),
             line(b"gone long ago", "/System/sbin/older"),
             line(b"release", "/System/share/changed"),
+            line(b"compiler", "/System/bin/crust"),
+            line(b"builder", "/System/bin/ccargo"),
         ])
         .collect::<String>();
     let mut after = Disk::new();
-    for folder in ["/System", "/System/sbin", "/System/share", "/Applications"] {
+    for folder in ["/System", "/System/sbin", "/System/share", "/System/bin", "/Applications"] {
         after.insert(folder.into(), None);
     }
     after.insert("/System/retired-files".into(), Some(list.into()));
     after.insert("/System/share/changed".into(), Some(b"my text".to_vec()));
     after.insert("/System/sbin/mine".into(), Some(b"second".to_vec()));
+    // A changed program keeps its link. Somebody else uses the other name.
+    after.insert("/System/bin/ccargo".into(), Some(b"my builder".to_vec()));
+    after.insert("/System/bin/cargo".into(), Some([LINK, b"ccargo"].concat()));
+    after.insert("/System/bin/anyrc".into(), Some([LINK, b"ls"].concat()));
     let mut before = after.clone();
+    before.insert("/System/bin/crust".into(), Some(b"compiler".to_vec()));
+    before.insert("/System/bin/rustc".into(), Some([LINK, b"crust"].concat()));
     before.insert("/Applications/Old.app".into(), None);
     before.insert("/Applications/Old.app/Old".into(), Some(b"one".to_vec()));
     before.insert("/System/sbin/old".into(), Some(b"second".to_vec()));
