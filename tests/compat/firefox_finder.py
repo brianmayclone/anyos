@@ -4,6 +4,7 @@ import json
 import re
 import time
 
+import firefox_store
 from guest_files import metadata, read
 from run import check
 
@@ -29,7 +30,7 @@ def verify_overlap(log, start, end):
     return paths
 
 
-def paste(guest, mouse):
+def paste(guest, mouse, store):
     guest.command("mkdir received", expected_status=0)
     guest.enter("/applications/finder.app/finder " + SOURCE.lower())
     time.sleep(4)
@@ -45,15 +46,18 @@ def paste(guest, mouse):
     time.sleep(1)
     mouse((407, 302), "left-down", "left-up")
     guest.screenshot("destination")
+    if store:
+        guest.wait(firefox_store.UNPACK, 900)
     guest.key("ctrl-v")
     time.sleep(.85)
     guest.screenshot("copy")
-    mouse((40, 225), "left-down", "left-up")
+    mouse((12 if store else 40, 225), "left-down", "left-up")
     time.sleep(.3)
 
 
-def exercise(guest, mouse, keyboard, address, result):
-    paste(guest, mouse)
+def exercise(guest, mouse, keyboard, address, result, store=False):
+    tid = firefox_store.launch(guest, mouse) if store else None
+    paste(guest, mouse, store)
     guest.key("ctrl-l")
     time.sleep(.3)
     guest.key("backspace")
@@ -62,7 +66,7 @@ def exercise(guest, mouse, keyboard, address, result):
     keyboard.text(address)
     end = guest.log.stat().st_size
     guest.log.with_name("finder.json").write_text(json.dumps(
-        {"window": [start, end], "events": keyboard.events}))
+        {"window": [start, end], "events": keyboard.events, "installer": int(tid) if tid else None}))
     time.sleep(2)
     guest.screenshot("address")
     guest.key("ctrl-a")
@@ -71,6 +75,14 @@ def exercise(guest, mouse, keyboard, address, result):
     time.sleep(1)
     guest.wait(re.compile(re.escape((DEST + "/" + PATHS[-1]).encode()) +
                           rb" size=131072 entry_dirty=true durable=true", re.I), 180)
+    if tid:
+        # Either job can finish first. Finder's final marker may already
+        # have advanced the serial cursor past the installer exit.
+        finished = firefox_store.exit_pattern(tid)
+        if not re.search(finished, guest.log.read_bytes()):
+            guest.wait(finished, 900)
+        print("LXE targets during typing and unpack", firefox_store.verify(
+            guest.log.read_bytes(), start, end, tid), flush=True)
     guest.open_terminal()
     guest.enter("/Applications/Notepad.app/Notepad " + result)
     spawn = rb"spawn: '/Applications/Notepad\.app/Notepad' -> T(\d+) "

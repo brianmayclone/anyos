@@ -255,8 +255,19 @@ Basis und Firefox-Version. Ein separates Shellskript kopierte im Gast
 wiederholt 1 MiB mit `cp`. Zwischen Beginn und Ende der Tasteneingabe
 enthielt das serielle Protokoll jeweils fünf, fünf und sechs vollständige
 Kopiervorgänge mit Exit 0. Die gespeicherten drei Adressen und die letzte
-Dateikopie stimmten bytegenau. Der Vergleich mit Finder und Store unter
-Installationslast sowie die Eingabe über eine physische Tastatur bleiben offen.
+Dateikopie stimmten bytegenau.
+
+Mit `--store-load` kopierte Finder einen erzeugten Ordner von 512 MiB,
+während der App Store die Debian-Ausgabe von Inkscape 1.2.2-2+b1
+entpackte. Die gesamte Eingabe lag zwischen den Meldungen zum Entpacken
+und Einrichten von Inkscape. In diesem Intervall protokollierte exFAT
+329 verschiedene Finder-Ziele und 256 temporäre Inkscape-Dateien.
+Vier Stichproben der Finder-Kopie stimmten bytegenau und gehörten UID 1000.
+Auch die in Notepad gespeicherte Adresse enthielt alle 38 Zeichen.
+Der LXE-Installationsprozess endete mit Status 0. Die Probe auf
+`5647ae911dbe` verwendete ein frisch eingerichtetes Konto und simulierte
+Tasten. Die ursprüngliche GIMP-Kopie nach unvollständiger Einrichtung
+und der Vergleich mit einer physischen Tastatur bleiben offen.
 
 Beim parallelen Schreiben dauerte es vom Start des Activity Monitor bis
 zum ersten Fenster rund 31 Sekunden. Im Gast wurden 4,3 von 5,9 GiB RAM

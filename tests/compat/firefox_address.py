@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Type a URL offline in Firefox ESR as UID 1000 and check the bytes in Notepad.
+"""Type a URL in Firefox ESR as UID 1000 and check the bytes in Notepad.
 
 Run with --nvme --output NEW_DIRECTORY on a 1024x768 DE guest. The first
-boot installs Debian Firefox from the network. The second runs offline.
+boot installs Debian Firefox from the network. The second runs offline unless testing Store.
 Review the startup, address and saved frames for focus. Prefix images
 sample the display after HMP dispatch, before all keys necessarily render.
 Each JSON event records key, host monotonic start and HMP duration in ns.
 With --copy-load, check all 150 copies and at least one per key stream.
 With --finder-load, paste a generated tree in Finder and type once at fixed
-speed. Both modes are separate controls and do not run Store.
+speed. With --store-load the second boot also needs Debian access. On the
+stock test image with a passwordless test administrator, install Inkscape
+from the Store and start the Finder paste when LXE begins unpacking it.
 """
 import json
 import re
@@ -99,7 +101,7 @@ class Keyboard:
         time.sleep(.07 * (1 + key.count("-") if self.case == "weighted" else 1))
 
 
-def exercise(guest, mouse, copy_load, finder_load=False):
+def exercise(guest, mouse, copy_load, finder_load=False, store_load=False):
     def keys(*names):
         for name in names:
             guest.key(name)
@@ -116,7 +118,7 @@ def exercise(guest, mouse, copy_load, finder_load=False):
     keys("esc")
     guest.open_terminal()
     if finder_load:
-        return firefox_finder.exercise(guest, mouse, Keyboard(guest, "fixed"), ADDRESS, RESULT)
+        return firefox_finder.exercise(guest, mouse, Keyboard(guest, "fixed"), ADDRESS, RESULT, store_load)
     windows = {}
     if copy_load:
         guest.enter("sh " + SCRIPT + " &")
@@ -196,7 +198,9 @@ def main():
     load = cli.add_mutually_exclusive_group()
     load.add_argument("--finder-load", action="store_true", help="paste a generated tree with Finder while typing once")
     load.add_argument("--copy-load", action="store_true", help="copy 1 MiB repeatedly while typing")
+    load.add_argument("--store-load", action="store_true", help="install Inkscape via Store during Finder test")
     args = cli.parse_args()
+    args.finder_load |= args.store_load
     args.output = args.output.resolve()
     check(SCREEN == (1024, 768), "requires the default desktop")
     args.output.mkdir(parents=True)
@@ -220,9 +224,9 @@ def main():
 
     with tempfile.TemporaryDirectory() as work, patch.object(Guest, "wait_login_ready", choose_standard):
         qmp = work + "/qmp"
-        with boot(args, disk, fresh=False, standard_user=True, cpus=3, qmp=qmp) as guest:
+        with boot(args, disk, fresh=False, standard_user=True, cpus=3, qmp=qmp, online=args.store_load) as guest:
             with pointer(guest, qmp) as mouse:
-                paths = exercise(guest, mouse, args.copy_load, args.finder_load)
+                paths = exercise(guest, mouse, args.copy_load, args.finder_load, args.store_load)
     if args.finder_load:
         firefox_finder.verify(disk, args.output, paths)
     data = read(disk, outputs)
