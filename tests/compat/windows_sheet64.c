@@ -20,6 +20,10 @@ typedef struct { H hwnd; U msg; H w, l; U rest[4]; } Msg;
 #define API __declspec(dllimport)
 API __declspec(noreturn) void ExitProcess(U);
 API H GetModuleHandleW(const W *);
+API H FindResourceW(H, const W *, const W *);
+API U SizeofResource(H, H);
+API H LoadResource(H, H);
+API const void *LockResource(H);
 API const W *GetCommandLineW(void);
 API H CreatePropertySheetPageW(const Page *);
 API int DestroyPropertySheetPage(H);
@@ -45,6 +49,24 @@ API int GetMessageW(Msg *, H, U, U);
 API H DispatchMessageW(const Msg *);
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 #define PRESS(h, b) PostMessageW(GetParent(h), 0x471, b, 0)
+
+// Setup programs read the common-controls dialog font before building their pages.
+static void check_sheet_font(H module, H id, U error) {
+    static const W face[] = L"MS Shell Dlg";
+    typedef struct {
+        U style, extended;
+        W count;
+        short x, y, w, h;
+        W menu, cls, title, points, font[sizeof face / sizeof *face];
+    } Template;
+    H info = FindResourceW(module, (const W *)id, (const W *)5); // RT_DIALOG
+    CHECK(error, info && SizeofResource(module, info) >= sizeof(Template));
+    H loaded = LoadResource(module, info);
+    const Template *t = loaded ? LockResource(loaded) : 0;
+    CHECK(error + 1, t && (t->style & 0x40) && !t->menu && !t->cls && !t->title && t->points == 8);
+    for (U i = 0; i < sizeof face / sizeof *face; ++i)
+        CHECK(error + 2, t->font[i] == face[i]);
+}
 
 typedef struct {
     U style, extended; W count; short x, y, w, h; W menu, cls, title[5]; // items start at a multiple of four, so texts fill their fields
@@ -156,6 +178,10 @@ static void clear(U next) {
 void mainCRTStartup(void) {
     static const W *const heading[] = {L"Welcome", L"Account", L"Done"};
     H self = GetModuleHandleW(0), handle[3];
+    H common = GetModuleHandleW(L"comctl32.dll");
+    CHECK(34, common);
+    check_sheet_font(common, 1006, 35);
+    check_sheet_font(common, 1020, 38);
     for (const W *p = GetCommandLineW(); *p; ++p) show |= p[0] == ' ' && p[1] == 's';
     static U pixels[24 * 16];
     for (U i = 0; i < 24 * 16; ++i) pixels[i] = i % 24 < 12 ? 0xd13438 : 0x107c10;

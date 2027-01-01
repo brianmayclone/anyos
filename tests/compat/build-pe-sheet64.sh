@@ -10,7 +10,7 @@ imports() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-imports kernel32 ExitProcess GetModuleHandleW GetCommandLineW
+imports kernel32 ExitProcess GetModuleHandleW GetCommandLineW FindResourceW SizeofResource LoadResource LockResource
 imports comctl32 CreatePropertySheetPageW DestroyPropertySheetPage PropertySheetW
 imports user32 SetWindowLongPtrW GetWindowLongPtrW GetParent GetDlgItem IsWindow IsWindowEnabled DestroyWindow \
     PostMessageW SendMessageW GetMessageW DispatchMessageW GetClientRect CreateDialogIndirectParamW MapDialogRect CreateIconIndirect DestroyIcon
