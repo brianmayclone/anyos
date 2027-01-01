@@ -7,14 +7,14 @@ use super::{block, push_vertex, textures, Vec};
 use crate::math::*;
 
 /// Sides of everything round.
-const SIDES: usize = 8;
+const SIDES: usize = 6;
 
 /// A ring: height, radius, and how far it is off the middle.
 type Ring = (f32, f32, f32);
 
-const STICK: [Ring; 4] = [(0.0, 0.046, 0.0), (0.2, 0.04, 0.006), (0.4, 0.045, -0.004), (0.58, 0.05, 0.0)];
-const HEAD: [Ring; 8] = [(0.5, 0.05, 0.0), (0.52, 0.078, 0.0), (0.57, 0.088, 0.004), (0.59, 0.08, 0.0), (0.64, 0.093, -0.004), (0.665, 0.084, 0.0), (0.72, 0.086, 0.0), (0.76, 0.05, 0.0)];
-const FLAME: [Ring; 6] = [(0.69, 0.05, 0.0), (0.74, 0.074, 0.0), (0.8, 0.07, 0.008), (0.87, 0.046, 0.016), (0.94, 0.02, 0.014), (0.99, 0.002, 0.02)];
+const STICK: [Ring; 3] = [(0.0, 0.046, 0.0), (0.26, 0.04, 0.006), (0.56, 0.05, 0.0)];
+const HEAD: [Ring; 5] = [(0.5, 0.05, 0.0), (0.54, 0.088, 0.004), (0.66, 0.092, -0.004), (0.72, 0.086, 0.0), (0.76, 0.05, 0.0)];
+const FLAME: [Ring; 5] = [(0.69, 0.05, 0.0), (0.76, 0.076, 0.0), (0.85, 0.054, 0.012), (0.93, 0.024, 0.014), (0.99, 0.002, 0.02)];
 
 /// Where its flame begins.
 pub const WICK: f32 = 0.74;
@@ -24,8 +24,8 @@ pub fn torch(out: &mut Vec<f32>, [x, y, z]: [i32; 3], lit: bool) {
     let middle = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
     lathe(out, middle, turn, &STICK, block::WOOD_LOG, [0.95; 2]);
     // The cloth is black above, where it has burnt. Embers show in a lit one.
-    lathe(out, middle, turn, &HEAD[..6], textures::WOOL, [0.62, 0.5]);
-    lathe(out, middle, turn, &HEAD[5..], if lit { block::LAVA } else { textures::DARK }, if lit { [1.6, 2.2] } else { [0.9; 2] });
+    lathe(out, middle, turn, &HEAD[..3], textures::WOOL, [0.62, 0.5]);
+    lathe(out, middle, turn, &HEAD[2..], if lit { block::LAVA } else { textures::DARK }, if lit { [1.6, 2.2] } else { [0.9; 2] });
     if lit {
         lathe(out, middle, turn, &FLAME, textures::FLAME, [5.0; 2]);
     }
