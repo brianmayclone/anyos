@@ -26,6 +26,16 @@ struct Floor<'a> {
 
 impl Floor<'_> {
     fn at(&mut self, x: f32, z: f32) -> f32 {
+        let dy = self.sample(x, z);
+        if dy.abs() <= 0.65 { return dy; }
+        // Test the rise along the body rather than unrelated edges of
+        // the tile. The tail can be over 0.65 m uphill on a 40° grade.
+        let half = self.sample(0.5 * x, 0.5 * z);
+        let limit = 0.09 + 0.425 * length([x, 0., z]);
+        if half.abs() <= limit && (dy - half).abs() <= limit { dy } else { 0.0 }
+    }
+
+    fn sample(&mut self, x: f32, z: f32) -> f32 {
         let Some(world) = self.world else { return 0.0 };
         let on = self.on;
         let p = add(on.pos, on.turn.apply([x * on.size, 0.0, z * on.size]));
@@ -43,8 +53,7 @@ impl Floor<'_> {
             }
         }
         let Some(tile) = self.tiles[k] else { return 0.0 };
-        let dy = (tile.at(p[0] - a as f32, p[2] - b as f32) - on.pos[1]) / on.size;
-        if dy.abs() <= 0.65 { dy } else { 0.0 }
+        (tile.at(p[0] - a as f32, p[2] - b as f32) - on.pos[1]) / on.size
     }
 }
 
@@ -315,5 +324,61 @@ fn the_belly_stays_on_the_sand_behind_the_lifted_neck() {
             }
         }
         assert!(lowest.iter().all(|&y| (-0.011..0.003).contains(&y)), "{lowest:?}");
+    }
+}
+
+#[test]
+fn sand_contact_across_and_along_slopes() {
+    // Preload the same nine tiles that Floor obtains from the
+    // world. An exact grade avoids depending on a particular generated hill.
+    let world = World::new(1);
+    let on = Stand { pos: [0.5, 0., 0.5], turn: Turn::NONE, size: 1., hurt: false, sides: 12 };
+    let pose = Life { phase: 0., step: 0., clock: 0., breath: 1., chew: 0., flick: 0.,
+        large: 1., lies: false, belly: 1. };
+    let mut m = Movers::default();
+    for degrees in [10.0f32, 25., 40.] {
+        let slope = degrees.to_radians().tan();
+        for [gx, gz] in [[slope, 0.], [0., slope], [-slope, 0.], [0., -slope]] {
+            let height = |x: f32, z: f32| (x - 0.5) * gx + (z - 0.5) * gz;
+            let tiles = core::array::from_fn(|k| {
+                let x = (k % 3) as f32 - 1.;
+                let z = (k / 3) as f32 - 1.;
+                Some(Slope { cell: 0, shared: [true, true, true, k != 7], corners: [
+                    height(x, z), height(x + 1., z), height(x, z + 1.), height(x + 1., z + 1.)] })
+            });
+            let mut floor = Floor { world: Some(&world), on: &on, tiles, seen: [true; 9] };
+            let saved = floor.tiles[7];
+            floor.tiles[7] = Some(Slope { cell: 0, corners: [1.; 4], shared: [false; 4] });
+            assert_eq!(floor.at(0., 0.8), 0.0);
+            floor.tiles[7] = saved;
+            m.vertices.clear();
+            m.scorpion(&on, &pose, &mut floor, 1., false);
+            let mut feet = [false; 8];
+            for v in m.vertices.chunks_exact(10) {
+                let gap = v[1] - height(v[0], v[2]);
+                let toe = sub([v[0], v[1], v[2]], on.pos);
+                if gap.abs() < 0.013 && toe[0].abs() > 0.13 {
+                    let z = toe[2] * (1. + gz * gz).sqrt();
+                    for i in 0..4 {
+                        if (z - (-0.078 + 0.056 * i as f32) * 1.94).abs() < 0.02 {
+                            feet[i + 4 * (toe[0] > 0.) as usize] = true;
+                        }
+                    }
+                }
+            }
+            assert!(feet.iter().all(|&b| b), "{gx} {gz} {feet:?}");
+            for alarm in [0., 1.] {
+                m.vertices.clear();
+                m.serpent(&on, &pose, &mut floor, alarm, false);
+                let mut low = [1.0f32; 11];
+                for v in m.vertices.chunks_exact(10) {
+                    if (0.25..1.35).contains(&v[2]) {
+                        let j = (((v[2] - 0.25) * 10.) as usize).min(10);
+                        low[j] = low[j].min(v[1] - height(v[0], v[2]));
+                    }
+                }
+                assert!(low.iter().all(|&y| (-0.024..0.004).contains(&y)), "{gx} {gz} {low:?}");
+            }
+        }
     }
 }
