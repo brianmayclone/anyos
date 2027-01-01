@@ -36,6 +36,7 @@ RECORDS = "/System/Drivers/nt.cards"
 LOADED = b": loaded at"
 ON = b"NT display: the desktop is on this card"
 FIRST_WORK = b"NT display: the card has finished its first work"
+NO_INTERRUPTS = b"device offers no usable message interrupts"
 STOPPED = b"NT display: stopped with 0x0"
 CUT_OFF = b"NT display: the driver did not stop its card, it is cut off"
 SILENT = b"NT display: stopped, the driver does not answer"
@@ -162,10 +163,11 @@ def desktop(machine, inf, moment):
     machine.quiet_starts(b" failed")
 
 
-def beside(machine, letter, card="1af4-1050", order="/System/gfx/order"):
+def beside(machine, letter):
     """A card with 3D beside the desktop, whose first picture goes wrong"""
+    order = "/System/gfx/order"
     with machine.start(fresh=True) as guest:
-        install(guest, letter, card)
+        install(guest, letter)
         if letter == "k":
             guest.enter(f"live_start yes {order}")
             machine.until(FIRST_WORK, 60)
@@ -866,18 +868,26 @@ def held(machine):
 
 
 def only_card(machine):
-    """The only card of the computer keeps the driver of anyOS, also if the firmware does
-    not tell whose picture it is."""
+    """The only card, with the numbers of AMD. It shows the picture of the firmware, which does
+    not tell whose that is. Its driver is tried without a question. This card has no message
+    interrupts, so the driver fails before it starts the card, and the picture stays."""
+    order = "/System/gfx/order-amd"
     with machine.start(fresh=True) as guest:
         install(guest, "g", "1002-5046")
-        out = guest.command("live_start yes /System/gfx/order-amd", 60)
-        linux_gui.check(b"usable: false" in out and b"attempt: Kept" in out, f"the desktop card: {out!r}")
-        # Also without the rule and the record in between
-        out = guest.command("live_start /System/gfx/order-amd-live", 60, expected_status=1)
-        linux_gui.check(not machine.count(LOADED), f"the kernel started it: {out!r}")
-        linux_gui.check(b"live start: -38" in out, f"not for the expected reason: {out!r}")
-        guest.screenshot("kept")
-    print("PASS only: the driver of the only card is stored, not started", flush=True)
+        out = guest.command(f"live_start card {order}", 90)
+        linux_gui.check(b"attempt: Failed" in out and NO_INTERRUPTS in out and machine.count(LOADED) == 1,
+                        f"not tried, or another reason: {out!r}")
+        linux_gui.check(machine.count(b"NT display: the card was not started, its picture is still there") == 1,
+                        "the picture of the firmware did not come back")
+        seen = []
+        for name in ("before", "after"):
+            guest.screenshot(f"kept-{name}")
+            seen.append(machine.log.with_name(f"{machine.log.stem}-kept-{name}.png").read_bytes())
+            guest.command("ls /System/bin", 20, expected_status=0)
+        linux_gui.check(seen[0] != seen[1], "the picture stands still")
+        guest.command("sync", 20)
+    print("PASS only: tried at once, and the former display goes on", flush=True)
+    machine.quiet_starts(b" failed", f"live_start card {order}")
 
 
 def install(guest, letter, card="1af4-1050"):
@@ -888,25 +898,29 @@ def install(guest, letter, card="1af4-1050"):
 
 
 def real(machine):
-    """A card with the numbers of AMD: its driver starts without a question, in the running
-    system and on an order for the next start. One that crashes or hangs leaves the former
-    display and does not start again."""
+    """A card with the numbers of AMD beside the desktop: its driver is tried without a
+    question, in the running system and on an order for the next start. This card has no
+    message interrupts, so the driver fails. The desktop goes on, and there is no other try."""
     card, order = "1002-5046", "/System/gfx/order-amd"
     with machine.start(fresh=True) as guest:
         install(guest, "g", card)
-        out = guest.command(f"live_start card {order}", 180)
-        linux_gui.check(b"attempt: Active" in out and machine.count(DRAWS) == 1, f"it did not start: {out!r}")
-        guest.command(f"live_start stop {order}", 60, expected_status=0)
-        linux_gui.check(machine.count(STOPPED) == 1, "the driver did not stop its card itself")
         guest.command(f"cp {order} /System/Drivers/nt.display", 20, expected_status=0)
         guest.command("sync", 20)
     with machine.start() as guest:
-        machine.until(DRAWS, 90)
+        machine.until(LOADED, 60)
         guest.command("cat /System/Drivers/nt.display", 20, expected_status=1)
-        guest.screenshot("started")
-    print("PASS real: starts at once and with the next start", flush=True)
-    for letter in "ch":
-        beside(machine, letter, card, order)
+        guest.screenshot("ordered")
+    print("PASS real: loaded with the next start", flush=True)
+    with machine.start(fresh=True) as guest:
+        install(guest, "g", card)
+        out = guest.command(f"live_start card {order}", 90)
+        linux_gui.check(b"attempt: Failed" in out and NO_INTERRUPTS in out and machine.count(LOADED) == 1,
+                        f"not tried, or another reason: {out!r}")
+        guest.command("ls /System/bin", 20, expected_status=0)
+        guest.screenshot("after")
+        guest.command("sync", 20)
+    print("PASS real: loaded at once", flush=True)
+    machine.quiet_starts(b" failed", f"live_start card {order}")
 
 
 def two(machine):
