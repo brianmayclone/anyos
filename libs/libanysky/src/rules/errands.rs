@@ -72,6 +72,9 @@ impl World {
         if !b.kind.lifts() {
             return Err(Refused::Fixed);
         }
+        if b.raise.is_some() {
+            return Err(Refused::Rebuilding);
+        }
         let kit = Kit { kind: b.kind, plan: b.plan, level: b.level, people: b.people };
         self.take_down(building)?;
         self.lay_out();
@@ -173,12 +176,14 @@ impl World {
         self.buildings[n as usize] = None;
         // Its place may be used again, so its old events must go.
         let here = self.here;
-        self.calendar.heap.retain(|e| e.0 .2 != here || !matches!(e.0 .3, Event::Done(k, _) | Event::Cart(k, _) | Event::House(k) | Event::Trader(k) if k == n));
+        self.calendar.heap.retain(|e| e.0 .2 != here || !matches!(e.0 .3, Event::Done(k, _) | Event::Cart(k, _) | Event::House(k) | Event::Raised(k) | Event::Trader(k) if k == n));
         Ok(b)
     }
     pub(super) fn demolish(&mut self, n: u16) -> Result<(), Refused> {
         let b = self.take_down(n)?;
-        let (crowns, goods) = Kit { kind: b.kind, plan: b.plan, level: b.level, people: 0 }.value(self);
+        // Work that is not done yet was paid for too.
+        let level = b.level + u8::from(b.raise.is_some());
+        let (crowns, goods) = Kit { kind: b.kind, plan: b.plan, level, people: 0 }.value(self);
         self.crowns += crowns;
         goods.iter().for_each(|(g, n)| self.stock[*g as usize] += i32::from(*n));
         Ok(())

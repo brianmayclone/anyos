@@ -6,10 +6,10 @@ use libanysky::rules::{save, Kind};
 /// `v3.save` from before crane ships, `v4.save` from before moods and wishes,
 /// `v5.save` has a working makerspace and an ordinary gear shop before blueprints,
 /// `v6.save` has a lamp and three houses at different distances, `v7.save` is a
-/// town from before punched cards.
-const OLD: [&[u8]; 7] = [
+/// town from before punched cards, `v8.save` from before rebuilding a house took time.
+const OLD: [&[u8]; 8] = [
     include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save"), include_bytes!("saves/v3.save"), include_bytes!("saves/v4.save"), include_bytes!("saves/v5.save"),
-    include_bytes!("saves/v6.save"), include_bytes!("saves/v7.save"),
+    include_bytes!("saves/v6.save"), include_bytes!("saves/v7.save"), include_bytes!("saves/v8.save"),
 ];
 
 #[test]

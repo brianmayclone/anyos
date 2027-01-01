@@ -348,6 +348,9 @@ impl Painter {
             let light = if b.runs() { 1.0 } else { 0.0 };
             let m = mul(&moved(middle(b)), &quarter_matrix(b.turn));
             s.within(m, |s| buildings::moving(s, b.kind, b.level, phase, b.progress(world.now), light));
+            if let Some(part) = b.raising(world.now) {
+                s.within(m, |s| super::scaffold::scaffold(s, part));
+            }
             if b.kind == Kind::House && world.feasts(n) {
                 s.within(m, |s| leisure::feast(s, t, world.feast.is_some_and(|f| f.house == n)));
             }

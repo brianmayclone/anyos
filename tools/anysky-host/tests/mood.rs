@@ -282,3 +282,45 @@ fn the_tables_belong_together() {
     assert_eq!([1, 2, 3, 4].map(|l| comforts(l).len()), [2, 4, 5, 6]);
     assert!(WISHES.iter().all(|w| w.count > 0 && w.good != Good::Iridium));
 }
+
+#[test]
+fn a_better_house_takes_its_time() {
+    let mut w = town();
+    let house = build(&mut w, Kind::House, 6);
+    pass(&mut w, 5);
+    rich(&mut w);
+    let (crowns, steel) = (w.crowns, w.stock[Good::Steel as usize]);
+    w.run(Command::Upgrade { building: house }).unwrap();
+    assert_eq!((w.crowns, w.stock[Good::Steel as usize]), (crowns - 100, steel - 4), "paid at once");
+    assert_eq!(w.run(Command::Upgrade { building: house }), Err(Refused::Rebuilding), "not twice");
+    w.advance(MINUTE / 2);
+    let b = w.building(house).unwrap();
+    assert_eq!((b.level, b.people, b.raising(w.now)), (1, 10, Some(0.5)), "they live there as before");
+    // The work goes on after loading the game.
+    let mut again = save::read(&save::write(&mut w)).unwrap();
+    for w in [&mut w, &mut again] {
+        w.advance(MINUTE / 2 - 1);
+        assert_eq!(w.building(house).unwrap().level, 1);
+        w.advance(1);
+        assert_eq!((w.building(house).unwrap().level, w.building(house).unwrap().raise), (2, None));
+    }
+}
+
+#[test]
+fn tearing_down_a_scaffold_gives_everything_back() {
+    let mut w = town();
+    let house = build(&mut w, Kind::House, 6);
+    pass(&mut w, 5);
+    rich(&mut w);
+    let (x, y) = (w.building(house).unwrap().x, w.building(house).unwrap().y);
+    w.run(Command::Upgrade { building: house }).unwrap();
+    w.run(Command::Clear { x, y }).unwrap();
+    let spec = Kind::House.spec();
+    assert_eq!(w.crowns, 1_000_000 + spec.crowns);
+    assert_eq!(w.stock[Good::Brass as usize], 400 + spec.goods.iter().filter(|g| g.0 == Good::Brass).map(|g| i32::from(g.1)).sum::<i32>());
+    // A new house in its place does not inherit the work.
+    let new = build(&mut w, Kind::House, 6);
+    assert_eq!(new, house);
+    w.advance(2 * MINUTE);
+    assert_eq!(w.building(new).unwrap().level, 1);
+}

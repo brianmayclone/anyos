@@ -1,7 +1,7 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 485] = [
+pub static WORDS: [(&str, &str); 486] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
     ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
     ("1000 kW Strom. Braucht 10 Einheiten Rechenleistung zur Steuerung.", "1000 kW of power. Needs 10 units of computing power to control it."),
@@ -99,6 +99,7 @@ pub static WORDS: [(&str, &str); 485] = [
     ("Das Fernschiff bringt ihr eine Quelle, die nie versiegt. Sie dankt mit einem einzigen Wort und hält weiter die Inseln, still und verlässlich. Ob sie mehr wollte, haben wir nie gefragt.", "The farship brings her a source that never runs dry. She thanks us with a single word and goes on holding the islands, silent and reliable. Whether she wanted more we never asked."),
     ("Das Gleis braucht einen zweiten Bahnhof", "The track needs a second station"),
     ("Das Gleis ist zu kurz für diesen Zug", "The track is too short for this train"),
+    ("Das Haus wird gerade umgebaut", "The house is being rebuilt"),
     ("Das Kernwerk für LOTSE", "The core works for LOTSE"),
     ("Das Rückgrat zwischen den Inseln", "The backbone between the islands"),
     ("Das Wrack war kein Unglück. Es war eine Landung.", "The wreck was no accident. It was a landing."),

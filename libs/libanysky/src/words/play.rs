@@ -1,6 +1,6 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 468] = [
+pub static WORDS: [(&str, &str); 469] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 7", "1 to 7"),
@@ -321,6 +321,7 @@ pub static WORDS: [(&str, &str); 468] = [
     ("Tempo: {} % · Lärm: {} Felder", "Speed: {} % / noise: {} tiles"),
     ("Trotzdem gehen", "Leave anyway"),
     ("Tüftelbank", "Tinkering bench"),
+    ("Umbau: noch {}", "Rebuilding: {} left"),
     ("Umbenennen", "Rename"),
     ("Und", "And"),
     ("Unterwegs nach {}, {}", "On its way to {}, {}"),

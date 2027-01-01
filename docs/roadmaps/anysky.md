@@ -159,6 +159,10 @@ Auftrieb kostet Waren und Energie. An der Grenze lässt sich nichts mehr bauen, 
 
 Fehlt etwas, sinken Einnahmen und Aufstieg. Niemand stirbt oder zieht aus.
 
+**Aufwerten** (`rules/people.rs`) dauert 1, 2 und 3 Minuten Spielzeit bis Stufe 2, 3 und 4. Bezahlt wird am Anfang. Bis das
+Gerüst fällt, wohnen, arbeiten und zahlen die Bewohner wie vorher. Solange lässt sich das Haus nicht verladen, ein Abriss
+gibt auch die Kosten des Umbaus zurück.
+
 **Zufriedenheit** (`rules/mood.rs`): Jedes Haus hat 0 bis 100 Punkte. Bis zu 60 kommen aus den Waren, bis zu 40 aus
 dem Viertel, jeweils gleich verteilt auf das, was die Stufe verlangt. Wer alles bekommt und ruhig wohnt, hat auch ohne
 Dampfschänke 80 Punkte.
@@ -432,7 +436,7 @@ Gemessen am 2026-12-29:
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
   Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
   Ein Klick auf „in 14 von 37 Häusern“ markiert die betroffenen Häuser auf der Insel und rückt sie ins Bild.
-- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten. `tests/saves.rs` prüft die Versionen 1 bis 7.
+- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten, Version 9 laufende Umbauten von Häusern. `tests/saves.rs` prüft die Versionen 1 bis 8.
 - Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
   entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
   und über VirGL2 auf einer RTX 2060 geprüft.
@@ -495,7 +499,7 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
 - **Shader:** `libgl` setzt für unbekannte Funktionen still 0 ein, auch für `step` und `smoothstep`.
   `tests/shaders.rs` lässt deshalb nur bekannte zu.
 - **Bewohner ansehen:** `evening` ist die Stadt mit allen Orten für den Feierabend, `dusk` wartet bis zum Abend,
-  `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
+  `rebuild` wertet alle Häuser auf, die es können, `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
 - **Fahrzeuge ansehen:** `show LargeEngine x y z drehung rollweg` in einem Script, dazu `SmallEngine`,
   `Tractor`, `Ship`, `Track`, `People` und `Finer`; `train drehung neigung abstand` schaut auf den ersten Zug; `bare` blendet die Tafeln aus.
 - **anyOS selbst:** QEMU am Ende jedes Meilensteins, einmal mit und einmal ohne 3D.

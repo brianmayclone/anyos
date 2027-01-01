@@ -155,7 +155,11 @@ impl Draw<'_> {
         if house {
             y = self.house(x, y, wide - 40.0 * k, line, n);
         }
-        if let Some((crowns, goods, _)) = better {
+        if let Some(((_, until), part)) = b.raise.zip(b.raising(w.now)) {
+            self.text(Font::Text, x, y, GOLD, &say!("Umbau: noch {}", clock(until.saturating_sub(w.now))));
+            y += line;
+            self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), part, [0.92, 0.64, 0.24, 1.0]);
+        } else if let Some((crowns, goods, _)) = better {
             self.cost(x, y, crowns, &goods, false);
             y += line;
             if let Err(why) = w.can_upgrade(n) {
@@ -178,7 +182,7 @@ impl Draw<'_> {
             }
         }
         let half = (wide - 46.0 * k) / 2.0;
-        if better.is_some() {
+        if better.is_some() && b.raise.is_none() {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Upgrade, w.can_upgrade(n).is_ok(), "Aufwerten");
         } else if b.kind.switched() {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Switch, false, if b.on { "Anhalten" } else { "Anschalten" });

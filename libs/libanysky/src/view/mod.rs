@@ -23,6 +23,7 @@ pub mod photo;
 pub mod plates;
 pub mod punch;
 pub mod rail;
+mod scaffold;
 pub mod scene;
 pub mod shaders;
 pub mod shade;
