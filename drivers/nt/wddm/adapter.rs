@@ -4,7 +4,7 @@
 //! and deferred calls. Both hold the gate of the driver while they are in it.
 use super::{
     abi::{self, ddi},
-    callbacks, desktop,
+    abi_full::Place, callbacks, desktop, monitors,
     engine::Engine,
     ground::{Kernel, Own, Reports},
     pcilist,
@@ -63,6 +63,8 @@ pub(super) struct Adapter {
     ready: AtomicBool,
     /// A monitor came or went.
     pub(super) changed: AtomicBool,
+    /// The size that fits the monitor: width above, height below. 0 if it is not known
+    pub(super) natural: AtomicU64,
     /// Pictures that the card can show at the same time
     pictures: AtomicU32,
     /// Rounds of the control thread, which stand still when the driver hangs
@@ -295,7 +297,7 @@ impl Adapter {
             context::end_if_dead();
         }
     }
-    fn device(&self) -> u64 {
+    pub(super) fn device(&self) -> u64 {
         self.context.load(Ordering::Acquire)
     }
     unsafe fn new(host: &'static Host, table: Table) -> Result<&'static Self, String> {
@@ -339,6 +341,7 @@ impl Adapter {
             dpc: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             changed: AtomicBool::new(false),
+            natural: AtomicU64::new(0),
             pictures: AtomicU32::new(0),
             beat: AtomicU32::new(0),
             leave: AtomicBool::new(false),
@@ -464,6 +467,16 @@ impl Adapter {
         self.engine.with(super::trial_engine::run);
         Ok(())
     }
+    pub(super) fn has_place(&self, place: Place) -> bool {
+        self.table.has(place)
+    }
+    pub(super) fn function(&self, i: usize) -> u64 {
+        self.table.at(i)
+    }
+    /// A call about outputs to a driver with 3D. It may ask for more meanwhile.
+    pub(super) fn ask(&self, place: Place, argument: u64) -> u32 {
+        self.engine.with(|e| e.ask_mode(place, argument)).unwrap_or(0xc000_00bb)
+    }
     pub(super) fn full(&self) -> bool {
         self.table.full()
     }
@@ -477,6 +490,14 @@ impl Adapter {
             call!(self.table.at(ddi::CHILD_RELATIONS), self.device(), list.ptr as u64, bytes as u32),
         )?;
         let status = Run::new(4096).ok_or("not enough memory")?;
+        let reported = monitors::find(self);
+        let found = |first: Option<u32>| {
+            let output = first.or_else(|| reported.first().copied());
+            if let (Some(output), true) = (output, self.full()) {
+                monitors::describe(self, output);
+            }
+            output
+        };
         // While it is asked, a driver may find a monitor and still say that the output is
         // free. After a report it is asked again. If a monitor is needed, it is also asked
         // without a report: once more in the same way, and then so that it may disturb pictures.
@@ -492,11 +513,11 @@ impl Adapter {
             let again = self.changed.load(Ordering::Acquire) || needed && turn < 3;
             self.target.store(first.map_or(0, |t| t.wrapping_add(1)), Ordering::Release);
             if first.is_some() || !free || !again {
-                return Ok(first);
+                return Ok(found(first));
             }
             context::outside(|| context::pause(200));
         }
-        Ok(None)
+        Ok(found(None))
     }
     /// The driver's answer for each output: the first one with a monitor, and whether
     /// there are video outputs and the driver called all of them free
@@ -575,15 +596,17 @@ impl Adapter {
         // A failed desktop handover can stop us without going through retire.
         self.ready.store(false, Ordering::Release);
         self.check();
+        let target = self.hands_over();
         let screen = self.screen.lock().take();
-        if let Some(screen) = screen {
-            screen.end(self);
-        }
+        let mode = screen.map(|screen| screen.end(self, target.is_some()));
+        monitors::leave(self);
         self.engine.stop(self);
         delay::tell("while running");
         super::progress::begins(self.host.domain, true);
-        let status = if self.hand_back() { 0 } else { call!(self.table.at(ddi::STOP), self.device()) as u32 };
+        let over = target.is_some_and(|target| self.hand_over(target));
+        let status = if over { 0 } else { call!(self.table.at(ddi::STOP), self.device()) as u32 };
         super::progress::over();
+        drop(mode);
         crate::serial_println!("NT display: stopped with {:#x}", status);
         if status as i32 >= 0 {
             self.host.domain.mark.works(false);
@@ -592,27 +615,35 @@ impl Adapter {
         self.remove();
     }
 
-    /// Instead of the usual stop: the driver leaves a picture in the memory of its card that
-    /// anyOS can draw into. Only for the card that showed the picture of the firmware,
-    /// which does not come back by itself. False if the card still has to be stopped.
-    unsafe fn hand_back(&self) -> bool {
-        let run = self.table.at(ddi::STOP_AND_RELEASE);
-        if run == 0 || leaving() || !desktop::from_firmware() || desktop::wanted(self.at()).is_none() {
-            return false;
+    /// The output whose monitor the driver hands over when it stops. Windows stops a driver
+    /// with a monitor like this: the output stays on. That of NVIDIA never comes back from
+    /// the plain stop then. Drivers without 3D do it only for the picture of the firmware,
+    /// which does not come back by itself. None: the plain stop has to do.
+    unsafe fn hands_over(&self) -> Option<u32> {
+        let firmware = desktop::from_firmware() && desktop::wanted(self.at()).is_some();
+        if self.table.at(ddi::STOP_AND_RELEASE) == 0 || !(firmware || self.full()) {
+            return None;
         }
-        if self.target.load(Ordering::Acquire) == 0 {
+        if self.target.load(Ordering::Acquire) == 0 && firmware {
             // It failed before anybody looked for a monitor.
             let _ = self.outputs(self.children.load(Ordering::Acquire), true);
         }
-        let Some(target) = self.target.load(Ordering::Acquire).checked_sub(1) else { return false };
+        self.target.load(Ordering::Acquire).checked_sub(1)
+    }
+    /// Stop the card like this. What the driver leaves is a plain picture in the memory of its
+    /// card. False if the card still has to be stopped.
+    unsafe fn hand_over(&self, target: u32) -> bool {
         let Some(page) = Run::new(4096) else { return false };
+        let run = self.table.at(ddi::STOP_AND_RELEASE);
         let status = call!(run, self.device(), target, page.ptr as u64) as u32;
         let left = page.ptr.cast::<post::Information>().read();
         crate::serial_println!("NT display: the driver gives the picture back with {:#x}: {:?}", status, left);
-        if status as i32 >= 0 {
+        let done = status as i32 >= 0;
+        // Only the card of the desktop without another one needs it.
+        if done && !leaving() && desktop::from_firmware() && desktop::wanted(self.at()).is_some() {
             post::left(self.at(), &left, |at, bytes| self.has(at, bytes));
         }
-        status as i32 >= 0
+        done
     }
 
     /// Take the card from the programs and stop it. Without success nothing is freed.

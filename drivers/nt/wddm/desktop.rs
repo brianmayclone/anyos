@@ -31,8 +31,6 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 type Place = (u8, u8, u8);
 /// A driver that shows nothing for this long has failed.
 const PATIENCE_MS: u32 = 6_000;
-/// The same for the first picture of a large card, which has much to set up
-const FIRST_MS: u32 = 30_000;
 /// Refused pictures in a row before the driver counts as stopped
 const REFUSALS: u32 = 5;
 /// There while no picture has come back after a driver
@@ -263,13 +261,18 @@ fn move_to(canvas: Arc<Canvas>) -> Result<Option<Box<dyn GpuDriver>>, String> {
     Err("the desktop did not follow".into())
 }
 
-/// The driver has started and has a monitor: set a mode, move the desktop if
-/// the size differs, and show everything once. Runs on the control thread.
+/// The driver has started and has a monitor: set the mode that fits the monitor, or one
+/// like before, move the desktop if the size differs, and show everything once. Runs on the control thread.
 pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<Output, String> {
     // From here on there is no way back to the picture of the firmware.
     let former = FORMER.lock().take();
     drop(former);
-    let screen = Output::start(adapter, 0, output, size)?;
+    let natural = adapter.natural.load(Ordering::Acquire);
+    let natural = ((natural >> 32) as u32, natural as u32);
+    let fits = natural.0 as usize * natural.1 as usize * 4;
+    let wanted = if (1..=MOST).contains(&fits) { natural } else { size };
+    let mut screen = Output::start(adapter, 0, output, wanted)?;
+    screen.take_turns(adapter);
     if (screen.width, screen.height) != size {
         let at = adapter.at();
         let canvas = Canvas::new(at, (screen.width, screen.height)).ok_or("not enough memory for the picture")?;
@@ -292,6 +295,10 @@ pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<O
 
 /// Hand over what has changed. False if there was nothing.
 fn draw(adapter: &Adapter, screen: &Output) -> Result<bool, String> {
+    // What changes meanwhile comes with the next picture.
+    if !screen.step(adapter)? {
+        return Ok(false);
+    }
     let Some(canvas) = CANVAS.lock().clone().filter(|c| c.place == adapter.at()) else { return Ok(false) };
     let mut changed = [[0i32; 4]; 8];
     let mut count = 0;
@@ -386,10 +393,7 @@ pub(in crate::drivers::nt) fn begin_again() {
 /// Wait for the first picture. True if it came.
 pub(in crate::drivers::nt) fn wait(p: &PciDevice) -> bool {
     let mut gone = 0;
-    // NVIDIA's driver needs 15 to 17 seconds until its card is started. Cards of virtual
-    // machines are there at once.
-    let real = matches!(p.vendor_id, 0x10de | 0x1002 | 0x8086);
-    let most = if real || from_firmware() { FIRST_MS } else { PATIENCE_MS };
+    let most = if from_firmware() { super::abi::FIRST_MS } else { super::abi::first_picture(p.vendor_id) };
     for _ in 0..most / 20 {
         // For a moment a new thread has its work but is not in the list yet.
         gone = if super::super::serves(p) { 0 } else { gone + 1 };

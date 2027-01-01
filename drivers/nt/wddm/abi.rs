@@ -162,6 +162,8 @@ pub struct Order {
     pub first: bool,
     /// The same for the moved one
     pub second: bool,
+    /// No test picture, also with a monitor: the driver is not asked about modes.
+    pub none: bool,
 }
 
 /// Whether this kernel starts drivers of such a card at all. It is the last word on
@@ -169,6 +171,14 @@ pub struct Order {
 /// `attempts::rule` of libwindrivers.
 pub fn may_start(vendor: u16) -> bool {
     matches!(vendor, 0x10de | 0x1002 | 0x8086 | 0x1234 | 0x1414 | 0x15ad | 0x1af4 | 0x1b36 | 0x80ee)
+}
+
+/// So long may a large card take until its first picture. NVIDIA's driver needs 15 to 17
+/// seconds until its card is started.
+pub const FIRST_MS: u32 = 30_000;
+/// The same for a card of this maker. Those of virtual machines are there at once.
+pub fn first_picture(vendor: u16) -> u32 {
+    if matches!(vendor, 0x10de | 0x1002 | 0x8086) { FIRST_MS } else { 6_000 }
 }
 
 pub fn order(text: &str) -> Option<Order> {
@@ -194,7 +204,7 @@ pub fn order(text: &str) -> Option<Order> {
         return None;
     }
     let (mut how, mut picture) = (words.next(), words.next());
-    if picture.is_none() && matches!(how, Some("first" | "second")) {
+    if picture.is_none() && matches!(how, Some("first" | "second" | "none")) {
         (how, picture) = (None, how);
     }
     let (look, trace, live) = match how {
@@ -204,10 +214,11 @@ pub fn order(text: &str) -> Option<Order> {
         Some("live") => (false, false, true),
         _ => return None,
     };
-    let (first, second) = match picture {
-        None => (false, false),
-        Some("first") => (true, false),
-        Some("second") => (false, true),
+    let (first, second, none) = match picture {
+        None => (false, false, false),
+        Some("first") => (true, false, false),
+        Some("second") => (false, true, false),
+        Some("none") => (false, false, true),
         _ => return None,
     };
     if words.next().is_some() {
@@ -217,5 +228,5 @@ pub fn order(text: &str) -> Option<Order> {
     for (i, byte) in hash.iter_mut().enumerate() {
         *byte = hex(&digits[i * 2..i * 2 + 2], 2)? as u8;
     }
-    Some(Order { place, device, subsystem, revision, hash, look, trace, live, first, second })
+    Some(Order { place, device, subsystem, revision, hash, look, trace, live, first, second, none })
 }

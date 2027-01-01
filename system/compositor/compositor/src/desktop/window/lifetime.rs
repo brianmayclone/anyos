@@ -219,6 +219,8 @@ impl Desktop {
 
     /// Somebody has signed in or out.
     pub(crate) fn set_session(&mut self, session: bool) {
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        self.compositor.finish_photo(false);
         self.session = session;
         self.typing.restart(session);
     }

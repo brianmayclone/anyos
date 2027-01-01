@@ -68,7 +68,7 @@ pub fn take(live: bool) {
 
 /// The order was there when the computer started.
 pub fn testing() {
-    *TESTED.lock() = ORDER.lock().as_ref().map(|o| o.place);
+    *TESTED.lock() = ORDER.lock().as_ref().filter(|o| !o.none).map(|o| o.place);
 }
 pub fn tested(at: (u8, u8, u8)) -> bool {
     *TESTED.lock() == Some(at)

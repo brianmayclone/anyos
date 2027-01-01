@@ -480,6 +480,10 @@ impl Compositor {
             g.revoke(&mut self.layers);
             return false;
         }
+        #[cfg(feature = "desktop-proof")]
+        if matches!(g.adapter, Some(Source::Card(_))) {
+            self.photo.glass = true;
+        }
         // Restore untouched pixels outside the pill, including the Dock's
         // translucent drop shadow. Use the same coverage as normal windows.
         let r = radius as usize;

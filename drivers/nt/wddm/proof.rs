@@ -40,7 +40,7 @@ fn whereabouts(shown: &[u32], wanted: &[u32], before: &[u32], width: usize) -> (
 pub(super) fn draw(
     engine: &mut Engine<Kernel>, (width, height): (u32, u32), told: bool,
 ) -> Result<bool, (&'static str, Error)> {
-    let mode = Mode { width, height, refresh: (60, 1), source: 0, node: 0 };
+    let mode = Mode { width, height, refresh: (60, 1), source: 0, node: engine.picture_node() };
     let mut screen = engine.add_screen(mode).map_err(|why| ("making the picture", why))?;
     let (w, h) = (width as i32, height as i32);
     let mut wanted = vec![0; (width * height) as usize];

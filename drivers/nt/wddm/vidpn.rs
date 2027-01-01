@@ -182,7 +182,7 @@ impl VidPn {
         let refresh = signal.map_or((0, 0), |m| (word(&m[..], 28), word(&m[..], 32)));
         if refresh.0 == 0 || refresh.1 == 0 { (60, 1) } else { refresh }
     }
-    /// Choose a picture, a signal for it, and show it as it is.
+    /// Choose a picture. A driver may only then tell the signals for it.
     pub fn pin(&self, picture: Choice) -> bool {
         let mut state = STATE.lock();
         let Some(source) = state.assigned(self.0, Side::Source) else { return false };
@@ -190,6 +190,16 @@ impl VidPn {
             return false;
         }
         source.pinned = Some(picture.index);
+        true
+    }
+    /// The driver has told signals.
+    pub fn signals(&self) -> bool {
+        STATE.lock().assigned(self.0, Side::Target).is_some_and(|t| !t.known.is_empty())
+    }
+    /// Choose a signal for the picture, and show it as it is: whole pictures, and as many
+    /// in a second as there are.
+    pub fn pin_signal(&self, picture: Choice) -> bool {
+        let mut state = STATE.lock();
         let Some(target) = state.assigned(self.0, Side::Target) else { return false };
         // The visible size counts. Some drivers give only the whole one.
         let size = |m: &Mode| match (word(m, 20), word(m, 24)) {
@@ -198,7 +208,10 @@ impl VidPn {
         };
         let best = target.known.iter().enumerate().max_by_key(|(i, m)| {
             let same = size(m) == (picture.width, picture.height);
-            (same, word(&m[..], 64) & 3 == 1, core::cmp::Reverse(*i))
+            // D3DDDI_VIDEO_SIGNAL_SCANLINE_ORDERING: 2 and 3 are half pictures.
+            let whole = word(&m[..], 56) & 7 < 2;
+            let speed = u64::from(word(&m[..], 28)) * 1000 / u64::from(word(&m[..], 32).max(1));
+            (same, whole, speed, word(&m[..], 64) & 3 == 1, core::cmp::Reverse(*i))
         });
         let Some((best, _)) = best else { return false };
         target.pinned = Some(best);
@@ -214,6 +227,18 @@ impl Drop for VidPn {
         state.networks.retain(|n| n.handle != self.0);
         state.modes.retain(|m| m.network != self.0);
     }
+}
+
+/// The size that fits a monitor point for point: its first detailed timing with whole
+/// pictures, from the first block that it says about itself (EDID)
+pub fn natural(block: &[u8]) -> Option<(u32, u32)> {
+    block.get(54..126)?.chunks_exact(18).find_map(|timing| {
+        let long = |low: usize, high: usize| u32::from(timing[low]) | u32::from(timing[high] >> 4) << 8;
+        let (width, height) = (long(2, 4), long(5, 7));
+        // Without a clock this is a text and no timing.
+        let clock = (timing[0], timing[1]) != (0, 0);
+        (clock && timing[17] & 0x80 == 0 && width != 0 && height != 0).then_some((width, height))
+    })
 }
 
 /// The picture closest to a wanted size: the same, else the largest that is
@@ -235,16 +260,32 @@ unsafe fn answer<T>(out: *mut T, value: T) -> u32 {
     OK
 }
 
+/// What the driver was refused since the last look, for the log: how often, and the last answer
+static REFUSED: AtomicU64 = AtomicU64::new(0);
+/// Lists of signals that drivers have begun and handed over since the last look
+static BEGUN: AtomicU64 = AtomicU64::new(0);
+static HANDED_OVER: AtomicU64 = AtomicU64::new(0);
+pub fn lists() -> (u64, u64) {
+    (BEGUN.swap(0, Ordering::Relaxed), HANDED_OVER.swap(0, Ordering::Relaxed))
+}
+pub fn refusals() -> (u64, u32) {
+    let all = REFUSED.swap(0, Ordering::Relaxed);
+    (all >> 32, all as u32)
+}
+fn refuse(status: u32) -> u32 {
+    if (status as i32) < 0 {
+        let count = (REFUSED.load(Ordering::Relaxed) >> 32) + 1;
+        REFUSED.store(count << 32 | u64::from(status), Ordering::Relaxed);
+    }
+    status
+}
+
 /// `DxgkCbQueryVidPnInterface`
 pub unsafe extern "win64" fn query(network: u64, version: u32, out: *mut *const Interface) -> u32 {
     if STATE.lock().network(network).is_none() {
         return BAD_NETWORK;
     }
-    if version != 1 {
-        crate::serial_println!("NT display: the driver wants version {} of the table for modes, there is only 1", version);
-        return UNSUPPORTED;
-    }
-    answer(out, &INTERFACE)
+    if version != 1 { refuse(UNSUPPORTED) } else { answer(out, &INTERFACE) }
 }
 
 /// `DXGK_VIDPN_INTERFACE`: a version, then ten functions
@@ -303,8 +344,7 @@ static MODES: [Function; 8] = [
 ];
 
 extern "win64" fn refused() -> u32 {
-    crate::serial_println!("NT display: the driver wants to change which output is used");
-    UNSUPPORTED
+    refuse(UNSUPPORTED)
 }
 unsafe extern "win64" fn topology(network: u64, out: *mut u64, table: *mut *const Function) -> u32 {
     if STATE.lock().network(network).is_none() {
@@ -354,6 +394,7 @@ unsafe extern "win64" fn create_source(n: u64, number: u32, out: *mut u64, table
     create(n, Side::Source, number, out, table)
 }
 unsafe extern "win64" fn create_target(n: u64, number: u32, out: *mut u64, table: *mut *const Function) -> u32 {
+    BEGUN.fetch_add(1, Ordering::Relaxed);
     create(n, Side::Target, number, out, table)
 }
 /// Modes of the network stay. New ones that were not assigned end.
@@ -385,14 +426,15 @@ fn assign(network: u64, side: Side, number: u32, handle: u64) -> u32 {
     OK
 }
 extern "win64" fn assign_source(network: u64, number: u32, handle: u64) -> u32 {
-    assign(network, Side::Source, number, handle)
+    refuse(assign(network, Side::Source, number, handle))
 }
 extern "win64" fn assign_target(network: u64, number: u32, handle: u64) -> u32 {
-    assign(network, Side::Target, number, handle)
+    HANDED_OVER.fetch_add(1, Ordering::Relaxed);
+    refuse(assign(network, Side::Target, number, handle))
 }
 /// Smoothing by the output is not used.
 extern "win64" fn assign_samples(network: u64, number: u32, _count: u64, _methods: u64) -> u32 {
-    STATE.lock().check(network, Side::Source, number)
+    refuse(STATE.lock().check(network, Side::Source, number))
 }
 
 /// Look at the one path of a topology
@@ -402,7 +444,7 @@ fn path<T>(topology: u64, f: impl FnOnce(&mut Path) -> T) -> Result<T, u32> {
 unsafe fn give<T>(value: Result<T, u32>, out: *mut T) -> u32 {
     match value {
         Ok(value) => answer(out, value),
-        Err(status) => status,
+        Err(status) => refuse(status),
     }
 }
 unsafe extern "win64" fn count_paths(t: u64, out: *mut u64) -> u32 {

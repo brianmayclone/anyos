@@ -1257,6 +1257,14 @@ impl Desktop {
         let ctrl = mods & 2 != 0;
         let alt = mods & 4 != 0;
 
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        if self.session && key_code == KEY_F12 && ctrl && alt {
+            if down {
+                self.compositor.request_photo();
+            }
+            return;
+        }
+
         // Debug: log Escape key events
         if key_code == KEY_ESCAPE && down {
             anyos_std::println!(

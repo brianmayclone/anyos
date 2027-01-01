@@ -5,6 +5,8 @@
 
 pub(crate) mod blend;
 pub(crate) mod blur;
+#[cfg(all(feature = "desktop-proof", not(test)))]
+pub(crate) mod photo;
 mod buffer;
 use buffer::BackBuffer;
 mod compositing;
@@ -92,6 +94,8 @@ pub struct Compositor {
     /// Damage regions to recompose this frame
     pub(crate) damage: Vec<Rect>,
 
+    #[cfg(all(feature = "desktop-proof", not(test)))]
+    photo: photo::Photo,
     /// Hardware double-buffering
     pub(crate) hw_double_buffer: bool,
     pub(crate) current_page: u32,
@@ -173,6 +177,8 @@ impl Compositor {
             layers: Vec::with_capacity(32),
             next_layer_id: 1,
             damage: Vec::with_capacity(32),
+            #[cfg(all(feature = "desktop-proof", not(test)))]
+            photo: Default::default(),
             hw_double_buffer: false,
             current_page: 0,
             prev_damage: Vec::with_capacity(32),

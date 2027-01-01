@@ -373,6 +373,17 @@ pub fn run(args: &str) {
     if style & WS_THICKFRAME != 0 {
         win.set_fullscreen_capable(false);
     }
+    // Size of the canvas in a window of the size (lw, lh) that fills the screen. What the
+    // program has made larger than the screen stays outside and is not squeezed in.
+    let filling = move |(w, h): (u32, u32), (lw, lh): (u32, u32)| {
+        let screen = match surface.display_mode.load(Ordering::Acquire) {
+            0 => (dpi::scale_size(lw, scale), dpi::scale_size(lh, scale)),
+            mode => (mode & 0xffff, mode >> 16),
+        };
+        if !fills_screen((w, h), screen) { return (lw, lh); }
+        let part = |length: u32, size: u32, whole: u32| (length as u64 * size as u64 / whole as u64) as u32;
+        (part(lw, w, screen.0), part(lh, h, screen.1))
+    };
     let mut fullscreen = false;
     // Transitions complete asynchronously. Keep the state the program wants
     // apart from the request in flight, so quick changes are not lost.
@@ -487,6 +498,7 @@ pub fn run(args: &str) {
                         win.move_to((left + (aw - lw) / 2) as i32, top as i32);
                     }
                 }
+                if fullscreen { (lw, lh) = filling(current, (lw, lh)); }
                 canvas.set_size(lw, lh);
                 shown.set(None);
                 viewport.set(Some((current.0, current.1, lw, lh)));
@@ -513,7 +525,7 @@ pub fn run(args: &str) {
             back = (fullscreen && !desktop).then_some((w, h));
             if desktop && fullscreen {
                 // No further transition follows. Keep filling the monitor.
-                let (lw, lh) = win.get_size();
+                let (lw, lh) = filling((w, h), win.get_size());
                 canvas.set_size(lw, lh);
                 shown.set(None);
                 viewport.set(Some((w, h, lw, lh)));

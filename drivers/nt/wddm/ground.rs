@@ -19,7 +19,7 @@ use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
 use alloc::vec::Vec;
 use core::{
     cell::{RefCell, RefMut},
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering},
 };
 
 /// How much memory moves in one piece. What a driver asks for itself and fills at
@@ -36,14 +36,49 @@ const TOLD: u32 = 64;
 static REFUSED: AtomicU32 = AtomicU32::new(0);
 
 /// Reports of the driver, from its interrupt to the control thread
-pub(super) struct Reports(Spinlock<Waiting<Notice>>);
+pub(super) struct Reports(Spinlock<Waiting<Notice>>, pub(super) Clock);
+
+/// The clock of the monitor: how often a picture began, and the number of the last one
+#[derive(Default)]
+pub(super) struct Clock {
+    beats: AtomicU32,
+    shown: AtomicU64,
+}
+impl Clock {
+    pub(super) fn beats(&self) -> u32 {
+        self.beats.load(Ordering::Acquire)
+    }
+    pub(super) fn shown(&self) -> u64 {
+        self.shown.load(Ordering::Acquire)
+    }
+    /// `data` as in DXGKARGCB_NOTIFY_INTERRUPT_DATA. Runs at the level of interrupts.
+    unsafe fn beat(&self, data: *const u8) {
+        let word = |at: usize| data.add(at).cast::<u32>().read_unaligned();
+        // DXGK_INTERRUPT_CRTC_VSYNC, and the three with planes
+        if !matches!(word(0), 3 | 7 | 10 | 18) {
+            return;
+        }
+        // Only the second kind with planes has numbers: a list of DXGK_MULTIPLANE_OVERLAY_VSYNC_INFO2
+        let list = data.add(24).cast::<u64>().read_unaligned();
+        let count = if word(0) == 10 && list >> 47 == 0x1ffff { word(16).min(8) as usize } else { 0 };
+        for i in 0..count {
+            let plane = (list as *const u8).add(i * 24);
+            if plane.cast::<u32>().read_unaligned() == 0 {
+                self.shown.store(plane.add(8).cast::<u64>().read_unaligned(), Ordering::Release);
+            }
+        }
+        self.beats.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
 impl Reports {
     pub(super) fn new() -> Self {
-        Self(Spinlock::new(Waiting::new(WAITING)))
+        Self(Spinlock::new(Waiting::new(WAITING)), Clock::default())
     }
     /// Takes no memory, because it runs at the level of interrupts.
     pub(super) unsafe fn add(&self, data: *const u8) {
         tell(data);
+        self.1.beat(data);
         let mut raw = [0; Notice::BYTES];
         raw.as_mut_ptr().copy_from_nonoverlapping(data, Notice::BYTES);
         if let Some(notice) = Notice::read(&raw) {
@@ -118,6 +153,19 @@ impl Ground for Kernel {
     type Pages = Run;
     fn virtual_lists(&self) -> bool {
         self.0.vendor() == super::adapter::AMD
+    }
+    /// AMD's driver copies pictures with the part for copies as well. That needs no
+    /// program on the card, and the model of the card can do it. NVIDIA's draws right as it is.
+    fn picture_node(&self, adapter: u64, nodes: u32) -> u32 {
+        const COPIES: u32 = 6; // DXGK_ENGINE_TYPE_COPY
+        let Table::Full(all) = &self.0.table else { return 0 };
+        let Some(ask) = all.get(Place::GetNodeMetadata).filter(|_| self.virtual_lists()) else { return 0 };
+        context::share();
+        let copies = |node: &u32| {
+            let mut told = [0u64; 32]; // DXGKARG_GETNODEMETADATA and room for more
+            unsafe { call!(ask, adapter, *node, told.as_mut_ptr() as u64) as u32 == 0 && told[0] as u32 == COPIES }
+        };
+        (0..nodes.min(64)).find(copies).unwrap_or(0)
     }
     fn call(&self, function: Place, handle: u64, argument: u64) -> u32 {
         let Table::Full(all) = &self.0.table else { return UNSUPPORTED };
