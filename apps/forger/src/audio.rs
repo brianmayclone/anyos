@@ -142,6 +142,14 @@ impl Sound {
         self.play(sound, Place { volume, side, speed });
     }
 
+    /// A note in the world that has to be in tune.
+    pub fn note(&mut self, sound: &[Layer], pos: V3, volume: f32, reach: f32, speed: f32) {
+        let way = sub(pos, self.pos);
+        let far = length(way);
+        let volume = volume / (1.0 + (far / reach) * (far / reach));
+        self.play(sound, Place { volume, side: dot(way, self.right) / far.max(1.0), speed });
+    }
+
     /// Halls and passages give everything back, later and duller.
     fn play(&mut self, sound: &[Layer], place: Place) {
         self.mixer.borrow_mut().play(sound, place);

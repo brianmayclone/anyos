@@ -11,6 +11,7 @@ pub mod archery;
 pub mod beacon;
 pub mod block;
 pub mod campaign;
+pub mod chimes;
 pub mod circuit;
 pub mod clock;
 pub mod diving;

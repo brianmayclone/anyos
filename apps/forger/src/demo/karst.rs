@@ -23,6 +23,27 @@ pub fn karst(_: &mut GameState, only: &str) -> Demo {
     }))
 }
 
+/// Go from one crystal to the next, and wait for what happens then.
+pub fn chimes(_: &mut GameState) -> Demo {
+    let mut stops = alloc::vec::Vec::new();
+    Demo::of(Scene::always(move |_, s, beat| {
+        if stops.is_empty() {
+            visit(s, Kind::Crystals);
+            let (x, y, z) = s.player.position();
+            let mut all = crate::tinkle::around(s, [x, y + 1.0, z], crate::chimes::ANSWERS);
+            all.sort_by_key(|c| (crate::chimes::note(*c), *c));
+            all.dedup_by_key(|c| crate::chimes::note(*c));
+            stops = all.into_iter().map(crate::chimes::middle).collect();
+            stops.insert(0, [x, y + 1.0, z]);
+        }
+        // One in a second, then back to where all of it is seen.
+        let n = beat.ms as usize / 1000 % 16;
+        let at = if (1..7).contains(&n) && !s.chimes.answers() { stops[n.min(stops.len() - 1)] } else { stops[0] };
+        s.player.set_flying(true);
+        s.player.move_to(at[0], at[1] - 1.0, at[2]);
+    }))
+}
+
 /// Stand where most of it is seen, with some light.
 fn visit(s: &mut GameState, kind: Kind) {
     let (x, _, z) = s.sim.world.spawn();
