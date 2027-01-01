@@ -257,6 +257,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Devices
 
+- A USB camera or microphone that answers slowly no longer holds up other devices at the same USB 3 controller while a program opens it. (#2034, #1942)
+- A USB camera or microphone is switched off at once when its program is ended, also in the middle of opening or reading. Before, the camera could stay on and was busy until you plugged it in again. (#2034)
 - Special keys of LG, Panasonic, Toshiba, Dynabook, Fujitsu and Xiaomi notebooks work, such as display, brightness and muting the microphone, as do separate buttons for the radio. Checked with models of the firmware, not yet on a real notebook (#3074).
 - Touchpads of ELAN that use the protocol of their maker on I2C instead of HID move the pointer, scroll and tap. Firmware names them ELAN0600 and similar. The driver starts by itself for such a touchpad. It has only been checked with an emulated touchpad, not on a real notebook (#3074).
 - The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
