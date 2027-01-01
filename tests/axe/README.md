@@ -969,3 +969,12 @@ two pasted fields with the selected sample in Surf. Replay the pixel
 comparisons with `python3 tests/compat/axe_clipboard.py OUTPUT`. They
 check for changes and identical repeated text. Read the actual digits
 and sample separately. This covers one Android activity in one process.
+
+For the UTF-8 limit, start the fixture fresh and run
+`axe_clipboard.exercise_large(guest)`. It sends Ctrl+C and Ctrl+V twice.
+First the fixture copies exactly 1 MiB, including ñ and a supplementary
+character. Then it attempts to replace the first character with €,
+increasing the UTF-8 size by one byte. After each copy it clears the
+Android clipboard and checks that it is empty. Each paste must bring back
+the entire original string from the desktop. Expect `AXE_CLIP` messages
+in order with `1 cleared`, `2 restored`, `3 cleared`, `4 restored`.
