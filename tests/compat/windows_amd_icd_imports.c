@@ -16,6 +16,7 @@ API void SetLastError(U);
 API int VirtualFree(void *, size_t, U);
 API H CreateFileW(const W *, U, U, void *, U, U, H);
 API int CloseHandle(H);
+API int FlushFileBuffers(H);
 API int WriteFile(H, const void *, U, U *, void *);
 API int GetFileInformationByHandleEx(H, U, void *, U);
 API int DeleteFileW(const W *);
@@ -29,6 +30,8 @@ typedef U (*Sequential)(void *);
 static U identity(H file, ById by_id) {
     U written;
     if (!WriteFile(file, "x", 1, &written, NULL) || written != 1) return 40;
+    // exFAT assigns the cluster ID when the first buffered write is committed.
+    if (!FlushFileBuffers(file)) return 46;
     uint64_t info[3], again[3];
     SetLastError(0);
     if (!GetFileInformationByHandleEx(file, 18, info, sizeof info))
@@ -39,7 +42,8 @@ static U identity(H file, ById by_id) {
         return 45;
     desc.id[0] ^= 1;
     H copy = by_id(file, &desc, 0x80000000u, 7, NULL, 0);
-    if (!copy || copy == UINTPTR_MAX || copy == file) return 42;
+    if (copy == UINTPTR_MAX) return 1000 + GetLastError();
+    if (!copy || copy == file) return 42;
     int ok = GetFileInformationByHandleEx(copy, 18, again, sizeof again);
     if (!CloseHandle(copy) || !ok) return 43;
     for (U i = 0; i < 3; ++i)
