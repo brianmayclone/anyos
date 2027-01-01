@@ -268,6 +268,7 @@ static int show_page(Sheet *s, u32 next) {
             continue;
         }
         s->current = next;
+        if (s->tabs) SendMessageW(s->tabs, 0x130c, next, 0); // TCM_SETCURSEL before PSN_SETACTIVE
         if (s->wizard) wizard_buttons(s, (next ? 1 : 0) | 2);
         s->switching = 0; // the page may set the buttons or ask for another page
         intptr_t answer = notify_page(s, page, PAGE_SHOWN, 0);
@@ -287,7 +288,6 @@ static int show_page(Sheet *s, u32 next) {
     }
     SheetPage *page = s->page[s->current];
     if (old < s->count && old != s->current && s->page[old]->hwnd) ShowWindow(s->page[old]->hwnd, 0);
-    if (s->tabs) SendMessageW(s->tabs, 0x130c, s->current, 0);
     enable_button(s, ID_HELP, page->info.flags & PAGE_HELP);
     sheet_title(s);
     show_header(s);
@@ -538,7 +538,7 @@ static int measure_sheet(Sheet *s) {
     if (ih + s->header + 2 * gap > h && ih) h = ih + s->header + 2 * gap;
     int least = dialog_pixel(s->wizard ? 240 : 200, unit);
     if (w < least) w = least;
-    if (s->tabs) top += dialog_pixel(15, unit);
+    if (!s->wizard) top += dialog_pixel(15, unit);
     s->area[0] = left;
     s->area[1] = top;
     s->area[2] = left + w;
@@ -599,12 +599,13 @@ static int sheet_controls(Sheet *s, int width, int height) {
     }
     if (s->header && !header_controls(s, width)) return 0;
     if (s->wizard && !header_control(s, ID_LINE, 0x10000010, 0, s->area[3], width, 2)) return 0;
-    if (s->tabs) {
-        s->tabs = CreateWindowExW(0, (uintptr_t)L"SysTabControl32", L"", 0x54010000, gap / 2, gap / 2, width - gap,
-                                  s->area[3] - gap / 2, s->hwnd, ID_TABS, s->info.instance, NULL);
-        if (!s->tabs) return 0;
-        for (u32 i = 0; i < s->count; ++i) insert_tab(s, i);
-    }
+    // Wizard pages query PSM_GETTABCONTROL during initialization too.
+    // Keep the page list available without showing it or taking keyboard focus.
+    u32 tab_style = s->wizard ? 0x44000000 : 0x54010000;
+    s->tabs = CreateWindowExW(0, (uintptr_t)L"SysTabControl32", L"", tab_style, gap / 2, gap / 2, width - gap,
+                              s->area[3] - gap / 2, s->hwnd, ID_TABS, s->info.instance, NULL);
+    if (!s->tabs) return 0;
+    for (u32 i = 0; i < s->count; ++i) insert_tab(s, i);
     for (int i = 0; i < 7; ++i)
         if (place[i] >= 0 && !CreateWindowExW(0, (uintptr_t)L"Button", text[german][i],
                 (i == 2 && !(s->info.flags & SHEET_HAS_FINISH) ? 0x40010000 : 0x50010000), place[i],
@@ -617,7 +618,6 @@ static int sheet_controls(Sheet *s, int width, int height) {
 static uintptr_t open_sheet(Sheet *s) {
     int width, height, client[4], outer[4];
     s->unit = (16 * dialog_dpi(0) + 48) / 96;
-    s->tabs = !s->wizard;
     if (s->modern && (s->info.flags & SHEET_HEADER)) s->header = dialog_pixel(36, s->unit);
     if (!measure_sheet(s)) return 0;
     width = s->area[2] + s->area[0];
