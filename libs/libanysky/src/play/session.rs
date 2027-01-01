@@ -20,6 +20,7 @@ use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, STATION};
 use crate::rules::land::{Lie, BASE};
 use crate::rules::research::TOPICS;
 use crate::rules::sites::Site;
+use crate::rules::springs::Pull;
 use crate::rules::world::Note;
 use crate::sound::{Effect, Sound};
 use crate::rules::{Command, Refused, World};
@@ -285,6 +286,10 @@ impl Session {
         let w = &self.world;
         let open = |t: Tool| t.closed(w).is_none();
         Some(match tool {
+            Tool::Build(kind) if tool.draws() => {
+                let s = self.sketch()?;
+                Ghost { kind: Some(kind), at: s.at, size: s.size, turn: 0, level: s.level, fits: open(tool) && s.why.is_none(), marks: s.marks }
+            }
             Tool::Build(kind) | Tool::Plan(_, kind) => {
                 let [x, y] = self.corner(kind, at);
                 let s = kind.spec();
@@ -531,6 +536,8 @@ impl Session {
                     self.chosen = None;
                 }
             }
+            // The rest follows when the button comes up.
+            Some(tool) if tool.draws() => {}
             Some(Tool::Build(kind)) => {
                 let [x, y] = self.corner(kind, [x, y]);
                 if self.run(Command::Build { kind, x, y, turn: self.turn }) {
@@ -546,8 +553,6 @@ impl Session {
             Some(Tool::Splitter) => {
                 self.run(Command::Splitter { x, y, to: self.turn });
             }
-            // The rest follows when the button comes up.
-            Some(tool) if tool.draws() => {}
             Some(tool) => self.touch(tool, [x, y], None),
         }
     }
@@ -583,7 +588,7 @@ impl Session {
             Tool::Platform => Command::Platform { x, y },
             Tool::Clear => Command::Clear { x, y },
             Tool::Rail => Command::Rail { x, y },
-            Tool::Build(_) | Tool::Plan(..) | Tool::Splitter | Tool::Unload(..) | Tool::Shape(_) | Tool::Canal | Tool::Reclaim | Tool::Strip | Tool::Span(_) => return,
+            Tool::Build(_) | Tool::Plan(..) | Tool::Splitter | Tool::Unload(..) | Tool::Shape(_) | Tool::Canal | Tool::Dowse | Tool::Reclaim | Tool::Strip | Tool::Span(_) => return,
         };
         // Lines often begin where another one ends.
         let f = self.world.field(x, y);
@@ -649,6 +654,11 @@ impl Session {
                     self.toast(say!("{}: Bewohner wünschen sich {} {} {}", site.place().name, w.count, w.good.name(), w.what), GOLD);
                 }
                 Note::Dug => self.toast(String::from("Im Gelände ist alles erledigt"), GREEN),
+                Note::Dowsed(pull) => match pull {
+                    Pull::Strong => self.toast(String::from("Die Rute schlägt aus: Hier liegt eine Wasserader!"), GREEN),
+                    Pull::Weak(_) => self.toast(String::from("Die Rute zuckt. Wähle Wasser suchen, ein Strich zeigt zur Ader."), GOLD),
+                    Pull::Still => self.toast(String::from("Die Rute bleibt still: Hier ist kein Wasser"), INK),
+                },
                 Note::Idea => self.toast(String::from("Im Makerspace ist eine Idee reif. Wähle sie unter Bewohner."), GREEN),
                 Note::Broke => self.toast(String::from("Die Kasse ist fast leer"), RED),
             }

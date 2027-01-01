@@ -132,3 +132,18 @@ fn an_excavator_yard_becomes_a_construction_company_of_level_one() {
         assert_eq!(b - again.stock[g as usize], n as i32, "{g:?}");
     }
 }
+
+/// `v19.save` is a town from before the dowser. Its stream never ends, and
+/// veins lie below it as if they had always been there.
+#[test]
+fn an_old_isle_has_veins_of_its_own() {
+    let mut w = save::read(include_bytes!("saves/v19.save")).expect("version 19");
+    let (veins, count) = (w.springs.veins.clone(), w.all().count());
+    assert!(count >= 3 && veins.len() >= 2 && veins.iter().all(|v| !v.found) && w.springs.beds.is_empty());
+    assert!((0..w.fields.len()).all(|i| !w.runs_dry(i)));
+    let mut again = save::read(&save::write(&mut w)).expect("readable");
+    assert!(again.springs.veins == veins && again.all().count() == count);
+    w.advance(3_600_000);
+    again.advance(3_600_000);
+    assert!(save::write(&mut w) == save::write(&mut again));
+}

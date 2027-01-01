@@ -47,6 +47,10 @@ pub enum Command {
     Strip { from: [i32; 2], to: [i32; 2] },
     /// A new bed for the stream.
     Canal { from: [i32; 2], to: [i32; 2] },
+    /// Look for water in the area with this field in it.
+    Dowse { x: i32, y: i32 },
+    /// A beam pump with its left upper field here, and the bed for its water.
+    Bore { x: i32, y: i32, to: [i32; 2] },
     /// Call off a job of the excavators.
     DropDig(u8),
     /// A lift, a viaduct or a tunnel.
@@ -108,6 +112,7 @@ pub enum Refused {
     Steep, Slope, Level,
     NoDigger, NoMiller, NoDredger, Swamped, Held, Even, Sheer, Source, Mouth, Flows,
     Straight, Long, Low, Bare, Basin,
+    Searched, Dowser, NoVein,
     Berth, Falls, Native,
 }
 
@@ -126,6 +131,9 @@ impl Refused {
             Refused::Unknown => "Das muss erst erforscht werden",
             Refused::NoLab => "Dafür brauchst du ein Labor",
             Refused::FusionRevision => "Revision auf 100 % erforderlich",
+            Refused::Searched => "Hier wurde schon gesucht",
+            Refused::Dowser => "Der Rutengänger ist noch unterwegs",
+            Refused::NoVein => "Hier ist keine Wasserader bekannt",
             Refused::Busy => "Das geht gerade nicht",
             Refused::Unhappy => "Erst muss das Haus voll und zufrieden sein",
             Refused::Apart => "Das muss an die Insel anschließen",
@@ -206,6 +214,10 @@ impl World {
             Command::Repair { building, action } => self.repair_action(building, action)?,
             Command::Build { kind, x, y, turn } => {
                 self.can_build(kind, x, y, turn)?;
+                if kind == Kind::BeamPump {
+                    self.has_machine(Kind::Digger)?;
+                    if self.digs.len() >= super::earth::JOBS { return Err(Refused::Swamped); }
+                }
                 self.pay(kind.spec().crowns, kind.spec().goods)?;
                 self.found(kind, x, y, turn % 4);
                 self.tidy_digs();
@@ -240,6 +252,8 @@ impl World {
             Command::Reclaim { from, to, rise } => self.reclaim(from, to, rise)?,
             Command::Strip { from, to } => self.strip(from, to)?,
             Command::Canal { from, to } => self.canal(from, to)?,
+            Command::Dowse { x, y } => self.dowse(x, y)?,
+            Command::Bore { x, y, to } => self.bore(x, y, to)?,
             Command::DropDig(n) => self.drop_dig(n)?,
             Command::Span { span, from, to } => self.span(span, from, to)?,
             Command::Trade { good, .. } if !good.traded() => return Err(Refused::Nothing),
@@ -396,6 +410,9 @@ impl World {
         }
         if kind.spec().stream && !b.around().any(|([x, y], _)| self.field(x, y).ground == Ground::Water) {
             return Err(Refused::Stream);
+        }
+        if kind == Kind::BeamPump && !self.anywhere && !self.vein_at(x + 1, y + 1).is_some_and(|v| v.found) {
+            return Err(Refused::NoVein);
         }
         if kind == Kind::Weir && self.basin(&b).is_empty() {
             return Err(Refused::Basin);

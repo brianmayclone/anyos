@@ -245,6 +245,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "Raise" => Tool::Shape(Shaping::Raise),
                     "Lower" => Tool::Shape(Shaping::Lower),
                     "Canal" => Tool::Canal,
+                    "Dowse" => Tool::Dowse,
                     "Reclaim" => Tool::Reclaim,
                     "Strip" => Tool::Strip,
                     "Lift" => Tool::Span(Span::Lift),

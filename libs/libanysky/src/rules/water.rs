@@ -44,12 +44,25 @@ impl World {
             return Err(Refused::Sky);
         }
         let source = if ground(from) == Ground::Water { Some(from) } else { beside(from).filter(|p| ground(*p) == Ground::Water).max_by_key(|[x, y]| self.field(*x, *y).level) };
-        let Some(source) = source else { return Err(Refused::Source) };
+        let Some(source) = source else {
+            // Or from a pump, if its first bed was filled in again.
+            let pump = beside(from).chain([from]).filter_map(|[x, y]| self.building(self.field(x, y).building.checked_sub(1)?)).find(|b| b.kind == Kind::BeamPump);
+            return pump.map_or(Err(Refused::Source), |b| self.bed_from_pump(b.x, b.y, to));
+        };
         let begins: Vec<[i32; 2]> = if ground(from) == Ground::Water { beside(from).collect() } else { vec![from] };
-        let ends: Vec<[i32; 2]> = if matches!(ground(to), Ground::Water | Ground::Sky) { beside(to).collect() } else { vec![to] };
-        let free = |[x, y]: [i32; 2]| inside(x, y) && self.dry(index(x, y));
-        let low = |[x, y]: [i32; 2]| self.soil(x, y).into_iter().min().unwrap_or(BASE);
         let top = self.field(source[0], source[1]).level;
+        self.downhill(begins, top, Some(source), &[], to)
+    }
+    /// The same from any of these fields, with the water as high as `top`. Nothing is dug at `under`.
+    pub(super) fn downhill(&self, begins: Vec<[i32; 2]>, top: u8, source: Option<[i32; 2]>, under: &[[i32; 2]], to: [i32; 2]) -> Result<Vec<(u16, u8)>, Refused> {
+        let ground = |[x, y]: [i32; 2]| self.field(x, y).ground;
+        let beside = |[x, y]: [i32; 2]| (0..4).map(move |s| World::neighbour(x, y, s));
+        if !inside(to[0], to[1]) {
+            return Err(Refused::Sky);
+        }
+        let ends: Vec<[i32; 2]> = if matches!(ground(to), Ground::Water | Ground::Sky) { beside(to).collect() } else { vec![to] };
+        let free = |[x, y]: [i32; 2]| inside(x, y) && self.dry(index(x, y)) && !under.contains(&[x, y]);
+        let low = |[x, y]: [i32; 2]| self.soil(x, y).into_iter().min().unwrap_or(BASE);
         let mut price = vec![u32::MAX; self.fields.len()];
         let mut back = vec![usize::MAX; self.fields.len()];
         let mut open = BinaryHeap::new();
@@ -74,7 +87,7 @@ impl World {
                 let mut level = top;
                 let bed: Vec<(u16, u8)> = way.into_iter().rev().map(|i| { level = level.min(low(place(i))); (i as u16, level) }).collect();
                 // Into the open sky or into water that is not higher.
-                let runs = beside(p).any(|q| ground(q) == Ground::Sky || (q != source && ground(q) == Ground::Water && self.field(q[0], q[1]).level <= level && !(bed.len() < 3 && self.field(q[0], q[1]).level == top)));
+                let runs = beside(p).any(|q| ground(q) == Ground::Sky || (Some(q) != source && ground(q) == Ground::Water && self.field(q[0], q[1]).level <= level && !(bed.len() < 3 && self.field(q[0], q[1]).level == top)));
                 return if runs { Ok(bed) } else { Err(Refused::Mouth) };
             }
             for q in beside(p).filter(|q| free(*q)) {
@@ -93,6 +106,15 @@ impl World {
             return Err(Refused::Unknown);
         }
         let bed = self.bed(from, to)?;
+        // Water of a pump stays water of a pump.
+        let begin = place(usize::from(bed[0].0));
+        let near: Vec<[i32; 2]> = (0..4).map(|s| World::neighbour(begin[0], begin[1], s)).filter(|[x, y]| inside(*x, *y)).collect();
+        let streams: Vec<usize> = near.iter().map(|[x, y]| index(*x, *y)).filter(|i| self.fields[*i].ground == Ground::Water && self.fields[*i].level >= bed[0].1).collect();
+        let well = near.iter().any(|[x, y]| self.field(*x, *y).building.checked_sub(1).and_then(|n| self.building(n)).is_some_and(|b| b.kind == Kind::BeamPump));
+        let pumped = if streams.is_empty() { well } else { streams.iter().all(|i| self.pumped(*i)) };
+        self.has_machine(Kind::Dredger)?;
+        if self.digs.len() >= super::earth::JOBS { return Err(Refused::Swamped); }
+        if pumped { self.springs.beds.extend(bed.iter().map(|f| f.0)); }
         let whole = bed.len() as u32;
         self.order(Task::Canal(bed), whole)
     }

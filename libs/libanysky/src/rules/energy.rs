@@ -321,7 +321,7 @@ impl World {
                     Kind::Turbine if nets[k].demand > 0 => TURBINE * steam_for(&nets, n) / 1000,
                     Kind::Wind => wind * self.breeze(b) / 100 * self.efficiency(n) / 100,
                     Kind::Solar => 40 * sun / 1000,
-                    Kind::WaterWheel => WHEEL + FALL * i32::from(b.fall),
+                    Kind::WaterWheel => (WHEEL + FALL * i32::from(b.fall)).min(self.turned(n)),
                     Kind::Fusion if b.work.is_some() => {
                         let output = FUSION * level(b) / 1000 * i32::from(mind) / 1000;
                         supply += output;
@@ -379,6 +379,12 @@ impl World {
             if b.kind == Kind::Acre && !self.tended(n) {
                 rate = 0;
             }
+            if b.kind == Kind::BeamPump && !self.drilled(b) {
+                rate = 0;
+            }
+            if b.kind == Kind::Pump {
+                rate = rate * i32::from(self.granted(n)) / 1000;
+            }
             if b.kind == Kind::SynthHall {
                 rate = rate * i32::from(mind) / 1000;
             }
@@ -395,11 +401,16 @@ impl World {
             }
         }
         let mut again = false;
+        let wells = rates.iter().any(|(n, rate)| self.building(*n).is_some_and(|b| b.kind == Kind::BeamPump && b.rate != *rate));
         for (n, rate) in rates {
             again |= self.building(n).is_some_and(|b| b.kind == Kind::ElectricBoiler && b.work.is_some() && b.rate != rate);
             if self.building(n).is_some_and(|b| b.rate != rate || b.work.is_some_and(|w| w.rate != rate)) {
                 again |= self.set_rate(n, rate);
             }
+        }
+        if wells {
+            self.share_water();
+            again = true;
         }
         // Fires that somebody needs again.
         for n in 0..self.buildings.len() as u16 {

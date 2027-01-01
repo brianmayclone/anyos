@@ -16,6 +16,7 @@ mod diggers;
 pub mod dress;
 mod earthworks;
 mod quarry;
+mod springs;
 pub mod gl;
 pub mod ground;
 mod haulers;

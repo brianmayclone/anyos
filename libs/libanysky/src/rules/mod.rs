@@ -43,6 +43,7 @@ pub mod ships;
 pub mod shore;
 pub mod sites;
 pub mod space;
+pub mod springs;
 pub mod story;
 pub mod time;
 pub mod trade;

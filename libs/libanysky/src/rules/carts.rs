@@ -533,7 +533,8 @@ impl World {
                 }
             };
             for (i, t) in r.takes.iter().enumerate() {
-                let full = wants(b.kind, t.0);
+                let full = self.asks(*other, t.0);
+                if full == 0 { continue; }
                 let kept = NEEDS.iter().position(|k| k.0 == t.0).map_or(0, |k| self.kept[k]);
                 let gap = full.saturating_sub(b.has[i] + b.coming[i]);
                 let load = i32::from(gap.min(size)).min(self.stock[t.0 as usize] - kept);

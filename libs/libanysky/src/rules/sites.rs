@@ -143,6 +143,7 @@ impl Site {
 #[derive(Default)]
 pub struct Isle {
     pub maintenance: super::maintenance::Maintenance,
+    pub springs: super::springs::Springs,
     pub site: Site,
     pub fields: Vec<Field>,
     pub land: Vec<u8>,
@@ -180,6 +181,7 @@ impl World {
         swap(&mut self.orders, &mut i.orders);
         swap(&mut self.rules, &mut i.rules);
         swap(&mut self.maintenance, &mut i.maintenance);
+        swap(&mut self.springs, &mut i.springs);
         swap(&mut self.decks, &mut i.decks);
         swap(&mut self.trains, &mut i.trains);
         swap(&mut self.nets, &mut i.nets);
@@ -326,6 +328,7 @@ impl World {
         self.at(self.now + 5000, Event::Weather);
         self.at(self.now + 60_000, Event::Minute);
         self.lay_out();
+        self.lay_veins();
         self.enter(here);
         self.say(Note::Settled(site));
         if super::memory::MEMORIES.iter().any(|m| m.site == site) {

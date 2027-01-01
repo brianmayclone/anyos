@@ -13,6 +13,7 @@ use crate::rules::island::{index, place, Ground};
 use crate::rules::land::{corner, high, BASE, TOP};
 use crate::rules::links::{between, Link, Span};
 use crate::rules::reclaim::{SOIL, STONE};
+use crate::rules::springs::{area_of, corner_of, Pull, AREA, FEE};
 use crate::rules::{Command, Kind, Refused};
 use crate::view::shape::Paint;
 
@@ -42,6 +43,8 @@ impl Session {
         match tool {
             Tool::Shape(how) => Some(self.shaping(how, from, to)),
             Tool::Canal => Some(self.bed(from, to)),
+            Tool::Dowse => Some(self.dowsing(to)),
+            Tool::Build(Kind::BeamPump) => Some(self.boring(from, to)),
             Tool::Reclaim => Some(self.filling(from, to)),
             Tool::Strip => Some(self.peeling(from, to)),
             Tool::Span(span) => Some(self.spanning(span, from, to)),
@@ -193,26 +196,104 @@ impl Session {
         if seconds < 90 { say!("Dauert etwa {} Sekunden", seconds) } else { say!("Dauert etwa {} Minuten", (seconds + 30) / 60) }
     }
 
+    fn bed_marks(&self, marks: &mut Vec<(V3, V3, Paint)>, bed: &[(u16, u8)]) {
+        let w = &self.world;
+        let point = |(i, level): &(u16, u8)| { let [x, y] = place(usize::from(*i)); [x as f32 + 0.5, high(*level) + 0.08, y as f32 + 0.5] };
+        for (i, f) in bed.iter().enumerate() {
+            let p = point(f);
+            let ground = w.height_at(p[0], p[2]) + 0.08;
+            marks.push((p, [p[0], ground.max(p[1] + 0.02), p[2]], DIG));
+            if let Some(next) = bed.get(i + 1) {
+                marks.push((p, point(next), FLOW));
+            }
+        }
+    }
     fn bed(&self, from: [i32; 2], to: [i32; 2]) -> Sketch {
         let w = &self.world;
         let mut s = Sketch { command: Command::Canal { from, to }, at: to, size: [1, 1], level: BASE, marks: Vec::new(), words: Vec::new(), price: None, why: None };
         match w.bed(from, to) {
             Ok(bed) => {
                 s.size = [0, 0];
-                let point = |(i, level): &(u16, u8)| { let [x, y] = place(usize::from(*i)); [x as f32 + 0.5, high(*level) + 0.08, y as f32 + 0.5] };
-                for (i, f) in bed.iter().enumerate() {
-                    let p = point(f);
-                    let ground = w.height_at(p[0], p[2]) + 0.08;
-                    s.marks.push((p, [p[0], ground.max(p[1] + 0.02), p[2]], DIG));
-                    if let Some(next) = bed.get(i + 1) {
-                        s.marks.push((p, point(next), FLOW));
-                    }
-                }
+                self.bed_marks(&mut s.marks, &bed);
                 s.words.push(say!("{} Felder", bed.len()));
                 s.words.push(self.duration(w.digging_time(Kind::Dredger, bed.len() as u32)));
                 s.why = (w.count(Kind::Dredger) == 0).then_some(Refused::NoDredger);
             }
             Err(why) => s.why = Some(why),
+        }
+        s
+    }
+
+    /// What is known about the water below: veins, and where the rod was.
+    fn water_marks(&self, marks: &mut Vec<(V3, V3, Paint)>) {
+        let w = &self.world;
+        let top = |x: f32, y: f32| [x, w.height_at(x, y) + 0.10, y];
+        for v in w.springs.veins.iter().filter(|v| v.found) {
+            let [x, y] = place(usize::from(v.at)).map(|v| v as f32 + 0.5);
+            for (a, b) in [([-0.45, 0.0], [0.45, 0.0]), ([0.0, -0.45], [0.0, 0.45])] {
+                marks.push((top(x + a[0], y + a[1]), top(x + b[0], y + b[1]), FLOW));
+            }
+            let p = top(x, y);
+            marks.push((p, [p[0], p[1] + 1.2, p[2]], FLOW));
+        }
+        for (area, pull) in &w.springs.searched {
+            let [x, y] = corner_of(*area).map(|v| (v + AREA / 2) as f32);
+            // The direction a weak pull had, or a cross for nothing.
+            match pull {
+                Pull::Weak(d) => {
+                    let [a, b] = d.map(f32::from);
+                    let (tail, head) = ([x - a, y - b], [x + a * 2.0, y + b * 2.0]);
+                    marks.push((top(tail[0], tail[1]), top(head[0], head[1]), FLOW));
+                    for side in [-0.6, 0.6] {
+                        marks.push((top(head[0], head[1]), top(head[0] - a * 0.7 - b * side, head[1] - b * 0.7 + a * side), FLOW));
+                    }
+                }
+                Pull::Still => for side in [-0.5, 0.5] {
+                    marks.push((top(x - 0.5, y - side), top(x + 0.5, y + side), HELD));
+                },
+                Pull::Strong => {}
+            }
+        }
+    }
+
+    fn dowsing(&self, [x, y]: [i32; 2]) -> Sketch {
+        let w = &self.world;
+        let at = area_of(x, y).map_or([x, y], corner_of);
+        let mut s = Sketch { command: Command::Dowse { x, y }, at, size: [AREA; 2], level: w.corners(x, y).into_iter().max().unwrap_or(BASE), marks: Vec::new(), words: Vec::new(), price: Some((FEE, Vec::new())), why: w.can_dowse(x, y).err() };
+        self.water_marks(&mut s.marks);
+        if let Some(walk) = w.springs.walk {
+            s.words.push(say!("Der Rutengänger braucht noch {}", super::panels::clock(walk.until.saturating_sub(w.now))));
+        }
+        let found = w.springs.veins.iter().filter(|v| v.found).count();
+        s.words.push(say!("Gefundene Wasseradern: {}", found));
+        s
+    }
+
+    fn boring(&self, from: [i32; 2], to: [i32; 2]) -> Sketch {
+        let w = &self.world;
+        // Close to a vein is close enough.
+        let near = w.springs.veins.iter().filter(|v| v.found).map(|v| (v, place(usize::from(v.at)))).find(|(_, p)| (p[0] - from[0]).abs().max((p[1] - from[1]).abs()) <= 2);
+        let [x, y] = near.map_or(from, |n| n.1).map(|v| v - 1);
+        let own = |p: [i32; 2]| (0..2).all(|k| (0..3).contains(&(p[k] - [x, y][k])));
+        let build = Command::Build { kind: Kind::BeamPump, x, y, turn: 0 };
+        let drag = self.pulled.is_some() && !own(to) && to != from;
+        let mut s = Sketch { command: if drag { Command::Bore { x, y, to } } else { build }, at: [x, y], size: [3, 3], level: w.corners(x + 1, y + 1).into_iter().max().unwrap_or(BASE), marks: Vec::new(), words: Vec::new(), price: None, why: w.can_build(Kind::BeamPump, x, y, 0).err() };
+        self.water_marks(&mut s.marks);
+        if let Some((v, _)) = near {
+            s.words.push(say!("Diese Ader gibt {} Wasser pro Minute", v.gives));
+        }
+        s.why = s.why.or(if w.count(Kind::Digger) == 0 { Some(Refused::NoDigger) } else if w.digs.len() >= JOBS { Some(Refused::Swamped) } else { None });
+        if !drag {
+            return s;
+        }
+        match w.bed_from_pump(x, y, to) {
+            Ok(bed) => {
+                self.bed_marks(&mut s.marks, &bed);
+                s.words.push(say!("{} Felder", bed.len()));
+                s.words.push(self.duration(w.digging_time(Kind::Dredger, bed.len() as u32)));
+                s.why = s.why.or((w.count(Kind::Dredger) == 0).then_some(Refused::NoDredger));
+            }
+            Err(why) => s.why = s.why.or(Some(why)),
         }
         s
     }

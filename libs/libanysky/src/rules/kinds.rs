@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 75;
+pub const COUNT: usize = 76;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -22,6 +22,7 @@ pub enum Kind {
     Digger, Miller, Dredger, Weir, Screw,
     Printworks, ReadingBox,
     Grabber, Crusher, Composter, TipperShed,
+    BeamPump,
 }
 
 /// What a machine does over and over again.
@@ -144,6 +145,7 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(8000, &[(Spoil, 2)], &[(Stone, 1)]), steam: 20, workers: 4, upkeep: 4, needs: Some(Topic::Reclaim), ..spec("Steinbrecher", "Bricht Abraum zu Steinen für neues Land.", [3, 2], 26, 260, &[(Steel, 14), (Gear, 4)]) },
     Spec { recipe: makes(16000, &[(Algae, 2), (Water, 1)], &[(Soil, 1)]), workers: 3, upkeep: 2, needs: Some(Topic::Reclaim), ..spec("Kompostwerk", "Lässt Algen zu Erde reifen. Läuft ohne Energie.", [3, 2], 18, 160, &[(Steel, 8), (Gear, 2)]) },
     Spec { recipe: makes(8000, &[(Stone, 20), (Spoil, 15), (Soil, 10)], &[]), workers: 2, upkeep: 3, needs: Some(Topic::Walking), ..spec("Kipperschuppen", "Umschlagplatz nahe der Baustelle: Karren bringen Stein, Abraum und Erde, der große Muldenkipper lädt sie hier.", [3, 2], 24, 400, &[(Steel, 18), (Gear, 6)]) },
+    Spec { steam: 30, workers: 2, upkeep: 3, needs: Some(Topic::Wells), ..spec("Balancierpumpe", "Hebt Wasser aus einer Ader in ein neues Bachbett. Braucht 30 kW Dampf, sonst versiegt der Bach.", [3, 3], 40, 900, &[(Steel, 20), (Brass, 10), (Gear, 8)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -161,6 +163,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::Digger, Kind::Miller, Kind::Dredger, Kind::Weir, Kind::Screw,
     Kind::Printworks, Kind::ReadingBox,
     Kind::Grabber, Kind::Crusher, Kind::Composter, Kind::TipperShed,
+    Kind::BeamPump,
 ];
 
 impl Kind {
@@ -185,7 +188,7 @@ impl Kind {
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed | Kind::BeamPump) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

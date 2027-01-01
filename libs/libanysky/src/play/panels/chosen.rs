@@ -122,6 +122,14 @@ impl Draw<'_> {
         if b.kind == Kind::WaterWheel {
             notes.push(if b.fall > 0 { say!("Gefälle: {} Stufen, +{} kW", b.fall, i32::from(b.fall) * crate::rules::energy::FALL) } else { String::from("Gefälle: keines") });
         }
+        if b.kind == Kind::BeamPump && w.drilled(b) {
+            let (drinkers, rest) = w.drinkers(n);
+            notes.push(say!("Fördert: {} von {} pro Minute", w.streams(b), w.yields(b)));
+            notes.push(say!("Abnehmer: {} · Übrig: {} pro Minute", drinkers.len(), rest));
+        }
+        if b.kind == Kind::Acre && w.irrigated(n) {
+            notes.push(String::from("Bewässert vom Bach"));
+        }
         if b.kind == Kind::Screw {
             notes.push(say!("Oberer See: {} Felder", b.pool));
         }

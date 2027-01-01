@@ -1,0 +1,28 @@
+//! Springs, the dowser and the beam pump.
+
+pub static WORDS: [(&str, &str); 24] = [
+    ("Abnehmer: {} · Übrig: {} pro Minute", "Users: {} - Left: {} per minute"),
+    ("Balancierpumpe", "Beam pump"),
+    ("Balancierpumpen speisen neue Bäche, Äcker am Bach brauchen keine Karren für Wasser", "Beam pumps feed new streams, fields by a stream need no carts for water"),
+    ("Bewässert vom Bach", "Watered by the stream"),
+    ("Der Bach gibt zu wenig Wasser", "The stream gives too little water"),
+    ("Der Bagger bohrt noch", "The excavator is still drilling"),
+    ("Der Rutengänger braucht noch {}", "The dowser needs another {}"),
+    ("Der Rutengänger ist noch unterwegs", "The dowser is still on the way"),
+    ("Die Rute bleibt still: Hier ist kein Wasser", "The rod stays still: there is no water here"),
+    ("Die Rute schlägt aus: Hier liegt eine Wasserader!", "The rod dips: there is a vein of water here!"),
+    ("Die Rute zuckt. Wähle Wasser suchen, ein Strich zeigt zur Ader.", "The rod twitches. Choose Find water, an arrow points to the vein."),
+    ("Diese Ader gibt {} Wasser pro Minute", "This vein gives {} water per minute"),
+    ("Ein Rutengänger sucht Wasseradern", "A dowser looks for veins of water"),
+    ("Ein Rutengänger sucht in 8 × 8 Feldern nach einer Wasserader. 50 Kronen, eine Minute. Zuckt die Rute, liegt eine in der Nähe.", "A dowser searches 8 × 8 tiles for a vein of water. 50 crowns, one minute. If the rod twitches, there is one nearby."),
+    ("Fördert: {} von {} pro Minute", "Lifts: {} of {} per minute"),
+    ("Gefundene Wasseradern: {}", "Veins of water found: {}"),
+    ("Hebt Wasser aus einer Ader in ein neues Bachbett. Braucht 30 kW Dampf, sonst versiegt der Bach.", "Lifts water from a vein into a new stream bed. Needs 30 kW of steam, or the stream runs dry."),
+    ("Hier ist keine Wasserader bekannt", "No vein of water is known here"),
+    ("Hier wurde schon gesucht", "This area has been searched already"),
+    ("Quellbohrung", "Well drilling"),
+    ("Quelle bohren", "Drill a well"),
+    ("Von einer gefundenen Ader bis zum Rand oder zu anderem Wasser ziehen: Dort gräbt der Kanalbagger das Bett. Ein Klick baut nur die Pumpe.", "Drag from a vein that was found to the rim or to other water: the dredger digs the bed there. A click builds only the pump."),
+    ("Wasser suchen", "Find water"),
+    ("Wünschelrute", "Dowsing rod"),
+];

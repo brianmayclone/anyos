@@ -178,7 +178,9 @@ impl World {
             self.plot_mut(n).active = mode;
         }
         let mut r = self.recipe(n)?;
-        if kind == Kind::Acre && (p.after_beans || p.last == 2) && mode != 2 && self.season_elapsed() < super::seasons::LENGTH / 3 && p.rounds % 2 == 1 {
+        if self.irrigated(n) {
+            r.takes = &[];
+        } else if kind == Kind::Acre && (p.after_beans || p.last == 2) && mode != 2 && self.season_elapsed() < super::seasons::LENGTH / 3 && p.rounds % 2 == 1 {
             r.takes = &[(Water, 1)];
         }
         Some(r)

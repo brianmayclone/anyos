@@ -33,7 +33,7 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::Depot => Spot::Depot,
         Kind::Dock => Spot::Dock,
         Kind::House => Spot::Home,
-        Kind::Condenser | Kind::Pump | Kind::Weir => Spot::Water,
+        Kind::Condenser | Kind::Pump | Kind::BeamPump | Kind::Weir => Spot::Water,
         Kind::WaterWheel | Kind::Screw => Spot::Wheel,
         Kind::Tank | Kind::Composter | Kind::Pharmacy | Kind::FuelShop => Spot::Bubbles,
         Kind::Kitchen => Spot::Kitchen,
@@ -103,6 +103,7 @@ impl Session {
             Note::Storm(_) => Effect::Storm,
             Note::Settled(_) | Note::Launched(_) | Note::Dug => Effect::Horn,
             Note::Wish(_) | Note::Project(_) | Note::Plea(..) => Effect::Wish,
+            Note::Dowsed(pull) => if pull == crate::rules::springs::Pull::Still { Effect::Click } else { Effect::Wish },
             Note::Calm => return,
             Note::Broke => Effect::Refuse,
         });

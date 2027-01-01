@@ -36,6 +36,8 @@ pub enum Event {
     Truck(u16, u8),
     /// A cart that made room for a large dump truck goes on.
     Way(u16, u8),
+    /// The dowser has walked the area.
+    Dowsed,
 }
 
 #[derive(Default)]

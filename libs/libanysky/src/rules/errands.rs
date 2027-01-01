@@ -85,7 +85,7 @@ impl Kit {
 impl Kind {
     /// Whether a crane can lift it at all.
     pub fn lifts(self) -> bool {
-        !matches!(self, Kind::Heart | Kind::Acre | Kind::Station | Kind::Pad | Kind::Radiator | Kind::CrystalOven | Kind::Weir | Kind::Screw)
+        !matches!(self, Kind::Heart | Kind::Acre | Kind::Station | Kind::Pad | Kind::Radiator | Kind::CrystalOven | Kind::Weir | Kind::Screw | Kind::BeamPump)
     }
 }
 

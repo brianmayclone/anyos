@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use super::shape::*;
 use super::skin::*;
 use crate::math::*;
-use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, SIDE, STATION, VOLTAGE};
+use crate::rules::island::{index, Ground, Top, BURIED, CABLE, PIPE, PYLON, SIDE, STATION, VOLTAGE};
 use crate::rules::land::{high, Lie};
 use crate::rules::sites::Site;
 use crate::rules::World;
@@ -401,7 +401,12 @@ pub const STREAM: f32 = -0.13;
 /// Water between its banks, and where it falls over the edge.
 fn stream(s: &mut Shape, world: &World, x: i32, y: i32) {
     let (fx, fz) = (x as f32, y as f32);
-    s.paint([0.035, 0.150, 0.165, 0.52]).of(PLAIN).quad([[fx, STREAM, fz + 1.0], [fx + 1.0, STREAM, fz + 1.0], [fx + 1.0, STREAM, fz], [fx, STREAM, fz]]);
+    let dry = world.runs_dry(index(x, y));
+    if dry {
+        super::springs::bed(s, x, y, STREAM);
+    } else {
+        s.paint([0.035, 0.150, 0.165, 0.52]).of(PLAIN).quad([[fx, STREAM, fz + 1.0], [fx + 1.0, STREAM, fz + 1.0], [fx + 1.0, STREAM, fz], [fx, STREAM, fz]]);
+    }
     for side in 0..4u8 {
         let [nx, ny] = World::neighbour(x, y, side);
         let ground = world.field(nx, ny).ground;
@@ -415,8 +420,10 @@ fn stream(s: &mut Shape, world: &World, x: i32, y: i32) {
             let at = |out: f32, h: f32, along: f32| [fx + 0.5 + a * out + b.abs() * along, h, fz + 0.5 + b * out + a.abs() * along];
             let turn = if a - b > 0.0 { 1.0 } else { -1.0 };
             let foot = STREAM - drop;
-            for (o, h, c) in [((0.46, 0.58), (STREAM + 0.004, STREAM - drop * 0.25), 0.42), ((0.58, 0.64), (STREAM - drop * 0.25, foot), 0.58), ((0.64, 0.92), (foot + 0.010, foot + 0.004), 0.70)] {
-                s.paint([c * 0.86, c, c, 0.25]).of(PLAIN).quad([at(o.1, h.1, 0.5 * turn), at(o.1, h.1, -0.5 * turn), at(o.0, h.0, -0.5 * turn), at(o.0, h.0, 0.5 * turn)]);
+            if !dry {
+                for (o, h, c) in [((0.46, 0.58), (STREAM + 0.004, STREAM - drop * 0.25), 0.42), ((0.58, 0.64), (STREAM - drop * 0.25, foot), 0.58), ((0.64, 0.92), (foot + 0.010, foot + 0.004), 0.70)] {
+                    s.paint([c * 0.86, c, c, 0.25]).of(PLAIN).quad([at(o.1, h.1, 0.5 * turn), at(o.1, h.1, -0.5 * turn), at(o.0, h.0, -0.5 * turn), at(o.0, h.0, 0.5 * turn)]);
+                }
             }
             // The rock behind it.
             s.paint([0.26, 0.25, 0.23, 0.0]).of(ROCK).quad([at(0.5, foot, 0.5 * turn), at(0.5, foot, -0.5 * turn), at(0.5, STREAM, -0.5 * turn), at(0.5, STREAM, 0.5 * turn)]);
@@ -429,6 +436,9 @@ fn stream(s: &mut Shape, world: &World, x: i32, y: i32) {
             continue;
         }
         if ground == Ground::Sky {
+            if dry {
+                continue;
+            }
             // It bends over the edge and gets thin.
             let at = |out: f32, h: f32, along: f32| [fx + 0.5 + a * out + b.abs() * along, h, fz + 0.5 + b * out + a.abs() * along];
             let turn = if a - b > 0.0 { 1.0 } else { -1.0 };
