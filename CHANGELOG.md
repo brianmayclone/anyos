@@ -50,7 +50,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Printing
 
-- Text in PDF files that are saved from the print dialog can be searched, selected and copied. This holds for text files, mails, tables and websites. (#3111)
+- Text in PDF files that are saved from the print dialog can be searched, selected and copied. This holds for text files, mails, tables and websites. Text that a website covers, for example with a black bar, is not in the file. (#3111)
 
 ### Kernel
 

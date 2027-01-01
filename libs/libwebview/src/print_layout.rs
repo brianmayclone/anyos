@@ -172,7 +172,7 @@ mod pdf_tests {
         let mut screen = WebView::new_headless(320, 100);
         let paper = Paper::with_limits((595., 842.), None, LIMIT);
         let has = |data: &[u8], needle: &[u8]| data.windows(needle.len()).any(|part| part == needle);
-        for (style, bitmap) in [("", false), ("opacity:0.5", true)] {
+        for (style, bitmap) in [("", false), ("font-family:Ahem;opacity:0.5", true)] {
             screen.set_html_no_js(&alloc::format!("<body><p style='{style}'>ABC</p>"));
             let data = screen.print_pdf("local", &paper).unwrap();
             assert_eq!(has(&data, b"/Subtype /Image"), bitmap);
@@ -185,21 +185,61 @@ mod pdf_tests {
         assert!(!has(&screen.print_pdf("local", &paper).unwrap(), b"/ToUnicode"));
     }
 
-    /// What a page blackens cannot be found where it is printed as a picture.
+    /// What a page covers cannot be found, whatever it is covered with.
     #[test]
     fn covered_text_is_left_out() {
         let mut screen = WebView::new_headless(320, 100);
         let paper = Paper::with_limits((595., 842.), None, LIMIT);
         let has = |data: &[u8], needle: &[u8]| data.windows(needle.len()).any(|part| part == needle);
-        for (left, found) in [(0, false), (300, true)] {
-            screen.set_html_no_js(&alloc::format!("<body style='margin:0'><p style='margin:0'>ABC</p>\
-                <div style='position:absolute;left:{left}px;top:0;width:200px;height:60px;background:#000'></div>\
-                <p style='margin-top:80px;opacity:0.5'>XYZ</p>"));
-            let data = screen.print_pdf("local", &paper).unwrap();
-            assert!(has(&data, b"/Subtype /Image") && has(&data, b"88 ["));
-            for code in [b"65 [", b"66 [", b"67 ["] {
-                assert_eq!(has(&data, code), found, "{left}");
+        for look in [
+            "background:#000", "background:#000;border-radius:6px", "background:#000;opacity:0.98",
+            "background:linear-gradient(#000,#333)", "background:#000;transform:rotate(1deg)",
+            "backdrop-filter:blur(8px)",
+        ] {
+            for (left, found) in [(-50, false), (300, true)] {
+                // Only Ahem is drawn by the host tests.
+                screen.set_html_no_js(&alloc::format!("<body style='margin:0;font:16px/20px Ahem'><p style='margin:0;padding:20px 0'>ABC</p>\
+                    <div style='position:absolute;left:{left}px;top:0;width:200px;height:60px;{look}'></div>\
+                    <p style='margin-top:80px'>XYZ</p>"));
+                let data = screen.print_pdf("local", &paper).unwrap();
+                assert!(has(&data, b"88 ["), "{look}");
+                for code in [b"65 [", b"66 [", b"67 ["] {
+                    assert_eq!(has(&data, code), found, "{look} {left}");
+                }
             }
         }
+        // Outlines below a bar would be in the file, so the page becomes a picture.
+        for (left, picture) in [(-50, true), (300, false)] {
+            screen.set_html_no_js(&alloc::format!("<body style='margin:0'><p style='margin:0;padding:20px 0'>ABC</p>\
+                <div style='position:absolute;left:{left}px;top:0;width:200px;height:60px;background:#000'></div>"));
+            let data = screen.print_pdf("local", &paper).unwrap();
+            assert_eq!(has(&data, b"/Subtype /Image"), picture);
+            assert_eq!(has(&data, b"65 ["), !picture);
+        }
+    }
+
+    /// A label on the bar does not bring back what is below it, and only the
+    /// covered part of a line is left out.
+    #[test]
+    fn only_the_seen_part_is_found() {
+        let mut screen = WebView::new_headless(320, 100);
+        let paper = Paper::with_limits((595., 842.), None, LIMIT);
+        let has = |data: &[u8], needle: &[u8]| data.windows(needle.len()).any(|part| part == needle);
+        screen.set_html_no_js("<body style='margin:0;font:16px/20px Ahem'><p style='margin:0;padding:20px 0'>ABC <span style='position:relative'>DEF\
+            <b style='position:absolute;left:-2px;top:-4px;width:90px;height:40px;background:#000;border-radius:3px;color:#fff;font-weight:400'>XYZ</b></span></p>\
+            <p>G_H</p>");
+        let data = screen.print_pdf("local", &paper).unwrap();
+        for (letter, found) in [('A', true), ('C', true), ('D', false), ('E', false), ('F', false), ('X', true), ('Z', true), ('G', true), ('_', true), ('H', true)] {
+            assert_eq!(has(&data, alloc::format!("{} [", letter as u32).as_bytes()), found, "{letter}");
+        }
+    }
+
+    /// Underlined text stays text on a page without pictures.
+    #[test]
+    fn a_line_does_not_make_a_picture() {
+        let mut screen = WebView::new_headless(320, 100);
+        screen.set_html_no_js("<body><p><u>ABC</u> <s>XYZ</s></p>");
+        let data = screen.print_pdf("local", &Paper::with_limits((595., 842.), None, LIMIT)).unwrap();
+        assert!(!data.windows(15).any(|s| s == b"/Subtype /Image"));
     }
 }

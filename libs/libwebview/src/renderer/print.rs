@@ -27,75 +27,161 @@ fn simple(cmd: &DrawCmd, page: &mut Page) -> bool {
 /// Longer runs are not measured letter by letter.
 const MEASURED: usize = 1024;
 
-type Edges = [f64; 4];
+/// Text painted over other text needs a picture of its own. Deeper piles are
+/// left out.
+const PILED: usize = 8;
 
-fn edges((x, y, w, h): (i32, i32, i32, i32)) -> Edges {
-    [f64::from(x), f64::from(y), f64::from(x.saturating_add(w)), f64::from(y.saturating_add(h))]
+/// A weaker trace of a letter cannot be read.
+const SEEN: u8 = 12;
+
+/// Left, top, right, bottom.
+type Edges = [i32; 4];
+
+fn round(value: f64) -> i32 {
+    let cut = (value + 0.5) as i32;
+    if f64::from(cut) > value + 0.5 { cut - 1 } else { cut }
 }
 
-/// Opaque areas and when they are painted. Text below them must not be found,
-/// as somebody may have blackened it.
-fn covers<'a>(cmds: impl Iterator<Item = &'a DrawCmd>) -> Vec<(usize, Edges)> {
-    cmds.enumerate().filter_map(|(at, cmd)| {
-        let DrawKind::Rect { color } = &cmd.kind else { return None };
-        if color >> 24 != 255 || cmd.opacity != 255 || cmd.rotation.is_some()
-            || !cmd.masks.is_empty() || !cmd.rounded_clips.is_empty() {
-            return None;
-        }
-        let own = edges((cmd.x, cmd.y, cmd.w, cmd.h));
-        let clip = cmd.clip.map_or(own, edges);
-        Some((at, [own[0].max(clip[0]), own[1].max(clip[1]), own[2].min(clip[2]), own[3].min(clip[3])]))
-    }).collect()
+fn meet(a: Edges, b: Edges) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
-/// Whether a letter from `x` to `next` is below something painted after `at`.
-fn covered(covers: &[(usize, Edges)], at: usize, (x, next): (f64, f64), baseline: f64, size: f64) -> bool {
-    let first = covers.partition_point(|c| c.0 <= at);
-    covers[first..].iter().any(|(_, c)| c[0] <= x && next <= c[2] && c[1] <= baseline - size * 0.7 && baseline <= c[3])
+fn edges(cmd: &DrawCmd) -> Edges {
+    [cmd.x, cmd.y, cmd.x.saturating_add(cmd.w), cmd.y.saturating_add(cmd.h)]
 }
 
-/// The text of a page that is printed as a picture, so that it is still found.
-fn words(cmd: &DrawCmd, page: &mut Page, (top, bottom): (i32, i32), hidden: impl Fn((f64, f64), f64) -> bool) -> Option<()> {
-    let DrawKind::Text { color, font_id, font_size, text, .. } = &cmd.kind else { return Some(()) };
-    if color >> 24 == 0 || cmd.opacity == 0 || cmd.rotation.is_some() || text.is_empty() {
-        return Some(());
-    }
+/// The baseline of a text and the area from there to the top of its capitals,
+/// where every letter leaves a trace.
+fn band(cmd: &DrawCmd) -> Option<(f64, Edges)> {
+    let DrawKind::Text { font_id, font_size, .. } = &cmd.kind else { return None };
     let ascent = libfont_client::ascent(*font_id, font_size.face()).map_or(font_size.in_pixels() * 0.8, f64::from);
     let baseline = f64::from(cmd.src_y) + ascent;
-    // A line between two pages belongs to one of them.
-    if baseline < f64::from(top) || baseline >= f64::from(bottom) {
-        return Some(());
-    }
-    // Masks and round clips that lie elsewhere leave nothing of it.
-    let own = edges((cmd.x, cmd.y, cmd.w, cmd.h));
-    let apart = |rect| {
-        let other = edges(rect);
-        other[2] <= own[0] || own[2] <= other[0] || other[3] <= own[1] || own[3] <= other[1]
-    };
-    if cmd.masks.iter().any(|m| m.joins.is_none() && apart(m.clip_rect))
-        || cmd.rounded_clips.iter().any(|c| !c.exclude && c.inverse.is_none() && apart(c.rect)) {
-        return Some(());
-    }
-    let (left, right) = match cmd.clip {
-        Some((_, y, _, h)) if cmd.y.saturating_add(cmd.h) <= y || cmd.y >= y.saturating_add(h) => return Some(()),
-        Some((x, _, w, _)) => (f64::from(x), f64::from(x.saturating_add(w))),
-        None => (f64::MIN, f64::MAX),
-    };
-    let place = |at: usize| f64::from(cmd.src_x) + if text.len() <= MEASURED {
-        f64::from(DisplayList::run_prefix_width(&cmd.kind, text, at))
-    } else {
-        f64::from(cmd.src_w) * at as f64 / text.len() as f64
-    };
-    let mut letters = Vec::new();
-    let mut end = 0.;
-    for (at, letter) in text.char_indices() {
-        let (x, next) = (place(at), place(at + letter.len_utf8()));
-        if x >= left && x < right && !hidden((x, next), baseline) {
-            letters.push((if letter.is_control() { ' ' } else { letter }, x));
-            end = next;
+    let low = round(baseline);
+    let high = round(baseline - font_size.in_pixels() * 0.7 - 0.5);
+    Some((baseline, [cmd.src_x, high.min(low - 1), cmd.src_x.saturating_add(cmd.src_w), low]))
+}
+
+/// Whether a filled area lies over text. Its outlines would still be in the
+/// file below it. Lines through and under text are thinner.
+fn blackened(cmds: &[&DrawCmd]) -> bool {
+    cmds.iter().enumerate().any(|(at, cmd)| band(cmd).is_some_and(|(_, text)| {
+        cmds[at + 1..].iter().any(|over| {
+            let over_it = edges(over);
+            matches!(over.kind, DrawKind::Rect { .. }) && meet(over_it, text)
+                && (over_it[3].min(text[3]) - over_it[1].max(text[1])) * 3 > text[3] - text[1]
+        })
+    }))
+}
+
+/// Text of the page in groups that do not touch each other.
+fn groups(cmds: &[DrawCmd], (top, bottom): (i32, i32)) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<(usize, Edges, Edges)>> = Vec::new();
+    for (at, cmd) in cmds.iter().enumerate() {
+        let DrawKind::Text { color, text, .. } = &cmd.kind else { continue };
+        let Some((baseline, band)) = band(cmd) else { continue };
+        // A line between two pages belongs to one of them.
+        if color >> 24 == 0 || cmd.opacity == 0 || cmd.rotation.is_some() || text.is_empty()
+            || baseline < f64::from(top) || baseline >= f64::from(bottom)
+            // Nobody reads through a blur, although traces are left.
+            || cmds[at + 1..].iter().any(|over| matches!(over.kind, DrawKind::BackdropBlur { .. }) && meet(edges(over), band)) {
+            continue;
+        }
+        let whole = edges(cmd);
+        let free = groups.iter().position(|group| {
+            !group.iter().any(|(_, other, its_band)| meet(whole, *its_band) || meet(*other, band))
+        });
+        match free {
+            Some(group) => groups[group].push((at, whole, band)),
+            None if groups.len() < PILED => groups.push(alloc::vec![(at, whole, band)]),
+            None => {}
         }
     }
-    page.words(*font_id, &letters, end, baseline - f64::from(top), font_size.in_pixels())
+    groups.into_iter().map(|group| group.into_iter().map(|(at, ..)| at).collect()).collect()
+}
+
+/// A page as a picture, with the text that is really seen on it. Whatever
+/// covers, clips or masks a letter, without it the picture is the same.
+struct Shot<'a> {
+    with: &'a [u32],
+    without: &'a [u32],
+    width: i32,
+    top: i32,
+}
+
+impl Shot<'_> {
+    fn seen(&self, [left, top, right, bottom]: Edges) -> bool {
+        let height = (self.with.len() / self.width as usize) as i32;
+        let (left, right) = (left.clamp(0, self.width), right.clamp(0, self.width));
+        (top.saturating_sub(self.top).max(0)..bottom.saturating_sub(self.top).min(height)).any(|y| {
+            let row = (y * self.width) as usize;
+            let part = row + left as usize..row + right.max(left) as usize;
+            self.with[part.clone()].iter().zip(&self.without[part]).any(|(a, b)| {
+                a.to_le_bytes().iter().zip(b.to_le_bytes()).take(3).any(|(a, b)| a.abs_diff(b) >= SEEN)
+            })
+        })
+    }
+
+    /// Whether the whole text is seen. Its letters may be in another order.
+    fn all_seen(&self, [left, top, right, bottom]: Edges) -> bool {
+        // Wider than a space.
+        let step = (bottom - top).max(1) * 3 / 2;
+        let parts = ((right - left) / step).max(1);
+        (0..parts).all(|n| {
+            let from = left + n * step;
+            self.seen([from, top, if n + 1 == parts { right } else { from + step }, bottom])
+        })
+    }
+
+    fn words(&self, cmd: &DrawCmd, page: &mut Page) -> Option<()> {
+        let DrawKind::Text { font_id, font_size, text, visual, .. } = &cmd.kind else { return Some(()) };
+        let (baseline, band) = band(cmd)?;
+        let measured = text.len() <= MEASURED;
+        let place = |at: usize| f64::from(cmd.src_x) + if measured {
+            f64::from(DisplayList::run_prefix_width(&cmd.kind, text, at))
+        } else {
+            f64::from(cmd.src_w) * at as f64 / text.len() as f64
+        };
+        let letters: Vec<(char, f64, f64)> = text.char_indices()
+            .map(|(at, letter)| (letter, place(at), place(at + letter.len_utf8()))).collect();
+        let whole = (visual.is_some() || !measured).then(|| self.all_seen(band));
+        // Blanks, marks and low lines leave no trace: they go with their neighbours.
+        let seen: Vec<Option<bool>> = letters.iter().map(|&(letter, x, next)| whole.or_else(|| {
+            let (x, next) = (round(x), round(next));
+            (!letter.is_whitespace() && !letter.is_control() && letter != '_' && next > x)
+                .then(|| self.seen([x, band[1], next, band[3]]))
+        })).collect();
+        let mut after = alloc::vec![true; seen.len()];
+        let mut state = true;
+        for (slot, seen) in after.iter_mut().zip(&seen).rev() {
+            state = seen.unwrap_or(state);
+            *slot = state;
+        }
+        let (mut found, mut end, mut before) = (Vec::new(), 0., true);
+        for ((&(letter, x, next), seen), after) in letters.iter().zip(&seen).zip(after) {
+            before = seen.unwrap_or(before);
+            if before && after {
+                found.push((if letter.is_control() { ' ' } else { letter }, x));
+                end = next;
+            }
+        }
+        if found.is_empty() {
+            return Some(());
+        }
+        page.words(*font_id, &found, end, baseline - f64::from(self.top), font_size.in_pixels())
+    }
+}
+
+fn picture(list: &DisplayList, images: &ImageCache, width: u32, background: u32, (top, bottom): (i32, i32)) -> Vec<u32> {
+    let mut pixels = alloc::vec![background; width as usize * (bottom - top) as usize];
+    let mut y = top;
+    while y < bottom {
+        // tile_commands indexes by the row containing the first pixel.
+        let rows = (bottom - y).min(256 - y % 256);
+        let at = (y - top) as usize * width as usize;
+        list.rasterize_tile(images, pixels[at..].as_mut_ptr(), width, rows as u32, y, y + rows);
+        y += rows;
+    }
+    pixels
 }
 
 pub(crate) fn paint(
@@ -107,22 +193,20 @@ pub(crate) fn paint(
     list.rebuild(root, Some((top, bottom)));
     let height = bottom - top;
     let visible = |cmd: &&DrawCmd| cmd.y < bottom && cmd.y.saturating_add(cmd.h) > top;
-    if !list.cmds.iter().filter(visible).all(|cmd| simple(cmd, page)) {
-        let mut pixels = alloc::vec![background; width as usize * height as usize];
-        let mut y = top;
-        while y < bottom {
-            // tile_commands indexes by the row containing the first pixel.
-            let rows = (bottom - y).min(256 - y % 256);
-            let at = (y - top) as usize * width as usize;
-            list.rasterize_tile(images, pixels[at..].as_mut_ptr(), width, rows as u32, y, y + rows);
-            y += rows;
-        }
-        let covers = covers(list.cmds.iter());
-        for (at, cmd) in list.cmds.iter().enumerate().filter(|(_, cmd)| visible(cmd)) {
-            words(cmd, page, (top, bottom), |ends, baseline| match &cmd.kind {
-                DrawKind::Text { font_size, .. } => covered(&covers, at, ends, baseline, font_size.in_pixels()),
-                _ => false,
-            })?;
+    let shown: Vec<&DrawCmd> = list.cmds.iter().filter(visible).collect();
+    if !shown.iter().all(|cmd| simple(cmd, page)) || blackened(&shown) {
+        let pixels = picture(&list, images, width, background, (top, bottom));
+        for group in groups(&list.cmds, (top, bottom)) {
+            // An empty clip leaves the text out.
+            let clips: Vec<_> = group.iter().map(|&at| list.cmds[at].clip.replace((0, 0, 0, 0))).collect();
+            let without = picture(&list, images, width, background, (top, bottom));
+            for (&at, clip) in group.iter().zip(clips) {
+                list.cmds[at].clip = clip;
+            }
+            let shot = Shot { with: &pixels, without: &without, width: width as i32, top };
+            for at in group {
+                shot.words(&list.cmds[at], page)?;
+            }
         }
         return page.bitmap(&pixels, width as usize, height as usize);
     }
