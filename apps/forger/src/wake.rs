@@ -25,7 +25,12 @@ pub fn show(s: &mut GameState, others: &[Shown], now: u32) {
     let dt = (now.wrapping_sub(core::mem::replace(&mut s.wakes.then, now)) as f32 * 0.001).min(0.1);
     let eye = s.renderer.movers.eye;
     let world = &s.sim.world;
-    if dt <= 0.0 || !s.renderer.stir(world, eye) {
+    if dt <= 0.0 {
+        return;
+    }
+    if !s.renderer.stir(world, eye) {
+        // Whoever walks away still sees the last rings run out.
+        s.renderer.waves.step(dt);
         s.wakes.seen.clear();
         return;
     }

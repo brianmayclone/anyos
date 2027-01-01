@@ -680,8 +680,7 @@ pub fn fine_tiles() -> impl Iterator<Item = ([usize; 2], [Vec<u8>; 2])> {
     (0..TILE_COUNT).map(move |id| ([id % ATLAS_COLS * step, id / ATLAS_COLS * step], fine::framed(tile_at(id), FINE, softness(tile_at(id)))))
 }
 
-/// A material in any size: colours and slopes.
-/// Heights of a material, see `fine::DEEP`.
+/// Heights of a material, see `stuff::DEEP`.
 pub fn heights(id: block::Id, size: usize) -> Vec<f32> {
     fine::heights(tile_at(id as usize), size)
 }
@@ -691,6 +690,7 @@ pub fn stuff(id: usize, size: usize) -> Vec<u8> {
     stuff::picture(tile_at(id), size)
 }
 
+/// A material in any size: colours and slopes.
 pub fn layer(id: usize, size: usize) -> [Vec<u8>; 2] {
     fine::layer(tile_at(id), size, softness(tile_at(id)))
 }
