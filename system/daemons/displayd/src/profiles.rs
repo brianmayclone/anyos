@@ -125,7 +125,12 @@ impl Profiles {
     /// Build only the saved part of an explicit edit. Keep old global
     /// preferences as fallbacks so a single-panel edit cannot replace the
     /// primary or mirror preference of an existing pair.
-    pub fn edit(&self, output: Option<u64>, changes: &Fields) -> Option<Fields> {
+    pub fn edit(
+        &self,
+        output: Option<u64>,
+        changes: &Fields,
+        first_primary: Option<u64>,
+    ) -> Option<Fields> {
         if self.hash.is_empty() {
             return None;
         }
@@ -134,6 +139,15 @@ impl Profiles {
             setup_key(&self.hash, "edids"),
             ConfValue::String(self.index()),
         ));
+        // Creating the index makes legacy global references eligible on
+        // reload. Pin the current primary in the same write as the first
+        // output edit. A global edit already carries its own preference.
+        if let (Some(_), Some(live)) = (output, first_primary) {
+            result.push((
+                setup_key(&self.hash, "primary_edid_hash"),
+                ConfValue::String(edid_hex(self.stored(live)?)),
+            ));
+        }
         for (key, value) in changes {
             let field = key.rsplit('/').next()?;
             let path = match output {

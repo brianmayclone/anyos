@@ -168,6 +168,7 @@ fn save_after_removal_changes_only_the_single_profile() {
                             (scale(b), Int(150)),
                             (output_key(&edid_hex(b), "mirror_of"), Text(String::new())),
                         ],
+                        None,
                     )
                     .unwrap(),
             );
@@ -179,6 +180,7 @@ fn save_after_removal_changes_only_the_single_profile() {
                             ("config/global/primary_edid_hash".into(), Text(edid_hex(b))),
                             ("config/global/mirror_mode".into(), Bool(false)),
                         ],
+                        None,
                     )
                     .unwrap(),
             );
@@ -247,10 +249,10 @@ fn wrong_index_and_missing_or_self_references_do_not_bind() {
     assert!(unknown.contains(&(primary.clone(), Text(String::new()))));
     assert!(unknown.contains(&(mirror.clone(), Text(String::new()))));
     assert!(pair
-        .edit(Some(999), &vec![(scale(999), Int(100))])
+        .edit(Some(999), &vec![(scale(999), Int(100))], None)
         .is_none());
     assert!(pair
-        .edit(None, &vec![(primary, Text(edid_hex(999)))])
+        .edit(None, &vec![(primary, Text(edid_hex(999)))], None)
         .is_none());
     db = legacy(h, b);
     db.insert(
@@ -290,8 +292,12 @@ fn three_panels_roundtrip_all_join_orders() {
             let mut db = Registry::new();
             let key = "config/global/primary_edid_hash".to_string();
             db.extend(
-                from.edit(None, &vec![(key.clone(), Text(edid_hex(ids[primary])))])
-                    .unwrap(),
+                from.edit(
+                    None,
+                    &vec![(key.clone(), Text(edid_hex(ids[primary])))],
+                    Some(ids[0]),
+                )
+                .unwrap(),
             );
             for slot in 0..3 {
                 let changes = vec![
@@ -305,7 +311,7 @@ fn three_panels_roundtrip_all_join_orders() {
                         }),
                     ),
                 ];
-                db.extend(from.edit(Some(ids[slot]), &changes).unwrap());
+                db.extend(from.edit(Some(ids[slot]), &changes, None).unwrap());
             }
             for target in orders {
                 let (to, now) = assign(target);
@@ -340,4 +346,29 @@ fn malformed_single_index_does_not_bleed_into_pair() {
     );
     let result = pair.load(&Profiles::default(), &vec![], |k| db.get(k).cloned());
     assert!(!result.contains(&(scale(h), Int(225))));
+}
+
+#[test]
+fn first_scale_edit_cannot_reactivate_an_unrelated_global_primary() {
+    // Port 1 was connected first. Port 0 is now primary, but its live key
+    // differs from its stored key. The old global preference points to C.
+    let mut keys = output::SettingsKeys::new();
+    keys.assign(&[(1, 17)]);
+    let live = keys.assign(&[(0, 17), (1, 17), (2, 23)]);
+    let first = topology(&[(0, live[0], 17), (1, live[1], 17), (2, 23, 23)]);
+    let global = "config/global/primary_edid_hash".to_string();
+    let mut db = Registry::from([(global.clone(), Text(edid_hex(23)))]);
+    let current = first.load(&Profiles::default(), &vec![], |k| db.get(k).cloned());
+    assert!(current.contains(&(global.clone(), Text(String::new()))));
+    db.extend(
+        first
+            .edit(Some(23), &vec![(scale(23), Int(150))], Some(live[0]))
+            .unwrap(),
+    );
+    let cold = output::SettingsKeys::new().assign(&[(0, 17), (1, 17), (2, 23)]);
+    let restarted = topology(&[(0, cold[0], 17), (1, cold[1], 17), (2, 23, 23)]);
+    let view = restarted.load(&Profiles::default(), &vec![], |k| db.get(k).cloned());
+    assert!(view.contains(&(global.clone(), Text(edid_hex(cold[0])))));
+    assert!(view.contains(&(scale(23), Int(150))));
+    assert_eq!(db[&global], Text(edid_hex(23)));
 }

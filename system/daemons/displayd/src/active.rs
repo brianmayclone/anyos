@@ -10,25 +10,33 @@ pub(crate) struct Active {
     pub values: Change,
     pub retry: bool,
     index_conflict: bool,
+    first_save: bool,
 }
 
-fn connected() -> Option<Profiles> {
-    let ports: Vec<_> = display::list(16)
+fn connected() -> (Option<Profiles>, Option<u64>) {
+    let list = display::list(16);
+    let primary = list
+        .iter()
+        .find(|o| o.is_connected() && o.is_primary())
+        .or_else(|| list.iter().find(|o| o.is_connected()))
+        .map(|o| o.edid_hash);
+    let ports: Vec<_> = list
         .into_iter()
         .filter(|o| o.is_connected() && o.edid_hash != 0)
         .map(|o| (o.id, o.edid_hash, o.original_edid_hash()))
         .collect();
     // An older kernel and a display consisting entirely of synthetic
     // connectors keep the original live-key based behaviour.
-    ports
+    let profile = ports
         .iter()
         .any(|&(_, _, raw)| raw != 0)
-        .then(|| Profiles::new(ports))
+        .then(|| Profiles::new(ports));
+    (profile, primary)
 }
 
 impl Active {
     pub fn activate(&mut self, hotplug: bool) {
-        let Some(next) = connected() else {
+        let Some(next) = connected().0 else {
             *self = Self::default();
             super::activate_current_setup();
             return;
@@ -53,8 +61,9 @@ impl Active {
         };
         // Do not repair a conflicting list implicitly: that would activate
         // unrelated saved fields on the next load.
-        self.index_conflict = read(&crate::keys::setup_key(&next.hash, "edids"))
-            .is_some_and(|v| !next.matches_index(&v));
+        let index = read(&crate::keys::setup_key(&next.hash, "edids"));
+        self.first_save = index.is_none();
+        self.index_conflict = index.is_some_and(|v| !next.matches_index(&v));
         let values = next.load(previous, &self.values.fields, read);
         let _ = DISPLAYD_SCHEMA.write_string("config/active_setup", &next.hash);
         self.profiles = Some(next);
@@ -72,7 +81,7 @@ impl Active {
     }
 
     pub fn name(&self, name: &str) -> bool {
-        if self.retry || self.index_conflict || connected() != self.profiles {
+        if self.retry || self.index_conflict || connected().0 != self.profiles {
             return false;
         }
         let Some(active) = &self.profiles else {
@@ -85,13 +94,16 @@ impl Active {
 
     pub fn commit(&mut self, output: Option<u64>, change: Change) -> u32 {
         // IPC can arrive before the queued hotplug notification.
-        if self.retry || self.index_conflict || connected() != self.profiles {
+        let (current, primary) = connected();
+        if self.retry || self.index_conflict || current != self.profiles {
             return 1;
         }
         let Some(profile) = &self.profiles else {
             return change.apply_and_save(output);
         };
-        let Some(fields) = profile.edit(output, &change.fields) else {
+        let Some(fields) =
+            profile.edit(output, &change.fields, primary.filter(|_| self.first_save))
+        else {
             return 1;
         };
         let Ok(mut client) = ConfClient::connect("displayd") else {
@@ -115,6 +127,7 @@ impl Active {
         if client.set_all(RegistryScope::System, &updates).is_err() {
             return u32::MAX;
         }
+        self.first_save = false;
         self.values = proposed;
         0
     }
