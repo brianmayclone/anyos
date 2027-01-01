@@ -32,7 +32,7 @@ zählt getrennt und verwendet eine einzige fortlaufende Installation.
 | R016 | admin | Surf | Foxit PDF Reader | nein | ? | ? | ? | ? | Nach Cookie-Ablehnung und erneut nach Zurück erscheint statt der Downloadseite eine leere Facebook-Seite [#2887](https://github.com/brianmayclone/anyos/issues/2887). |
 | R017 | admin | Surf | CutePDF Writer 4.0, PE32 EXE | ja | nein | ? | ? | ? | CuteWriter.exe, 7813952 Bytes. ShellExecuteEx verweigert Zugriff mit Code 5 [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 | R021 | admin | Surf | VS Code User x64 1.151.1 | ja | ? | ? | ? | ? | 261851472 Bytes. Lizenzdialog zeigt RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). |
-| R027 | admin | Surf | PuTTY 0.85 x64 MSI | ja | ja | ja | ? | ja | 0.7.10701. Download über den direkten Herstellerlink. Beim langen Hostnamen fehlte das letzte Zeichen. Das kurze Kontrollprofil blieb vollständig (#3189). Nach der Deinstallation zeigte die geöffnete App-Liste drei veraltete Einträge. |
+| R027 | admin | Surf | PuTTY 0.85 x64 MSI | ja | ja | ja | ? | ja | 0.7.10701. Download über den direkten Herstellerlink. Beim schnellen Feldwechsel landete das letzte Zeichen des Hostnamens im Portfeld (#3189). Nach der Deinstallation zeigte die geöffnete App-Liste drei veraltete Einträge. |
 | R032 | admin | Surf | WinDirStat 2.9.3 x64 MSI | ja | nein | ? | ? | ? | 0.7.10701. Nach der Systemfreigabe scheiterte die Installation mit Status 1603. Kein Treffer im Appmenü (#2511). |
 | R038 | admin | Surf | gVim 9.2.1600 x64, PE32-Setup | ja | ? | ? | ? | ? | 0.7.10701, im Finder geöffnet. Englisch gewählt, am Lizenzdialog abgebrochen. ZIP separat geprüft. |
 | R050 | admin | Surf | SumatraPDF 3.6.1 x64 EXE | ja | ja | ja | ja | ja | 0.7.10701. Beim zweiten Start war die PDF wieder offen. Nach dem Entfernen blieben der Programmordner und eine temporäre Batchdatei. |
@@ -59,9 +59,17 @@ kam erst nach diesem Release.
 Auf einer zweiten frischen Installation stand der Cursor nach „Ende“
 direkt hinter dem letzten `i`. Die Registrierung enthielt für „Probe27“
 den Wert `example.invali` und für „Kurz27“ den vollständigen Namen
-`lab.test`, jeweils mit Port 2227. Damit fehlte das Zeichen auch im
-gespeicherten Wert. Wo es bei der Eingabe verloren ging, ist offen
-([#3189](https://github.com/brianmayclone/anyos/issues/3189)).
+`lab.test`, jeweils mit Port 2227.
+
+Bei vier weiteren Starts auf derselben Testinstallation gab der Test
+`example.invalid` mit 70 ms Pause pro Taste ein. Beim Klick auf „Port“
+nach der üblichen Schrittpause von 200 ms zeigte das Bild `example.invali`
+im Hostfeld und `22d` im Portfeld. Mit und ohne anschließende Änderung
+des Ports auf 2227 fehlte das `d` im gespeicherten Hostnamen. Wartete
+der Test vor dem Klick zwei Sekunden länger, enthielten beide Profile
+den vollständigen Namen. Die Registrierung bestätigte in beiden
+Varianten die Ports 22 und 2227. Ob der Klick die letzte Taste bereits
+in QEMU überholte, bleibt [offen](https://github.com/brianmayclone/anyos/issues/3189).
 Die Benutzung bleibt in der Tabelle ungeklärt.
 
 **R032 auf 0.7.10701.** Surf lud das x64-Paket von der Herstellerseite
