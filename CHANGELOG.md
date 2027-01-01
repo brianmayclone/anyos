@@ -257,6 +257,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Forger
 
+- Pike dart from cover in deep lakes and leave ripples when chasing small fish near the surface. You can still catch them with a rod. (#2303)
 - Snakes bask in the desert by day and scorpions roam at night. Both warn before striking. A laboratory bandage lets you start healing again. Multiplayer hosts and guests must update together to protocol 47. Existing worlds still load. (#2303)
 - Rain makes grass, earth, sand, wood, brick and cloth darker instead of paler. Metal, clay and ice keep their colour. With a card for 3D, drops stand on window panes. (#2303)
 - With a strong card for 3D, puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains and blue shade there. (#2303)

@@ -74,6 +74,22 @@ pub fn show(s: &mut GameState, others: &[Shown], now: u32) {
     }
     let mut seen = BTreeMap::new();
     let (waves, mut splashes) = (&mut s.renderer.waves, alloc::vec::Vec::new());
+    // A hunting pike disturbs only the water just above it. Use the
+    // transmitted velocity rather than differencing guest positions.
+    for fish in &s.sim.angling.shoal.fish {
+        let below = waves.level - fish.pos[1];
+        if !(0.0..1.0).contains(&below) || !fish.sprinting() || length(sub(fish.pos, eye)) > NEAR {
+            continue;
+        }
+        let [x, _, z] = fish.pos;
+        let key = (5, fish.id);
+        let force = 1.0 - below;
+        if !s.wakes.seen.contains_key(&key) {
+            waves.drop(x, z, 0.32, 2.8 * force);
+        }
+        waves.push(&Body { at: fish.pos, vel: fish.vel, wide: 0.44, deep: 0.18 * force }, dt);
+        seen.insert(key, (fish.pos, true));
+    }
     for (who, foot, wide, tall) in all {
         if length(sub(foot, eye)) > NEAR {
             continue;

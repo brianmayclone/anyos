@@ -269,3 +269,216 @@ fn a_hole_in_the_ice_is_enough() {
     }
     assert!(landed >= 6, "{landed} of 8");
 }
+
+/// Only the shape of the water varies. The watcher is high enough not
+/// to frighten the fish even in the middle of the lake.
+fn basin(depth: usize, width: i32, quiet: bool) -> World {
+    let mut w = World::new(0);
+    if quiet {
+        w.settle(Some([0, 65, 0]), Default::default(), Default::default());
+    }
+    for cx in -2..2 {
+        for cz in -2..2 {
+            let mut chunk = world::Chunk::new();
+            for x in 0..16 {
+                for z in 0..16 {
+                    chunk.set(x, 12 - depth, z, block::STONE);
+                    if (16 * cx + x as i32).abs() <= width {
+                        for y in 13 - depth..=12 {
+                            chunk.set(x, y, z, block::WATER);
+                        }
+                    }
+                }
+            }
+            chunk.survey();
+            w.chunks.insert((cx, cz), chunk);
+        }
+    }
+    w
+}
+
+const WATCH: V3 = [0.5, 14.0, 0.5];
+
+fn first_shoal(w: &World, seed: u32) -> angling::fish::Shoal {
+    let mut shoal = angling::fish::Shoal::new(seed);
+    for _ in 0..31 {
+        shoal.step(w, &[WATCH], &[], DT);
+    }
+    shoal
+}
+
+#[test]
+fn pike_need_broad_deep_water_away_from_the_still_lake() {
+    assert_eq!(Kind::from_u8(2), Some(Kind::Pike));
+    for (depth, width, quiet) in [(6, 32, false), (4, 32, false), (6, 7, false), (6, 32, true)] {
+        let w = basin(depth, width, quiet);
+        let mut pike = 0;
+        let mut other = 0;
+        for seed in 0..128 {
+            let shoal = first_shoal(&w, seed);
+            for f in &shoal.fish {
+                if f.kind == Kind::Pike {
+                    pike += 1;
+                } else {
+                    other += 1;
+                }
+            }
+        }
+        assert!(other > 0);
+        println!("depth={depth} half-width={width} quiet={quiet}: {pike} pike, {other} other fish");
+        assert_eq!(pike > 0, depth == 6 && width == 32 && !quiet);
+        assert!(pike * 10 < other);
+    }
+}
+
+#[test]
+fn a_pike_bursts_from_cover_but_leaves_the_anglers_fish_alone() {
+    let w = basin(5, 32, false);
+    let pike = (0..128).find(|&seed| first_shoal(&w, seed).fish.iter().any(|f| f.kind == Kind::Pike)).unwrap();
+    for baited in [false, true] {
+        let mut shoal = first_shoal(&w, pike);
+        let home = shoal.fish[0].pos;
+        let id = shoal.fish[0].id;
+        assert!(w.is_solid(floor(home[0]), floor(home[1]) - 1, floor(home[2])));
+        let bait = add(home, [3.0, 1.0, 0.0]);
+        let small = shoal.add(Kind::Perch, 0.4, bait);
+        let baits = [(bait, small)];
+        let mut ran = false;
+        let mut scattered = false;
+        let mut advance = 0.0f32;
+        // Include both the wait in cover and the end of the run.
+        for _ in 0..104 {
+            shoal.step(&w, &[WATCH], if baited { &baits } else { &[] }, DT);
+            shoal.fish.retain(|f| f.id == small || f.id == id);
+            let hunter = shoal.get(id).unwrap();
+            assert!(wet(&w, hunter.pos));
+            advance = advance.max(hunter.pos[0] - home[0]);
+            ran |= hunter.sprinting() && hunter.vel[0] > 4.0;
+            scattered |= length(shoal.get(small).unwrap().vel) > 1.5;
+        }
+        assert_eq!((ran, scattered), (!baited, !baited));
+        let hunter = shoal.get(id).unwrap();
+        assert_eq!(advance > 1.5, !baited, "advance={advance}");
+        assert!(!hunter.sprinting(), "the burst must end");
+    }
+}
+
+fn first_pike(w: &World) -> angling::fish::Shoal {
+    (0..128).map(|seed| first_shoal(w, seed))
+        .find(|s| s.fish.iter().any(|f| f.kind == Kind::Pike)).unwrap()
+}
+
+#[test]
+fn a_pike_in_deep_water_can_break_into_the_surface_layer() {
+    let w = basin(11, 32, false);
+    let mut shoal = first_pike(&w);
+    let hunter = shoal.fish[0].id;
+    let home = shoal.fish[0].pos;
+    let top = angling::surface(&w, home).unwrap();
+    assert!(top - home[1] > 4.0);
+    let prey = shoal.add(Kind::Perch, 0.5, [home[0] + 1.8, top - 0.5, home[2]]);
+    let mut surfaced = false;
+    let mut escaped = false;
+    for _ in 0..120 {
+        shoal.step(&w, &[WATCH], &[], DT);
+        shoal.fish.retain(|f| f.id == hunter || f.id == prey);
+        let big = shoal.get(hunter).unwrap();
+        assert!(wet(&w, big.pos));
+        surfaced |= big.sprinting() && (0.0..1.0).contains(&(top - big.pos[1]));
+        let away = sub(shoal.fish[1].pos, shoal.fish[0].pos);
+        escaped |= length(away) < 3.0 && dot(away, shoal.fish[1].vel) > length(away) * 1.5;
+    }
+    assert!(surfaced, "no sprint in the surface layer");
+    assert!(escaped, "prey did not flee the approaching pike");
+}
+
+#[test]
+fn a_pike_ignores_a_fish_until_the_angler_strikes() {
+    let w = basin(5, 32, false);
+    let mut a = Angling::new(1);
+    a.shoal = first_pike(&w);
+    let home = a.shoal.fish[0].pos;
+    let float = [home[0] + 2.0, 13.0, home[2]];
+    let bait = sub(float, [0.0, 1.3, 0.0]);
+    let small = a.shoal.add(Kind::Perch, 0.4, bait);
+    let mut line = angling::Line::shown(ME, float, State::Bite(1.3), 0.0);
+    line.fish = Some(small);
+    a.lines.push(line);
+    let who = Person { pos: add(float, [0.0, 1.0, 6.0]), ..angler() };
+    for _ in 0..70 {
+        a.step(&w, &[who], DT);
+        a.shoal.fish.truncate(2);
+        assert!(!a.shoal.fish[0].sprinting());
+    }
+    assert!(length(sub(a.shoal.get(small).unwrap().pos, bait)) < 0.45);
+    assert_eq!(a.reel(ME, true), Some(News::Hooked));
+}
+
+#[test]
+fn a_pike_cannot_be_lured_or_dragged_into_the_cove() {
+    let mut w = basin(6, 32, false);
+    w.lines = land::Lines::with_lake(w.lines.of, Some([-153, 65, 0]));
+    let cove = w.lines.cove().unwrap();
+    assert!(cove.quiet(-1, 0) && !cove.quiet(0, 0));
+    let mut a = Angling::new(1);
+    let pike = a.shoal.add(Kind::Pike, 2.0, [0.2, 11.7, 0.5]);
+    let bait = [-0.1, 11.7, 0.5];
+    assert_eq!(a.shoal.curious(&w, bait), None);
+    assert_eq!(a.shoal.curious(&w, [0.1, 11.7, 0.5]), Some(pike));
+    let who = Person { pos: [-6.0, 14.0, 0.5], ..angler() };
+    let mut line = angling::Line::shown(ME, [-0.1, 13.0, 0.5], State::Waiting, 0.0);
+    line.fish = Some(pike);
+    a.lines.push(line);
+    a.step(&w, &[who], DT);
+    assert_eq!(a.line(ME).unwrap().fish, None);
+    let f = a.shoal.get(pike).unwrap();
+    f.hooked = true;
+    f.pos[0] = 0.01;
+    f.vel = [-2.0, 0.0, 0.0];
+    a.lines[0].fish = Some(pike);
+    a.lines[0].state = State::Fight;
+    a.lines[0].reels = true;
+    let news = a.step(&w, &[who], DT);
+    assert!(news.iter().any(|n| n.1 == News::Escaped));
+    assert!(a.lines.is_empty());
+    let f = a.shoal.get(pike).unwrap();
+    assert!(!f.hooked && f.pos[0] >= 0.0);
+}
+
+#[test]
+fn a_returning_pike_swims_around_a_new_obstacle() {
+    let mut w = basin(6, 32, false);
+    let mut shoal = first_pike(&w);
+    let home = shoal.fish[0].pos;
+    let [x, y, z] = cell(home);
+    shoal.fish[0].pos[0] += 3.0;
+    w.set_block(x + 1, y, z, block::STONE);
+    for _ in 0..420 {
+        shoal.step(&w, &[WATCH], &[], DT);
+        shoal.fish.truncate(1);
+        assert!(wet(&w, shoal.fish[0].pos));
+    }
+    assert!(length(sub(home, shoal.fish[0].pos)) < 0.4);
+}
+
+#[test]
+fn a_pike_finds_fresh_cover_when_its_old_spot_is_filled() {
+    let mut w = basin(6, 32, false);
+    let mut shoal = first_pike(&w);
+    let home = shoal.fish[0].pos;
+    let [x, y, z] = cell(home);
+    shoal.fish[0].pos[0] += 3.0;
+    w.set_block(x, y, z, block::STONE);
+    for _ in 0..480 {
+        shoal.step(&w, &[WATCH], &[], DT);
+        shoal.fish.truncate(1);
+    }
+    let here = shoal.fish[0].pos;
+    assert!(length(sub(here, home)) > 0.8 && wet(&w, here), "{home:?} {:?}", shoal.fish[0]);
+    shoal.add(Kind::Perch, 0.4, add(here, scale(normalize(sub(here, home)), 2.0)));
+    assert!((0..90).any(|_| {
+        shoal.step(&w, &[WATCH], &[], DT);
+        shoal.fish.truncate(2);
+        shoal.fish[0].sprinting()
+    }));
+}
