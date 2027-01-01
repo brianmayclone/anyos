@@ -1629,7 +1629,7 @@ fn system_info(out: u64) -> u64 {
     crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, info.len()) as u64
 }
 
-fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
+pub(crate) fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
     let own = process_handle == 0 || process_handle == NT_CURRENT_PROCESS;
     #[cfg(target_arch = "x86_64")]
     let own = own || handles::is_current_process(process_handle);

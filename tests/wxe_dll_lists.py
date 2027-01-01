@@ -56,6 +56,14 @@ same("32-bit programs import it, but do not find it while they run (lookup in ru
      {n for n in imports - running - INSTALLED if not family(n)})
 same("32-bit programs find it while they run, but cannot import it (system in pe32.rs)",
      {n for n in running - imports - OWN - WINDOW_CLASS if not family(n)})
+# System gaps and optional graphics providers must remain eligible for fallback
+# even on installations without those files. Private dependencies must not.
+providers = set(re.findall(r'"Windows/(?:System32|SysWOW64)/([^/"]+\.dll)"',
+                           (CORE / "src/providers.rs").read_text()))
+assert providers and "d3d12.dll" in providers
+startup = names((ROOT / "kernel/src/task/loader/windows/startup.rs").read_text())
+same("missing from startup fallback",
+     {n for n in (files | providers) - imports - startup if not n.startswith(("api-ms-", "ext-ms-"))})
 if bad:
     raise SystemExit("\n".join(bad))
 print(f"Windows libraries: {len(files)} files, {len(imports)} for 32-bit programs, all lists agree")

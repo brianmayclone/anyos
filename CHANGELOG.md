@@ -199,6 +199,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- When a required private DLL is missing at startup, WXE ends the process before running the program and names the missing DLL in the serial log. (#3002)
 - Windows programs that list a folder see when a file was created and last used, instead of the year 1601 or no date. (#2628, #2629)
 - A Windows program that asks for its own path with too little room is told so, and does not go on with a shortened path. (#2605)
 - Files that a 64-bit Windows program opens no longer stay open in the programs it starts, unless it asks for that. Opening a folder like a file fails as on Windows. (#2467)
