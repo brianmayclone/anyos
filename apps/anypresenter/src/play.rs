@@ -9,6 +9,7 @@ use libslides::play::Script;
 use libslides::{change, Deck, Effect, Part};
 use libtypeset::slides::Slides;
 
+use crate::pace::Pace;
 use crate::paint;
 
 /// What runs after one click.
@@ -20,7 +21,7 @@ pub struct Running {
     /// shapes that stay has the number of its first one.
     layers: Vec<(u32, Layer)>,
     pub picture: Vec<u32>,
-    since: u32,
+    pub pace: Pace,
 }
 
 impl Running {
@@ -31,8 +32,7 @@ impl Running {
         let above = |id: u32| piles.iter().any(|pile| pile.contains(&id));
         let ground = paint::fitted(deck, number, supply, size.0, size.1, false, &|id| above(id) || script.hides(id, click));
         let layers = piles.iter().filter_map(|pile| Some((*pile.first()?, paint::layer(deck, number, pile, supply, (ground.0, ground.1))?))).collect();
-        // Drawing took its time, the movement has not begun yet.
-        Some(Self { click, picture: ground.2.clone(), ground, layers, since: anyos_std::sys::uptime_ms() })
+        Some(Self { click, picture: ground.2.clone(), ground, layers, pace: Pace::default() })
     }
 
     pub fn size(&self) -> (usize, usize) {
@@ -41,7 +41,7 @@ impl Running {
 
     /// Draws how it is now. Says whether it goes on.
     pub fn advance(&mut self, script: &Script) -> bool {
-        let passed = anyos_std::sys::uptime_ms().wrapping_sub(self.since);
+        let passed = self.pace.passed();
         let Some(cues) = script.clicks.get(self.click).filter(|_| passed < script.time(self.click)) else { return false };
         self.picture.copy_from_slice(&self.ground.2);
         for (id, layer) in &self.layers {

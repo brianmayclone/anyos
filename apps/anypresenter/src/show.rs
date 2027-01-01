@@ -11,6 +11,7 @@ use libslides::play::Script;
 use libslides::{change, Desk, Transition};
 use libtypeset::slides::Slides;
 
+use crate::pace::Pace;
 use crate::play::Running;
 use crate::speaker::Speaker;
 use crate::{app, changed, paint};
@@ -34,7 +35,7 @@ struct Coming {
     /// The display before it.
     before: Vec<u32>,
     after: Vec<u32>,
-    since: u32,
+    pace: Pace,
 }
 
 pub struct Show {
@@ -244,7 +245,8 @@ impl Show {
 
     /// What moves is at its end at once.
     fn settle(&mut self) {
-        if self.running.take().is_some() {
+        if let Some(running) = self.running.take() {
+            running.pace.report(self.size);
             self.clicks += 1;
         }
     }
@@ -315,6 +317,7 @@ impl Show {
     /// Shows the slide that is coming in at once.
     fn arrive(&mut self) {
         if let Some(coming) = self.coming.take() {
+            coming.pace.report(self.size);
             self.frame = coming.after;
             self.put();
             self.rests = anyos_std::sys::uptime_ms();
@@ -323,13 +326,16 @@ impl Show {
 
     /// The next picture of a movement.
     fn advance(&mut self) {
-        let Some(coming) = &self.coming else { return };
-        let step = change::step(anyos_std::sys::uptime_ms().wrapping_sub(coming.since), coming.how.time);
+        let Some(coming) = &mut self.coming else { return };
+        let step = change::step(coming.pace.passed(), coming.how.time);
         if step == change::WHOLE {
             return self.arrive();
         }
         change::mix(coming.how.effect, step, &coming.before, &coming.after, &mut self.frame, self.size.0);
         self.put();
+        if let Some(coming) = &mut self.coming {
+            coming.pace.shown();
+        }
     }
 
     fn tick(&mut self, desk: &Desk, supply: &mut Slides) {
@@ -422,6 +428,9 @@ impl Show {
         let (pw, ph) = running.size();
         libpages::pixels::copy(&mut self.frame, (w, h), &running.picture, pw, ph, (w - pw) as i32 / 2, (h - ph) as i32 / 2);
         self.put();
+        if let Some(running) = &mut self.running {
+            running.pace.shown();
+        }
     }
 
     fn present(&mut self) {
@@ -439,7 +448,7 @@ impl Show {
         let forward = core::mem::take(&mut self.forward);
         let how = self.how().filter(|how| forward && how.effect != libslides::Effect::None && how.time > 0);
         if let Some(how) = how.filter(|_| self.frame.len() == frame.len()) {
-            self.coming = Some(Coming { how, before: self.frame.clone(), after: frame, since: now });
+            self.coming = Some(Coming { how, before: self.frame.clone(), after: frame, pace: Pace::default() });
             return;
         }
         self.frame = frame;

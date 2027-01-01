@@ -265,25 +265,23 @@ def speaker(args):
         shot("back")
 
 
-def two(args):
-    """Slides on a second display, the view for the speaker on the first. Keys only."""
+def two(args, run):
+    """Calls `run` with the address of a bus that can switch on displays."""
     with tempfile.TemporaryDirectory() as work:
         address = f"unix:path={work}/bus"
         with subprocess.Popen(["dbus-daemon", "--session", "--nofork", f"--address={address}"]) as bus:
             try:
                 time.sleep(1)
-                beside(args, address)
+                run(args, address)
             finally:
                 bus.terminate()
 
 
 def beside(args, address):
+    """Slides on a second display, the view for the speaker on the first. Keys only."""
     card = "virtio-vga,id=video,max_outputs=2,xres=1024,yres=768"
     with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False) as (guest, _):
-        # Nobody looks at the displays of this machine, so they have to be switched on.
-        for number, size in enumerate((("1024", "768"), ("1920", "1080"))):
-            subprocess.run(["busctl", f"--address={address}", "call", "org.qemu", f"/org/qemu/Display1/Console_{number}",
-                            "org.qemu.Display1.Console", "SetUIInfo", "qqiiuu", "300", "225", "0", "0", *size], check=True)
+        switch_on(address)
         guest.login(False)
 
         def shot(name, pause=1.0):
@@ -313,6 +311,45 @@ def beside(args, address):
         shot("back", 2)
 
 
+def switch_on(address):
+    """Nobody looks at the displays of this machine, so they are off at first."""
+    for number, size in enumerate((("1024", "768"), ("1920", "1080"))):
+        subprocess.run(["busctl", f"--address={address}", "call", "org.qemu", f"/org/qemu/Display1/Console_{number}",
+                        "org.qemu.Display1.Console", "SetUIInfo", "qqiiuu", "300", "225", "0", "0", *size], check=True)
+
+
+def pace(args, address):
+    """How many pictures of a transition two cores manage in Full HD. The log has the numbers."""
+    card = "virtio-vga,id=video,max_outputs=2,xres=1024,yres=768"
+    with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False, cores=2) as (guest, mouse):
+        switch_on(address)
+        guest.login(False)
+        begin(guest)
+        time.sleep(5)
+        guest.key("right")
+        guest.key("ret")
+        time.sleep(1)
+        guest.key("ctrl-m")
+        mouse.drag(905, 165)
+        # From no transition to fading, then to growing, which are the slowest.
+        for name, down in (("fade", 1), ("grow", 6)):
+            mouse.drag(845, 482)
+            time.sleep(.6)
+            for _ in range(down):
+                guest.key("down")
+            guest.key("ret")
+            time.sleep(1)
+            guest.screenshot("pace-" + name)
+            guest.key("f5")
+            time.sleep(4)
+            guest.key("right")
+            time.sleep(4)
+            guest.key("esc")
+            time.sleep(2)
+    print("".join(line for line in (args.output / "guest.log").read_text(errors="replace").splitlines(True)
+                  if "anypresenter:" in line))
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
@@ -323,6 +360,7 @@ def main():
     parser.add_argument("--builds", action="store_true", help="animations of shapes")
     parser.add_argument("--speaker", action="store_true", help="the view for the speaker")
     parser.add_argument("--two", action="store_true", help="a second display, needs dbus-daemon and busctl")
+    parser.add_argument("--pace", action="store_true", help="measure transitions on two cores, needs the same as --two")
     parser.add_argument("--files", action="store_true", help="insert a picture, print and write a PDF file")
     parser.add_argument("--picture", default="/media/wallpapers/waves.png", help="a picture in the guest")
     args = parser.parse_args()
@@ -333,7 +371,9 @@ def main():
     if args.speaker:
         return speaker(args)
     if args.two:
-        return two(args)
+        return two(args, beside)
+    if args.pace:
+        return two(args, pace)
     if args.files:
         return files(args)
     if args.large:

@@ -19,6 +19,7 @@ mod keys;
 mod list;
 mod notes;
 mod paint;
+mod pace;
 mod play;
 mod safety;
 mod show;
