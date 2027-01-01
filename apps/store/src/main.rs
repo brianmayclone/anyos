@@ -225,6 +225,7 @@ fn install_linux(index: usize, allow_setup: bool) {
     state.clear_outcome();
     state.install = lxe::start(lxe::Job::Linux(lxe::Install {
         app: entry,
+        update: state.packages[index].outdated,
         setup,
         local,
     }));

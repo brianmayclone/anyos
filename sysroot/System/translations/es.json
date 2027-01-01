@@ -359,6 +359,7 @@
   "Linux package setup is incomplete. See Details and try installing again in the Store.": "La configuración del paquete de Linux está incompleta. Consulte Detalles y vuelva a instalarlo desde la Tienda.",
   "Administrator approval was not granted. Select the file again to retry.": "No se ha obtenido la autorización del administrador. Vuelva a seleccionar el archivo para reintentarlo.",
   "Administrator approval was not granted. Choose Get to try again.": "No se ha obtenido la autorización del administrador. Seleccione Obtener para reintentarlo.",
+  "Administrator approval was not granted. Choose Update to try again.": "No se ha obtenido la autorización del administrador. Seleccione Actualizar para reintentarlo.",
   "Animations": "Animaciones",
   "Automatic": "Automático",
   "Off": "Desactivado",

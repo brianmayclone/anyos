@@ -75,6 +75,7 @@ pub fn removable(config: &LxeConfig, app: &Entry) -> bool {
 
 pub struct Install {
     pub app: Entry,
+    pub update: bool,
     pub setup: bool,
     pub local: Option<String>,
 }
@@ -288,7 +289,7 @@ fn worker() {
     };
     let result = match *request {
         Job::Linux(request) => install(&request)
-            .map_err(|error| crate::reason::linux_install(error, request.local.is_some())),
+            .map_err(|error| crate::reason::linux_install(error, request.local.is_some(), request.update)),
         Job::LinuxRemove(app) => remove(&app),
         Job::Windows { product, remove } => windows(&product, remove),
         Job::Android { id, remove } => {

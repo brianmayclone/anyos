@@ -359,6 +359,7 @@
   "Linux package setup is incomplete. See Details and try installing again in the Store.": "Konfiguracja pakietu dla Linuksa jest niepełna. Zobacz szczegóły i ponów instalację w Sklepie.",
   "Administrator approval was not granted. Select the file again to retry.": "Nie uzyskano zgody administratora. Aby spróbować ponownie, wybierz plik jeszcze raz.",
   "Administrator approval was not granted. Choose Get to try again.": "Nie uzyskano zgody administratora. Wybierz „Pobierz”, aby spróbować ponownie.",
+  "Administrator approval was not granted. Choose Update to try again.": "Nie uzyskano zgody administratora. Wybierz „Uaktualnij”, aby spróbować ponownie.",
   "Animations": "Animacje",
   "Automatic": "Automatycznie",
   "Off": "Wył.",

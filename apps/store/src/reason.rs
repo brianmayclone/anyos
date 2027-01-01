@@ -6,27 +6,29 @@ pub const OFFLINE: &str = "Check your internet connection and try again.";
 
 pub const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
 
+const UPDATE_NOT_APPROVED: &str = "Administrator approval was not granted. Choose Update to try again.";
 const FILE_NOT_APPROVED: &str = "Administrator approval was not granted. Select the file again to retry.";
 pub const APPROVAL_MISSING: &str = "Administrator approval was not granted.";
 
 // LXE reports all unsuccessful approval requests with the same status.
 pub fn approval_missing(error: &str) -> bool {
-    matches!(error, NOT_APPROVED | FILE_NOT_APPROVED | APPROVAL_MISSING)
+    matches!(error, NOT_APPROVED | UPDATE_NOT_APPROVED | FILE_NOT_APPROVED | APPROVAL_MISSING)
 }
 
 #[test]
 fn approval_outcomes_keep_their_retry_action() {
-    assert!(approval_missing(linux_install(NOT_APPROVED, false)));
-    assert!(approval_missing(linux_install(NOT_APPROVED, true)));
+    assert!(approval_missing(linux_install(NOT_APPROVED, false, false)));
+    assert!(approval_missing(linux_install(NOT_APPROVED, true, false)));
     assert!(approval_missing(APPROVAL_MISSING));
-    assert_ne!(linux_install(NOT_APPROVED, true), NOT_APPROVED);
+    assert_ne!(linux_install(NOT_APPROVED, true, false), NOT_APPROVED);
     assert!(!approval_missing("Failed to remove"));
     assert!(!approval_missing("Installation cancelled"));
 }
 
-pub fn linux_install(error: &'static str, local_file: bool) -> &'static str {
+pub fn linux_install(error: &'static str, local_file: bool, update: bool) -> &'static str {
     match error {
         NOT_APPROVED if local_file => FILE_NOT_APPROVED,
+        NOT_APPROVED if update => UPDATE_NOT_APPROVED,
         _ => error,
     }
 }
