@@ -68,69 +68,80 @@ impl Movers {
         let march = a.step * (1.0 - 0.78 * alarm);
         let time = if down { 0.0 } else { a.clock };
         let scan = wave(time * 1.9) * (1.0 - march);
-        let n = if close { 28 } else { 16 };
-        let mut body: [Ring; 29] = [([0.; 3], 0., 0.); 29];
-        // The neck draws back to pay out the length needed to rise.
-        // Slow the bend at the head so the snout can keep its bearing.
+        let n = if close { 56 } else { 22 };
+        let mut body: [Ring; 57] = [([0.; 3], 0., 0.); 57];
+        // The first quarter draws back as the neck rises. Keep the rest
+        // pressed into the sand, sampling the actual floor along each S.
         for (i, ring) in body[..=n].iter_mut().enumerate() {
             let t = i as f32 / n as f32;
-            let neck = ease(1.0 - t / 0.46);
-            let z = -0.44 + 1.07 * t + 0.16 * alarm * neck;
-            let crawl = wave(10.0 * t - a.phase * 2.3);
-            let bask = wave(8.1 * t + 0.23 * wave(time * 0.9));
-            let x = (0.157 * bask + march * (0.115 * crawl - 0.157 * bask)) * (1.0 - 0.71 * neck)
-                + neck * scan * 0.037;
-            let width = (0.047 + 0.018 * ease(t * 4.0)) * (1.0 - 0.94 * ease((t - 0.55) / 0.48));
-            let high = width * 0.77 * a.breath;
-            let y = ground.at(x, z) + high + neck * (0.022 + 0.315 * alarm + 0.005 * scan);
+            let neck = ease(1.0 - t / 0.26);
+            let z = -0.69 + 1.49 * t + 0.126 * alarm * neck;
+            let bend = wave(14.6 * t - a.phase * 2.3 + 0.1 * wave(time * 0.9));
+            let x = bend * (0.13 - 0.014 * march) * ease(t * 4.0)
+                + neck * scan * 0.031;
+            let width = (0.019 + 0.012 * ease(t * 4.0)) * (1.0 - 0.77 * ease((t - 0.60) / 0.40));
+            let high = width * 0.91 * a.breath;
+            let y = ground.at(x, z) + high * 0.83 + neck * (0.011 + 0.277 * alarm + 0.003 * scan);
             *ring = ([x, y, z], width, high);
         }
         self.tube(on, &body[..=n], FUR, 0.0);
-        // Dark saddle scales stagger down the back, edged with pale flecks.
         if close {
-            for i in 1..n - 2 {
+            let fine = Stand { sides: 6, ..*on };
+            // Saddle diamonds follow the spine. Their centres sit inside
+            // the skin so the pattern reads as scales even at a tight turn.
+            for i in (2..n - 4).step_by(2) {
                 let (p, width, high) = body[i];
                 let axis = normalize(sub(body[i + 1].0, body[i - 1].0));
-                let up = normalize(cross(axis, [1., 0., 0.]));
-                let right = cross(up, axis);
-                let side = if i % 2 == 0 { -1.0 } else { 1.0 };
-                let centre = add(p, add(scale(up, high * 0.87), scale(right, width * side * 0.20)));
-                let r = 0.46 * width;
-                self.tube(on, &[
-                    (sub(centre, scale(axis, 0.020)), r * 0.35, 0.004),
-                    (centre, r, 0.011),
-                    (add(centre, scale(axis, 0.020)), r * 0.27, 0.004),
+                let right = normalize(cross([0., 1., 0.], axis));
+                let up = cross(axis, right);
+                let centre = add(p, scale(up, high * 0.84));
+                let end = scale(axis, 0.84 * width);
+                self.tube(&fine, &[
+                    (sub(centre, end), 0.002, 0.004),
+                    (centre, width * 0.75, high * 0.24),
+                    (add(centre, end), 0.002, 0.004),
                 ], HAIR, 0.0);
-                if on.sides >= 12 && i % 2 == 0 {
+                if on.sides >= 12 {
                     for sign in [-1., 1.] {
-                        let spot = add(p, add(scale(right, sign * width * 0.81), scale(up, high * 0.51)));
-                        self.bead(on, spot, [0.009, 0.008, 0.013], block::SANDSTONE);
+                        let spot = add(p, add(scale(right, sign * width * 0.80), scale(up, high * 0.50)));
+                        self.bead(&fine, spot, [0.005, 0.005, 0.008], block::SANDSTONE);
                     }
                 }
+            }
+            // Interlocking horn segments taper to a blunt button.
+            let end = body[n].0;
+            let axis = normalize(sub(end, body[n - 1].0));
+            for i in 0..5 {
+                let mut at = add(end, scale(axis, 0.008 + i as f32 * 0.012));
+                let r = 0.013 - i as f32 * 0.0014;
+                at[1] = ground.at(at[0], at[2]) + r;
+                self.bead(&fine, at, [r, r, 0.009], block::SANDSTONE);
             }
         }
         let head = body[0].0;
         let pitch = (ground.at(head[0], head[2] - 0.13) - ground.at(head[0], head[2])).clamp(-0.09, 0.09);
         let at = |x, y, z| add(head, [x, y - z * pitch * (1.0 - alarm) / 0.13, z]);
         self.tube(on, &[
-            (at(0., 0., 0.025), 0.041, 0.032),
-            (at(0., 0.010, -0.032), 0.077, 0.047),
-            (at(0., 0.009, -0.082), 0.059, 0.043),
-            (at(0., 0., -0.125), 0.037, 0.028),
-            (at(0., -0.004, -0.139), 0.020, 0.018),
+            (at(0., 0., 0.022), 0.018, 0.018),
+            (at(0., 0.005, -0.008), 0.058, 0.024),
+            (at(0., 0.005, -0.030), 0.052, 0.028),
+            (at(0., 0.004, -0.096), 0.027, 0.018),
+            (at(0., 0., -0.116), 0.016, 0.012),
         ], FUR, 0.0);
         if !close { return; }
-        self.tube(on, &[(at(0., -0.019, -0.046), 0.064, 0.018),
-            (at(0., -0.017, -0.119), 0.037, 0.012)], block::SANDSTONE, 0.0);
+        self.tube(on, &[(at(0., -0.013, -0.015), 0.049, 0.012),
+            (at(0., -0.012, -0.109), 0.018, 0.008)], block::SANDSTONE, 0.0);
         for side in [-1.0f32, 1.0] {
-            self.bead(on, at(side * 0.056, 0.025, -0.080), [0.012, 0.014, 0.014], YELLOW);
-            self.bead(on, at(side * 0.066, 0.026, -0.084), [0.005, 0.010, 0.004], DARK);
-            self.bead(on, at(side * 0.028, 0.014, -0.130), [0.004; 3], DARK);
+            self.tube(on, &[(at(side * 0.055, 0.004, -0.010), 0.003, 0.008),
+                (at(side * 0.037, 0.013, -0.062), 0.003, 0.004)], HAIR, 0.0);
+            self.bead(on, at(side * 0.034, 0.015, -0.066), [0.009, 0.009, 0.011], YELLOW);
+            self.bead(on, at(side * 0.041, 0.016, -0.068), [0.004, 0.007, 0.003], DARK);
+            self.bead(on, at(side * 0.018, 0.011, -0.101), [0.003; 3], DARK);
         }
         let taste = ease((wave(time * 3.2) - 0.72) * 4.0);
         if taste > 0.08 && !down {
-            let tip = at(0., -0.010 + 0.008 * wave(time * 27.0), -0.132 - 0.054 * taste);
-            self.tube(on, &[(at(0., -0.008, -0.124), 0.005, 0.003), (tip, 0.003, 0.002)], RED, 0.0);
+            let tip = at(0., -0.010 + 0.008 * wave(time * 27.0), -0.113 - 0.054 * taste);
+            self.tube(on, &[(at(0., -0.008, -0.102), 0.005, 0.003), (tip, 0.003, 0.002)], RED, 0.0);
             for side in [-1.0f32, 1.0] {
                 let fork = add(tip, scale([side * 0.012, 0.003, -0.026], taste));
                 self.tube(on, &[(tip, 0.003, 0.002), (fork, 0.001, 0.001)], RED, 0.0);
@@ -185,7 +196,7 @@ impl Movers {
                 let x = side * ([0.185, 0.226, 0.222, 0.183][i] - 0.020 * lift);
                 let toe = z * 1.94 + stride;
                 let mut site = plane.apply([x, 0., toe]);
-                site[1] = ground.at(site[0], site[2]) + 0.004 + lift * 0.048;
+                site[1] = ground.at(site[0], site[2]) - 0.008 + lift * 0.048;
                 let foot = plane.0.map(|axis| dot(site, axis));
                 let hip = [side * 0.055, y, z];
                 let knee = [x * 0.62, y + 0.043 + 0.019 * lift + 0.48 * foot[1], z * 1.31 + stride * 0.38];
@@ -252,7 +263,7 @@ impl Movers {
 #[test]
 fn warning_raises_the_silhouette_and_distance_reduces_the_mesh() {
     for (species, half, reach, height) in [
-        (Species::Snake, 0.29, 0.68, 0.48),
+        (Species::Snake, 0.29, 0.93, 0.48),
         (Species::Scorpion, 0.25, 0.34, 0.36),
     ] {
         let mut c = Creature::shown(2, species, [0.; 3]);
@@ -280,5 +291,29 @@ fn warning_raises_the_silhouette_and_distance_reduces_the_mesh() {
         m.vertices.clear();
         m.beast(&c, 400);
         assert!(!m.vertices.is_empty() && m.vertices.len() * 3 < near);
+    }
+}
+
+#[test]
+fn the_belly_stays_on_the_sand_behind_the_lifted_neck() {
+    let mut c = Creature::shown(2, Species::Snake, [0.; 3]);
+    c.farm.genes.female = true;
+    c.grounded = true;
+    let mut m = Movers::default();
+    for step in 0..12 {
+        c.nature.rears = step >= 6;
+        c.stride = step as f32 * 0.13;
+        c.still = if c.nature.rears { 1.0 } else { 0.0 };
+        m.vertices.clear();
+        m.beast(&c, 200 * step);
+        // Inspect the actual triangles in ten slices, excluding head and neck.
+        let mut lowest = [1.0f32; 10];
+        for v in m.vertices.chunks_exact(crate::mesh::FLOATS_PER_VERTEX) {
+            if (-0.25..0.75).contains(&v[2]) {
+                let i = (((v[2] + 0.25) * 10.) as usize).min(9);
+                lowest[i] = lowest[i].min(v[1]);
+            }
+        }
+        assert!(lowest.iter().all(|&y| (-0.011..0.003).contains(&y)), "{lowest:?}");
     }
 }

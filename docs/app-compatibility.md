@@ -1079,7 +1079,7 @@ The [AirSim Windows captures](wxe/directx.md#airsim-blocks-on-win64-1990) used b
 python3 tests/compat/airsim_frames.py frames.csv --expected-frames 1500 --warmup 500 --render-log verify.log
 ```
 
-**Forger pike (#2303)** · All 30 [angling host tests](../tests/graphics/forger_angling.rs) passed, including seven pike cases for deep open water, pursuit up to the surface, bait and hook protection, the quiet cove boundary, obstacles and replacement cover. This checks simulation, not rendered waves.
+**Forger pike (#2303)** · All 30 [angling host tests](../tests/graphics/forger_angling.rs) passed, including seven pike cases for deep open water, pursuit up to the surface, bait and hook protection, the quiet cove boundary, obstacles and replacement cover. [Mesh tests](../tests/graphics/forger_clearance.rs) also check the width of a diving pike at three distances and snake belly contact in twelve poses on level ground. Rendered waves need a separate check.
 
 **Forger desert wildlife (#2303)** · [Life](../tests/graphics/forger_life.rs), [geometry](../tests/graphics/forger_clearance.rs), [network](../tests/graphics/forger_net.rs) and [save](../tests/graphics/forger_saves.rs) host tests cover warning poses, player changes, peaceful play, habitat boundaries, mixed animal lists, rejection of protocol 46, and the optional recovery timer across a save and reload. Hosts and guests use protocol 47. The save format stays at version 3. Sound playback and real network timing need separate checks.
 

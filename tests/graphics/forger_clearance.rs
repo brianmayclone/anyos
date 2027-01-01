@@ -3,6 +3,8 @@
 //! Add --cfg before to measure the old poses on a tree without make_room.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../libs/libforger/src/angling.rs"]
+mod angling;
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/land.rs"]
@@ -43,6 +45,29 @@ mod render {
     mod sleepers;
     mod spider;
     mod wildlife;
+    mod tackle;
+
+    #[test]
+    fn pike_turn_upwards_without_losing_their_width() {
+        use crate::angling::fish::{Fish, Kind};
+        let mut mesh = movers::Movers::default();
+        let mut fish = Fish::new(1, Kind::Pike, 4.0, [0.; 3]);
+        let mut counts = Vec::new();
+        for distance in [2., 9., 16.] {
+            mesh.eye = [0., 0., distance];
+            for dy in [-1., 1.] {
+                fish.ahead = [if dy < 0. { 1e-8 } else { 0. }, dy, 0.];
+                mesh.vertices.clear();
+                mesh.fish(&fish);
+                assert!(mesh.vertices.iter().all(|n| n.is_finite()));
+                for axis in [0, 2] {
+                    assert!(mesh.vertices.chunks_exact(10).any(|p| p[axis].abs() > 0.03));
+                }
+            }
+            counts.push(mesh.vertices.len());
+        }
+        assert!(counts[0] > counts[1] && counts[1] > counts[2], "{counts:?}");
+    }
 
     // Keep the real skin and foot animation. No gear, loads or floating hearts.
     pub mod movers {
@@ -57,6 +82,9 @@ mod render {
             pub(super) bench: Option<crate::land::cove::Cove>,
         }
         impl Movers {
+            pub fn vertex(&mut self, p: V3, uv: [f32; 2], light: f32, n: V3, through: f32) {
+                self.vertices.extend_from_slice(&[p[0], p[1], p[2], uv[0], uv[1], light, n[0], n[1], n[2], through]);
+            }
             pub fn cuboid(&mut self, _: V3, _: &Turn, _: V3, _: crate::block::Id, _: f32, _: u8) {
                 unreachable!()
             }
@@ -73,11 +101,15 @@ mod render {
 // Unused player, bed and rope paths in the same rendering modules.
 mod mesh {
     pub const FLOATS_PER_VERTEX: usize = 10;
+    pub fn beam(_: &mut Vec<f32>, _: crate::math::V3, _: crate::math::V3, _: f32, _: f32, _: crate::block::Id) {
+        unreachable!()
+    }
     pub fn rope(_: &mut Vec<f32>, _: crate::math::V3, _: crate::math::V3) {
         unreachable!()
     }
 }
 mod sim {
+    pub mod pair { pub const RESTS: u32 = u32::MAX; }
     pub mod beds {
         #[derive(Clone, Copy)]
         pub struct Berth {
