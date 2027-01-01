@@ -4,7 +4,8 @@
 [copy failures and single-version operations](../tests/file_versions.rs), [preview pages](../tests/version_page.rs)
 and [command arguments](../bin/versions/src/command.rs). The filesystem tests use simulated calls.
 Opening a version in Finder reads text or hex pages. Saving a copy requires a free name on the home exFAT volume.
-Restore requires the file owner or root. Guest verification with file versions enabled is pending.
+Restore requires the file owner or root. A simulated busy restore returns status 3 so Finder can ask
+the user to close the file and retry. Guest verification with file versions enabled is pending.
 
 The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals. A [separate check on a fresh 0.6.10007 installation](everyday-80.md#stichprobe-auf-frischer-installation-0610007) covered twelve applications. The [in-place update to 0.6.10009](everyday-80.md#nachtest-auf-derselben-installation) preserved the Blender scene. Geany and Inkscape worked after the next Linux package installation.
 **Windows console commands** · On an offline development guest with a personal account, [ten command utilities](wxe/console-utilities.md) passed their PE32 and PE32+ probes. These covered literal search, file copies, local queries, choice defaults and termination of a test child. Both command processors also ran the full batch regression with the expected status 42. (#3160, #3165)

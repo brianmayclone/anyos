@@ -67,6 +67,7 @@ pub fn show(path: &str) {
     win.add(&grid);
     let rows = Rc::new(rows);
     let active = Rc::new(Cell::new(true));
+    let pending = Rc::new(Cell::new(false));
     // The properties window can outlive a change of ownership. Check
     // again when opening the list. The system enforces access at restore.
     let uid = process::getuid() as u32;
@@ -85,8 +86,13 @@ pub fn show(path: &str) {
         let path = String::from(path);
         let rows = rows.clone();
         let active = active.clone();
+        let pending = pending.clone();
         button.on_click(move |_| {
-            let Some(row) = rows.get(grid.selected_row() as usize) else {
+            if pending.get() {
+                return;
+            }
+            let selected = grid.selected_row();
+            let Some(row) = rows.get(selected as usize) else {
                 return;
             };
             let id = row.id;
@@ -99,6 +105,7 @@ pub fn show(path: &str) {
                         start(
                             format!("versions save {} {id} {}", quoted(&path), quoted(&target)),
                             "Could not save the copy.",
+                            |_| {},
                         );
                     }
                 }
@@ -120,6 +127,7 @@ pub fn show(path: &str) {
                 };
                 let line = format!("versions {action} {} {id}", quoted(&path));
                 let active = active.clone();
+                let pending = pending.clone();
                 ui::MessageBox::question(
                     &win,
                     i18n::t("Versions"),
@@ -133,10 +141,24 @@ pub fn show(path: &str) {
                     i18n::t(label),
                     i == 3,
                     move |yes| {
-                        if yes && active.get() && start(line.clone(), failure) {
-                            active.set(false);
-                            win.destroy();
+                        if !yes || !active.get() || pending.get() {
+                            return;
                         }
+                        let alive = active.clone();
+                        let running = pending.clone();
+                        pending.set(start(line.clone(), failure, move |status| {
+                            running.set(false);
+                            if !alive.get() {
+                                return;
+                            }
+                            if status == 0 {
+                                alive.set(false);
+                                win.destroy();
+                            } else {
+                                // A retry must still refer to the confirmed version.
+                                grid.set_selected_row(selected);
+                            }
+                        }));
                     },
                 );
             }
@@ -148,7 +170,7 @@ pub fn show(path: &str) {
 
 // A restore or a copy may take a long time. Poll the child independently
 // of the lifetime of the properties window.
-fn start(line: String, failure: &'static str) -> bool {
+fn start(line: String, failure: &'static str, mut done: impl FnMut(u32) + 'static) -> bool {
     if line.len() >= process::ARGS_MAX || line.contains('\0') {
         warn(failure);
         return false;
@@ -166,8 +188,11 @@ fn start(line: String, failure: &'static str) -> bool {
             return;
         }
         ui::kill_timer(handle.get());
+        done(status);
         if status == 0 {
             refresh_current();
+        } else if status == versions::RESTORE_BUSY_EXIT {
+            warn(versions::RESTORE_BUSY);
         } else {
             warn(failure);
         }

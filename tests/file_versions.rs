@@ -46,6 +46,8 @@ enum Failure {
     Folder,
     CloseOutput,
     OtherVolume,
+    Busy,
+    Denied,
 }
 
 #[derive(Default)]
@@ -149,7 +151,11 @@ mod fs {
                 assert!(s.flushed && !s.input_open && !s.output_open);
                 assert_eq!(s.part.take().unwrap(), s.data);
                 s.calls.push("restore");
-                0
+                match s.fail {
+                    Failure::Busy => (-16i32) as u32,
+                    Failure::Denied => (-13i32) as u32,
+                    _ => 0,
+                }
             }
             _ => panic!("unexpected operation {op}"),
         })
@@ -438,5 +444,24 @@ fn failed_restore_copy_never_requests_replacement() {
             assert_eq!(s.calls, ["open"]);
             assert!(!s.input_open && !s.output_open);
         });
+    }
+}
+
+#[test]
+fn only_busy_restore_asks_to_close_the_file() {
+    for (fail, expected) in [
+        (Failure::Busy, (3, versions::RESTORE_BUSY)),
+        (Failure::Denied, (1, "Could not restore the file version.")),
+    ] {
+        with(|s| {
+            *s = Store {
+                fail,
+                data: b"old".to_vec(),
+                ..Store::default()
+            }
+        });
+        let error = versions::restore(SOURCE, ID).unwrap_err();
+        assert_eq!(error.report(), expected);
+        with(|s| assert_eq!(s.calls, ["open", "restore"]));
     }
 }

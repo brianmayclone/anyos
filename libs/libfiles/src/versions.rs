@@ -37,9 +37,42 @@ pub fn open(path: &str, id: u64) -> Result<fs::File> {
     api::open(path, id).map_err(|_| READ)
 }
 
-pub fn restore(path: &str, id: u64) -> Result<()> {
+/// Finder waits for the versions command. Keep the retryable failure
+/// distinct from a generic error (1) and invalid arguments (2).
+pub const RESTORE_BUSY_EXIT: u32 = 3;
+pub const RESTORE_BUSY: &str = "The file is in use. Close it and try restoring again.";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    RestoreBusy,
+    Other(&'static str),
+}
+
+impl From<&'static str> for Failure {
+    fn from(message: &'static str) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl Failure {
+    pub fn report(self) -> (u32, &'static str) {
+        match self {
+            Self::RestoreBusy => (RESTORE_BUSY_EXIT, RESTORE_BUSY),
+            Self::Other(message) => (1, message),
+        }
+    }
+}
+
+pub fn restore(path: &str, id: u64) -> core::result::Result<(), Failure> {
     check(path, id)?;
-    api::restore(path, id).map_err(|_| "Could not restore the file version.")
+    api::restore(path, id).map_err(|error| {
+        if error == anyos_std::error::Error::from_errno(16) {
+            // EBUSY
+            Failure::RestoreBusy
+        } else {
+            Failure::Other("Could not restore the file version.")
+        }
+    })
 }
 
 pub fn delete(path: &str, id: u64) -> Result<()> {

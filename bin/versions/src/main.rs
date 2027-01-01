@@ -42,7 +42,7 @@ fn stream(fd: u32) -> Result<(), &'static str> {
     }
 }
 
-fn run(command: Command<'_>) -> Result<(), &'static str> {
+fn run(command: Command<'_>) -> Result<(), versions::Failure> {
     match command {
         Command::Help => anyos_std::println!("{}", HELP),
         Command::List(path) => {
@@ -54,11 +54,11 @@ fn run(command: Command<'_>) -> Result<(), &'static str> {
         }
         Command::Cat(path, id) => {
             let file = versions::open(path, id)?;
-            return stream(file.fd());
+            stream(file.fd())?;
         }
         Command::Restore(path, id) => return versions::restore(path, id),
-        Command::Delete(path, id) => return versions::delete(path, id),
-        Command::Save(path, id, target) => return versions::save(path, id, target),
+        Command::Delete(path, id) => versions::delete(path, id)?,
+        Command::Save(path, id, target) => versions::save(path, id, target)?,
     }
     Ok(())
 }
@@ -71,8 +71,10 @@ fn main() -> u32 {
         return 2;
     };
     if let Err(error) = run(command) {
-        anyos_std::eprintln!("versions: {}", error);
-        return 1;
+        let (code, message) = error.report();
+        anyos_std::i18n::init();
+        anyos_std::eprintln!("versions: {}", anyos_std::i18n::t(message));
+        return code;
     }
     0
 }
