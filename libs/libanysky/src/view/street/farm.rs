@@ -131,6 +131,18 @@ fn long(line: &[[f32; 2]]) -> f32 {
 }
 
 impl Tractor {
+    /// Keep field work and the turn off the road in sync with a longer drive.
+    pub(super) fn divert(&mut self, path: Rc<Path>, changes: &[works::Change]) {
+        if let Some(leg) = &mut self.leg {
+            leg.path = path;
+            for post in [&mut leg.leaves, &mut leg.halt, &mut leg.rows] {
+                if post.is_finite() {
+                    *post = works::moved_step((*post / GAP + 0.5) as usize, changes) as f32 * GAP;
+                }
+            }
+        }
+    }
+
     /// On foot one may be on its fields, but not in its way.
     pub fn claims(&self, acre: u16) -> bool {
         self.claims.contains(&acre)
@@ -371,7 +383,7 @@ impl Street {
             if !self.empty(world, &acres, &path, 0.0, until, brave) {
                 continue;
             }
-            self.ids = if self.ids >= CROWD - 1 { 1 } else { self.ids + 1 };
+            self.ids = if self.ids >= WORKS - 1 { 1 } else { self.ids + 1 };
             let mut m = Mover::new(who, self.ids, TRACTOR);
             (m.pace, m.roll, m.at) = (DRIVE, roll, at);
             m.halt = (!goes).then_some(leg_halt(&self.tractors[i]));

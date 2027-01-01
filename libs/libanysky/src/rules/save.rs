@@ -30,7 +30,11 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 11;
+pub const VERSION: u16 = 13;
+/// Grades of voltage, each with its own masts and its own research.
+const VOLTAGES: u16 = 12;
+/// Roads over steam mains, the first masts, and carts that remember their way.
+const INFRASTRUCTURE: u16 = 11;
 /// Without seasons, crops, repairs, the telescope and the newspaper.
 const PRE_SEASONS: u16 = 9;
 /// Without the railway, and without other isles.
@@ -49,13 +53,14 @@ const UNPUNCHED: u16 = 7;
 /// Houses became better at once.
 const HASTY: u16 = 8;
 /// All ground at one height.
-const LEVEL: u16 = 10;
+const LEVEL: u16 = 12;
 /// Goods, needs, kinds, topics and places there were at that time.
 const OLD: [usize; 5] = [15, 5, 25, 15, 1];
 const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
 const FOURTH: [usize; 5] = [25, 9, 49, 28, 9];
 const NINTH: [usize; 5] = [25, 9, 63, 30, 9];
 const TENTH: [usize; 5] = [29, 9, 64, 30, 9];
+const TWELFTH: [usize; 5] = [29, 9, 64, 33, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -182,7 +187,21 @@ fn write_isle(o: &mut Out, w: &World) {
             Top::Rail => 10,
             Top::Crossing => if f.paved { 13 } else { 11 },
         };
-        o.0.push(ground | top << 2 | f.above << 6);
+        let lines = (f.above & (island::CABLE | island::PIPE)) << 6;
+        let extra = match f.above & !(island::PIPE | island::CABLE) {
+            0 => 0,
+            island::BURIED => 2,
+            island::PYLON => 3,
+            flags if flags & island::LEGACY != 0 => 1,
+            flags => 4 + u8::from(flags & island::HIGH != 0) + 2 * u8::from(flags & island::STATION != 0),
+        };
+        if extra == 0 {
+            o.0.push(ground | top << 2 | lines);
+        } else {
+            // Top code 14 carries one extra byte on fields with new infrastructure.
+            o.0.push(ground | 14 << 2 | lines);
+            o.0.push(top | extra << 4);
+        }
         if (2..10).contains(&top) {
             o.good(f.item.map(|t| (t.good, u16::from(t.stuck) | u16::from(t.from) << 1)));
             o.num(f.item.map_or(0, |t| t.since));
@@ -237,6 +256,11 @@ fn write_isle(o: &mut Out, w: &World) {
             o.good(c.load);
             o.num(c.since);
             o.num(c.until);
+            o.num(c.route.len() as u64);
+            for &field in &c.route {
+                o.num(u64::from(field));
+            }
+            o.num(c.waiting.map_or(0, |k| 1 + k as u64));
         }
         o.num(u64::from(b.charge));
         o.num(u64::from(b.paused));
@@ -387,7 +411,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version <= LEVEL { TENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version <= LEVEL { TWELFTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -570,7 +594,29 @@ fn read_fields(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     for f in w.fields.iter_mut() {
         let (&b, rest) = i.0.split_first()?;
         i.0 = rest;
-        let top = b >> 2 & 15;
+        let mut top = b >> 2 & 15;
+        let mut above = b >> 6;
+        if top == 14 && version >= INFRASTRUCTURE {
+            let (&extra, rest) = i.0.split_first()?;
+            i.0 = rest;
+            top = extra & 15;
+            match extra >> 4 {
+                code if top == 0 && above == island::CABLE && b & 3 != 3 => {
+                    if version < VOLTAGES && code != 1 { return None; }
+                    above |= match code {
+                        1 => island::PYLON | island::LEGACY,
+                        3 => island::PYLON,
+                        4 => island::PYLON | island::MEDIUM,
+                        5 => island::PYLON | island::HIGH,
+                        6 => island::STATION | island::MEDIUM,
+                        7 => island::STATION | island::HIGH,
+                        _ => return None,
+                    };
+                }
+                2 if matches!(top, 1 | 11 | 12 | 13) && above & island::PIPE != 0 => above |= island::BURIED,
+                _ => return None,
+            }
+        }
         *f = island::Field {
             ground: [Ground::Sky, Ground::Rock, Ground::Deck, Ground::Water][(b & 3) as usize],
             top: match top {
@@ -582,7 +628,7 @@ fn read_fields(i: &mut In, w: &mut World, version: u16) -> Option<()> {
                 11 | 13 => Top::Crossing,
                 _ => return None,
             },
-            above: b >> 6,
+            above,
             paved: top >= 12,
             ..island::Field::default()
         };
@@ -678,7 +724,16 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             let trip = [Trip::Idle, Trip::Out, Trip::Back][i.upto(2)? as usize];
             let (other, load) = (i.small(65535)?, i.load()?);
             let (since, until) = (i.upto(w.now)?, i.upto(LATEST)?);
-            b.carts.push(Cart { trip, other, load, since, until });
+            let mut cart = Cart { trip, other, load, since, until, ..Cart::default() };
+            if version >= INFRASTRUCTURE {
+                let fields = w.fields.len() as u64;
+                let length = i.upto(i.0.len() as u64)?;
+                for _ in 0..length {
+                    cart.route.push(i.small(fields - 1)?);
+                }
+                cart.waiting = (i.upto(length)? as usize).checked_sub(1);
+            }
+            b.carts.push(cart);
         }
         if version > SINGLE {
             b.charge = {

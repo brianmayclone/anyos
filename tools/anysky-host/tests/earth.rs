@@ -357,8 +357,8 @@ fn a_weir_makes_a_lake_and_gives_it_back() {
     assert_eq!(c.fields.iter().filter(|f| f.ground == Ground::Water).count(), before);
 }
 
-#[test]
-fn a_pumped_lake_bridges_a_calm() {
+/// The lake stores power, with and without a transformer in the net.
+fn lake(station: bool) {
     let mut w = stepped();
     build(&mut w, Kind::Weir, 10, -5);
     // It touches the water above and below the step.
@@ -372,6 +372,13 @@ fn a_pumped_lake_bridges_a_calm() {
     }
     for y in -3..0 {
         let _ = w.run(Command::Cable { x: M + 6, y: M + y });
+    }
+    if station {
+        // Any station counts its losses on the way to every store.
+        let house = build(&mut w, Kind::House, -12, -12);
+        let home = w.buildings[usize::from(house)].as_mut().unwrap();
+        (home.level, home.people) = (3, 16);
+        w.run(Command::Substation { x: M + 5, y: M - 2, voltage: libanysky::rules::island::MEDIUM }).unwrap();
     }
     let (mut most, mut dark) = (0, 0);
     for _ in 0..720 {
@@ -388,6 +395,14 @@ fn a_pumped_lake_bridges_a_calm() {
     assert!(dark > 0);
     let c = copy(&mut w);
     assert_eq!(c.building(screw).unwrap().charge, w.building(screw).unwrap().charge);
+}
+#[test]
+fn a_pumped_lake_bridges_a_calm() {
+    lake(false);
+}
+#[test]
+fn a_lake_also_feeds_a_net_with_a_station() {
+    lake(true);
 }
 
 #[test]

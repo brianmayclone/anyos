@@ -16,7 +16,7 @@ use crate::rules::mood::Lack;
 use crate::rules::goods;
 use crate::rules::lotse::LIST;
 use crate::rules::pleas::WISHES;
-use crate::rules::island::{Ground, Top, CABLE, PIPE};
+use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, STATION};
 use crate::rules::land::{Lie, BASE};
 use crate::rules::research::TOPICS;
 use crate::rules::sites::Site;
@@ -310,7 +310,12 @@ impl Session {
                 let f = w.field(x, y);
                 let free = f.ground != Ground::Sky && f.building == 0;
                 let crosses = matches!((tool, f.top), (Tool::Rail, Top::Road) | (Tool::Road, Top::Rail));
-                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || ((f.top == Top::Free || crosses) && !matches!(w.lie(x, y), Lie::Rough | Lie::Cliff)));
+                let fits = match tool {
+                    Tool::Mast(v) | Tool::Substation(v) => w.grid_cost(x, y, v, matches!(tool, Tool::Substation(_))).is_ok_and(|cost| w.crowns >= cost),
+                    Tool::SteamRoad => w.steam_road_price(x, y).is_ok_and(|cost| w.crowns >= cost),
+                    _ => open(tool) && free && f.above & (PYLON | STATION) == 0 &&
+                        (matches!(tool, Tool::Pipe | Tool::Cable) || ((f.top == Top::Free || crosses) && !matches!(w.lie(x, y), Lie::Rough | Lie::Cliff))),
+                };
                 Ghost { kind: None, at, size: [1, 1], turn: 0, level: BASE, fits, marks: Vec::new() }
             }
         })
@@ -559,6 +564,9 @@ impl Session {
     /// complain.
     fn touch(&mut self, tool: Tool, [x, y]: [i32; 2], to: Option<u8>) {
         let command = match tool {
+            Tool::SteamRoad => Command::SteamRoad { x, y },
+            Tool::Mast(voltage) => Command::Mast { x, y, voltage },
+            Tool::Substation(voltage) => Command::Substation { x, y, voltage },
             Tool::Road => Command::Road { x, y },
             Tool::Belt => Command::Belt { x, y, to: to.unwrap_or(self.turn) },
             Tool::Pipe => Command::Pipe { x, y },
@@ -571,6 +579,7 @@ impl Session {
         // Lines often begin where another one ends.
         let f = self.world.field(x, y);
         let there = match tool {
+            Tool::SteamRoad => f.above & BURIED != 0,
             Tool::Road => f.top.road(),
             Tool::Rail => f.top.rail(),
             Tool::Pipe => f.above & PIPE != 0,
@@ -714,6 +723,23 @@ impl Session {
         }
         let mut spots = Vec::new();
         if !self.bare {
+            if let (Some(Tool::Mast(voltage)), None) = (self.tool, self.window) {
+                if let Some(g) = ghost.as_ref().filter(|g| g.fits) {
+                    let [x, y] = g.at;
+                    let project = |a, b, h| self.cam.screen([a as f32 + 0.5, h + self.world.plane(a, b)[0], b as f32 + 0.5]);
+                    let height = crate::view::ground::pylons::wire_height(voltage);
+                    if let Some(head) = project(x, y, height) {
+                        if let Some(foot) = project(x, y, 0.0) {
+                            plates.line(foot, head, self.scale, GOLD);
+                        }
+                        for [a, b] in self.world.spans_at(x, y, voltage) {
+                            if let Some(other) = project(a, b, height) {
+                                plates.line(head, other, 1.5 * self.scale, GOLD);
+                            }
+                        }
+                    }
+                }
+            }
             let begin = plates.v.len();
             super::panels::draw(self, &self.painter.letters, &mut plates, &mut spots);
             if let Some(v) = &self.voyage {

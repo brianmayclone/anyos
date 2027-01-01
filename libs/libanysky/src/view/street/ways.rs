@@ -42,7 +42,7 @@ pub(super) const FAR: u16 = u16::MAX;
 /// How many fields of road it is from everywhere to here.
 pub(super) fn flood(world: &World, here: [i32; 2], most: u16) -> Vec<u16> {
     let mut far = vec![FAR; (SIDE * SIDE) as usize];
-    if !inside(here[0], here[1]) || !road(world, here) {
+    if !inside(here[0], here[1]) || !road(world, here) || world.road_closed(here[0], here[1]) {
         return far;
     }
     far[index(here[0], here[1])] = 1;
@@ -51,9 +51,9 @@ pub(super) fn flood(world: &World, here: [i32; 2], most: u16) -> Vec<u16> {
     while let Some(&[x, y]) = list.get(i) {
         i += 1;
         let next = far[index(x, y)] + 1;
-        for d in AROUND {
-            let f = [x + d[0], y + d[1]];
-            if next <= most && inside(f[0], f[1]) && road(world, f) && far[index(f[0], f[1])] == FAR {
+        for side in 0..4u8 {
+            let f = World::neighbour(x, y, side);
+            if next <= most && inside(f[0], f[1]) && road(world, f) && world.joins(x, y, side) && far[index(f[0], f[1])] == FAR && !world.road_closed(f[0], f[1]) {
                 far[index(f[0], f[1])] = next;
                 list.push(f);
             }
@@ -72,7 +72,7 @@ pub(super) fn route(world: &World, far: &[u16], from: [i32; 2]) -> Option<Vec<[i
     let (mut way, mut old) = (vec![from], 0);
     while left > 1 {
         let [x, y] = way[way.len() - 1];
-        let side = (0..4).map(|k| (old + k) % 4).find(|k| at([x + AROUND[*k][0], y + AROUND[*k][1]]) == left - 1)?;
+        let side = (0..4).map(|k| (old + k) % 4).find(|k| at([x + AROUND[*k][0], y + AROUND[*k][1]]) == left - 1 && world.joins(x, y, *k as u8))?;
         way.push([x + AROUND[side][0], y + AROUND[side][1]]);
         (old, left) = (side, left - 1);
     }

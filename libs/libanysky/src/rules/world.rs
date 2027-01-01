@@ -255,7 +255,7 @@ impl World {
                 f.top = island::Top::Road;
             }
         }
-        w.at(5000, Event::Weather);
+        w.at(super::maintenance::INTERVAL, Event::Weather);
         w.at(60_000, Event::Minute);
         w.at(super::lotse::EVERY, Event::Think);
         w.lay_out();
@@ -364,12 +364,12 @@ impl World {
     pub(super) fn lay_out(&mut self) {
         self.changed = self.changed.wrapping_add(1);
         self.share_fields();
-        self.find_ways();
         self.find_lines();
         self.find_nets();
         self.share_falls();
         self.share_lakes();
         self.maintenance_lines();
+        self.find_ways();
         self.count_hands();
         self.share_energy();
         for n in 0..self.buildings.len() as u16 {
@@ -456,7 +456,7 @@ impl World {
                 self.wake_around(n);
             }
         }
-        self.at(self.now + 5000, Event::Weather);
+        self.at(self.now + super::maintenance::INTERVAL, Event::Weather);
     }
 
     fn minute(&mut self) {

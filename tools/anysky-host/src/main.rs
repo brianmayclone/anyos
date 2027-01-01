@@ -227,6 +227,12 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "tool" => {
                 let tool = match word(1) {
                     "Road" => Tool::Road,
+                    "SteamRoad" => Tool::SteamRoad,
+                    "Pylon" | "HighPylon" => Tool::Mast(libanysky::rules::island::HIGH),
+                    "LowPylon" => Tool::Mast(0),
+                    "MediumPylon" => Tool::Mast(libanysky::rules::island::MEDIUM),
+                    "MediumStation" => Tool::Substation(libanysky::rules::island::MEDIUM),
+                    "HighStation" => Tool::Substation(libanysky::rules::island::HIGH),
                     "Belt" => Tool::Belt,
                     "Splitter" => Tool::Splitter,
                     "Pipe" => Tool::Pipe,

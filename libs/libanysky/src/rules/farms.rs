@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use super::island::{place, Field};
+use super::island::place;
 use super::kinds::Kind;
 use super::mood::apart;
 use super::world::World;
@@ -49,8 +49,10 @@ impl World {
     /// The nearest field of road that this roller has not made hard yet.
     pub fn next_to_pave(&self, shed: u16) -> Option<usize> {
         let b = self.building(shed)?;
-        let rough = |f: &Field| f.top.road() && !f.paved;
-        self.fields.iter().enumerate().filter(|(_, f)| rough(f)).map(|(i, _)| i).min_by_key(|i| {
+        self.fields.iter().enumerate().filter_map(|(i, f)| {
+            let [x, y] = place(i);
+            (f.top.road() && !f.paved && !self.road_closed(x, y)).then_some(i)
+        }).min_by_key(|i| {
             let [x, y] = place(*i);
             ((x - b.x).abs() + (y - b.y).abs(), *i)
         })

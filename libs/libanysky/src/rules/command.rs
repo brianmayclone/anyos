@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use super::cards::Card;
 use super::earth::Shaping;
 use super::goods::Good;
-use super::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE};
+use super::island::{index, inside, place, grid_price, Ground, Top, BURIED, CABLE, HIGH, MEDIUM, PIECE, PIPE, PYLON, STATION};
 use super::kinds::Kind;
 use super::land::{Lie, BASE, TOP};
 use super::links::Span;
@@ -27,6 +27,10 @@ pub enum Command {
     Build { kind: Kind, x: i32, y: i32, turn: u8 },
     BuildPlan { plan: u8, x: i32, y: i32, turn: u8 },
     Road { x: i32, y: i32 },
+    SteamRoad { x: i32, y: i32 },
+    Pylon { x: i32, y: i32 },
+    Mast { x: i32, y: i32, voltage: u8 },
+    Substation { x: i32, y: i32, voltage: u8 },
     Belt { x: i32, y: i32, to: u8 },
     Splitter { x: i32, y: i32, to: u8 },
     Pipe { x: i32, y: i32 },
@@ -89,6 +93,7 @@ pub enum Command {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Refused {
+    Electricians(u8),
     Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing, NoTrack, Short, Trains, Rolling,
     Stream, Wet, Soil, Site, NoAir, Heat, NoYard, NoDock, NoIsle, NoPad, NotOrbit, NoCrew,
     NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy, Rebuilding,
@@ -102,6 +107,9 @@ pub enum Refused {
 impl Refused {
     pub fn text(self) -> &'static str {
         match self {
+            Refused::Electricians(HIGH) => "Für Hochspannung braucht die Insel Orbitalisten",
+            Refused::Electricians(MEDIUM) => "Für Mittelspannung braucht die Insel Signaltechniker",
+            Refused::Electricians(_) => "Für Niederspannung braucht die Insel Mechaniker",
             Refused::Sky => "Hier ist kein Boden",
             Refused::Taken => "Hier steht schon etwas",
             Refused::Edge => "Das muss am Inselrand stehen",
@@ -194,6 +202,17 @@ impl World {
             }
             Command::BuildPlan { plan, x, y, turn } => self.build_plan(plan, x, y, turn)?,
             Command::Road { x, y } => self.lay(x, y, Top::Road, 1, &[], None)?,
+            Command::SteamRoad { x, y } => {
+                let price = self.steam_road_price(x, y)?;
+                self.pay(price, &[])?;
+                let field = &mut self.fields[index(x, y)];
+                field.top = if field.top.rail() { Top::Crossing } else { Top::Road };
+                field.above |= PIPE | BURIED;
+                self.lay_out();
+            }
+            Command::Pylon { x, y } => self.place_grid(x, y, HIGH, false)?,
+            Command::Mast { x, y, voltage } => self.place_grid(x, y, voltage, false)?,
+            Command::Substation { x, y, voltage } => self.place_grid(x, y, voltage, true)?,
             Command::Belt { x, y, to } => self.lay(x, y, Top::Belt(to % 4), 2, &[], Some(Topic::Belts))?,
             Command::Splitter { x, y, to } => self.lay(x, y, Top::Splitter(to % 4), 10, &[], Some(Topic::Belts))?,
             Command::Rail { x, y } => self.lay(x, y, Top::Rail, 3, &[(Good::Steel, 1)], Some(Topic::Rails))?,
@@ -272,9 +291,58 @@ impl World {
         if f.ground == Ground::Sky {
             return Err(Refused::Sky);
         }
-        if f.building > 0 || f.top != Top::Free || self.room_below(x, y) == 0 {
+        if f.building > 0 || f.top != Top::Free || f.above & (PYLON | STATION) != 0 || self.room_below(x, y) == 0 {
             return Err(Refused::Taken);
         }
+        Ok(())
+    }
+
+    /// Existing roads, crossings and pipes can be reused. Only missing parts cost money.
+    pub fn steam_road_price(&self, x: i32, y: i32) -> Result<i64, Refused> {
+        let f = self.field(x, y);
+        if f.ground == Ground::Sky { return Err(Refused::Sky); }
+        if f.building != 0 || f.above & (PYLON | STATION | BURIED) != 0 ||
+            !matches!(f.top, Top::Free | Top::Road | Top::Rail | Top::Crossing) {
+            return Err(Refused::Taken);
+        }
+        if matches!(self.lie(x, y), Lie::Rough | Lie::Cliff) { return Err(Refused::Slope); }
+        if self.room_below(x, y) < 2 { return Err(Refused::Low); }
+        Ok(i64::from(!f.top.road()) + 2 * i64::from(f.above & PIPE == 0))
+    }
+
+    pub fn qualified(&self, voltage: u8) -> bool {
+        let level = match voltage {
+            0 => 2,
+            MEDIUM => 3,
+            HIGH => 4,
+            _ => return false,
+        };
+        self.all().any(|(_, b)| b.kind == Kind::House && b.people > 0 && b.level >= level)
+    }
+
+    pub fn grid_cost(&self, x: i32, y: i32, voltage: u8, station: bool) -> Result<i64, Refused> {
+        let topic = match voltage {
+            0 if !station => Topic::LowVoltage,
+            MEDIUM => Topic::MediumVoltage,
+            HIGH => Topic::HighVoltage,
+            _ => return Err(Refused::Unknown),
+        };
+        if !self.knows(topic) { return Err(Refused::Unknown); }
+        if !self.qualified(voltage) { return Err(Refused::Electricians(voltage)); }
+        self.free(x, y)?;
+        let f = self.field(x, y);
+        if f.ground == Ground::Water { return Err(Refused::Wet); }
+        if matches!(self.lie(x, y), Lie::Rough | Lie::Cliff) { return Err(Refused::Slope); }
+        if self.room_below(x, y) < OPEN { return Err(Refused::Low); }
+        let reuse = f.above == CABLE && voltage == 0;
+        if f.above != 0 && !reuse { return Err(Refused::Taken); }
+        Ok(grid_price(voltage | if station { STATION } else { PYLON }) - if reuse { 2 } else { 0 })
+    }
+
+    fn place_grid(&mut self, x: i32, y: i32, voltage: u8, station: bool) -> Result<(), Refused> {
+        self.pay(self.grid_cost(x, y, voltage, station)?, &[])?;
+        self.fields[index(x, y)].above = CABLE | voltage | if station { STATION } else { PYLON };
+        self.lay_out();
         Ok(())
     }
 
@@ -377,7 +445,7 @@ impl World {
         if f.ground == Ground::Sky {
             return Err(Refused::Sky);
         }
-        if f.building > 0 || f.above & line != 0 {
+        if f.building > 0 || f.above & (line | PYLON | STATION) != 0 {
             return Err(Refused::Taken);
         }
         if self.room_below(x, y) < 3 {

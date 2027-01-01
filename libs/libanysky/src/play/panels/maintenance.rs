@@ -68,7 +68,7 @@ impl Draw<'_> {
             };
             self.text(Font::Text, x+174.0*k, y+37.0*k, INK, note);
             if w.electric_service(n) {
-                self.text(Font::Text, x, y+70.0*k, GREEN, "Elektrodienst für Windräder und Kabel bereit");
+                self.text(Font::Text, x, y+70.0*k, GREEN, "Elektrodienst für Windräder, Kabel, Masten und Umspannwerke bereit");
             } else {
                 self.button(Area::new(x, y+66.0*k, 240.0*k, 26.0*k), Act::Repair(n,4), false, "Elektrodienst · 200 Kronen");
                 self.text(Font::Text, x+252.0*k, y+70.0*k, PALE, "4 Buntmetall, 2 Werkzeuge · Signaltechnik");
@@ -86,7 +86,7 @@ impl Draw<'_> {
         } else {
             self.text(Font::Text, x, y+40.0*k, INK, "Bis 50 % ist Wartung möglich. Unter 40 % sinkt die Leistung.");
             self.text(Font::Text, x, y+70.0*k, PALE, "Eine Werkstatt braucht eine Straße zum Lager und zum Ziel.");
-            self.text(Font::Text, x, y+100.0*k, GREEN, "Ohne Teile hilft die kostenlose Behelfsreparatur.");
+            self.text(Font::Text, x, y+100.0*k, GREEN, "Für Masten und Umspannwerke braucht jeder Dienst Fachpersonal.");
         }
         let line = 33.0*k;
         let page = self.pages(a, jobs.len().max(1).div_ceil(6));
@@ -97,7 +97,11 @@ impl Draw<'_> {
             self.button(Area::new(x, row, 258.0*k, line-6.0*k), Act::Open(Window::Maintenance(id)), id == n, &title);
             let health = w.condition(id);
             self.text(Font::Text, x+274.0*k, row+4.0*k, if health < 40 { RED } else { GOLD }, &format!("{} %", health));
-            let reason = if let Some((state, seconds, _)) = w.repair_status(id) {
+            let reason = if let Err(Refused::Electricians(voltage)) = w.check_repair_crew(id) {
+                use crate::rules::island::{HIGH, MEDIUM};
+                let level = match voltage { HIGH => 3, MEDIUM => 2, _ => 1 };
+                say!("Fehlt: {}", crate::rules::people::LEVELS[level])
+            } else if let Some((state, seconds, _)) = w.repair_status(id) {
                 say!("{} · {} s", state, seconds)
             } else if w.forecast_damage(id) > 0 {
                 say!("Sturm: -{} Punkte", w.forecast_damage(id))
@@ -135,6 +139,10 @@ impl Draw<'_> {
             self.text(Font::Text, x, y+22.0*k, INK, &say!("1 Werkzeug und 1 {} für 45 s Arbeit", g.name()));
         } else {
             self.text(Font::Text, x, y+22.0*k, INK, "Wartung kostet 1 Werkzeug und 20 s Arbeit.");
+        }
+        if let Err(why) = w.check_repair_crew(n) {
+            self.text(Font::Text, x, y+50.0*k, RED, why.text());
+            return;
         }
         if w.repair_busy(n) || health > 50 { return; }
         let eta = w.repair_eta(n);

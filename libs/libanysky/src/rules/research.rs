@@ -5,7 +5,7 @@ use super::time::Event;
 use super::world::World;
 use super::{Kind, Refused};
 
-pub const COUNT: usize = 36;
+pub const COUNT: usize = 39;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -13,6 +13,7 @@ pub enum Topic {
     Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine,
     Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion,
     Cards, SmallCards,
+    LowVoltage, MediumVoltage, HighVoltage,
     Earth, Mining, Hydraulics, Lifts, Bridges, Rack,
 }
 
@@ -60,6 +61,9 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Fusion", "1000 kW aus einer Kammer", 40000, &[(Iridium, 10), (Core, 16)], 600, Some(Topic::Orbitals)),
     entry("Lochkarten", "Regeln, die mit Dampf laufen, ohne LOTSE", 600, &[(Steel, 10), (Gear, 8)], 120, Some(Topic::Mechanics)),
     entry("Kleine Karten", "96 Spalten: zwei Bedingungen je Karte", 1800, &[(Gear, 16), (Tube, 6)], 180, Some(Topic::Signals)),
+    entry("Niederspannung", "Masten bis 5 Felder für Mechaniker", 500, &[(Brass, 8), (Gear, 4)], 90, Some(Topic::Mechanics)),
+    entry("Mittelspannung", "10 Felder und Umspannwerke für Signaltechniker", 2000, &[(Glass, 10), (Tube, 4)], 180, Some(Topic::LowVoltage)),
+    entry("Hochspannung", "15 Felder und Umspannwerke für Orbitalisten", 6000, &[(Core, 6), (Radio, 4)], 300, Some(Topic::MediumVoltage)),
     entry("Erdbau", "Der Dampfbagger ebnet Hänge und schüttet Rampen auf", 400, &[(Steel, 20), (Gear, 4)], 90, Some(Topic::Paving)),
     entry("Bergbau", "Die Felsfräse schneidet Wände und bohrt Tunnel", 1600, &[(Tool, 16), (Gear, 16)], 180, Some(Topic::Earth)),
     entry("Wasserbau", "Kanalbagger, Stauwerke und die Wasserschnecke", 1000, &[(Brass, 20), (Gear, 10)], 150, Some(Topic::Water)),
@@ -70,7 +74,7 @@ pub static TOPICS: [Entry; COUNT] = [
 
 pub fn topic(n: u8) -> Option<Topic> {
     use Topic::*;
-    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, Earth, Mining, Hydraulics, Lifts, Bridges, Rack].get(n as usize).copied()
+    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, LowVoltage, MediumVoltage, HighVoltage, Earth, Mining, Hydraulics, Lifts, Bridges, Rack].get(n as usize).copied()
 }
 
 impl World {

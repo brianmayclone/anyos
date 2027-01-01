@@ -8,7 +8,7 @@ use super::carts::PACE;
 use super::earth::Task;
 use super::command::OPEN;
 use super::goods::Good;
-use super::island::{index, inside, place, Ground, Top, AROUND};
+use super::island::{index, inside, place, Ground, Top, AROUND, PYLON, STATION};
 use super::land::{high, Lie};
 use super::research::Topic;
 use super::world::World;
@@ -139,7 +139,7 @@ impl World {
             if !inside(x, y) || !matches!(f.ground, Ground::Rock | Ground::Deck) {
                 return Err(Refused::Sky);
             }
-            if f.building > 0 || !matches!(f.top, Top::Free | Top::Road | Top::Crossing) || self.link_over(index(x, y)).is_some_and(|l| l.span != Span::Tunnel) {
+            if f.building > 0 || f.above & (PYLON | STATION) != 0 || !matches!(f.top, Top::Free | Top::Road | Top::Crossing) || self.link_over(index(x, y)).is_some_and(|l| l.span != Span::Tunnel) {
                 return Err(Refused::Taken);
             }
             if self.lie(x, y) != Lie::Flat {
@@ -163,7 +163,7 @@ impl World {
                 Span::Lift if !free => return Err(Refused::Taken),
                 Span::Lift => {}
                 Span::Viaduct => {
-                    if f.building > 0 {
+                    if f.building > 0 || f.above & (PYLON | STATION) != 0 {
                         return Err(Refused::Taken);
                     }
                     let need = if f.above != 0 || f.top.rail() { 3 } else if f.top != Top::Free { 2 } else { 0 };

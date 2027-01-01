@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use super::buildings;
 use super::dress::{self, Part};
+use super::reader_type::{Face, Type};
 use super::letters::{self, Font, Letters, WHITE};
 use super::shape::{Detail, Shape};
 use super::vehicles;
@@ -23,9 +24,14 @@ pub const RED: Color = [1.0, 0.45, 0.32, 1.0];
 /// Position 2, part of the picture 2, colour 4.
 pub const FLAT: usize = 8;
 
+/// Number of the page that `reader_type` makes.
+pub(super) const TYPE: u8 = 3;
+
 pub struct Plates {
     pub(crate) paper_hits: Vec<(usize,Area)>,
     pub(crate) reader: Option<super::reader::Reader>,
+    /// Names on the newspaper machine.
+    pub(crate) marks: super::reader::Marks,
     pub v: Vec<f32>,
     pub size: [f32; 2],
     pub scale: f32,
@@ -59,7 +65,7 @@ impl Area {
 
 impl Plates {
     pub fn new(size: [f32; 2], scale: f32) -> Plates {
-        Plates { paper_hits:Vec::new(), reader: None, v: Vec::new(), size, scale }
+        Plates { paper_hits:Vec::new(), reader: None, marks: Default::default(), v: Vec::new(), size, scale }
     }
     pub(super) fn corners(&mut self, page: u8, p: [([f32; 2], [f32; 2], Color); 6]) {
         // Upper half: type on the left, brasswork on the right. The
@@ -67,15 +73,33 @@ impl Plates {
         let [du, dv, su] = match page {
             0 => [0.0, 0.0, 0.5],
             1 => [0.0, 0.5, 1.0],
+            // The type case of the newspaper, a page of its own.
+            TYPE => [0.0, 0.0, 1.0],
             _ => [0.5, 0.0, 0.5],
         };
         for ([x, y], [u, v], c) in p {
-            self.v.extend_from_slice(&[x / self.size[0] * 2.0 - 1.0, 1.0 - y / self.size[1] * 2.0, du + u * su, dv + v * 0.5, c[0], c[1], c[2], c[3]]);
+            self.v.extend_from_slice(&[x / self.size[0] * 2.0 - 1.0, 1.0 - y / self.size[1] * 2.0, du + u * su, dv + v * if page == TYPE { 1.0 } else { 0.5 }, c[0], c[1], c[2], c[3]]);
         }
     }
     pub(super) fn sheet(&mut self, page: u8, a: Area, uv: [f32; 4], top: Color, low: Color) {
         let c = [([a.x, a.y], [uv[0], uv[1]], top), ([a.x, a.y + a.h], [uv[0], uv[3]], low), ([a.x + a.w, a.y + a.h], [uv[2], uv[3]], low), ([a.x + a.w, a.y], [uv[2], uv[1]], top)];
         self.corners(page, [c[0], c[1], c[2], c[0], c[2], c[3]]);
+    }
+    /// A piece of the type case, upright or turned over.
+    pub fn press(&mut self, a: Area, uv: [f32; 4], c: Color) {
+        self.sheet(TYPE, a, uv, c, c);
+    }
+    /// A line set from the type case, `k` pixels for a point. Returns its width.
+    pub fn set(&mut self, l: &Letters, face: Face, [x, y]: [f32; 2], k: f32, c: Color, text: &str) -> f32 {
+        let (mut at, before) = (x, Type::bearing(face) * k);
+        for ch in text.chars() {
+            let g = l.case.glyph(face, ch);
+            if ch != ' ' {
+                self.press(Area::new(at - before, y, g.size[0] * k, g.size[1] * k), g.uv, c);
+            }
+            at += g.step * k;
+        }
+        at - x
     }
     /// Let everything since this place in the list fade, 1 leaves it as it is.
     pub fn dim(&mut self, since: usize, much: f32) {
@@ -327,24 +351,35 @@ pub fn icons() -> Vec<u8> {
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
-    for tool in 0..16 {
+    for tool in 0..22 {
         add(&tool_shape(tool));
     }
     page
 }
 
 fn tool_shape(tool: usize) -> Shape {
+    use super::ground::pylons::{station, tower};
     use super::shape::*;
+    use crate::rules::island::{HIGH, MEDIUM};
     let mut shape = Shape::new(Detail::BEST);
     let s = &mut shape;
     match tool {
-        0 => {
+        0 | 8 => {
             s.paint([0.20, 0.18, 0.17, 0.0]).block([0.0; 3], [1.0, 0.06, 1.0]);
             for i in 0..9 {
                 let k = 0.40 + unit(hash(i)) * 0.15;
                 s.paint([k, k * 0.95, k * 0.9, 0.0]).block([(i % 3) as f32 * 0.32 - 0.32, 0.06, (i / 3) as f32 * 0.32 - 0.32], [0.28, 0.05, 0.28]);
             }
+            if tool == 8 {
+                s.paint(COPPER).tube([-0.60, -0.11, 0.0], [0.60, -0.11, 0.0], 0.14, 0.14, 12);
+                s.paint(BRASS).post([0.0, 0.08, 0.0], 0.05, 0.22, 10);
+            }
         }
+        9 => tower(s, HIGH),
+        10 => tower(s, 0),
+        11 => tower(s, MEDIUM),
+        12 => station(s, MEDIUM),
+        13 => station(s, HIGH),
         1 | 2 => {
             s.paint([0.10, 0.09, 0.09, 0.15]).block([0.0; 3], [1.2, 0.12, 0.5]);
             s.paint(BRASS).block([0.0, 0.0, -0.28], [1.2, 0.17, 0.07]).block([0.0, 0.0, 0.28], [1.2, 0.17, 0.07]);
@@ -375,30 +410,30 @@ fn tool_shape(tool: usize) -> Shape {
                 s.paint(STEEL).block([0.0, 0.07, z], [1.3, 0.05, 0.05]).block([0.0, 0.12, z], [1.3, 0.04, 0.10]);
             }
         }
-        8..=11 => {
+        14..=17 => {
             // Ground before and after: level, ramp, higher, lower.
             const EARTH: Paint = [0.36, 0.27, 0.19, 0.0];
             const TURF: Paint = [0.33, 0.38, 0.20, 0.0];
             let step = |s: &mut Shape, x: f32, h: f32| { s.paint(EARTH).block([x, 0.0, 0.0], [0.42, h, 0.95]).paint(TURF).block([x, h, 0.0], [0.42, 0.06, 0.95]); };
-            let heights = [[0.28, 0.28, 0.28], [0.12, 0.34, 0.56], [0.14, 0.52, 0.14], [0.50, 0.14, 0.50]][tool - 8];
+            let heights = [[0.28, 0.28, 0.28], [0.12, 0.34, 0.56], [0.14, 0.52, 0.14], [0.50, 0.14, 0.50]][tool - 14];
             for (i, h) in heights.into_iter().enumerate() {
                 step(s, i as f32 * 0.42 - 0.42, h);
             }
             s.paint(BRASS);
-            if tool == 8 {
+            if tool == 14 {
                 s.block([0.0, 0.52, 0.0], [1.25, 0.09, 0.14]).paint([0.35, 0.95, 0.5, 1.6]).ball([0.0, 0.60, 0.0], [0.12, 0.07, 0.08], 8);
             } else {
-                let (from, to) = [([-0.45, 0.55, 0.0], [0.30, 0.95, 0.0]), ([0.0, 0.62, 0.0], [0.0, 0.95, 0.0]), ([0.0, 0.95, 0.0], [0.0, 0.55, 0.0])][tool - 9];
+                let (from, to) = [([-0.45, 0.55, 0.0], [0.30, 0.95, 0.0]), ([0.0, 0.62, 0.0], [0.0, 0.95, 0.0]), ([0.0, 0.95, 0.0], [0.0, 0.55, 0.0])][tool - 15];
                 let d = normalize(sub(to, from));
                 s.tube(from, to, 0.05, 0.05, 8).tube(to, add(to, scale(d, 0.26)), 0.15, 0.0, 10);
             }
         }
-        12 => {
+        18 => {
             s.paint([0.36, 0.27, 0.19, 0.0]).block([0.0, 0.0, -0.36], [1.2, 0.35, 0.34]).block([0.0, 0.0, 0.36], [1.2, 0.35, 0.34]);
             s.paint([0.33, 0.38, 0.20, 0.0]).block([0.0, 0.35, -0.36], [1.2, 0.06, 0.34]).block([0.0, 0.35, 0.36], [1.2, 0.06, 0.34]);
             s.paint([0.20, 0.45, 0.55, 0.7]).block([0.0, 0.0, 0.0], [1.2, 0.22, 0.4]);
         }
-        13 => {
+        19 => {
             for z in [-0.25, 0.25] {
                 s.paint(STEEL).tube([-0.65, 0.05, z], [0.60, 0.75, z], 0.04, 0.04, 6);
             }
@@ -409,7 +444,7 @@ fn tool_shape(tool: usize) -> Shape {
             s.paint(WOOD).block([-0.05, 0.42, 0.0], [0.5, 0.06, 0.55]).paint(BRASS).block([-0.05, 0.48, 0.0], [0.34, 0.24, 0.36]);
             s.within(moved([0.62, 0.95, 0.0]), |s| { s.paint(IRON).wheel(0.24, 0.10, 6); });
         }
-        14 => {
+        20 => {
             s.paint(STONE).block([0.0, 0.62, 0.0], [1.35, 0.12, 0.5]);
             s.paint(BRICK);
             for x in [-0.55, 0.0, 0.55] {
@@ -420,7 +455,7 @@ fn tool_shape(tool: usize) -> Shape {
             }
             s.paint(IRON).block([0.0, 0.86, 0.23], [1.35, 0.04, 0.04]).block([-0.5, 0.74, 0.23], [0.04, 0.12, 0.04]).block([0.0, 0.74, 0.23], [0.04, 0.12, 0.04]).block([0.5, 0.74, 0.23], [0.04, 0.12, 0.04]);
         }
-        15 => {
+        21 => {
             s.paint([0.40, 0.38, 0.34, 0.0]).ball([0.0, 0.1, -0.25], [0.72, 0.75, 0.45], 10);
             s.within(turned(0, PI / 2.0), |s| { s.paint(STONE).ring([0.0, 0.25, -0.35], 0.36, 0.09, 16); });
             s.paint([0.02, 0.02, 0.02, 0.0]).tube([0.0, 0.35, 0.10], [0.0, 0.35, 0.27], 0.34, 0.34, 16);

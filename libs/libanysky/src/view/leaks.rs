@@ -8,7 +8,7 @@ use super::ground::PIPE_HEIGHT;
 use super::models::Looker;
 use super::sprites::{Face, Sprites};
 use crate::math::*;
-use crate::rules::island::{index, inside, place, PIPE};
+use crate::rules::island::{index, inside, place, BURIED, PIPE};
 use crate::rules::World;
 
 /// A flange gets its chance once in so many seconds.
@@ -32,7 +32,7 @@ pub struct Leak {
 }
 
 fn piped(world: &World, x: i32, y: i32) -> bool {
-    inside(x, y) && world.field(x, y).above & PIPE != 0
+    inside(x, y) && world.field(x, y).above & (PIPE | BURIED) == PIPE
 }
 
 /// Whether there is steam in the pipe above this field: the first machine
@@ -63,7 +63,7 @@ fn hot(world: &World, x: i32, y: i32) -> bool {
 /// All flanges that leak at this time.
 pub fn leaks(world: &World, t: f32) -> Vec<Leak> {
     let mut list = Vec::new();
-    for (i, _) in world.fields.iter().enumerate().filter(|(_, f)| f.above & PIPE != 0) {
+    for (i, _) in world.fields.iter().enumerate().filter(|(_, f)| f.above & (PIPE | BURIED) == PIPE) {
         let [x, y] = place(i);
         // Every seam belongs to two fields, the first one counts it.
         for side in 0..2u8 {

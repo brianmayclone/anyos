@@ -42,6 +42,8 @@ pub struct Letters {
     pub scale: f32,
     /// The mask until the painter uploads it. Only the metrics are kept afterwards.
     pub pixels: Vec<u8>,
+    /// For the island newspaper.
+    pub(crate) case: super::reader_type::Type,
 }
 
 /// White corner on the type page.
@@ -94,7 +96,7 @@ impl Letters {
             height[font as usize] = high as f32;
         }
         let pixels = page.iter().flat_map(|p| [*p as u8, *p as u8, *p as u8, 255]).collect();
-        Letters { glyphs, height, scale, pixels }
+        Letters { glyphs, height, scale, pixels, case: super::reader_type::Type::new(pen) }
     }
     pub fn glyph(&self, font: Font, c: char) -> Glyph {
         self.glyphs.get(&(font, c)).or_else(|| self.glyphs.get(&(font, '?'))).copied().unwrap_or_default()

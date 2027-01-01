@@ -24,7 +24,8 @@ pub const PLACES: [([u8; 2], usize); COUNT] = [
     ([1, 1], TOOL_ICONS + 7), ([2, 1], of(Station)), ([3, 5], of(SteamTank)), ([2, 6], of(WaterWheel)), ([2, 7], of(TractorYard)), ([1, 3], of(Paver)),
     ([2, 9], of(Yard)), ([3, 8], of(RadioShop)), ([4, 9], of(Drones)), ([4, 7], of(Computer)), ([4, 10], Good::Medicine as usize), ([4, 8], of(Pad)),
     ([5, 8], Good::Suit as usize), ([5, 7], of(SynthHall)), ([6, 8], of(Fusion)), ([2, 11], of(Reader)), ([4, 11], of(SmallReader)),
-    ([2, 3], of(Digger)), ([3, 3], of(Miller)), ([3, 6], of(Dredger)), ([3, 2], TOOL_ICONS + 13), ([2, 2], TOOL_ICONS + 14), ([3, 1], Good::Gear as usize),
+    ([2, 12], TOOL_ICONS + 10), ([3, 12], TOOL_ICONS + 11), ([4, 12], TOOL_ICONS + 9),
+    ([2, 3], of(Digger)), ([3, 3], of(Miller)), ([3, 6], of(Dredger)), ([3, 2], TOOL_ICONS + 19), ([2, 2], TOOL_ICONS + 20), ([3, 1], Good::Gear as usize),
 ];
 
 /// How large the whole plan is.

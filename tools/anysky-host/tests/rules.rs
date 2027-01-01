@@ -86,6 +86,25 @@ fn research_can_be_finished_in_order() {
 }
 
 #[test]
+fn voltage_research_survives_a_save_during_and_after_the_last_study() {
+    let mut w = rich();
+    build(&mut w, Kind::Lab, 4, 4);
+    w.known = 1 << Topic::Mechanics as u8;
+    assert_eq!(w.run(Command::Study(Topic::MediumVoltage)), Err(Refused::Unknown));
+    for t in [Topic::LowVoltage, Topic::MediumVoltage, Topic::HighVoltage] {
+        w.run(Command::Study(t)).unwrap();
+        let (_, _, until) = w.studying.unwrap();
+        w = save::read(&save::write(&mut w)).unwrap();
+        assert!(!w.knows(t));
+        w.advance(until - w.now);
+        assert!(w.knows(t));
+    }
+    let again = save::read(&save::write(&mut w)).unwrap();
+    assert!(again.knows(Topic::HighVoltage));
+    assert_eq!(again.known, w.known);
+}
+
+#[test]
 fn belts_feed_a_chain_at_full_speed() {
     let mut w = rich();
     // Condenser -> tank -> kitchen, and a second condenser for the kitchen.

@@ -178,3 +178,92 @@ fn roads_come_and_go() {
         }
     }
 }
+
+
+/// A bus has already passed its last turn when the steam main fails. It
+/// queues for longer than the normal timeout and takes the side road as
+/// soon as it opens. The next lap must take the same bypass.
+#[test]
+fn bus_waits_and_turns_back_to_a_new_detour() {
+    use libanysky::rules::island::{index, Top, BURIED, PIPE, SIDE};
+    use libanysky::rules::{maintenance, Kind};
+
+    let mut w = demo::town();
+    // One straight line with a single bus and no other traffic.
+    for f in &mut w.fields {
+        if f.top.road() {
+            f.top = Top::Free;
+        }
+    }
+    for x in 17..=43 {
+        w.fields[index(x, 28)].top = Top::Road;
+    }
+    for b in w.buildings.iter_mut().flatten() {
+        b.people = 0;
+        if b.kind == Kind::Depot {
+            b.carts.clear();
+            b.reach = vec![(0, 27, (17..=43).map(|x| [x, 28]).collect())];
+        }
+    }
+    let mut street = Street::default();
+    let bus = |s: &Street| {
+        let m = s.movers.iter().find(|m| matches!(m.who, Who::Bus(_)) && m.out).expect("bus still present");
+        [m.at[0], m.at[2]]
+    };
+    let step = |w: &mut World, s: &mut Street| {
+        w.now += 50;
+        s.step(w, 3, 0.0);
+        bus(s)
+    };
+    let mut old = step(&mut w, &mut street);
+    for _ in 0..2000 {
+        let at = step(&mut w, &mut street);
+        if (25.0..25.5).contains(&at[0]) && at[0] > old[0] {
+            break;
+        }
+        old = at;
+    }
+    assert!((25.0..25.5).contains(&bus(&street)[0]));
+    let site = index(29, 28);
+    w.fields[site].above = BURIED | PIPE;
+    let mut wear = vec![0; 9];
+    wear.extend(1u16.to_le_bytes());
+    wear.extend(((SIDE * SIDE) as u16 + site as u16).to_le_bytes());
+    wear.push(20);
+    wear.extend(0u32.to_le_bytes());
+    wear.extend(u64::MAX.to_le_bytes());
+    wear.extend(w.now.to_le_bytes());
+    wear.extend([0u8; 4]);
+    w.maintenance = maintenance::decode(&wear).unwrap();
+    assert!(w.road_closed(29, 28));
+    w.changed += 1;
+    for _ in 0..1200 {
+        let at = step(&mut w, &mut street);
+        assert!(at[0] < 29.0);
+    }
+    let at = bus(&street);
+    assert!((27.0..28.5).contains(&at[0]));
+    assert_eq!(step(&mut w, &mut street), at);
+    assert_eq!(street.lost, 0);
+
+    // The driver must turn round to reach the branch at x=24.
+    for x in 24..=33 {
+        w.fields[index(x, 29)].top = Top::Road;
+    }
+    w.changed += 1;
+    let mut previous = at;
+    let mut turned = false;
+    let mut across = false;
+    let mut home = false;
+    for _ in 0..2200 {
+        let at = step(&mut w, &mut street);
+        assert!((at[0] - previous[0]).abs() + (at[1] - previous[1]).abs() < 0.2, "bus jumped");
+        previous = at;
+        assert_ne!([at[0] as i32, at[1] as i32], [29, 28]);
+        turned |= at[0] < 25.0;
+        across |= at[0] > 34.0;
+        home |= across && at[0] < 23.0;
+    }
+    assert!(turned && across && home, "the bus has to turn, bypass the barrier and return: {turned}, {across}, {home}, {previous:?}");
+    assert_eq!(street.lost, 0);
+}

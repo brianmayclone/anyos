@@ -20,7 +20,7 @@ use super::street::Street;
 use super::traffic::TRUCK;
 use super::{actors, bodies, buildings, bus, diggers, ground, heart, leisure, links, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
-use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
+use crate::rules::island::{place, Top, BURIED, CABLE, HIGH, LEGACY, MEDIUM, PIPE, PYLON, SIDE, STATION, VOLTAGE};
 use crate::rules::land::high;
 use crate::rules::sites::Site;
 use crate::rules::world::Building;
@@ -447,8 +447,16 @@ impl Painter {
                 }
             }
         }
-        if !signs && !self.simple {
-            super::leaks::draw(world, &by, &mut smoke, face, t, steam);
+        if !signs {
+            if !self.simple {
+                super::leaks::draw(world, &by, &mut smoke, face, t, steam);
+            }
+            for [x, y] in world.roadworks() {
+                let at = [x as f32 + 0.5, 0.16 + world.plane(x, y)[0], y as f32 + 0.5];
+                if by.dot(at, 1.0).is_some() {
+                    smoke.puffs(face, at, t + (x + y) as f32 * 0.37, false, 0.62, steam);
+                }
+            }
         }
         self.goods_on_belts(world, &by, &mut s, &mut signals, face, signs);
         if signs {
@@ -614,7 +622,7 @@ impl Painter {
             gl.draw(program, id, 0, sprites.count());
         }
         if !self.simple {
-            self.corners(gl);
+            self.corners(gl, 0.0);
         }
         if let Some((area, clock)) = self.sign_at {
             let by = sign::Tools {
@@ -697,13 +705,19 @@ impl Painter {
     }
 
     /// The picture gets darker towards its corners.
-    fn corners(&mut self, gl: &mut dyn Gl) {
+    /// `veil` darkens all of it as well.
+    fn corners(&mut self, gl: &mut dyn Gl, veil: f32) {
         const N: usize = 24;
         let mut v = Vec::with_capacity(N * 9 * 8);
         let at = |i: usize, r: f32, dark: f32| { let a = i as f32 * TAU / N as f32; [cos(a) * r, sin(a) * r, WHITE[0] * 0.5, WHITE[1] * 0.5, 0.0, 0.015, 0.015, dark] };
         for i in 0..N {
             for (k, r, d) in [(i, 0.75, 0.0), (i + 1, 0.75, 0.0), (i + 1, 1.5, 0.62), (i, 0.75, 0.0), (i + 1, 1.5, 0.62), (i, 1.5, 0.62)] {
                 v.extend_from_slice(&at(k, r, d));
+            }
+        }
+        if veil > 0.0 {
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                v.extend_from_slice(&[x, y, WHITE[0] * 0.5, WHITE[1] * 0.5, 0.02, 0.012, 0.008, veil]);
             }
         }
         let id = gl.mesh(self.back, &v, true);
@@ -720,13 +734,22 @@ impl Painter {
         gl.state(Blend::Over, false, false, false);
         gl.bind(0, self.plate_page);
         gl.set(self.picture, "uMask", &[0.0]);
-        let mut first=0;
-        if let Some(reader)=front.reader {
-            gl.draw(self.picture,id,0,(reader.first/FLAT) as i32);
-            self.reader.get_or_insert_with(||super::reader::Machine::new(gl)).draw(gl,reader,id,self.plate_page);
-            gl.state(Blend::Over,false,false,false);
-            first=reader.end;
-            gl.set(self.picture,"uMask",&[0.]);
+        let mut first = 0;
+        let mut veil = 0.0;
+        if let Some(reader) = front.reader {
+            if self.reader.as_ref().is_some_and(|m| m.is_simple() != self.simple) {
+                self.reader = None;
+            }
+            let (case, simple) = (&self.letters.case, self.simple);
+            let machine = self.reader.get_or_insert_with(|| super::reader::Machine::new(gl, case, simple));
+            machine.draw(gl, reader, id, case, &front.marks, self.puffs_page);
+            veil = machine.veil(reader.clock);
+            first = reader.end;
+        }
+        if first > 0 {
+            self.corners(gl, veil);
+            gl.state(Blend::Over, false, false, false);
+            gl.bind(0, self.plate_page);
         }
         gl.draw(self.picture, id, (first/FLAT) as i32, ((front.v.len()-first) / FLAT) as i32);
     }
@@ -756,16 +779,38 @@ impl Painter {
 
     /// Signs that run along pipes and cables, as fast as there is energy.
     fn currents(&self, world: &World, signals: &mut Sprites, face: Face, t: f32) {
+        let staffed = [0, MEDIUM, HIGH].map(|v| world.qualified(v));
         for (i, f) in world.fields.iter().enumerate() {
             for (line, h) in [(PIPE, PIPE_HEIGHT), (CABLE, CABLE_HEIGHT)] {
                 if f.above & line == 0 {
                     continue;
                 }
                 let [x, y] = place(i);
-                let near = (0..4).find_map(|side| { let [a, b] = World::neighbour(x, y, side); let n = world.field(a, b).building.checked_sub(1)?; world.net_of(n, line == CABLE) });
-                let live = near.is_none_or(|n| n.supply > 0);
+                let voltage = f.above & VOLTAGE;
+                let (h, live) = if line == CABLE && f.above & (STATION | PYLON) != 0 {
+                    let height = if f.above & PYLON != 0 {
+                        super::ground::pylons::wire_height(f.above) - 0.18
+                    } else if voltage == HIGH { 2.0 } else { 1.4 };
+                    let crew = match voltage { HIGH => staffed[2], MEDIUM => staffed[1], _ => staffed[0] };
+                    (height, crew || f.above & LEGACY != 0)
+                } else {
+                    let near = (0..4).find_map(|side| {
+                        let [a, b] = World::neighbour(x, y, side);
+                        let n = world.field(a, b).building.checked_sub(1)?;
+                        world.net_of(n, line == CABLE)
+                    });
+                    let buried = line == PIPE && f.above & BURIED != 0;
+                    let live = !(buried && world.road_closed(x, y)) && near.is_none_or(|n| n.supply > 0);
+                    (if buried { 0.12 } else { h }, live)
+                };
                 let k = fract(t * 1.4 - (x + y) as f32 * 0.17);
-                let c = if !live { [1.0, 0.25, 0.12, 0.7] } else if line == PIPE { [0.85, 1.0, 0.80, 1.0 - k] } else { [0.35, 0.9, 1.0, 1.0 - k] };
+                let c = match (live, line, voltage) {
+                    (false, _, _) => [1.0, 0.25, 0.12, 0.7],
+                    (_, PIPE, _) => [0.85, 1.0, 0.80, 1.0 - k],
+                    (_, _, MEDIUM) => [1.0, 0.78, 0.23, 1.0 - k],
+                    (_, _, HIGH) => [0.92, 0.55, 1.0, 1.0 - k],
+                    _ => [0.35, 0.9, 1.0, 1.0 - k],
+                };
                 signals.sign(face, [x as f32 + 0.5, h + world.plane(x, y)[0], y as f32 + 0.5], 0.3, hash2(x, y, 5), c);
             }
         }

@@ -1,11 +1,14 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 534] = [
+pub static WORDS: [(&str, &str); 541] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
+    ("10 Felder und Umspannwerke für Signaltechniker", "10 fields and substations for signal technicians"),
+    ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
     ("10 bis 60 kW Strom, je nach Wind. Jede Stufe über dem Tal bringt 5 % mehr.", "10 to 60 kW of power, depending on the wind. Every step above the valley adds 5 %."),
     ("1000 kW Strom. Braucht 10 Einheiten Rechenleistung zur Steuerung.", "1000 kW of power. Needs 10 units of computing power to control it."),
     ("1000 kW aus einer Kammer", "1000 kW from one chamber"),
+    ("15 Felder und Umspannwerke für Orbitalisten", "15 fields and substations for orbitalists"),
     ("20 Orbitalisten bringen die Station in den Orbit.", "20 orbitalists bring the station into orbit."),
     ("30 Kristalle und alles, was wir können. Finde heraus, warum LOTSE verstummte.", "30 crystals and all that we can do. Find out why LOTSE fell silent."),
     ("4 Drohnen tragen je 4 Waren im Umkreis von 9 Feldern, ohne Straßen. Bei Sturm landen sie.", "4 drones carry 4 goods each within 9 fields, without roads. They land in a storm."),
@@ -262,6 +265,7 @@ pub static WORDS: [(&str, &str); 534] = [
     ("Hier wartet kein freies Kranschiff", "No free crane ship is waiting here"),
     ("Hier werden Regeln in Karten gestanzt.", "Rules are punched into cards here."),
     ("Hier wird geforscht. Mehr Labore forschen schneller.", "Research is done here. More laboratories research faster."),
+    ("Hochspannung", "High voltage"),
     ("Hole Iridium von den Asteroiden und bringe es mit der Fähre hoch. Oben brauchst du Solarfelder, Kühlfächer, eine Synthhalle und den Kristallofen.", "Fetch iridium from the asteroids and take it up with the ferry. Up there you need solar fields, radiators, a synth hall and the crystal furnace."),
     ("Hält die Insel in der Luft.", "Keeps the island in the air."),
     ("Häuser", "Houses"),
@@ -334,6 +338,7 @@ pub static WORDS: [(&str, &str); 534] = [
     ("Macht aus 100 kW Dampf 60 kW Strom.", "Makes 60 kW of power from 100 kW of steam."),
     ("Macht aus 100 kW Strom 80 kW Dampf, leise und ohne Briketts. Für Turbinen allein bleibt er kalt.", "Makes 80 kW of steam from 100 kW of power, quietly and without briquettes. For turbines alone it stays cold."),
     ("Magnetsieb", "Magnetic sieve"),
+    ("Masten bis 5 Felder für Mechaniker", "Pylons up to 5 fields apart for mechanics"),
     ("Mechaniker", "Mechanics"),
     ("Mechaniker ausbilden", "Train mechanics"),
     ("Medizin", "Medicine"),
@@ -345,6 +350,7 @@ pub static WORDS: [(&str, &str); 534] = [
     ("Messinglaterne", "Brass lamp"),
     ("Misst Stürme, findet Wracks und Inseln", "Measures storms, finds wrecks and islands"),
     ("Mittags frischt der Wind auf. Ich lasse die Drachen einholen.", "At noon the wind picks up. I have the kites brought in."),
+    ("Mittelspannung", "Medium voltage"),
     ("Morgenmeldung: klarer Himmel. Alle Inseln antworten.", "Morning report: clear sky. All islands answer."),
     ("Musterkarten", "Pattern cards"),
     ("Nahrung", "Food"),
@@ -352,6 +358,7 @@ pub static WORDS: [(&str, &str); 534] = [
     ("Neujahr: Das Glas ist blind, aber alle sind in Sicherheit.", "New Year: the glass is blind, but everybody is safe."),
     ("Neunte Stunde: Ich brauche jede Röhre, auch die zum Reden.", "Ninth hour: I need every tube, even those for talking."),
     ("Neunzehn Leute von Bord. Ladung: egal.", "Nineteen people off the ship. Cargo: never mind."),
+    ("Niederspannung", "Low voltage"),
     ("Niemand braucht Dampf", "Nobody needs steam"),
     ("Niemand kennt diesen Ort", "Nobody knows this place"),
     ("Nietet Rumpfteile für Raketen.", "Rivets hull parts for rockets."),

@@ -63,6 +63,7 @@ impl Session {
             }
             Act::Pick(tool) => {
                 match tool.closed(&self.world) {
+                    Some(Closed::Electricians(v)) => return self.refuse(crate::rules::Refused::Electricians(v)),
                     Some(Closed::Unknown(t)) => return self.toast(say!("Erst erforschen: {}", TOPICS[t as usize].name), RED),
                     Some(Closed::Only(site)) => return self.toast(say!("Das geht nur auf der Insel: {}", site.place().name), RED),
                     Some(Closed::NoAir) => return self.toast(String::from("Hier oben gibt es keine Luft"), RED),

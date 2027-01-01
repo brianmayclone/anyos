@@ -12,7 +12,7 @@ const KNOWN: [&str; 26] = [
 fn shaders_use_known_functions_only() {
     for text in [
         SOLID_VS, WORKS_VS, WORKS_FS, PUFF_FS, SIGNAL_FS, PLAIN_VS, PLAIN_FS, HAZE_FS, SKY_VS, SKY_FS, SPRITE_VS, PLATE_VS,
-        MASK_FS, PICTURE_FS, SWIFT_FS, SWIFT_VS, SWIFT_SKY_VS, READER_VS, READER_FS, PRINT_VS,
+        MASK_FS, PICTURE_FS, SWIFT_FS, SWIFT_VS, SWIFT_SKY_VS, READER_VS, READER_FS, READER_LIT_VS, READER_MARK_VS, PRINT_VS, PRINT_FS,
     ] {
         for (i, _) in text.match_indices('(') {
             let name = text[..i].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();

@@ -1,9 +1,10 @@
 //! The island newspaper.
 
-pub static WORDS: [(&str, &str); 50] = [
+pub static WORDS: [(&str, &str); 54] = [
     (" Siehe Anzeige Nr. {}.", " See ad no. {}."),
     ("Anzeige beendet", "Ad closed"),
     ("Auf unseren Inseln leben {} Menschen. Die Redaktion zählt weiter, bis die Morgenglocke läutet.", "Our islands are home to {} people. The editors will keep counting until the morning bell rings."),
+    ("Ausgabe {}", "Issue {}"),
     ("Das Forschungsschiff hat eine neue Insel gesichtet. Die Redaktion druckt ihre Lage auf der Inselkarte.", "The research vessel has sighted a new island. See the island map for its position."),
     ("Der Wind dreht auf", "The wind picks up"),
     ("Der Wolkenbote", "The Cloud Courier"),
@@ -24,6 +25,7 @@ pub static WORDS: [(&str, &str); 50] = [
     ("Gute Ideen nach Feierabend", "Ideas after hours"),
     ("Heute keine Gesuche. Ab 30 Bewohnern inserieren hier die ersten Familien.", "No requests today. Families can place ads once the island has 30 residents."),
     ("Im Makerspace ist eine Erfindung reif. Unter Bewohner stehen die Entwürfe zur Wahl.", "A new invention awaits at the makerspace. See the designs under Residents."),
+    ("Inselchronik", "Chronicle"),
     ("Inselzeitung", "Island newspaper"),
     ("KLEINANZEIGE", "CLASSIFIEDS"),
     ("Kein Verkauf am Hafen. Lege im Handel fest, was die Luftschiffe mitnehmen dürfen.", "No sales at the docks. In Trade, select the goods the airships may collect."),
@@ -34,6 +36,7 @@ pub static WORDS: [(&str, &str); 50] = [
     ("MORGENAUSGABE", "MORNING EDITION"),
     ("Makerspace fehlt", "No makerspace"),
     ("Mission »{}« ist geglückt. Das Flugbuch verzeichnet die Ankunft.", "Mission '{}' succeeded. The log records the arrival."),
+    ("Nr. {}: {}", "No. {}: {}"),
     ("Post aus dem Labor", "A letter from the laboratory"),
     ("Presse an", "Press on"),
     ("Presse aus", "Press off"),
@@ -43,6 +46,7 @@ pub static WORDS: [(&str, &str); 50] = [
     ("Telegramm aus dem All", "A telegram from space"),
     ("Titel ändern", "Rename paper"),
     ("Von der Helling lief ein neues Luftschiff der Klasse »{}«.", "A new airship of class '{}' has left the slipway."),
+    ("Zuletzt", "Previously"),
     ("Zum Schauplatz", "Go to the scene"),
     ("Zum Wohnhaus", "Visit house"),
     ("{} Ausgaben verteilt. Der Makerspace auf der Heimatinsel verbraucht eine Kleidung je Morgen und meldet offene Gesuche.", "{} issues delivered. The home makerspace uses one clothing each morning and posts requests."),

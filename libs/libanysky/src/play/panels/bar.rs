@@ -55,12 +55,17 @@ impl Draw<'_> {
         for (name, supply, demand, text) in &dials {
             let short = demand > supply;
             self.p.gauge([x + r, 22.0 * k], r, *demand as f32 / (*supply).max(1) as f32 * 0.8, short);
+            let dial_width = if all <= room { 2.4 * r + wide(self, name, text) } else { 2.0 * r };
+            if *name == "Strom" && self.hot(Area::new(x, 4.0 * k, dial_width, 2.2 * r)) {
+                let loss: i32 = w.nets.iter().filter(|net| net.power).map(|net| net.loss).sum();
+                self.late = Some((x.min(self.width() - 340.0 * k), h + 4.0 * k, say!("Strom {} · Netzverluste {} kW", text, loss)));
+            }
             if all <= room {
                 self.text(Font::Small, x + 2.4 * r, y1, PALE, name);
                 self.text(Font::Text, x + 2.4 * r, y2, if short { RED } else { INK }, text);
                 x += 2.4 * r + wide(self, name, text) + 16.0 * k;
             } else {
-                if self.hot(Area::new(x, 4.0 * k, 2.0 * r, 2.2 * r)) {
+                if *name != "Strom" && self.hot(Area::new(x, 4.0 * k, 2.0 * r, 2.2 * r)) {
                     self.late = Some((x.min(self.width() - 180.0 * k), h + 4.0 * k, say!("{}: {}", name, text)));
                 }
                 x += 2.0 * r + 8.0 * k;

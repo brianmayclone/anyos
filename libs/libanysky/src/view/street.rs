@@ -11,6 +11,7 @@ mod farm;
 mod hands;
 mod meet;
 mod ways;
+mod works;
 
 use alloc::rc::Rc;
 use alloc::vec;
@@ -26,7 +27,7 @@ use super::motion::Age;
 use super::lanes::{cover, field_of, open, road, walks, Path, Spot, Yard, CELLS, GAP};
 use crate::math::*;
 use crate::rules::carts::{Cart, Trip, LOADING};
-use crate::rules::island::{Top, AROUND};
+use crate::rules::island::{place, Top, AROUND};
 use crate::rules::mood::comforts;
 use crate::rules::rails::Train;
 use crate::rules::{Good, Kind, World};
@@ -56,6 +57,8 @@ const NEAR: i32 = 5;
 const NOBODY: u16 = 0;
 /// Holds cells for what others put on the road.
 const THING: u16 = u16::MAX;
+/// A repair closes both lanes until the crew leaves.
+const WORKS: u16 = u16::MAX - 2;
 /// Waits for cells in the name of all who walk.
 const CROWD: u16 = u16::MAX - 1;
 
@@ -132,6 +135,7 @@ struct Grid {
     claimed: Vec<u16>,
     /// Crossings, and in how many seconds a train is there.
     trains: Vec<([i32; 2], f32)>,
+    closed: Vec<[i32; 2]>,
 }
 
 pub struct Street {
@@ -155,7 +159,7 @@ pub struct Street {
 impl Default for Street {
     fn default() -> Street {
         let all = CELLS * CELLS;
-        let grid = Grid { cars: vec![NOBODY; all], feet: vec![0; all], claims: vec![NOBODY; all], claimed: Vec::new(), trains: Vec::new() };
+        let grid = Grid { cars: vec![NOBODY; all], feet: vec![0; all], claims: vec![NOBODY; all], claimed: Vec::new(), trains: Vec::new(), closed: Vec::new() };
         Street { movers: Vec::new(), grid, now: None, seen: 0, looked: 0, ids: 0, things: Vec::new(), sights: Vec::new(), hands: Vec::new(), tractors: Vec::new(), hired: 0, lost: 0 }
     }
 }
@@ -169,6 +173,9 @@ impl Grid {
             let i = c as usize;
             if m.held.binary_search(&c).is_ok() {
                 continue;
+            }
+            if !walks && self.closed(c) && !m.held.iter().any(|h| field_of(*h) == field_of(c)) {
+                return Err(WORKS);
             }
             if self.cars[i] != NOBODY {
                 return Err(self.cars[i]);
@@ -288,9 +295,11 @@ impl Mover {
         let (to, cells) = stretch(&path, at);
         // It may stand between two steps.
         let (to, cells) = if to == at { let (t, more) = stretch(&path, at + 1); (t, [cells, more].concat()) } else { (to, cells) };
-        if grid.free(self, &cells).is_err() {
-            return false;
-        }
+        let to = match grid.free(self, &cells) {
+            Ok(()) => to,
+            Err(WORKS) if at + 1 < path.len() && grid.free(self, path.cells(at)).is_ok() && grid.free(self, path.cells(at + 1)).is_ok() => at + 1,
+            _ => return false,
+        };
         (self.path, self.way, self.upto, self.out, self.speed, self.wait) = (Some(path), at as f32 * GAP, to, true, 0.0, 0.0);
         grid.hold(self);
         self.stand();
@@ -317,23 +326,42 @@ impl Mover {
             }
             return;
         }
-        let way = world.building(depot).and_then(|b| b.reach.iter().find(|r| r.0 == cart.other)).map(|r| &r.2);
+        let mut route: Vec<_> = cart.route.iter().map(|i| place(*i as usize)).collect();
+        if cart.trip == Trip::Back {
+            route.reverse();
+        }
+        let way = if route.is_empty() {
+            world.building(depot).and_then(|b| b.reach.iter().find(|r| r.0 == cart.other)).map(|r| &r.2)
+        } else {
+            Some(&route)
+        };
         let way = way.filter(|w| cart.trip != Trip::Idle && !w.is_empty() && open(world, w));
         let Some(home) = yard(world, depot, c, way.map(|w| w[0])) else { return };
         (self.at, self.turn) = (home.at, home.turn);
         let since = world.now.saturating_sub(cart.since);
-        let Some(way) = way.filter(|_| jumped || (cart.trip == Trip::Out && since >= LOADING / 2)) else { return };
+        let Some(way) = way.filter(|_| jumped || cart.waiting.is_some() || (cart.trip == Trip::Out && since >= LOADING / 2)) else { return };
         let whole = (cart.until - cart.since).saturating_sub(LOADING).max(1);
-        let path = Path::errand(world, way, &home, self.body);
+        let mut path = Path::errand(world, way, &home, self.body);
+        if !grid.closed.is_empty() {
+            path.divert(world, 0, self.body);
+        }
         let (stop, last) = (path.stop, path.len() - 1);
         // After a jump in time it is in the middle of its errand.
         let k = (since.saturating_sub(LOADING) as f32 / whole as f32).min(1.0);
-        let at = match cart.trip {
+        let mut at = match cart.trip {
             _ if !jumped => 0,
             Trip::Back => stop + 1 + (k * (last - stop - 1) as f32) as usize,
             _ => (k * stop as f32) as usize,
         };
-        if at + 1 < last && self.enter(grid, Rc::new(path), at) {
+        if cart.waiting.is_some() && (jumped || cart.trip == Trip::Back) {
+            let start = if cart.trip == Trip::Back { stop + 1 } else { 0 };
+            at = (start..=at).find(|i| path.cells(*i).iter().any(|c| grid.closed(*c)))
+                .map_or(at, |i| i.saturating_sub(2).max(start));
+        }
+        let path = Rc::new(path);
+        let start = if cart.trip == Trip::Back { stop + 1 } else { 0 };
+        let begin = if cart.waiting.is_some() { start } else { at };
+        if at + 1 < last && (begin..=at).rev().any(|i| self.enter(grid, path.clone(), i)) {
             let back = cart.trip == Trip::Back;
             self.errand = Some(Errand {
                 other: cart.other, until: if back { cart.since } else { cart.until }, pace: way.len() as f32 * 1000.0 / whole as f32,
@@ -380,7 +408,13 @@ impl Mover {
         let last = if path.round { usize::MAX } else { path.len() - 1 };
         let (mut blocked, mut behind) = (false, false);
         while (self.upto as f32) * GAP < want && self.upto < last {
-            let (to, cells) = stretch(&path, self.upto + 1);
+            let (mut to, mut cells) = stretch(&path, self.upto + 1);
+            // The bypass may be nothing but junctions. Reserve up to the
+            // unloading bay first so the next driver can still turn.
+            if !grid.closed.is_empty() && self.errand.is_some() && self.upto < path.stop && to > path.stop {
+                to = path.stop;
+                cells = (self.upto + 1..=to).flat_map(|i| path.cells(i).iter().copied()).collect();
+            }
             match grid.free(self, &cells) {
                 Ok(()) => {
                     self.upto = to;
@@ -405,6 +439,13 @@ impl Mover {
                             behind = false;
                             continue;
                         }
+                    }
+                    if who == WORKS {
+                        // A junction can span the whole dead end. Approach the
+                        // barrier until the front bumper would touch it.
+                        self.upto = grid.before_works(self, &path, to);
+                        grid.hold(self);
+                        break;
                     }
                     // Who waits long goes first, but not all the time: others
                     // may have to leave through here.
@@ -459,7 +500,8 @@ impl Mover {
         if !path.round && self.way >= last as f32 * GAP - 0.01 {
             self.go_home(grid);
         }
-        !walks && self.wait > LOST
+        // A queue lasts exactly as long as the repair, even on a dead end.
+        !walks && self.wait > LOST && grid.closed.is_empty()
     }
 
     /// Everybody keeps a little to the right, so that two who meet do not walk
@@ -511,6 +553,7 @@ impl Street {
         self.now = Some(world.now);
         if jumped || self.seen != world.changed {
             self.seen = world.changed;
+            self.roadworks(world);
             self.sights = meet::sights(world);
             self.looked = 0;
             self.drivers(world);
@@ -660,13 +703,14 @@ impl Street {
         if let Some((_, _, way)) = longest {
             wanted.extend(world.all().filter(|(_, b)| b.kind == Kind::BusYard && b.on && b.work.is_some()).take(2).map(|(n, _)| (Who::Bus(n), Some(way), n)));
         }
+        let keep_bus = !self.grid.closed.is_empty();
         let mut found = vec![false; wanted.len()];
         let mut movers = core::mem::take(&mut self.movers);
         movers.retain_mut(|m| {
             if matches!(m.who, Who::Farm(_)) || matches!(m.who, Who::Walker(_, k) if k >= HIRED) {
                 return true;
             }
-            let place = wanted.iter().position(|w| w.0 == m.who && w.1.is_none_or(|way| m.stop.is_some() || m.path.as_ref().is_some_and(|p| p.fields == *way)));
+            let place = wanted.iter().position(|w| w.0 == m.who && w.1.is_none_or(|way| (keep_bus && matches!(m.who, Who::Bus(_))) || m.stop.is_some() || m.path.as_ref().is_some_and(|p| p.fields == *way)));
             match place {
                 Some(i) => found[i] = true,
                 None => self.grid.release(m),
@@ -676,11 +720,15 @@ impl Street {
         self.movers = movers;
         let mut last: Option<(u16, Rc<Path>)> = None;
         for ((who, way, to), _) in wanted.into_iter().zip(found).filter(|w| !w.1) {
-            self.ids = if self.ids >= CROWD - 1 { 1 } else { self.ids + 1 };
+            self.ids = if self.ids >= WORKS - 1 { 1 } else { self.ids + 1 };
             let body = match who { Who::Cart(_, 1) | Who::Farm(_) => TRACTOR, Who::Cart(..) => WAGON, Who::Bus(_) => OMNIBUS, Who::Walker(..) => PERSON };
             let mut m = Mover::new(who, self.ids, body);
             if let (Who::Bus(n), Some(way)) = (who, way) {
-                let path = Rc::new(Path::tour(world, way, body));
+                let mut path = Path::tour(world, way, body);
+                if keep_bus {
+                    path.divert(world, 0, body);
+                }
+                let path = Rc::new(path);
                 m.pace = 0.75;
                 let begin = seed(n, 3) as usize % path.len();
                 if !(0..path.len()).step_by(3).map(|i| (begin + i) % path.len()).any(|i| path.waits(i) && path.waits(i + 1) && m.enter(&mut self.grid, path.clone(), i)) {

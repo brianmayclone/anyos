@@ -4,6 +4,7 @@ use super::settings::Setting;
 use crate::rules::cards::Card;
 use crate::rules::earth::Shaping;
 use crate::rules::links::Span;
+use crate::rules::island::{grid_name, HIGH, MEDIUM, PYLON, STATION};
 use crate::rules::mood::Lack;
 use crate::rules::research::Topic;
 use crate::rules::sites::Site;
@@ -14,6 +15,9 @@ pub enum Tool {
     Build(Kind),
     Plan(u8, Kind),
     Road,
+    SteamRoad,
+    Mast(u8),
+    Substation(u8),
     Belt,
     Splitter,
     Pipe,
@@ -177,20 +181,20 @@ use Tool::*;
 pub const WORKSHOP: usize = 2;
 
 pub static GROUPS: [Group; 8] = [
-    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
+    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, SteamRoad, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
     Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Pump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Feierabend", icon: GOODS + Kind::Tavern as usize, tools: &[Build(Kind::Tavern), Build(Kind::Bath), Build(Kind::Makerspace), Build(Kind::Cinema), Build(Kind::Observatory), Build(Kind::BrassLamp), Build(Kind::SteamFountain), Build(Kind::ClockColumn), Build(Kind::AviatorStatue), Build(Kind::AutomatonStatue)] },
     Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith), Build(Kind::RepairShop)] },
-    Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable] },
+    Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable, Mast(0), Substation(MEDIUM), Mast(MEDIUM), Substation(HIGH), Mast(HIGH)] },
     Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage), Build(Kind::Puncher), Build(Kind::Reader), Build(Kind::SmallReader)] },
     Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },
-    Group { name: "Gelände", icon: TOOL_ICONS + 11, tools: &[Shape(Shaping::Level), Shape(Shaping::Ramp), Shape(Shaping::Raise), Shape(Shaping::Lower), Canal, Tool::Span(Span::Lift), Tool::Span(Span::Viaduct), Tool::Span(Span::Tunnel), Build(Kind::Digger), Build(Kind::Miller), Build(Kind::Dredger), Build(Kind::Weir), Build(Kind::Screw)] },
+    Group { name: "Gelände", icon: TOOL_ICONS + 17, tools: &[Shape(Shaping::Level), Shape(Shaping::Ramp), Shape(Shaping::Raise), Shape(Shaping::Lower), Canal, Tool::Span(Span::Lift), Tool::Span(Span::Viaduct), Tool::Span(Span::Tunnel), Build(Kind::Digger), Build(Kind::Miller), Build(Kind::Dredger), Build(Kind::Weir), Build(Kind::Screw)] },
 ];
 
 impl Tool {
     /// Laid by pulling the mouse over the ground.
     pub fn pulls(self) -> bool {
-        !matches!(self, Build(_) | Plan(..) | Splitter | Unload(..)) && !self.draws()
+        !matches!(self, Build(_) | Plan(..) | Splitter | Mast(_) | Substation(_) | Unload(..)) && !self.draws()
     }
     /// Drawn from the field where the button goes down to where it comes up.
     pub fn draws(self) -> bool {
@@ -199,6 +203,12 @@ impl Tool {
     pub fn icon(self) -> usize {
         match self {
             Build(k) | Plan(_, k) | Unload(_, k) => GOODS + k as usize,
+            SteamRoad => TOOL_ICONS + 8,
+            Mast(HIGH) => TOOL_ICONS + 9,
+            Mast(MEDIUM) => TOOL_ICONS + 11,
+            Mast(_) => TOOL_ICONS + 10,
+            Substation(HIGH) => TOOL_ICONS + 13,
+            Substation(_) => TOOL_ICONS + 12,
             Road => TOOL_ICONS,
             Belt => TOOL_ICONS + 1,
             Splitter => TOOL_ICONS + 2,
@@ -207,14 +217,17 @@ impl Tool {
             Platform => TOOL_ICONS + 5,
             Clear => TOOL_ICONS + 6,
             Rail => TOOL_ICONS + 7,
-            Shape(how) => TOOL_ICONS + 8 + how as usize,
-            Canal => TOOL_ICONS + 12,
-            Tool::Span(span) => TOOL_ICONS + 13 + span as usize,
+            Shape(how) => TOOL_ICONS + 14 + how as usize,
+            Canal => TOOL_ICONS + 18,
+            Tool::Span(span) => TOOL_ICONS + 19 + span as usize,
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             Build(k) | Plan(_, k) | Unload(_, k) => k.spec().name,
+            SteamRoad => "Dampfstraße",
+            Mast(v) => grid_name(PYLON | v),
+            Substation(v) => grid_name(STATION | v),
             Road => "Straße",
             Belt => "Förderband",
             Splitter => "Verteiler",
@@ -237,6 +250,12 @@ impl Tool {
         match self {
             Build(k) | Plan(_, k) => k.spec().text,
             Unload(..) => "Das Kranschiff setzt es ab, wo du klickst. Es kostet nichts.",
+            SteamRoad => "Straße mit unterirdischem Dampfrohr. Bei einem Rohrbruch wird das Feld gesperrt. Bis zu 3 Kronen je Feld.",
+            Substation(HIGH) => "Verbindet benachbarte Mittel- und Hochspannungsmasten in beide Richtungen. 5 % Verlust. Für Orbitalisten. 50 Kronen.",
+            Substation(_) => "Verbindet benachbarte Nieder- und Mittelspannung in beide Richtungen. 5 % Verlust. Ab Signaltechniker. 30 Kronen.",
+            Mast(HIGH) => "Bis 15 Felder. 0,3 % Verlust je Feld. Für Orbitalisten. 8 Kronen.",
+            Mast(MEDIUM) => "Bis 10 Felder. 1 % Verlust je Feld. Ab Signaltechniker. 6 Kronen.",
+            Mast(_) => "Bis 5 Felder. Anschluss an Stromkabel und Maschinen. Ab Mechaniker. 4 Kronen.",
             Road => "Karren und Bewohner brauchen Straßen. 1 Krone je Feld.",
             Belt => "60 Waren pro Minute. In Laufrichtung ziehen. 2 Kronen je Feld.",
             Splitter => "Gibt reihum nach links, geradeaus und rechts. 10 Kronen.",
@@ -260,6 +279,9 @@ impl Tool {
             Build(k) | Plan(_, k) => k.spec().needs,
             Belt | Splitter => Some(Topic::Belts),
             Cable => Some(Topic::Wind),
+            Mast(HIGH) | Substation(HIGH) => Some(Topic::HighVoltage),
+            Mast(MEDIUM) | Substation(_) => Some(Topic::MediumVoltage),
+            Mast(_) => Some(Topic::LowVoltage),
             Rail => Some(Topic::Rails),
             Shape(_) => Some(Topic::Earth),
             Canal => Some(Topic::Hydraulics),
@@ -274,6 +296,9 @@ impl Tool {
         if !known {
             return self.topic().map(Closed::Unknown);
         }
+        if let Mast(v) | Substation(v) = self {
+            return (!world.qualified(v)).then_some(Closed::Electricians(v));
+        }
         let (Build(kind) | Plan(_, kind)) = self else { return None };
         match kind.spec().only {
             Some(site) if site != world.site => Some(Closed::Only(site)),
@@ -285,6 +310,7 @@ impl Tool {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Closed {
+    Electricians(u8),
     Unknown(Topic),
     Only(Site),
     NoAir,
