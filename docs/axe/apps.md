@@ -2,7 +2,7 @@
 
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
-F-Droid and IzzyOnDroid releases tested from 23 to 30 December 2026, with a Dolphin Emulator startup check on 1 January 2027.
+F-Droid and IzzyOnDroid releases tested from 23 to 30 December 2026, with follow-up checks for Dolphin Emulator, OpenMultiMaps and AnkiDroid on 1 January 2027.
 The results include test images and checks after upgrading an existing
 profile to [anyOS 0.6.10009](README.md#published-versions).
 
@@ -165,7 +165,7 @@ this round. The other seven apps ran from staged APKs.
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
 | AndBible: Bible Study | 6.0.1295 | x86-64 | ✓ | **✓** Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
-| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✗** Installed the F-Droid APK offline as a standard user on 5647ae911dbe. Saved a Basic card with both sides filled in. The Default deck showed one card due. The reviewer displayed “This page cannot be shown” for both sides, even after Show answer revealed the rating buttons (#2218, #2483). An earlier build with WebView could review the card. |
+| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✗** Installed the F-Droid APK offline as a standard user on 5647ae911dbe. Saved a Basic card with both sides filled in. The Default deck showed one card due. Both sides displayed “This page cannot be shown”. Show answer revealed only the rating buttons. The same happened with the updated static WebView and matching font library (#2218, #2483). An earlier WebView build allowed review. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Installed from the Store on 0.6.9436 as a normal user. With the stand-in for WebView the tester searched online, opened an episode and streamed it; the position advanced, the sound was not checked. A notice takes the place of the show notes. Before, the app ended there ([#2901](https://github.com/brianmayclone/anyos/issues/2901)). An earlier build played an episode with sound. After the upgrade to 0.6.10009 on the original profile, the app stayed open. A different episode (11KM) showed Stream and Download controls and a notice in place of the show notes. Playback was not tested in this run. In a test build after 0.6.10009 the show notes of the Ubuntu Security Podcast appeared and scrolled, and their links worked. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | ArrowLoop | 3.4.0 | ARM64 | ✓ | **✗** Remains at reading its settings. It brings a server as a separate static ARM64 program, which AXE cannot translate yet. |
