@@ -43,10 +43,17 @@ Ctrl+N opened a blank document. Closing it returned to the edited drawing.
 Both processes exited with status 0.
 
 After sync and guest shutdown, the 1,085-byte SVG contained one blue
-rectangle at (70, 70), originally (50, 70), still 110 × 60. The earlier
-[crash report](https://github.com/brianmayclone/anyos/issues/2505)
-also covers the EXE installation and creating a document from the
-welcome screen. Those paths remain unverified on this build.
+rectangle at (70, 70), originally (50, 70), still 110 × 60.
+
+On a fresh overlay, launching without a file and clicking **Time to Draw**
+and **New Document** opened a window titled “New document 1”. The first
+capture about 14 seconds after the click still showed a dark interior.
+The next capture 18 seconds later showed the white page and toolbars.
+Alt+F4 closed the editor with status 0. The terminal showed GTK and GDK
+assertions and a widget allocation warning (width −1, height 137).
+The earlier `std::bad_alloc` did not recur in this run. The [installed
+EXE crash](https://github.com/brianmayclone/anyos/issues/2505) remains
+open for a separate retest.
 
 ## Additional applications and games
 
