@@ -6,7 +6,9 @@
 // wxe run /System/bin/race64.exe stop      50 children, one live at a time
 // Only after checking the kernel has a concurrency guard before allocation:
 // wxe run /System/bin/race64.exe burst300  one gated burst on an isolated guest
-// Calls USER32's WXE transport directly. OpenClipboard would serialize writers
+// wxe run /System/bin/race64.exe public    50 writes while a second process reads
+// Then run largenative gd to check all bytes separately outside USER32.
+// Except for public and its reader, the probe calls USER32's WXE transport directly. OpenClipboard would serialize writers
 // inside one process. This tests the bridge, not the public clipboard lock.
 #include <stdint.h>
 typedef uintptr_t H;
@@ -32,6 +34,21 @@ API H GetStdHandle(U);
 API int WriteFile(H, const void *, U, U *, void *);
 API U WxeClipboardText(U, W *, U);
 API U WxeClipboardSequenceNumber(void);
+API U GetTickCount(void);
+API U GetLastError(void);
+API H GetModuleHandleW(const W *);
+API H GlobalAlloc(U, H);
+API H GlobalSize(H);
+API W *GlobalLock(H);
+API int GlobalUnlock(H);
+API H CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
+API int DestroyWindow(H);
+API U GetClipboardSequenceNumber(void);
+API int OpenClipboard(H);
+API int EmptyClipboard(void);
+API H GetClipboardData(U);
+API H SetClipboardData(U, H);
+API int CloseClipboard(void);
 
 enum { LIMIT = 1024 * 1024, WAIT_MS = 15000, TIMEOUT = 258, KILLED = 73 };
 static W a[LIMIT], b[LIMIT], actual[LIMIT];
@@ -212,6 +229,92 @@ static void stop(U rounds) {
     CHECK(interrupted);
 }
 
+// The final pattern is shared with native_clipboard_large.rs (gd).
+// Earlier generations have both distinct tags and distinct bodies.
+enum { WRITES = 50, UNICODE_TEXT = 13, ITEM_BYTES = (LIMIT + 1) * sizeof(W) };
+static W value(U generation, U index) {
+    if (!index || index == LIMIT - 1) return generation == WRITES ? 'd' : '!' + generation;
+    return 'A' + (index + (generation == WRITES ? 0 : generation)) % 26;
+}
+
+static void reader(void) {
+    started = OpenEventW(2, 0, start_name);
+    finished = OpenEventW(0x100000, 0, finish_name);
+    CHECK(started && finished);
+    U before = GetClipboardSequenceNumber(), last = 0, seen = 0, begin = GetTickCount();
+    CHECK(before);
+    for (;;) {
+        CHECK(GetTickCount() - begin < 60000);
+        U done = WaitForSingleObject(finished, 0);
+        CHECK(done == 0 || done == TIMEOUT);
+        CHECK(OpenClipboard(0));
+        H item = GetClipboardData(UNICODE_TEXT);
+        // A busy bridge may refuse a read. Never accept a partial value.
+        if (!item) {
+            CHECK(done == TIMEOUT && GetLastError() == 5);
+            CHECK(CloseClipboard() == 1);
+            Sleep(1);
+            continue;
+        }
+        CHECK(GlobalSize(item) >= ITEM_BYTES);
+        const W *p = GlobalLock(item);
+        CHECK(p);
+        U current = p[0] == 'd' ? WRITES : (U)p[0] - '!';
+        CHECK(current && current <= WRITES && current >= last && !p[LIMIT]);
+        for (U j = 0; j < LIMIT; ++j) CHECK(p[j] == value(current, j));
+        GlobalUnlock(item);
+        CHECK(CloseClipboard() == 1);
+        if (!last) CHECK(current == 1 && SetEvent(started));
+        if (last != current) ++seen;
+        last = current;
+        if (!done) break;
+    }
+    CHECK(last == WRITES && seen >= 3);
+    CHECK(GetClipboardSequenceNumber() - before == WRITES - 1);
+    CHECK(CloseHandle(started) && CloseHandle(finished));
+    ExitProcess(0);
+}
+
+static void public_writes(void) {
+    static H startup[13];
+    static W line[] = L"race64.exe reader";
+    static char total[] = "CLIP_PUBLIC_CLOSE 000\n", final[] = "CLIP_PUBLIC_FINAL 000\n";
+    W path[260];
+    U len = GetModuleFileNameW(0, path, 260);
+    CHECK(len && len < 260);
+    H win = CreateWindowExW(0, L"STATIC", L"Clipboard", 0x80000000u, 0, 0, 10, 10,
+                            0, 0, GetModuleHandleW(0), 0);
+    CHECK(win);
+    started = CreateEventW(0, 1, 0, start_name);
+    finished = CreateEventW(0, 1, 0, finish_name);
+    CHECK(started && finished);
+    for (U i = 1; i <= WRITES; ++i) {
+        H item = GlobalAlloc(2, ITEM_BYTES);
+        CHECK(item);
+        W *p = GlobalLock(item);
+        CHECK(p);
+        for (U j = 0; j < LIMIT; ++j) p[j] = value(i, j);
+        p[LIMIT] = 0;
+        GlobalUnlock(item);
+        CHECK(OpenClipboard(win) && EmptyClipboard());
+        CHECK(SetClipboardData(UNICODE_TEXT, item) == item);
+        CHECK(CloseClipboard() == 1);
+        if (i == 1) {
+            startup[0] = sizeof startup;
+            CHECK(CreateProcessW(path, line, 0, 0, 0, 0, 0, 0, startup, process));
+            CHECK(!WaitForSingleObject(started, WAIT_MS));
+        }
+    }
+    report(total, WRITES);
+    CHECK(SetEvent(finished) && !WaitForSingleObject(process[0], WAIT_MS));
+    U code;
+    CHECK(GetExitCodeProcess(process[0], &code) && !code);
+    CHECK(CloseHandle(process[1]) && CloseHandle(process[0]));
+    process[0] = 0;
+    CHECK(CloseHandle(started) && CloseHandle(finished) && DestroyWindow(win));
+    report(final, WRITES);
+}
+
 static int is(const W *p, const W *s) {
     while (*p && *p == *s) ++p, ++s;
     return *p == *s;
@@ -223,6 +326,8 @@ void entry(void) {
     CHECK(mode);
     if (is(mode, L"child")) child();
     if (is(mode, L"threads")) pairs(150);
+    else if (is(mode, L"public")) public_writes();
+    else if (is(mode, L"reader")) reader();
     else if (is(mode, L"burst300")) burst();
     else if (is(mode, L"stop")) stop(50);
     else if (is(mode, L"smoke")) pairs(2);

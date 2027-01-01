@@ -423,3 +423,10 @@ equivalent completed parent reads. Check each interrupted worker against
 its exit and slot release, then repeat `smoke`. The two signals from the
 fixture alone cannot establish the phase at which termination happened.
 A worker that returns through the syscall still exercises normal release.
+
+For the public Windows APIs run `wxe run /System/bin/race64.exe public`
+on the normal kernel. A writer publishes 50 distinct texts of 1 MiB,
+checking each close. A second process loops over the clipboard and checks
+the entire content of each observed generation. Require both
+`CLIP_PUBLIC_CLOSE 050` and `CLIP_PUBLIC_FINAL 050`, then run
+`largenative gd` to verify the last text outside Windows.

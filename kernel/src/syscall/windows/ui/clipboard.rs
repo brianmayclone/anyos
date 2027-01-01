@@ -17,9 +17,11 @@ fn claim(session: u32, tid: u32) -> Result<(), u32> {
     if session == 0 || tid == 0 {
         return Err(ACCESS_DENIED);
     }
-    for attempt in 0..=20 {
+    // Give an existing transfer time to start its host and to publish
+    // the desktop sequence. Contenders hold neither a slot nor a buffer.
+    for attempt in 0..=400 {
         if attempt != 0 {
-            crate::syscall::handlers::sys_sleep(1);
+            crate::syscall::handlers::sys_sleep(10);
         }
         let mut owners = OWNERS.lock();
         if crate::syscall::handlers::desktop_clipboard_sequence(session) == 0 {

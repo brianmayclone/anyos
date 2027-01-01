@@ -16,8 +16,10 @@ library() {
 }
 library kernel32 ExitProcess CreateThread WaitForSingleObject GetExitCodeThread CloseHandle \
     CreateEventW OpenEventW SetEvent ResetEvent CreateProcessW GetExitCodeProcess TerminateProcess \
-    GetModuleFileNameW GetCommandLineW Sleep WriteFile GetStdHandle
-library user32 WxeClipboardText WxeClipboardSequenceNumber
+    GetModuleFileNameW GetCommandLineW Sleep WriteFile GetStdHandle GetModuleHandleW \
+    GlobalAlloc GlobalSize GlobalLock GlobalUnlock GetTickCount GetLastError
+library user32 WxeClipboardText WxeClipboardSequenceNumber CreateWindowExW DestroyWindow \
+    GetClipboardSequenceNumber OpenClipboard EmptyClipboard GetClipboardData SetClipboardData CloseClipboard
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fshort-wchar -fno-stack-protector \
     -Wall -Wextra -Werror -c "$here/windows_clipboard_race.c" -o "$work/probe.obj"
 lld-link /machine:x64 /nodefaultlib /entry:entry /subsystem:console \
