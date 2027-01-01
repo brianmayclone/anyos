@@ -684,6 +684,34 @@ describe. It ends with `NAMES_OK`, without the library with a fault.
   without a message.
 - `vpn/` asks for a VPN. The answer is no, a message says why, and the app goes on: `VPN_TEST_OK`.
 
+## OpenGL ES and Vulkan on the same renderer (#2323)
+
+Use the software model of the [graphics service](../../docs/graphics-api.md#with-a-driver-that-is-made-for-windows).
+Build the Android probe with the shaders from `tests/graphics/vulkan_probe/build.sh`.
+Use the Android NDK root here. The driver build uses its LLVM bin directory.
+
+```sh
+bash tests/graphics/vulkan_probe/build-android.sh "$PROBE" "$NDK" "$OUT/apk"
+python3 tests/compat/windows_graphics_service.py --disk "$IMAGE" --kernel "$KERNEL" \
+  --service "$SERVICE" --driver "$SOFTWARE_DLL" --as-card "$MODEL_DLL" \
+  --android "$OUT/apk/Orbit.apk" --android-venus "$VENUS" --output "$OUT/card"
+```
+
+Use a clean UEFI image with AXE and WXE, the graphics service executable,
+the software Vulkan DLL and the shim built from `tests/compat/windows_vulkan_as_card.c`.
+The guest unpacks Android by playing Orbit. It replaces Orbit and, optionally,
+`vulkan.venus.so` in the disposable overlay. Omit `--android-venus` to test
+the driver shipped with the image. Repeat in a fresh output directory with
+`--broken` in place of `--as-card "$MODEL_DLL"` to test failure at startup.
+
+Check `android.log` and `verify.log`. ANGLE draws four quadrants into a 16 × 8
+EGL pbuffer. The app compares all RGBA pixels before doing 20 compute and
+triangle passes through the Vulkan loader. Both APIs must report the same
+device. The working model must use Venus and start more service workers.
+With the broken driver the app must use local Lavapipe without starting
+more Windows workers. Both runs must close the window with status zero.
+Neither case tests hot removal or measures hardware performance.
+
 ## Many threads with Vulkan
 
 `rings/` runs `tests/graphics/many_threads.c` in an app. Build `rings.c` as `lib/x86_64/librings.so`

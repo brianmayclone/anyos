@@ -163,8 +163,9 @@ endian = 'little'
              ("-Dgallium-drivers=llvmpipe", "-Dvulkan-drivers=swrast", "-Dllvm=enabled", "-Dshared-llvm=disabled", "-Dcpp_rtti=false",
               "-Dshared-glapi=disabled")),
             ("venus", "venus", "src/virtio/vulkan/libvulkan_virtio.so",
+             # Repeat AXE's card-only query when opening Venus. The app already has local Lavapipe.
              # Venus reads structures through their common head, which the rules of C do not allow.
-             ("-Dgallium-drivers=", "-Dvulkan-drivers=virtio", "-Dllvm=disabled", "-Dc_args=-Wno-everything -fno-strict-aliasing"))):
+             ("-Dgallium-drivers=", "-Dvulkan-drivers=virtio", "-Dllvm=disabled", "-Dc_args=-DANYOS_ONLY_A_CARD -Wno-everything -fno-strict-aliasing"))):
         build = work / f"{name}-build"
         run("meson", "setup", build, work / source, *common, *options, **quiet)
         run("ninja", "-C", build, f"-j{jobs}", path, **quiet)

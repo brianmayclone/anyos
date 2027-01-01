@@ -6,6 +6,9 @@
 #include <android/native_activity.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <sys/system_properties.h>
+
+int probe_gles(void);
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -24,6 +27,11 @@ PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance instance, const char *na
 
 static void *work(void *activity) {
   char *words[] = {"probe", "20", 0};
+  char driver[PROP_VALUE_MAX] = {0};
+  __system_property_get("ro.hardware.vulkan", driver);
+  printf("AXE Vulkan driver %s", driver);
+  int gles = probe_gles();
+  puts(gles ? "GLES PASS" : "GLES FAIL");
   probe(2, words);
   ANativeActivity_finish(activity);
   return 0;
@@ -32,5 +40,10 @@ static void *work(void *activity) {
 JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity, void *state, size_t size) {
   (void)state, (void)size;
   pthread_t thread;
-  pthread_create(&thread, 0, work, activity);
+  if (pthread_create(&thread, 0, work, activity)) {
+    puts("PROBE FAIL starting thread");
+    ANativeActivity_finish(activity);
+  } else {
+    pthread_detach(thread);
+  }
 }
