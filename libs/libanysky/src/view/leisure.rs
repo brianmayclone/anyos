@@ -35,13 +35,10 @@ pub fn model(s: &mut Shape, kind: Kind) {
             s.paint(BEER).of(skin::PLAIN).post([-0.78, 0.66, 0.62], 0.16, 0.075, 10);
             s.paint(PLASTER).ball([-0.78, 0.84, 0.62], [0.085, 0.04, 0.085], 8);
             s.paint(BRASS).ring([-0.78, 0.67, 0.62], 0.077, 0.012, 10).tube([-0.70, 0.79, 0.62], [-0.65, 0.73, 0.62], 0.012, 0.012, 5).tube([-0.65, 0.73, 0.62], [-0.70, 0.68, 0.62], 0.012, 0.012, 5);
-            // Tables of barrels in front, and people at them.
+            // Tables of barrels in front. Who stands there is in `life`.
             for (x, z) in [(0.05, 0.68), (0.62, 0.62)] {
                 s.paint(WOOD).post([x, 0.1, z], 0.18, 0.09, 10).paint(BRASS).ring([x, 0.2, z], 0.092, 0.008, 10).paint(DARK_WOOD).post([x, 0.28, z], 0.02, 0.14, 12);
                 s.paint(BEER).of(skin::PLAIN).post([x + 0.05, 0.30, z], 0.05, 0.02, 6).post([x - 0.04, 0.30, z + 0.05], 0.05, 0.02, 6);
-            }
-            for (i, (x, z, a)) in [(-0.17, 0.70, 0.0), (0.27, 0.74, PI), (0.62, 0.86, PI / 2.0)].into_iter().enumerate() {
-                s.within(mul(&moved([x, 0.1, z]), &turned(1, a)), |s| actors::person(s, 1 + i as u8 % 2, 31 + i as u32 * 17, 0.0));
             }
             lantern(s, [0.88, 0.1, 0.86]);
         }
@@ -88,8 +85,6 @@ pub fn model(s: &mut Shape, kind: Kind) {
             // What is almost done stands outside.
             s.within(mul(&moved([-0.55, 0.26, 0.72]), &turned(1, 0.4)), |s| { s.paint(BRASS).wheel(0.16, 0.03, 9).paint(IRON).tube([0.0, 0.0, 0.0], [0.05, 0.34, 0.0], 0.012, 0.012, 5).paint(LEATHER).ball([0.05, 0.35, 0.0], [0.06, 0.025, 0.04], 8); });
             crate_box(s, [1.10, 0.1, 0.72], 0.26);
-            s.within(mul(&moved([-0.55, 0.1, -0.15]), &turned(1, PI / 2.0)), |s| actors::person(s, 2, 41, 0.0));
-            s.within(mul(&moved([0.22, 0.1, 0.76]), &turned(1, PI / 2.0)), |s| actors::person(s, 1, 12, 0.0));
         }
         Kind::Cinema => {
             hall(s, [0.0, 0.1, -0.20], [2.45, 1.10, 1.30], SOOT_BRICK, BRASS);

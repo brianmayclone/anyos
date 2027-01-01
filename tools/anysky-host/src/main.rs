@@ -22,6 +22,9 @@
 //!   title              the start screen, with some saved games
 //!   open Settings      a window             act Continue: some of the buttons
 //!   evening            town with a Makerspace; open Bench brings up its workbench
+//!   life               the same town with fields and monuments
+//!   farm               the same with fields that no road leads to
+//!   hour 250           let time pass until this part of the day, 500 is nightfall
 //!   cards              the same town with punched cards in its readers
 //!   showcase           the game behind Alt and "anysky"; tells what is amiss in it
 //!   type text          into a name plate
@@ -134,6 +137,16 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "demo" => stage.settle(demo::town()),
             "sky" => stage.settle(demo::sky()),
             "evening" => stage.settle(demo::evening()),
+            "life" => stage.settle(demo::life()),
+            "farm" => stage.settle(demo::farm()),
+            // Until this part of the day in thousandths, night begins at 500.
+            "hour" => {
+                let w = &mut stage.session.world;
+                while w.storm > 0 || (w.now % libanysky::rules::weather::DAY) * 1000 / libanysky::rules::weather::DAY != num(1) as u64 {
+                    w.stock = [500; goods::COUNT];
+                    w.advance(200);
+                }
+            }
             "cards" => stage.settle(demo::cards()),
             // Afterwards `save showcase.save`, it belongs in libanysky/src/play.
             "showcase" => {
@@ -236,6 +249,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "LargeEngine" => Craft::LargeEngine,
                     "SmallEngine" => Craft::SmallEngine,
                     "Track" => Craft::Track,
+                    "Deeds" => Craft::Deeds,
                     "People" => Craft::People(1),
                     "Finer" => Craft::People(2),
                     "Signallers" => Craft::People(3),
@@ -340,6 +354,25 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let c = &mut stage.session.cam;
                 c.goal = ([p[0], 0.2, p[2]], num(1), num(2), num(3));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;
+            }
+            // Look at somebody who does this: turn from the front, tilt, distance, the how manieth. On the roads they Walk, Meet or Gaze.
+            // `HandWalk`, `HandWait`, `HandRide` and `HandOff`: on the way to a field or back. `Tractor`: one that ploughs.
+            "find" => {
+                use libanysky::view::{life, street::Busy};
+                let s = &mut stage.session;
+                let homes = s.world.all().flat_map(|(n, b)| life::at(&s.world, &s.painter.street.hands, n, b)).filter(|p| format!("{:?}", p.pose.deed).starts_with(word(1))).map(|p| (p.at, p.turn));
+                let roads = s.painter.street.movers.iter().filter(|m| m.out && match m.busy { Some(Busy::Talk { .. }) => word(1) == "Meet", Some(Busy::Look) => word(1) == "Gaze", None => word(1) == "Walk" && m.load.is_none() && m.speed < 0.5 && m.speed > 0.1 }).map(|m| (m.at, m.turn));
+                let hands = s.painter.street.hands.iter().filter(|h| format!("{:?}", h.state).starts_with(word(1).trim_start_matches("Hand")) && word(1).starts_with("Hand")).filter_map(|h| {
+                    let street = &s.painter.street;
+                    street.movers.iter().find(|m| m.who == h.who() || street.riders(m).any(|r| r.look == h.look)).map(|m| (m.at, m.turn))
+                });
+                let all: Vec<_> = homes.chain(roads).chain(hands).chain(s.painter.street.tractors.iter().filter(|_| word(1) == "Tractor").map(|t| (t.at, t.turn))).collect();
+                println!("{}: {} people", word(1), all.len());
+                if let Some((at, turn)) = all.get(words.get(5).map_or(0, |_| num(5) as usize)) {
+                    let c = &mut s.cam;
+                    c.goal = ([at[0], 0.2, at[2]], num(2) + turn + std::f32::consts::FRAC_PI_2, num(3), num(4));
+                    (c.at, c.turn, c.tilt, c.far) = c.goal;
+                }
             }
             "pass" => {
                 stage.session.world.advance((num(1) * 1000.0) as u64);

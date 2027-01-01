@@ -436,6 +436,21 @@ Gemessen am 2026-12-29:
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
   Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
   Ein Klick auf „in 14 von 37 Häusern“ markiert die betroffenen Häuser auf der Insel und rückt sie ins Bild.
+- Alltag auf den Wegen und daneben, nur fürs Auge und aus Uhr und Stand der Häuser abgeleitet (nicht gespeichert):
+  - Kinder, Erwachsene und Alte mit Gelenken, Schrittlänge nach Größe, Gesten und Atem (`view/motion.rs`, `view/actors.rs`).
+  - Spaziergänger bleiben an Denkmälern, Brunnen und Uhren stehen, schauen und unterhalten sich. Auch auf dem Gehweg
+    halten zwei für ein Gespräch an (`view/street/meet.rs`).
+  - Auf Äckern wird gehackt, gesät und gemäht. Pflügt der Schlepper, treten die Leute an den Rand. Vor den Häusern wird
+    gefegt, geplaudert und abends auf der Bank gesessen, an der Sternwarte schaut nachts jemand hinauf (`view/life.rs`).
+  - Feldarbeiter wohnen in Häusern der Umgebung, höchstens 48 Felder Weg entfernt. Sie gehen morgens mit dem Werkzeug
+    los und abends heim (`view/street/hands.rs`, Wege in `ways.rs`). Lohnt es sich, fahren sie mit dem Omnibus: Er hält,
+    wo jemand ein- oder aussteigen will, und sie sitzen oben. Ohne bewohntes Haus an der Straße bleibt der Acker leer.
+  - Für Äcker nebeneinander reicht eine Straße: Karren beliefern die hinteren über den vorderen (`rules/carts.rs`), und
+    die Leute gehen von Ecke zu Ecke über die Nachbaräcker. Sie warten dort, bis kein Schlepper kommt.
+  - Der Ackerschlepper fährt aus dem Hof über die Straße zum Acker, pflügt vier Reihen und nimmt den nächsten, direkt
+    hinüber oder über die Straße (`view/street/farm.rs`). Er biegt erst ein, wenn alle am Rand stehen. Nach jeder Runde,
+    abends und ohne Brennstoff fährt er heim. Nur ohne Straße fährt er quer über die Wiese. Der Ertrag hängt davon nicht ab.
+  - Nachts tragen manche eine Laterne, die den Boden beleuchtet. Bei Sturm sitzt niemand draußen, und vom Feld gehen alle heim.
 - Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten, Version 9 laufende Umbauten von Häusern. `tests/saves.rs` prüft die Versionen 1 bis 8.
 - Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
   entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
@@ -509,6 +524,11 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
   `showcase` und `save showcase.save` neu erzeugen. `tests/showcase.rs` meldet, was fehlt.
 - **Bewohner ansehen:** `evening` ist die Stadt mit allen Orten für den Feierabend, `dusk` wartet bis zum Abend,
   `rebuild` wertet alle Häuser auf, die es können, `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
+  `life` ist die Stadt mit Äckern und Denkmälern, `hour 250` wartet bis zu dieser Tageszeit (in Tausendsteln, 500 ist
+  Nachtbeginn), `find Hoe 0.8 0.35 2.4` schaut jemanden bei einer Tätigkeit an (auch `Walk`, `Meet`, `Gaze`), `show Deeds`
+  zeigt alle Haltungen nebeneinander. `find HandWalk`, `HandWait`, `HandRide` und `HandOff` finden Feldarbeiter unterwegs. `find Tractor` zeigt den Ackerschlepper.
+  `farm` ist die Stadt mit Äckern ohne eigene Straße. `tests/life.rs` prüft Körper, Tageszeiten, Begegnungen und den
+  Arbeitsweg über zwei Tage.
 - **Fahrzeuge ansehen:** `show LargeEngine x y z drehung rollweg` in einem Script, dazu `SmallEngine`,
   `Tractor`, `Ship`, `Track`, `People` und `Finer`; `train drehung neigung abstand` schaut auf den ersten Zug; `bare` blendet die Tafeln aus.
 - **anyOS selbst:** QEMU am Ende jedes Meilensteins, einmal mit und einmal ohne 3D.

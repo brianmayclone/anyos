@@ -60,6 +60,9 @@ pub fn omnibus(how: Detail) -> Shape {
     shape
 }
 
+/// Free places on the upper deck, beside those who always ride along.
+pub const SEATS: [V3; 5] = [[-0.09, 0.46, 0.07], [0.10, 0.46, -0.07], [-0.28, 0.46, 0.08], [-0.47, 0.46, -0.08], [-0.09, 0.46, -0.08]];
+
 /// Its wheels.
 pub fn moving(s: &mut Shape, roll: f32) {
     for (x, k) in AXLES {

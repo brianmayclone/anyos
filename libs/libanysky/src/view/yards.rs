@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 
+use super::traffic::TRUCK;
 use super::models::Looker;
 use super::scene::{middle, quarter_matrix, Craft, Painter};
 use super::shape::Shape;
@@ -37,42 +38,22 @@ fn rolling(world: &World, shed: u16, t: f32) -> Option<(V3, f32)> {
     Some((at, turn))
 }
 
-/// Along the furrows of one field after the other, 26 seconds for each.
-fn ploughing(world: &World, yard: u16, t: f32) -> Option<(V3, f32)> {
-    const ROWS: usize = 4;
-    const ONE: f32 = 26.0;
-    let b = world.building(yard)?;
-    let fields: Vec<V3> = b.near.iter().filter_map(|a| world.building(*a)).filter(|a| a.on).map(middle).collect();
-    if fields.is_empty() || b.work.is_none() {
-        return None;
-    }
-    let run = t / ONE;
-    let at = |run: f32| {
-        let n = floor(run) as usize;
-        let c = fields[n % fields.len()];
-        let k = fract(run) * (ROWS as f32 + 0.6);
-        let row = (k as usize).min(ROWS - 1);
-        let side = |row: usize| if row % 2 == 0 { 1.0 } else { -1.0 };
-        let z = |row: usize| c[2] - 1.35 + row as f32 * 0.9;
-        if k < ROWS as f32 {
-            let f = k - row as f32;
-            // The last fifth of each row is the turn into the next one.
-            let (go, bend) = ((f / 0.8).min(1.0), ((f - 0.8) / 0.2).max(0.0));
-            let x = c[0] + side(row) * (-1.5 + 3.0 * go + 0.35 * sin(bend * PI));
-            let next = if row + 1 < ROWS { z(row + 1) } else { z(row) };
-            [x, 0.06, mix(z(row), next, bend)]
-        } else {
-            let next = fields[(n + 1) % fields.len()];
-            let f = (k - ROWS as f32) / 0.6;
-            mix3([c[0] - 1.5, 0.06, z(ROWS - 1)], [next[0] - 1.5, 0.06, next[2] - 1.35], f)
-        }
-    };
-    let (p, ahead) = (at(run), at(run + 0.008));
-    let d = [ahead[0] - p[0], ahead[2] - p[2]];
-    Some((p, atan2(-d[1], d[0])))
-}
-
 impl Painter {
+    /// A tractor that ploughs. `steam`: it has fire below its kettle.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn farm(&self, s: &mut Shape, smoke: &mut Sprites, below: &mut Sprites, crafts: &mut Crafts, face: Face, at: V3, turn: f32, roll: f32, steam: Option<(f32, V3)>, signs: bool) {
+        crafts.push((Craft::Truck, at, turn));
+        let place = mul(&moved(at), &turned(1, turn));
+        s.within(mul(&place, &sized([TRUCK; 3])), |s| tractor::moving(s, None, roll / TRUCK));
+        if signs {
+            return;
+        }
+        below.below(at, turn, [1.36, 0.56], 0.7);
+        if let Some((t, light)) = steam.filter(|_| !self.simple) {
+            smoke.puffs(face, point(&place, [0.50 * TRUCK, 0.70 * TRUCK, 0.0]), t * 1.7, true, 0.3, light);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn yards(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Crafts, face: Face, t: f32, signs: bool, light: V3) {
         for (n, b) in world.all() {
@@ -80,19 +61,11 @@ impl Painter {
             let turn = -f32::from(b.turn) * PI / 2.0;
             match b.kind {
                 Kind::TractorYard => {
-                    let work = ploughing(world, n, t + f32::from(n) * 7.0);
-                    let (at, turn) = work.unwrap_or((point(&m, [0.75, 0.1, 0.75]), turn));
-                    let Some(dot) = by.dot(at, 1.5) else { continue };
+                    // On its way it is one of those on the road.
+                    let Some(tractor) = self.street.tractors.iter().find(|t| t.yard == n && !t.drives) else { continue };
+                    let Some(dot) = by.dot(tractor.at, 1.5) else { continue };
                     s.dot = dot;
-                    crafts.push((Craft::Tractor, at, turn));
-                    let m = mul(&moved(at), &turned(1, turn));
-                    s.within(m, |s| tractor::moving(s, None, if work.is_some() { t * 0.55 } else { 0.0 }));
-                    if !signs {
-                        below.below(at, turn, [1.7, 0.7], 0.7);
-                        if work.is_some() && !self.simple {
-                            smoke.puffs(face, point(&m, [0.50, 0.70, 0.0]), t * 1.7, true, 0.3, light);
-                        }
-                    }
+                    self.farm(s, smoke, below, crafts, face, tractor.at, tractor.turn, tractor.roll, if b.work.is_some() { Some((t, light)) } else { None }, signs);
                 }
                 Kind::Paver => {
                     let work = rolling(world, n, t);

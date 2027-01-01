@@ -38,7 +38,7 @@ pub struct Report {
 pub struct Session {
     pub world: World,
     pub cam: Camera,
-    painter: Painter,
+    pub painter: Painter,
     pub tool: Option<Tool>,
     pub turn: u8,
     pub group: Option<usize>,

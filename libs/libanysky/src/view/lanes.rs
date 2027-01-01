@@ -227,9 +227,10 @@ impl Path {
     }
 
     /// A walk there and back for ever, always on the side where the house `home`
-    /// stands. So nobody has to cross the road between two junctions.
-    pub fn stroll(world: &World, way: &[[i32; 2]], home: u16, body: Body) -> Path {
-        let (line, stop) = lane(world, way, WALK, [0.3, 0.0]);
+    /// stands. So nobody has to cross the road between two junctions. `past`: how
+    /// far it goes beyond the middle of the last field.
+    pub fn stroll(world: &World, way: &[[i32; 2]], home: u16, past: f32, body: Body) -> Path {
+        let (line, stop) = lane(world, way, WALK, [0.3, past]);
         let end = way[way.len() - 1];
         let near = |p: [f32; 2]| {
             let far = |d: &[i32; 2]| { let q = [end[0] as f32 + 0.5 + d[0] as f32 - p[0], end[1] as f32 + 0.5 + d[1] as f32 - p[1]]; q[0] * q[0] + q[1] * q[1] };
@@ -247,6 +248,85 @@ impl Path {
         path.fields = way.to_vec();
         path.measure(world, body, None);
         path
+    }
+
+    /// On foot from one place to another, on the side of the road where the
+    /// second one is. Both lines lead from the place to the road.
+    pub fn commute(world: &World, from: &[[f32; 2]], way: &[[i32; 2]], to: &[[f32; 2]], body: Body) -> Path {
+        let (kerbs, stop) = lane(world, way, WALK, [0.0; 2]);
+        let goal = to[to.len() - 1];
+        let far = |p: [f32; 2]| (p[0] - goal[0]) * (p[0] - goal[0]) + (p[1] - goal[1]) * (p[1] - goal[1]);
+        let mut line = from.to_vec();
+        if far(kerbs[stop]) <= far(kerbs[stop + 3]) {
+            line.extend_from_slice(&kerbs[..=stop]);
+        } else {
+            line.extend(kerbs[stop + 3..].iter().rev());
+        }
+        line.extend(to.iter().rev());
+        line.dedup_by(|a, b| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 0.01);
+        let mut path = Path::along(&line, 0.05, 0, false);
+        path.walk = true;
+        path.fields = way.to_vec();
+        path.stand(world);
+        path.measure(world, body, None);
+        path
+    }
+
+    /// On the right lane from one place to another. `from` leads to the road,
+    /// `to` away from it. Without a road in between `way` is empty.
+    pub fn drive(world: &World, from: &[[f32; 2]], way: &[[i32; 2]], to: &[[f32; 2]], body: Body) -> Path {
+        let mut line = from.to_vec();
+        if !way.is_empty() {
+            let (lanes, stop) = lane(world, way, DRIVE, [0.0; 2]);
+            line.extend_from_slice(&lanes[..=stop]);
+        }
+        line.extend_from_slice(to);
+        line.dedup_by(|a, b| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 0.01);
+        let mut path = Path::along(&line, 0.28, 0, false);
+        path.fields = way.to_vec();
+        path.stand(world);
+        path.measure(world, body, None);
+        path.hurry();
+        path
+    }
+
+    /// Nobody waits on a short piece of road between two turns: there its tail
+    /// would be in the way of those who are in its own way.
+    fn hurry(&mut self) {
+        const SHORT: usize = 13;
+        let waits = |p: &Path, i: usize| p.waits(i) && !p.cells(i).is_empty();
+        let mut i = 0;
+        while i < self.len() {
+            let end = (i..self.len()).find(|k| !waits(self, *k)).unwrap_or(self.len());
+            if end - i < SHORT {
+                self.ends[i..end].iter_mut().for_each(|e| e.1 = false);
+            }
+            i = end.max(i + 1);
+        }
+    }
+
+    /// How high the ground is beside the road.
+    fn stand(&mut self, world: &World) {
+        for s in &mut self.spots {
+            let f = [floor(s.at[0]) as i32, floor(s.at[2]) as i32];
+            if !road(world, f) {
+                s.at[1] = match world.building(world.field(f[0], f[1]).building.wrapping_sub(1)) {
+                    Some(b) if b.kind == Kind::Acre => 0.055,
+                    Some(_) => 0.1,
+                    None => 0.03,
+                };
+            }
+        }
+    }
+
+    /// How far along the way these points are, one after the other.
+    pub fn posts<'a>(&self, points: impl Iterator<Item = &'a [f32; 2]>) -> Vec<f32> {
+        let mut from = 0;
+        points.map(|p| {
+            let far = |i: &usize| { let s = self.spots[*i].at; (s[0] - p[0]) * (s[0] - p[0]) + (s[2] - p[1]) * (s[2] - p[1]) };
+            from = (from..self.spots.len()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(from);
+            from as f32 * GAP
+        }).collect()
     }
 
     /// A drive there and back for ever, like an errand without a yard.

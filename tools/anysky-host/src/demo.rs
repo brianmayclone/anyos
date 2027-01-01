@@ -71,6 +71,96 @@ pub fn town() -> World {
     w
 }
 
+/// The town with fields, a tractor and monuments to stand in front of.
+pub fn life() -> World {
+    use Kind::*;
+    let mut w = evening();
+    let m = SIDE / 2;
+    // Along the roads, the first place that is free.
+    let rows = [m + 3, m, m + 7, m - 3, m - 9, m + 9, m + 13];
+    for kind in [Acre, TractorYard, Acre] {
+        w.crowns = 1_000_000;
+        w.stock = [500; COUNT];
+        if !rows.iter().flat_map(|y| (m + 7..m + 19).map(move |x| (x, *y))).any(|(x, y)| w.run(Command::Build { kind, x, y, turn: 2 }).is_ok()) {
+            println!("no room for {kind:?}");
+        }
+    }
+    // The monuments stand where the houses are, in place of some machines.
+    for (kind, x, y, turn) in [(SteamFountain, m - 5, m - 3, 2), (AviatorStatue, m - 1, m - 3, 2), (AutomatonStatue, m - 3, m - 6, 0), (ClockColumn, m - 5, m - 5, 0), (BrassLamp, m - 4, m - 5, 0)] {
+        for [x, y] in [[x, y], [x + 1, y + 1]] {
+            if w.building(w.field(x, y).building.wrapping_sub(1)).is_some_and(|b| !b.kind.decoration()) {
+                let _ = w.run(Command::Clear { x, y });
+            }
+        }
+        w.crowns = 1_000_000;
+        w.stock = [500; COUNT];
+        if let Err(e) = w.run(Command::Build { kind, x, y, turn }) {
+            println!("{kind:?} at {x},{y}: {e:?}");
+        }
+    }
+    for _ in 0..6 {
+        w.stock = [500; COUNT];
+        w.advance(10_000);
+    }
+    w.notes.clear();
+    w
+}
+
+/// The same with more fields behind the others, where no road leads to.
+pub fn farm() -> World {
+    use Kind::*;
+    let mut w = life();
+    let road = |w: &World, x: i32, y: i32| (0..4).any(|i| [[x + i, y - 1], [x + i, y + 4], [x - 1, y + i], [x + 4, y + i]].iter().any(|f| w.field(f[0], f[1]).top.road()));
+    let build = |w: &mut World, kind, x, y| {
+        w.crowns = 1_000_000;
+        w.stock = [500; COUNT];
+        w.run(Command::Build { kind, x, y, turn: 2 }).is_ok()
+    };
+    // Four in a square, and only the first one may lie at a road.
+    let kept = libanysky::rules::save::write(&mut w);
+    let before = w;
+    for (x, y, dx, dy) in (0..SIDE * SIDE).flat_map(|i| [(1, 1), (-1, 1), (1, -1), (-1, -1)].map(|d| (i % SIDE, i / SIDE, d.0 * 4, d.1 * 4))) {
+        let rest = [[x, y + dy], [x + dx, y + dy], [x + dx, y]];
+        if !road(&before, x, y) || rest.iter().filter(|f| road(&before, f[0], f[1])).count() > 1 {
+            continue;
+        }
+        let mut new = libanysky::rules::save::read(&kept).expect("just written");
+        // The island carries no more.
+        new.anywhere = true;
+        // Machines make room, as long as nobody lives there or keeps goods.
+        for [x, y] in rest.iter().chain(&[[x, y]]).flat_map(|f| (0..16).map(move |i| [f[0] + i % 4, f[1] + i / 4])) {
+            if new.building(new.field(x, y).building.wrapping_sub(1)).is_some_and(|b| !matches!(b.kind, House | Depot | Acre | TractorYard | BusYard)) {
+                let _ = new.run(Command::Clear { x, y });
+            }
+        }
+        if !build(&mut new, Acre, x, y) || !rest.iter().all(|f| build(&mut new, Acre, f[0], f[1])) {
+            continue;
+        }
+        // Its tractor needs a road for the fuel.
+        let yard = (-10..14).flat_map(|i| (-10..14).map(move |k| [x + i, y + k])).find(|f| {
+            let near = [[x, y]].iter().chain(&rest).all(|a| [0, 1].iter().all(|k| (f[*k] - a[*k] - 4).max(a[*k] - f[*k] - 3) <= 10));
+            near && (0..3).any(|i| [[f[0] + i, f[1] - 1], [f[0] + i, f[1] + 3]].iter().any(|r| new.field(r[0], r[1]).top.road())) && build(&mut new, TractorYard, f[0], f[1])
+        });
+        if yard.is_none() {
+            continue;
+        }
+        new = rest_a_while(new);
+        if new.all().all(|(n, b)| b.kind != Acre || new.tended(n)) {
+            return new;
+        }
+    }
+    panic!("no room for a farm");
+}
+
+fn rest_a_while(mut w: World) -> World {
+    for _ in 0..6 {
+        w.stock = [500; COUNT];
+        w.advance(10_000);
+    }
+    w.notes.clear();
+    w
+}
+
 /// The town with places to go to after work, each where most houses are near.
 pub fn evening() -> World {
     use Kind::*;

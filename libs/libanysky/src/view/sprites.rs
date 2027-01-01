@@ -31,6 +31,10 @@ impl Sprites {
         let (c, s) = (cos(turn), sin(turn));
         self.card(([c, 0.0, -s], [-s, 0.0, -c]), [p[0], 0.03, p[2]], size, DOT, [0.0, 0.01, 0.01, dark]);
     }
+    /// The same below somebody, on whatever they stand.
+    pub fn shadow(&mut self, p: V3, size: f32) {
+        self.card(([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]), [p[0], p[1] + 0.006, p[2]], [size; 2], DOT, [0.0, 0.01, 0.01, 0.6]);
+    }
     /// One of the signs, always the same for the same number.
     pub fn sign(&mut self, face: Face, p: V3, size: f32, which: u32, c: [f32; 4]) {
         let (x, y) = ((which % 16) as f32 / 16.0, (which / 16 % 16) as f32 / 16.0);

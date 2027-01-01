@@ -7,7 +7,8 @@ use super::scene::{middle, Craft, Painter, REACH};
 use super::models::Looker;
 use super::shape::Shape;
 use super::sprites::{Face, Sprites};
-use super::street::{seed, Who};
+use super::motion::{flame, Age, Deed, Pose, PACE};
+use super::street::{seed, Busy, Who, HIRED};
 use super::{actors, bus, loco, rail, ship, tractor, vehicles};
 use crate::math::*;
 use crate::rules::island::{Ground, SIDE};
@@ -19,7 +20,7 @@ pub(super) const TRUCK: f32 = 0.8;
 
 impl Painter {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn traffic(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
+    pub(super) fn traffic(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], lamps: &mut Vec<V3>, night: f32, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
         for m in &self.street.movers {
             let (at, turn, load) = (m.at, m.turn, m.load);
             match m.who {
@@ -47,12 +48,23 @@ impl Painter {
                         smoke.puffs(face, pipe, t * 1.7 + f32::from(c) * 0.4 + f32::from(d), large, 0.3, light);
                     }
                 }
+                Who::Farm(_) => {
+                    let Some(dot) = by.dot(at, 1.4) else { continue };
+                    s.dot = dot;
+                    self.farm(s, smoke, below, crafts, face, at, turn, m.roll, Some((t, light)), signs);
+                }
                 Who::Bus(_) => {
                     let Some(dot) = by.dot(at, 1.4) else { continue };
                     s.dot = dot;
                     let place = mul(&moved(at), &turned(1, turn));
                     crafts.push((Craft::Omnibus, at, turn));
                     s.within(place, |s| bus::moving(s, m.roll));
+                    // Who got in sits on the upper deck, as long as there is room.
+                    for (h, at) in self.street.riders(m).zip(bus::SEATS) {
+                        let level = world.building(h.house).map_or(1, |b| b.level);
+                        let pose = Pose { deed: Deed::Sit(1.0), time: t, ..Pose::STILL };
+                        s.within(mul(&place, &mul(&moved(at), &sized([0.78; 3]))), |s| actors::act(s, level, h.look, &pose));
+                    }
                     if signs {
                         signals.sign(face, [at[0], 1.05, at[2]], 0.3, 88, [0.45, 1.0, 0.6, 1.0]);
                     } else {
@@ -66,12 +78,30 @@ impl Painter {
                     let (Some(house), Some(dot)) = (world.building(n), by.dot(at, 0.6)) else { continue };
                     s.dot = dot;
                     let h = seed(n, k);
-                    // Legs stand still when there is no way on.
-                    let step = if m.speed > 0.02 { m.roll * 19.0 + unit(h) * 6.0 + 0.001 } else { 0.0 };
+                    let at = [at[0] + m.beside[0], at[1], at[2] + m.beside[1]];
+                    let age = if k >= HIRED { Age::Grown } else { actors::age(h) };
+                    let tall = actors::height(h, age);
+                    let pose = Pose {
+                        deed: match m.busy {
+                            Some(Busy::Talk { first, topic }) => talk(first, topic, t),
+                            Some(Busy::Look) => Deed::Look,
+                            None => m.tool.map_or(Deed::Free, Deed::Shoulder),
+                        },
+                        // Legs stand still when there is no way on.
+                        step: if m.speed > 0.02 { m.roll * PACE / tall + unit(h) * 6.0 + 0.001 } else { 0.0 },
+                        time: t,
+                        age,
+                        // Most take a lantern with them, one after the other lights it.
+                        lantern: night > 0.30 + 0.35 * unit(hash(h ^ 21)) && hash(h ^ 22) % 8 < 5 && m.tool.is_none(),
+                    };
                     if !self.simple {
-                        below.below(at, 0.0, [0.26, 0.26], 0.6);
+                        below.shadow(at, 0.26 * tall);
                     }
-                    s.within(mul(&moved(at), &turned(1, turn)), |s| actors::person(s, house.level, h, step));
+                    let place = mul(&moved(at), &turned(1, turn));
+                    if pose.lantern {
+                        lamps.push(point(&place, flame(tall)));
+                    }
+                    s.within(place, |s| actors::act(s, house.level, h, &pose));
                     if signs {
                         let need = house.mood < crate::rules::mood::LIFT;
                         signals.sign(face, [at[0], 0.58, at[2]], 0.2, h, if need { [1.0, 0.62, 0.12, 1.0] } else { [0.6, 1.0, 0.7, 0.9] });
@@ -181,6 +211,12 @@ impl Painter {
             }
         }
     }
+}
+
+/// Who of two speaks at the moment. They take turns, some speak longer.
+pub(super) fn talk(first: bool, topic: u32, t: f32) -> Deed {
+    let turn = hash(topic ^ floor(t / 2.7 + unit(topic)) as i32 as u32) % 2 == 0;
+    if turn == first { Deed::Talk } else { Deed::Listen }
 }
 
 /// The place on a way from 0 to 1 and the direction there. Everybody keeps to

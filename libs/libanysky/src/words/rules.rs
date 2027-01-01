@@ -202,7 +202,7 @@ pub static WORDS: [(&str, &str); 486] = [
     ("Gartenbuch", "Garden book"),
     ("Geselligkeit", "Company"),
     ("Getreide", "Grain"),
-    ("Getreide auf festem Boden. Braucht einen Schlepperhof in der Nähe.", "Grain on solid ground. Needs a tractor yard nearby."),
+    ("Getreide auf festem Boden. Braucht einen Schlepperhof in der Nähe. Für Äcker nebeneinander reicht eine Straße.", "Grain on solid ground. Needs a tractor yard nearby. Fields side by side need only one road."),
     ("Getriebe", "Gearboxes"),
     ("Getriebewerkstatt", "Gear workshop"),
     ("Getriebewerkstätten arbeiten 5 % schneller", "Gear workshops work 5 % faster"),

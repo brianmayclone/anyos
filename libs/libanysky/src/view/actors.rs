@@ -1,8 +1,10 @@
 //! The people of the island. Everybody is put together from build, clothes,
 //! hat, hair and what they carry, so hardly two look the same.
 
+use super::motion::{joints, Age, Joints, Pose, HIP};
 use super::shape::*;
 use super::skin::*;
+use super::tools;
 use crate::math::*;
 
 const SKIN: [Paint; 5] = [[0.62, 0.485, 0.405, 0.0], [0.54, 0.41, 0.325, 0.0], [0.41, 0.295, 0.225, 0.0], [0.66, 0.54, 0.465, 0.0], [0.31, 0.215, 0.165, 0.0]];
@@ -12,9 +14,8 @@ const HIDE: Paint = [0.30, 0.215, 0.155, 0.08];
 const BOOT: Paint = [0.17, 0.115, 0.085, 0.12];
 const FELT: Paint = [0.115, 0.105, 0.11, 0.0];
 
-/// Height of the hip, the shoulders and the chin of a grown person.
-const HIP: f32 = 0.212;
-const SHOULDER: f32 = 0.352;
+/// Height of the collar and the chin of a grown person.
+const COLLAR: f32 = 0.352;
 const CHIN: f32 = 0.382;
 
 /// One look, always the same for the same number.
@@ -31,9 +32,23 @@ struct Look {
     carries: u32,
     tall: f32,
     wide: f32,
+    age: Age,
 }
 
-fn look(level: u8, n: u32) -> Look {
+/// How old this resident is. Who works or drives is always grown.
+pub fn age(n: u32) -> Age {
+    match hash(n ^ 79) % 16 {
+        0 | 1 => Age::Child,
+        2 | 3 => Age::Old,
+        _ => Age::Grown,
+    }
+}
+/// How large somebody is. Who is small takes small steps.
+pub fn height(n: u32, age: Age) -> f32 {
+    (0.94 + unit(hash(n ^ 77)) * 0.13) * match age { Age::Child => 0.66, Age::Old => 0.95, Age::Grown => 1.0 }
+}
+
+fn look(level: u8, n: u32, age: Age) -> Look {
     let pick = |seed: u32, count: usize| hash(n ^ seed * 0x9E37) as usize % count;
     const WORK: [Paint; 6] = [[0.36, 0.23, 0.14, 0.0], [0.34, 0.31, 0.23, 0.0], [0.45, 0.35, 0.23, 0.0], [0.24, 0.28, 0.31, 0.0], [0.40, 0.20, 0.13, 0.0], [0.29, 0.31, 0.22, 0.0]];
     const FINE: [Paint; 6] = [[0.36, 0.10, 0.11, 0.0], [0.11, 0.21, 0.28, 0.0], [0.22, 0.15, 0.28, 0.0], [0.13, 0.24, 0.17, 0.0], [0.17, 0.155, 0.16, 0.0], [0.40, 0.28, 0.16, 0.0]];
@@ -42,16 +57,17 @@ fn look(level: u8, n: u32) -> Look {
     let skirt = pick(1, 5) < 2;
     Look {
         skin: SKIN[pick(2, 5)],
-        hair: HAIR[pick(3, 5)],
+        hair: HAIR[if age == Age::Old { 4 } else { pick(3, 5) }],
         below: if skirt { worn(coats[pick(4, 6)]) } else { [[0.21, 0.17, 0.14, 0.0], [0.25, 0.25, 0.26, 0.0], [0.30, 0.24, 0.17, 0.0]][pick(4, 3)] },
         coat: worn(coats[pick(5, 6)]),
         vest: worn(VEST[pick(6, 4)]),
         skirt,
-        beard: !skirt && pick(7, 5) < 2,
+        beard: !skirt && age != Age::Child && pick(7, 5) < if age == Age::Old { 4 } else { 2 },
         hat: pick(8, 6) as u32,
-        carries: pick(9, 6) as u32,
-        tall: 0.94 + unit(hash(n ^ 77)) * 0.13,
+        carries: if age == Age::Child { 5 } else { pick(9, 6) as u32 },
+        tall: height(n, age),
         wide: 0.93 + unit(hash(n ^ 78)) * 0.20,
+        age,
     }
 }
 
@@ -72,20 +88,42 @@ fn limb(s: &mut Shape, p: [V3; 3], r: [f32; 3], paint: [Paint; 2]) {
 /// legs, 0 stands still. The first level works in leather, the second goes in
 /// frock coat and top hat.
 pub fn person(s: &mut Shape, level: u8, n: u32, step: f32) {
-    let look = look(level, n);
-    let k = look.tall;
-    s.within(sized([k, k, k]), |s| match level {
-        4.. => diver(s, &look, step),
-        3 => {
-            body(s, level, n, &look, step);
-            signaller(s, &look, step);
+    act(s, level, n, &Pose { step, ..Pose::STILL });
+}
+
+/// The same, doing something.
+pub fn act(s: &mut Shape, level: u8, n: u32, pose: &Pose) {
+    let look = look(level, n, pose.age);
+    // The right hand is taken by a stick, a basket or the like.
+    let holds = !pose.deed.busy() && level < 4 && (pose.age == Age::Old || holds(level >= 2, &look));
+    let j = joints(pose, look.wide, n, holds);
+    s.within(sized([look.tall; 3]), |s| {
+        match level {
+            4.. => diver(s, &look, &j),
+            _ => body(s, level, n, &look, &j),
         }
-        _ => body(s, level, n, &look, step),
+        if level == 3 {
+            s.within(j.trunk, |s| signaller(s, &look, pose.step));
+            s.within(mul(&j.trunk, &j.head), headphones);
+        }
+        if holds && pose.age == Age::Old {
+            tools::stick(s, j.hands[0]);
+        } else if holds {
+            carry(s, level >= 2, &look, j.hands[0]);
+        }
+        tools::draw(s, pose, &j);
     });
 }
 
-/// What signallers wear above the rest: a long coat, headphones and a small
-/// set of valves on the back.
+fn holds(fine: bool, l: &Look) -> bool {
+    match (fine, l.skirt, l.carries) {
+        (true, _, 0..=2) | (false, _, 3) | (false, false, 4) | (false, true, 0..=2) => true,
+        _ => false,
+    }
+}
+
+/// What signallers wear above the rest: a long coat and a small set of valves
+/// on the back.
 fn signaller(s: &mut Shape, l: &Look, step: f32) {
     let sway = if step == 0.0 { 0.0 } else { 0.008 * sin(step) };
     s.within(sized([0.80, 1.0, l.wide]), |s| { s.paint(l.coat).of(CLOTH).lathe([-0.010 + sway, 0.0, 0.0], &[[0.070, 0.082], [0.075, 0.084], [0.15, 0.066], [HIP + 0.022, 0.053]], 11, true); });
@@ -95,7 +133,10 @@ fn signaller(s: &mut Shape, l: &Look, step: f32) {
         s.paint([1.0, 0.60, 0.26, 1.85]).post([-0.072, 0.334, z], 0.024, 0.0075, 6);
     }
     s.paint(IRON).tube([-0.085, 0.33, 0.030], [-0.100, 0.52, 0.036], 0.0025, 0.0015, 4);
-    // Headphones, a bow over the hat and a wire to the back.
+}
+
+/// Headphones with a bow over the hat and a wire to the back.
+fn headphones(s: &mut Shape) {
     let ear = CHIN + 0.036;
     for z in [-0.033, 0.033] {
         s.paint(HIDE).ball([0.0, ear, z], [0.0155, 0.0175, 0.0080], 7).paint(BRASS).ball([0.0, ear, z * 1.14], [0.0100, 0.0115, 0.0055], 6);
@@ -105,90 +146,88 @@ fn signaller(s: &mut Shape, l: &Look, step: f32) {
 }
 
 /// A pressure suit of leather and brass with a round helmet.
-fn diver(s: &mut Shape, l: &Look, step: f32) {
-    let swing = sin(step);
-    let bob = if step == 0.0 { 0.0 } else { 0.006 * cos(step * 2.0) };
+fn diver(s: &mut Shape, l: &Look, j: &Joints) {
     let suit: Paint = [0.27 + l.skin[0] * 0.08, 0.205, 0.135, 0.08];
-    for (z, a) in [(0.034f32, swing), (-0.034, -swing)] {
-        let foot = [a * 0.060, 0.030, z];
-        let knee = [a * 0.030 + 0.008, 0.120, z];
-        limb(s, [[0.0, HIP + bob, z * 0.8], knee, foot], [0.036, 0.031, 0.029], [suit, suit]);
-        s.paint(BRASS).ring([knee[0], knee[1], z], 0.031, 0.0045, 8);
-        s.paint(IRON).block([foot[0] + 0.012, 0.0, z], [0.078, 0.026, 0.044]);
-    }
-    s.paint(suit).of(CLOTH).within(sized([0.82, 1.0, 1.0]), |s| { s.lathe([0.0, bob, 0.0], &[[HIP - 0.020, 0.058], [HIP + 0.030, 0.064], [0.31, 0.074], [SHOULDER, 0.066], [0.372, 0.040]], 11, true); });
-    s.paint(BRASS).ring([0.0, 0.366 + bob, 0.0], 0.044, 0.0085, 14).within(sized([0.82, 1.0, 1.0]), |s| { s.ring([0.0, HIP + 0.028 + bob, 0.0], 0.065, 0.0060, 12); });
-    // A dial on the chest and two bottles behind.
-    s.within(moved([0.060, 0.292 + bob, 0.0]), |s| { s.within(turned(2, -PI / 2.0), |s| { s.paint(BRASS).post([0.0; 3], 0.008, 0.021, 10).paint([0.45, 1.0, 0.6, 1.7]).post([0.0, 0.006, 0.0], 0.004, 0.015, 8); }); });
-    for z in [-0.026, 0.026] {
-        s.paint(COPPER).post([-0.080, 0.215 + bob, z], 0.125, 0.024, 9).dome([-0.080, 0.340 + bob, z], [0.024, 0.017, 0.024], 9);
-        s.paint(HIDE).tube([-0.076, 0.352 + bob, z], [-0.030, 0.400 + bob, z * 1.4], 0.0065, 0.0065, 5);
-    }
-    for (z, a) in [(1.0f32, -swing), (-1.0, swing)] {
-        let shoulder = [0.0, 0.338 + bob, z * 0.066];
-        let elbow = [a * 0.035, 0.265 + bob, z * 0.090];
-        let hand = [a * 0.075 + 0.020, 0.198 + bob, z * 0.084];
+    for i in 0..2 {
+        let out = [0.0, 0.0, if i == 0 { 0.010 } else { -0.010 }];
+        let [hip, knee, foot] = [j.hips[i], j.knees[i], j.feet[i]].map(|p| add(p, out));
+        limb(s, [hip, knee, add(foot, [0.0, 0.008, 0.0])], [0.036, 0.031, 0.029], [suit, suit]);
+        s.paint(BRASS).ring(knee, 0.031, 0.0045, 8);
+        s.within(mul(&moved(foot), &turned(2, j.toes[i])), |s| { s.paint(IRON).block([0.012, -0.022, 0.0], [0.078, 0.026, 0.044]); });
+        let [shoulder, elbow, hand] = [j.shoulders[i], j.elbows[i], j.hands[i]].map(|p| add(p, scale(out, 1.3)));
         limb(s, [shoulder, elbow, hand], [0.029, 0.025, 0.022], [suit, suit]);
-        s.paint(BRASS).ring([shoulder[0], shoulder[1] - 0.012, shoulder[2]], 0.029, 0.0045, 8);
+        s.paint(BRASS).ring(add(shoulder, [0.0, -0.012, 0.0]), 0.029, 0.0045, 8);
         s.paint(HIDE).ball(add(hand, [0.004, -0.012, 0.0]), [0.021, 0.023, 0.019], 6);
     }
-    let y = 0.424 + bob;
-    s.paint(BRASS).of(PLATE).ball([-0.004, y, 0.0], [0.056, 0.058, 0.056], 14);
-    // Round panes in front and at both sides.
-    for (a, r) in [(0.0f32, 0.034f32), (1.25, 0.020), (-1.25, 0.020)] {
-        s.within(mul(&moved([-0.004, y + 0.002, 0.0]), &mul(&turned(1, a), &turned(2, -PI / 2.0))), |s| {
-            s.paint(COPPER).ring([0.0, 0.050, 0.0], r, 0.0060, 12).paint([0.24, 0.50, 0.47, 1.12]).post([0.0, 0.040, 0.0], 0.0165, r, 12);
-        });
-    }
+    s.within(j.trunk, |s| {
+        s.paint(suit).of(CLOTH).within(sized([0.82, 1.0, 1.0]), |s| { s.lathe([0.0; 3], &[[HIP - 0.020, 0.058], [HIP + 0.030, 0.064], [0.31, 0.074], [COLLAR, 0.066], [0.372, 0.040]], 11, true); });
+        s.paint(BRASS).ring([0.0, 0.366, 0.0], 0.044, 0.0085, 14).within(sized([0.82, 1.0, 1.0]), |s| { s.ring([0.0, HIP + 0.028, 0.0], 0.065, 0.0060, 12); });
+        // A dial on the chest and two bottles behind.
+        s.within(moved([0.060, 0.292, 0.0]), |s| { s.within(turned(2, -PI / 2.0), |s| { s.paint(BRASS).post([0.0; 3], 0.008, 0.021, 10).paint([0.45, 1.0, 0.6, 1.7]).post([0.0, 0.006, 0.0], 0.004, 0.015, 8); }); });
+        for z in [-0.026, 0.026] {
+            s.paint(COPPER).post([-0.080, 0.215, z], 0.125, 0.024, 9).dome([-0.080, 0.340, z], [0.024, 0.017, 0.024], 9);
+            s.paint(HIDE).tube([-0.076, 0.352, z], [-0.030, 0.400, z * 1.4], 0.0065, 0.0065, 5);
+        }
+    });
+    s.within(mul(&j.trunk, &j.head), |s| {
+        let y = 0.424;
+        s.paint(BRASS).of(PLATE).ball([-0.004, y, 0.0], [0.056, 0.058, 0.056], 14);
+        // Round panes in front and at both sides.
+        for (a, r) in [(0.0f32, 0.034f32), (1.25, 0.020), (-1.25, 0.020)] {
+            s.within(mul(&moved([-0.004, y + 0.002, 0.0]), &mul(&turned(1, a), &turned(2, -PI / 2.0))), |s| {
+                s.paint(COPPER).ring([0.0, 0.050, 0.0], r, 0.0060, 12).paint([0.24, 0.50, 0.47, 1.12]).post([0.0, 0.040, 0.0], 0.0165, r, 12);
+            });
+        }
+    });
 }
 
-fn body(s: &mut Shape, level: u8, n: u32, l: &Look, step: f32) {
+fn body(s: &mut Shape, level: u8, n: u32, l: &Look, j: &Joints) {
     let fine = level >= 2;
-    let swing = sin(step);
-    // The body is highest when a leg stands upright below it.
-    let bob = if step == 0.0 { 0.0 } else { 0.007 * cos(step * 2.0) };
     let w = l.wide;
-    let up = |y: f32| y + bob;
-
-    for (z, a) in [(0.026f32, swing), (-0.026, -swing)] {
-        let z = z * w;
-        // The knee bends while the leg comes forward.
-        let lift = (cos(step) * z.signum()).max(0.0) * if step == 0.0 { 0.0 } else { 0.030 };
-        let foot = [a * 0.070, 0.022 + lift, z];
-        let knee = [a * 0.034 + 0.010 + lift * 0.5, 0.115 + lift * 0.5, z];
+    let sits = j.hips[0][1] < 0.17;
+    for i in 0..2 {
+        let (hip, knee, foot) = (j.hips[i], j.knees[i], j.feet[i]);
         if !l.skirt {
-            limb(s, [[0.0, up(HIP), z * 0.9], knee, foot], [0.026 * w, 0.020, 0.015], [l.below, if fine { l.below } else { BOOT }]);
+            limb(s, [hip, knee, foot], [0.027 * w, 0.0205, 0.0145], [l.below, if fine { l.below } else { BOOT }]);
+        } else if sits {
+            // The cloth falls from the knees.
+            s.paint(l.below).of(CLOTH).tube(hip, knee, 0.036, 0.032, 7).ball(knee, [0.032; 3], 6).tube(knee, add(foot, [0.0, 0.022, 0.0]), 0.032, 0.036, 7);
         } else {
-            s.paint(BOOT).tube([knee[0], 0.10, z], foot, 0.014, 0.014, 5);
+            s.paint(BOOT).tube(mix3(knee, foot, 0.2), foot, 0.014, 0.014, 5);
         }
-        s.paint(BOOT).of(PLAIN).ball([foot[0] + 0.012, foot[1] - 0.006, z], [0.032, 0.015, 0.015], 6);
-        s.block([foot[0] - 0.012, foot[1] - 0.021, z], [0.016, 0.014, 0.020]);
+        s.within(mul(&moved(foot), &turned(2, j.toes[i])), |s| {
+            s.paint(BOOT).of(PLAIN).ball([0.013, -0.007, 0.0], [0.031, 0.0145, 0.0145], 6);
+            s.block([-0.010, -0.021, 0.0], [0.018, 0.016, 0.021]);
+        });
     }
-    s.within(moved([0.0, bob, 0.0]), |s| {
-        s.part([4, n, level.into(), 0, 0], false, |s| trunk(s, fine, l, w));
-        tails(s, fine, l, swing, w);
-        s.part([5, n, level.into(), 0, 0], false, |s| head(s, fine, l, CHIN));
-    });
-    for (z, a) in [(1.0f32, -swing), (-1.0, swing)] {
-        let shoulder = [0.0, up(SHOULDER - 0.012), z * 0.052 * w];
-        let elbow = [a * 0.040 - 0.004, up(0.268), z * 0.072 * w];
-        let mut hand = [a * 0.085 + 0.022, up(0.200 + a.abs() * 0.012), z * 0.066 * w];
-        if z > 0.0 && fine && l.carries < 3 {
-            // This hand holds a stick or a parasol.
-            hand = [0.075, up(0.232), 0.074 * w];
+    let child = l.age == Age::Child;
+    let name = [n, u32::from(level) * 8 + l.age as u32 * 2];
+    s.within(j.trunk, |s| {
+        // Who sits has the skirt around the knees and not around the hips.
+        s.part([4, name[0], name[1] + u32::from(sits), 0, 0], false, |s| trunk(s, fine, l, w, sits));
+        if !sits {
+            tails(s, fine, l, (j.feet[0][0] - j.feet[1][0]) * 6.0, w);
         }
+        // Children have larger heads for their size.
+        let grown = if child { mul(&moved([0.0, CHIN, 0.0]), &mul(&sized([1.24; 3]), &moved([0.0, -CHIN, 0.0]))) } else { ONE };
+        s.within(mul(&j.head, &grown), |s| { s.part([5, name[0], name[1], 0, 0], false, |s| head(s, fine, l, CHIN)); });
+    });
+    for i in 0..2 {
+        let (shoulder, elbow, hand) = (j.shoulders[i], j.elbows[i], j.hands[i]);
         let sleeve = if fine { l.coat } else { LINEN };
-        limb(s, [shoulder, elbow, hand], [0.021, 0.0165, 0.013], [sleeve, if fine { l.coat } else { l.skin }]);
+        limb(s, [shoulder, elbow, hand], [0.021, 0.0165, 0.0125], [sleeve, if fine { l.coat } else { l.skin }]);
         s.paint(sleeve).of(CLOTH).ball(shoulder, [0.024, 0.022, 0.022], 6);
         if fine {
             s.paint(LINEN).tube(mix3(elbow, hand, 0.90), hand, 0.0150, 0.0150, 6);
         } else {
-            s.paint(HIDE).tube(mix3(elbow, hand, 0.55), mix3(elbow, hand, 0.95), 0.0165, 0.0175, 6);
+            s.paint(HIDE).tube(mix3(elbow, hand, 0.55), mix3(elbow, hand, 0.95), 0.0155, 0.0160, 6);
         }
-        s.paint(l.skin).of(PLAIN).ball(add(hand, [0.004, -0.010, 0.0]), [0.012, 0.016, 0.011], 5);
-        if z > 0.0 {
-            carry(s, fine, l, hand);
-        }
+        // The palm goes on where the arm points, the thumb beside it.
+        let along = normalize(sub(hand, elbow));
+        let palm = add(hand, scale(along, 0.009));
+        s.paint(l.skin).of(PLAIN).ball(palm, [0.0125, 0.0130, 0.0115], 5);
+        s.tube(palm, add(palm, scale(along, 0.014)), 0.0095, 0.0060, 5);
+        s.tube(palm, add(palm, [0.011, 0.005, 0.0]), 0.0050, 0.0035, 4);
     }
 }
 
@@ -201,7 +240,7 @@ fn tails(s: &mut Shape, fine: bool, l: &Look, swing: f32, w: f32) {
 }
 
 /// Coat, belt and what hangs from it.
-fn trunk(s: &mut Shape, fine: bool, l: &Look, w: f32) {
+fn trunk(s: &mut Shape, fine: bool, l: &Look, w: f32, sits: bool) {
     let flat = |s: &mut Shape, x: f32, y: f32, f: &dyn Fn(&mut Shape)| {
         // Seen from the front a body is wider than from the side.
         s.within(mul(&moved([x, y, 0.0]), &sized([0.74, 1.0, w])), |s| f(s));
@@ -209,9 +248,9 @@ fn trunk(s: &mut Shape, fine: bool, l: &Look, w: f32) {
     let waist = if l.skirt { 0.041 } else { 0.047 };
     let cloth = if fine { l.coat } else if l.skirt { l.coat } else { LINEN };
     flat(s, 0.0, 0.0, &|s| {
-        s.paint(cloth).of(CLOTH).lathe([0.0; 3], &[[HIP - 0.012, 0.050], [HIP + 0.030, waist], [0.285, 0.055], [0.325, 0.060], [SHOULDER, 0.050], [0.368, 0.024], [0.392, 0.019]], 9, true);
+        s.paint(cloth).of(CLOTH).lathe([0.0; 3], &[[HIP - 0.012, 0.050], [HIP + 0.030, waist], [0.285, 0.055], [0.325, 0.060], [COLLAR, 0.050], [0.368, 0.024], [0.392, 0.019]], 9, true);
     });
-    if l.skirt {
+    if l.skirt && !sits {
         // Down to the boots, with a bustle behind for the finer ones.
         flat(s, 0.0, 0.0, &|s| {
             s.paint(l.below).of(CLOTH).lathe([0.0; 3], &[[0.045, 0.098], [0.050, 0.100], [0.12, 0.080], [0.19, 0.060], [HIP + 0.028, waist + 0.002]], 11, true);
@@ -234,6 +273,9 @@ fn trunk(s: &mut Shape, fine: bool, l: &Look, w: f32) {
         for y in [0.285, 0.305] {
             s.ball([0.0485, y, 0.0], [0.0032; 3], 4);
         }
+        return;
+    }
+    if sits {
         return;
     }
     if l.skirt {

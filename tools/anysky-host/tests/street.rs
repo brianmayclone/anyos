@@ -12,7 +12,7 @@ type Box2 = ([f32; 2], [f32; 2], [f32; 2]);
 
 fn seen(m: &Mover) -> Box2 {
     let (ahead, back, side) = match m.who {
-        Who::Cart(_, 1) => (0.52, 0.60, 0.176),
+        Who::Cart(_, 1) | Who::Farm(_) => (0.52, 0.60, 0.176),
         Who::Cart(..) => (0.32, 0.32, 0.158),
         Who::Bus(_) => (0.62, 0.68, 0.18),
         Who::Walker(..) => (0.05, 0.05, 0.05),

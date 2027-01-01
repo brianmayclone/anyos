@@ -84,7 +84,7 @@ impl Kind {
 }
 
 /// Fields between two buildings, 0 if they touch.
-pub(super) fn apart(a: &Building, b: &Building) -> i32 {
+pub fn apart(a: &Building, b: &Building) -> i32 {
     let gap = |a: i32, la: i32, b: i32, lb: i32| (b - a - la).max(a - b - lb).max(0);
     let ([aw, ah], [bw, bh]) = (a.size(), b.size());
     gap(a.x, aw, b.x, bw).max(gap(a.y, ah, b.y, bh))

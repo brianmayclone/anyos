@@ -215,6 +215,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
             door(s, 0, [-0.46, 0.1, 0.65]);
             gauge(s, 0, [0.0, 0.42 + tall, 0.52], 0.17);
             stack(s, [0.52, 0.5 + tall, -0.3], 0.62, 0.09, BRICK);
+            super::life::bench(s);
             s.paint(BRASS).tube([-0.83, 0.1, 0.45], [-0.83, 0.2 + tall, 0.45], 0.04, 0.04, 6);
         }
         Kind::House if level < 2 => {
@@ -246,6 +247,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
             windows(s, 0, [0.32, 0.38, 0.58], 1, 1.0, [0.22, 0.24]);
             s.within(mul(&moved([0.42, 0.8, -0.3]), &turned(2, -0.08)), |s| stack(s, [0.0; 3], 0.75, 0.075, IRON));
             crate_box(s, [0.75, 0.12, 0.72], 0.2);
+            super::life::bench(s);
         }
         Kind::Condenser => tanks::condenser(s),
         Kind::Tank => tanks::algae(s),

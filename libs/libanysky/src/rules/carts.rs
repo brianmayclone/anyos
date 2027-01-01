@@ -142,6 +142,7 @@ impl World {
                     }
                 }
             }
+            self.across_fields(&mut reach);
             let mut fresh = Vec::new();
             if let Some(b) = self.building_mut(n) {
                 b.reach = reach;
@@ -153,6 +154,23 @@ impl World {
             for c in fresh {
                 self.at(self.now + 200 * u64::from(c), Event::Cart(n, c));
             }
+        }
+    }
+
+    /// Fields side by side need only one road: what the others need is carried
+    /// across from where the cart stops.
+    fn across_fields(&self, reach: &mut Vec<(u16, u16, Vec<[i32; 2]>)>) {
+        let mut i = 0;
+        while i < reach.len() {
+            if let Some(b) = self.building(reach[i].0).filter(|b| b.kind == Kind::Acre) {
+                for ([x, y], _) in b.around() {
+                    let Some(next) = self.field(x, y).building.checked_sub(1) else { continue };
+                    if self.building(next).is_some_and(|b| b.kind == Kind::Acre) && !reach.iter().any(|r| r.0 == next) {
+                        reach.push((next, reach[i].1 + 4, reach[i].2.clone()));
+                    }
+                }
+            }
+            i += 1;
         }
     }
 

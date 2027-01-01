@@ -51,6 +51,8 @@ pub enum Craft {
     Track,
     /// Eight people of this level in a row, for show too.
     People(u8),
+    /// One person at each kind of work.
+    Deeds,
     /// The parts of trains in the game, a little smaller.
     Engine,
     Tender,
@@ -85,6 +87,16 @@ impl Craft {
                 let mut s = Shape::new(how);
                 for i in 0..8 {
                     s.within(moved([0.0, 0.0, i as f32 * 0.26 - 0.91]), |s| actors::person(s, level, i * 977 + 5, if i % 3 == 2 { 1.0 } else { 0.0 }));
+                }
+                s
+            }
+            Craft::Deeds => {
+                use super::motion::{Age, Deed::*, Pose};
+                let mut s = Shape::new(how);
+                let all = [(Free, 1.3, Age::Grown), (Free, 2.9, Age::Child), (Free, 2.0, Age::Old), (Talk, 0.0, Age::Grown), (Listen, 0.0, Age::Grown), (Look, 0.0, Age::Grown), (Hoe, 0.0, Age::Grown), (Sow, 1.0, Age::Grown), (Mow, 0.0, Age::Grown), (Sweep, 0.0, Age::Grown), (Sit(1.0), 0.0, Age::Grown), (Drink, 0.0, Age::Grown), (Rest(true), 0.0, Age::Grown), (Shoulder(false), 4.0, Age::Grown)];
+                for (i, (deed, step, age)) in all.into_iter().enumerate() {
+                    let place = mul(&moved([0.0, 0.0, i as f32 * 0.32 - 2.08]), &turned(1, 0.5));
+                    s.within(place, |s| actors::act(s, 1 + i as u8 % 2, i as u32 * 977 + 5, &Pose { deed, step, time: 3.7 + i as f32, age, lantern: i < 4 }));
                 }
                 s
             }
@@ -139,7 +151,7 @@ pub struct Painter {
     pub sign_at: Option<(plates::Area, f32)>,
     sign: Sign,
     /// Who drives and walks on the roads.
-    pub(super) street: Street,
+    pub street: Street,
     pub letters: Letters,
     /// Fewer people, no smoke and plain light, for computers without a graphics card.
     pub(super) simple: bool,
@@ -382,11 +394,14 @@ impl Painter {
         if signs {
             self.currents(world, &mut signals, face, t);
         }
+        // Lanterns in people's hands.
+        let mut lamps: Vec<V3> = Vec::new();
         if let Some((at, turn)) = yards::roller_at(world, t) {
             self.street.roller(world, at, turn);
         }
         self.street.step(world, if self.simple { 8 } else { 3 }, night);
-        self.traffic(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
+        self.traffic(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut lamps, night, &mut crafts, face, t, signs, steam);
+        self.life(world, &by, &mut s, &mut below, &mut lamps, signs);
         self.trains(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.ships(world, &by, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
         self.yards(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
@@ -483,6 +498,14 @@ impl Painter {
                 let near = add(g, scale(normalize(sub(eye, g)), 0.25));
                 shine.dot(face, near, 0.34, [c[0], c[1], c[2], 0.34 * k * warm]);
                 shine.dot(face, near, 1.15, [c[0], c[1] * 0.9, c[2] * 0.8, 0.20 * k * warm]);
+            }
+            for p in lamps {
+                let near = add(p, scale(normalize(sub(eye, p)), 0.05));
+                shine.dot(face, near, 0.16, [1.0, 0.72, 0.34, 0.60 * warm]);
+                shine.dot(face, near, 0.62, [1.0, 0.58, 0.24, 0.22 * warm]);
+                // And the light on the stones around the feet.
+                let ground = if p[1] > 0.22 { 0.112 } else { 0.036 };
+                shine.dot(([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]), [p[0], ground, p[2]], 1.25, [1.0, 0.60, 0.26, 0.42 * warm]);
             }
             if !self.simple && light.rain > 0.02 {
                 drops.rain(face, eye, cam.at, cam.far, t, light.rain);
