@@ -384,9 +384,11 @@ def openings(args, guest, log, name, mouse, wire):
             if not switched_off(camera, n):
                 return False
         start = log.stat().st_size
+        camera.asked.clear()
         guest.enter(f"/System/bin/{name} &")
         guest.wait(rb"ASKED for it", 20)
-        permit(guest, log, mouse)
+        # No screenshot once the camera answers: it can stop the guest for a second.
+        permit(guest, log, mouse, camera.asked)
         try:
             tid = wait_used(guest, log, start, name)
         except TimeoutError:
