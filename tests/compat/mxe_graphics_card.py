@@ -34,11 +34,6 @@ def verify(data, model=False, local=False, app=False):
     devices = re.findall(r'MXE Metal: (Venus|local) device "([^"\r\n]+)"', text)
     check(devices and len(set(devices)) == 1, "missing or conflicting Metal device traces")
     route, name = devices[0]
-    elapsed = None
-    if not app:
-        matches = REPORT.findall(text)
-        check(text.count("MXE_CARD ") == len(matches) == 1 and matches[0][0] == name, "wrong MTLDevice, pixels, compute or timing")
-        elapsed = int(matches[0][1])
     if local:
         check(route == "local" and PROCESSOR.search(name) and "Venus" not in name and WORKER not in data,
               "expected local software rendering without the driver")
@@ -50,7 +45,8 @@ def verify(data, model=False, local=False, app=False):
         # Only a successful submission by this client counts. Periodic kernel
         # samples can still belong to a previous worker or one warming up.
         start = text.index("MXE Metal:")
-        end = len(text) if app else text.index("MXE_CARD ")
+        end = len(text) if app else text.find("MXE_CARD ")
+        check(end > start, "missing Metal result after the device trace")
         submits = re.findall(r"graphics submit: worker=([1-9]\d*) module=(\S+)\r?$", text[start:end], re.M)
         opened = re.findall(r"graphics open: worker=([1-9]\d*)\r?$", text[:start], re.M)
         check(len(opened) == 1 and text.count("graphics open:") == 1 and
@@ -62,6 +58,12 @@ def verify(data, model=False, local=False, app=False):
             check(PROCESSOR.search(actual), "expected the CPU model")
         else:
             check(re.search(r"\bNVIDIA\b.*\bRTX 5090\b", actual), "expected the NVIDIA RTX 5090")
+        name = actual
+    elapsed = None
+    if not app:
+        matches = REPORT.findall(text)
+        check(text.count("MXE_CARD ") == len(matches) == 1 and matches[0][0] == name, "wrong MTLDevice, pixels, compute or timing")
+        elapsed = int(matches[0][1])
     return name, elapsed
 
 

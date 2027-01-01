@@ -55,7 +55,7 @@ class MetalTest(unittest.TestCase):
                 verify(wrong, local=True)
 
     def test_processor_model(self):
-        name = f"Virtio-GPU Venus ({CPU})"
+        name = CPU
         data = service(CPU, "real.dll") + report(name)
         self.assertEqual(verify(data, model=True), (name, 215))
         with self.assertRaises(RuntimeError):
@@ -64,7 +64,7 @@ class MetalTest(unittest.TestCase):
             verify(data.replace(b"real.dll", b"nvoglv64.dll"))
 
     def test_hardware(self):
-        name = f"Virtio-GPU Venus ({RTX})"
+        name = RTX
         data = service(RTX, "NVoglv64.DLL") + report(name)
         self.assertEqual(verify(data), (name, 215))
         with self.assertRaises(RuntimeError):
@@ -81,7 +81,7 @@ class MetalTest(unittest.TestCase):
             verify(service(RTX, "nvoglv64.dll").replace(b"graphics submit:", b"other:"), app=True)
 
     def test_application_still_needs_consistent_traces(self):
-        name = f"Virtio-GPU Venus ({RTX})"
+        name = RTX
         data = service(RTX, "nvoglv64.dll")
         self.assertEqual(verify(data, app=True), (name, None))
         for wrong in (data.removeprefix(WORKER), data.replace(b"MXE Metal:", b""),
@@ -90,7 +90,7 @@ class MetalTest(unittest.TestCase):
                 verify(wrong, app=True)
 
     def test_kernel_timestamp_after_success(self):
-        name = f"Virtio-GPU Venus ({RTX})"
+        name = RTX
         data = service(RTX, "nvoglv64.dll") + report(name).rstrip()
         self.assertEqual(verify(data + b"[42287] [exfat-commit] message\n"), (name, 215))
         for suffix in (b"1[42287]", b"[]", b"[42x]", b" [42287]", b"[42287", b"error"):
@@ -99,8 +99,8 @@ class MetalTest(unittest.TestCase):
 
     def test_one_correct_probe_report(self):
         data = service(RTX, "nvoglv64.dll")
-        line = report(f"Virtio-GPU Venus ({RTX})")
-        for wrong in (b"", line * 2, line + line.replace(b"966", b"965"), report(CPU), line.replace(b"ff0000ff", b"00000000"),
+        line = report(RTX)
+        for wrong in (b"", report(f"Virtio-GPU Venus ({RTX})"), line * 2, line + line.replace(b"966", b"965"), report(CPU), line.replace(b"ff0000ff", b"00000000"),
                       line.replace(b"966", b"965"), line.replace(b"215", b"0"), line.replace(b"failures=0", b"failures=1")):
             with self.subTest(line=wrong), self.assertRaises(RuntimeError):
                 verify(data + wrong)

@@ -40,11 +40,13 @@ def check_metal(output, as_card):
     devices = re.findall(rb'MXE Metal: (Venus|local) device "([^"\r\n]+)"', output)
     check(len(devices) == 1, "Metal: expected one device report from mxe-host (MXE_METAL=trace)")
     route, name = devices[0]
-    check(name in output.splitlines(), "Metal: program did not report the same device")
     if as_card:
-        check(route == b"Venus" and b"Venus" in name, "Metal: expected the card through Venus")
+        wrapped = re.fullmatch(rb"Virtio-GPU Venus \((.+)\)", name)
+        check(route == b"Venus" and wrapped, "Metal: expected the card through Venus")
+        name = wrapped[1]
     else:
         check(route == b"local", "Metal: expected local fallback without a card")
+    check(name in output.splitlines(), "Metal: program did not report the same device")
     # metal.m checks both rendered pixels and the results of compute kernels.
     result = re.search(rb"(?m)^(\d+) checks, 0 failures\r?$", output)
     check(result and int(result[1]) >= 156, "Metal: incomplete test or failures")
