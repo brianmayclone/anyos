@@ -70,6 +70,11 @@ impl Chip {
         second::IDS.contains(&self.id)
     }
 
+    /// How much of the registers is used, in pages of 4 KiB
+    pub fn pages(self) -> usize {
+        if self.second() { 32 } else { 16 }
+    }
+
     /// Takes one to two seconds, as the firmware starts again.
     pub fn start<B: Bus>(self, b: &mut B, bases: &Bases) -> Result<Started> {
         let (firmware, mac) = if self.second() { self.wake_second(b) } else { wake_first(b) }?;
@@ -380,9 +385,16 @@ fn rings<B: Bus>(b: &mut B, bases: &Bases) -> Result<(usize, usize)> {
     b.change32(RX_BUFFER_SIZE, 0xfff, RX_BUFFER_KIB);
     b.change32(RX_HINTS, 7 << 29 | 0xff, 0);
 
-    let (rx, tx) = (b.read32(RX_HEAD) & PLACE, b.read32(TX_TAIL) & PLACE);
+    let (rx, tx) = (b.read32(RX_HEAD) & PLACE, b.read32(TX_HEAD) & PLACE);
     if rx >= bases.rx_count || tx >= bases.tx_count {
         return Err("the rings stand at a wrong place");
+    }
+    // Nothing is waiting. With another end the chip would send empty entries.
+    if b.read32(TX_TAIL) & PLACE != tx {
+        b.write32(TX_TAIL, tx);
+        if b.read32(TX_TAIL) & PLACE != tx {
+            return Err("the ring for sending cannot be emptied");
+        }
     }
     b.write32(RX_TAIL, rx);
     // Both on line 0

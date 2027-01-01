@@ -4,6 +4,8 @@
 extern crate alloc;
 #[path = "../../drivers/network/bus.rs"]
 mod bus;
+#[path = "../../drivers/network/watch.rs"]
+mod watch;
 
 /// The rings on ordinary memory instead of pages from the kernel
 mod dma {
@@ -32,9 +34,13 @@ mod dma {
 }
 #[path = "."]
 mod aquantia {
-    use crate::bus;
+    use crate::{bus, watch};
     #[path = "../../drivers/network/aquantia/chip.rs"]
     pub mod chip;
+    #[path = "../../drivers/network/aquantia/engine.rs"]
+    pub mod engine;
+    #[path = "../../drivers/network/aquantia/mapping.rs"]
+    pub mod mapping;
     #[path = "../../drivers/network/aquantia/registers.rs"]
     pub mod registers;
     #[path = "../../drivers/network/aquantia/rings.rs"]
@@ -42,7 +48,7 @@ mod aquantia {
     #[path = "../../drivers/network/aquantia/second.rs"]
     pub mod second;
 }
-use aquantia::{chip::*, registers::*, rings::*};
+use aquantia::{chip::*, engine::Engine, mapping::Mapping, registers::*, rings::*};
 use bus::Bus;
 use std::cell::{Cell, RefCell};
 
@@ -61,7 +67,11 @@ struct Model {
     flash_works: bool,
     interrupts_reset: bool,
     mac: [u8; 6],
+    /// Where the chip stands after a reset: receiving, sending
     heads: (u32, u32),
+    /// End of the ring for sending after a reset, if it is another one
+    tail: Option<u32>,
+    tail_moves: bool,
     /// The second generation: what the firmware reports about its start
     boot: u32,
     listens: bool,
@@ -81,7 +91,7 @@ impl Model {
     fn new(rom: Option<u32>, b1: bool) -> Self {
         let m = Self {
             regs: RefCell::new(vec![0; 0x8000]), writes: Vec::new(), waited: Cell::new(0), rom, firmware: 0x0301_0002, b1,
-            memory_works: true, flash_works: true, interrupts_reset: true, mac: MAC, heads: (0, 0),
+            memory_works: true, flash_works: true, interrupts_reset: true, mac: MAC, heads: (0, 0), tail: None, tail_moves: true,
             boot: 0, listens: true,
         };
         m.put(REVISION, if b1 { 0xa } else { 2 });
@@ -118,6 +128,9 @@ impl Bus for Model {
     }
     fn write32(&mut self, reg: u32, value: u32) {
         self.writes.push((reg, value));
+        if reg == TX_TAIL && !self.tail_moves {
+            return;
+        }
         self.put(reg, value);
         match reg {
             SOFT_RESET if value & RESET != 0 => {
@@ -125,7 +138,9 @@ impl Bus for Model {
                 self.put(SOFT_RESET, 0);
                 self.put(FIRMWARE, self.firmware);
                 self.put(FUSES, PLACE_OF_FUSES);
-                (self.put(RX_HEAD, self.heads.0), self.put(TX_TAIL, self.heads.1));
+                self.put(RX_HEAD, self.heads.0);
+                self.put(TX_HEAD, self.heads.1);
+                self.put(TX_TAIL, self.tail.unwrap_or(self.heads.1));
                 self.put(CHAIN, 0);
                 if let Some(result) = self.rom {
                     self.put(BOOT_RESULT, result);
@@ -211,12 +226,60 @@ fn what_does_not_work_is_an_error_in_bounded_time() {
         fails(&|m| m.memory_works = false, None),
         fails(&|m| m.mac = [0; 6], None),
         fails(&|m| m.heads = (256, 0), None),
+        fails(&|m| (m.tail, m.tail_moves) = (Some(7), false), None),
         fails(&|m| m.rom = Some(0xf1a7), Some(0xabba)),
         fails(&|m| m.rom = Some(0xbad), Some(0xabba)),
         fails(&|m| m.rom = Some(0xdead), Some(0xabba)),
     ];
     let different: std::collections::BTreeSet<_> = reasons.iter().collect();
     assert_eq!(different.len(), reasons.len(), "{reasons:?}");
+}
+#[test]
+fn a_ring_that_is_not_empty_is_emptied_before_it_is_switched_on() {
+    let mut m = Model::new(None, true);
+    (m.heads, m.tail) = ((0, 5), Some(7));
+    assert_eq!(CHIP.start(&mut m, &BASES).unwrap().tx, 5);
+    assert_eq!((m.get(TX_HEAD), m.get(TX_TAIL)), (5, 5));
+    let on = m.writes.iter().position(|w| w.0 == TX_RING && w.1 & RING_ON != 0).unwrap();
+    assert!(m.last(TX_TAIL) < on, "it would send empty entries");
+    // The head is what counts, not an end that looks right.
+    (m.heads, m.tail) = ((0, 128), Some(0));
+    assert!(CHIP.start(&mut m, &BASES).is_err());
+}
+#[test]
+fn after_a_failed_start_it_stays_off_and_can_start_again() {
+    let memory = Cell::new(false);
+    let allow = |allowed| memory.set(allowed);
+    let mut e = Engine::new(CHIP, Model::new(None, true), Rings::allocate().unwrap());
+    assert!(!e.transmit(&[1; 60]) && e.link().is_none());
+    e.start(allow).unwrap();
+    e.regs.put(PRESENT, 1 << 11);
+    assert!(e.transmit(&[1; 60]) && e.link() == Some(10_000) && memory.get());
+    // The chip keeps the frame. Its firmware does not come back.
+    assert!(!e.stuck(0) && e.stuck(5_000));
+    e.stop(allow);
+    e.regs.firmware = 0;
+    assert!(e.start(allow).is_err());
+    e.regs.put(PRESENT, 1 << 11);
+    let (before, mut out) = (e.regs.writes.len(), Vec::new());
+    assert!(!e.transmit(&[1; 60]) && e.link().is_none() && !memory.get());
+    e.poll(&mut out);
+    assert!((0..100).all(|n| !e.stuck(6_000 + n * 10_000)) && out.is_empty());
+    assert_eq!(e.regs.writes.len(), before, "nobody touches the chip");
+    // Pulled out, or started again
+    e.stop(allow);
+    e.regs.firmware = 0x0301_0002;
+    e.start(allow).unwrap();
+    assert!(e.transmit(&[1; 60]) && memory.get());
+}
+#[test]
+fn a_mapping_is_only_used_again_if_it_is_large_enough() {
+    let (first, second) = (CHIP.pages(), SECOND.pages());
+    assert!(first * 4096 > 0x8480 && second * 4096 > 0x14000 + 16 * 256);
+    let small = Mapping { physical: 0xf000_0000, base: 0x1000, pages: first };
+    assert_eq!((small.serves(0xf000_0000, first), small.serves(0xf000_0000, second)), (Some(0x1000), None));
+    let large = Mapping { pages: second, ..small };
+    assert_eq!((large.serves(0xf000_0000, first), large.serves(0xe000_0000, first)), (Some(0x1000), None));
 }
 #[test]
 fn link_and_interrupts() {

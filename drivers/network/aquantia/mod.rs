@@ -6,14 +6,16 @@
 //! c23e096c79870ea2f734162d5f4104b825d9343a12c2d948f6e4be29b51d4f49), under
 //! the terms in LICENSE.
 mod chip;
+mod engine;
+mod mapping;
 mod registers;
 mod rings;
 mod second;
 
 use super::{
-    bus::{self, Bus},
+    bus,
     pcie::{self, Mmio},
-    watch::{Sign, Watch},
+    watch,
 };
 use crate::{
     drivers::{pci::{self, PciDevice}, pci_msi},
@@ -23,6 +25,8 @@ use crate::{
 use alloc::{boxed::Box, vec::Vec};
 use chip::Chip;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use engine::Engine;
+use mapping::Mapping;
 use rings::Rings;
 
 pub const IDS: &[u16] = &chip::IDS;
@@ -32,22 +36,18 @@ const MASTER: u32 = 1 << 2;
 
 struct Device {
     pci: PciDevice,
-    chip: Chip,
-    regs: Mmio,
-    rings: Rings,
-    mac: [u8; 6],
+    engine: Engine<Mmio>,
     /// Message instead of the shared line
     message: Option<u8>,
-    watch: Watch,
 }
 
 static DEVICE: Spinlock<Option<Device>> = Spinlock::new(None);
 /// The device is out of its place to be started anew.
 static AWAY: AtomicBool = AtomicBool::new(false);
-/// Registers for the interrupt handler, which must not take the lock
+/// Registers for the interrupt handler, which must not take the lock. 0 while
+/// the chip is stopped
 static ARMED: AtomicU64 = AtomicU64::new(0);
-/// Physical address and mapping, kept for the next start
-static MAPPED: Spinlock<Option<(u64, u64)>> = Spinlock::new(None);
+static MAPPED: Spinlock<Option<Mapping>> = Spinlock::new(None);
 
 /// Whether the adapter may reach memory by itself
 fn allow_memory(p: &PciDevice, allowed: bool) {
@@ -57,18 +57,10 @@ fn allow_memory(p: &PciDevice, allowed: bool) {
 
 impl Device {
     fn start(&mut self) -> bus::Result<u32> {
-        self.rings.clear();
-        allow_memory(&self.pci, true);
-        let started = self.chip.start(&mut self.regs, &self.rings.bases())?;
-        self.mac = started.mac;
-        self.rings.begin(&mut self.regs, started.rx, started.tx);
-        Ok(started.firmware)
+        self.engine.start(|allowed| allow_memory(&self.pci, allowed))
     }
-    /// The rings are ours alone afterwards.
     fn stop(&mut self) {
-        self.chip.stop(&mut self.regs);
-        allow_memory(&self.pci, false);
-        self.regs.wait_us(1000);
+        self.engine.stop(|allowed| allow_memory(&self.pci, allowed));
     }
     fn release_interrupt(&self) {
         match self.message {
@@ -95,13 +87,13 @@ fn attach(p: &PciDevice) -> bus::Result<()> {
         }
     }
     let physical = pcie::window(&p.bars, 0).ok_or("no memory window")?;
+    let pages = Chip { id: p.device_id, messages: false }.pages();
     let known = *MAPPED.lock();
-    let base = match known {
-        Some((address, base)) if address == physical => base,
-        _ => {
-            let pages = if SECOND_IDS.contains(&p.device_id) { 32 } else { 16 };
+    let base = match known.and_then(|m| m.serves(physical, pages)) {
+        Some(base) => base,
+        None => {
             let base = virtual_mem::map_mmio(PhysAddr::new(physical), pages).ok_or("mapping failed")?.as_u64();
-            *MAPPED.lock() = Some((physical, base));
+            *MAPPED.lock() = Some(Mapping { physical, base, pages });
             base
         }
     };
@@ -112,12 +104,10 @@ fn attach(p: &PciDevice) -> bus::Result<()> {
         pci_msi::register_msi_handler(vector, interrupt);
     }
     let chip = Chip { id: p.device_id, messages: message.is_some() };
-    let mut device =
-        Device { pci: p.clone(), chip, regs: Mmio(base), rings, mac: [0; 6], message, watch: Watch::default() };
+    let mut device = Device { pci: p.clone(), engine: Engine::new(chip, Mmio(base), rings), message };
     let firmware = match device.start() {
         Ok(firmware) => firmware,
         Err(why) => {
-            device.stop();
             if let Some(vector) = message {
                 pci_msi::disable_msi(p, vector);
             }
@@ -151,24 +141,23 @@ impl super::NetworkDriver for Handle {
     fn transmit(&mut self, data: &[u8]) -> bool {
         let mut device = DEVICE.lock();
         let Some(d) = device.as_mut() else { return false };
-        d.rings.transmit(&mut d.regs, data)
+        d.engine.transmit(data)
     }
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
         if let Some(d) = DEVICE.lock().as_mut() {
-            d.rings.poll(&mut d.regs, out);
+            d.engine.poll(out);
         }
     }
     fn get_mac(&self) -> [u8; 6] {
-        DEVICE.lock().as_ref().map_or([0; 6], |d| d.mac)
+        DEVICE.lock().as_ref().map_or([0; 6], |d| d.engine.mac)
     }
     fn link_up(&self) -> bool {
-        DEVICE.lock().as_ref().is_some_and(|d| d.chip.link(&d.regs).is_some())
+        DEVICE.lock().as_ref().is_some_and(|d| d.engine.link().is_some())
     }
     fn tend(&mut self, now: u32) -> bool {
         let mut device = DEVICE.lock();
         let Some(d) = device.as_mut() else { return false };
-        let oldest = d.chip.link(&d.regs).and_then(|_| d.rings.oldest(&d.regs));
-        let due = d.watch.look(oldest.map_or(Sign::Idle, Sign::Sending), now);
+        let due = d.engine.stuck(now);
         if due {
             crate::serial_println!("[WARN] {}: the chip sent nothing for five seconds", NAME);
         }
@@ -181,13 +170,12 @@ impl super::NetworkDriver for Handle {
             // The handler of the interrupt uses the registers without the lock.
             let base = ARMED.swap(0, Ordering::SeqCst);
             d.stop();
+            // After a failure it stays in its place without a link, until it
+            // is pulled out or the driver starts again.
             let result = d.start();
-            if result.is_err() {
-                d.stop();
-            }
-            ARMED.store(base, Ordering::SeqCst);
             if result.is_ok() {
-                Chip::listen(&mut d.regs);
+                ARMED.store(base, Ordering::SeqCst);
+                Chip::listen(&mut d.engine.regs);
             }
             crate::serial_println!("[WARN] {}: started anew: {:?}", NAME, result.map(|_| ()));
             *DEVICE.lock() = Some(d);
