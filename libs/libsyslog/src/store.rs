@@ -147,17 +147,19 @@ impl Store {
         };
         let Some(line) = line::parse(&clean) else { return };
         if line.console && line.program.is_empty() {
-            if line.text == crash::BEGIN {
+            // Lines of the console end with a carriage return, which is a space by now.
+            let text = line.text.trim_end();
+            if text == crash::BEGIN {
                 self.close_report();
                 self.report = Some(OpenReport { time: line.time, text: String::new() });
                 return;
             }
             if let Some(report) = &mut self.report {
-                if line.text == crash::END {
+                if text == crash::END {
                     return self.close_report();
                 }
-                if crash::belongs(line.text) && report.text.len() + line.text.len() < crash::MOST_BYTES {
-                    report.text.extend([line.text, "\n"]);
+                if crash::belongs(text) && report.text.len() + text.len() < crash::MOST_BYTES {
+                    report.text.extend([text, "\n"]);
                     return;
                 }
             }
@@ -359,6 +361,21 @@ mod tests {
         let found: Vec<usize> = (0..store.len()).filter(|&i| store.records()[i].key() == key).collect();
         assert_eq!(found, [2]);
         assert_eq!(store.text(&store.records()[2]), "message 11");
+    }
+
+    #[test]
+    fn a_crash_is_known_also_with_the_line_end_of_the_console() {
+        let mut plain = Store::default();
+        plain.feed(report(1).as_bytes());
+        for end in ["\r\n", " \n", "\r \n"] {
+            let mut store = Store::default();
+            store.feed(report(1).replace('\n', end).as_bytes());
+            assert_eq!(store.len(), 1, "{end:?}");
+            let crash = &store.records()[0];
+            assert!(crash.is_crash(), "{end:?}");
+            assert_eq!(store.program(crash), "Notepad");
+            assert_eq!(store.text(crash), plain.text(&plain.records()[0]), "{end:?}");
+        }
     }
 
     #[test]
