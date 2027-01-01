@@ -15,7 +15,7 @@ anyos_std::entry!(main);
 
 fn refresh(start: u32) -> Option<()> {
     let source = storage::source()?;
-    let current = repository::read().ok()?;
+    let (current, published) = repository::load().ok()?;
     let bytes = fetch::fetch(&source)?;
     let now = timezone::now_utc().max(0) as u64;
     if !catalog::acceptable(current.as_bytes(), &bytes, ARCH, now)
@@ -23,19 +23,22 @@ fn refresh(start: u32) -> Option<()> {
     {
         return None;
     }
-    if current.as_bytes() != bytes || repository::protected(repository::INDEX, false).is_err() {
+    if !published || current.as_bytes() != bytes {
         storage::publish(&bytes, start)?;
     }
     Some(())
 }
 
 fn main() {
-    if process::getuid() != 0 || !storage::prepare() || !process::give_up_administrator() {
+    if process::getuid() != 0
+        || !storage::prepare()
+        || !libinstall::locks::prepare()
+        || !process::give_up_administrator()
+    {
         println!("apkgd: cannot prepare catalog directory");
         return;
     }
-    let Ok(_writer) = anyos_std::fs::File::open_with("/System/bin/apkgd", anyos_std::fs::O_EXLOCK)
-    else {
+    let Ok(_writer) = libinstall::locks::acquire(libinstall::locks::WRITER) else {
         println!("apkgd: cannot acquire writer lock");
         return;
     };

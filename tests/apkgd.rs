@@ -127,7 +127,7 @@ mod storage;
 // Publication is tested independently from admission in package_install.rs.
 mod catalog {
     pub const MAX_BYTES: usize = 4 << 20;
-    pub fn acceptable(_: &[u8], _: &[u8], _: &str, _: u64) -> bool {
+    pub fn use_cached(_: &[u8], _: &[u8], _: &str) -> Option<bool> {
         unreachable!()
     }
 }

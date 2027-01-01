@@ -1,5 +1,5 @@
 //! Shared system catalog and status-only refresh protocol.
-use crate::catalog::{acceptable, MAX_BYTES};
+use crate::catalog::{use_cached, MAX_BYTES};
 use alloc::string::String;
 use anyos_std::{error::Error, fs};
 
@@ -28,20 +28,26 @@ pub fn protected(path: &str, directory: bool) -> Result<u32, Error> {
 }
 
 pub fn read() -> Result<String, Error> {
+    load().map(|(data, _)| data)
+}
+
+/// The flag tells the writer whether an identical response still needs
+/// publishing, for example after an interrupted write or an OS update.
+pub fn load() -> Result<(String, bool), Error> {
     let bundled = fs::read_to_string(BUNDLED)?;
-    match protected(DIRECTORY, true).and_then(|_| protected(INDEX, false)) {
-        Err(Error::NotFound) => return Ok(bundled),
+    let size = match protected(DIRECTORY, true).and_then(|_| protected(INDEX, false)) {
+        Err(Error::NotFound) => return Ok((bundled, false)),
         Err(e) => return Err(e),
-        Ok(size) if size as usize > MAX_BYTES => return Err(Error::InvalidInput),
-        Ok(_) => {}
-    }
-    let live = fs::read_to_string(INDEX)?;
-    // An OS upgrade may have installed a more recent bundled catalog.
-    if acceptable(bundled.as_bytes(), live.as_bytes(), ARCH, 0) {
-        Ok(live)
-    } else if acceptable(live.as_bytes(), bundled.as_bytes(), ARCH, 0) {
-        Ok(bundled)
+        Ok(size) => size as usize,
+    };
+    let live = if size <= MAX_BYTES {
+        fs::read_to_vec(INDEX)?
     } else {
-        Err(Error::InvalidInput)
+        alloc::vec::Vec::new()
+    };
+    match use_cached(bundled.as_bytes(), &live, ARCH) {
+        Some(true) => Ok((String::from_utf8(live).map_err(|_| Error::InvalidInput)?, true)),
+        Some(false) => Ok((bundled, false)),
+        None => Err(Error::InvalidInput),
     }
 }

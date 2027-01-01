@@ -18,11 +18,6 @@ pub fn run(subcmd: &str, arg: &str) {
 /// List all configured mirrors.
 fn list() {
     let mirrors = config::read_mirrors();
-    if mirrors.is_empty() {
-        println!("No mirrors configured.");
-        println!("  use 'apkg mirror add <url>' to add a mirror");
-        return;
-    }
 
     println!("Configured mirrors:");
     for (i, url) in mirrors.iter().enumerate() {

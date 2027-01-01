@@ -142,3 +142,16 @@ pub fn acceptable(current: &[u8], candidate: &[u8], arch: &str, now: u64) -> boo
                 .is_none_or(|previous| release >= previous)
         })
 }
+
+/// Only a compatible cache may supersede the bundled system catalog.
+/// None means neither copy is usable. A false result also tells the service
+/// to replace the cache even when the response matches the bundled data.
+pub fn use_cached(bundled: &[u8], cached: &[u8], arch: &str) -> Option<bool> {
+    if acceptable(bundled, cached, arch, 0) {
+        Some(true)
+    } else if acceptable(bundled, bundled, arch, 0) {
+        Some(false)
+    } else {
+        None
+    }
+}

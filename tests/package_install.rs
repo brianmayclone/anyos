@@ -215,6 +215,24 @@ mod catalog_tests {
     }
 
     #[test]
+    fn damaged_or_mixed_cache_can_be_refreshed_from_the_bundled_catalog() {
+        use super::catalog::use_cached;
+        let mut mixed = candidate();
+        rows(&mut mixed)[0].set("version", Value::String("0.0.0".into()));
+        rows(&mut mixed)[1].set("version", Value::String("99.0.0".into()));
+        let mixed = mixed.to_string();
+        let base = INDEX.as_bytes();
+        let next = candidate().to_string();
+        assert!(acceptable(mixed.as_bytes(), mixed.as_bytes(), ARCH, NOW));
+        for bad in [mixed.as_bytes(), &[0u8; 1024][..]] {
+            assert_eq!(use_cached(base, bad, ARCH), Some(false));
+            assert!(acceptable(base, next.as_bytes(), ARCH, NOW));
+            assert_eq!(use_cached(base, next.as_bytes(), ARCH), Some(true));
+        }
+        assert_eq!(use_cached(b"{}", b"broken", ARCH), None);
+    }
+
+    #[test]
     fn accepts_unchanged_and_newer_but_never_rolls_back() {
         let original = INDEX.as_bytes();
         let newer = candidate().to_string();

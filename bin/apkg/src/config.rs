@@ -22,7 +22,10 @@ pub fn ensure_dirs() {
 }
 
 pub fn read_mirrors() -> Vec<String> {
-    mirrors::sources().unwrap_or_default()
+    mirrors::sources().unwrap_or_else(|_| {
+        anyos_std::println!("apkg: cannot read package mirrors");
+        anyos_std::process::exit(1)
+    })
 }
 
 /// Only publish a complete file. Keep the existing comments and line order.
@@ -31,7 +34,7 @@ pub fn change_mirror(url: &str, add: bool) -> Result<bool, &'static str> {
         return Err("only an administrator can edit package mirrors");
     }
     const TMP: &str = "/System/etc/apkg/mirrors.new";
-    let _lock = fs::File::open_with("/System/bin/apkg", fs::O_EXLOCK)
+    let _lock = libinstall::locks::acquire(libinstall::locks::MIRRORS)
         .map_err(|_| "cannot lock package mirror settings")?;
     let old = mirrors::configuration().map_err(|_| "cannot read package mirrors")?;
     let Some(content) = mirrors::edit(&old, url, add)? else {
