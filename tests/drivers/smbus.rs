@@ -26,6 +26,8 @@ struct Model {
     claimed: bool,
     has_buffer: bool,
     foreign: u32,
+    /// Looks at the status until firmware gives up its claim
+    held: u32,
     length: Option<u8>,
     quick: usize,
 }
@@ -34,7 +36,7 @@ impl Model {
         Self {
             intel, registers: [0; 16], status: 0, buffer: [0xee; 32], at: 0, blocks: HashMap::new(), bytes: HashMap::new(),
             slow: 5, left: 0, running: false, outcome: 0, patience: 1000, killed: false, claimed: false,
-            has_buffer: true, foreign: 0, length: None, quick: 0,
+            has_buffer: true, foreign: 0, held: 0, length: None, quick: 0,
         }
     }
     fn host(&mut self) -> Host<'_, Self> {
@@ -86,6 +88,10 @@ impl Io for Model {
                 // Only the reading that claims it finds the bit clear.
                 let claimed = if self.claimed { 0x40 } else { 0 };
                 self.claimed = true;
+                if self.held > 0 {
+                    self.held -= 1;
+                    self.claimed = self.held > 0;
+                }
                 if self.foreign > 0 {
                     self.foreign -= 1;
                     return 1 | claimed;
@@ -119,6 +125,7 @@ impl Io for Model {
     fn write(&mut self, register: u16, value: u8) {
         assert!(self.foreign == 0 || (register, value) == (0, 0x40), "a transfer of somebody else");
         assert!(self.claimed, "after the release");
+        assert!(self.held == 0 || self.patience <= 500, "firmware has the controller");
         match register {
             0 => {
                 assert_eq!(value & 0x20, 0, "an alert belongs to somebody else");
@@ -146,6 +153,9 @@ impl Io for Model {
     fn wait(&mut self) -> bool {
         self.patience -= 1;
         self.patience != 0
+    }
+    fn wait_for_claim(&mut self) -> bool {
+        self.patience > 500 && self.wait()
     }
 }
 
@@ -238,6 +248,37 @@ fn somebody_else_is_waited_for_and_left_alone() {
     (m.claimed, m.patience) = (true, 100);
     assert_eq!(m.host().read_byte(DEVICE, 5), None);
     assert!(m.claimed, "the claim of somebody else stays");
+}
+
+#[test]
+fn a_claim_of_firmware_is_waited_for() {
+    let mut m = Model::new(true);
+    m.bytes.insert(5, [9, 0]);
+    (m.claimed, m.held) = (true, 50);
+    assert_eq!(m.host().read_byte(DEVICE, 5), Some(9));
+    assert_eq!(m.held, 0);
+    m.calm();
+}
+
+#[test]
+fn a_claim_left_behind_costs_time_only_once() {
+    let mut m = Model::new(true);
+    m.bytes.insert(5, [9, 0]);
+    m.claimed = true;
+    assert_eq!(m.host().read_byte(DEVICE, 5), Some(9));
+    m.calm();
+    assert!(m.patience > 400, "time is left for the transfer");
+    m.patience = 1000;
+    assert_eq!(m.host().read_byte(DEVICE, 5), Some(9));
+    assert!(m.patience > 900, "no second wait");
+}
+
+#[test]
+fn a_claim_that_falls_to_us_while_busy_is_given_back() {
+    let mut m = Model::new(true);
+    (m.claimed, m.held, m.foreign, m.patience) = (true, 20, u32::MAX, 100);
+    assert_eq!(m.host().read_byte(DEVICE, 5), None);
+    assert!(!m.claimed);
 }
 
 #[test]

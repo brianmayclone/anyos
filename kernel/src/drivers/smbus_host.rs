@@ -45,6 +45,9 @@ pub(crate) trait Io {
     fn write(&mut self, register: u16, value: u8);
     /// Between two looks at the status. False when it has taken too long.
     fn wait(&mut self) -> bool;
+    /// The same while only a claim is in the way. Ends early enough for a
+    /// transfer afterwards.
+    fn wait_for_claim(&mut self) -> bool;
 }
 
 pub(crate) struct Host<'a, T> {
@@ -116,17 +119,24 @@ impl<T: Io> Host<'_, T> {
         take: impl FnOnce(&mut T) -> Option<R>,
     ) -> Option<R> {
         let io = &mut *self.io;
-        let mut status = io.read(STATUS);
-        let ours = status & CLAIMED == 0;
-        while status & BUSY != 0 {
-            if !io.wait() {
-                // Whoever is at work keeps its transfer, and its claim.
-                if ours {
-                    io.write(STATUS, CLAIMED);
+        let mut ours = false;
+        loop {
+            let status = io.read(STATUS);
+            // Any of these readings may be the one that claims it.
+            ours |= status & CLAIMED == 0;
+            if status & BUSY != 0 {
+                if !io.wait() {
+                    // Whoever is at work keeps its transfer, and its claim.
+                    if ours {
+                        io.write(STATUS, CLAIMED);
+                    }
+                    return None;
                 }
-                return None;
+            } else if ours || !io.wait_for_claim() {
+                // Firmware may leave a claim behind for good. Such a one ends
+                // with this transfer, so the next does not wait again.
+                break;
             }
-            status = io.read(STATUS);
         }
         io.write(STATUS, ALL);
         io.write(ADDRESS, address);

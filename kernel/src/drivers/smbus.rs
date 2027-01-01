@@ -126,6 +126,8 @@ pub fn init(pci_devices: &[PciDevice]) {
 pub(crate) struct Ports {
     base: u16,
     left: u32,
+    /// What a claim of firmware leaves for the transfer
+    reserve: u32,
     rest: fn(),
 }
 impl Io for Ports {
@@ -140,6 +142,9 @@ impl Io for Ports {
         self.left = self.left.saturating_sub(1);
         self.left != 0
     }
+    fn wait_for_claim(&mut self) -> bool {
+        self.left > self.reserve && self.wait()
+    }
 }
 
 /// A thread of the kernel has a transfer under way and sleeps in between.
@@ -152,7 +157,7 @@ fn run<R>(
     rest: fn(),
     transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>,
 ) -> Option<R> {
-    transfer(&mut Host { io: &mut Ports { base: bus.base_port, left, rest }, intel: bus.vendor == SmBusVendor::Intel })
+    transfer(&mut Host { io: &mut Ports { base: bus.base_port, left, reserve: left / 2, rest }, intel: bus.vendor == SmBusVendor::Intel })
 }
 
 /// One transfer at a time. None if there is no controller, too. The lock keeps
