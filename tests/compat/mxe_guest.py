@@ -20,7 +20,7 @@ NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "documents", "table", "image",
          "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "textedit", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
-         "share", "fork", "sound", "more", "xdr", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
+         "share", "fork", "sound", "more", "xdr", "langinfo", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
 BROKEN = "/Applications/Broken.app/Contents/MacOS/Broken"
 
@@ -191,6 +191,7 @@ def main():
                    # Two more where files have extended attributes, which anyOS lacks.
                    ("mac more | grep -i -e checks -e fail", "more: 158 checks, 0 failures"),
                    ("mac xdr | grep -i -e checks -e fail", "xdr: 35 checks, 0 failures"),
+                   ("mac langinfo | grep -i -e checks -e fail", "langinfo: 13 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 18 checks, 0 failures")]
         if args.metal_library:
