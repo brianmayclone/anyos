@@ -290,3 +290,4 @@ DecryptFileW=forward:wxegdi.dll!DecryptFileW
 EnableTraceEx2=forward:wxegdi.dll!EnableTraceEx2
 GetCurrentHwProfileA=forward:wxegdi.dll!GetCurrentHwProfileA
 GetCurrentHwProfileW=forward:wxegdi.dll!GetCurrentHwProfileW
+LookupAccountNameA=forward:wxegdi.dll!LookupAccountNameA

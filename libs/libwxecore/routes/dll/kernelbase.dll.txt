@@ -525,3 +525,4 @@ SetMailslotInfo=forward:wxegdi.dll!SetMailslotInfo
 VirtualAlloc2=forward:wxegdi.dll!VirtualAlloc2
 MapViewOfFile3=forward:wxegdi.dll!MapViewOfFile3
 UnmapViewOfFile2=forward:wxegdi.dll!UnmapViewOfFile2
+CreateFileMappingNumaW=forward:wxegdi.dll!CreateFileMappingNumaW

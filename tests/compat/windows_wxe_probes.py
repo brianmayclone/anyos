@@ -73,13 +73,20 @@ def verify_win64(path, output):
     return int(starts[0][1])
 
 
+def run_compute(args, work):
+    subprocess.run(["bash", Path(__file__).with_name("build-pe-compute-calls.sh"), work / "compute-calls.exe"],
+                   env=dict(os.environ, TMPDIR=str(work)), check=True)
+    run_win64(args, work, ("compute-calls.exe",))
+
+
 def run_win64(args, work, programs, dlls=()):
     base = (ROOT / "clean").resolve(strict=True)
     print("Clean base", json.loads((base / "manifest.json").read_text())["commit"], flush=True)
     files = (*programs, *dlls)
     drive = "/System/var/wxe/drive_c/"
     disk = work / "wxe.qcow2"
-    overlay(base, disk, [(work / f, drive + f) for f in files])
+    own = [(args.wxe.resolve(), "/System/bin/wxe")] if args.wxe else []
+    overlay(base, disk, [(work / f, drive + f) for f in files] + own)
     failed = []
     with boot(args, disk, fresh=True, online=False) as guest:
         guest.command("wxe setup")
@@ -108,6 +115,8 @@ def main():
     group.add_argument("--sip-only", action="store_true")
     group.add_argument("--unload64-only", action="store_true")
     group.add_argument("--image-section-only", action="store_true")
+    group.add_argument("--compute-only", action="store_true", help="what the compute part of a graphics driver calls")
+    parser.add_argument("--wxe", type=Path, help="with one of the last three: this wxe in place of that of the base")
     args = parser.parse_args()
     args.output = Path(tempfile.mkdtemp(dir=ROOT.parent, prefix="wxe-probes-")).resolve()
     print("Probe logs", args.output, flush=True)
@@ -115,6 +124,9 @@ def main():
         work = Path(tmp)
         if args.image_section_only:
             run_image_section(args, work)
+            return
+        if args.compute_only:
+            run_compute(args, work)
             return
         if args.unload64_only:
             run_unload64(args, work)

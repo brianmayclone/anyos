@@ -221,3 +221,4 @@ RtlDestroyQueryDebugBuffer=forward:wxegdi.dll!RtlDestroyQueryDebugBuffer
 RtlQueryProcessDebugInformation=forward:wxegdi.dll!RtlQueryProcessDebugInformation
 NtAllocateVirtualMemoryEx=forward:wxegdi.dll!NtAllocateVirtualMemoryEx
 ZwAllocateVirtualMemoryEx=forward:wxegdi.dll!NtAllocateVirtualMemoryEx
+RtlConvertSidToUnicodeString=forward:wxegdi.dll!RtlConvertSidToUnicodeString

@@ -1000,3 +1000,7 @@ WxePreserveView=win32:file:preserve
 VirtualAlloc2=forward:kernelbase.dll!VirtualAlloc2
 MapViewOfFile3=forward:kernelbase.dll!MapViewOfFile3
 UnmapViewOfFile2=forward:kernelbase.dll!UnmapViewOfFile2
+GetNumaProcessorNode=forward:wxegdi.dll!GetNumaProcessorNode
+CreateFileMappingNumaA=forward:wxegdi.dll!CreateFileMappingNumaA
+CreateFileMappingNumaW=forward:wxegdi.dll!CreateFileMappingNumaW
+ReplaceFileA=forward:wxegdi.dll!ReplaceFileA
