@@ -21,6 +21,10 @@ pub struct Packet {
     pub offsets: Vec<u32>,
     /// Number of bytes before adding the final padding.
     pub payload_len: usize,
+    /// Explicit AVC 10 or HEVC 36 after the picture.
+    pub end_of_sequence: bool,
+    /// Explicit AVC 11 or HEVC 37 after the picture.
+    pub end_of_stream: bool,
 }
 
 impl Packet {
@@ -46,7 +50,7 @@ impl Packet {
         // At most MAX_BYTES + 4 * MAX_NALS fits even on a 32-bit target.
         let mut payload_len = 0usize;
         let mut count = 0usize;
-        slices(profile, sample, length_size, |nal| {
+        let ends = slices(profile, sample, length_size, |nal| {
             payload_len += START.len() + nal.len();
             count += 1;
         })?;
@@ -75,8 +79,23 @@ impl Packet {
             bytes,
             offsets,
             payload_len,
+            end_of_sequence: ends.sequence,
+            end_of_stream: ends.stream,
         })
     }
+}
+
+#[derive(Default)]
+struct Ends {
+    sequence: bool,
+    stream: bool,
+}
+
+enum Unit {
+    Slice,
+    Skip,
+    SequenceEnd,
+    StreamEnd,
 }
 
 fn slices(
@@ -84,7 +103,8 @@ fn slices(
     mut sample: &[u8],
     width: usize,
     mut visit: impl FnMut(&[u8]),
-) -> Result<()> {
+) -> Result<Ends> {
+    let mut ends = Ends::default();
     for _ in 0..MAX_NALS {
         if sample.is_empty() {
             break;
@@ -95,17 +115,23 @@ fn slices(
         let len = size.iter().fold(0usize, |n, &b| (n << 8) | b as usize);
         let (nal, tail) = rest.split_at_checked(len).ok_or("truncated MP4 NAL")?;
         sample = tail;
-        if is_slice(profile, nal)? {
-            visit(nal);
+        match classify(profile, nal)? {
+            Unit::SequenceEnd => ends.sequence = true,
+            Unit::StreamEnd => ends.stream = true,
+            Unit::Slice if ends.sequence || ends.stream => {
+                return Err("video slice after end marker");
+            }
+            Unit::Slice => visit(nal),
+            Unit::Skip => {}
         }
     }
     if !sample.is_empty() {
         return Err("too many video NAL units");
     }
-    Ok(())
+    Ok(ends)
 }
 
-fn is_slice(profile: Profile, nal: &[u8]) -> Result<bool> {
+fn classify(profile: Profile, nal: &[u8]) -> Result<Unit> {
     let first = *nal.first().ok_or("empty video NAL")?;
     if first & 0x80 != 0 {
         return Err("forbidden video NAL bit");
@@ -114,16 +140,20 @@ fn is_slice(profile: Profile, nal: &[u8]) -> Result<bool> {
         let reference = first & 0x60 != 0;
         // End of sequence and end of stream may consist of just the header.
         if matches!(first & 31, 10 | 11) && !reference {
-            return Ok(false);
+            return Ok(if first & 31 == 10 {
+                Unit::SequenceEnd
+            } else {
+                Unit::StreamEnd
+            });
         }
         if nal.len() < 2 {
             return Err("missing AVC NAL payload");
         }
         return match first & 31 {
-            1 => Ok(true),
-            5 if reference => Ok(true), // IDR
+            1 => Ok(Unit::Slice),
+            5 if reference => Ok(Unit::Slice), // IDR
             7 | 8 | 13 | 15 => Err("inline AVC parameter set"),
-            6 | 9 | 12 if !reference => Ok(false), // SEI, AUD, filler
+            6 | 9 | 12 if !reference => Ok(Unit::Skip), // SEI, AUD, filler
             _ => Err("invalid or unsupported AVC NAL"),
         };
     }
@@ -145,15 +175,19 @@ fn is_slice(profile: Profile, nal: &[u8]) -> Result<bool> {
     // EOS and EOB have no slice payload. Validate the entire two-byte
     // header first, including its layer and temporal ID.
     if matches!(kind, 36 | 37) {
-        return Ok(false);
+        return Ok(if kind == 36 {
+            Unit::SequenceEnd
+        } else {
+            Unit::StreamEnd
+        });
     }
     if nal.len() < 3 {
         return Err("missing HEVC NAL payload");
     }
     match kind {
-        0..=9 | 16..=21 => Ok(true),
+        0..=9 | 16..=21 => Ok(Unit::Slice),
         32..=34 => Err("inline HEVC parameter set"),
-        35 | 38..=40 => Ok(false), // AUD, filler, prefix/suffix SEI
+        35 | 38..=40 => Ok(Unit::Skip), // AUD, filler, prefix/suffix SEI
         _ => Err("unsupported HEVC NAL"),
     }
 }
@@ -256,6 +290,19 @@ mod tests {
         ] {
             let plain = Packet::from_mp4(profile, slice, 1, 96).unwrap();
             let with_end = Packet::from_mp4(profile, &[slice, markers].concat(), 1, 96).unwrap();
+            assert!(!plain.end_of_sequence && !plain.end_of_stream);
+            assert!(with_end.end_of_sequence && with_end.end_of_stream);
+            let (sequence, stream) = markers.split_at(markers.len() / 2);
+            for (marker, eos) in [(sequence, true), (stream, false)] {
+                let one = Packet::from_mp4(profile, &[slice, marker].concat(), 1, 96).unwrap();
+                assert_eq!((one.end_of_sequence, one.end_of_stream), (eos, !eos));
+                assert_eq!(one.bytes, plain.bytes);
+                let mixed = [slice, marker, slice].concat();
+                assert_eq!(
+                    Packet::from_mp4(profile, &mixed, 1, 96).unwrap_err(),
+                    "video slice after end marker"
+                );
+            }
             assert_eq!(plain.bytes, with_end.bytes);
             assert_eq!(plain.offsets, with_end.offsets);
             assert_eq!(plain.payload_len, with_end.payload_len);

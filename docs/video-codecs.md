@@ -37,7 +37,9 @@ die Kontrolle zurück und rechnet mindestens eine Millisekunde an.
 Einen einzelnen synchronen Aufruf
 kann sie dabei nicht unterbrechen. Nach zehn Sekunden Suchzeit oder bei
 fehlendem Zielzeitstempel erfordert die Fortsetzung einen erfolgreichen
-expliziten Sprung. Zeiten zwischen Aufrufen zählen nicht mit. Für
+expliziten Sprung. Zeiten zwischen Aufrufen zählen nicht mit. Das letzte
+Bild kann deshalb länger als zehn Sekunden stehen bleiben, während der
+Ton weiterläuft. Für
 Aufrufer ohne Ereignisschleife bleibt `next_frame` blockierend verfügbar.
 
 Es wird kein GPU-Modul installiert. Der Einzelbildversuch mit
@@ -272,11 +274,11 @@ oder [HEVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecod
 Das Paket darf einschließlich Auffüllung höchstens 16 MiB groß sein und
 bis zu 4096 NAL-Einheiten enthalten. Die Probe prüft Längen und NAL-Köpfe.
 Endmarkierungen der Sequenz und des Stroms (AVC 10/11 und HEVC 36/37)
-werden nach der Kopfprüfung übersprungen. Dadurch bleiben die Slices
-des letzten Bilds erhalten. Markierungen allein liefern kein Bild.
-Die Probe merkt sich noch keine Sequenzgrenzen. Für die spätere
-Bildausgabe muss ein HEVC-Sequenzende (Typ 36) dem Aufrufer gemeldet
-werden. Folgt ein CRA-Bild, beginnt damit eine neue Folge. Die zugehörigen
+meldet das Paket getrennt als `end_of_sequence` und `end_of_stream`.
+Sie gelangen nicht in den Slice-Puffer. Markierungen allein liefern kein
+Bild. Ein weiterer Slice nach einer Endmarkierung im selben Paket führt
+zum Abbruch. Die spätere Bildausgabe muss das Sequenzende noch auswerten.
+Folgt auf HEVC-Typ 36 ein CRA-Bild, beginnt eine neue Folge. Die zugehörigen
 RASL-Bilder dürfen dann nicht angezeigt werden (`NoRaslOutputFlag = 1`).
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge
@@ -307,7 +309,14 @@ die Freigabe nach einem fehlgeschlagenen Update.
 Die Übergabe unterstützt eine Bildschicht und eine zeitliche Ebene.
 HRD, Kacheln, Skalierungslisten, PCM, Referenzbildsätze im SPS,
 Halbbildfolgen und Parametersatzerweiterungen lehnt die Probe ab.
-Der Einzelbildversuch lehnt außerdem Wellenfrontverarbeitung (WPP) und abhängige Segmente ab.
+Bei Wellenfrontverarbeitung (WPP) unterstützt der Einzelbildversuch ein
+unabhängiges Slice pro IDR-Bild. Für jede weitere Zeile von Coding Tree
+Blocks muss ein Einstiegspunkt vorliegen. Die Probe prüft die Anzahl,
+die Feldbreite und die Summe der Byteabstände im ursprünglichen NAL
+einschließlich der Schutzbytes gegen Startcode-Verwechslungen. Für die
+letzte Zeile muss mindestens ein Byte übrig bleiben. Die Probe prüft
+keine Entropiedaten. Mehrere WPP-Slices und abhängige Segmente bleiben
+ausgeschlossen.
 Die Probe lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
 
@@ -430,7 +439,12 @@ Die Standard-VGA-VM auf Basis `5647ae911dbe` bestätigte in allen drei
 Profilen für je zwei synthetische Slices die Positionen, Bytefolge und
 Nullauffüllung auf 96 Byte. Beide Endmarkierungen ließen diese Slices
 unverändert. Der Gast lehnte abgeschnittene Pakete ab.
-Bei den drei erzeugten MP4-Dateien stimmte der erste IDR-Slice jeweils
+Für zwei zusätzliche x265-Dateien mit 320 × 256 Pixeln bestätigte
+FFmpeg je einen WPP-Slice mit drei Einstiegspunkten. Der Gast prüfte
+die Kopfzeilen für Main und Main10. Er übergab diese beiden Proben
+an keinen Decoder.
+
+Bei den drei ursprünglichen MP4-Dateien stimmte der erste IDR-Slice jeweils
 byteweise mit der Hostreferenz überein. Die Bilder verwiesen jeweils auf
 PPS 0 und SPS 0, bei HEVC zusätzlich auf VPS 0. Ohne PPS lehnte der Gast
 alle drei Bilder ab. Alle drei Sequenzen codierten

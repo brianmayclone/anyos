@@ -33,7 +33,9 @@ fn packet_test() -> bool {
         let Ok(packet) = Packet::from_mp4(profile, sample, 2, 96) else {
             return false;
         };
-        if packet.bytes.len() != 96
+        if !packet.end_of_sequence
+            || !packet.end_of_stream
+            || packet.bytes.len() != 96
             || packet.payload_len != expected.len()
             || !packet.bytes.starts_with(expected)
             || packet.offsets.as_slice() != [0, second]
@@ -44,6 +46,36 @@ fn packet_test() -> bool {
         }
     }
     true
+}
+
+// Keep WPP fixtures out of the list used for Vulkan session probes.
+fn wpp_sample(name: &str, profile: Profile) -> Result<(), &'static str> {
+    let record =
+        fs::read_to_vec(&format!("/System/bin/{name}.cfg")).map_err(|_| "missing configuration")?;
+    let sample =
+        fs::read_to_vec(&format!("/System/bin/{name}.nal")).map_err(|_| "missing sample")?;
+    let config = Config::hvcc(&record)?;
+    let idr = config.idr(&sample, 96)?;
+    let seq = idr.sequence;
+    if config.profile != profile
+        || (seq.coded_width, seq.coded_height) != (320, 256)
+        || idr.packet.offsets.as_slice() != [0]
+    {
+        return Err("unexpected WPP profile, dimensions or slice count");
+    }
+    let triple = idr.hevc_parameters()?;
+    if !triple.with_records(|_, sps, pps| {
+        pps.flags.entropy_coding_sync_enabled_flag() == 1
+            && pps.flags.tiles_enabled_flag() == 0
+            && sps.log2_min_luma_coding_block_size_minus3
+                + sps.log2_diff_max_min_luma_coding_block_size
+                == 3
+    }) {
+        return Err("expected WPP with 64-pixel coding tree units");
+    }
+    idr.hevc_picture(&triple)?;
+    println!("VIDEO WPP {} 320x256 slices=1 parsed decoded=0", name);
+    Ok(())
 }
 
 // ffprobe demuxes these samples on the host. Exercise configuration and
@@ -258,6 +290,12 @@ fn main() {
                     println!("VIDEO MP4 {} failed {}", name, reason);
                     process::exit(1);
                 }
+            }
+        }
+        for (name, profile) in [("wpp8", Profile::HevcMain), ("wpp10", Profile::HevcMain10)] {
+            if let Err(reason) = wpp_sample(name, profile) {
+                println!("VIDEO WPP {} failed {}", name, reason);
+                process::exit(1);
             }
         }
         println!("VIDEO MP4 samples passed profiles=3 linked=3 missing-pps=rejected");

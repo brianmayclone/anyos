@@ -17,7 +17,7 @@ from common_base import ROOT, overlay
 from guest_probe import build_probe
 from linux_gui import boot
 from run import check, guest_diagnostics
-from video_samples import reference_avc_headers, reference_hevc_headers, samples
+from video_samples import reference_avc_headers, reference_hevc_headers, samples, wpp_samples
 
 
 def run(args, work):
@@ -35,6 +35,7 @@ def run(args, work):
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"
     files, geometry = samples(work)
+    parser_only = wpp_samples(work)
     pps, sps = reference_avc_headers(work / "avc.mp4")
     pps_line = "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}".format(*pps)
     sps_line = ("VIDEO AVC SPS level={} refs={} frame={} poc={} right={} bottom={} "
@@ -45,7 +46,7 @@ def run(args, work):
         for name in ("hevc", "main10")
     ]
     overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
-                         *files])
+                         *files, *parser_only])
     args.output.mkdir(parents=True, exist_ok=True)
     with boot(args, disk, fresh=True, cpus=2) as guest:
         inventory = guest.command("videodecode --samples")
@@ -62,6 +63,10 @@ def run(args, work):
         (args.output / "wxe.log").write_bytes(d3d)
     check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2" in inventory,
           "Guest did not verify AVC and HEVC packet layout")
+    for name in ("wpp8", "wpp10"):
+        marker = f"VIDEO WPP {name} 320x256 slices=1 parsed decoded=0".encode("ascii")
+        check(any(line.endswith(marker) for line in inventory.splitlines()),
+              f"Missing guest WPP result for {name}")
     check(b"VIDEO MP4 samples passed profiles=3 linked=3 missing-pps=rejected" in inventory,
           "Guest did not verify generated AVC High, HEVC Main and Main 10 samples")
     check(any(line.endswith(pps_line.encode("ascii")) for line in inventory.splitlines()),

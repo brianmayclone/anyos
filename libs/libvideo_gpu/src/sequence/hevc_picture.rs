@@ -27,18 +27,17 @@ impl Idr<'_> {
                 return Err("incompatible HEVC picture parameters");
             }
             if pps.flags.tiles_enabled_flag() != 0
-                || pps.flags.entropy_coding_sync_enabled_flag() != 0
                 || pps.flags.slice_segment_header_extension_present_flag() != 0
             {
-                return Err("HEVC tiles, wavefronts or slice extensions unsupported");
+                return Err("HEVC tiles or slice extensions unsupported");
             }
-            let ctb = 1u32
-                << (3
-                    + sps.log2_min_luma_coding_block_size_minus3
-                    + sps.log2_diff_max_min_luma_coding_block_size);
+            let ctb = ctb_size(sps);
             let count = sps.pic_width_in_luma_samples.div_ceil(ctb)
                 * sps.pic_height_in_luma_samples.div_ceil(ctb);
             let packet = &self.packet;
+            if pps.flags.entropy_coding_sync_enabled_flag() != 0 && packet.offsets.len() != 1 {
+                return Err("HEVC wavefronts require one independent slice");
+            }
             if packet.offsets.first() != Some(&0)
                 || packet.offsets.len() > 4096
                 || packet.offsets.len() > count as usize
@@ -92,12 +91,27 @@ impl Idr<'_> {
     }
 }
 
+// The SPS parser restricts coding tree blocks to 16, 32 or 64 pixels.
+fn ctb_size(sps: &Sps) -> u32 {
+    1u32 << (3
+        + sps.log2_min_luma_coding_block_size_minus3
+        + sps.log2_diff_max_min_luma_coding_block_size)
+}
+
 fn slice(nal: &[u8], first: bool, count: u32, sps: &Sps, pps: &Pps) -> Result<(u32, u32)> {
     // IDR_W_RADL or IDR_N_LP, forbidden bit clear, layer 0, temporal ID 0.
     let [38 | 40, 1, payload @ ..] = nal else {
         return Err("expected single-layer HEVC IDR");
     };
-    let mut b = Bits::prefix(payload, 32)?;
+    // With no tiles and a single slice there is one substream per CTB row.
+    // The device consumes the original escaped bytes including the offsets.
+    let rows = if pps.flags.entropy_coding_sync_enabled_flag() != 0 {
+        sps.pic_height_in_luma_samples.div_ceil(ctb_size(sps))
+    } else {
+        0
+    };
+    // At most 32 bits for each entry, plus bounded IDR header fields.
+    let mut b = Bits::prefix(payload, 32 + 4 * rows as usize)?;
     if (b.take(1)? != 0) != first {
         return Err("invalid first HEVC segment flag");
     }
@@ -152,11 +166,50 @@ fn slice(nal: &[u8], first: bool, count: u32, sps: &Sps, pps: &Pps) -> Result<(u
     if pps.flags.pps_loop_filter_across_slices_enabled_flag() != 0 && (sao || !disabled) {
         b.take(1)?;
     }
+    let mut entry_bytes = 0u64;
+    if rows != 0 {
+        let entries = b.ue(rows - 1)?;
+        if entries != rows - 1 {
+            return Err("wrong HEVC wavefront entry count");
+        }
+        if entries != 0 {
+            let width = b.ue(31)? as usize + 1;
+            for _ in 0..entries {
+                entry_bytes += u64::from(b.take(width)?) + 1;
+            }
+        }
+    }
     let alignment = 8 - b.at % 8;
     if b.take(alignment)? != 1 << (alignment - 1) || b.at >= b.bytes.len() * 8 {
         return Err("invalid HEVC alignment or missing slice data");
     }
+    if rows != 0 {
+        // Offsets count emulation-prevention bytes, while b.at counts RBSP
+        // bits. Map the aligned header back to its original byte length.
+        let header = escaped_length(payload, b.at / 8)?;
+        if entry_bytes >= (payload.len() - header) as u64 {
+            return Err("HEVC wavefront entry outside slice data");
+        }
+    }
     Ok((address, discard))
+}
+
+// Bits::prefix already validated the escape syntax up to the header end.
+fn escaped_length(data: &[u8], rbsp_len: usize) -> Result<usize> {
+    let mut zeros = 0;
+    let mut seen = 0;
+    for (index, &byte) in data.iter().enumerate() {
+        if zeros == 2 && byte == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        seen += 1;
+        if seen == rbsp_len {
+            return Ok(index + 1);
+        }
+    }
+    Err("truncated HEVC wavefront header")
 }
 
 #[cfg(test)]
@@ -250,6 +303,29 @@ mod tests {
             idr.packet.payload_len = end;
             assert!(idr.hevc_picture(&params).is_err());
         }
+    }
+
+    #[test]
+    fn wavefront_entries_leave_data_in_the_last_row() {
+        for profile in [Profile::HevcMain, Profile::HevcMain10] {
+            hevc_parameters(profile).with_records(|_, sps, pps| {
+                let mut p = *pps;
+                p.flags.set_entropy_coding_sync_enabled_flag(1);
+                // One entry, one bit, first substream one byte long.
+                let mut nal = [38, 1, 0x85, 0x32, 0xa8, 0xff, 0x80];
+                assert_eq!(slice(&nal, true, 4, sps, &p).unwrap(), (0, 0));
+                for end in 0..nal.len() {
+                    assert!(slice(&nal[..end], true, 4, sps, &p).is_err());
+                }
+                nal[4] = 0xb8; // two-byte first substream, no final row left
+                assert_eq!(
+                    slice(&nal, true, 4, sps, &p).unwrap_err(),
+                    "HEVC wavefront entry outside slice data"
+                );
+                assert!(slice(FIRST, true, 4, sps, &p).is_err());
+            });
+        }
+        assert_eq!(escaped_length(&[0, 0, 3, 0, 0, 3, 1, 0xff], 5), Ok(7));
     }
 
     #[test]
