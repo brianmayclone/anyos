@@ -7014,18 +7014,25 @@ fn sync_all_inner(flush_hardware: bool, background: bool) {
         }
     }
     links::maintain(flush_hardware);
+    let mut short_of_space = Vec::new();
     for driver in exfat_drivers {
         let mut exfat = driver.lock_inner();
-        if exfat.flush_metadata().is_ok() && background {
-            exfat.replenish_version_reserve();
-        }
+        let removed = exfat.flush_metadata().is_ok() && background && exfat.replenish_version_reserve();
         queue_disk_flush(&mut disks_to_flush, exfat.device_id as u8);
+        drop(exfat);
+        if removed { short_of_space.push(driver); }
     }
     for drive in sticks {
         queue_disk_flush(&mut disks_to_flush, fat_drive::put_away(&drive, flush_hardware));
     }
     // Flush write-back block cache to disk (coalesced writes)
     flush_blockcache_for_disks(&disks_to_flush);
+    for driver in short_of_space {
+        // Removed versions give their clusters back once the medium knows.
+        if crate::fs::blockcache::order::barrier(driver.disk) {
+            let _ = driver.lock_inner().flush_metadata();
+        }
+    }
     if flush_hardware {
         // Then flush the drive's hardware write cache to persistent media.
         flush_hardware_for_disks(&disks_to_flush);

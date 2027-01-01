@@ -92,13 +92,16 @@ impl ExFatFs {
     /// Called only by periodic writeback, under the volume lock. Bound the
     /// number of directory edits and use the daemon's regular pass and flush.
     /// Pending removals already count towards the target. Their bitmap bits
-    /// stay set until release_freed observes a durable pass.
-    pub(crate) fn replenish_version_reserve(&mut self) {
+    /// stay set until release_freed observes a durable pass. Returns whether
+    /// some were removed: then the disk is short of space, and should not wait
+    /// for the next regular flush of the drive.
+    pub(crate) fn replenish_version_reserve(&mut self) -> bool {
         const STEPS: usize = 64;
         if !self.versions.enabled || self.versions.busy || self.versions.clusters() == 0 {
-            return;
+            return false;
         }
         let target = reserve_clusters(self.cluster_count, self.cluster_size());
+        let before = self.free_clusters;
         self.versions.busy = true;
         for _ in 0..STEPS {
             if self.free_clusters >= target || !matches!(self.reclaim_oldest(), Ok(true)) {
@@ -106,6 +109,7 @@ impl ExFatFs {
             }
         }
         self.versions.busy = false;
+        self.free_clusters > before
     }
 }
 

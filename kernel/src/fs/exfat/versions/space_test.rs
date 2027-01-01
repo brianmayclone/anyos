@@ -173,7 +173,7 @@ fn reserve_waits_for_close_and_regular_writeback() {
     assert_eq!(fs.fs_stats().1, 3 * 4096);
     let pass = passes::next(id);
     let flushes = disk(id).as_ref().unwrap().flushes;
-    fs.replenish_version_reserve();
+    assert!(fs.replenish_version_reserve());
     assert_eq!(passes::next(id), pass);
     assert_eq!(disk(id).as_ref().unwrap().flushes, flushes);
     assert_eq!(fs.versions.index.len(), 0);
@@ -235,8 +235,8 @@ fn reserve_stops_at_target_even_before_the_pass_is_durable() {
     create(&mut fs, root, "fill", &vec![0x55; fill], 5);
     settle(&mut fs);
     assert_eq!(fs.count_free_clusters(), TARGET - 3);
-    fs.replenish_version_reserve();
-    fs.replenish_version_reserve();
+    assert!(fs.replenish_version_reserve());
+    assert!(!fs.replenish_version_reserve());
     assert_eq!(fs.free_clusters, TARGET);
     assert_eq!(fs.count_free_clusters(), TARGET - 3);
     assert_eq!(versions(&fs, root, "a").unwrap(), [(3, 1)]);
