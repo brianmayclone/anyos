@@ -63,8 +63,11 @@ struct Names {
 impl ExFatFs {
     /// The file with this entry set is about to lose its chain. None if that
     /// makes no version: then the caller releases the chain as always.
+    ///
+    /// With `emptied` nothing has the new content yet. Then the last one stays
+    /// also within one edit, as a spare that the next one replaces.
     pub(in crate::fs::exfat) fn begin_version(
-        &mut self, set: &[u8], chain @ (first, contiguous, size): (u32, bool, u64),
+        &mut self, set: &[u8], chain @ (first, contiguous, size): (u32, bool, u64), emptied: bool,
     ) -> Option<Ticket> {
         let Settings { merge_seconds, largest_file, .. } = self.versions.settings;
         let attributes = u16::from_le_bytes([set[4], set[5]]);
@@ -76,29 +79,40 @@ impl ExFatFs {
         }
         let now = timestamps::changed_now(false).mtime?.0;
         let (known, last) = mark_of(set);
-        let newest = self.versions.index.newest(known).filter(|_| known != 0);
-        if newest.is_some_and(|(_, version)| now.abs_diff(version.saved) < merge_seconds) {
+        let mut latest = self.versions.index.of(known).rev().map(|(number, version)| (number, version.saved)).filter(|_| known != 0);
+        let (newest, before) = (latest.next(), latest.next());
+        drop(latest);
+        let same_edit = |a: u32, b: u32| a.abs_diff(b) < merge_seconds;
+        let always = known != 0 && self.versions.always == Some(known);
+        let young = newest.filter(|&(_, saved)| !always && same_edit(now, saved));
+        if young.is_some() && !emptied {
             return None;
         }
+        let spare = young.filter(|&(_, saved)| before.is_some_and(|(_, earlier)| same_edit(saved, earlier)));
         let id = match newest {
             Some((number, _)) => (known, number.checked_add(1)?),
             // All have expired. The numbers go on.
             None if known != 0 => (known, u32::from(last) + 1),
-            None => (self.new_history(), 1),
+            None => (self.new_history()?, 1),
         };
         let clusters = self.chain_count(first, contiguous, size);
         let version = Version { clusters, ..pending::describe(set, chain, now) };
         let file = set[..32].try_into().ok()?;
         // Without a record the file is saved all the same.
         let slot = self.write_record(&Record { id, version, file }).ok()??;
+        if let Some((number, _)) = spare {
+            self.remove_version((known, number));
+        }
         Some(Ticket(Waiting { id, version, file, slot, pass: 0, entered: None }))
     }
 
-    fn new_history(&self) -> u32 {
+    /// A file keeps its number when its versions have expired, and nobody can
+    /// know all files. So no number is used twice.
+    fn new_history(&mut self) -> Option<u32> {
         loop {
-            let history = crate::random::next_u64() as u32 | HISTORY;
+            let history = self.next_history().ok()? | HISTORY;
             if self.versions.index.newest(history).is_none() {
-                return history;
+                return Some(history);
             }
         }
     }
@@ -129,7 +143,7 @@ impl ExFatFs {
             self.versions.replaced = (theirs.0 != 0).then_some(theirs.0);
             return None;
         }
-        let ticket = self.begin_version(before, (old.first_cluster, old.contiguous, old.data_length));
+        let ticket = self.begin_version(before, (old.first_cluster, old.contiguous, old.data_length), false);
         let mark = ticket.as_ref().map_or(theirs, Ticket::mark);
         if mark.0 != 0 {
             set_mark(set, mark);
@@ -146,7 +160,7 @@ impl ExFatFs {
     ) -> Result<(), FsError> {
         let version = if self.versions.keep && self.versions.enabled && first >= 2 {
             let place = self.place(dir, name)?;
-            self.begin_version(place.set(), chain)
+            self.begin_version(place.set(), chain, true)
         } else {
             None
         };
@@ -168,7 +182,7 @@ impl ExFatFs {
     }
 
     /// The file is gone for good, and so are its versions.
-    pub(in crate::fs::exfat) fn forget_history(&mut self, history: u32) {
+    pub(crate) fn forget_history(&mut self, history: u32) {
         if history != 0 && self.versions.index.newest(history).is_some() {
             self.versions.doomed.push(history);
             self.metadata_dirty = true;
@@ -195,6 +209,8 @@ impl ExFatFs {
                     Ok(()) => continue,
                     Err(_) => steps = 0,
                 },
+                // Without an entry its chain would be released.
+                None if self.versions.index.is_pinned(waiting.id) => {}
                 None => match self.enter_version(waiting.id, &waiting.version, &waiting.file) {
                     Ok(()) => waiting.entered = Some(passes::next(disk)),
                     Err(FsError::IoError) => {
@@ -213,7 +229,7 @@ impl ExFatFs {
             self.versions.waiting.push_back(waiting);
         }
         while let Some(&history) = self.versions.doomed.last().filter(|_| steps > 0) {
-            let Some(number) = self.versions.index.newest(history).map(|(number, _)| number) else {
+            let Some(number) = self.versions.index.removable(history) else {
                 self.versions.doomed.pop();
                 continue;
             };
@@ -235,15 +251,22 @@ impl ExFatFs {
 
     /// The clusters can be used again after `make_room`.
     pub(crate) fn remove_version(&mut self, id: Id) {
+        // One that is open goes when it is closed.
         let Some(version) = self.versions.index.remove(id) else { return };
         let at = self.versions.waiting.iter().position(|waiting| waiting.id == id);
         let waiting = at.and_then(|at| self.versions.waiting.remove(at));
         let named = waiting.as_ref().is_none_or(|waiting| waiting.entered.is_some());
-        // Whoever still has an entry keeps its clusters.
-        if !named || self.leave_version(id).is_ok() {
-            match &waiting {
+        match if named { self.leave_version(id) } else { Ok(()) } {
+            Ok(()) => match &waiting {
                 Some(waiting) => self.release_unnamed(waiting),
                 None => { let _ = self.free_chain(version.first, version.contiguous, version.size); }
+            },
+            Err(FsError::NotFound) => {}
+            // It can still have its entry and keeps its clusters.
+            Err(_) => {
+                self.versions.index.add(id, version);
+                self.versions.index.fix(id);
+                self.versions.waiting.extend(waiting);
             }
         }
         self.show_free();

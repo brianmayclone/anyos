@@ -4,13 +4,17 @@
 //!
 //! A record lies within one sector, which a disk stores completely or not at
 //! all. It is cleared when the medium has the entry of the version, or before
-//! the clusters can be used for something else.
+//! the clusters can be used for something else. The first place tells which
+//! numbers of histories are not in use yet.
 use super::{index::Version, *};
 
 pub(super) const NAME: &str = "pending";
 pub(super) const BYTES: usize = 128 * 1024;
 const RECORD: usize = 128;
 const MAGIC: [u8; 8] = *b"anyVERS1";
+const COUNTER: [u8; 8] = *b"anyNEXT1";
+/// Numbers of histories for one write
+const RESERVED: u32 = 256;
 
 /// What a record says
 pub(super) struct Record {
@@ -43,7 +47,7 @@ impl Records {
 
     fn free(&mut self) -> Option<usize> {
         let count = self.slots();
-        let slot = (0..count).map(|i| (self.next + i) % count).find(|&slot| self.at(slot)[0] == 0)?;
+        let slot = (0..count).map(|i| (self.next + i) % count).find(|&slot| slot != 0 && self.at(slot)[0] == 0)?;
         self.next = (slot + 1) % count;
         Some(slot)
     }
@@ -61,7 +65,14 @@ impl Records {
     }
 
     pub(super) fn live(&self) -> Vec<usize> {
-        (0..self.slots()).filter(|&slot| self.at(slot)[0] != 0).collect()
+        (1..self.slots()).filter(|&slot| self.at(slot)[0] != 0).collect()
+    }
+
+    /// The first history that is not reserved
+    pub(super) fn histories(&self) -> Option<u32> {
+        let data = self.at(0);
+        let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        (data[..8] == COUNTER && word(124) == checksum(&data[..124])).then(|| word(8))
     }
 }
 
@@ -108,6 +119,22 @@ impl ExFatFs {
         data[124..].copy_from_slice(&sum.to_le_bytes());
         self.store_record(slot, &data)?;
         Ok(Some(slot))
+    }
+
+    /// The write comes before the entry with this number, like a record.
+    pub(super) fn next_history(&mut self) -> Result<u32, FsError> {
+        let (next, end) = self.versions.histories;
+        if next == end {
+            let mut data = [0; RECORD];
+            data[..8].copy_from_slice(&COUNTER);
+            data[8..12].copy_from_slice(&end.wrapping_add(RESERVED).to_le_bytes());
+            let sum = checksum(&data[..124]);
+            data[124..].copy_from_slice(&sum.to_le_bytes());
+            self.store_record(0, &data)?;
+            self.versions.histories.1 = end.wrapping_add(RESERVED);
+        }
+        self.versions.histories.0 = next.wrapping_add(1);
+        Ok(next)
     }
 
     pub(super) fn clear_record(&mut self, slot: usize) -> Result<(), FsError> {

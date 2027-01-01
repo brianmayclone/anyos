@@ -81,6 +81,11 @@ pub mod fs {
     }
 
     pub mod vfs {
+        pub mod versions {
+            #[path = "scope.rs"]
+            pub(crate) mod scope;
+            pub(crate) use scope::wanted;
+        }
         mod types;
         pub use types::*;
         use crate::fs::{file::FileType, timestamps::FileTimes};

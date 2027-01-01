@@ -5,6 +5,7 @@ use alloc::collections::VecDeque;
 mod hand_over;
 pub(crate) mod index;
 mod pending;
+mod reading;
 mod space;
 mod store;
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod test;
 
 pub(super) use hand_over::{mark_of, set_mark, Mark};
 pub(crate) use index::Id;
+pub(crate) use reading::{path_of, Usage, ROOT};
 
 pub(crate) const STORE: &str = ".anyos-versions";
 const FOLDERS: usize = 16;
@@ -30,11 +32,15 @@ pub(super) struct Versions {
     enabled: bool,
     /// The caller wants a version of what the present operation replaces.
     keep: bool,
+    /// For this history also if the last version is young
+    always: Option<u32>,
     busy: bool,
     settings: Settings,
     folders: Vec<u32>,
     records: Option<pending::Records>,
     index: index::Index,
+    /// The next new history, and the first that is not reserved on the medium
+    histories: (u32, u32),
     /// In the order of their passes
     waiting: VecDeque<hand_over::Waiting>,
     /// Histories of deleted files
@@ -50,11 +56,13 @@ impl Versions {
         Self {
             enabled: false,
             keep: false,
+            always: None,
             busy: false,
             settings: Settings { merge_seconds: 60, largest_file: 1 << 30 },
             folders: Vec::new(),
             records: None,
             index: Default::default(),
+            histories: (0, 0),
             waiting: VecDeque::new(),
             doomed: Vec::new(),
             replaced: None,

@@ -269,9 +269,6 @@ pub(super) fn rename(old: &str, new: &str) -> Option<Result<(), FsError>> {
 /// Delete objects whose last name is gone, once no program uses them. With
 /// `settle`, also record that the volume needs no check on the next mount.
 pub(super) fn maintain(settle: bool) {
-    if !store::any() {
-        return;
-    }
     let volumes: Vec<_> = {
         let vfs = vfs_lock();
         let Some(state) = vfs.as_ref() else { return };
@@ -280,6 +277,10 @@ pub(super) fn maintain(settle: bool) {
             .collect()
     };
     for (mount, driver) in volumes {
+        versions::release_closed(&mount, &driver);
+        if !store::any() {
+            continue;
+        }
         let mut ids = driver.lock_inner().orphans().to_vec();
         if !ids.is_empty() {
             let vfs = vfs_lock();

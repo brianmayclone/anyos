@@ -1,6 +1,6 @@
 //! All versions of a volume in memory: whose they are, how old, how large.
 //! Knows nothing of the disk.
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::{collections::{BTreeMap, BTreeSet}, vec::Vec};
 
 /// The history of a file and the number of a version in it
 pub(crate) type Id = (u32, u32);
@@ -19,6 +19,17 @@ pub(crate) struct Version {
     pub(crate) mode: u16,
 }
 
+/// A version that a program has open. It counts for nobody and stays.
+#[derive(Default)]
+struct Pin {
+    /// Calls that are just opening it
+    opening: u32,
+    /// Goes up with every one of them
+    state: u64,
+    /// To be removed once it is closed
+    gone: bool,
+}
+
 #[derive(Default)]
 struct Owner {
     clusters: u64,
@@ -29,21 +40,36 @@ struct Owner {
 pub(crate) struct Index {
     versions: BTreeMap<Id, Version>,
     owners: BTreeMap<u16, Owner>,
+    pins: BTreeMap<Id, Pin>,
     clusters: u64,
 }
 
 impl Index {
     pub(crate) fn add(&mut self, id: Id, version: Version) {
         self.remove(id);
+        self.count(id, &version);
+        self.versions.insert(id, version);
+    }
+
+    fn count(&mut self, id: Id, version: &Version) {
         let owner = self.owners.entry(version.uid).or_default();
         owner.clusters += u64::from(version.clusters);
         owner.by_age.insert((version.saved, id));
         self.clusters += u64::from(version.clusters);
-        self.versions.insert(id, version);
     }
 
+    /// None if it is open. Then `unpin` tells when to do it again.
     pub(crate) fn remove(&mut self, id: Id) -> Option<Version> {
+        if let Some(pin) = self.pins.get_mut(&id) {
+            pin.gone = true;
+            return None;
+        }
         let version = self.versions.remove(&id)?;
+        self.uncount(id, &version);
+        Some(version)
+    }
+
+    fn uncount(&mut self, id: Id, version: &Version) {
         self.clusters -= u64::from(version.clusters);
         if let Some(owner) = self.owners.get_mut(&version.uid) {
             owner.clusters -= u64::from(version.clusters);
@@ -52,7 +78,66 @@ impl Index {
                 self.owners.remove(&version.uid);
             }
         }
-        Some(version)
+    }
+
+    pub(crate) fn pin(&mut self, id: Id) {
+        let Some(version) = self.versions.get(&id).copied() else { return };
+        if !self.pins.contains_key(&id) {
+            self.uncount(id, &version);
+        }
+        let pin = self.pins.entry(id).or_default();
+        pin.opening += 1;
+        pin.state += 1;
+    }
+
+    /// Nobody can remove it until the next mount.
+    pub(crate) fn fix(&mut self, id: Id) {
+        self.pin(id);
+    }
+
+    pub(crate) fn opened(&mut self, id: Id) {
+        if let Some(pin) = self.pins.get_mut(&id) {
+            pin.opening -= 1;
+        }
+    }
+
+    pub(crate) fn pinned(&self) -> Vec<(Id, u64)> {
+        self.pins.iter().filter(|(_, pin)| pin.opening == 0).map(|(&id, pin)| (id, pin.state)).collect()
+    }
+
+    /// Nobody has it open, if it was not opened since `state`. Returns whether
+    /// it has to be removed now.
+    pub(crate) fn unpin(&mut self, id: Id, state: u64) -> bool {
+        if !self.pins.get(&id).is_some_and(|pin| pin.opening == 0 && pin.state == state) {
+            return false;
+        }
+        let gone = self.pins.remove(&id).is_some_and(|pin| pin.gone);
+        if let Some(version) = self.versions.get(&id).copied() {
+            self.count(id, &version);
+        }
+        gone
+    }
+
+    pub(crate) fn is_pinned(&self, id: Id) -> bool {
+        self.pins.contains_key(&id)
+    }
+
+    pub(crate) fn is_gone(&self, id: Id) -> bool {
+        self.pins.get(&id).is_some_and(|pin| pin.gone)
+    }
+
+    pub(crate) fn pinned_clusters(&self) -> u64 {
+        self.pins.keys().filter_map(|id| self.versions.get(id)).map(|version| u64::from(version.clusters)).sum()
+    }
+
+    /// The next one to remove of a file that is gone. None if only open ones
+    /// are left, which then go when they are closed.
+    pub(crate) fn removable(&mut self, history: u32) -> Option<u32> {
+        for (_, pin) in self.pins.range_mut((history, 0)..=(history, u32::MAX)) {
+            pin.gone = true;
+        }
+        let number = self.of(history).map(|(number, _)| number).find(|&number| !self.is_pinned((history, number)));
+        number
     }
 
     pub(crate) fn get(&self, id: Id) -> Option<&Version> {

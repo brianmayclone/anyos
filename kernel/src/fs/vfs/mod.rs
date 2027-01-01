@@ -49,6 +49,7 @@ pub(crate) mod open_change_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod rename_new_test;
 mod rename_ways;
+pub(crate) mod versions;
 pub(crate) use rename_ways::rename_new;
 use rename_ways::{rename_description, still_named};
 mod new_names;
@@ -1449,7 +1450,8 @@ fn execute_detached_open(
                             exfat.lookup(parent_path)?
                         };
                         let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
-                        exfat.truncate_file(pc, filename)?;
+                        let keep = exfat.keeps_versions() && versions::wanted(q);
+                        exfat.keeping(keep, |exfat| exfat.truncate_file(pc, filename))?;
                         #[cfg(target_arch = "x86_64")]
                         file_pages::truncated(&plan.path, 0);
                         (0u32, file_type, 0u64, pc, FileTimes::default(), stored_mode, (uid, gid))
@@ -6498,7 +6500,8 @@ fn resize_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(
             }
             let pc = crate::fs::exfat::decode_inode(parent.inode).0;
             follow::not_a_link(exfat.lookup_in_dir(pc, filename)?.3)?;
-            exfat.truncate_file_to(pc, filename, new_size)?;
+            let keep = new_size == 0 && exfat.keeps_versions() && versions::wanted(&relative);
+            exfat.keeping(keep, |exfat| exfat.truncate_file_to(pc, filename, new_size))?;
             let (inode, _, _, _, _, _, _, times, _) = exfat.lookup_in_dir(pc, filename)?;
             (inode, times)
         };

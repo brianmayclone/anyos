@@ -13,7 +13,8 @@ The access time says when it became a version. `links::hidden` covers this folde
 
 The file names its history in reserved bytes 16 to 19 of its stream entry (0: none). The number always has its top bit
 set: `recover_links` reads these bytes of a half stored name as a cluster, and no cluster has such a number. A rename, a moved folder and the
-trash therefore keep it. If another system clears the bytes, the versions expire by age.
+trash therefore keep it. If another system clears the bytes, the versions expire by age. No number
+is used twice: the first place of `pending` tells which ones are not reserved yet.
 
 ## Handing over a chain
 
@@ -30,12 +31,13 @@ No extra flush is needed, except when a folder of the store grows. Power loss be
 volume once, as `recover_links` does. A record counts only if the entry of the file already has its number or a later one: otherwise the change never
 arrived, and its chain may be incomplete. Then the version is added, unless an entry still owns the chain. Two entries never own one chain, and no version of a
 change that arrived is lost. Clusters of changes that never arrived can stay marked as used, as with new files today. If step 3 fails without an unclear write, the chain is freed; after an unclear one it
-stays used until the entry is known to be absent. Step 3 never reclaims space for itself, and never runs inside `make_room`. Saving never fails
+stays used until the entry is known to be absent. A version whose entry cannot be removed stays listed, but counts as used. Step 3 never reclaims space for itself, and never runs inside `make_room`. Saving never fails
 because of a version. Chains in this queue are counted on their own, not as `freed`.
 
 The raw medium is valid after every cut, without a repair: that is why the version entry never comes first. The promise "old or new" holds for
 one rename. A program that empties a file and writes it again does two changes, and overwriting several sectors was never one step. Both stay
-as they are today, also if there is no room for a version. Then the version is what brings the old content back.
+as they are today, also if there is no room for a version. Then the version is what brings the old content back: emptying a file keeps its
+last content also within one edit, as a spare that the next emptying replaces.
 
 | Change | What happens |
 | --- | --- |
@@ -75,15 +77,16 @@ clusters that can be reclaimed**, so every layer shows versions as free space. T
 One version per edit: none if the newest is younger than 60 seconds. Then all for an hour, one per hour for a day, one per day for 30
 days. At most 100 per file, 10 % of the volume in total, files up to 1 GiB. Scope: system volume, below `/Users`. Left out: names that
 start with a dot or `~`, `Library`, `AppData`, `node_modules`, `target`; temporary, log, database and virtual disk
-files by extension; everything in a `protected::scope`; files with several names; swap. Values: `system/kernel/versions/*` in confd, set by `init`. The VFS decides by
+files by extension; everything in a `protected::scope`; files with several names; swap. A jump of the clock removes nothing by age. Values: `kernel/versions/*` in confd, set by `init`, off by default. The VFS decides by
 path and passes the answer down, the file system knows no paths of users.
 
 ## Rights
 
 Every call names the **file**, never a version. It passes the same checks as opening that file now: reading to list and open, writing to
-restore and delete. So later changes of its rights count. Reading a version needs **its own** stored rights as well: a private file that was
-emptied and then shared does not show what it had before. `give` and `adopt` change the versions together with the file. Restoring is a
-normal write through the VFS with all its checks, keeps the present owner and mode, and never brings setuid back. A file that replaces one of **another owner** does not take over the history;
+restore and delete. LIST leaves out versions that the caller may not read. So later changes of its rights count. Reading a version needs **its own** stored rights as well: a private file that was
+emptied and then shared does not show what it had before. `give` and `adopt` change the versions together with the file. Restoring reads the version through OPEN, so its own rights count there as well, and then
+renames through the VFS with all checks. It keeps the present owner and mode, and never brings setuid back. Only the owner and root can do it: with another owner the history would end.
+An open version has no path for programs, and nobody can change its rights or write to it. A file that replaces one of **another owner** does not take over the history;
 it is deleted. Otherwise the new owner could read old contents of somebody else. Update copies are for root only.
 
 ## Interface
@@ -94,13 +97,13 @@ One system call, `SYS_FILE_VERSIONS(op, a, b, c)` (752); Rust: `anyos_std::fs::v
 | --- | --- | --- |
 | 1 LIST | path, buffer, bytes | Number of versions, newest first. Records of 32 bytes: `id u64, size u64, modified u64, saved u64` (Unix seconds) |
 | 2 OPEN | path, pointer to id | Descriptor, read only. The version is not reclaimed while it is open. Programs that need a path get a copy in the private temporary folder |
-| 3 RESTORE | path, pointer to id | The present content becomes a version first. Copy in the store, then rename over the file |
+| 3 RESTORE | path, path of the new file | Renames a complete copy, which the library has made from OPEN, over the file. The present content always becomes a version |
 | 4 DELETE | path, pointer to id (0: all) | |
-| 5 SETTINGS | pointer, bytes | Root. The `Settings` structure, `enabled` first |
+| 5 SETTINGS | pointer, bytes | Unrestricted native root. `enabled u32, merge_seconds u32, largest_file u64` |
 | 6 USAGE | path on the volume, pointer | `reclaimable u64, fixed u64, versions u64` in bytes, bytes, number |
 | 7 KEEP | path, group, index | Root. Move this file into the update copy |
 | 8 PUT_BACK | path, group, index | Root. Move it back over `path`, atomically |
-| 9 DROP | group | Root. Remove the copy. Repeating it is fine |
+| 9 DROP | path on the volume, group | Root. Remove the copy. Repeating it is fine |
 
 Update copies are `/.anyos-versions/u/GGGGGGGG/IIIIIIII`. The journal of `libupdate` knows which path has which index and which files were
 new. `publish` calls KEEP where it deletes `.au-old` today; the confirmed start calls DROP; recovery calls PUT_BACK. All

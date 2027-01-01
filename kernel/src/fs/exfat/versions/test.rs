@@ -334,5 +334,124 @@ fn saving_needs_hardly_more_flushes() {
     assert!(with.1 * 100 <= without.1 * 102 && with.0 * 100 <= without.0 * 115);
 }
 
+/// A version that is open is no free space and outlives its removal, also when
+/// the file is deleted.
+#[test]
+fn an_open_version_stays_until_it_is_closed() {
+    let (id, mut fs) = new_volume(2000, 3);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    for number in 1..4 {
+        wait(100);
+        save_by_rename(&mut fs, root, "a", &content(1, number), 5);
+    }
+    settle(&mut fs);
+    let all = fs.versions_of(history(&fs, root, "a"));
+    assert_eq!(all.len(), 3);
+    let (open, version) = all[2];
+    let data = |fs: &ExFatFs| which(&read(fs, encode_inode(version.first, version.contiguous), version.size));
+    let free = fs.free_or_versions();
+    fs.pin_version(open);
+    assert_eq!(fs.free_or_versions(), free - u64::from(version.clusters));
+    assert!(fs.versions.index.oldest() != Some(open) && fs.pinned_versions().is_empty(), "it is just being opened");
+    fs.version_opened(open);
+    let before = fs.pinned_versions();
+    // Opened once more between the look at the open files and the release
+    fs.pin_version(open);
+    fs.version_opened(open);
+    fs.unpin_versions(&before);
+    assert_eq!(fs.pinned_versions().len(), 1);
+
+    fs.remove_version(open);
+    assert!(fs.version(open).is_none() && fs.versions_of(open.0).len() == 2);
+    fs.delete_file(root, "a").unwrap();
+    settle(&mut fs);
+    create(&mut fs, root, "b", &vec![7; 1_000_000], 5);
+    settle(&mut fs);
+    assert_eq!(data(&fs).unwrap(), (1, 0), "still there for the program");
+    let closed = fs.pinned_versions();
+    fs.unpin_versions(&closed);
+    settle(&mut fs);
+    assert_eq!((fs.versions.index.len(), fs.free_or_versions()), (0, u64::from(fs.count_free_clusters())));
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
+
+/// What is there when an old version comes back is never lost.
+#[test]
+fn restoring_keeps_also_what_is_young() {
+    let (id, mut fs) = new_volume(2000, 4);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    save_by_rename(&mut fs, root, "a", &content(1, 1), 5);
+    save_by_rename(&mut fs, root, "a", &content(1, 2), 5);
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0)], "one edit");
+    fs.keep_always(Some(history(&fs, root, "a")));
+    save_by_rename(&mut fs, root, "a", &content(1, 0), 5);
+    fs.keep_always(None);
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0), (1, 2)]);
+    settle(&mut fs);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
 #[path = "space_test.rs"]
 mod space_test;
+
+/// A file that is emptied again within one edit still has its last content
+/// somewhere until the new one is complete.
+#[test]
+fn an_emptied_file_always_leaves_its_last_content() {
+    let (id, mut fs) = new_volume(2000, 5);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    for number in 1..6 {
+        save_in_place(&mut fs, root, "a", &content(1, number));
+        let wanted: &[_] = if number == 1 { &[(1, 0)] } else { &[(1, 0), (1, number - 1)] };
+        assert_eq!(versions(&fs, root, "a").unwrap(), wanted, "the start of the edit, and one spare");
+    }
+    settle(&mut fs);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
+
+/// Also not by a file whose versions have all expired, and after a crash.
+#[test]
+fn no_history_has_the_number_of_another_one() {
+    let (mut id, mut fs) = new_volume(4000, 6);
+    let root = fs.root_cluster;
+    let mut seen = Set::new();
+    for round in 0..4 {
+        for file in 0..90 {
+            let name = format!("f{round}-{file}");
+            create(&mut fs, root, &name, &content(file, 0), 5);
+            save_by_rename(&mut fs, root, &name, &content(file, 1), 5);
+            let history = history(&fs, root, &name);
+            assert!(history & HISTORY != 0 && seen.insert(history));
+            fs.remove_version((history, 1));
+        }
+        settle(&mut fs);
+        drop(fs);
+        let image = host_disk::detach(id);
+        id = host_disk::attach(image, 7 + round);
+        fs = mount(id);
+        fs.enable_versions().unwrap();
+    }
+    host_disk::detach(id);
+}
+
+/// When the disk fails, a version does not vanish from the list, and nobody
+/// counts on its space.
+#[test]
+fn a_version_that_cannot_be_removed_stays() {
+    let (id, mut fs) = new_volume(2000, 8);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    save_by_rename(&mut fs, root, "a", &content(1, 1), 5);
+    settle(&mut fs);
+    disk(id).as_mut().unwrap().broken = true;
+    fs.remove_version((history(&fs, root, "a"), 1));
+    disk(id).as_mut().unwrap().broken = false;
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0)]);
+    assert_eq!((fs.versions.clusters(), fs.versions.index.oldest()), (0, None));
+    host_disk::detach(id);
+}

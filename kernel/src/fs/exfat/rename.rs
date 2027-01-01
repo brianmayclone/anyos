@@ -52,7 +52,8 @@ impl ExFatFsDriver {
         if crate::fs::path::below_any_case(new, old) {
             return Err(FsError::InvalidPath);
         }
-        if replace { fs.rename_entry(from, old_name, to, new_name) } else { fs.rename_to_free(from, old_name, to, new_name) }
+        let keep = replace && fs.keeps_versions() && crate::fs::vfs::versions::wanted(new);
+        if replace { fs.keeping(keep, |fs| fs.rename_entry(from, old_name, to, new_name)) } else { fs.rename_to_free(from, old_name, to, new_name) }
     }
 
     /// Rename an entry that `allowed` accepts by its owner and mode. The way to

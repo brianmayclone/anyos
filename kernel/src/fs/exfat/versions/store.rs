@@ -3,7 +3,7 @@
 use super::{index::Version, pending, *};
 use alloc::format;
 
-fn file_name((history, number): Id) -> String {
+pub(super) fn file_name((history, number): Id) -> String {
     format!("{history:08x}.{number:08x}")
 }
 
@@ -101,6 +101,9 @@ impl ExFatFs {
             }
         }
         self.versions.folders = folders;
+        // Some of the reserved ones can be in use.
+        let next = records.histories().unwrap_or_else(|| crate::random::next_u64() as u32);
+        self.versions.histories = (next, next);
         self.versions.records = Some(records);
         self.show_free();
         self.recover_records()
