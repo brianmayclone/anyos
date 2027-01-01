@@ -58,6 +58,28 @@ impl Script {
         script
     }
 
+    /// What lies over the picture of the slide while this click runs, from the back to
+    /// the front. A shape that moves is alone, those between two of them are together.
+    /// All shapes behind the first one that moves belong to the picture.
+    pub fn piles(&self, slide: &Slide, click: usize) -> Vec<Vec<u32>> {
+        let moves = |id: u32| self.clicks.get(click).is_some_and(|cues| cues.iter().any(|c| c.build.shape == id));
+        let mut piles: Vec<Vec<u32>> = Vec::new();
+        let mut still = false;
+        for shape in slide.shapes.iter().filter(|s| !s.hidden) {
+            if moves(shape.id) {
+                piles.push(alloc::vec![shape.id]);
+                still = false;
+            } else if !piles.is_empty() && !self.hides(shape.id, click) {
+                match piles.last_mut().filter(|_| still) {
+                    Some(pile) => pile.push(shape.id),
+                    None => piles.push(alloc::vec![shape.id]),
+                }
+                still = true;
+            }
+        }
+        piles
+    }
+
     /// Milliseconds until everything after this click is over.
     pub fn time(&self, click: usize) -> u32 {
         self.clicks.get(click).into_iter().flatten().map(|c| c.at.saturating_add(c.build.time)).max().unwrap_or(0)

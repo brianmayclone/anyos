@@ -55,8 +55,7 @@ this view on a single display, to practise.
 ## Limits
 
 - The processor draws all movement, not the graphics card
-- A shape lies in front of all others while it moves. The order of animations cannot be
-  changed, and paragraphs of a text do not move one by one
+- The order of animations cannot be changed, and paragraphs of a text do not move one by one
 - A second display that is more than twice as wide or high as the first one, and over 2048
   pixels, is not used. Displays are always next to each other, not the same picture
 - Tables, charts, films and sounds of a file are not shown or are shown as a frame. They are

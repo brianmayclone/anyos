@@ -14,9 +14,10 @@ use crate::paint;
 /// What runs after one click.
 pub struct Running {
     click: usize,
-    /// The slide without the shapes that move.
+    /// The slide as far as it lies behind everything that moves.
     ground: (usize, usize, Vec<u32>),
-    /// In front of everything else while they move, from the back to the front.
+    /// What moves and what lies before it, from the back to the front. A pile of
+    /// shapes that stay has the number of its first one.
     layers: Vec<(u32, Layer)>,
     pub picture: Vec<u32>,
     since: u32,
@@ -25,11 +26,11 @@ pub struct Running {
 impl Running {
     /// `None` if there is nothing after this click.
     pub fn new(deck: &Deck, number: usize, script: &Script, click: usize, supply: &mut Slides, size: (usize, usize)) -> Option<Self> {
-        let cues = script.clicks.get(click)?;
-        let moves = |id: u32| cues.iter().any(|c| c.build.shape == id);
-        let ground = paint::fitted(deck, number, supply, size.0, size.1, false, &|id| moves(id) || script.hides(id, click));
-        let shapes = deck.slides.get(number)?.shapes.iter().map(|s| s.id).filter(|id| moves(*id));
-        let layers = shapes.filter_map(|id| Some((id, paint::layer(deck, number, id, supply, (ground.0, ground.1))?))).collect();
+        script.clicks.get(click)?;
+        let piles = script.piles(deck.slides.get(number)?, click);
+        let above = |id: u32| piles.iter().any(|pile| pile.contains(&id));
+        let ground = paint::fitted(deck, number, supply, size.0, size.1, false, &|id| above(id) || script.hides(id, click));
+        let layers = piles.iter().filter_map(|pile| Some((*pile.first()?, paint::layer(deck, number, pile, supply, (ground.0, ground.1))?))).collect();
         // Drawing took its time, the movement has not begun yet.
         Some(Self { click, picture: ground.2.clone(), ground, layers, since: anyos_std::sys::uptime_ms() })
     }

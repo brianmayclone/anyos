@@ -50,6 +50,17 @@ fn shapes_are_hidden_until_they_come_and_after_they_go() {
 }
 
 #[test]
+fn shapes_keep_their_order_while_one_moves() {
+    let mut slide = slide(vec![build(2, Part::In, Start::Click, 0, 1), build(5, Part::In, Start::Click, 0, 1), build(6, Part::Out, Start::With, 0, 1)]);
+    slide.shapes = (1..=8).map(|id| Rc::new(Shape { id, hidden: id == 7, ..Default::default() })).collect();
+    let script = Script::new(&slide);
+    // 5 is not there yet, 7 never is.
+    assert_eq!(script.piles(&slide, 0), [vec![2], vec![3, 4, 6, 8]]);
+    assert_eq!(script.piles(&slide, 1), [vec![5], vec![6], vec![8]]);
+    assert!(script.piles(&slide, 2).is_empty());
+}
+
+#[test]
 fn what_cannot_be_played_is_simply_seen() {
     let mut paragraph = build(1, Part::In, Start::Click, 0, 1);
     paragraph.paragraph = Some(0);

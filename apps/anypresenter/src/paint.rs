@@ -39,13 +39,15 @@ pub fn fitted(deck: &Deck, number: usize, supply: &mut Slides, w: usize, h: usiz
     (width, height, pixels)
 }
 
-/// One shape alone, for a picture of the slide of this size.
-pub fn layer(deck: &Deck, number: usize, shape: u32, supply: &mut Slides, (width, height): (usize, usize)) -> Option<Layer> {
+/// Some shapes alone, for a picture of the slide of this size.
+pub fn layer(deck: &Deck, number: usize, shapes: &[u32], supply: &mut Slides, (width, height): (usize, usize)) -> Option<Layer> {
     let slide = deck.slides.get(number)?;
-    let shape = slide.shapes.iter().find(|s| s.id == shape)?;
     let mut commands: Vec<Command> = Vec::new();
     let before = (supply.prompts.take(), core::mem::take(&mut supply.edited));
-    Painter { deck, sheet: Sheet::Slide(slide), supply, canvas: &mut commands, skip: &|_| false }.shape(shape, 0);
+    let mut painter = Painter { deck, sheet: Sheet::Slide(slide), supply, canvas: &mut commands, skip: &|_| false };
+    for shape in slide.shapes.iter().filter(|s| shapes.contains(&s.id)) {
+        painter.shape(shape, 0);
+    }
     (supply.prompts, supply.edited) = before;
     let scale = width as f64 / points(deck.width).max(1.);
     let on = |ground: u32| {
