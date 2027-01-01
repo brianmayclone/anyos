@@ -27,7 +27,7 @@ def live_order(order, panel):
     base = order.removesuffix("\n")
     if panel:
         base = base.removesuffix(" first")
-    base = base.removesuffix(" trace")
+    base = base.removesuffix(" none").removesuffix(" trace")
     return base + (" live second\n" if panel else " live\n")
 
 

@@ -22,12 +22,14 @@ enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a }
 // h = the card hangs for ever, r = its reset never ends either, c = the driver
 // crashes, w = nothing is drawn, s = it never stops its card,
 // l = it crashes while another thread of it is in a loop for ever,
-// y = it has a monitor but refuses every mode, t = its start never ends, v = its start waits for the card for ever,
+// 6 = with a monitor only the stop that hands it over ends,
+// y = it has a monitor but refuses every mode, 2 = its start takes 15 seconds, t = its start never ends, v = its start waits for the card for ever,
 // f = the card does not start, z = nothing. These two leave a lock in their data behind.
 static u8 fault;
 static u8 *vram;
 static u64 direct;                         // from an address of the computer's memory to where it is seen
 #else
+static const u8 fault = 0;
 u8 *gpusim_vram;
 #define vram gpusim_vram
 enum { direct = 0 };
@@ -285,6 +287,8 @@ static API u32 start(void *device, void *info, void *kernel, u32 *sources, u32 *
 	interface = copy;
 #ifdef _WIN32
 	if (fault == 'f') return 0xc0000001;
+	long long large = -150000000;              // as long as a large card
+	if (fault == '2') KeDelayExecutionThread(0, 0, &large);
 	for (long long minute = -600000000; fault == 'v';) KeDelayExecutionThread(0, 0, &minute);  // longer than any watch waits
 #endif
 	*sources = *children = 0;
@@ -324,8 +328,11 @@ static API u32 query(void *device, void *q) {
 	u32 room = AT(u32, q, 32);
 	switch (AT(u32, q, 0)) {
 	case 1:
-		if (room < 512) return INVALID;
+		if (room < 592) return INVALID;
 		asked = 1;
+		AT(u32, out, 336) = 0x3200;
+		AT(u8, out, 540) = fault != '4';               // takes pictures as planes
+		AT(u32, out, 544) = 1;
 		return OK;
 	case 11: {
 		u8 *list = AT(u8 *, out, 8);
@@ -533,6 +540,7 @@ static API u32 standard(void *adapter, void *s) {
 	AT(u32, out, 12) = row;
 	return OK;
 }
+int gpusim_torn;                          // so many pictures fail before anything is copied
 int gpusim_lazy;                                                     // says that it has copied, and has not
 static API u32 present(struct context *c, void *p) {
 	if (gpusim_lazy) return OK;
@@ -680,6 +688,7 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	l = (struct line *)((u8 *)l + (at & 4095));
 	static struct line none = { FILL };              // only as if the card did it
 	if (AT(u32, s, 52) >> 3 & 1) l = &none;
+	if (l->kind == PART && gpusim_torn && gpusim_torn--) { report(4, number, 0); return OK; }
 	if (l->kind == PART && (AT(u64, AT(u8 *, s, 24), 0) != PRESENT || AT(u32, s, 36))) { report(4, number, 0); return OK; }
 #ifdef _WIN32
 	// The first picture of a program, so the proof of the card
@@ -773,6 +782,11 @@ static API u32 stop(void *device) {
 	return OK;
 }
 #ifdef _WIN32
+// As NVIDIA's driver: with a monitor only the stop below ends.
+static API u32 stop_alone(void *device) {
+	while (fault == '6' && described) __asm__ volatile("pause");
+	return stop(device);
+}
 // The model never touches the real picture of the card, so what the firmware has shown is
 // still there, and the system can have it back.
 static API u32 stop_and_release(void *device, u32 target, u8 *out) {
@@ -780,6 +794,11 @@ static API u32 stop_and_release(void *device, u32 target, u8 *out) {
 	u32 status = stop(device);
 	if (!status) status = acquire(AT(void *, interface, 8), out);
 	if (!status) AT(u32, out, 24) = target;
+	if (fault == '6' && !status && sends && !AT(u32, out, 0)) {
+		// Its own picture, on the output that still has its signal
+		AT(u32, out, 0) = 1024; AT(u32, out, 4) = 768; AT(u32, out, 8) = 4096; AT(u32, out, 12) = 22;
+		AT(u64, out, 16) = PAGE;
+	}
 	return status ? status : AT(u32, out, 0) ? OK : 0xc00000bb;
 }
 #endif
@@ -887,6 +906,7 @@ void gpusim_table(u64 *f) {
 	f[21] = (u64)standard; f[53] = (u64)present;
 #ifdef _WIN32
 	f[13] = (u64)unload; f[74] = (u64)stop_and_release;
+	if (fault == '6') f[2] = (u64)stop_alone;
 #endif
 	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)nothing;
 	output_table(f);                                   // in place of what does nothing

@@ -50,6 +50,7 @@ extern "C" {
     fn gpusim_table(table: *mut u64);
     static mut gpusim_resources: u64;
     static mut gpusim_lazy: i32;
+    static mut gpusim_torn: i32;
     static mut gpusim_large: i32;
     static mut gpusim_bare: i32;
     static mut gpusim_no_zeros: i32;
@@ -885,6 +886,64 @@ fn screens(test: &mut Test) {
         unsafe { gpusim_lazy = 0 };
         assert!(back.iter().all(|p| *p == UNTOUCHED));
         assert!(test.engine.poll().is_empty());
+        // Two pictures take turns: what is seen stays as it is, and each one is whole.
+        let seen = test.engine.scanout(&screen).unwrap().address;
+        test.engine.take_turns(&mut screen).unwrap();
+        let other = test.engine.scanout(&screen).unwrap().address;
+        assert_ne!(seen, other);
+        let point = |at: u64, i: u32| {
+            let at = card_memory() + at + u64::from(i / width) * row + u64::from(i % width) * 4;
+            unsafe { (at as *const u32).read_volatile() }
+        };
+        let whole = |at: u64| -> Vec<u32> { (0..width * height).map(|i| point(at, i)).collect() };
+        let mut before = whole(seen);
+        let mut now = vec![5u32; (width * height) as usize];
+        for (round, part) in [[0, 0, w, h], [1, 1, 4, 3], [6, 2, 9, 5], [2, 0, 3, h]].into_iter().enumerate() {
+            let (hidden, lit) = if round % 2 == 0 { (other, seen) } else { (seen, other) };
+            assert_eq!(test.engine.scanout(&screen).unwrap().address, hidden);
+            for y in part[1]..part[3] {
+                (part[0]..part[2]).for_each(|x| now[(y * w + x) as usize] = 100 + round as u32);
+            }
+            assert_eq!(test.engine.draw_screen(&mut screen, &now, &[part]), Ok(true));
+            settle(test);
+            assert!(test.engine.drawn(&screen));
+            assert!(whole(lit) == before && whole(hidden) == now, "round {round}");
+            screen.turn();
+            before = now.clone();
+            assert_eq!(test.engine.wrong_points(&mut screen), Ok(0));
+            assert!(whole(hidden) == now && test.engine.scanout(&screen).unwrap().address == lit, "nothing has changed");
+        }
+        // The card fails at a picture, and at the next try. Until it is whole, nobody turns to it.
+        let hidden = test.engine.scanout(&screen).unwrap().address;
+        assert_eq!(test.engine.draw_again(&mut screen, false), Ok(false));
+        now[3] = 7;
+        unsafe { gpusim_torn = 2 };
+        assert_eq!(test.engine.draw_screen(&mut screen, &now, &[[3, 0, 4, 1]]), Ok(true));
+        for again in [true, true, false] {
+            settle(test);
+            assert!(test.engine.drawn(&screen));
+            assert_eq!(whole(hidden) == now, !again);
+            assert_eq!(test.engine.draw_again(&mut screen, false), Ok(again));
+        }
+        screen.turn();
+        assert_eq!(test.engine.wrong_points(&mut screen), Ok(0));
+        // The other picture gets all of it as well.
+        let hidden = test.engine.scanout(&screen).unwrap().address;
+        assert_eq!(test.engine.draw_screen(&mut screen, &now, &[[0, 0, 1, 1]]), Ok(true));
+        settle(test);
+        assert!(whole(hidden) == now);
+        screen.turn();
+        // After too many failures it gives up, and draws nothing more.
+        unsafe { gpusim_torn = 1 };
+        assert_eq!(test.engine.draw_screen(&mut screen, &now, &[[0, 0, 1, 1]]), Ok(true));
+        settle(test);
+        assert_eq!(test.engine.draw_again(&mut screen, true), Err(Error::Lost));
+        assert!(test.engine.drawn(&screen));
+        // One point of the picture on the monitor is damaged.
+        let hidden = test.engine.scanout(&screen).unwrap().address;
+        let lit = if hidden == seen { other } else { seen };
+        unsafe { ((card_memory() + lit + 4) as *mut u32).write_volatile(0xff_0000) };
+        assert_eq!(test.engine.wrong_points(&mut screen), Ok(1));
         test.engine.remove_screen(screen);
         assert_eq!((MAPPED.get(), unsafe { gpusim_windows }), mapped);
     }

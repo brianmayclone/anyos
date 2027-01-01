@@ -255,3 +255,45 @@ writing. The replay shows that the same writer can exit promptly without
 a sustained serial backlog. One pair cannot distinguish capture overhead,
 host scheduling and serial interrupt load. No visible frame intervals were
 measured in the replay.
+
+### Photographing the desktop in a disposable guest
+
+Build the compositor with Cargo feature `desktop-proof` and package its ELF
+as usual. This test feature is off by default. Use a private test account
+and a fresh writable QCOW2 overlay directly over a raw base. Keep that
+overlay until the guest stops (`boot.persistent_overlay = True` with
+`linux_gui.boot`). Never enable the feature on an everyday desktop.
+
+After login, Ctrl+Alt+F12 requests one redraw and saves the completed primary
+desktop as `/System/var/desktop-1.png`. Subsequent requests increment the
+number. Wait for the save marker before another request. The existing disk worker
+encodes the private copy outside the drawing thread, even after long idle
+periods. The lock screen and approval
+questions cannot be photographed. A session transition cancels a pending
+request. The normal screenshot permissions are unchanged.
+
+For an automated run put `tests/graphics` on the Python path. On a freshly
+logged desktop with a visible glass surface, wait for the compositor pixel
+test to pass, then call `desktop_photo.prove_desktop(guest, 1, (bdf, pci), (width, height))`.
+This checks the test marker in the current run log, the guest device,
+the resolution and both readbacks. Collect the PNG before overlay cleanup
+and check its decoded dimensions against the same display mode.
+
+For individual captures call
+`desktop_photo.request(guest, 1, expected=(bdf, pci), glass=True)` with
+the expected four-digit lowercase guest slot and `vvvv:dddd` device ID.
+This requires a successful surface readback and glass draw in that frame.
+For a fullscreen application without glass omit `glass=True`. Omitting
+`expected` allows CPU diagnostics. Preserve the marker even on failure.
+After stopping QEMU, before deleting the overlay, call
+`desktop_photo.collect(disk, 1, output)` with a new output path or run
+
+```sh
+python3 tests/graphics/desktop_photo.py guest.qcow2 1 desktop.png
+```
+
+The PNG includes the software cursor and CPU-composited regions. The
+readbacks identify contributions to this frame, not the renderer used
+inside a client window. Check the client independently. A guest PNG
+cannot establish that the monitor displayed the image or that the
+physical output was free of tearing. Keep capture outside timed runs.

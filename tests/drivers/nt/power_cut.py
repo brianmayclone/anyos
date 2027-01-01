@@ -13,6 +13,7 @@ The cases with a card beside the desktop use gpusim.c, whose card is only a mode
 the place of a second VirtIO GPU. "real" and "only" have a card with the numbers of AMD. None of this proves anything about a real card.
 """
 import argparse
+from collections import Counter
 import hashlib
 import os
 from pathlib import Path
@@ -619,6 +620,9 @@ def starts(machine):
             machine.until(b"its image is out of use", 30, turn)
             time.sleep(1)
             left.append(free(guest))
+        # Each start must take its threads with it. A name that comes twelve times does not.
+        names = Counter(w for line in guest.command("ps vax", 30).decode("latin1").splitlines() for w in line.split() if w.startswith("nt_"))
+        print(f"   starts: threads {dict(names)}", flush=True)
         lost = left[1] - left[-1]
         print(f"   starts: free {left} KiB, lost in ten starts {lost} KiB", flush=True)
         for text, times in ((b"a new place for its image", 1), (b"the former place for its image", 11)):
@@ -760,6 +764,22 @@ def named(machine):
             guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
             machine.until(b"the driver has left 1 lists that its card could use", 20, turn)
             linux_gui.check(machine.count(STOPPED) == turn and not machine.count(CUT_OFF), "no clean stop")
+
+
+def lit(machine):
+    """A card with a monitor whose driver never comes back from the plain stop, as that of
+    NVIDIA. It hands the monitor over, and starts again on the same card."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "6")
+        for turn in (1, 2):
+            guest.command("live_start /System/gfx/order-first", 90, expected_status=0)
+            machine.until(DRAWS, 60, turn)
+            machine.until(b"handed over, moved by", 20, turn)
+            guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
+            machine.until(STOPPED, 20, turn)
+            linux_gui.check(machine.count(b"gives the picture back with 0x0") == turn, "the monitor was not handed over")
+            linux_gui.check(not machine.count(CUT_OFF), "the driver was cut off")
+    print("PASS lit: stopped with its monitor", flush=True)
 
 
 def firmware(machine):
@@ -1052,6 +1072,31 @@ def taken(machine):
     print("PASS taken: after the second crash the system goes on", flush=True)
 
 
+def slow(machine):
+    """With display-firmware-picture-test: a start that takes 15 seconds, as long as NVIDIA's
+    driver needs, gets the desktop and keeps it. Otherwise, with the picture of another
+    driver before: a start that never ends gives the desktop back, and the screen works."""
+    with machine.start(fresh=True) as guest:
+        firmware = bool(machine.count(b"firmware scanout"))
+        install(guest, "2" if firmware else "v")
+        begun = time.monotonic()
+        guest.enter("live_start /System/gfx/order-live")
+        machine.until(ON if firmware else b"NT display: the desktop is back on", 60)
+        took = time.monotonic() - begun
+        print(f"   slow: {'the desktop is there' if firmware else 'back'} after {took:.0f} s", flush=True)
+        linux_gui.check(took >= 14 if firmware else took < 40, "not the time that was wanted")
+        time.sleep(10)
+        linux_gui.check(machine.count(ON) == firmware and not machine.count(b"no driver can show a picture"),
+                        "the desktop did not stay where it belongs")
+        seen = []
+        for name in ("before", "after"):
+            guest.screenshot(f"slow-{name}")
+            seen.append(machine.log.with_name(f"{machine.log.stem}-slow-{name}.png").read_bytes())
+            guest.command("ls /System/bin", 20, expected_status=0)
+        # The model draws in its own memory only. QEMU goes on showing the picture of the firmware.
+        linux_gui.check(firmware or seen[0] != seen[1], "the picture stands still")
+
+
 def dark(machine):
     """The only card. The start of its driver waits for ever, or the driver crashes twice
     with the desktop. Nobody can be sure of a picture then, and somebody presses the power
@@ -1072,13 +1117,14 @@ def dark(machine):
     machine.quiet_starts(b" failed", "live_start card /System/gfx/order")
     with machine.start(fresh=True) as guest:
         linux_gui.check(machine.count(b"firmware scanout"), "the card does not show the firmware's picture")
-        # The same file has failed on this card in the first half.
+        # The disk is the one of before, where this driver has already failed.
         guest.command(f"rm {RECORDS}/00-08-0", 20, expected_status=0)
         install(guest, "v")
-        guest.enter("live_start card /System/gfx/order")
-        machine.until(LOADED, 60)
         begun = time.monotonic()
-        machine.until(b"NT display: the driver set no mode, the desktop goes back to the picture of before", 60)
+        # It comes back once the start was given up. What it says tells why nothing was loaded.
+        out = guest.command("live_start card /System/gfx/order", 120)
+        linux_gui.check(machine.count(LOADED) == 1, f"loaded {machine.count(LOADED)} times: {out!r}")
+        machine.until(b"NT display: the driver set no mode, the desktop goes back to the picture of before", 5)
         print(f"   dark: given up after {time.monotonic() - begun:.0f} s", flush=True)
         linux_gui.check(not machine.count(ON), "the driver showed a picture")
         time.sleep(3)
@@ -1095,7 +1141,7 @@ def dark(machine):
 
 # Case: cards, what happens
 CASES = {
-    "found": (SECOND, None), "taken": (DESKTOP, None),
+    "found": (SECOND, None), "taken": (DESKTOP, None), "slow": (DESKTOP, None),
     "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "reset": (SECOND, "r"),
     "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
@@ -1109,13 +1155,13 @@ CASES = {
     "two": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None), "many": (SECOND, None),
     "aside": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
     "both": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
-    "loaded": (SECOND, None), "spins": (SECOND, None), "alone": (SECOND, None), "starts": (SECOND, None), "paused": (SECOND, None), "begins": (SECOND, None), "asked": (SECOND, None), "asked_hang": (SECOND, None), "named": (SECOND, None), "firmware": (SECOND, None),
+    "loaded": (SECOND, None), "spins": (SECOND, None), "alone": (SECOND, None), "starts": (SECOND, None), "paused": (SECOND, None), "begins": (SECOND, None), "asked": (SECOND, None), "asked_hang": (SECOND, None), "named": (SECOND, None), "lit": (SECOND, None), "firmware": (SECOND, None),
     "dark": (DESKTOP, None),
 }
 
 OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "found": found, "busy": busy, "held": held,
           "pointer": pointer, "guarded": guarded, "shared": shared, "gone": gone, "order": order, "ranges": ranges, "events": events, "opened": opened, "lent": lent, "lent_crash": lent_crash, "hung": hung, "quick": quick, "aside": aside, "both": both, "loaded": loaded, "spins": spins, "alone": alone, "starts": starts,
-          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "named": named, "firmware": firmware, "taken": taken, "moved": moved, "dark": dark}
+          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "named": named, "firmware": firmware, "lit": lit, "taken": taken, "moved": moved, "dark": dark, "slow": slow}
 
 
 def run(args, work):
@@ -1165,7 +1211,7 @@ def run(args, work):
              (order, "/System/gfx/order"), (live, "/System/gfx/order-live"), (first, "/System/gfx/order-first"), (second, "/System/gfx/order-second"), (other, "/System/gfx/order9"), (other_live, "/System/gfx/order9-live"),
              (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
     # The self test is cut while the card hangs, so that it surely runs.
-    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy"}.items():
+    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "2": "Sim2"}.items():
         about = work / f"{letter}.conf"
         about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n")
         files.append((about, f"/System/gfx/{letter}.conf"))

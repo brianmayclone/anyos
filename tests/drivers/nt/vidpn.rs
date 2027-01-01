@@ -16,11 +16,13 @@ mod sync {
         }
     }
 }
+#[path = "../../../drivers/nt/wddm/planes.rs"]
+mod planes;
 #[path = "../../../drivers/nt/wddm/present.rs"]
 mod present;
 #[path = "../../../drivers/nt/wddm/vidpn.rs"]
 mod vidpn;
-use present::{ddi::ADDRESS, Driver, Picture, Plan, Primary, Screen};
+use present::{ddi::{ADDRESS, PLANES, TIMINGS}, Driver, Picture, Plan, Primary, Screen};
 use vidpn::{choose, query, VidPn};
 
 const NO_MORE: u32 = 0x401e_034c;
@@ -48,22 +50,36 @@ fn network(n: u64) -> (u64, u64, u64) {
 
 /// Fill the modes that are not pinned, as `DxgkDdiEnumVidPnCofuncModality`
 fn enumerate(n: u64, sizes: &[(u32, u32)]) {
+    enumerate_as(n, sizes, false)
+}
+/// A `late` driver tells signals only for a picture that was chosen.
+fn enumerate_as(n: u64, sizes: &[(u32, u32)], late: bool) {
+    enumerate_signals(n, sizes, late, &[(0, 0, 0)])
+}
+/// `signals`: for each size pictures in a second as a fraction, and the order of their rows
+fn enumerate_signals(n: u64, sizes: &[(u32, u32)], late: bool, signals: &[(u32, u32, u32)]) {
+    let mut chosen = false;
     let (table, topology, paths) = network(n);
     let mut path = 0u64;
     assert_eq!(call!(paths, 5, topology, &raw mut path), 0);
     for (acquire, release, create, assign, end) in [(2, 3, 4, 5, 0), (7, 8, 9, 10, 4)] {
+        if late && end == 4 && !chosen {
+            continue;
+        }
         let number = read(path, end);
         let (mut set, mut modes, mut pinned) = (0u64, 0u64, 1u64);
         assert_eq!(call!(table, acquire, n, number, &raw mut set, &raw mut modes), 0);
         assert!((call!(modes, 3, set, &raw mut pinned) as i32) >= 0);
         if pinned != 0 {
+            chosen = true;
             assert_eq!(call!(modes, 4, set, pinned), 0);
             assert_eq!(call!(table, release, n, set), 0);
             continue;
         }
         assert_eq!(call!(table, release, n, set), 0);
         assert_eq!(call!(table, create, n, number, &raw mut set, &raw mut modes), 0);
-        for (width, height) in sizes {
+        let every = if end == 0 { &signals[..1] } else { signals };
+        for ((width, height), (speed, part, order)) in sizes.iter().flat_map(|s| every.iter().map(move |e| (s, e))) {
             let mut mode = 0u64;
             assert_eq!(call!(modes, 5, set, &raw mut mode), 0);
             if end == 0 {
@@ -72,7 +88,7 @@ fn enumerate(n: u64, sizes: &[(u32, u32)]) {
                     write(mode, at, value);
                 }
             } else {
-                for (at, value) in [(8, 255), (12, *width), (16, *height), (64, 2)] {
+                for (at, value) in [(8, 255), (12, *width), (16, *height), (28, *speed), (32, *part), (56, *order), (64, 2)] {
                     write(mode, at, value);
                 }
             }
@@ -124,7 +140,8 @@ fn a_mode_goes_all_the_way() {
     enumerate(n.handle(), &[(640, 480), (1024, 768), (1024, 768), (1920, 1080)]);
     let all = n.pictures();
     assert_eq!(all.len(), 3, "the same mode counts once");
-    assert!(n.pin(choose(&all, 1280, 800).unwrap()));
+    let choice = choose(&all, 1280, 800).unwrap();
+    assert!(n.signals() && n.pin(choice) && n.pin_signal(choice));
     enumerate(n.handle(), &[(800, 600)]);
     assert_eq!(n.pictures(), all, "pinned modes stay");
     assert_eq!(commit(n.handle(), 0), (1024, 768));
@@ -140,6 +157,16 @@ fn the_closest_picture_is_chosen() {
     assert_eq!(size(1900, 1080), Some((1280, 720)));
     assert_eq!(size(320, 200), Some((800, 600)));
     assert_eq!(choose(&[], 1, 1), None);
+}
+
+#[test]
+fn of_equal_signals_the_fastest_with_whole_pictures_is_taken() {
+    let n = VidPn::new(0, 0);
+    let all = [(30, 1, 1), (60_000, 1001, 1), (144, 1, 1), (240, 1, 2), (24, 1, 1)];
+    enumerate_signals(n.handle(), &[(3840, 2160), (1920, 1080)], false, &all);
+    let picture = choose(&n.pictures(), 3840, 2160).unwrap();
+    assert!(n.pin(picture) && n.pin_signal(picture));
+    assert_eq!(n.refresh(), (144, 1));
 }
 
 #[test]
@@ -176,6 +203,10 @@ struct Card {
     /// Function that fails
     broken: Option<usize>,
     calls: std::cell::RefCell<Vec<usize>>,
+    /// It has the function for signals, and tells them only for a chosen picture.
+    newer: bool,
+    /// It takes pictures as planes, after as many calls.
+    planes: Option<u32>,
     /// Memory of the card that the output reads
     primary: Option<Primary>,
 }
@@ -191,13 +222,23 @@ impl Driver for Card {
             22 => a.add(1).cast::<u8>().write(1),
             24 => {
                 assert_eq!(read(at, 8), 5);
-                enumerate(a.read(), &[(4, 2), (8, 4)]);
+                enumerate_as(a.read(), &[(4, 2), (8, 4)], self.newer);
             }
             25 => state.0 = a.cast::<u8>().add(4).read() != 0,
             26 => {
                 assert_eq!(a.add(2).read(), self.primary.map_or(0, |p| p.allocation));
                 state.1 = commit(a.read(), read(at, 8));
                 state.2 = vec![0; (state.1.0 * state.1.1) as usize];
+            }
+            TIMINGS if self.newer => {
+                let path = a.add(4).read();
+                assert_eq!((read(at, 24), read(path, 0), read(path, 4), read(path, 8)), (1, 0, 0, 8));
+                assert!(!state.0, "the signal changes in the dark");
+                match read(path, 12) {
+                    5 => state.1 = (8, 4),
+                    0 => state.1 = (0, 0),
+                    other => panic!("flags {other}"),
+                }
             }
             31 => {
                 assert!(state.0, "a dark screen takes no picture");
@@ -211,6 +252,25 @@ impl Driver for Card {
                         state.2[(y as u32 * width + x as u32) as usize] = read(from, y as u64 * pitch + x as u64 * 4);
                     }
                 }
+            }
+            PLANES => {
+                let wanted = self.planes?;
+                let p = self.primary.unwrap();
+                assert!(!state.0, "the output is dark until it has its picture");
+                let before = self.calls.borrow().iter().filter(|c| **c == PLANES).count() as u32 - 1;
+                assert_eq!((read(at, 0), read(at, 4), read(at, 12)), (0, if before == 0 { 0 } else { 8 }, 1));
+                if before < wanted {
+                    return Some(0xc000_022d);
+                }
+                let plane = (a.add(2).read() as *const u64).read();
+                assert_eq!((read(plane, 0), read(plane, 16), read(plane, 24), read(plane, 28)), (0, 5, u32::MAX, 1));
+                for rect in [60, 76, 92] {
+                    assert_eq!([0, 4, 8, 12].map(|i| read(plane, rect + i)), [0, 0, 8, 4]);
+                }
+                assert_eq!((read(plane, 108), read(plane, 120)), (1, 1));
+                let from = ((plane as *const u64).add(4).read() as *const u64).read() as *const u64;
+                assert_eq!((from.read(), from.add(1).read(), from.add(3).read()), (p.context, p.allocation, p.address));
+                assert_eq!(from.add(2).read(), p.segment.into(), "nothing beside the number");
             }
             ADDRESS => {
                 let p = self.primary.unwrap();
@@ -227,14 +287,14 @@ impl Driver for Card {
 
 #[test]
 fn memory_of_the_card_becomes_the_picture() {
-    let primary = Primary { allocation: 0x1234_5678_9000, segment: 2, address: 0x3_0000_0000 };
+    let primary = Primary { allocation: 0x1234_5678_9000, segment: 2, address: 0x3_0000_0000, context: 0x77 };
     let card = Card { primary: Some(primary), ..Default::default() };
     let plan = Plan::new(&card, 0, 0, (8, 5)).unwrap();
     assert_eq!((plan.width, plan.height, plan.refresh), (8, 4, (60, 1)));
     assert!(card.calls.borrow().iter().all(|f| [22, 24].contains(f)), "a plan changes nothing");
     card.calls.borrow_mut().clear();
     let screen = plan.start(&card, Some(primary)).unwrap();
-    assert_eq!(*card.calls.borrow(), [25, 26, ADDRESS, 25]);
+    assert_eq!(*card.calls.borrow(), [25, TIMINGS, 26, PLANES, ADDRESS, 25]);
     assert!(card.state.borrow().0);
     assert!(screen.check(&Picture { points: &[0; 32], width: 8, height: 4 }, &[[0, 0, 8, 4]]).is_ok());
 
@@ -242,6 +302,93 @@ fn memory_of_the_card_becomes_the_picture() {
     let why = Plan::new(&card, 0, 0, (8, 4)).unwrap().start(&card, Some(primary)).err().unwrap();
     assert!(why.starts_with("choosing"), "{why}");
     assert!(!card.state.borrow().0, "it stays dark");
+}
+
+#[test]
+fn a_newer_driver_gets_its_signal_another_way() {
+    let primary = Primary { allocation: 0x1234_5678_9000, segment: 2, address: 0x3_0000_0000, context: 0x77 };
+    let card = Card { primary: Some(primary), newer: true, ..Default::default() };
+    let plan = Plan::new(&card, 0, 0, (8, 5)).unwrap();
+    assert_eq!(*card.calls.borrow(), [22, 24, 24, 24, 22], "asked again for the chosen picture");
+    card.calls.borrow_mut().clear();
+    let screen = plan.start(&card, Some(primary)).unwrap();
+    assert_eq!(*card.calls.borrow(), [25, TIMINGS, PLANES, ADDRESS, 25]);
+    assert_eq!(card.state.borrow().1, (8, 4));
+    screen.blank(&card).unwrap();
+    assert_eq!((card.state.borrow().0, card.state.borrow().1), (false, (8, 4)), "black, and the signal goes on");
+    screen.hide(&card).unwrap();
+    assert_eq!((card.state.borrow().0, card.state.borrow().1), (false, (0, 0)), "dark and without a signal");
+}
+
+#[test]
+fn a_driver_with_planes_gets_its_picture_as_one() {
+    let primary = Primary { allocation: 0x1234_5678_9000, segment: 2, address: 0x3_0000_0000, context: 0x77 };
+    let start = |planes| {
+        let card = Card { primary: Some(primary), newer: true, planes: Some(planes), ..Default::default() };
+        let plan = Plan::new(&card, 0, 0, (8, 5)).unwrap();
+        card.calls.borrow_mut().clear();
+        let why = plan.start(&card, Some(primary)).err();
+        (card, why)
+    };
+    let (card, why) = start(2);
+    assert_eq!((why, card.state.borrow().0), (None, true));
+    assert_eq!(*card.calls.borrow(), [25, TIMINGS, PLANES, PLANES, PLANES, 25], "the old function is never called");
+    let (card, why) = start(u32::MAX);
+    assert!(why.unwrap().contains("never takes"));
+    assert!(!card.state.borrow().0, "it stays dark");
+}
+
+#[test]
+fn the_size_that_fits_a_monitor_is_its_first_timing() {
+    let mut block = [0u8; 128];
+    assert_eq!(vidpn::natural(&block), None, "no clock, no timing");
+    // 3840x2160: the upper four bits of each are apart from the lower eight.
+    (block[54], block[56], block[58], block[59], block[61]) = (1, 0x00, 0xf0, 0x70, 0x80);
+    assert_eq!(vidpn::natural(&block), Some((3840, 2160)));
+    assert_eq!(vidpn::natural(&block[..60]), None);
+    // Half pictures first: the next one counts.
+    block[71] = 0x80;
+    assert_eq!(vidpn::natural(&block), None);
+    (block[72], block[74], block[76], block[77], block[79]) = (1, 0x80, 0x70, 0x38, 0x40);
+    assert_eq!(vidpn::natural(&block), Some((1920, 1080)));
+}
+
+#[test]
+fn pictures_take_turns_with_growing_numbers() {
+    let primary = Primary { allocation: 0x1234_5678_9000, segment: 2, address: 0x3_0000_0000, context: 0x77 };
+    struct Turning(std::cell::RefCell<Vec<(u64, u64)>>);
+    impl Driver for Turning {
+        unsafe fn call(&self, function: usize, a: *mut u64) -> Option<u32> {
+            match function {
+                22 => a.add(1).cast::<u8>().write(1),
+                24 => enumerate_as(a.read(), &[(8, 4)], false),
+                PLANES => {
+                    let plane = (a.add(2).read() as *const *const u64).read();
+                    let from = (plane.add(4).read() as *const *const u64).read();
+                    self.0.borrow_mut().push((plane.add(1).read(), from.add(3).read()));
+                }
+                _ => {}
+            }
+            Some(0)
+        }
+    }
+    let card = Turning(Default::default());
+    let screen = Plan::new(&card, 0, 0, (8, 4)).unwrap().start(&card, Some(primary)).unwrap();
+    screen.turn(&card, &Primary { address: 0x4_0000_0000, ..primary }, 2).unwrap();
+    assert_eq!(*card.0.borrow(), [(1, 0x3_0000_0000), (2, 0x4_0000_0000)]);
+}
+
+#[test]
+fn abilities_are_read_only_from_a_known_structure() {
+    let mut words = [0u64; planes::ABILITIES];
+    assert_eq!(planes::Abilities::read(&words), None);
+    let mut put = |at: usize, value: u32| words[at / 8] |= u64::from(value) << (at % 8 * 8);
+    put(336, 0x3200);
+    put(540, 1);
+    put(544, 4);
+    assert_eq!(planes::Abilities::read(&words), Some(planes::Abilities { version: 0x3200, planes: true, most: 4 }));
+    words[540 / 8] = 0;
+    assert!(!planes::Abilities::read(&words).unwrap().planes);
 }
 
 #[test]
