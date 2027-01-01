@@ -86,7 +86,8 @@ class Card:
         for start, length, memory in self.maps:
             if start <= address and address + size <= start + length:
                 return memory, address - start
-        raise LookupError(f"the card would reach {address:#x}, {size} bytes")
+        known = ", ".join(f"{start:#x}+{length:#x}" for start, length, _ in self.maps)
+        raise LookupError(f"the card would reach {address:#x}, {size} bytes, known: {known}")
 
     def dma_read(self, address, size):
         memory, at = self._place(address, size)
@@ -139,27 +140,37 @@ class Server:
     def _serve(self):
         connection, _ = self.listener.accept()
         threading.Thread(target=self._tick, daemon=True).start()
-        pending, fds = b"", []
+        fds = []
+
+        def take(size):
+            """Exactly this much: what comes along as descriptors belongs to this message."""
+            data = b""
+            while len(data) < size:
+                part, extra, _, _ = connection.recvmsg(size - len(data), socket.CMSG_SPACE(64 * 4))
+                if not part:
+                    raise EOFError
+                data += part
+                for level, kind, value in extra:
+                    if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                        fds.extend(array.array("i", value[:len(value) // 4 * 4]))
+            return data
+
         try:
             while True:
-                while len(pending) < 16 or len(pending) < struct.unpack_from("<I", pending, 4)[0]:
-                    data, extra, _, _ = connection.recvmsg(1 << 20, socket.CMSG_SPACE(64 * 4))
-                    if not data:
-                        return
-                    pending += data
-                    for level, kind, value in extra:
-                        if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
-                            fds += array.array("i", value[:len(value) // 4 * 4])
-                number, command, size, flags, _ = struct.unpack_from("<HHIII", pending)
-                body, pending = pending[16:size], pending[size:]
+                number, command, size, flags, _ = struct.unpack("<HHIII", take(16))
+                body = take(size - 16)
                 with self.lock:
                     answer = self._answer(command, body, fds)
+                while fds:
+                    os.close(fds.pop())
                 if flags & NO_REPLY:
                     continue
                 failed = answer is None
                 answer = answer or b""
                 connection.sendall(struct.pack("<HHIII", number, command, 16 + len(answer),
                                                REPLY | (ERROR if failed else 0), 22 if failed else 0) + answer)
+        except (EOFError, ConnectionError):
+            pass
         finally:
             self.ended = True
             connection.close()

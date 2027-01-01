@@ -8,6 +8,7 @@ firmware does not answer yet. See pci_card.py.
 from pci_card import Card, config_space
 
 INT, FH_INT, RESET, CONTROL, REVISION, RADIO = 0x008, 0x010, 0x020, 0x024, 0x028, 0x09c
+RADIO_ON = 1 << 27  # in CONTROL: the switch on the computer does not hold the radio off
 MEM_READ, MEM_WRITE, MEM_WDATA, MEM_RDATA = 0x40c, 0x410, 0x418, 0x41c
 INNER_WRITE, INNER_READ, INNER_WDATA, INNER_RDATA = 0x444, 0x448, 0x44c, 0x450
 LOAD_LOW, LOAD_HIGH, LOAD_TO, LOAD_START = 0x1948, 0x194c, 0x19c8, 0x1e20
@@ -27,6 +28,7 @@ class Intel9260(Card):
         self.inner, self.sram, self.loaded, self.parts = {}, {}, 0, 0
         self.put(REVISION, 0x321)
         self.put(RADIO, 0x105100)
+        self.put(CONTROL, RADIO_ON)
         self.put(FH_MASK, 0xffffffff)
         self.put(HW_MASK, 0xffffffff)
 
@@ -44,7 +46,7 @@ class Intel9260(Card):
     def written(self, bar, at, size, old):
         value = self.reg(at & ~3)
         if at == CONTROL:
-            self.put(at, value | 1 if value & 0xc else value & ~1)
+            self.put(at, RADIO_ON | (value | 1 if value & 0xc else value & ~1))
         elif at == RESET and value & 0x200:
             self.put(at, value | 0x100)
         elif at in (INT, FH_INT, FH_CAUSES, HW_CAUSES):
@@ -66,7 +68,7 @@ class Intel9260(Card):
             self.parts += 1
             self.log(f"LOAD {length} bytes to {self.reg(LOAD_TO):06x}")
             self.put(at, value & 0x7fffffff)
-            self.cause(FH_CAUSES, 1, FH_INT, 1 << 1, 1 << 27)
+            self.cause(FH_CAUSES, 0, FH_INT, 1 << 0, 1 << 27)  # the channel for firmware
 
     def cause(self, causes, number, legacy, bit, summary):
         """An event in both ways of reporting it: MSI-X causes and the old registers."""

@@ -73,10 +73,11 @@ class MediaTek(Card):
         if len(p) < 48 or not p[39]:
             self.log(f"MODEL short command {p[:64].hex()}")
             return
-        sequence, legacy = p[39], p[35] & 0x80
+        # The maker's drivers leave out the queue number, which marks the older form in Linux.
+        sequence, legacy = p[39], p[35] & 0x80 or p[36]
         number = p[36] if legacy else p[34]
         self.commands.append((bool(legacy), number))
-        self.log(f"COMMAND {'' if legacy else 'unified '}{number:02x} sequence {sequence}, {len(p)} bytes")
+        self.log(f"COMMAND {'' if legacy else 'unified '}{number:02x} sequence {sequence}, {len(p)} bytes: {p[32:96].hex()}")
         if legacy and number == 0x10:  # the lock for the patch
             self.event(1, sequence, 32, bytes((2 if p[64] == 1 else 3,)) + bytes(7))
             return
