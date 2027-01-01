@@ -179,6 +179,26 @@ fn cells_of_anycal() {
 }
 
 #[test]
+fn words_fit_into_their_columns() {
+    let grid = |html: &str| table(&paste(html).1[0]).grid.clone();
+    // A column of a sheet, narrower than its word in the letters of a document.
+    let own = grid("<table><colgroup><col width=30><col width=200></colgroup><tr><td>Summe<td>x</table>");
+    assert!(own[0] > points(33) && own[0] < points(60), "{own:?}");
+    assert_eq!(own[1], points(150));
+    // Large letters need more, spaces end a word.
+    let large = grid("<table><col width=30><tr><td style='font-size:22pt'>Summe</table>");
+    assert!(large[0] > own[0] * 3 / 2);
+    assert_eq!(grid("<table><col width=80><tr><td>one two three four five six</table>"), [points(60)]);
+    // The table keeps its width if the words have room in it.
+    let fixed = grid("<table style='width:150pt'><col width=20><col width=180><tr><td>Summe<td>x</table>");
+    assert!(fixed[0] > points(33) && (points(150) - fixed.iter().sum::<i64>()).abs() < 10, "{fixed:?}");
+    // One endless word leaves the others their place.
+    let (document, blocks) = paste(&format!("<table><tr><td>{}<td>Summe</table>", "x".repeat(5000)));
+    let (page, grid) = (&document.section.page, &table(&blocks[0]).grid);
+    assert!(grid[1] > points(33) && grid.iter().sum::<i64>() <= page.width - page.left - page.right, "{grid:?}");
+}
+
+#[test]
 fn links_lead_only_out() {
     let (_, blocks) = again("<a href='https://example.org/?a=1&amp;b=2' style='color:blue'><span style='color:blue;text-decoration:underline'>x</span></a>");
     let span = &paragraph(&blocks[0]).spans()[0];

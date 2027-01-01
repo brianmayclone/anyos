@@ -6,10 +6,12 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use libdocument::length::{part, POINT};
-use libdocument::{Align, Block, Border, Cell, Length, Merge, Paragraph, Row, Table, TableFormat};
+use libdocument::{LINE_BREAK, Align, Block, Border, Cell, Length, Merge, Paragraph, Row, Table, TableFormat};
 
 /// As many as Word allows.
 const MOST_COLUMNS: usize = 63;
+/// Half points of letters that say nothing about their size.
+const USUAL_SIZE: u16 = 22;
 
 /// A cell that goes on in the next rows.
 struct Down {
@@ -34,6 +36,8 @@ pub struct Making {
     widths: [Option<Length>; MOST_COLUMNS],
     /// Letters of the longest line in each column.
     letters: [usize; MOST_COLUMNS],
+    /// Width of the longest word in each column, as far as it is known without the font.
+    words: [Length; MOST_COLUMNS],
     named_columns: usize,
 }
 
@@ -50,6 +54,7 @@ impl Default for Making {
             columns: 0,
             widths: [None; MOST_COLUMNS],
             letters: [0; MOST_COLUMNS],
+            words: [0; MOST_COLUMNS],
             named_columns: 0,
         }
     }
@@ -97,6 +102,8 @@ impl Making {
         if span == 1 {
             let longest = cell.blocks.iter().map(|b| if let Block::Paragraph(p) = b { p.text().chars().take(40).count() } else { 20 }).max();
             self.letters[self.column] = self.letters[self.column].max(longest.unwrap_or(0));
+            let word = cell.blocks.iter().map(|b| if let Block::Paragraph(p) = b { longest_word(p) } else { 0 }).max();
+            self.words[self.column] = self.words[self.column].max(word.unwrap_or(0));
             if self.widths[self.column].is_none() {
                 self.widths[self.column] = width;
             }
@@ -166,14 +173,60 @@ impl Making {
     fn grid(&self, room: Length) -> Vec<Length> {
         let around = self.format.padding[1] + self.format.padding[3];
         let guess = |n: usize| self.letters[n].max(4) as Length * 6 * POINT + around;
+        // A word is not broken for a width that the file names. One that is longer than
+        // an even share of the room must not press the other columns together.
+        let share = room / self.columns as Length;
+        let least: Vec<Length> = self.words[..self.columns].iter().map(|w| if *w > 0 { (w + around).min(share) } else { 0 }).collect();
         let mut grid: Vec<Length> = (0..self.columns).map(|n| self.widths[n].filter(|w| *w > 0).unwrap_or(guess(n)).max(1)).collect();
         let whole: Length = grid.iter().sum();
-        let wanted = self.width.unwrap_or(whole).min(room);
-        if whole != wanted {
+        let needed = || grid.iter().zip(&least).map(|(w, l)| *w.max(l)).sum();
+        let wanted = self.width.unwrap_or_else(needed).max(least.iter().sum()).min(room);
+        if self.width.is_some() || whole > wanted {
             grid.iter_mut().for_each(|w| *w = part(*w, wanted, whole).max(1));
+        }
+        // What narrow columns lack comes from those that have more than they need.
+        let lack: Length = grid.iter().zip(&least).map(|(w, l)| (l - w).max(0)).sum();
+        let free = wanted - grid.iter().sum::<Length>();
+        let spare: Length = grid.iter().zip(&least).map(|(w, l)| (w - l).max(0)).sum();
+        let taken = (lack - free.max(0)).max(0);
+        for (width, least) in grid.iter_mut().zip(&least) {
+            if *width < *least {
+                *width = *least;
+            } else if taken > 0 && spare > 0 {
+                *width -= (part(*width - least, taken, spare) + 1).min(*width - least);
+            }
         }
         grid
     }
+}
+
+/// Roughly, as this library knows no fonts, and rather too wide than too narrow.
+fn longest_word(paragraph: &Paragraph) -> Length {
+    let (mut longest, mut word) = (0, 0);
+    for (range, span) in paragraph.runs() {
+        let size = span.own.size.unwrap_or(USUAL_SIZE) as Length * POINT / 2;
+        let bold = span.own.bold == Some(true);
+        for c in paragraph.text()[range].chars() {
+            // Lines also end between the letters of East Asia.
+            if c.is_whitespace() && c != '\u{a0}' || c == LINE_BREAK || c >= '\u{2e80}' {
+                word = 0;
+                continue;
+            }
+            let share = match c {
+                'i' | 'j' | 'l' | 'I' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 32,
+                'f' | 'r' | 't' | '(' | ')' | '[' | ']' | '-' | '\u{a0}' => 42,
+                'm' | 'w' | 'M' | 'W' | '%' | '@' => 95,
+                c if c.is_uppercase() => 76,
+                _ => 65,
+            };
+            word += size * (share + if bold { 4 } else { 0 }) / 100;
+            longest = longest.max(word);
+            if c == '-' {
+                word = 0;
+            }
+        }
+    }
+    longest
 }
 
 pub fn align(name: &str) -> Option<Align> {
