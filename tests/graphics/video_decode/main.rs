@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 #![no_std]
 #![no_main]
-use anyos_std::{format, fs, println, process};
+use anyos_std::{format, fs, println, process, Vec};
 anyos_std::entry!(main);
 
-use libvideo_gpu::{config::Config, packet::Packet, Profile};
+use libvideo_gpu::{config::Config, packet::Packet, sequence::Sequence, Adapter, Profile};
 
 // Check MP4 framing on the guest even if its only adapter runs on the CPU.
 // These synthetic fragments exercise packaging, not picture decoding.
@@ -42,7 +42,7 @@ fn packet_test() -> bool {
 
 // ffprobe demuxes these samples on the host. Exercise configuration and
 // packet preparation together, without feeding any bytes to a decoder.
-fn sample(name: &str, expected: Profile) -> Result<(), &'static str> {
+fn sample(name: &str, expected: Profile) -> Result<Sequence, &'static str> {
     let record =
         fs::read_to_vec(&format!("/System/bin/{name}.cfg")).map_err(|_| "missing configuration")?;
     let sample =
@@ -114,10 +114,11 @@ fn sample(name: &str, expected: Profile) -> Result<(), &'static str> {
         packet.payload_len,
         packet.bytes.len()
     );
-    Ok(())
+    Ok(seq)
 }
 
 fn main() {
+    let mut sequences = Vec::new();
     let mut args = [0; process::ARGS_MAX];
     if process::args(&mut args).trim() == "--samples" {
         for (name, profile) in [
@@ -125,9 +126,12 @@ fn main() {
             ("hevc", Profile::HevcMain),
             ("main10", Profile::HevcMain10),
         ] {
-            if let Err(reason) = sample(name, profile) {
-                println!("VIDEO MP4 {} failed {}", name, reason);
-                process::exit(1);
+            match sample(name, profile) {
+                Ok(seq) => sequences.push(seq),
+                Err(reason) => {
+                    println!("VIDEO MP4 {} failed {}", name, reason);
+                    process::exit(1);
+                }
             }
         }
         println!("VIDEO MP4 samples passed profiles=3 linked=3 missing-pps=rejected");
@@ -138,15 +142,22 @@ fn main() {
     }
     println!("VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2");
     let mut created = false;
-    let result = libvideo_gpu::probe(|card, profile, result| {
+    let report = |card: Adapter, profile: Profile, result: Result<u32, &'static str>| {
+        let (width, height) = sequences
+            .iter()
+            .find(|s| s.profile == profile)
+            .map(|s| (s.coded_width, s.coded_height))
+            .unwrap_or((1920, 1088));
         println!(
-            "VIDEO {:04x}:{:04x} Vulkan {}.{}.{} {:?} 1920x1088",
+            "VIDEO {:04x}:{:04x} Vulkan {}.{}.{} {:?} {}x{}",
             card.vendor,
             card.device,
             (card.api >> 22) & 127,
             (card.api >> 12) & 1023,
             card.api & 4095,
-            profile
+            profile,
+            width,
+            height
         );
         match result {
             Ok(queue) => {
@@ -158,7 +169,12 @@ fn main() {
             }
             Err(reason) => println!("VIDEO skipped {}", reason),
         }
-    });
+    };
+    let result = if sequences.is_empty() {
+        libvideo_gpu::probe(report)
+    } else {
+        libvideo_gpu::probe_sequences(&sequences, report)
+    };
     if let Err(reason) = result {
         println!("VIDEO unavailable {}", reason);
     }

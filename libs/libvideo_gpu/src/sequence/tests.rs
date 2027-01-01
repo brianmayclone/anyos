@@ -82,7 +82,7 @@ fn profile_tier(b: &mut Bits, idc: u32) {
     b.put(0, 8);
 }
 
-fn hevc(idc: u32, chroma: u32, depth: u32, width: u32, sublayers: bool) -> Vec<u8> {
+fn hevc_prefix(idc: u32, chroma: u32, depth: u32, width: u32, sublayers: bool) -> Bits {
     let mut b = Bits::default();
     b.put(0, 4); // VPS id
     b.put(if sublayers { 2 } else { 0 }, 3);
@@ -102,12 +102,68 @@ fn hevc(idc: u32, chroma: u32, depth: u32, width: u32, sublayers: bool) -> Vec<u
     b.crop(1);
     b.ue(depth);
     b.ue(depth);
+    b.ue(4); // log2_max_pic_order_cnt_lsb_minus4
+    b
+}
+
+fn hevc_blocks(mut b: Bits, ordering: &[(u32, u32)], min_minus3: u32, diff: u32) -> Vec<u8> {
+    b.put((ordering.len() > 1) as u32, 1); // sub_layer_ordering_info_present_flag
+    for &(buffer_minus1, reorder) in ordering {
+        b.ue(buffer_minus1);
+        b.ue(reorder);
+        b.ue(0); // max_latency_increase_plus1
+    }
+    b.ue(min_minus3);
+    b.ue(diff);
     b.nal(&[0x42, 1])
+}
+
+fn hevc(idc: u32, chroma: u32, depth: u32, width: u32, sublayers: bool) -> Vec<u8> {
+    let b = hevc_prefix(idc, chroma, depth, width, sublayers);
+    let ordering = [(1, 0), (2, 1), (3, 2)];
+    hevc_blocks(b, if sublayers { &ordering } else { &ordering[2..] }, 0, 3)
+}
+
+#[test]
+fn hevc_coded_size_uses_minimum_block_not_ctb_or_visible_size() {
+    let make = |width, min_minus3, diff| {
+        hevc_blocks(
+            hevc_prefix(1, 1, 0, width, false),
+            &[(2, 1)],
+            min_minus3,
+            diff,
+        )
+    };
+    let seq = parse(HevcMain, &make(112, 1, 2)).unwrap();
+    assert_eq!((seq.min_block_size, seq.width), (16, 110));
+    for nal in [
+        make(126, 0, 3), // width not divisible by eight
+        make(120, 1, 2), // width divisible by eight but not sixteen
+        make(128, 0, 0), // CTB below 16
+        make(128, 1, 3), // CTB above 64
+    ] {
+        assert!(parse(HevcMain, &nal).is_err());
+    }
+}
+
+#[test]
+fn hevc_sublayer_ordering_can_be_inferred_but_must_be_consistent() {
+    let make =
+        |ordering: &[(u32, u32)]| hevc_blocks(hevc_prefix(1, 1, 0, 128, true), ordering, 0, 3);
+    assert!(parse(HevcMain, &make(&[(3, 2)])).is_ok());
+    for ordering in [
+        [(1, 0), (1, 2), (3, 2)], // reorder exceeds buffer minus one
+        [(2, 0), (1, 1), (3, 2)], // buffer decreases
+        [(1, 1), (2, 0), (3, 2)], // reorder decreases
+    ] {
+        assert!(parse(HevcMain, &make(&ordering)).is_err(), "{ordering:?}");
+    }
 }
 
 fn check(profile: Profile, nal: &[u8], id: u32, depth: u32) {
     let s = parse(profile, nal).unwrap();
     assert_eq!((s.id, s.bit_depth), (id, depth));
+    assert_eq!(s.min_block_size, if profile == AvcHigh { 16 } else { 8 });
     assert_eq!((s.coded_width, s.coded_height), (128, 96));
     assert_eq!((s.width, s.height), (126, 94));
     for n in 0..nal.len() {

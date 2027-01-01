@@ -12,6 +12,8 @@ mod tests;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Sequence {
+    pub profile: Profile,
+    pub min_block_size: u32,
     pub id: u32,
     pub vps_id: Option<u32>,
     pub coded_width: u32,
@@ -112,7 +114,7 @@ impl Bits {
         })
     }
 
-    fn geometry(&mut self, id: u32, width: u32, height: u32, bit_depth: u32) -> Result<Sequence> {
+    fn geometry(&mut self, id: u32, width: u32, height: u32, profile: Profile) -> Result<Sequence> {
         if width == 0 || height == 0 || (width | height) & 1 != 0 {
             return Err("invalid 4:2:0 extent");
         }
@@ -136,7 +138,13 @@ impl Bits {
             top,
             width: width - left - right,
             height: height - top - bottom,
-            bit_depth,
+            bit_depth: if profile == Profile::HevcMain10 {
+                10
+            } else {
+                8
+            },
+            profile,
+            min_block_size: 16,
         })
     }
 }
@@ -209,10 +217,10 @@ fn avc(mut b: Bits) -> Result<Sequence> {
         return Err("interlaced AVC unsupported");
     }
     b.take(1)?; // direct_8x8_inference_flag
-    b.geometry(id, width, height, 8)
+    b.geometry(id, width, height, Profile::AvcHigh)
 }
 
-fn hevc_header(b: &mut Bits) -> Result<(u32, u32, u32)> {
+fn hevc_header(b: &mut Bits) -> Result<(u32, u32, u32, usize)> {
     let vps_id = b.take(4)?;
     let layers = b.take(3)? as usize;
     let nested = b.take(1)?;
@@ -245,11 +253,11 @@ fn hevc_header(b: &mut Bits) -> Result<(u32, u32, u32)> {
             }
         }
     }
-    Ok((vps_id, general, b.ue(15)?))
+    Ok((vps_id, general, b.ue(15)?, layers))
 }
 
 fn hevc(mut b: Bits, profile: Profile) -> Result<Sequence> {
-    let (vps_id, general, id) = hevc_header(&mut b)?;
+    let (vps_id, general, id, layers) = hevc_header(&mut b)?;
     let ten = profile == Profile::HevcMain10;
     if general & 0xc0 != 0 || general & 31 != if ten { 2 } else { 1 } {
         return Err("wrong HEVC profile");
@@ -259,11 +267,32 @@ fn hevc(mut b: Bits, profile: Profile) -> Result<Sequence> {
     }
     let width = b.ue(65535)?;
     let height = b.ue(65535)?;
-    let depth = if ten { 10 } else { 8 };
-    let mut seq = b.geometry(id, width, height, depth)?;
+    let mut seq = b.geometry(id, width, height, profile)?;
     seq.vps_id = Some(vps_id);
-    if b.ue(8)? + 8 != depth || b.ue(8)? + 8 != depth {
+    if b.ue(8)? + 8 != seq.bit_depth || b.ue(8)? + 8 != seq.bit_depth {
         return Err("wrong HEVC bit depth");
+    }
+    b.ue(12)?; // log2_max_pic_order_cnt_lsb_minus4
+               // When the ordering info is shared, only the highest sublayer is encoded.
+    let first = if b.take(1)? == 0 { layers } else { 0 };
+    let mut previous = (0, 0);
+    for _ in first..=layers {
+        let buffering_minus_one = b.ue(15)?;
+        let reorder = b.ue(buffering_minus_one)?;
+        if buffering_minus_one < previous.0 || reorder < previous.1 {
+            return Err("decreasing HEVC sublayer limits");
+        }
+        previous = (buffering_minus_one, reorder);
+        b.ue(u32::MAX - 1)?; // sps_max_latency_increase_plus1
+    }
+    let min_log2 = 3 + b.ue(3)?;
+    let ctb_log2 = min_log2 + b.ue(3)?;
+    if !(4..=6).contains(&ctb_log2) {
+        return Err("invalid HEVC coding tree block size");
+    }
+    seq.min_block_size = 1 << min_log2;
+    if (width | height) & (seq.min_block_size - 1) != 0 {
+        return Err("unaligned HEVC coded extent");
     }
     Ok(seq)
 }

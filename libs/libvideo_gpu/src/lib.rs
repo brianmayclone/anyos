@@ -34,7 +34,7 @@ pub struct Adapter {
 type Result<T> = core::result::Result<T, &'static str>;
 
 #[cfg(target_os = "none")]
-pub fn probe(report: impl FnMut(Adapter, Profile, Result<u32>)) -> Result<()> {
+fn loader() -> Result<ash::Entry> {
     let get = libvulkan_client::open().ok_or("no Vulkan loader")?;
     // SAFETY: libvulkan_client keeps the library open for the process.
     let entry = unsafe {
@@ -45,13 +45,77 @@ pub fn probe(report: impl FnMut(Adapter, Profile, Result<u32>)) -> Result<()> {
             >(get),
         })
     };
-    inspect(&entry, report)
+    Ok(entry)
+}
+
+#[cfg(target_os = "none")]
+pub fn probe(report: impl FnMut(Adapter, Profile, Result<u32>)) -> Result<()> {
+    inspect(&loader()?, report)
+}
+
+#[cfg(target_os = "none")]
+pub fn probe_sequences(
+    sequences: &[sequence::Sequence],
+    report: impl FnMut(Adapter, Profile, Result<u32>),
+) -> Result<()> {
+    inspect_sequences(&loader()?, sequences, report)
 }
 
 /// One diagnostic session per adapter and profile. Ok(family) only means
 /// that session setup and a synthetic input upload succeeded. No frame has been decoded.
 pub fn inspect(
     entry: &ash::Entry,
+    report: impl FnMut(Adapter, Profile, Result<u32>),
+) -> Result<()> {
+    let profiles = [Profile::AvcHigh, Profile::HevcMain, Profile::HevcMain10];
+    inspect_requests(
+        entry,
+        profiles.into_iter().map(|p| {
+            (
+                p,
+                vk::Extent2D {
+                    width: 1920,
+                    height: 1088,
+                },
+            )
+        }),
+        report,
+    )
+}
+
+/// Probe the coded size of each parsed sequence in input order. The upload
+/// remains synthetic. No parameter sets or slices are sent to the device.
+pub fn inspect_sequences(
+    entry: &ash::Entry,
+    sequences: &[sequence::Sequence],
+    report: impl FnMut(Adapter, Profile, Result<u32>),
+) -> Result<()> {
+    // Sequence fields are public. Recheck alignment even for callers that
+    // did not obtain their dimensions from the SPS parser.
+    for s in sequences {
+        let block = s.min_block_size;
+        if !matches!(block, 8 | 16 | 32 | 64)
+            || (s.profile == Profile::AvcHigh && block != 16)
+            || (s.coded_width | s.coded_height) & (block - 1) != 0
+        {
+            return Err("invalid coded alignment");
+        }
+    }
+    let requests = sequences.iter().map(|s| {
+        (
+            s.profile,
+            vk::Extent2D {
+                width: s.coded_width,
+                height: s.coded_height,
+            },
+        )
+    });
+    inspect_requests(entry, requests, report)
+}
+
+fn inspect_requests(
+    entry: &ash::Entry,
+    requests: impl Iterator<Item = (Profile, vk::Extent2D)> + Clone,
     mut report: impl FnMut(Adapter, Profile, Result<u32>),
 ) -> Result<()> {
     let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
@@ -73,13 +137,13 @@ pub fn inspect(
                     device: p.device_id,
                     api: p.api_version,
                 };
-                for profile in [Profile::AvcHigh, Profile::HevcMain, Profile::HevcMain10] {
+                for (profile, extent) in requests.clone() {
                     let result = if matches!(
                         p.device_type,
                         vk::PhysicalDeviceType::DISCRETE_GPU
                             | vk::PhysicalDeviceType::INTEGRATED_GPU
                     ) {
-                        check(entry, &instance, card, p.api_version, profile)
+                        check(entry, &instance, card, p.api_version, profile, extent)
                     } else {
                         Err("not an integrated or discrete GPU")
                     };
@@ -98,6 +162,7 @@ unsafe fn check(
     card: vk::PhysicalDevice,
     api: u32,
     codec: Profile,
+    extent: vk::Extent2D,
 ) -> Result<u32> {
     if api < vk::API_VERSION_1_1 {
         return Err("Vulkan 1.1 required");
@@ -205,11 +270,9 @@ unsafe fn check(
     (queries.fp().get_physical_device_video_capabilities_khr)(card, &profile, &mut caps)
         .result()
         .map_err(|_| "unsupported video profile")?;
-    let extent = vk::Extent2D {
-        width: 1920,
-        height: 1088,
-    };
-    if caps.min_coded_extent.width > extent.width
+    if extent.width == 0
+        || extent.height == 0
+        || caps.min_coded_extent.width > extent.width
         || caps.min_coded_extent.height > extent.height
         || caps.max_coded_extent.width < extent.width
         || caps.max_coded_extent.height < extent.height

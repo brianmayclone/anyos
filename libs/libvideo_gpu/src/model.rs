@@ -32,6 +32,9 @@ enum Case {
     Flush,
     OffsetAlignment,
     SizeAlignment,
+    Sequence(crate::Profile),
+    BelowMin,
+    AboveMax,
     Ready,
 }
 
@@ -145,6 +148,31 @@ unsafe extern "system" fn queues(
     *count = 2;
 }
 
+fn expected_extent() -> vk::Extent2D {
+    STATE.with(|s| match s.borrow().0 {
+        Case::Sequence(_) => vk::Extent2D {
+            width: 128,
+            height: 96,
+        },
+        _ => vk::Extent2D {
+            width: 1920,
+            height: 1088,
+        },
+    })
+}
+
+fn matches_profile(case: Case, p: &vk::VideoProfileInfoKHR) -> bool {
+    use crate::Profile::*;
+    use vk::{VideoCodecOperationFlagsKHR as Codec, VideoComponentBitDepthFlagsKHR as Bits};
+    let (codec, depth) = match case {
+        Case::Sequence(AvcHigh) => (Codec::DECODE_H264, Bits::TYPE_8),
+        Case::Sequence(HevcMain) => (Codec::DECODE_H265, Bits::TYPE_8),
+        Case::Sequence(HevcMain10) => (Codec::DECODE_H265, Bits::TYPE_10),
+        _ => return true,
+    };
+    p.video_codec_operation == codec && p.luma_bit_depth == depth && p.chroma_bit_depth == depth
+}
+
 unsafe extern "system" fn capabilities(
     _: vk::PhysicalDevice,
     profile: *const vk::VideoProfileInfoKHR,
@@ -153,13 +181,28 @@ unsafe extern "system" fn capabilities(
     images::profile(&*profile);
     input::profile(&*profile);
     let mode = event('C');
-    if mode == Case::Caps {
+    if mode == Case::Caps || !matches_profile(mode, &*profile) {
         return vk::Result::ERROR_FEATURE_NOT_PRESENT;
     }
     (*out).max_coded_extent = vk::Extent2D {
         width: 1920,
         height: 1088,
     };
+    match mode {
+        Case::BelowMin => {
+            (*out).min_coded_extent = vk::Extent2D {
+                width: 144,
+                height: 64,
+            }
+        }
+        Case::AboveMax => {
+            (*out).max_coded_extent = vk::Extent2D {
+                width: 1920,
+                height: 80,
+            }
+        }
+        _ => {}
+    }
     (*out).min_bitstream_buffer_offset_alignment =
         if mode == Case::OffsetAlignment { 0 } else { 3 };
     (*out).min_bitstream_buffer_size_alignment = if mode == Case::SizeAlignment { 0 } else { 128 };
@@ -234,7 +277,13 @@ unsafe extern "system" fn session(
     _: Alloc,
     out: *mut vk::VideoSessionKHR,
 ) -> vk::Result {
-    if event('S') == Case::Session || (*info).queue_family_index != 1 {
+    let case = event('S');
+    if case == Case::Session
+        || (*info).queue_family_index != 1
+        || (*info).max_coded_extent != expected_extent()
+        || (*info).p_video_profile.is_null()
+        || !matches_profile(case, &*(*info).p_video_profile)
+    {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     }
     *out = vk::VideoSessionKHR::from_raw(4);
@@ -499,6 +548,67 @@ fn discovery_and_release() {
             }
             Case::Layers => assert_eq!(events.matches('G').count(), 3),
             _ => {}
+        }
+    }
+}
+
+#[test]
+fn single_sequence_uses_coded_extent_and_profile_before_allocating() {
+    use crate::{sequence::Sequence, Profile::*};
+    let entry = unsafe {
+        ash::Entry::from_static_fn(ash::StaticFn {
+            get_instance_proc_addr: proc,
+        })
+    };
+    for profile in [AvcHigh, HevcMain, HevcMain10] {
+        let sequence = Sequence {
+            profile,
+            id: 1,
+            vps_id: (profile != AvcHigh).then_some(0),
+            coded_width: 128,
+            coded_height: 96,
+            left: 0,
+            top: 0,
+            width: 126,
+            height: 94,
+            bit_depth: if profile == HevcMain10 { 10 } else { 8 },
+            min_block_size: if profile == AvcHigh { 16 } else { 8 },
+        };
+        let odd = Sequence {
+            coded_height: 95,
+            ..sequence
+        };
+        assert_eq!(
+            super::inspect_sequences(&entry, &[odd], |_, _, _| panic!("unexpected adapter")),
+            Err("invalid coded alignment")
+        );
+        for case in [Case::Sequence(profile), Case::BelowMin, Case::AboveMax] {
+            STATE.with(|s| *s.borrow_mut() = (case, String::new()));
+            let success = matches!(case, Case::Sequence(_));
+            let mut reports = 0;
+            super::inspect_sequences(&entry, &[sequence], |_, selected, result| {
+                reports += 1;
+                assert_eq!(selected, profile);
+                let expected = if success {
+                    Ok(1)
+                } else {
+                    Err("extent or reference limits")
+                };
+                assert_eq!(result, expected, "{case:?}");
+            })
+            .unwrap();
+            assert_eq!(reports, 1);
+            let events = STATE.with(|s| s.borrow().1.clone());
+            assert_eq!(events.matches('C').count(), 1);
+            let resources: String = events
+                .chars()
+                .filter(|c| "IiDdSsHh!".contains(*c))
+                .collect();
+            assert_eq!(
+                resources,
+                if success { "IDSHhsdi" } else { "Ii" },
+                "{case:?} {events}"
+            );
         }
     }
 }

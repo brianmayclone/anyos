@@ -96,7 +96,9 @@ pub(super) unsafe extern "system" fn create(
     if i.image_type != vk::ImageType::TYPE_2D
         || i.tiling != vk::ImageTiling::OPTIMAL
         || !i.flags.is_empty()
-        || i.extent != EXTENT
+        || i.extent.width != super::expected_extent().width
+        || i.extent.height != super::expected_extent().height
+        || i.extent.depth != 1
         || i.mip_levels != 1
         || i.samples != vk::SampleCountFlags::TYPE_1
         || i.array_layers != layers(id)

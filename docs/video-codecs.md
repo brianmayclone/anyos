@@ -169,9 +169,12 @@ Die native Probe verwendet über `libvulkan_client` den Vulkan-Lader von
 anyOS. Für jede integrierte und diskrete GPU prüft sie die Erweiterungen,
 eine zum Codec passende Warteschlange, Profilgrenzen, Referenzbilder und
 ein auslesbares Zielformat. Für H.264 High und HEVC Main prüft sie NV12,
-für HEVC Main10 P010. Der Versuch mit 1920 × 1088 legt ein Gerät und eine
+für HEVC Main10 P010. Ohne Testdateien verwendet die Probe 1920 × 1088.
+Mit `--samples` verwendet sie für jedes IDR-Bild Profil und codierte
+Größe aus dem referenzierten SPS. Sie prüft beide Achsen gegen
+`minCodedExtent` und `maxCodedExtent`, bevor sie das Gerät und eine
 [Vulkan-Videositzung](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoSessionCreateInfoKHR.html)
-an. Die Probe ermittelt die Speicheranforderungen, bevorzugt lokalen
+anlegt. Die Probe ermittelt die Speicheranforderungen, bevorzugt lokalen
 Gerätespeicher und [bindet die angeforderten Blöcke](https://docs.vulkan.org/refpages/latest/refpages/source/vkBindVideoSessionMemoryKHR.html)
 mit den vom Treiber vergebenen Indizes. Bei einem Fehler räumt sie auch
 teilweise zugewiesenen Speicher auf. Sie zerstört zuerst die Sitzung,
@@ -195,7 +198,9 @@ Aufbau des Konfigurationsblocks und die NAL-Köpfe. Aus dem Anfang eines
 Sequenzparametersatzes liest `Config::sequence` die Kennung, die codierte
 Größe, den sichtbaren Ausschnitt und die Farbtiefe. Sie prüft dabei das
 angegebene Profil und die 4:2:0-Farbunterabtastung. AVC mit Zeilensprung
-wird abgelehnt. Die vollständigen Vulkan-Sitzungsparameter fehlen noch.
+wird abgelehnt. Bei HEVC liest die Probe die Puffergrenzen der zeitlichen
+Unterebenen und die Blockgrößen. Breite und Höhe vor dem Beschnitt müssen
+Vielfache der kleinsten Luma-Blockgröße sein. Die vollständigen Vulkan-Sitzungsparameter fehlen noch.
 
 Die Probe verarbeitet ein bereits aus MP4 entnommenes Paket mit
 NAL-Längenfeldern von einem, zwei oder vier Byte. Sie schreibt die
@@ -276,10 +281,13 @@ ungültige Ausrichtungen und Fehler beim Abbilden und Synchronisieren.
 Acht Tests prüfen die Paketaufbereitung und ihre Grenzen. Sieben weitere
 Tests prüfen die Konfigurationsblöcke einschließlich abgeschnittener
 Felder, mehrerer Parametersätze und der Übergabe an die Paketaufbereitung.
-Sieben Tests prüfen die Sequenzparameter, darunter ungültige Farbtiefen,
+Neun Tests prüfen die Sequenzparameter, darunter ungültige Farbtiefen,
 Beschnitt an allen vier Seiten und HEVC-Unterebenen. Fünf weitere Tests
 prüfen die IDR-Verweise, darunter von null verschiedene Kennungen,
 fehlende und doppelte Parametersätze sowie einen 70.000 Byte langen Slice.
+Das Vulkan-Modell prüft zusätzlich für jedes Profil eine Sitzung mit
+128 × 96 statt der sichtbaren 126 × 94 Pixel. Eine zu kleine Breite
+und eine zu große Höhe müssen schon vor der Geräteerstellung scheitern.
 Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
 
 Die Standard-VGA-VM auf Basis `5647ae911dbe` bestätigte in allen drei

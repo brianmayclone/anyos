@@ -47,6 +47,9 @@ def run(args, work):
         marker = f"VIDEO SPS {name} visible={visible} depth={depth}".encode("ascii")
         check(any(line.endswith(marker) for line in inventory.splitlines()),
               f"Guest SPS differs from ffprobe, expected {marker!r}")
+    for profile in ("AvcHigh", "HevcMain", "HevcMain10"):
+        check(f" {profile} 128x96".encode("ascii") in inventory,
+              f"Missing coded extent for {profile}")
     check(b"VIDEO inventory complete" in inventory, "Native inventory did not finish")
     check(b"VIDEO unavailable" not in inventory and
           b"VIDEO skipped not an integrated or discrete GPU" in inventory,
