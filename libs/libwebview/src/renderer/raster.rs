@@ -283,7 +283,8 @@ fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i
             draw(draw_x + *offset, ch.encode_utf8(&mut [0; 4]), shade);
         }
     } else if *letter_spacing == 0 {
-        draw(draw_x, text, color);
+        let paint = visual.as_ref().and_then(|v| v.paint.as_deref()).unwrap_or(text);
+        draw(draw_x, paint, color);
     } else {
         for (at, c) in text.char_indices() {
             let x = draw_x + super::DisplayList::run_prefix_width(kind, text, at);

@@ -246,6 +246,12 @@ pub extern "C" fn font_cut(font_id: u32, weight: u32, width: u32) -> u32 {
 
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
+pub extern "C" fn font_arabic_shaping(ch: u32) -> u32 {
+    matches!(ch, 0x620..=0x65f | 0x200c..=0x200d) as u32
+}
+
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
 pub extern "C" fn font_join(_font_id: u32, _other: u32) -> u32 {
     1
 }

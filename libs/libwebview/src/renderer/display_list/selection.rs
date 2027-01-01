@@ -48,7 +48,11 @@ impl DisplayList {
         if crate::is_ahem_font_id(*font_id) {
             return prefix.chars().count() as i32 * font_size.px().max(1) + extent;
         }
-        let (w, _) = libfont_client::measure(*font_id, font_size.face(), prefix);
+        let shaped = match kind {
+            DrawKind::Text { visual: Some(v), .. } if v.paint.is_some() => Some(v.measure_prefix(byte_end)),
+            _ => None,
+        };
+        let (w, _) = libfont_client::measure(*font_id, font_size.face(), shaped.as_deref().unwrap_or(prefix));
         let mut w = w as i32;
         if *scale_x_percent != 100 {
             w = w * *scale_x_percent / 100;

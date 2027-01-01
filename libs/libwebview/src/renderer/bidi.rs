@@ -9,12 +9,28 @@ pub(super) struct Visual {
     // Source byte index for each displayed character. Mirrored punctuation
     // need not have the same encoded length as its logical counterpart.
     source: Vec<usize>,
+    // Keep visual byte boundaries for selection. Only the font engine
+    // receives Arabic words in logical order for contextual shaping.
+    pub paint: Option<String>,
     // Optional (x offset, color) per character for background-clip: text.
     // Keeping one command lets selection use the mapping above.
     pub gradient: Vec<(i32, u32)>,
 }
 
 impl Visual {
+    /// A visual boundary need not be a UTF-8 boundary in the shaped word.
+    pub fn measure_prefix(&self, end: usize) -> alloc::borrow::Cow<'_, str> {
+        use alloc::borrow::Cow;
+        let prefix = &self.text[..end];
+        if let Some(paint) = &self.paint {
+            if end == self.text.len() { return Cow::Borrowed(paint); }
+            if let Some(part) = paint_order(prefix, &self.source) {
+                return Cow::Owned(part);
+            }
+        }
+        Cow::Borrowed(prefix)
+    }
+
     pub fn copy(&self, logical: &str, start: usize, end: usize) -> String {
         if start == 0 && end == self.text.len() {
             return String::from(logical);
@@ -35,6 +51,25 @@ impl Visual {
 
 pub(super) fn shown<'a>(logical: &'a str, visual: Option<&'a Visual>) -> &'a str {
     visual.map_or(logical, |v| v.text.as_str())
+}
+
+fn paint_order(text: &str, source: &[usize]) -> Option<String> {
+    let mut result = None;
+    let mut chars = text.char_indices().zip(source).peekable();
+    while let Some(((start, ch), &offset)) = chars.next() {
+        if !libfont_client::shapes_arabic(ch) { continue; }
+        let mut word = alloc::vec![(offset, ch)];
+        while let Some(((_, c), &at)) = chars.next_if(|((_, c), _)| libfont_client::shapes_arabic(*c)) {
+            word.push((at, c));
+        }
+        if !word.is_sorted() {
+            word.sort_unstable_by_key(|&(at, _)| at);
+            let end = chars.peek().map_or(text.len(), |((i, _), _)| *i);
+            let out = result.get_or_insert_with(|| String::from(text));
+            out.replace_range(start..end, &word.iter().map(|&(_, c)| c).collect::<String>());
+        }
+    }
+    result
 }
 
 pub(super) fn visual(text: &str, rtl: bool) -> Option<Box<Visual>> {
@@ -82,6 +117,7 @@ pub(super) fn visual(text: &str, rtl: bool) -> Option<Box<Visual>> {
         return None;
     }
     Some(Box::new(Visual {
+        paint: paint_order(&result, &source),
         text: result,
         source,
         gradient: Vec::new(),
@@ -91,6 +127,19 @@ pub(super) fn visual(text: &str, rtl: bool) -> Option<Box<Visual>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arabic_words_are_shaped_without_reordering_their_neighbours() {
+        let logical = "سَلَام 123 אב";
+        let v = visual(logical, true).unwrap();
+        assert_eq!(v.paint.as_deref(), Some("בא 123 سَلَام"));
+        assert_eq!(v.copy(logical, 0, v.text.len()), logical);
+        let v = visual("123 لا", true).unwrap();
+        assert_eq!(v.text, "ال 123");
+        assert_eq!(v.measure_prefix("ال ".len()), "لا ");
+        assert_eq!(v.measure_prefix(v.text.len()), "لا 123");
+        assert!(visual("אב 123", true).unwrap().paint.is_none());
+    }
 
     #[test]
     fn rtl_letters_without_explicit_direction() {
