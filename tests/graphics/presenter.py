@@ -64,7 +64,7 @@ def main():
         # The copy is written ten seconds after a change at the latest.
         time.sleep(12)
         if args.crash:
-            guest.key("ctrl-alt-t")
+            guest.open_terminal()
             shot("10-terminal", 3)
             guest.enter("ls -l /Users/*/.config/anypresenter/unsaved")
             guest.enter("kill -9 $(ps | grep -i anypresenter | head -1 | awk '{print $1}')")
