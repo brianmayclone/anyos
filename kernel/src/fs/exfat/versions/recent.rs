@@ -46,11 +46,17 @@ impl ExFatFs {
         }
         let set = old.set().to_vec();
         let chain = (first, old.found.contiguous, old.found.data_length);
-        let version = self.keeping(true, |fs| fs.begin_version(&set, chain, false));
-        let mark = version.as_ref().map_or(mark_of(&set), |version| version.mark());
-        if mark.0 == 0 {
-            return Ok(false);
+        let mut version = self.keeping(true, |fs| fs.begin_version(&set, chain, false));
+        // Within one edit only the history goes over. Here a record tells as
+        // well whose it is if the power fails before the old name is gone.
+        let history = mark_of(&set).0;
+        let only_history = version.is_none();
+        if only_history && history != 0 {
+            let newest = self.versions.index.newest(history).map(|(number, _)| number);
+            version = newest.and_then(|number| self.record_version((history, number), &set, chain));
         }
+        let Some(version) = version else { return Ok(false) };
+        let mark = if only_history { mark_of(&set) } else { version.mark() };
         let marked = self.edit_entry(from.0, &from.1, |set| {
             set_mark(set, mark);
             Ok(())
@@ -63,14 +69,18 @@ impl ExFatFs {
             self.changed(&[folder], cleared)
         });
         if let Err(e) = cleared {
-            self.cancel_version(version);
+            let back = self.edit_entry(from.0, &from.1, |set| {
+                set_mark(set, (0, 0));
+                Ok(())
+            });
+            // Otherwise the next mount needs it.
+            if back.is_ok() {
+                self.cancel_version(Some(version));
+            }
             return Err(e);
         }
         self.dir_cache_remove(folder, name);
-        match version {
-            Some(version) => self.finish_version(version),
-            None => self.free_chain(chain.0, chain.1, chain.2)?,
-        }
+        if only_history { self.release_ticket(version) } else { self.finish_version(version) }
         Ok(true)
     }
 }

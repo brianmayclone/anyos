@@ -2,7 +2,7 @@
 //! copied before the first change. This goes in parts, and the volume is free
 //! for others between them. The caller makes sure that the file stays as it is
 //! meanwhile.
-use super::{index::Version, pending, *};
+use super::{hand_over::{is_complete, owner_of}, index::Version, pending, *};
 
 /// Larger files have no version when they are changed inside.
 const LARGEST: u64 = 64 << 20;
@@ -10,6 +10,8 @@ const PART: usize = 1 << 20;
 
 pub(crate) struct Job {
     id: Id,
+    /// What it takes the place of
+    instead: Option<Id>,
     folder: u32,
     name: String,
     set: Vec<u8>,
@@ -31,11 +33,11 @@ impl ExFatFs {
             return None;
         }
         let set = self.place(folder, name).ok()?.set().to_vec();
-        if u16::from_le_bytes([set[4], set[5]]) & !u16::from(DOS_MASK) != 0 {
+        if u16::from_le_bytes([set[4], set[5]]) & !u16::from(DOS_MASK) != 0 || !is_complete(&set) {
             return None;
         }
-        let (id, _) = self.keeping(true, |fs| fs.next_version(mark_of(&set), size, false))?;
-        Some(Job { id, folder, name: String::from(name), set, from: inode, size, to: 0, done: 0 })
+        let (id, instead) = self.keeping(true, |fs| fs.next_version(mark_of(&set), owner_of(&set), size, false))?;
+        Some(Job { id, instead, folder, name: String::from(name), set, from: inode, size, to: 0, done: 0 })
     }
 
     /// Returns whether all is copied.
@@ -77,8 +79,8 @@ impl ExFatFs {
             set_mark(set, (job.id.0, job.id.1 as u16));
             Ok(())
         });
-        if marked.is_err() {
-            self.remove_version(job.id);
+        if let Some(id) = if marked.is_ok() { job.instead } else { Some(job.id) } {
+            self.remove_version(id);
         }
         marked
     }

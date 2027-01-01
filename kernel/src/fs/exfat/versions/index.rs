@@ -163,7 +163,7 @@ impl Index {
 
     /// When the last version was made
     pub(crate) fn latest(&self) -> u64 {
-        self.owners.values().filter_map(|owner| owner.by_age.last()).map(|&(saved, _)| saved.into()).max().unwrap_or(0)
+        self.versions.values().map(|version| version.saved.into()).max().unwrap_or(0)
     }
 
     /// What `policy` does not keep, with its time
@@ -181,6 +181,19 @@ impl Index {
             found.extend(file.drain(..).filter(|&(saved, id)| !thinning.keep(saved.into()) && !self.is_pinned(id)));
         }
         found
+    }
+
+    /// The oldest version of a file that can be removed
+    pub(crate) fn oldest_of(&self, history: u32) -> Option<Id> {
+        self.of(history).map(|(number, _)| (history, number)).find(|&id| !self.is_pinned(id))
+    }
+
+    pub(crate) fn oldest_by(&self, user: u16) -> Option<Id> {
+        self.owners.get(&user)?.by_age.first().map(|&(_, id)| id)
+    }
+
+    pub(crate) fn count_by(&self, user: u16) -> usize {
+        self.owners.get(&user).map_or(0, |owner| owner.by_age.len())
     }
 
     /// Clusters of all versions

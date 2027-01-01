@@ -35,6 +35,8 @@ impl ExFatFs {
                 Err(e) => return Err(e),
             }
             self.hide_store()?;
+            // A change must not rely on records that nobody finds.
+            self.link_barrier()?;
             self.load_versions()?;
         }
         self.versions.enabled = self.versions.records.is_some();

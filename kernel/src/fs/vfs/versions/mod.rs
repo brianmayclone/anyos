@@ -21,7 +21,7 @@ struct Found {
     /// On the disk, whatever the caller calls it
     path: String,
     history: u32,
-    owner: u16,
+    owner: (u16, u16),
     mode: u16,
 }
 
@@ -56,7 +56,7 @@ fn find(path: &str, change: bool) -> Result<Found, FsError> {
         entry.check_open_access(if change { PERM_READ | PERM_MODIFY } else { PERM_READ })?;
         let folder = resolve_exfat_path(&fs, parent, true)?;
         let history = fs.history_of(crate::fs::exfat::decode_inode(folder.inode).0, name)?;
-        (history, entry.uid, entry.mode)
+        (history, (entry.uid, entry.gid), entry.mode)
     };
     Ok(Found { driver, mount, path: String::from(path), history: found.0, owner: found.1, mode: found.2 })
 }

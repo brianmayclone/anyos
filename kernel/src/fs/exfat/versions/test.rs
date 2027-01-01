@@ -386,14 +386,14 @@ fn restoring_keeps_also_what_is_young() {
     save_by_rename(&mut fs, root, "a", &content(1, 1), 5);
     save_by_rename(&mut fs, root, "a", &content(1, 2), 5);
     assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0)], "one edit");
-    let must = Must { history: history(&fs, root, "a"), owner: 5, mode: 0xF11 };
+    let must = Must { history: history(&fs, root, "a"), owner: (5, 5), mode: 0xF11 };
     let restore = |fs: &mut ExFatFs, must| {
         fs.restoring(1, Some(must));
         fs.rename_over(1, false, |fs| fs.rename_entry(root, "copy", root, "a"))
     };
     create(&mut fs, root, "copy", &content(1, 0), 5);
     // Another file or other rights than those that were checked
-    for wrong in [Must { history: must.history + 1, ..must }, Must { mode: 0xFFF, ..must }, Must { owner: 6, ..must }] {
+    for wrong in [Must { history: must.history + 1, ..must }, Must { mode: 0xFFF, ..must }, Must { owner: (6, 5), ..must }, Must { owner: (5, 6), ..must }] {
         assert!(matches!(restore(&mut fs, wrong), Err(FsError::PermissionDenied)));
     }
     // Without a place for the record the file stays as it is.
@@ -679,7 +679,7 @@ fn a_deleted_backup_becomes_a_version_of_the_new_file() {
 
 #[test]
 fn a_loss_of_power_while_a_backup_is_deleted_harms_nothing() {
-    let mut count = 0;
+    let (mut count, mut left) = (0, 0);
     for seed in 1..60u64 {
         let (id, mut fs) = new_volume(1500, seed);
         let root = fs.root_cluster;
@@ -688,7 +688,7 @@ fn a_loss_of_power_while_a_backup_is_deleted_harms_nothing() {
         settle(&mut fs);
         disk(id).as_mut().unwrap().cut_every = 2;
         for number in 1..4 {
-            wait(100);
+            wait(if number == 2 { 1 } else { 100 });
             save_with_backup(&mut fs, root, "a", &content(1, number), 5);
             if seed % 2 == 0 { host_disk::pass(id); } else { fs.link_barrier().unwrap(); }
         }
@@ -712,9 +712,23 @@ fn a_loss_of_power_while_a_backup_is_deleted_harms_nothing() {
                 assert!(newest.is_some(), "{context}: no content is left");
                 settle(&mut fs);
             }
+            // Whoever clears away what is left keeps the versions of the file.
+            let both = [fs.place(root, "a"), fs.place(root, "backup~")].map(|place| place.map(|place| place.found.first_cluster).unwrap_or(0));
+            if both[0] >= 2 && both[1] >= 2 && both[0] != both[1] && history(&fs, root, "a") != 0 {
+                let before = versions(&fs, root, "a").unwrap();
+                fs.delete_file(root, "backup~").unwrap();
+                settle(&mut fs);
+                assert_eq!(versions(&fs, root, "a").unwrap(), before, "seed {seed}, cut {at}");
+                left += 1;
+            }
             count += 1;
             host_disk::detach(id);
         }
     }
-    assert!(count > 200);
+    assert!(count > 200 && left > 0);
 }
+
+#[path = "fault_test.rs"]
+mod fault_test;
+#[path = "limit_test.rs"]
+mod limit_test;

@@ -18,7 +18,10 @@ pub(super) struct Waiting {
     /// The pass that takes the change of the file
     pass: u64,
     /// The pass that takes the entry of the version
-    entered: Option<u64>,
+    pub(super) entered: Option<u64>,
+    /// No version: the chain is released when the medium has the change. The
+    /// number belongs to another one.
+    only_chain: bool,
 }
 
 /// A record is written, but the file still has the chain.
@@ -54,10 +57,20 @@ pub(in crate::fs::exfat) fn set_mark(set: &mut [u8], (history, last): Mark) {
 
 /// Everything on the volume that has an entry
 struct Names {
-    /// First clusters
-    owned: BTreeSet<u32>,
-    /// The latest mark of each history
-    marks: BTreeMap<u32, u16>,
+    /// First clusters, and where the entry is for those that were asked for
+    owned: BTreeMap<u32, Option<(u32, String)>>,
+    /// The latest mark of each history, and how many files have it
+    marks: BTreeMap<u32, (u16, u32)>,
+}
+
+pub(super) fn owner_of(set: &[u8]) -> u16 {
+    u16::from_le_bytes([set[6], set[7]])
+}
+
+/// Other systems can leave the end of a file as it was on the disk, and store
+/// how much was written. A version would show what was there before.
+pub(super) fn is_complete(set: &[u8]) -> bool {
+    set[40..48] == set[56..64]
 }
 
 impl ExFatFs {
@@ -71,11 +84,11 @@ impl ExFatFs {
     ) -> Option<Ticket> {
         let attributes = u16::from_le_bytes([set[4], set[5]]);
         if first < 2 || attributes & !u16::from(DOS_MASK) != 0
-            || self.pinned_swap.contains(&first) || self.is_unwritten(first)
+            || self.pinned_swap.contains(&first) || self.is_unwritten(first) || !is_complete(set)
         {
             return None;
         }
-        let (id, spare) = self.next_version(mark_of(set), size, emptied)?;
+        let (id, spare) = self.next_version(mark_of(set), owner_of(set), size, emptied)?;
         let ticket = self.record_version(id, set, chain)?;
         if let Some(spare) = spare {
             self.remove_version(spare);
@@ -85,10 +98,12 @@ impl ExFatFs {
 
     /// Whether a change makes a version of a file with this mark, which one,
     /// and which one it replaces
-    pub(super) fn next_version(&mut self, (known, last): Mark, size: u64, emptied: bool) -> Option<(Id, Option<Id>)> {
+    pub(super) fn next_version(&mut self, (known, last): Mark, user: u16, size: u64, emptied: bool) -> Option<(Id, Option<Id>)> {
         let Settings { merge_seconds, largest_file } = self.versions.settings;
         let must = self.versions.must.is_some();
-        if !must && (!self.versions.keep || !self.versions.enabled || size > largest_file) || size == 0 {
+        if !must && (!self.versions.keep || !self.versions.enabled || size > largest_file) || size == 0
+            || !self.versions.stale.is_empty()
+        {
             return None;
         }
         let now = timestamps::changed_now(false).mtime?.0;
@@ -101,7 +116,17 @@ impl ExFatFs {
         if young.is_some() && !emptied {
             return None;
         }
+        let index = &self.versions.index;
+        let limits = &self.versions.limits;
         let spare = young.filter(|&(_, saved)| before.is_some_and(|(_, earlier)| same_edit(saved, earlier)));
+        let mut instead = spare.map(|(number, _)| (known, number));
+        if instead.is_none() && known != 0 && index.of(known).count() >= limits.file {
+            instead = Some(index.oldest_of(known)?);
+        }
+        // Everybody makes room with their own versions.
+        if instead.is_none() && (index.len() >= limits.volume || index.count_by(user) >= limits.user) {
+            instead = Some(index.oldest_by(user)?);
+        }
         let id = match newest {
             // A later number can belong to a file that somebody has open.
             Some((number, _)) => (known, number.checked_add(1 + u32::from(last.wrapping_sub(number as u16)) % (1 << 15))?),
@@ -109,17 +134,20 @@ impl ExFatFs {
             None if known != 0 => (known, u32::from(last) + 1),
             None => (self.new_history()?, 1),
         };
-        Some((id, spare.map(|(number, _)| (known, number))))
+        Some((id, instead))
     }
 
     pub(super) fn record_version(&mut self, id: Id, set: &[u8], chain @ (first, contiguous, size): (u32, bool, u64)) -> Option<Ticket> {
+        if !self.versions.stale.is_empty() {
+            return None;
+        }
         let now = timestamps::changed_now(false).mtime?.0;
         let clusters = self.chain_count(first, contiguous, size);
         let version = Version { clusters, ..pending::describe(set, chain, now) };
         let file = set[..32].try_into().ok()?;
         // Without a record the file is saved all the same.
         let slot = self.write_record(&Record { id, version, file }).ok()??;
-        Some(Ticket(Waiting { id, version, file, slot, pass: 0, entered: None }))
+        Some(Ticket(Waiting { id, version, file, slot, pass: 0, entered: None, only_chain: false }))
     }
 
     /// A file keeps its number when its versions have expired, and nobody can
@@ -143,10 +171,21 @@ impl ExFatFs {
         self.metadata_dirty = true;
     }
 
+    /// The same for a chain that becomes no version. Its record tells whose it
+    /// is until the medium has the change.
+    pub(super) fn release_ticket(&mut self, Ticket(waiting): Ticket) {
+        let pass = passes::next(self.device_id as u8);
+        self.versions.waiting.push_back(Waiting { pass, only_chain: true, ..waiting });
+        self.metadata_dirty = true;
+    }
+
     /// The change failed and the file keeps its chain.
     pub(in crate::fs::exfat) fn cancel_version(&mut self, ticket: Option<Ticket>) {
         if let Some(Ticket(waiting)) = ticket {
-            let _ = self.clear_record(waiting.slot);
+            if self.clear_record(waiting.slot).is_err() {
+                self.versions.stale.push(waiting.slot);
+                self.metadata_dirty = true;
+            }
         }
     }
 
@@ -157,12 +196,12 @@ impl ExFatFs {
     ) -> Result<Option<Ticket>, FsError> {
         let field = |at: usize| u16::from_le_bytes([before[at], before[at + 1]]);
         if let Some(must) = self.versions.must {
-            let now = Must { history: mark_of(before).0, owner: field(6), mode: field(10) };
+            let now = Must { history: mark_of(before).0, owner: (field(6), field(8)), mode: field(10) };
             // A large file that somebody has open has no history in its name.
             if old.link().is_some() {
                 return Err(FsError::Busy);
             }
-            if now != must || set[6..8] != before[6..8] {
+            if now != must || set[6..10] != before[6..10] {
                 return Err(FsError::PermissionDenied);
             }
         }
@@ -244,6 +283,7 @@ impl ExFatFs {
 
     /// Part of every flush of the metadata. Waits for nothing.
     pub(in crate::fs::exfat) fn settle_versions(&mut self) {
+        self.clear_stale();
         if !self.versions_unsettled() || core::mem::replace(&mut self.versions.busy, true) {
             return;
         }
@@ -254,6 +294,10 @@ impl ExFatFs {
             steps -= usize::from(ready);
             match waiting.entered {
                 _ if !ready => {}
+                _ if waiting.only_chain => {
+                    self.release_unnamed(&waiting);
+                    continue;
+                }
                 Some(_) => match self.clear_record(waiting.slot) {
                     Ok(()) => continue,
                     Err(_) => steps = 0,
@@ -268,6 +312,9 @@ impl ExFatFs {
                         self.versions.index.remove(waiting.id);
                         continue;
                     }
+                    // The record keeps it until there is room for an entry, and
+                    // whoever needs its clusters still gets them.
+                    Err(FsError::NoSpace) => steps = 0,
                     Err(_) => {
                         self.versions.index.remove(waiting.id);
                         self.release_unnamed(&waiting);
@@ -302,7 +349,7 @@ impl ExFatFs {
     pub(crate) fn remove_version(&mut self, id: Id) {
         // One that is open goes when it is closed.
         let Some(version) = self.versions.index.remove(id) else { return };
-        let at = self.versions.waiting.iter().position(|waiting| waiting.id == id);
+        let at = self.versions.waiting.iter().position(|waiting| waiting.id == id && !waiting.only_chain);
         let waiting = at.and_then(|at| self.versions.waiting.remove(at));
         let named = waiting.as_ref().is_none_or(|waiting| waiting.entered.is_some());
         match if named { self.leave_version(id) } else { Ok(()) } {
@@ -338,16 +385,26 @@ impl ExFatFs {
             if names.is_none() {
                 names = Some(self.all_names()?);
             }
-            let Some(Names { owned, marks }) = &names else { return Err(FsError::IoError) };
+            let Some(Names { owned, marks }) = &mut names else { return Err(FsError::IoError) };
             // Chains of changes that never arrived stay in use. They can be
             // incomplete and lead into those of other files.
-            let arrived = marks.get(&id.0).is_some_and(|last| last.wrapping_sub(id.1 as u16) as i16 >= 0);
-            if !arrived || owned.contains(&version.first) || !self.is_intact(&version) || self.versions.index.get(id).is_some() {
+            let mark = marks.get_mut(&id.0);
+            let arrived = mark.as_ref().is_some_and(|(last, _)| last.wrapping_sub(id.1 as u16) as i16 >= 0);
+            if let (Some((_, files)), Some(Some((folder, name)))) = (mark.filter(|(_, files)| *files > 1), owned.get(&version.first)) {
+                // See `delete_renamed`: the new file has the history already.
+                self.edit_entry(*folder, name, |set| {
+                    set_mark(set, (0, 0));
+                    Ok(())
+                })?;
+                *files -= 1;
+                self.link_barrier()?;
+            }
+            if !arrived || owned.contains_key(&version.first) || !self.is_intact(&version) || self.versions.index.get(id).is_some() {
                 self.clear_record(slot)?;
                 continue;
             }
             self.versions.index.add(id, version);
-            self.versions.waiting.push_back(Waiting { id, version, file, slot, pass: 0, entered: None });
+            self.versions.waiting.push_back(Waiting { id, version, file, slot, pass: 0, entered: None, only_chain: false });
         }
         self.show_free();
         self.metadata_dirty = true;
@@ -355,23 +412,31 @@ impl ExFatFs {
     }
 
     fn all_names(&self) -> Result<Names, FsError> {
-        let mut found = BTreeSet::from([self.root_cluster]);
-        let mut marks: BTreeMap<u32, u16> = BTreeMap::new();
+        let records = self.versions.records.as_ref();
+        let asked: BTreeSet<u32> = records.map_or(BTreeSet::new(), |records| {
+            records.live().into_iter().filter_map(|slot| records.get(slot)).map(|record| record.version.first).collect()
+        });
+        let mut owned = BTreeMap::from([(self.root_cluster, None)]);
+        let mut marks: BTreeMap<u32, (u16, u32)> = BTreeMap::new();
         let mut folders = vec![self.root_cluster];
         while let Some(folder) = folders.pop() {
             links::each_entry(&self.read_dir_raw(folder)?, |_, set, attributes, first| {
                 let (history, last) = mark_of(set);
                 if history != 0 {
                     // A rename can have left two names.
-                    let newest = marks.entry(history).or_insert(last);
+                    let (newest, files) = marks.entry(history).or_insert((last, 0));
                     if last.wrapping_sub(*newest) as i16 > 0 { *newest = last; }
+                    *files += 1;
                 }
-                if first >= 2 && found.insert(first) && attributes & ATTR_DIRECTORY != 0 {
-                    folders.push(first);
+                if first >= 2 && !owned.contains_key(&first) {
+                    let name = || Self::utf16_name_to_string(&Self::collect_name(set, 0, set[1], set[35] as usize));
+                    let place = asked.contains(&first).then(name).flatten().map(|name| (folder, name));
+                    owned.insert(first, place);
+                    if attributes & ATTR_DIRECTORY != 0 { folders.push(first); }
                 }
             });
         }
-        Ok(Names { owned: found, marks })
+        Ok(Names { owned, marks })
     }
 
     fn is_intact(&self, version: &Version) -> bool {

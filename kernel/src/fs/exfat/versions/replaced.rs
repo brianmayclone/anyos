@@ -2,7 +2,7 @@
 //! `move_to_store` made them objects without a name of their own. They become
 //! versions after the last close. This is only known in memory: after a loss
 //! of power meanwhile, that one version is missing.
-use super::{hand_over::Ticket, *};
+use super::{hand_over::{is_complete, owner_of, Ticket}, *};
 
 pub(super) struct Moved {
     mark: Mark,
@@ -14,8 +14,8 @@ pub(super) struct Moved {
 impl ExFatFs {
     /// The file with this entry set is an object now.
     pub(in crate::fs::exfat) fn history_moved(&mut self, object: u32, set: &[u8]) {
-        if self.versions.enabled {
-            let owner = u16::from_le_bytes([set[6], set[7]]);
+        if self.versions.enabled && is_complete(set) {
+            let owner = owner_of(set);
             self.versions.moved.insert(object, Moved { mark: mark_of(set), owner, version: None });
         }
     }
@@ -31,7 +31,11 @@ impl ExFatFs {
             return;
         }
         let size = self.object(object).map_or(0, |file| file.data_length);
-        let version = self.next_version(mark, size, false).map(|(id, _)| id);
+        let next = self.next_version(mark, owner, size, false);
+        if let Some(instead) = next.and_then(|(_, instead)| instead) {
+            self.remove_version(instead);
+        }
+        let version = next.map(|(id, _)| id);
         let mark = version.map_or(mark, |id| (id.0, id.1 as u16));
         if let Some(moved) = self.versions.moved.get_mut(&object) {
             moved.version = version;

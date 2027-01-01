@@ -117,7 +117,11 @@ impl ExFatFs {
         data[40..72].copy_from_slice(file);
         let sum = checksum(&data[..124]);
         data[124..].copy_from_slice(&sum.to_le_bytes());
-        self.store_record(slot, &data)?;
+        if let Err(e) = self.store_record(slot, &data) {
+            // It can be on the medium or not.
+            self.versions.stale.push(slot);
+            return Err(e);
+        }
         Ok(Some(slot))
     }
 
@@ -137,6 +141,13 @@ impl ExFatFs {
         Ok(next)
     }
 
+    pub(super) fn clear_stale(&mut self) {
+        while let Some(&slot) = self.versions.stale.last() {
+            if self.clear_record(slot).is_err() { break; }
+            self.versions.stale.pop();
+        }
+    }
+
     pub(super) fn clear_record(&mut self, slot: usize) -> Result<(), FsError> {
         self.store_record(slot, &[0; RECORD])
     }
@@ -144,11 +155,17 @@ impl ExFatFs {
     fn store_record(&mut self, slot: usize, data: &[u8; RECORD]) -> Result<(), FsError> {
         let per_cluster = self.sectors_per_cluster() as usize;
         let records = self.versions.records.as_mut().ok_or(FsError::IoError)?;
-        records.image[slot * RECORD..][..RECORD].copy_from_slice(data);
+        let at = slot * RECORD;
         let sector = slot * RECORD / 512;
         let lba = records.places[sector / per_cluster] + (sector % per_cluster) as u32;
         let mut copy = [0; 512];
         copy.copy_from_slice(&records.image[sector * 512..][..512]);
-        self.write_sectors(lba, 1, &copy)
+        copy[at % 512..][..RECORD].copy_from_slice(data);
+        self.write_sectors(lba, 1, &copy)?;
+        // After an error the place stays in use.
+        if let Some(records) = self.versions.records.as_mut() {
+            records.image[at..][..RECORD].copy_from_slice(data);
+        }
+        Ok(())
     }
 }

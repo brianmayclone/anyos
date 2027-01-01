@@ -30,8 +30,8 @@ the changed entry. Versions use the same queue:
 No extra flush is needed, except when a folder of the store grows. Power loss before 2: old file. After 2: new file. A mount that finds records walks the
 volume once, as `recover_links` does. A record counts only if the entry of the file already has its number or a later one: otherwise the change never
 arrived, and its chain may be incomplete. Then the version is added, unless an entry still owns the chain. Two entries never own one chain, and no version of a
-change that arrived is lost. Clusters of changes that never arrived can stay marked as used, as with new files today. If step 3 fails without an unclear write, the chain is freed; after an unclear one it
-stays used until the entry is known to be absent. A version whose entry cannot be removed stays listed, but counts as used. Step 3 never reclaims space for itself, and never runs inside `make_room`. Saving never fails
+change that arrived is lost. Clusters of changes that never arrived can stay marked as used, as with new files today. If step 3 finds no room, the record keeps the chain and it is tried again. If it fails otherwise without an unclear write, the chain is freed; after an unclear one it
+stays used until the entry is known to be absent. A record that could not be written or cleared keeps its place, and until it is cleared no change makes a version. A version whose entry cannot be removed stays listed, but counts as used. Step 3 never reclaims space for itself, and never runs inside `make_room`. Saving never fails
 because of a version. Chains in this queue are counted on their own, not as `freed`.
 
 The raw medium is valid after every cut, without a repair: that is why the version entry never comes first. The promise "old or new" holds for
@@ -50,7 +50,7 @@ is full or has an error: saving goes on as without versions.
 | Delete | The history goes too. The trash is a rename and keeps it |
 
 `write_detached` makes the copy while it holds the gate of the file, after `settle_overwriters` and before it gives the gate up for a
-direct overwrite. It copies in parts of 1 MiB and leaves the volume to others between them. No version is given up for it, and without twice the room there is
+direct overwrite. Shared mappings of files are written back through it as well; each time the file is opened anew, so there the 60 seconds limit the copies. It copies in parts of 1 MiB and leaves the volume to others between them. No version is given up for it, and without twice the room there is
 no copy. It gets its entry after its data, so it needs no flush and no record: without the entry there is no version. Power loss during the edit itself can
 find the file partly changed and the copy missing, as today. Chains of swap files (`pinned_swap`, `unwritten`) are never handed over.
 
@@ -59,14 +59,14 @@ files that programs change inside are nearly all databases and disks, which are 
 
 Many programs save as: rename `a` to `a~`, create `a`, delete `a~`. For 15 seconds the volume remembers that `a` became `a~`. The history stays with `a~`. Only
 if `a~` is deleted in that time and there is a new `a` **of the same owner**, the old chain becomes a version of `a`, which takes the history over. A flush
-makes sure that the new `a` is on the medium before `a~` goes; without versions both can be missing after a loss of power. Any other deletion is final.
+makes sure that the new `a` is on the medium before `a~` goes; without versions both can be missing after a loss of power. If the power fails in between, both names have the history; the record tells the next mount to take it from `a~`. Any other deletion is final.
 
 ## Space
 
 `free_clusters` stays the real number and decides about allocation. `free_clusters_shared` and `fs_stats` report it **plus all
 clusters that can be reclaimed**, so every layer shows versions as free space. They count for no folder and no user.
 
-- `alloc_cluster`, `alloc_clusters` and `truncate_open_file_to` ask `ensure_free(n)` before they look at `free_clusters`. It runs under the volume lock that the caller holds, takes no other lock of the VFS and
+- `alloc_cluster`, `alloc_clusters` and `truncate_open_file_to` ask `ensure_free(n)` before they look at `free_clusters`, and a write asks for all it needs at once, so one that cannot fit costs no version. It runs under the volume lock that the caller holds, takes no other lock of the VFS and
   never allocates itself (the store drops a version rather than reclaim for it).
 - It removes the oldest versions first, beginning with the user whose versions take the most, so nobody can push out those of others. It works in batches of what is missing, at least 256 MiB, then one `make_room`, and looks at the real number again until it is enough or nothing is left. Clusters are given out only
   after the medium has forgotten the entry. Only then `NoSpace`.
@@ -77,9 +77,9 @@ clusters that can be reclaimed**, so every layer shows versions as free space. T
 ## What is kept
 
 One version per edit: none if the newest is younger than 60 seconds. Then all for an hour, one per hour for a day, one per day for 30
-days. At most 100 per file, 10 % of the volume in total, files up to 1 GiB. Scope: system volume, below `/Users`. Left out: names that
+days. At most 100 per file, 50,000 per user and 100,000 per volume, since all are in memory: a new one takes the place of the oldest of the same file or user, and without one there is no new version. At most 10 % of the volume in total, files up to 1 GiB. Scope: system volume, below `/Users`. Left out: names that
 start with a dot or `~`, `Library`, `AppData`, `node_modules`, `target`; temporary, log, database and virtual disk
-files by extension; everything in a `protected::scope`; files with several names; swap. The clock can be wrong: each hour
+files by extension; everything in a `protected::scope`; files with several names; swap; files that another system has not written to their end, because a version would show what was on the disk before. The clock can be wrong: each hour
 at most 1/64 of all versions (or 16) goes by age, none for an hour after a jump, and none while the newest version is from the future. Values: `kernel/versions/*` in confd, set by `init`, off by default. The VFS decides by
 path and passes the answer down, the file system knows no paths of users.
 

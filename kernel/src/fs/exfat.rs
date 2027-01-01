@@ -3160,6 +3160,7 @@ impl ExFatFs {
         }
 
         let cs = self.cluster_size();
+        self.ensure_write(start_cluster, old_size, offset.saturating_add(data.len() as u64))?;
         let projected_size = old_size.saturating_add(data.len() as u64);
         let append_prealloc = offset == old_size
             && (data.len() >= APPEND_PREALLOC_MIN_BYTES

@@ -22,6 +22,19 @@ impl ExFatFs {
         result
     }
 
+    /// Before a write up to `end`, all or nothing: one that cannot fit must not
+    /// cost versions.
+    pub(in crate::fs::exfat) fn ensure_write(&mut self, first: u32, size: u64, end: u64) -> Result<(), FsError> {
+        let cluster = u64::from(self.cluster_size());
+        let wanted = end.div_ceil(cluster);
+        if wanted.saturating_sub(size.div_ceil(cluster)) <= u64::from(self.free_clusters) {
+            return Ok(());
+        }
+        // Some can have been allocated in advance.
+        let there = if first < 2 { 0 } else { self.chain_count(first, false, size) };
+        self.ensure_free(wanted.saturating_sub(u64::from(there)))
+    }
+
     #[cold]
     fn reclaim_versions(&mut self, needed: u64) -> Result<(), FsError> {
         let batch = BATCH_BYTES.div_ceil(u64::from(self.cluster_size()));

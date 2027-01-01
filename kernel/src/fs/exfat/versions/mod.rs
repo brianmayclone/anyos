@@ -38,8 +38,16 @@ pub(crate) struct Settings {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Must {
     pub(crate) history: u32,
-    pub(crate) owner: u16,
+    /// User and group
+    pub(crate) owner: (u16, u16),
     pub(crate) mode: u16,
+}
+
+/// The most versions. All of them are in memory.
+struct Limits {
+    file: usize,
+    user: usize,
+    volume: usize,
 }
 
 pub(super) struct Versions {
@@ -52,8 +60,12 @@ pub(super) struct Versions {
     restoring: BTreeMap<u32, Must>,
     busy: bool,
     settings: Settings,
+    limits: Limits,
     folders: Vec<u32>,
     records: Option<pending::Records>,
+    /// Places in there that still have to be cleared. Until then no change
+    /// makes a version: its number could be the one in such a record.
+    stale: Vec<usize>,
     index: index::Index,
     /// The next new history, and the first that is not reserved on the medium
     histories: (u32, u32),
@@ -80,8 +92,10 @@ impl Versions {
             restoring: BTreeMap::new(),
             busy: false,
             settings: Settings { merge_seconds: 60, largest_file: 1 << 30 },
+            limits: Limits { file: 100, user: 50_000, volume: 100_000 },
             folders: Vec::new(),
             records: None,
+            stale: Vec::new(),
             index: Default::default(),
             histories: (0, 0),
             waiting: VecDeque::new(),
