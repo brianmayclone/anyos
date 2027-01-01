@@ -261,6 +261,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a strong card for 3D, puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains and blue shade there. (#2303)
 - The edges of snow are round. (#2303)
 - With a strong card for 3D, sunbeams fall through leaves and dust, clouds cast shadows that wander over the land, shadows are dark right below feet, stones and blades of grass and get softer further away, and the air trembles over hot sand. Leaves tumble out of the trees and glow when the sun stands behind them, the wind carries sand over the dunes, embers rise from fires, and dust lights up in the sun. Settings have a page "Effects" where each can be switched off, and a card that falls below 50 pictures per second gets less of it by itself. Nothing changes on weaker devices and in the browser. (#2303)
+- With a strong card for 3D, trunks have real bark: deep furrows on oaks, scales on spruces, moss on the shady side and pale lichen. (#2303)
 - Heads, wings and tails of animals no longer stick in walls. (#2303)
 - The dial of the radiation counter shows only while the counter is in the hand or measures something. (#2303)
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
