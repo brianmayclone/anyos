@@ -62,6 +62,9 @@ pub fn next(world: &World) -> Option<(usize, &'static Goal)> {
 pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
     let b = world.building(n)?;
     let s = b.kind.spec();
+    if world.fusion_locked(n) {
+        return Some(("Zwangsabschaltung", None));
+    }
     if !b.on {
         return Some(("Abgeschaltet", None));
     }

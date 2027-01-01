@@ -23,7 +23,7 @@ impl Draw<'_> {
             let a = Area::new(x - r, y - r, 2.0 * r, 2.0 * r);
             let (icon, color) = if w.repair_busy(n) { ("+", GREEN) }
                 else if w.forecast_damage(n) > 0 { ("!", GOLD) }
-                else if w.condition(n) < 40 { ("!", RED) } else { ("%", PALE) };
+                else if w.condition(n) < 40 || w.fusion_locked(n) { ("!", RED) } else { ("%", PALE) };
             self.p.dot([x, y], r + 2.0 * k, color);
             self.p.dot([x, y], r, [0.08, 0.07, 0.06, 1.0]);
             self.centered(Font::Text, a, color, icon);
@@ -96,7 +96,7 @@ impl Draw<'_> {
             let title = say!("{} ({}, {})", w.repair_label(id), px, py);
             self.button(Area::new(x, row, 258.0*k, line-6.0*k), Act::Open(Window::Maintenance(id)), id == n, &title);
             let health = w.condition(id);
-            self.text(Font::Text, x+274.0*k, row+4.0*k, if health < 40 { RED } else { GOLD }, &format!("{} %", health));
+            self.text(Font::Text, x+274.0*k, row+4.0*k, if health < 40 || w.fusion_locked(id) { RED } else { GOLD }, &format!("{} %", health));
             let reason = if let Err(Refused::Electricians(voltage)) = w.check_repair_crew(id) {
                 use crate::rules::island::{HIGH, MEDIUM};
                 let level = match voltage { HIGH => 3, MEDIUM => 2, _ => 1 };
@@ -132,7 +132,12 @@ impl Draw<'_> {
         let k = self.k;
         let health = w.condition(n);
         let expected = health.saturating_sub(w.forecast_damage(n));
-        self.text(Font::Text, x, y, GOLD, &say!("{} · Zustand {} % · Leistung {} %", w.repair_label(n), health, output(health)));
+        let locked = w.fusion_locked(n);
+        if locked {
+            self.text(Font::Text, x, y, RED, &say!("{} · Zustand {} % · Revision auf 100 % erforderlich", w.repair_label(n), health));
+        } else {
+            self.text(Font::Text, x, y, GOLD, &say!("{} · Zustand {} % · Leistung {} %", w.repair_label(n), health, output(health)));
+        }
         if w.forecast_damage(n) > 0 {
             self.text(Font::Text, x, y+22.0*k, RED, &say!("Nach Sturm: {} % Zustand, {} % Leistung", expected, output(expected)));
         } else if let Some(g) = w.repair_part(n) {

@@ -473,6 +473,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             read_orders(&mut i, &mut w)?;
             read_fields(&mut i, &mut w, version)?;
             read_buildings(&mut i, &mut w, version)?;
+            w.restore_fusion_shutdowns()?;
             read_trains(&mut i, &mut w, false)?;
             w.rules.clear();
             for _ in 0..i.upto(lotse::RULES as u64)? {

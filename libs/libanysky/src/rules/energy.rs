@@ -265,7 +265,7 @@ impl World {
             }
         }
     }
-    /// Returns whether an electric boiler gives another amount of steam now.
+    /// Returns whether a change in generator output requires another pass.
     fn share_once(&mut self) -> bool {
         let heating: Vec<u16> = self.all().filter(|(n, b)| b.kind == Kind::ElectricBoiler && b.on && b.work.is_some() && self.wanted(*n)).map(|(n, _)| n).collect();
         let rests = |n: u16, b: &Building| b.kind == Kind::ElectricBoiler && !heating.contains(&n);
@@ -398,7 +398,7 @@ impl World {
         for (n, rate) in rates {
             again |= self.building(n).is_some_and(|b| b.kind == Kind::ElectricBoiler && b.work.is_some() && b.rate != rate);
             if self.building(n).is_some_and(|b| b.rate != rate || b.work.is_some_and(|w| w.rate != rate)) {
-                self.set_rate(n, rate);
+                again |= self.set_rate(n, rate);
             }
         }
         // Fires that somebody needs again.

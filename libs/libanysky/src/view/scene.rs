@@ -862,7 +862,7 @@ const OUTLINE: [f32; 4] = [0.28, 0.31, 0.34, 0.0];
 
 /// How a machine feels, as a colour, and how lively it is.
 fn tint(world: &World, n: u16, b: &Building, hide_green: bool) -> [f32; 4] {
-    if !b.on {
+    if !b.on && !world.fusion_locked(n) {
         return [0.35, 0.40, 0.42, 0.1];
     }
     match goals::trouble(world, n) {

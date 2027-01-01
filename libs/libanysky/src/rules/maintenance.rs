@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use super::energy::Net;
 use super::island::{self, index, place, SIDE, AROUND};
 use super::research::Topic;
+use super::world::Building;
 use super::{Good, Kind, Refused, World};
 
 const AREA: u16 = (SIDE * SIDE) as u16;
@@ -18,6 +19,10 @@ pub(super) const INTERVAL: u64 = 5_000;
 pub const PRICE: i64 = 120;
 const PATCH_TIME: u64 = 2 * MINUTE;
 const BREAK: u8 = 20;
+pub const FUSION_TRIP: u8 = 25;
+/// The saved wear remainder also travels with a crane's cargo. Its top bit
+/// records a shutdown even after a temporary patch raises health to 40.
+const REVISION_BIT: u32 = 1 << 31;
 
 pub(super) fn line_id(i: usize, power: bool) -> u16 {
     i as u16 + if power { 2 * AREA } else { AREA }
@@ -26,6 +31,7 @@ pub(super) fn line_id(i: usize, power: bool) -> u16 {
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Wear {
     health: u8,
+    revision: bool,
     partial: u32,
     running: Option<u64>,
     waiting: u64,
@@ -33,13 +39,39 @@ struct Wear {
 
 impl Default for Wear {
     fn default() -> Self {
-        Self { health: 100, partial: 0, running: None, waiting: 0 }
+        Self { health: 100, revision: false, partial: 0, running: None, waiting: 0 }
     }
 }
 
 impl Wear {
+    fn saved_partial(self) -> u32 {
+        self.partial | if self.revision { REVISION_BIT } else { 0 }
+    }
+
+    fn from_saved(health: u8, saved_partial: u32, period: u32) -> Option<Self> {
+        let revision = saved_partial & REVISION_BIT != 0;
+        let partial = saved_partial & !REVISION_BIT;
+        if health > 100 || partial >= period { return None; }
+        // A tripped chamber can only have its shutdown health or a 40% patch.
+        if revision && health >= FUSION_TRIP && health != 40 { return None; }
+        Some(Self { health, revision, partial, ..Self::default() })
+    }
+
+    fn trip_fusion(&mut self, b: &mut Building) -> bool {
+        if b.kind != Kind::Fusion || (self.health >= FUSION_TRIP && !self.revision) {
+            return false;
+        }
+        self.revision = true;
+        self.running = None;
+        let was_on = b.on;
+        b.on = false;
+        b.paused = 0;
+        was_on
+    }
+
     fn restore(&mut self, now: u64, health: u8) {
         self.health = health;
+        if health == 100 { self.revision = false; }
         self.partial = 0;
         self.waiting = now;
         if self.running.is_some() { self.running = Some(now); }
@@ -111,6 +143,24 @@ impl World {
         self.maintenance.wear.get(&n).map_or(100, |h| h.health)
     }
 
+    pub fn fusion_locked(&self, n: u16) -> bool {
+        self.building(n).is_some_and(|b| b.kind == Kind::Fusion)
+            && self.maintenance.wear.get(&n).is_some_and(|w| w.revision || w.health < FUSION_TRIP)
+    }
+
+    // Older saves can contain an operating chamber already below the threshold.
+    pub(super) fn restore_fusion_shutdowns(&mut self) -> Option<()> {
+        for (&n, wear) in self.maintenance.wear.range_mut(..AREA) {
+            let building = self.buildings.get_mut(usize::from(n)).and_then(Option::as_mut);
+            if let Some(b) = building.filter(|b| b.kind == Kind::Fusion) {
+                wear.trip_fusion(b);
+            } else if wear.revision {
+                return None;
+            }
+        }
+        Some(())
+    }
+
     pub(super) fn efficiency(&self, n: u16) -> i32 {
         output(self.condition(n))
     }
@@ -131,18 +181,23 @@ impl World {
     }
 
     // Events that change production settle the elapsed time at the old speed.
-    pub(super) fn maintenance_work(&mut self, n: u16, working: bool) {
-        if !self.wears() || self.building(n).is_none_or(|b| b.work.is_none() || b.kind == Kind::Observatory) {
-            return;
-        }
+    pub(super) fn maintenance_work(&mut self, n: u16, working: bool) -> bool {
+        if !self.wears() { return false; }
+        let Some(b) = self.buildings.get_mut(usize::from(n)).and_then(Option::as_mut)
+            .filter(|b| b.work.is_some() && b.kind != Kind::Observatory) else { return false };
+
         let wear = self.maintenance.wear.entry(n).or_default();
         wear.accrue(self.now, MINUTE);
         wear.running = working.then_some(self.now);
+        let tripped = wear.trip_fusion(b);
+        if tripped { self.count_hands(); }
+        tripped
     }
 
     pub(super) fn maintenance_minute(&mut self) {
         if !self.wears() { return; }
         let mut changes = false;
+        let mut tripped = false;
         let mut blocked = false;
         for (&id, wear) in &mut self.maintenance.wear {
             let old = output(wear.health);
@@ -150,13 +205,17 @@ impl World {
             let pipe = (AREA..2 * AREA).contains(&id);
             let broken = wear.accrue(self.now, if pipe { 2 * MINUTE } else { MINUTE });
             changes |= old != output(wear.health);
+            if let Some(Some(b)) = self.buildings.get_mut(usize::from(id)) {
+                tripped |= wear.trip_fusion(b);
+            }
             if broken && pipe && self.fields[usize::from(id - AREA)].above & island::BURIED != 0 {
                 wear.waiting = self.now;
                 blocked = true;
             }
         }
         if blocked { self.refresh_traffic(); }
-        if changes {
+        if tripped { self.count_hands(); }
+        if changes || tripped {
             self.share_energy();
         }
     }
@@ -248,14 +307,15 @@ impl World {
         self.maintenance_work(n, false);
         let wear = self.maintenance.wear.get(&n).copied().unwrap_or_default();
         self.maintenance_remove(n);
-        (wear.health, wear.partial)
+        (wear.health, wear.saved_partial())
     }
 
     pub(super) fn maintenance_unpack(&mut self, n: u16, health: u8, partial: u32) {
-        let state = self.maintenance.wear.entry(n).or_default();
-        state.health = health.min(100);
-        state.partial = partial % 60_000;
-        state.waiting = self.now;
+        // Imported cargo has already passed valid_packed_wear.
+        let mut wear = Wear::from_saved(health, partial, MINUTE as u32).unwrap();
+        wear.waiting = self.now;
+        if let Some(b) = self.building_mut(n) { wear.trip_fusion(b); }
+        self.maintenance.wear.insert(n, wear);
         self.share_energy();
     }
 
@@ -264,9 +324,10 @@ impl World {
         self.complete_repairs();
         if !self.wears() { return; }
         let now = self.now;
-        for (i, b) in self.buildings.iter().enumerate() {
-            let Some(b) = b else { continue };
+        let mut tripped = false;
+        for i in 0..self.buildings.len() {
             let n = i as u16;
+            let Some(b) = self.building(n) else { continue };
             let runs = match b.kind {
                 Kind::Wind => b.on && b.rate > 0,
                 Kind::Observatory => self.tracking(n),
@@ -277,8 +338,12 @@ impl World {
             if state.running.is_some() != runs {
                 state.accrue(now, MINUTE);
                 state.running = runs.then_some(now);
+                if let Some(b) = &mut self.buildings[i] {
+                    tripped |= state.trip_fusion(b);
+                }
             }
         }
+        if tripped { self.count_hands(); }
         let mut blocked = false;
         for net in self.nets.iter().filter(|net| !net.power) {
             let pressure = net.supply > 0;
@@ -494,7 +559,7 @@ impl World {
             }
             if !manual {
                 match self.repair_mode(crew) {
-                    0 if self.condition(target) >= 40 => continue,
+                    0 if self.condition(target) >= 40 && !self.fusion_locked(target) => continue,
                     2 => continue,
                     _ => {}
                 }
@@ -629,6 +694,11 @@ impl World {
     }
 }
 
+pub(super) fn valid_packed_wear(kind: Kind, health: u8, partial: u32) -> bool {
+    Wear::from_saved(health, partial, MINUTE as u32)
+        .is_some_and(|wear| !wear.revision || kind == Kind::Fusion)
+}
+
 pub fn encode(m: &Maintenance) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(m.warned.to_le_bytes());
@@ -638,7 +708,7 @@ pub fn encode(m: &Maintenance) -> Vec<u8> {
     for (&id, state) in &m.wear {
         out.extend(id.to_le_bytes());
         out.push(state.health);
-        out.extend(state.partial.to_le_bytes());
+        out.extend(state.saved_partial().to_le_bytes());
         out.extend(state.running.unwrap_or(u64::MAX).to_le_bytes());
         out.extend(state.waiting.to_le_bytes());
     }
@@ -679,13 +749,16 @@ pub fn decode(mut bytes: &[u8]) -> Option<Maintenance> {
     for _ in 0..u16::from_le_bytes(take(&mut bytes)?) {
         let id = u16::from_le_bytes(take(&mut bytes)?);
         let [health] = take(&mut bytes)?;
-        let partial = u32::from_le_bytes(take(&mut bytes)?);
+        let saved_partial = u32::from_le_bytes(take(&mut bytes)?);
         let since = u64::from_le_bytes(take(&mut bytes)?);
         let running = (since != u64::MAX).then_some(since);
         let waiting = u64::from_le_bytes(take(&mut bytes)?);
         let period = if (AREA..2*AREA).contains(&id) { 120_000 } else { 60_000 };
-        if id >= 3*AREA || health > 100 || partial >= period { return None; }
-        if m.wear.insert(id, Wear { health, partial, running, waiting }).is_some() { return None; }
+        let mut wear = Wear::from_saved(health, saved_partial, period)?;
+        if id >= 3*AREA || (wear.revision && id >= AREA) { return None; }
+        wear.running = running;
+        wear.waiting = waiting;
+        if m.wear.insert(id, wear).is_some() { return None; }
     }
     for _ in 0..u16::from_le_bytes(take(&mut bytes)?) {
         let id = u16::from_le_bytes(take(&mut bytes)?);

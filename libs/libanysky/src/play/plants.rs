@@ -50,7 +50,7 @@ impl Session {
         let w = &self.world;
         let mut list: Vec<_> = w.all().map(|(n, b)| (rank(b.kind), n, b.on)).filter(|&((group, _), n, on)| match filter {
             ALL => true,
-            TROUBLE => on && goals::trouble(w, n).is_some(),
+            TROUBLE => (on || w.fusion_locked(n)) && goals::trouble(w, n).is_some(),
             OFF => !on,
             f => group == f - 3,
         }).collect();
