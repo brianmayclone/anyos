@@ -321,6 +321,8 @@ struct WxeProcessState {
     execution_temp: crate::task::loader::windows_temp::ExecutionTemp,
     /// wShowWindow of the STARTUPINFO, if the creator set it.
     startup_show: Option<u8>,
+    /// Static import to report on the native launcher's error stream.
+    missing_library: Option<String>,
     /// The first thread opens a console window before the program runs.
     new_console: Option<console::Streams>,
     events: console_events::State,
@@ -419,6 +421,7 @@ pub fn register_process(init: WxeProcessInit) {
     table.push(WxeProcessState {
         execution_temp,
         startup_show: None,
+        missing_library: None,
         new_console: None,
         events: Default::default(),
         stub_counts,
@@ -1629,7 +1632,7 @@ fn system_info(out: u64) -> u64 {
     crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, info.len()) as u64
 }
 
-pub(crate) fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
+fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
     let own = process_handle == 0 || process_handle == NT_CURRENT_PROCESS;
     #[cfg(target_arch = "x86_64")]
     let own = own || handles::is_current_process(process_handle);
@@ -3500,11 +3503,25 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
     }
 }
 
-/// Remember how the creator of a process wants its first window to appear.
-pub(crate) fn set_startup_show(pd: u64, show: Option<u8>) {
+/// Initial window state and optional startup diagnostic for the first thread.
+pub(crate) fn set_startup(pd: u64, show: Option<u8>, missing: Option<String>) {
     if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
         process.startup_show = show;
+        process.missing_library = missing;
     }
+}
+
+/// Report from the child, after inheriting its streams. Never hold the process
+/// table lock during a write, which may block until a pipe reader runs.
+pub(crate) fn missing_library_exit() {
+    let name = current_process_pd().and_then(|pd| {
+        WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd)?.missing_library.take()
+    });
+    if let Some(name) = name {
+        let message = alloc::format!("wxe run: missing required DLL {:?} (0xc0000135)\n", name);
+        crate::syscall::handlers::write_fd_kernel(2, message.as_bytes());
+    }
+    nt_terminate_process(0, 0xc000_0135);
 }
 
 /// The file that a path of a program means.

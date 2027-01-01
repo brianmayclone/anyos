@@ -5,7 +5,7 @@ use super::pe32;
 pub(super) extern "C" fn missing_library() {
     super::super::enable_irqs_before_user_entry();
     crate::task::scheduler::stop_retired_user_thread();
-    crate::syscall::windows::nt_terminate_process(0, 0xc000_0135);
+    crate::syscall::windows::missing_library_exit();
 }
 
 /// Windows libraries missing from the compatibility layer keep their existing

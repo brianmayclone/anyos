@@ -466,7 +466,6 @@ pub(crate) fn load_and_run_with_args_x86_64(
         crate::memory::vma::reservation::inherit_limit(parent, pd_phys);
     }
     crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, boost);
-    crate::syscall::windows::set_startup_show(pd_phys.as_u64(), show);
     crate::serial_verbose_println!(
         "wxe spawn: '{}' -> T{} ({}, {} pages, preferred={:#x}, entry={:#x})",
         path,
@@ -502,9 +501,13 @@ pub(crate) fn load_and_run_with_args_x86_64(
         *handle = crate::syscall::windows::open_child(pd_phys.as_u64(), approved.is_some());
     }
 
-    if let Some(dll) = missing {
+    if let Some(dll) = &missing {
         crate::serial_println!("wxe loader: T{} missing required DLL {:?} (0xc0000135)", tid, dll);
     }
+    // A Windows parent owns its error policy. Services and elevated programs
+    // do not inherit the native launcher's streams.
+    let diagnostic = if windows_parent || account.is_some() { None } else { missing };
+    crate::syscall::windows::set_startup(pd_phys.as_u64(), show, diagnostic);
     crate::task::scheduler::start_windows_process(tid, suspended);
     Ok(tid)
 }
