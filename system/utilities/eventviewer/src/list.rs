@@ -14,6 +14,7 @@ const COLUMNS: usize = 5;
 
 pub struct List {
     pub grid: ui::DataGrid,
+    menu: ui::ContextMenu,
     /// Rows that have texts now.
     filled: Range<usize>,
     /// Stay at the newest message when others arrive.
@@ -53,6 +54,12 @@ pub fn mark(record: &Record) -> ui::Mark {
     }
 }
 
+/// `\u{1d}` greys an item out.
+fn menu_items(has_program: bool) -> String {
+    let mark = if has_program { "" } else { "\u{1d}" };
+    format!("{}|-|{mark}{}", i18n::t("Copy"), i18n::t("Only this program"))
+}
+
 impl List {
     pub fn new(parent: &ui::SplitView) -> Self {
         let grid = ui::DataGrid::new(800, 400);
@@ -79,14 +86,19 @@ impl List {
             details::show(row);
         });
         grid.on_rows_shown(shown);
-        let menu = ui::ContextMenu::new(&format!("{}|-|{}", i18n::t("Copy"), i18n::t("Only this program")));
+        let menu = ui::ContextMenu::new(&menu_items(false));
         menu.on_item_click(|e| match e.index {
             0 => crate::commands::copy(),
             2 => crate::commands::only_this_program(),
             _ => {}
         });
         grid.set_context_menu(&menu);
-        List { grid, filled: 0..0, follow: true, chosen: None, size: (0, 0), generation: 0 }
+        List { grid, menu, filled: 0..0, follow: true, chosen: None, size: (0, 0), generation: 0 }
+    }
+
+    /// A message of the kernel can be without a program to choose.
+    pub fn set_has_program(&self, has: bool) {
+        self.menu.set_text(&menu_items(has));
     }
 
     fn visible_height(&self) -> u32 {

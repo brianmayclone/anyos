@@ -133,6 +133,7 @@ pub fn show(row: Option<usize>) {
     d.title.set_text(&list::summary(&a.store, record));
     let mut facts = format!("{}  ·  {}  ·  {}", list::time_text(record), i18n::t(level_name(record.level())), i18n::t(source_name(record)));
     let program = a.store.program(record);
+    a.list.set_has_program(!program.is_empty());
     if !program.is_empty() {
         facts.push_str(&format!("  ·  {program}"));
     }
