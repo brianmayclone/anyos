@@ -170,6 +170,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         132 => LINUX_SYS_GETPGID,
         140 => return llseek(a as u32, b << 32 | c, d, e),
         143 => LINUX_SYS_FLOCK,
+        144 => LINUX_SYS_MSYNC,
         145 => LINUX_SYS_READV,
         146 => LINUX_SYS_WRITEV,
         147 => LINUX_SYS_GETSID,
