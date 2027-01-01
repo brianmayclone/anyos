@@ -23,6 +23,22 @@ REMOVED = b"[15] USB Storage: disk 12 (hd12) removed\n"
 DD_START = b"spawn: '/System/bin/dd' -> T57 (flat)\n"
 
 
+class OthersTest(unittest.TestCase):
+    def others(self, openings, *held):
+        with tempfile.TemporaryDirectory() as work, redirect_stdout(StringIO()):
+            log = Path(work) / "guest.serial"
+            log.write_bytes(b"".join(b"[9]   xHCI: lock held %d ms at kernel/src/drivers/../xhci/%s.rs:50\n" % h for h in held))
+            return usb_ended.others_go_on(log, openings)
+
+    def test_wait_at_every_opening(self):
+        self.assertFalse(self.others(1, (792, b"camera")))
+        self.assertFalse(self.others(2, (803, b"iso"), (765, b"iso")))
+
+    def test_host_that_stopped_the_guest_once(self):
+        self.assertTrue(self.others(4, (991, b"talk"), (23, b"camera")))
+        self.assertTrue(self.others(1))
+
+
 class StickTest(unittest.TestCase):
     def run_stick(self, data, *, remove=False):
         with tempfile.TemporaryDirectory() as work, patch.object(usb_ended, "cut_off") as cut:

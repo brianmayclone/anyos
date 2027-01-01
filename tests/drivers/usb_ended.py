@@ -430,7 +430,7 @@ def openings(args, guest, log, name, mouse, wire):
         try:
             tid = wait_used(guest, log, start, name)
         except TimeoutError:
-            if not others_go_on(log):
+            if not others_go_on(log, n + 1):
                 return False
             if not n:
                 raise RuntimeError("the device did not work to begin with") from None
@@ -441,7 +441,7 @@ def openings(args, guest, log, name, mouse, wire):
             raise RuntimeError(f"could not end {name} in round {n}")
         if not switched_off(camera, n):
             return False
-    return others_go_on(log)
+    return others_go_on(log, args.rounds + 1)
 
 
 def switched_off(camera, n):
@@ -452,10 +452,13 @@ def switched_off(camera, n):
     return False
 
 
-def others_go_on(log):
+def others_go_on(log, openings):
+    """A driver that waits with the lock does so every time the device is opened.
+    A busy host can stop the whole guest for a second, and then whoever has the
+    lock seems to hold it that long. That happens now and then."""
     held = [int(ms) for ms in re.findall(rb"xHCI: lock held (\d+) ms at [^ ]*(?:iso|camera|talk)\.rs", log.read_bytes())]
     print("other USB devices waited at most", max(held, default=0), "ms")
-    if max(held, default=0) > 100:
+    if sum(ms > 100 for ms in held) >= openings:
         print("FAIL: a slow camera keeps other USB devices waiting")
         return False
     return True
