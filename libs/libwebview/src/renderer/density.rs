@@ -20,9 +20,17 @@ impl Renderer {
         mut rows: alloc::vec::Vec<u32>,
         mut first: u32,
         mut last: u32,
+        viewport_h: u32,
     ) -> alloc::vec::Vec<u32> {
         if let Some(limit) = self.tile_cache.scaled_limit {
-            rows.truncate(limit);
+            if rows.len() > limit {
+                // A tie around the centre row can otherwise displace the
+                // lower neighbour when the viewport starts mid-tile.
+                let (top, bottom) =
+                    Self::visible_tile_row_range(self.last_scroll_y, viewport_h, self.doc_h);
+                rows.sort_by_key(|row| !(top..=bottom).contains(row));
+                rows.truncate(limit);
+            }
             if let (Some(&lo), Some(&hi)) = (rows.iter().min(), rows.iter().max()) {
                 first = lo;
                 last = hi;
@@ -155,13 +163,17 @@ mod tests {
         renderer.set_tile_density(200);
         renderer.tile_cache.configure(renderer.density, 1920, 1080);
         assert_eq!(renderer.tile_cache.scaled_limit, Some(12));
-        renderer.tile_cache.configure(renderer.density, 8192, 1080);
-        for scroll in [0, 255, 3300, 22000] {
-            let rows = Renderer::prioritized_tile_rows(0, 99, scroll, 1080);
-            let kept = renderer.limit_prefetch(rows, 0, 99);
-            assert_eq!(kept.len(), 8);
-            let (start, end) = Renderer::visible_tile_row_range(scroll, 1080, 25600);
-            assert!((start..=end).all(|row| kept.contains(&row)));
+        renderer.doc_h = 25600;
+        for (height, count) in [(1080, 8), (768, 6)] {
+            renderer.tile_cache.configure(renderer.density, 8192, height);
+            for scroll in [0, 255, 2561, 3300, 22000] {
+                renderer.last_scroll_y = scroll;
+                let rows = Renderer::prioritized_tile_rows(0, 99, scroll, height);
+                let kept = renderer.limit_prefetch(rows, 0, 99, height);
+                assert_eq!(kept.len(), count);
+                let (start, end) = Renderer::visible_tile_row_range(scroll, height, renderer.doc_h);
+                assert!((start..=end).all(|row| kept.contains(&row)));
+            }
         }
     }
 

@@ -442,7 +442,7 @@ impl Renderer {
         } else {
             0
         });
-        let prioritized_rows = self.limit_prefetch(prioritized_rows, keep_first, keep_last);
+        let prioritized_rows = self.limit_prefetch(prioritized_rows, keep_first, keep_last, viewport_h);
 
         for row in prioritized_rows {
             let row_is_visible = row >= visible_first_row && row <= visible_last_row;
@@ -594,7 +594,7 @@ impl Renderer {
         let keep_last = (last_row + 32).min(max_row);
         let prioritized_rows =
             Self::prioritized_tile_rows(first_row, last_row, scroll_y, viewport_h);
-        let prioritized_rows = self.limit_prefetch(prioritized_rows, keep_first, keep_last);
+        let prioritized_rows = self.limit_prefetch(prioritized_rows, keep_first, keep_last, viewport_h);
         let mut rasterized = 0usize;
         let mut created_canvases = 0usize;
         let mut pending = false;
