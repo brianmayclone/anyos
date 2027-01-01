@@ -20,14 +20,18 @@ trash therefore keep it. If another system clears the bytes, the versions expire
 Today a replaced or emptied file gives its clusters to `free_when_forgotten`, which waits until the medium has
 the changed entry. Versions use the same queue:
 
-1. The entry of the file changes as it does now, and takes the number of its history in the same write.
-2. When that pass is durable, `release_freed` hands the chain to the store instead of clearing it, and adds the entry of the version.
+1. A record of the hand-over (chain, history, old entry) goes into `/.anyos-versions/pending`, 128 bytes with a checksum within one sector.
+   It is data, so the writeback stores it before any entry of the same pass.
+2. The entry of the file changes as it does now, and takes the number of its history in the same write.
+3. When that pass is durable, the next `flush_metadata` adds the entry of the version. Once that is durable, the record is cleared.
 
-Two entries never own one chain, no extra flush is needed, and step 1 does not depend on step 2. Power loss before 1: old
-file. After 1: new file. Between 1 and 2 the version is lost and its clusters stay marked as used, as with a
-deleted file today. If step 2 fails, the chain is freed. Saving never fails because of a version.
+No extra flush is needed. Power loss before 2: old file. After 2: new file. A mount that finds records walks the volume once, as `recover_links`
+does: if any entry still owns the chain, the record is dropped. Otherwise the version is added, or its clusters are freed. Two entries never own one chain, no
+version is lost and no cluster stays behind. If step 3 fails without an unclear write, the chain is freed; after an unclear one it
+stays used until the entry is known to be absent. Step 3 never reclaims space for itself, and never runs inside `make_room`. Saving never fails
+because of a version. Chains in this queue are counted on their own, not as `freed`.
 
-The raw medium is valid after every cut, without a repair at mount: that is why the version entry never comes first. The promise "old or new" holds for
+The raw medium is valid after every cut, without a repair: that is why the version entry never comes first. The promise "old or new" holds for
 one rename. A program that empties a file and writes it again does two changes, and overwriting several sectors was never one step. Both stay
 as they are today, also if there is no room for a version. Then the version is what brings the old content back.
 
@@ -44,11 +48,12 @@ as they are today, also if there is no room for a version. Then the version is w
 direct overwrite. Chains of swap files (`pinned_swap`, `unwritten`) are never handed over.
 
 A copy gets its entry after its data, so it needs no flush: without the entry there is no version. A delta reads the rest from the next newer
-version or the file. It is marked open, durable before the first change, and closed once its blocks are durable. An open delta found at
+version or the file. As long as it is the newest version, **every** later change of the file adds the blocks it still lacks. OPEN protects all versions that it reads from. It is marked open, durable before the first change, and closed once its blocks are durable. An open delta found at
 mount is discarded with the older deltas that build on it. A version that a delta needs is not thinned out before it.
 
-Many programs save as: rename `a` to `a~`, create `a`, delete `a~`. For 15 seconds the volume remembers the history of a name that
-was removed or renamed. A new file of that name **and the same owner** takes it over, and the old chain becomes its version.
+Many programs save as: rename `a` to `a~`, create `a`, delete `a~`. For 15 seconds the volume remembers that `a` became `a~`. The history stays with `a~`. Only
+if `a~` is deleted in that time and there is a new `a` **of the same owner**, the old chain becomes a version of `a`, which takes the history over. Two
+files never share one. Any other deletion is final.
 
 ## Space
 
@@ -57,7 +62,7 @@ clusters that can be reclaimed**, so every layer shows versions as free space. T
 
 - `alloc_cluster`, `alloc_clusters` and `truncate_open_file_to` ask `ensure_free(n)` before they look at `free_clusters`. It runs under the volume lock that the caller holds, takes no other lock of the VFS and
   never allocates itself (the store drops a version rather than reclaim for it).
-- It removes the oldest versions first, beginning with the user whose versions take the most, so nobody can push out those of others. It works in batches of at least 256 MiB or everything, then one `make_room`. Clusters are given out only
+- It removes the oldest versions first, beginning with the user whose versions take the most, so nobody can push out those of others. It works in batches of what is missing, at least 256 MiB, then one `make_room`, and looks at the real number again until it is enough or nothing is left. Clusters are given out only
   after the medium has forgotten the entry. Only then `NoSpace`.
 - A background step keeps 1 % (64 MiB to 2 GiB) really free, so a writer rarely waits for that flush.
 - A removed version leaves the reclaimable number before `free_when_forgotten` adds it to `free_clusters`. `make_room` itself removes no versions.
@@ -81,7 +86,7 @@ it is deleted. Otherwise the new owner could read old contents of somebody else.
 
 ## Interface
 
-One system call, `SYS_FILE_VERSIONS(op, a, b, c)`; Rust: `anyos_std::fs::versions`. Errors as for files; a version that is gone is `NotFound`.
+One system call, `SYS_FILE_VERSIONS(op, a, b, c)` (752); Rust: `anyos_std::fs::versions`. Errors as for files; a version that is gone is `NotFound`.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
@@ -103,7 +108,7 @@ the boot volume (FAT) keeps its own backup.
 
 ## Parts and tests
 
-`index.rs` histories in memory, `store.rs` entries, `hand_over.rs` queue and recent names, `copy.rs` and `delta.rs`, `policy.rs` thinning
+`index.rs` histories in memory, `store.rs` entries, `pending.rs` records, `hand_over.rs` queue and recent names, `copy.rs` and `delta.rs`, `policy.rs` thinning
 (no kernel types, tested on the host), `space.rs` reclaiming, `update.rs` groups. Each has a KUnit test on the disk of `links_test.rs`, which
 loses power between any two writes and must find: old or new content, no cluster with two owners, no used cluster marked free.
 Speed: sequential write and many small files before and after, at most 3 % slower.
