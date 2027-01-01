@@ -90,7 +90,24 @@ pub struct DisplayInfo {
     pub _reserved: [u32; 2],
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    assert!(size_of::<DisplayInfo>() == 72);
+    assert!(offset_of!(DisplayInfo, edid_hash) == 40);
+    assert!(offset_of!(DisplayInfo, manufacturer) == 48);
+    assert!(offset_of!(DisplayInfo, flags) == 52);
+    assert!(offset_of!(DisplayInfo, mirror_of) == 56);
+    assert!(offset_of!(DisplayInfo, _reserved) == 60);
+};
+
 impl DisplayInfo {
+    /// Original EDID identity for displayd. Zero on older kernels and
+    /// connectors without EDID. Clients address outputs by edid_hash.
+    pub fn original_edid_hash(&self) -> u64 {
+        self._reserved[0] as u64 | ((self._reserved[1] as u64) << 32)
+    }
+
     pub fn is_connected(&self) -> bool {
         self.connected != 0
     }

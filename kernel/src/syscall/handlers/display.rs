@@ -2277,11 +2277,7 @@ pub fn sys_gpu_3d_resource_destroy(_resource_id: u32) -> u32 {
 
 /// Wire format for SYS_DISPLAY_LIST entries.
 ///
-/// 64 bytes per output, fixed layout — keeps userspace marshalling
-/// trivial and the syscall ABI versionable. Mirrors the kernel
-/// `OutputInfo` struct minus the variable-length mode list (which is
-/// queried separately in a future SYS_DISPLAY_MODES syscall to keep the
-/// per-call buffer bounded).
+/// 72 bytes per output on x86-64. Mode lists use SYS_DISPLAY_MODES.
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct DisplayInfoFfi {
@@ -2294,12 +2290,23 @@ pub struct DisplayInfoFfi {
     pub refresh_mhz: u32,    // 24
     pub bpp: u32,            // 28
     pub physical_mm: u32,    // 32  (low u16 = width mm, high u16 = height mm)
-    pub edid_hash: u64,      // 36
-    pub manufacturer: u32,   // 44  (4 ASCII bytes, null-terminated)
-    pub flags: u32,          // 48  (bit 0 = primary, bit 1 = mirror)
-    pub mirror_of: u32,      // 52  (0xFFFFFFFF = none)
-    pub _reserved: [u32; 2], // 56..64
+    pub edid_hash: u64,      // 40 (live settings key)
+    pub manufacturer: u32,   // 48  (4 ASCII bytes, null-terminated)
+    pub flags: u32,          // 52  (bit 0 = primary, bit 1 = mirror)
+    pub mirror_of: u32,      // 56  (0xFFFFFFFF = none)
+    pub _reserved: [u32; 2], // 60, 64 (original EDID hash, low word first)
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    assert!(size_of::<DisplayInfoFfi>() == 72);
+    assert!(offset_of!(DisplayInfoFfi, edid_hash) == 40);
+    assert!(offset_of!(DisplayInfoFfi, manufacturer) == 48);
+    assert!(offset_of!(DisplayInfoFfi, flags) == 52);
+    assert!(offset_of!(DisplayInfoFfi, mirror_of) == 56);
+    assert!(offset_of!(DisplayInfoFfi, _reserved) == 60);
+};
 
 /// Wire format for SYS_DISPLAY_SET_LAYOUT entries (36 bytes each).
 #[repr(C)]

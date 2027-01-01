@@ -40,6 +40,7 @@ pub(super) fn snapshot(g: &mut dyn GpuDriver, buf_count: u32) -> alloc::vec::Vec
         // key across mode changes so displayd can persist its settings.
         // Leave disconnected entries at zero so rollback cannot address a live twin.
         if info.connected {
+            e._reserved = [info.edid_hash as u32, (info.edid_hash >> 32) as u32];
             let hash = if info.edid_hash == 0 {
                 let key = crate::drivers::gpu::output::edid_hash(g.name().as_bytes());
                 (key & !0xff) | 0x80 | i as u64

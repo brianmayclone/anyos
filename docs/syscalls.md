@@ -389,6 +389,14 @@ queue by the time you poll.
 | 706 | `display_get_rotation` | output_id | quarter turns | Read the currently committed output rotation. |
 | 707 | `display_modes` | output_id, buf_ptr, capacity | pairs written | Read 1–64 physical mode pairs of two little-endian u32 values, width then height. Capacity counts pairs. An absent connector returns 0. |
 
+On x86-64 each entry returned by `display_list` occupies 72 bytes. Clients use
+`edid_hash` at offset 40 as the live settings key. Two existing 32-bit words at
+offsets 60 and 64 carry the original EDID hash, low word first. This lets
+`displayd` recognize identical panels while their live keys stay distinct.
+Zero means the information is unavailable, including on older kernels and
+outputs with a synthetic connector key. Disconnected outputs report both
+keys as zero.
+
 ## Audio
 
 | # | Name | Args | Return | Description |
