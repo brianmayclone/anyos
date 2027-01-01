@@ -1519,6 +1519,7 @@ pub fn get_sregs(vm_id: u32, vcpu_id: u32) -> Option<GuestSregs> {
             rip: vmread(GUEST_RIP),
             rsp: vmread(GUEST_RSP),
             rflags: vmread(GUEST_RFLAGS),
+            ..GuestSregs::default()
         })
     }
 }

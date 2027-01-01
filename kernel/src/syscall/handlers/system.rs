@@ -938,15 +938,7 @@ pub fn sys_get_crash_info(tid: u32, buf_ptr: u64, buf_size: u32) -> u32 {
 
     match crash_info::take_crash(tid) {
         Some(report) => {
-            // `report` is a kernel-local struct; expose its bytes as a
-            // kernel-internal slice and copy out through the mapping-validated
-            // helper (replaces the range-only is_valid_user_ptr gate).
-            let src = unsafe {
-                core::slice::from_raw_parts(
-                    &report as *const crash_info::CrashReport as *const u8,
-                    needed,
-                )
-            };
+            let src = crate::syscall::record::bytes(core::slice::from_ref(&report));
             if !copy_to_user_bytes(buf_ptr, src, needed) {
                 return 0;
             }

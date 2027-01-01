@@ -411,6 +411,9 @@ struct NativeMessage {
     fds: [u32; NATIVE_FDS],
 }
 #[cfg(target_arch = "x86_64")]
+crate::syscall::record::record!(NativeMessage, 88;
+    data, len, count, fds);
+#[cfg(target_arch = "x86_64")]
 const NATIVE_FDS: usize = 16;
 #[cfg(target_arch = "x86_64")]
 const NATIVE_BYTES: usize = 64 * 1024;

@@ -15,6 +15,8 @@ use core::sync::atomic::Ordering;
 
 #[cfg(target_arch = "x86_64")]
 mod outputs;
+#[cfg(all(target_arch = "x86_64", feature = "kunit"))]
+pub(crate) use outputs::display_list_in_used_memory;
 
 // Only expose elapsed time to the system scheduler. No input data is retained.
 static LAST_DESKTOP_INPUT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -2277,7 +2279,7 @@ pub fn sys_gpu_3d_resource_destroy(_resource_id: u32) -> u32 {
 
 /// Wire format for SYS_DISPLAY_LIST entries.
 ///
-/// 64 bytes per output, fixed layout — keeps userspace marshalling
+/// 72 bytes per output, fixed layout — keeps userspace marshalling
 /// trivial and the syscall ABI versionable. Mirrors the kernel
 /// `OutputInfo` struct minus the variable-length mode list (which is
 /// queried separately in a future SYS_DISPLAY_MODES syscall to keep the
@@ -2294,12 +2296,20 @@ pub struct DisplayInfoFfi {
     pub refresh_mhz: u32,    // 24
     pub bpp: u32,            // 28
     pub physical_mm: u32,    // 32  (low u16 = width mm, high u16 = height mm)
-    pub edid_hash: u64,      // 36
-    pub manufacturer: u32,   // 44  (4 ASCII bytes, null-terminated)
-    pub flags: u32,          // 48  (bit 0 = primary, bit 1 = mirror)
-    pub mirror_of: u32,      // 52  (0xFFFFFFFF = none)
-    pub _reserved: [u32; 2], // 56..64
+    pub _align: u32,         // 36
+    pub edid_hash: u64,      // 40
+    pub manufacturer: u32,   // 48  (4 ASCII bytes, null-terminated)
+    pub flags: u32,          // 52  (bit 0 = primary, bit 1 = mirror)
+    pub mirror_of: u32,      // 56  (0xFFFFFFFF = none)
+    pub _reserved: [u32; 2], // 60..68
+    pub _end: u32,           // 68
 }
+crate::syscall::record::record!(DisplayInfoFfi, 72;
+    id, connected, current_w, current_h, preferred_w, preferred_h, refresh_mhz, bpp, physical_mm,
+    _align, edid_hash, manufacturer, flags, mirror_of, _reserved, _end);
+const _: () = assert!(
+    core::mem::offset_of!(DisplayInfoFfi, edid_hash) == 40 && core::mem::offset_of!(DisplayInfoFfi, _reserved) == 60
+);
 
 /// Wire format for SYS_DISPLAY_SET_LAYOUT entries (36 bytes each).
 #[repr(C)]
@@ -2365,9 +2375,7 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
     };
     let total = entries.len() as u32;
     if total > 0 {
-        let byte_len = entries.len() * entry_size;
-        let bytes =
-            unsafe { core::slice::from_raw_parts(entries.as_ptr() as *const u8, byte_len) };
+        let bytes = crate::syscall::record::bytes(&entries);
         if !copy_to_user_bytes(buf_ptr, bytes, buf_count as usize * entry_size) {
             return u32::MAX;
         }

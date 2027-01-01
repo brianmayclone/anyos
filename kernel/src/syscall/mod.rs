@@ -11,6 +11,7 @@
 mod defs;
 pub mod handlers;
 pub(crate) mod linux;
+pub(crate) mod record;
 #[cfg(target_arch = "x86_64")]
 mod macos;
 pub mod table;

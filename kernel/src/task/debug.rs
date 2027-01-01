@@ -83,6 +83,9 @@ pub struct Regs {
     pub fs_base: u64,
     pub gs_base: u64,
 }
+crate::syscall::record::record!(Regs, 176;
+    rax, rbx, rcx, rdx, rsi, rdi, rbp, r8, r9, r10, r11, r12, r13, r14, r15, rsp, rip, rflags, cs, ss,
+    fs_base, gs_base);
 
 pub(crate) trait UserFrame {
     /// Take over everything but the segments, which stay as they are.
@@ -124,6 +127,8 @@ pub struct Event {
     pub addr: u64,
     pub code: u64,
 }
+crate::syscall::record::record!(Event, 24;
+    kind, tid, addr, code);
 
 struct Point {
     addr: u64,

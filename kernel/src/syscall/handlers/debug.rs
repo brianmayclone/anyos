@@ -101,10 +101,9 @@ pub fn sys_debug(call: u32, tid: u32, a: u64, b: u64, c: u64) -> u32 {
     }
 }
 
-/// For the `repr(C)` structures above, which have no padding.
 #[cfg(target_arch = "x86_64")]
-fn bytes_of<T>(value: &T) -> &[u8] {
-    unsafe { core::slice::from_raw_parts((value as *const T).cast(), core::mem::size_of::<T>()) }
+fn bytes_of<T: crate::syscall::record::Record>(value: &T) -> &[u8] {
+    crate::syscall::record::bytes(core::slice::from_ref(value))
 }
 
 // =========================================================================

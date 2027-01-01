@@ -61,6 +61,8 @@ struct Header {
     flags: u32,
     size: u32,
 }
+crate::syscall::record::record!(Header, 56;
+    ticket, hwnd, w, l, result, message, wide, flags, size);
 const HEADER: usize = core::mem::size_of::<Header>();
 
 /// Shared with `win32/peers.h`. Rectangles are x, y, width and height.
@@ -78,15 +80,16 @@ struct Info {
     dpi_context: u64,
     class: [u16; 256],
 }
+crate::syscall::record::record!(Info, 584;
+    parent, pid, tid, style, extended, window, client, visible, child, dpi_context, class);
 
 static MAIL: Spinlock<Vec<Mail>> = Spinlock::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
 /// Lets the message loop skip the lock while no mail is in transit.
 static IN_TRANSIT: AtomicU32 = AtomicU32::new(0);
 
-fn bytes_of<T>(value: &T) -> &[u8] {
-    // Both structures consist of integers without padding.
-    unsafe { core::slice::from_raw_parts(value as *const T as *const u8, core::mem::size_of::<T>()) }
+fn bytes_of<T: crate::syscall::record::Record>(value: &T) -> &[u8] {
+    crate::syscall::record::bytes(core::slice::from_ref(value))
 }
 
 /// JOB_OBJECT_UILIMIT_HANDLES. Other members of the job are refused too.
@@ -311,6 +314,8 @@ struct Placement {
     /// Zero for a disabled window: the mouse reaches the one below.
     input: u32,
 }
+crate::syscall::record::record!(Placement, 40;
+    parent_host, area, area_scale, at, scale, input);
 
 /// Placement and paint delivery must agree on the destination of a loan.
 /// Call outside the process table lock.
