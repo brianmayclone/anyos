@@ -4,6 +4,7 @@
 use super::vegetation::{hash, unit};
 use super::{block, push_vertex, textures, Vec, World};
 use crate::math::*;
+use crate::relief::Slope;
 use core::f32::consts::TAU;
 
 const SIDES: usize = 12;
@@ -77,25 +78,75 @@ impl Bole {
         })
     }
 
-    /// The entire skirt, including its buried tips, fits in these nine
-    /// columns. Check across chunk boundaries before letting roots spread.
-    fn meadow(&self, world: &World) -> bool {
+    /// One patch across chunk boundaries. A missing tile blocks only roots
+    /// that would touch it. Include the clearance needed by the raised ridge.
+    fn soil(&self, world: &World) -> [Option<Slope>; 9] {
         let [x, y, z] = cell(self.foot);
-        (0..9).all(|i| {
-            let (a, b) = (x + i % 3 - 1, z + i / 3 - 1);
-            let above = world.get_block(a, y, b);
-            world.natural(a, b) == y - 1
-                && world.get_block(a, y - 1, b) == block::GRASS
-                && (i == 4 || above == block::AIR || above == block::FERN || block::is_flower(above))
-                && !world.modifications.contains_key(&(a, y - 1, b))
-                && !world.modifications.contains_key(&(a, y, b))
-                && crate::relief::Slope::of(world, a, b).is_none()
+        core::array::from_fn(|i| {
+            let (a, b) = (x + i as i32 % 3 - 1, z + i as i32 / 3 - 1);
+            let h = world.natural(a, b);
+            if h == 0 || (h + 1 - y).abs() > 1
+                || !matches!(world.get_block(a, h, b), block::GRASS | block::SNOW | block::DIRT | block::MOSS)
+                || (h..=h + 2).any(|k| world.modifications.contains_key(&(a, k, b))) {
+                return None;
+            }
+            for k in h + 1..=h + 2 {
+                let id = world.get_block(a, k, b);
+                if !(i == 4 && id == block::WOOD_LOG || id == block::AIR || id == block::FERN || block::is_flower(id)) {
+                    return None;
+                }
+            }
+            let tile = Slope::of(world, a, b).unwrap_or(Slope {
+                cell: h, corners: [(h + 1) as f32; 4], shared: [false; 4],
+            });
+            let [p, q, r, s] = tile.corners;
+            [p - q, p - r, q - s, r - s].iter().all(|d| d.abs() <= 1.0).then_some(tile)
         })
+    }
+
+    /// Check every column in the footprint, including corners straddled by
+    /// triangles. A flat tile beside a slope can still leave a vertical wall.
+    fn anchor(&self, tiles: &[Option<Slope>; 9], rows: &mut [[V3; 5]; 5]) -> Option<()> {
+        let [x, _, z] = cell(self.foot);
+        let mut bounds = [1, 1, 1, 1];
+        for p in rows.iter_mut().flatten() {
+            let [a, _, b] = cell(*p);
+            let (i, j) = (a - x + 1, b - z + 1);
+            if !(0..3).contains(&i) || !(0..3).contains(&j) {
+                return None;
+            }
+            let tile = tiles[(i + 3 * j) as usize]?;
+            p[1] += tile.at(p[0] - a as f32, p[2] - b as f32) - self.foot[1];
+            bounds[0] = bounds[0].min(i);
+            bounds[1] = bounds[1].max(i);
+            bounds[2] = bounds[2].min(j);
+            bounds[3] = bounds[3].max(j);
+        }
+        let [left, right, near, far] = bounds;
+        for j in near..=far {
+            for i in left..=right {
+                let k = (i + 3 * j) as usize;
+                let [a, b, c, _] = tiles[k]?.corners;
+                if i > left {
+                    let other = tiles[k - 1]?.corners;
+                    if (other[1] - a).abs() > 0.001 || (other[3] - c).abs() > 0.001 {
+                        return None;
+                    }
+                }
+                if j > near {
+                    let other = tiles[k - 3]?.corners;
+                    if (other[2] - a).abs() > 0.001 || (other[3] - b).abs() > 0.001 {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(())
     }
 
     /// Continue the high ribs into rounded ridges. Their first sections
     /// are buried in the stem, both skirts and the last section in the turf.
-    fn roots(&self, out: &mut Vec<f32>, uv: (f32, f32, f32, f32)) {
+    fn roots(&self, out: &mut Vec<f32>, tiles: &[Option<Slope>; 9], uv: (f32, f32, f32, f32)) {
         let (u, v, s, t) = uv;
         let count = if self.seed & 1 == 0 { 3 } else { 4 };
         let size = (self.radius(self.foot[1]) / 0.32).clamp(0.50, 1.0);
@@ -114,13 +165,16 @@ impl Bole {
                 (0.84, 0.52, 0.46, 0.17),
                 (1.00, 0.30, 0.21, 0.0),
             ];
-            let rows = sections.map(|(along, bend, wide, high)| {
+            let mut rows = sections.map(|(along, bend, wide, high)| {
                 let centre = add(self.foot, scale([dx, 0.0, dz], along * reach));
                 [(-1., 0.), (-0.70, 0.68), (0., 1.), (0.70, 0.68), (1., 0.)].map(|(side, arch)| {
                     let offset = bend * turn + side * wide * width;
-                    add(centre, [-dz * offset, (rise * high + 0.055) * arch - 0.06, dx * offset])
+                    add(centre, [-dz * offset, (rise * high + 0.08) * arch - 0.10, dx * offset])
                 })
             });
+            if self.anchor(tiles, &mut rows).is_none() {
+                continue;
+            }
             let verts = core::array::from_fn::<_, 5, _>(|j| {
                 core::array::from_fn::<_, 5, _>(|k| {
                     let across = sub(rows[j][(k + 1).min(4)], rows[j][k.saturating_sub(1)]);
@@ -142,9 +196,10 @@ impl Bole {
 
     pub fn build(&self, out: &mut Vec<f32>, deep: f32, world: &World) {
         let (u0, v0, u1, v1) = textures::block_uv(if self.spruce { textures::PINE_BARK } else { block::WOOD_LOG });
-        let meadow = self.height >= 3.0 && self.meadow(world);
-        if meadow {
-            self.roots(out, (u0, v0, u1, v1));
+        let tiles = self.soil(world);
+        let meadow = tiles.iter().all(|t| t.is_some_and(|s| s.corners == [self.foot[1]; 4]));
+        if self.height >= 3.0 && tiles[4].is_some() {
+            self.roots(out, &tiles, (u0, v0, u1, v1));
         }
         let low = -(deep * RINGS as f32) as i32;
         let high = ((self.height + if self.spruce { 0.0 } else { 0.5 }) * RINGS as f32) as i32;
@@ -228,20 +283,34 @@ fn spreading_roots_stop_at_cuts_and_buildings() {
         }
     }
     let tree = Bole::new([15, 4, 15], 10, false);
-    let extent = |world: &World| {
+    let footprint = |world: &World| {
         let mut vertices = Vec::new();
         tree.build(&mut vertices, 1.0, world);
         assert!(vertices.iter().all(|v| v.is_finite()));
-        vertices.chunks_exact(super::FLOATS_PER_VERTEX)
-            .filter(|v| v[1] < 4.5)
-            .map(|v| (v[0] - 15.5).abs().max((v[2] - 15.5).abs()))
-            .fold(0.0, f32::max)
+        let mut tiles = [false; 9];
+        for v in vertices.chunks_exact(super::FLOATS_PER_VERTEX).filter(|v| v[1] < 4.5) {
+            let [x, _, z] = cell([v[0], v[1], v[2]]);
+            assert!((14..=16).contains(&x) && (14..=16).contains(&z));
+            tiles[(x - 14 + (z - 14) * 3) as usize] = true;
+        }
+        tiles
     };
-    assert!(extent(&world) > 0.75);
-    let wall = world.chunks.get_mut(&(1, 1)).unwrap();
-    wall.set(0, 4, 0, block::WOOD_LOG);
-    assert!(extent(&world) < 0.5);
-    world.chunks.get_mut(&(1, 1)).unwrap().set(0, 4, 0, block::AIR);
-    world.set_block(16, 3, 15, block::AIR);
-    assert!(extent(&world) < 0.5);
+    let roots = footprint(&world);
+    assert!(roots.iter().filter(|&&reached| reached).count() >= 4);
+    // Block each previously reached column separately, then cut away the
+    // soil below it. A root on the opposite side should still be visible.
+    for (i, reached) in roots.into_iter().enumerate() {
+        if i == 4 || !reached {
+            continue;
+        }
+        let (x, z) = (14 + i % 3, 14 + i / 3);
+        let chunk = ((x / 16) as i32, (z / 16) as i32);
+        for (h, id, restore) in [(4, block::WOOD_LOG, block::AIR), (3, block::AIR, block::GRASS)] {
+            world.chunks.get_mut(&chunk).unwrap().set(x % 16, h, z % 16, id);
+            let clipped = footprint(&world);
+            assert!(!clipped[i], "root in obstructed column {x},{z}");
+            assert!(clipped.iter().filter(|&&reached| reached).count() > 1);
+            world.chunks.get_mut(&chunk).unwrap().set(x % 16, h, z % 16, restore);
+        }
+    }
 }

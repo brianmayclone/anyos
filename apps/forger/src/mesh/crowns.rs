@@ -158,6 +158,10 @@ const SPRUCE: [[f32; 5]; 6] = [
     [0.97, 0.30, 0.14, 1.0, 1.00], // dense skirt
 ];
 
+pub(super) fn spruce_tip(top: i32, tree: u32) -> f32 {
+    top as f32 + 0.72 + 0.19 * unit(tree, 16)
+}
+
 /// The same spine and whorls at both distances. Only a surviving leader
 /// carries a tuft above the top layer. Each bough needs its own needle cells.
 #[allow(clippy::too_many_arguments)]
@@ -168,29 +172,37 @@ pub fn spruce(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, [x, low, z]: [i3
     let tone = 0.39 + 0.07 * unit(tree, 24);
     let hue = 0.85 + 0.32 * unit(tree, 8);
     if leader {
-        let peak = bole.middle(top as f32 + 0.92 + 0.2 * unit(tree, 16));
+        let peak = bole.middle(spruce_tip(top, tree));
         let neck = bole.middle((top as f32 - 1.2).max(low as f32 - 0.1));
         if !far {
             foliage::wood(out, neck, peak, 0.045, 0.0);
         }
         for i in 0..3u32 {
             let (s, c) = sin_cos(i as f32 * TAU / 3.0 + unit(tree, 0));
-            let side = [-s * 0.17, 0.0, c * 0.17];
+            let side = [-s * 0.21, 0.0, c * 0.21];
             if far {
                 foliage::fold(out, neck, sub(peak, neck), side, block::NEEDLES, hue);
             } else {
-                // Keep the central needle cells green even when all adjacent cells are gone.
-                let crown = add(neck, scale(sub(peak, neck), 0.52));
+                // Overlap the last two whorls. The thin base of an upright
+                // shoot alone disappears in the mip levels, detaching its tip.
+                let axis = sub(peak, neck);
                 let normal = normalize([c, 0.6, s]);
                 let key = tree.wrapping_add(i);
-                twig(&mut sprays.main, &Twig { from: neck, along: sub(crown, neck), side: scale(side, 2.4), normal, light: hue, seed: key }, tone);
-                // Young ascending laterals overlap the two central shoots.
-                let base = add(neck, scale(sub(crown, neck), 0.42));
-                // These shoots belong to the leader alone, even if its
-                // neighbouring cells have all been pruned away.
-                let shoot = [x as f32 + 0.5 + c * 0.34 - base[0], 0.58, z as f32 + 0.5 + s * 0.34 - base[2]];
-                twig(&mut sprays.main, &Twig { from: base, along: shoot, side: scale(side, 1.8), normal, light: hue, seed: key }, tone);
-                twig(&mut sprays.main, &Twig { from: crown, along: scale(sub(peak, crown), 1.12), side: scale(side, 1.45), normal, light: hue, seed: key ^ 1 }, tone);
+                twig(&mut sprays.main, &Twig {
+                    from: add(neck, scale(axis, 0.26)), along: scale(axis, 0.74),
+                    side: scale(side, 1.4), normal, light: hue, seed: key,
+                }, tone);
+                for (j, t) in [0.0, 0.29, 0.52].into_iter().enumerate() {
+                    let root = add(neck, scale(axis, t));
+                    let dir = if j == 1 { -1.0 } else { 1.0 };
+                    let r = 0.46 - 0.28 * t;
+                    let tip = [x as f32 + 0.5 + dir * c * r, root[1] + axis[1] * (0.50 - t * 0.24), z as f32 + 0.5 + dir * s * r];
+                    let n = normalize([dir * c, 0.75, dir * s]);
+                    twig(&mut sprays.main, &Twig {
+                        from: root, along: sub(tip, root), side: scale(side, 1.9 - t),
+                        normal: n, light: hue * (0.87 + t * 0.25), seed: key ^ j as u32,
+                    }, tone);
+                }
             }
         }
     }

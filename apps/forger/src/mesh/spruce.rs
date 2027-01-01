@@ -156,7 +156,13 @@ fn cones(out: &mut Vec<f32>, world: &World, [x, low, z]: [i32; 3], top: i32) {
             let wide = (y..next.max(y + 1)).map(|y| extent(world, [x, y, z], [dx, dz])).fold(0.6, f32::max);
             [x as f32 + 0.5 + dx * wide * 0.92, y as f32 + 0.2, z as f32 + 0.5 + dz * wide * 0.92]
         });
-        let tip = if i + 1 == many { top as f32 + 1.4 } else { next as f32 + 1.6 };
+        let tip = if i + 1 != many {
+            next as f32 + 1.6
+        } else if foliage::fine() && !foliage::bare() && world.get_block(x, top, z) == block::NEEDLES {
+            super::crowns::spruce_tip(top, tree)
+        } else {
+            top as f32 + 1.4
+        };
         foliage::cone(out, &rim, [x as f32 + 0.5, tip, z as f32 + 0.5], block::NEEDLES, light);
     }
 }

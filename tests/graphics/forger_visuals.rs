@@ -1940,6 +1940,53 @@ fn fine_trees_keep_their_cells_and_distant_shape() {
             assert!(cells(&scene) == natural);
         }
     }
+    // A natural grass bank drops a block to the west. Sample each root's
+    // centre line at the last exposed ridge and at the buried tip.
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for x in 0..16 {
+        for z in 0..16 {
+            let h = if x < 8 { 2 } else { 3 };
+            for y in 1..h {
+                chunk.set(x, y, z, block::DIRT);
+            }
+            chunk.set(x, h, z, block::GRASS);
+        }
+    }
+    for y in 4..12 {
+        chunk.set(8, y, 8, block::WOOD_LOG);
+    }
+    for x in 7..10 {
+        for z in 7..10 {
+            chunk.set(x, 12, z, block::LEAVES);
+        }
+    }
+    chunk.survey();
+    scene.chunks.insert((0, 0), chunk);
+    assert!(relief::Slope::of(&scene, 8, 8).is_some());
+    foliage::with_fine_trees(true);
+    let mesh = mesh::chunk_mesh(&scene, 0, 0, false);
+    let (u, v, s, t) = textures::block_uv(block::WOOD_LOG);
+    let mut seen = [[false; 2]; 2];
+    for p in mesh.vertices.chunks_exact(N) {
+        if p[1] > 5.0 || (p[3] + (u + s) * 0.5).abs() > 0.00001 {
+            continue;
+        }
+        let (x, z) = (p[0] as i32, p[2] as i32);
+        let y = relief::Slope::of(&scene, x, z).map_or_else(
+            || (scene.natural(x, z) + 1) as f32,
+            |tile| tile.at(p[0] - x as f32, p[2] - z as f32),
+        );
+        let dy = p[1] - y;
+        for (i, along) in [0.84, 1.0].into_iter().enumerate() {
+            if (p[4] - (v + (t - v) * along)).abs() < 0.00001 {
+                let range = if i == 0 { 0.02..0.15 } else { -0.12..0.0 };
+                assert!(range.contains(&dy), "along={along} above grass={dy} at {p:?}");
+                seen[i][usize::from(y > 3.75)] = true;
+            }
+        }
+    }
+    assert_eq!(seen, [[true; 2]; 2], "root ridges and tips across the bank");
     foliage::with_fine_trees(false);
     println!("trees checked");
 }
