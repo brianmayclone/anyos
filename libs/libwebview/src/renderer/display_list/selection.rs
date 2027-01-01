@@ -161,10 +161,11 @@ impl DisplayList {
         let mut runs: Vec<(i32, i32, i32, String)> = Vec::new();
         for cmd in &self.cmds {
             let Some((s, e)) = Self::selected_range(cmd, sel) else { continue };
-            let DrawKind::Text { text: logical, visual, .. } = &cmd.kind else { continue };
+            let DrawKind::Text { text: logical, visual, logical_dx, .. } = &cmd.kind else { continue };
             let text = super::bidi::shown(logical, visual.as_deref());
-            let left = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, s);
-            let right = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, e);
+            // Restore pre-reorder positions for copying and gap detection.
+            let left = cmd.src_x + *logical_dx;
+            let right = left + cmd.src_w;
             let selected = visual.as_ref().map_or_else(
                 || String::from(&text[s..e]), |v| v.copy(logical, s, e),
             );

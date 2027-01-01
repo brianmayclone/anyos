@@ -126,6 +126,8 @@ pub struct LayoutBox {
     /// Text content for text runs.
     pub text: Option<String>,
     pub(crate) text_rtl: bool,
+    /// Offset back to the logical inline position for text selection.
+    pub(crate) text_logical_dx: i32,
     /// The text of a text run starts with a space.
     pub spaced: bool,
     pub font_size: FontSize,
@@ -531,6 +533,7 @@ impl LayoutBox {
             children: Children::default(),
             text: None,
             text_rtl: false,
+            text_logical_dx: 0,
             spaced: false,
             font_size: FontSize::MEDIUM,
             bold: false,

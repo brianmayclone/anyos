@@ -1,5 +1,7 @@
 //! Inline layout: line-breaking, word wrapping, and inline element fragments.
 
+mod bidi;
+
 use crate::css::deferred::percent_of;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1151,6 +1153,8 @@ pub fn layout_inline_content_with_pseudo(
         }
     }
 
+    // Inline decorations and positioned descendants need the visual edges.
+    bidi::position(&mut lines, block.is_some_and(|s| s.direction == crate::style::Direction::Rtl));
     annotate_text_clip_gradient_runs(&mut lines);
     place_below_text(&mut lines, styles);
     if !boxes.is_empty() {

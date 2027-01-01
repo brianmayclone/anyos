@@ -194,6 +194,7 @@ pub(super) enum DrawKind {
         text: String,
         // Line direction applies to selection even if no glyphs are reordered.
         rtl: bool,
+        logical_dx: i32,
         visual: Option<alloc::boxed::Box<super::bidi::Visual>>,
     },
     /// Blit an image (looked up from ImageCache by src URL at rasterize time).
