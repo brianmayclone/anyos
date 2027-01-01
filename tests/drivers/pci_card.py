@@ -166,8 +166,12 @@ class Server:
             _, _, offset, address, size = struct.unpack_from("<IIQQQ", body)
             if fds:
                 fd = fds.pop(0)
-                card.maps.append((address, size, mmap.mmap(fd, size, offset=offset)))
-                os.close(fd)
+                try:
+                    card.maps.append((address, size, mmap.mmap(fd, size, offset=offset)))
+                except OSError as error:  # registers of another device, not memory
+                    card.log(f"not memory: {address:#x}, {size:#x} bytes, {error.strerror}")
+                finally:
+                    os.close(fd)
             return b""
         if command == UNMAP:
             _, _, address, size = struct.unpack_from("<IIQQ", body)

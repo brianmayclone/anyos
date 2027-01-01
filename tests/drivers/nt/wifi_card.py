@@ -93,7 +93,8 @@ def main():
                 *server.arguments(MEMORY), "-display", "none", "-vga", "std", "-no-reboot", "-nic", "none",
                 "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                 "-drive", f"if=none,id=os,format=qcow2,cache=unsafe,file={disk}",
-                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-serial", f"file:{log}"])
+                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-serial", f"file:{log}"],
+                stdout=(work / "qemu.log").open("w"), stderr=subprocess.STDOUT)
             end = time.monotonic() + args.seconds
             while time.monotonic() < end and guest.poll() is None:
                 time.sleep(1)
@@ -104,6 +105,8 @@ def main():
         disk.unlink(missing_ok=True)
         flat.unlink(missing_ok=True)
         shutil.rmtree(short, ignore_errors=True)
+    if not ran:
+        print("QEMU ended early:", *(work / "qemu.log").read_text(errors="replace").splitlines()[:8], sep="\n  ")
     for line in log.read_bytes().splitlines():
         if NOTED.search(line):
             print("  ", line.decode(errors="replace")[:220])
