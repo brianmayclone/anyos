@@ -94,6 +94,22 @@ gelesene einzige Archiveintrag bytegleich (je 1 363 342 Bytes).
 Die ursprünglichen Wertungen für R011 bleiben erhalten. Die MSI-Ausgabe
 und das Entfernen wurden in diesem Lauf nicht geprüft.
 
+**Separater Nachtest zu R011, 7-Zip 26.07 x86 (MSI)** auf einer weiteren
+frischen Kopie mit persönlichem Konto unter 0.7.10701. Surf lud
+`7z2607.msi` von der Herstellerseite. Nach dem Doppelklick im Finder und
+der Freigabe meldete Windows Installer „7-Zip 26.07 is installed“.
+Der File Manager startete über das Appmenü aus `Program Files (x86)`.
+
+„Add“ packte die MSI in `7z2607.7z` (1 517 952 Bytes). „Test“ meldete
+keine Fehler. Nach „Extract“ zeigte „CRC SHA → SHA-256“ für die Kopie
+im Unterordner `7z2607` die [veröffentlichte Prüfsumme](https://github.com/ip7z/7zip/releases/tag/26.07)
+`003ecddbc16b91045c670c18fd1f1653b9f4e53d9b5eebb10e4c25f41aae8986`.
+Beide Installerprozesse, File Manager und drei Hilfsprozesse liefen als
+PE32 und endeten mit Status 0. Nach dem Herunterfahren stimmten Original,
+entpackte Kopie und der mit libarchive gelesene einzige Archiveintrag
+in allen 1 574 912 Bytes überein. Die Installation über eine vorhandene
+x64-Ausgabe und das Entfernen wurden hier nicht geprüft.
+
 **Separater Nachtest zu R003** mit lokalem WXE aus `466a1804ef`.
 Im Vergleichslauf zu [#2866](https://github.com/brianmayclone/anyos/issues/2866)
 öffnete sich das innere Setup bis zur Zusammenfassung. Die Installation
