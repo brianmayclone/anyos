@@ -146,8 +146,11 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     let path = dos_path_to_native(&path).ok_or(INVALID_NAME)?;
     let matching = chosen_type.or_else(|| filename::select_filter(&path, &filters, word(44)));
     // EM_STREAMOUT has no rich text yet. A program may empty the file before it
-    // finds out, so do not hand out the name. Other formats are its own.
-    if save && surface.command.args()[0] != 0 && path.to_ascii_lowercase().ends_with(".rtf") {
+    // finds out, so do not hand out the name. The chosen type decides as well
+    // as the name. Other formats are the program's own.
+    let rich = path.to_ascii_lowercase().ends_with(".rtf")
+        || extension.trim_start_matches('.').eq_ignore_ascii_case("rtf");
+    if save && surface.command.args()[0] != 0 && rich {
         let _ = dialog(
             s.shm as u64,
             0,
