@@ -160,6 +160,17 @@ static void check_closed(const char *where)
         close(fd);
         CHECK(!unlink(path));
     }
+
+    /* Nobody gets a message to the name of a closed socket. */
+    fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    other = socket(AF_UNIX, SOCK_DGRAM, 0);
+    CHECK(!bind(fd, (struct sockaddr *)&a, sizeof a));
+    CHECK(sendto(other, "x", 1, 0, (struct sockaddr *)&a, sizeof a) == 1);
+    close(fd);
+    errno = 0;
+    CHECK(sendto(other, "x", 1, 0, (struct sockaddr *)&a, sizeof a) == -1 && errno == ECONNREFUSED);
+    close(other);
+    CHECK(!unlink(path));
     CHECK(!rmdir(moved));
 }
 

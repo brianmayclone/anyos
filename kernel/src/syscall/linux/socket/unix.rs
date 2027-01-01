@@ -574,6 +574,9 @@ pub(super) fn datagram_queue(ptr: u64, len: u64) -> Result<u32, i32> {
     if !b.node.permits(uid, gid, 2) {
         return Err(EACCES);
     }
+    if b.ended {
+        return Err(ECONNREFUSED); // The number may already belong to another queue.
+    }
     match b.queue {
         0 => Err(91), // EPROTOTYPE
         queue => Ok(queue),
@@ -581,7 +584,7 @@ pub(super) fn datagram_queue(ptr: u64, len: u64) -> Result<u32, i32> {
 }
 
 pub(super) fn queue_name(queue: u32) -> Option<Arc<[u8]>> {
-    BINDINGS.lock().iter().find(|b| b.queue == queue).map(|b| b.name.clone())
+    BINDINGS.lock().iter().find(|b| b.queue == queue && !b.ended).map(|b| b.name.clone())
 }
 
 pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
