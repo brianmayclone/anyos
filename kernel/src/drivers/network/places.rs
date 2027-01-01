@@ -6,7 +6,7 @@
 //! gone for everybody who comes to its place later.
 //!
 //! Order of the locks: `ROLES`, then the driver of one place at a time, then
-//! `seen`. No register of an adapter is read under `ROLES`, except to stop one.
+//! `seen`. No register of an adapter is read under `ROLES`.
 use super::NetworkDriver;
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -234,7 +234,46 @@ impl Places {
         roles.cable = next.map(|(at, _)| at);
         self.publish(roles).filter(|_| !roles.radio)
     }
-    /// Remove cables. `goes` may stop one for good before it goes.
+    /// Stop cables for good and remove them. That can take seconds, so it
+    /// happens without a lock: the place of the adapter is empty for everybody
+    /// else meanwhile. One that cannot stop comes back.
+    pub fn retire(
+        &self,
+        goes: impl Fn(&Seen) -> bool,
+        mut stop: impl FnMut(&mut dyn NetworkDriver) -> bool,
+    ) -> Option<Changed> {
+        let (mut found, mut preferred) = (false, None);
+        for at in RADIO + 1..PLACES {
+            let (mut driver, instance) = {
+                let mut place = self.all[at].driver.lock();
+                let instance = self.all[at].seen.lock().as_ref().filter(|s| goes(s)).map(|s| s.instance);
+                // Also without a driver while that is started anew
+                let Some((instance, driver)) = instance.and_then(|i| Some((i, place.take()?))) else { continue };
+                (driver, instance)
+            };
+            let stopped = stop(driver.as_mut());
+            found |= stopped;
+            let mut roles = self.roles.lock();
+            let mut place = self.all[at].driver.lock();
+            let mut seen = self.all[at].seen.lock();
+            // Another one may have come into the place.
+            if place.is_some() || !seen.as_ref().is_some_and(|s| s.instance == instance) {
+                continue;
+            }
+            if !stopped {
+                *place = Some(driver);
+                continue;
+            }
+            *seen = None;
+            drop(seen);
+            drop(place);
+            if roles.cable == Some(at) {
+                preferred = self.promote(&mut roles);
+            }
+        }
+        found.then_some(Changed { preferred })
+    }
+    /// Remove cables, without stopping them.
     pub fn remove(&self, mut goes: impl FnMut(&mut dyn NetworkDriver) -> bool) -> Option<Changed> {
         let mut roles = self.roles.lock();
         let (mut found, mut lost) = (false, false);

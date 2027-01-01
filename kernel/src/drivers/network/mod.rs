@@ -169,21 +169,18 @@ fn follow(changed: &Changed) {
 fn link_of(seen: &Seen) -> crate::net::changes::Link {
     crate::net::changes::Link { mac: seen.mac, enabled: seen.enabled, carrier: seen.link }
 }
-/// Remove wired adapters. `goes` may stop one for good before it goes.
-fn drop_wired(goes: impl FnMut(&mut dyn NetworkDriver) -> bool) -> bool {
-    let Some(changed) = ADAPTERS.remove(goes) else { return false };
-    takes_over(&changed);
-    true
-}
 fn takes_over(changed: &Changed) {
     if let Some(next) = &changed.preferred {
         crate::serial_println!("  Network: '{}' takes over", next.name);
     }
     follow(changed);
 }
-/// Stop the wired driver of this name and free its place.
+/// Stop the wired driver of this name and free its place. No lock is held
+/// while the driver waits for its chip.
 pub(crate) fn retire_wired(name: &str) -> bool {
-    drop_wired(|d| d.name() == name && d.retire())
+    let Some(changed) = ADAPTERS.retire(|s| s.name == name, |d| d.retire()) else { return false };
+    takes_over(&changed);
+    true
 }
 /// Take the wired adapter of this name out of use, but keep its driver.
 #[cfg(target_arch = "x86_64")]
@@ -205,7 +202,9 @@ pub(crate) fn unplug_wired(place: (u8, u8, u8)) {
 }
 /// The wired adapter in this place of the PCI bus is gone.
 pub(crate) fn remove_wired_at(place: (u8, u8, u8)) {
-    drop_wired(|d| d.place() == Some(place));
+    if let Some(changed) = ADAPTERS.remove(|d| d.place() == Some(place)) {
+        takes_over(&changed);
+    }
 }
 /// Ask the adapters for their links. Everybody else uses what was seen last,
 /// as some chips take long to answer.

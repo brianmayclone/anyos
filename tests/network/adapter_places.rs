@@ -169,6 +169,37 @@ fn one_that_cannot_stop_stays_in_use() {
 }
 
 #[test]
+fn an_adapter_is_stopped_without_a_lock() {
+    let t = table();
+    let (even, odd) = (add(&t, 2, true), add(&t, 3, true));
+    let changed = t.retire(|s| s.name == "even", |d| {
+        // Nobody reaches it, and the table and the other one are free.
+        assert!(t.with_preferred(|_| ()).is_none());
+        assert!(t.cable().is_some() && t.with_mac([2, 0, 0, 0, 0, 3], |d| d.transmit(&[])) == Some(true));
+        d.retire()
+    });
+    assert_eq!(changed.unwrap().preferred.map(|s| s.mac[5]), Some(3));
+    assert_eq!((preferred(&t), even.dropped.load(SeqCst), even.late.load(SeqCst)), (Some(3), 1, false));
+    assert_eq!(odd.dropped.load(SeqCst), 0);
+    assert!(t.retire(|s| s.name == "even", |_| panic!("it is gone")).is_none());
+}
+#[test]
+fn one_that_cannot_stop_comes_back_to_its_place() {
+    let t = table();
+    let w = add(&t, 101, true);
+    assert!(t.retire(|_| true, |d| d.retire()).is_none());
+    assert_eq!((preferred(&t), w.dropped.load(SeqCst)), (Some(101), 0));
+}
+#[test]
+fn one_that_is_replaced_while_it_stops_does_not_take_the_new_one_along() {
+    let t = table();
+    let old = add(&t, 2, true);
+    let mut new = None;
+    assert!(t.retire(|_| true, |d| { new = Some(add(&t, 2, true)); d.retire() }).is_some());
+    assert_eq!((preferred(&t), old.dropped.load(SeqCst), new.unwrap().dropped.load(SeqCst)), (Some(2), 1, 0));
+}
+
+#[test]
 fn a_full_table_gives_the_driver_back() {
     let t = table();
     for mac in 1..PLACES as u8 { add(&t, mac, true); }
