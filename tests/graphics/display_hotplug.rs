@@ -589,3 +589,27 @@ fn rejected_hotplug_rollback_consumes_token_but_reapply_can_retry() {
     shown(b, 100);
     assert_eq!(registry(), before);
 }
+
+#[test]
+fn mode_notification_keeps_the_trial_confirmable_on_unchanged_ports() {
+    use protocol::*;
+    let (mut active, _, b) = remove_a();
+    let before = registry();
+    let token = preview(&mut active, b);
+    let calls = APPLIED.with(|v| v.borrow().len());
+    // PreferredModeChanged alone sends REAPPLY, not a hotplug probe.
+    PORTS.with(|v| {
+        let mut ports = v.borrow_mut();
+        ports[1].current_w = 1280;
+        ports[1].current_h = 720;
+    });
+    let mode = [CMD_REAPPLY_LAYOUT, u32::MAX, 0, 0, 0];
+    assert_eq!(handle_request(&mode, &mut active)[1], 1);
+    assert_eq!(APPLIED.with(|v| v.borrow().len()), calls);
+    assert_eq!(registry(), before);
+    shown(b, 150);
+    assert_eq!(handle_request(&[CMD_KEEP, 7, token, 0, 0], &mut active)[1], 0);
+    assert!(!active.pending());
+    assert_ne!(registry(), before);
+    shown(b, 150);
+}
