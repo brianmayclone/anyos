@@ -186,6 +186,7 @@ def run(args, work, stack):
     controls = [work / f'input{i}' for i in range(2)]
     models, devices = [], []
     ids = ("a160", "a161") if args.skylake else ("02e8", "51e8" if args.windows else "02e8")
+    ids = args.ids or ids
     for i, control in enumerate(controls):
         path = work / f'pad{i}'
         out = stack.enter_context(log.with_name(f'{log.stem}-pad{i}.log').open('w'))
@@ -360,6 +361,7 @@ if __name__ == '__main__':
     parser.add_argument('--key', action='store_true', help='switch both pads off and on with their key')
     parser.add_argument('--no-psp', action='store_true', help='AMDI0019 on the second bus without a PSP')
     parser.add_argument('--windows', choices=('stall', 'start', 'dead'), help='the disk has drivers from Windows for both controllers')
+    parser.add_argument('--ids', nargs=2, metavar='ID', help='other Intel controllers, such as 9d60 34e8')
     platform = parser.add_mutually_exclusive_group()
     platform.add_argument('--amd', action='store_true', help='two AMDI0010 buses with SSDT built using -D AMD')
     platform.add_argument('--skylake', action='store_true', help='A160 and A161 with SSDT built using -D SKYLAKE')
