@@ -15,6 +15,7 @@ from common_base import ROOT, overlay
 from guest_probe import build_probe
 from linux_gui import boot
 from run import check, guest_diagnostics
+from video_samples import samples
 
 
 def run(args, work):
@@ -28,16 +29,19 @@ def run(args, work):
     windows = work / "video11.exe"
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"
-    overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe")])
+    overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
+                         *samples(work)])
     args.output.mkdir(parents=True, exist_ok=True)
     with boot(args, disk, fresh=True, cpus=2) as guest:
-        inventory = guest.command("videodecode")
+        inventory = guest.command("videodecode --samples")
         (args.output / "native.log").write_bytes(inventory)
         guest.command("wxe setup")
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
         (args.output / "wxe.log").write_bytes(d3d)
     check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96" in inventory,
           "Guest did not verify AVC and HEVC packet layout")
+    check(b"VIDEO MP4 samples passed profiles=3" in inventory,
+          "Guest did not verify generated AVC High, HEVC Main and Main 10 samples")
     check(b"VIDEO inventory complete" in inventory, "Native inventory did not finish")
     check(b"VIDEO unavailable" not in inventory and
           b"VIDEO skipped not an integrated or discrete GPU" in inventory,

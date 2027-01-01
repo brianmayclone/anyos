@@ -7,6 +7,7 @@ use alloc::{vec, vec::Vec};
 use ash::{khr, vk};
 use core::{ffi::CStr, ptr};
 
+pub mod config;
 mod images;
 mod input;
 pub mod packet;

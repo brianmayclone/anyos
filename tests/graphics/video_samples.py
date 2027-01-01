@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: MIT
+"""Generate short MP4s and return their configuration records and first sync samples."""
+import json
+import subprocess
+
+
+def reference_slices(sample, avc):
+    # The generated avc1 and hvc1 files use four-byte lengths. Keep every
+    # original byte. In particular do not filter parameter sets out of a sample.
+    idr = {5} if avc else {19, 20}
+    expected = bytearray()
+    kinds = []
+    pos = 0
+    while pos < len(sample):
+        size = int.from_bytes(sample[pos:pos + 4], "big")
+        pos += 4
+        if not size or pos + size > len(sample):
+            raise ValueError("Invalid generated MP4 NAL length")
+        kinds.append(sample[pos] & 31 if avc else (sample[pos] >> 1) & 63)
+        if kinds[-1] in idr:
+            expected.extend(b"\x00\x00\x00\x01")
+            expected.extend(sample[pos:pos + size])
+        pos += size
+    params = {7, 8, 13, 15} if avc else {32, 33, 34}
+    if params.intersection(kinds) or not idr.intersection(kinds):
+        raise ValueError(f"Expected IDR without inline parameter sets, got {kinds}")
+    return expected
+
+
+def samples(work):
+    files = []
+    for name, profile, pixels in (("avc", "High", "yuv420p"),
+                                  ("hevc", "Main", "yuv420p"),
+                                  ("main10", "Main 10", "yuv420p10le")):
+        avc = name == "avc"
+        encoder = "x264" if avc else "x265"
+        tag = "avc1" if avc else "hvc1"
+        params = "repeat-headers=0"
+        if not avc:
+            params += ":pools=none:frame-threads=1:wpp=0:log-level=error"
+        clip = work / f"{name}.mp4"
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
+            "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=5", "-frames:v", "3",
+            "-c:v", "lib" + encoder, "-threads", "1", "-pix_fmt", pixels,
+            "-profile:v", profile.lower().replace(" ", ""), "-tag:v", tag,
+            f"-{encoder}-params", params, clip,
+        ], check=True)
+        data = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_data",
+            "-show_entries", "stream=profile,codec_tag_string,extradata,extradata_size:packet=pos,size,flags",
+            "-of", "json", clip,
+        ]))
+        stream = data["streams"][0]
+        packet = data["packets"][0]
+        if (stream["profile"] != profile or stream["codec_tag_string"] != tag
+                or "K" not in packet["flags"]):
+            raise ValueError(f"Unexpected MP4 profile, tag or first packet in {clip.name}")
+        # ffprobe prints a hex offset, 16 bytes grouped in pairs, then ASCII.
+        cfg = bytes.fromhex("".join(line[10:49] for line in stream["extradata"].splitlines() if line))
+        if (len(cfg) != stream["extradata_size"] or cfg[0] != 1
+                or (cfg[4 if avc else 21] & 3) != 3):
+            raise ValueError(f"Unexpected configuration record in {clip.name}")
+        size = int(packet["size"])
+        with clip.open("rb") as source:
+            source.seek(int(packet["pos"]))
+            sample = source.read(size)
+        if len(sample) != size:
+            raise ValueError(f"Truncated first sample in {clip.name}")
+        expected = reference_slices(sample, avc)
+        for suffix, payload in (("cfg", cfg), ("nal", sample), ("idr", expected)):
+            path = work / f"{name}.{suffix}"
+            path.write_bytes(payload)
+            files.append((path, "/System/bin/" + path.name))
+    return files

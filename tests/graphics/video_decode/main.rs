@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 #![no_std]
 #![no_main]
-use anyos_std::println;
+use anyos_std::{format, fs, println, process};
 anyos_std::entry!(main);
 
-use libvideo_gpu::{packet::Packet, Profile};
+use libvideo_gpu::{config::Config, packet::Packet, Profile};
 
 // Check MP4 framing on the guest even if its only adapter runs on the CPU.
 // These synthetic fragments exercise packaging, not picture decoding.
@@ -38,7 +38,78 @@ fn packet_test() -> bool {
     true
 }
 
+// ffprobe demuxes these samples on the host. Exercise configuration and
+// packet preparation together, without feeding any bytes to a decoder.
+fn sample(name: &str, expected: Profile) -> Result<(), &'static str> {
+    let record =
+        fs::read_to_vec(&format!("/System/bin/{name}.cfg")).map_err(|_| "missing configuration")?;
+    let sample =
+        fs::read_to_vec(&format!("/System/bin/{name}.nal")).map_err(|_| "missing sample")?;
+    let config = match expected {
+        Profile::AvcHigh => Config::avcc(&record)?,
+        _ => Config::hvcc(&record)?,
+    };
+    if config.profile != expected
+        || config.length_size != 4
+        || config.sps.is_empty()
+        || config.pps.is_empty()
+        || config.vps.is_empty() != (expected == Profile::AvcHigh)
+    {
+        return Err("wrong profile or parameter sets");
+    }
+    let reference = fs::read_to_vec(&format!("/System/bin/{name}.idr"))
+        .map_err(|_| "missing reference slices")?;
+    let packet = config.packet(&sample, 96)?;
+    if packet.bytes.get(..packet.payload_len) != Some(reference.as_slice()) {
+        return Err("IDR bytes differ from host reference");
+    }
+    if packet.offsets.first() != Some(&0)
+        || packet.bytes.len() % 96 != 0
+        || packet.payload_len < 6
+        || packet.bytes[packet.payload_len..].iter().any(|&b| b != 0)
+    {
+        return Err("invalid range");
+    }
+    for &offset in &packet.offsets {
+        let start = offset as usize;
+        let nal = packet.bytes.get(start..start + 5).ok_or("short slice")?;
+        if nal[..4] != [0, 0, 0, 1]
+            || !match expected {
+                Profile::AvcHigh => nal[4] & 31 == 5,
+                _ => matches!(nal[4] >> 1, 19 | 20),
+            }
+        {
+            return Err("expected IDR slice");
+        }
+    }
+    println!(
+        "VIDEO MP4 {} vps={} sps={} pps={} slices={} payload={} range={}",
+        name,
+        config.vps.len(),
+        config.sps.len(),
+        config.pps.len(),
+        packet.offsets.len(),
+        packet.payload_len,
+        packet.bytes.len()
+    );
+    Ok(())
+}
+
 fn main() {
+    let mut args = [0; process::ARGS_MAX];
+    if process::args(&mut args).trim() == "--samples" {
+        for (name, profile) in [
+            ("avc", Profile::AvcHigh),
+            ("hevc", Profile::HevcMain),
+            ("main10", Profile::HevcMain10),
+        ] {
+            if let Err(reason) = sample(name, profile) {
+                println!("VIDEO MP4 {} failed {}", name, reason);
+                process::exit(1);
+            }
+        }
+        println!("VIDEO MP4 samples passed profiles=3");
+    }
     if !packet_test() {
         println!("VIDEO packet test failed");
         anyos_std::process::exit(1);

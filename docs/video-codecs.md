@@ -187,7 +187,15 @@ bindet ihn und erstellt die Bildansicht. Die Meldung `images=ready`
 belegt nur die Einrichtung. Es gibt noch keinen Dekodierauftrag und
 keine Rücklesung.
 
-Die Eingabeprobe verarbeitet ein bereits aus MP4 entnommenes Paket mit
+Die Eingabeprobe liest die Konfigurationsdaten aus `avcC` und `hvcC`
+nach der Trennung der MP4-Spuren. Sie ermittelt das angegebene Profil
+und die Breite der Längenfelder und hält die originalen SPS- und
+PPS-Einheiten sowie bei HEVC die VPS-Einheiten vor. Sie prüft dabei den
+Aufbau des Konfigurationsblocks und die NAL-Köpfe. Für die spätere
+Vulkan-Sitzung müssen die Inhalte der Parametersätze noch ausgewertet
+und mit dem angegebenen Profil abgeglichen werden.
+
+Die Probe verarbeitet ein bereits aus MP4 entnommenes Paket mit
 NAL-Längenfeldern von einem, zwei oder vier Byte. Sie schreibt die
 Slices mit Annex-B-Startcodes und merkt sich die Position jedes Startcodes
 für [AVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH264PictureInfoKHR.html)
@@ -220,7 +228,13 @@ Der erste Test verwendet ein Modell der Vulkan-Aufrufe. Der zweite startet
 eine VM mit Standard-VGA und erwartet, dass beide Programme den fehlenden
 Hardwarepfad erkennen. Das Skript erstellt ein privates Overlay für die
 beiden Programme. Es benötigt die [gemeinsame VM-Basis](compat-vms.md),
-Clang, LLD und llvm-dlltool. Die Ausgaben stehen in `native.log` und
+Clang, LLD und llvm-dlltool. Für `videodecode --samples` erzeugt der Host
+mit FFmpeg, libx264 und libx265 drei kurze MP4-Dateien. Der Gast prüft die
+von ffprobe bestimmten Konfigurationsblöcke und jeweils das erste
+Schlüsselbild. Er vergleicht die aufbereiteten IDR-Slices byteweise mit
+den vom Host extrahierten Slices. Dieser Vergleich erfasst die komprimierten
+Daten vor dem Decodieren. Die Testdateien liegen nur im temporären Verzeichnis und
+im privaten Overlay. Die Ausgaben stehen in `native.log` und
 `wxe.log` im angegebenen Ausgabeordner.
 
 Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
@@ -244,14 +258,25 @@ beim Erstellen der zweiten Bildansicht. Es kontrolliert die Reihenfolge
 der Freigaben auch auf diesen Fehlerpfaden.
 Für die Eingabe prüft es die Aufbereitung im nicht kohärenten Speicher,
 ungültige Ausrichtungen und Fehler beim Abbilden und Synchronisieren.
-Sechs Tests prüfen die Paketaufbereitung und ihre Grenzen.
+Sechs Tests prüfen die Paketaufbereitung und ihre Grenzen. Sieben weitere
+Tests prüfen die Konfigurationsblöcke einschließlich abgeschnittener
+Felder, mehrerer Parametersätze und der Übergabe an die Paketaufbereitung.
 Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
 
 Die Standard-VGA-VM auf Basis `5647ae911dbe` bestätigte in allen drei
 Profilen für je zwei synthetische Slices die Positionen, Bytefolge und
 Nullauffüllung auf 96 Byte. Sie lehnte abgeschnittene Pakete ab.
-Der Vulkan-Lader meldete Vulkan
-1.4.305 auf dem CPU-Gerät `10005:0001`. DXGI kennzeichnete den einzigen
+Bei den drei erzeugten MP4-Dateien stimmte der erste IDR-Slice jeweils
+byteweise mit der Hostreferenz überein. Die gemessenen Größen hängen vom
+Encoder ab.
+
+| Profil | IDR mit Startcode | Auf 96 Byte ausgerichteter Bereich |
+| --- | ---: | ---: |
+| AVC High | 2350 Byte | 2400 Byte |
+| HEVC Main | 1914 Byte | 1920 Byte |
+| HEVC Main10 | 1889 Byte | 1920 Byte |
+
+Der Vulkan-Lader meldete Vulkan 1.4.305 auf dem CPU-Gerät `10005:0001`. DXGI kennzeichnete den einzigen
 Adapter als Software- oder Remoteadapter. Beide Proben lehnten die Geräte
 vor dem Erstellen einer Sitzung ab. Die Vulkan-Version gilt nur für das
 CPU-Gerät. Auf der VM wurde kein Bild decodiert.
