@@ -21,6 +21,29 @@ const DEPTH: [&str; 2] = ["    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, 
     // told how fine it has to be.
     bool grown = vTexCoord.x < 0.0 && vSurface.y > 0.01 && vSurface.y < 0.085;
     vec2 base = vTexCoord.x >= 0.0 || grown ? flat : inner;
+    // Worn rock, trunks and furniture bring their own place on a tile. How the
+    // picture lies on them follows from their neighbours on the screen.
+    bool brought = vTexCoord.x < 0.0 && vSurface.y > -0.05 && vSurface.y < 0.01;
+    vec3 rightward = right;
+    vec3 downward = down;
+    float size = 1.0;
+    if (brought) {
+        vec3 px = dFdx(vWorld);
+        vec3 py = dFdy(vWorld);
+        vec2 ux = dFdx(inner);
+        vec2 uy = dFdy(inner);
+        float turn = ux.x * uy.y - ux.y * uy.x;
+        brought = abs(turn) > 0.0000000001;
+        if (brought) {
+            rightward = (px * uy.y - py * ux.y) / turn;
+            downward = (py * ux.x - px * uy.x) / turn;
+            right = normalize(rightward);
+            down = normalize(downward);
+            size = clamp(length(rightward), 0.02, 1.0);
+            rightward /= max(dot(rightward, rightward), 0.0001);
+            downward /= max(dot(downward, downward), 0.0001);
+        }
+    }
     float finer = exp2(uFine);
     vec2 stepX = dFdx(base) * finer;
     vec2 stepY = dFdy(base) * finer;
@@ -30,15 +53,15 @@ const DEPTH: [&str; 2] = ["    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, 
     vec2 pickX = stepX * wide3;
     vec2 pickY = stepY * wide3;
     vec3 pick = bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x);
-    float relieved = vTexCoord.x >= 0.0 || grown ? clamp(1.25 - vSurface.z * 0.07, 0.0, 1.0) : 0.0;
+    float relieved = vTexCoord.x >= 0.0 || grown || brought ? clamp(1.25 - vSurface.z * 0.07, 0.0, 1.0) : 0.0;
     // Grass has blades of its own, and grown land turns from one side of a tile to another.
-    float firm = abs(pick.z - 3.0) < 0.5 ? 0.0 : vTexCoord.x < 0.0 ? 0.6 : 1.0;
+    float firm = abs(pick.z - 3.0) < 0.5 ? 0.0 : grown ? 0.6 : 1.0;
     relieved *= firm;
     float shaded = 0.0;
     if (relieved > 0.01) {
         vec3 look = normalize(vWorld - uEye);
         float steep = max(-dot(look, n), 0.24);
-        vec2 slide = vec2(dot(look, right), dot(look, down)) / steep * DEPTH * relieved;
+        vec2 slide = vec2(dot(look, rightward), dot(look, downward)) / steep * DEPTH * size * relieved;
         float level = 0.0;
         float high = textureGrad(uStuff, pick, pickX, pickY).r;
         float before = high;
@@ -62,7 +85,7 @@ const DEPTH: [&str; 2] = ["    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, 
         // The same way towards the sun: what stands out throws a shadow.
         float climb = dot(uSunDir, n);
         if (climb > 0.05) {
-            vec2 rise = vec2(dot(uSunDir, right), dot(uSunDir, down)) / max(climb, 0.2) * DEPTH * relieved;
+            vec2 rise = vec2(dot(uSunDir, rightward), dot(uSunDir, downward)) / max(climb, 0.2) * DEPTH * size * relieved;
             float from = textureGrad(uStuff, pick, pickX, pickY).r;
             float left = 1.0 - from;
             for (int i = 1; i < 9; i++) {
