@@ -147,12 +147,18 @@ fn unpack(from: &Path, to: &Path, stop: &Stop) -> Result<Option<()>> {
 /// The first of these offers that has a driver for the card. One for another
 /// processor looks the same in the catalog.
 pub fn first(cache: &Path, card: &Card, offers: &[Entry], stop: &Stop, progress: &mut dyn FnMut(u64, u64)) -> Result<Option<Ready>> {
-    for offer in offers {
+    for offer in order(offers, |o| is_kept(cache, card, o)) {
         if let Some(found) = get(cache, card, offer, stop, progress)? {
             return Ok(Some(found));
         }
     }
     Ok(None)
+}
+/// One that is here already comes first: to try another one removes it.
+fn order(offers: &[Entry], kept: impl Fn(&Entry) -> bool) -> Vec<&Entry> {
+    let mut all: Vec<&Entry> = offers.iter().collect();
+    all.sort_by_key(|o| !kept(o));
+    all
 }
 /// The driver of an offer, from the cache or from Microsoft. None if the archive
 /// has no driver that anyOS can use for this card.
@@ -195,4 +201,16 @@ pub fn get(cache: &Path, card: &Card, offer: &Entry, stop: &Stop, progress: &mut
         let _ = fs::remove_dir_all(&root);
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_kept_driver_is_not_loaded_again() {
+        let offer = |id: &str| Entry { id: id.into(), title: String::new(), system: 0, date: 0, bytes: 1, version: String::new() };
+        let all = [offer("a"), offer("b"), offer("c")];
+        let ids = |kept: &str| order(&all, |o| o.id == kept).iter().map(|o| o.id.clone()).collect::<String>();
+        assert_eq!((ids("b"), ids("")), ("bac".into(), "abc".into()));
+    }
 }
