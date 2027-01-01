@@ -23,12 +23,16 @@ fn modes(all: &[Mode]) -> Vec<Mode> {
 pub(super) fn draw(v: &mut View, s: &GameState, c: &mut GameSettings, [x, w]: [i32; 2], mut next: impl FnMut() -> i32) -> bool {
     let mut changed = false;
     let all = screens();
-    // A browser only knows its page or all of the screen, and answers later.
-    if cfg!(target_family = "wasm") && !crate::touch::on() {
-        let was = crate::display::shape() == Shape::Full;
-        let mut full = was;
-        if v.switch(x, next(), w, t("Full screen"), &mut full) && full != was {
-            let _ = crate::display::wear(if full { Shape::Full } else { Shape::Window }, None, None);
+    if crate::display::ONE_SWITCH && !crate::touch::on() {
+        let mut full = crate::display::is_full(s);
+        if v.switch(x, next(), w, t("Full screen"), &mut full) {
+            let shape = if full { Shape::Full } else { Shape::Window };
+            // Keys of the system may have changed it since.
+            if c.window.shape == shape {
+                crate::display::set_full(s, full);
+            }
+            c.window.shape = shape;
+            changed = true;
         }
     }
     if let Some(first) = all.first() {
@@ -59,7 +63,7 @@ pub(super) fn draw(v: &mut View, s: &GameState, c: &mut GameSettings, [x, w]: [i
             }
         }
         let mut at = LIMITS.iter().position(|n| *n == c.most).unwrap_or(0) as u32;
-        if v.choice(x, next(), w, t("Pictures per second at most"), t("Monitor|30|60|120"), &mut at) {
+        if v.choice(x, next(), w, t("Frame limit"), t("Monitor|30|60|120"), &mut at) {
             c.most = LIMITS[at as usize % LIMITS.len()];
             changed = true;
         }

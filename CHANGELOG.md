@@ -291,6 +291,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Forger
 
+- The settings have a page "Display": window or full screen, and how many points the land is drawn with. Menus and text stay sharp, and "Auto" draws fewer points when the graphics card does not keep up. On Windows, Linux and macOS there is also a borderless window, the choice of monitor and resolution and a limit of pictures per second. A new resolution goes back by itself unless somebody confirms it within 15 seconds. (#2303)
 - Pike dart from cover in deep lakes and leave ripples when chasing small fish near the surface. You can still catch them with a rod. (#2303)
 - Snakes bask in the desert by day and scorpions roam at night. Both warn before striking. A laboratory bandage lets you start healing again. Multiplayer hosts and guests must update together to protocol 47. Existing worlds still load. (#2303)
 - Rain makes grass, earth, sand, wood, brick and cloth darker instead of paler. Metal, clay and ice keep their colour. With a card for 3D, drops stand on window panes. (#2303)

@@ -65,6 +65,30 @@ pub fn picture(canvas: [u32; 2]) -> [u32; 2] {
     if fine { real } else { canvas }
 }
 
+/// A browser and the desktop of anyOS know only a window or all of the screen.
+/// Both answer later with an event.
+pub const ONE_SWITCH: bool = cfg!(any(target_family = "wasm", not(feature = "native")));
+
+pub fn is_full(_s: &GameState) -> bool {
+    #[cfg(feature = "native")]
+    return shape() == Shape::Full;
+    #[cfg(not(feature = "native"))]
+    return _s.fullscreen;
+}
+
+pub fn set_full(_s: &GameState, on: bool) {
+    #[cfg(feature = "native")]
+    if let Err(why) = wear(if on { Shape::Full } else { Shape::Window }, None, None) {
+        anyos_std::println!("forger: the window stays as it is: {}", why);
+    }
+    #[cfg(not(feature = "native"))]
+    if on {
+        _s.window.enter_fullscreen_with_escape();
+    } else {
+        _s.window.exit_fullscreen();
+    }
+}
+
 /// Seconds to say that a new mode of the screen can be seen.
 pub const DOUBT: u32 = 15;
 /// Pictures per second at most, 0 follows the screen.
@@ -121,8 +145,13 @@ pub fn read(text: &str) -> Option<Mode> {
 /// The window as it was the last time.
 pub fn begin(s: &mut GameState) {
     limit(Some(s.settings.most).filter(|n| *n > 0));
-    if s.settings.window.shape != Shape::Window && !screens().is_empty() {
+    if s.settings.window.shape == Shape::Window {
+        return;
+    }
+    if !screens().is_empty() {
         s.settings.window.put_on();
+    } else if cfg!(not(feature = "native")) {
+        set_full(s, true);
     }
 }
 
@@ -134,6 +163,10 @@ pub fn change(s: &GameState, old: &crate::settings::GameSettings) -> bool {
     }
     let new = &s.settings.window;
     if *new == old.window {
+        return false;
+    }
+    if ONE_SWITCH {
+        set_full(s, new.shape != Shape::Window);
         return false;
     }
     new.put_on();

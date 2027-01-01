@@ -3974,7 +3974,7 @@
   "Mouse speed": "Mausgeschwindigkeit",
   "Window mode": "Fenstermodus",
   "Borderless window": "Rahmenloses Fenster",
-  "Pictures per second at most": "Höchstens Bilder pro Sekunde",
+  "Frame limit": "Höchste Bildrate",
   "Monitor|30|60|120": "Monitor|30|60|120",
   "3D resolution": "3D-Auflösung",
   "Less is faster. Menus and text stay sharp.": "Weniger ist schneller. Menüs und Schrift bleiben scharf.",

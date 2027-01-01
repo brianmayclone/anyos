@@ -3991,7 +3991,7 @@
   "Mouse speed": "Szybkość myszy",
   "Window mode": "Tryb okna",
   "Borderless window": "Okno bez ramki",
-  "Pictures per second at most": "Najwyżej klatek na sekundę",
+  "Frame limit": "Limit FPS",
   "Monitor|30|60|120": "Monitor|30|60|120",
   "3D resolution": "Rozdzielczość 3D",
   "Less is faster. Menus and text stay sharp.": "Mniej znaczy szybciej. Menu i tekst pozostają ostre.",
