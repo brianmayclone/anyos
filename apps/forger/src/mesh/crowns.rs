@@ -1,0 +1,291 @@
+//! Crowns as they grow, for the land around the eye where a card draws cutout
+//! twigs: boughs leave the stem, fork, and twigs with small leaves sit at their
+//! ends, with sky in between. Light versions are in `oak.rs` and `spruce.rs`.
+
+use super::bole::{bough, on, Bole};
+use super::vegetation::{hash, unit};
+use super::{block, foliage, Vec, World};
+use crate::math::*;
+use core::f32::consts::TAU;
+
+/// A twig of one of two pictures, lit as part of a round crown.
+struct Twig {
+    from: V3,
+    along: V3,
+    /// Half its width, to one side.
+    side: V3,
+    normal: V3,
+    light: f32,
+    seed: u32,
+}
+
+fn twig(out: &mut Vec<f32>, t: &Twig, tone: f32) {
+    // It hangs down at its end, so it is bent in the middle.
+    let hang = length(t.along) * 0.10;
+    let mid = add(add(t.from, scale(t.along, 0.5)), scale(t.normal, hang));
+    foliage::bent(out, [t.from, mid, add(t.from, t.along)], t.side, t.normal, t.seed, tone, t.light);
+}
+
+/// Cover for shadows, reflections and rays. Seen from the eye it is hidden.
+fn shade(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block::Id, light: f32) {
+    foliage::shade(out, root, along, side, id, light);
+}
+
+pub struct Oak<'a> {
+    pub world: &'a World,
+    /// The lowest leaves above the stem.
+    pub at: [i32; 3],
+    pub bole: Bole,
+    /// How far its leaves reach to a side, up, and how crooked it is.
+    pub habit: V3,
+    pub hue: f32,
+    pub tone: f32,
+    pub bloom: bool,
+}
+
+impl Oak<'_> {
+    /// `reach` cuts a way where leaves have been taken away.
+    pub fn build(&self, out: &mut Vec<f32>, sprays: &mut foliage::Sprays, reach: impl Fn(&World, [i32; 3], V3) -> V3) {
+        let [x, y, z] = self.at;
+        let seed = hash(x, y, z);
+        let [spread, height, lean] = self.habit;
+        let heart = [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5];
+        // Open grown, upright, low, spreading, wind swept and narrow.
+        // Keep the trunk's own centre and taper, even on short saplings.
+        let (limbs, width, lift, bias) = [
+            (12, 1.00, 0.00, 0.12), (11, 0.87, 0.28, 0.08),
+            (13, 1.04, -0.23, 0.11), (14, 1.14, 0.08, 0.07),
+            (11, 1.00, 0.12, 0.32), (10, 0.78, 0.35, 0.13),
+        ][(seed % 6) as usize];
+        let count = limbs + 5 + (seed >> 7 & 1) as i32;
+        let (gale_z, gale_x) = sin_cos(unit(seed, 20) * TAU);
+        let downhill = |dx, dz| {
+            (self.world.natural(x - dx, z - dz) - self.world.natural(x + dx, z + dz)).clamp(-3, 3) as f32 * 0.04
+        };
+        let open_x = bias * gale_x + downhill(1, 0);
+        let open_z = bias * gale_z + downhill(0, 1);
+        for i in 0..count {
+            let own = hash(seed as i32, i, 745);
+            let tier = (i as f32 + unit(own, 4)) / count as f32;
+            let (dz, dx) = sin_cos(i as f32 * 2.4 + unit(seed, 8) * TAU + (unit(own, 8) - 0.5) * 0.7);
+            // Wide in the middle, round above, and a few low boughs.
+            let level = -1.35 + 2.85 * tier + lift * (1.0 - tier);
+            let ring = sqrt((1.0 - (level / 1.8) * (level / 1.8)).max(0.05));
+            let r = (1.9 + 0.5 * unit(own, 0)) * spread * width * ring * (1.0 + dx * open_x + dz * open_z);
+            let rise = (level + 0.45 * (unit(own, 16) - 0.5)) * height;
+            let delta = reach(self.world, self.at, [dx * r + lean * rise, rise, dz * r]);
+            let extent = length(delta);
+            if extent < 0.87 {
+                continue;
+            }
+            let end = add(heart, scale(delta, 0.80));
+            let start = self.bole.attachment(heart[1] - 2.5 + 2.35 * tier + 0.3 * unit(own, 12));
+            let thick = 0.095 - 0.045 * tier;
+            let knee = bough(out, start, end, 0.16 - 0.34 * (1.0 - tier) * unit(own, 24), thick, 0.030);
+            let way = [start, knee, end];
+            let outward = normalize(add(delta, [0.0, 0.5, 0.0]));
+            for j in 0..5 {
+                let fork = hash(own as i32, j, 147);
+                let t = [1.0, 0.86, 0.72, 0.58, 0.46][j as usize];
+                let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+                let root = on(way, t);
+                let side = scale([-dz, 0.0, dx], if j == 0 { 0.1 } else { sign * (0.50 + 0.4 * unit(fork, 0)) });
+                // Give each fork its own elevation. A fan in a single plane
+                // leaves a horizontal shelf when seen from the side.
+                let pitch = [0.08, 0.48, -0.18, 0.02, 0.57][j as usize];
+                let up = pitch + 0.42 * (unit(fork, 8) - 0.5) + 0.08 * tier;
+                let long = (0.62 + 0.34 * unit(fork, 16)) * (extent * 0.72).min(1.0);
+                let dir = normalize(add(add(scale(outward, 0.62), side), [0.0, up, 0.0]));
+                let goal = sub(add(root, scale(dir, long)), heart);
+                let tip = add(heart, reach(self.world, self.at, goal));
+                // A pruned fork must not double back through its parent.
+                if dot(sub(tip, root), dir) < 0.10 {
+                    continue;
+                }
+                // A broken spur on a shaded lower bough.
+                if j == 4 && tier < 0.4 && fork & 3 == 0 {
+                    foliage::wood(out, root, add(root, scale(sub(tip, root), 0.48)), 0.030, 0.014);
+                    continue;
+                }
+                foliage::wood(out, root, tip, 0.024, 0.0);
+                self.leaves(out, sprays, heart, root, tip, fork, j);
+            }
+            if self.bloom && i % 2 == 0 {
+                foliage::bloom(out, add(end, scale(outward, 0.55)), outward, own, false);
+            }
+        }
+    }
+
+    /// Twigs all along a branch, more towards its end.
+    fn leaves(&self, out: &mut Vec<f32>, sprays: &mut foliage::Sprays, heart: V3, root: V3, tip: V3, seed: u32, j: i32) {
+        let way = sub(tip, root);
+        let ahead = normalize(if length(way) > 0.05 { way } else { [0.0, 1.0, 0.0] });
+        let flat = normalize(cross(ahead, [0.03, 1.0, 0.05]));
+        for k in 0..4 {
+            let key = hash(seed as i32, k, 917);
+            let at = add(root, scale(way, [0.92, 0.55, 0.72, 0.30][k as usize]));
+            let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let turn = if k == 0 { 0.35 * (unit(key, 0) - 0.5) } else { sign * (0.55 + 0.6 * unit(key, 0)) };
+            let climb = [0.12, -0.55, 0.64, -0.23][k as usize] + 0.44 * (unit(key, 8) - 0.5);
+            let along = normalize(add(add(ahead, scale(flat, turn)), [0.0, climb, 0.0]));
+            let long = 0.74 + 0.30 * unit(key, 16);
+            let from_heart = sub(at, heart);
+            let n = normalize(add(normalize(from_heart), [0.0, 0.62, 0.0]));
+            // Leaves turn their faces to the sky, each twig a bit another way.
+            let (s, c) = sin_cos((unit(key, 24) - 0.5) * 2.3);
+            let across = normalize(cross(along, normalize(add(n, [0.0, 0.4, 0.0]))));
+            let side = add(scale(across, c), scale(cross(along, across), s));
+            // Inside and below the crown little light is left.
+            let depth = (length([from_heart[0] * 0.95, from_heart[1] * 1.2, from_heart[2] * 0.95]) / 2.3).min(1.15);
+            let light = self.hue * (0.50 + 0.55 * depth * depth + 0.07 * from_heart[1]).clamp(0.42, 1.2) * (0.90 + 0.2 * unit(key, 4));
+            let t = Twig { from: sub(at, scale(along, 0.10)), along: scale(along, long), side: scale(side, long * 0.47), normal: n, light, seed: key };
+            twig(if k < 3 { &mut sprays.main } else { &mut sprays.close }, &t, self.tone);
+            if k == 0 || (k == 1 && j < 3) {
+                shade(out, t.from, scale(along, long * 0.95), scale(side, long * 0.30), block::LEAVES, light);
+            }
+        }
+    }
+}
+
+/// Width, droop, recovery of the tip, spacing of smaller whorls and
+/// pendant shoot length. One habit for the whole tree, even after pruning.
+const SPRUCE: [[f32; 5]; 6] = [
+    [0.76, 0.26, 0.14, 3.0, 0.81], // narrow spire
+    [0.92, 0.41, 0.22, 2.0, 1.18], // weeping
+    [1.09, 0.21, 0.09, 2.0, 0.93], // broad, level arms
+    [0.87, 0.18, 0.28, 1.0, 0.78], // ascending tips
+    [1.03, 0.34, 0.19, 3.0, 1.07], // open tiers
+    [0.97, 0.30, 0.14, 1.0, 1.00], // dense skirt
+];
+
+/// The same spine and whorls at both distances. Only a surviving leader
+/// carries a tuft above the top layer. Each bough needs its own needle cells.
+#[allow(clippy::too_many_arguments)]
+pub fn spruce(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, [x, low, z]: [i32; 3], top: i32, bole: &Bole,
+              leader: bool, far: bool, extent: impl Fn(i32, [f32; 2]) -> f32) {
+    let tree = hash(x, 11, z);
+    let [spread, droop, lift, spacing, fringe] = SPRUCE[tree as usize % SPRUCE.len()];
+    let tone = 0.39 + 0.07 * unit(tree, 24);
+    let hue = 0.85 + 0.32 * unit(tree, 8);
+    if leader {
+        let peak = bole.middle(top as f32 + 0.92 + 0.2 * unit(tree, 16));
+        let neck = bole.middle((top as f32 - 1.2).max(low as f32 - 0.1));
+        if !far {
+            foliage::wood(out, neck, peak, 0.045, 0.0);
+        }
+        for i in 0..3u32 {
+            let (s, c) = sin_cos(i as f32 * TAU / 3.0 + unit(tree, 0));
+            let side = [-s * 0.17, 0.0, c * 0.17];
+            if far {
+                foliage::fold(out, neck, sub(peak, neck), side, block::NEEDLES, hue);
+            } else {
+                // Keep the central needle cells green even when all adjacent cells are gone.
+                let crown = add(neck, scale(sub(peak, neck), 0.52));
+                let normal = normalize([c, 0.6, s]);
+                let key = tree.wrapping_add(i);
+                twig(&mut sprays.main, &Twig { from: neck, along: sub(crown, neck), side: scale(side, 2.4), normal, light: hue, seed: key }, tone);
+                // Young ascending laterals overlap the two central shoots.
+                let base = add(neck, scale(sub(crown, neck), 0.42));
+                // These shoots belong to the leader alone, even if its
+                // neighbouring cells have all been pruned away.
+                let shoot = [x as f32 + 0.5 + c * 0.34 - base[0], 0.58, z as f32 + 0.5 + s * 0.34 - base[2]];
+                twig(&mut sprays.main, &Twig { from: base, along: shoot, side: scale(side, 1.8), normal, light: hue, seed: key }, tone);
+                twig(&mut sprays.main, &Twig { from: crown, along: scale(sub(peak, crown), 1.12), side: scale(side, 1.45), normal, light: hue, seed: key ^ 1 }, tone);
+            }
+        }
+    }
+    for layer in low..=top {
+        let level = hash(tree as i32, layer, 33);
+        let down = ((top - layer) as f32 + 0.5) / (top - low + 1) as f32;
+        let cone = (0.32 + 3.05 * down) * spread * (1.0 - 0.16 * ((down - 0.87) * 7.0).clamp(0.0, 1.0));
+        let extra = (top - layer) % spacing as i32 == 0 && down > 0.25;
+        let twist = (unit(level, 0) - 0.5) * 0.49;
+        // Eight principal boughs, with four shorter ones between selected tiers.
+        for k in 0..if extra { 12 } else { 8 } {
+            let own = hash(level as i32, k, 19);
+            let small = k >= 8;
+            let index = if small { (k - 8) * 2 } else { k };
+            let spoke = super::vegetation::RING[index as usize];
+            let angle = index as f32 * TAU / 8.0 + if small { 0.39 } else { twist } + (unit(own, 0) - 0.5) * 0.19;
+            let (mut dz, mut dx) = sin_cos(angle);
+            let mut room = extent(layer, [dx, dz]);
+            if !small {
+                // In particular a diagonal can survive with both neighbours
+                // gone. Keep that spoke through the shared corner.
+                let straight = extent(layer, spoke);
+                if straight == 0.0 {
+                    continue;
+                }
+                if room < straight * 0.75 {
+                    [dx, dz] = spoke;
+                    room = straight;
+                }
+            }
+            if room == 0.0 {
+                continue;
+            }
+            let y = layer as f32 + if small { 0.18 } else { 0.62 } + (unit(own, 24) - 0.5) * 0.30;
+            let from = bole.middle(y);
+            // Leave room for the projecting end of the frond. Measure the
+            // cell boundary from the grid centre, even when the stem leans.
+            let radius = (cone * (0.84 + 0.24 * unit(own, 8)) * if small { 0.64 } else { 1.0 }).min(room * 0.90);
+            let delta = [x as f32 + 0.5 + dx * radius - from[0], 0.0, z as f32 + 0.5 + dz * radius - from[2]];
+            let long = length(delta);
+            if long < 0.16 {
+                continue;
+            }
+            let rise = 0.24 * (1.0 - down) - droop * down;
+            let to = add(from, [delta[0], rise * long, delta[2]]);
+            // At the skirt the last half rises again, even on a weeping tree.
+            let bend = -0.34 * (droop + lift) * down * long;
+            let direction = [delta[0] / long, delta[2] / long];
+            let light = hue * (0.90 + 0.2 * unit(own, 16));
+            if far {
+                let knee = add(scale(add(from, to), 0.5), [0.0, bend, 0.0]);
+                let side = scale([-direction[1], 0.0, direction[0]], (long * 0.23).clamp(0.11, 0.51));
+                foliage::fold(out, from, sub(knee, from), side, block::NEEDLES, light * 0.76);
+                foliage::fold(out, knee, sub(to, knee), scale(side, 0.72), block::NEEDLES, light);
+            } else {
+                let knee = bough(out, from, to, bend, 0.016 + 0.014 * long, 0.006);
+                needles(out, sprays, [from, knee, to], direction, long, own, tone, light, fringe);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn needles(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, way: [V3; 3], [dx, dz]: [f32; 2], long: f32, seed: u32, tone: f32, light: f32, fringe: f32) {
+    let side = [-dz, 0.0, dx];
+    let normal = normalize([dx * 0.75, 0.8, dz * 0.75]);
+    let [from, knee, to] = way;
+    // One frond lies along the bough, a second one tilts across it.
+    for (n, roll) in [(0u32, 0.20), (1, -0.55)] {
+        let (s, c) = sin_cos(roll + 0.5 * (unit(seed, 8 * n) - 0.5));
+        let wide = (long * 0.42).clamp(0.25, 0.78);
+        let across = scale([side[0] * c, s, side[2] * c], wide);
+        let past = add(to, scale(sub(to, knee), 0.16));
+        foliage::bent(if n == 0 { &mut sprays.main } else { &mut sprays.close }, [from, knee, past], across, normal, seed.wrapping_add(n), tone, light);
+    }
+    // A straight shadow between the two ends would float above a hanging bough.
+    let width = (long * 0.17).clamp(0.09, 0.36);
+    let base = on(way, 0.12);
+    foliage::shade(out, base, sub(knee, base), scale(side, width), block::NEEDLES, light);
+    foliage::shade(out, knee, sub(to, knee), scale(side, width * 0.72), block::NEEDLES, light);
+    // Side shoots hang from the older wood like a curtain.
+    // Pair the sides before splitting detail. Each visible tier keeps
+    // both sides, with the tips a little lighter and shorter.
+    let pairs = ((long * 1.5 + 1.1) as i32).clamp(2, 4);
+    let many = pairs * 2;
+    for i in 0..many {
+        let own = hash(seed as i32, i, 510);
+        let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let t = 0.24 + 0.70 * (i as f32 + unit(own, 0)) / many as f32;
+        let root = on(way, t);
+        let size = (0.47 + 0.42 * long * (1.0 - t)).min(1.13) * fringe * (0.85 + 0.3 * unit(own, 8));
+        let fall = -0.55 - 0.45 * unit(own, 16);
+        let along = scale(normalize([dx * 0.55 + side[0] * sign * 0.75, fall, dz * 0.55 + side[2] * sign * 0.75]), size);
+        let across = scale(normalize(cross(along, [dx + 0.01, 0.3, dz])), size * 0.45);
+        let t = Twig { from: root, along, side: across, normal: normalize(add(normal, scale(side, sign * 0.5))), light: light * (0.66 + 0.30 * t), seed: own };
+        twig(if i < 4 || i >= 6 { &mut sprays.main } else { &mut sprays.close }, &t, tone);
+    }
+}

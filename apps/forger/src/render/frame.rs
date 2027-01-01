@@ -373,7 +373,11 @@ impl Renderer {
         let thick = if above > 0.0 && self.turf.grows() { 1.0 / self.turf.reach()[0] } else { 0.0 };
         let below = gl::get_uniform_location(self.block_program, "uBelowTurf");
         gl::uniform1f(below, thick);
+        // Where twigs are drawn, what stands for them in shadows is hidden.
+        let hide = gl::get_uniform_location(self.block_program, "uHide");
+        gl::uniform1f(hide, (!self.bare && self.branches.is_some()) as u8 as f32);
         self.draw_chunk_group(cam_x, cam_z, &mvp, Kind::Terrain);
+        gl::uniform1f(hide, 0.0);
         gl::uniform1f(below, 0.0);
         self.foliage.draw(&mvp, eye, |vbo, count| self.draw_triangles(vbo, 0, count));
         if above > 0.0 {

@@ -182,15 +182,27 @@ pub(super) struct Branches {
 impl Branches {
     pub fn new(image: &[u8], mighty: bool) -> Option<Self> {
         use super::{gpu_shaders, program};
-        let fs = if mighty { super::splendour::below_clouds(&super::splendour::sheer(gpu_shaders::FS_SPRAYS)) } else { gpu_shaders::FS_SPRAYS.into() };
+        let fs = if mighty {
+            // Mip filtering averages small leaves with the sky. Restore their
+            // coverage as the last close shoots fade between 18 and 30 m.
+            let sprays = super::splendour::sheer(gpu_shaders::FS_SPRAYS).replace(
+                "smoothstep(5.0, 68.0, vSurface.z)",
+                "smoothstep(5.0, mix(68.0, 30.0, step(0.5, vTexCoord.y)), vSurface.z)",
+            );
+            super::splendour::below_clouds(&sprays)
+        } else {
+            gpu_shaders::FS_SPRAYS.into()
+        };
         let program = program::compile_program(gpu_shaders::VS_TERRAIN, &fs);
         if !gl::get_program_link_status(program) {
             return None;
         }
         let attributes =
             ["aPosition", "aTexCoord", "aLight", "aNormal", "aTranslucency"].map(|name| gl::get_attrib_location(program, name) as u32);
-        let side = crate::textures::sprays::SIDE;
-        Some(Self { program, attributes, texture: program::tiles(side, side, image, 5) })
+        let (side, high) = (crate::textures::sprays::SIDE, crate::textures::sprays::HIGH);
+        // The ordinary cards only use the original two rows.
+        let high = if mighty { high } else { side };
+        Some(Self { program, attributes, texture: program::tiles(side, high, &image[..side * high * 4], 5) })
     }
 
     pub fn draw(

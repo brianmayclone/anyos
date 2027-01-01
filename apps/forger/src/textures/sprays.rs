@@ -1,4 +1,5 @@
-//! Straight RGBA for two oak twigs and two spruce fronds. Each grows from
+//! Straight RGBA for two oak twigs and two spruce fronds, and below them the
+//! same once more with many small leaves, for trees that stand around the eye. Each grows from
 //! the middle of its first row towards the last. Keep the outside transparent
 //! and colour the air as well, so filtering across an edge picks up no black.
 
@@ -8,6 +9,7 @@ use alloc::vec::Vec;
 
 const TILE: usize = 512;
 pub const SIDE: usize = TILE * 2;
+pub const HIGH: usize = TILE * 4;
 type Point = [f32; 2];
 type Colour = [f32; 3];
 
@@ -74,10 +76,15 @@ impl Twig<'_> {
     /// The midrib curves with the blade. Each pair of lobes takes a
     /// side vein from the midrib, slightly offset on the two halves.
     fn blade(&mut self, a: Point, b: Point) {
-        let bend = self.vary() * 9.0;
-        let width = 46.0 + self.vary() * 8.0;
+        self.leaf(a, b, 46.0, 0.0);
+    }
+
+    fn leaf(&mut self, a: Point, b: Point, wide: f32, shade: f32) {
+        let bend = self.vary() * 0.195 * wide;
+        let width = wide + self.vary() * 0.17 * wide;
+        let grain = 10.6 / wide;
         let hue = self.vary() * 12.0;
-        let lift = self.vary() * 20.0;
+        let lift = self.vary() * 20.0 - shade;
         let ribs = 4.5 + self.vary() * 0.55;
         self.stroke(a, b, width * 1.1 + bend.abs(), |t, side| {
             let s = side - bend * (4.0 * t * (1.0 - t));
@@ -87,9 +94,9 @@ impl Twig<'_> {
             let line = (row - (row + 0.5) as i32 as f32).abs();
             let lobe = smooth(0.0, 0.48, line);
             let edge = width * arc * (0.72 + 0.37 * t) * (1.0 - 0.35 * lobe) - s.abs();
-            let rib = 1.0 - smooth(0.4, 2.1 - t, s.abs());
+            let rib = 1.0 - smooth(0.4, (2.1 - t) * (0.5 + wide * 0.0109), s.abs());
             let vein = (1.0 - smooth(0.0, 0.073, line)) * (1.0 - out);
-            let fold = s / width * 13.0 - out * 12.0 + 4.0 * sin_cos(s * 0.23 + t * 12.0).0;
+            let fold = s / width * 13.0 - out * 12.0 + 4.0 * sin_cos(s * grain + t * 12.0).0;
             let light = lift + fold + t * 26.0 + rib * 38.0 + vein * 22.0 - lobe * 5.0;
             (edge, [58.0 + hue + light, 112.0 + light, 37.0 + 0.50 * light])
         });
@@ -127,6 +134,100 @@ impl Twig<'_> {
                 self.wood(origin, base, 1.7);
                 self.blade(base, tip);
             }
+        }
+    }
+
+    /// A branch with side twigs, each with small leaves to both sides. The ones
+    /// behind come first and are darker.
+    fn bough(&mut self, alternate: bool) {
+        let sway = if alternate { 1.0 } else { -1.0 };
+        let stem = |t: f32| [256.0 + sway * 24.0 * sin_cos(t * 3.4).0, 8.0 + 400.0 * t];
+        for layer in 0..2 {
+            let shade = if layer == 0 { 24.0 } else { 0.0 };
+            for i in 0..12 {
+                let t = 0.06 + 0.074 * i as f32 + 0.018 * self.vary() + 0.04 * layer as f32;
+                let from = stem(t);
+                let side = if (i + layer) % 2 == 0 { sway } else { -sway };
+                let long = (205.0 - 105.0 * t + 24.0 * self.vary()) * if layer == 0 { 0.82 } else { 1.0 };
+                let (s, c) = sin_cos(1.02 - 0.42 * t + 0.16 * self.vary());
+                let to = [(from[0] + side * s * long).clamp(40., 472.), (from[1] + c * long).min(470.0)];
+                self.wood(from, to, 2.3);
+                self.row(from, to, 10, shade);
+            }
+            if layer == 0 {
+                for k in 0..8 {
+                    self.wood(stem(k as f32 / 8.0), stem((k + 1) as f32 / 8.0), 5.2 - 0.5 * k as f32);
+                }
+            }
+        }
+        self.row(stem(0.72), [256.0 + sway * 8.0, 470.0], 6, 0.0);
+    }
+
+    /// Leaves in turn to both sides of a twig, and one at its end.
+    fn row(&mut self, a: Point, b: Point, count: i32, shade: f32) {
+        let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+        let len = sqrt(dx * dx + dy * dy);
+        let (c, s) = (dx / len, dy / len);
+        for i in 0..=count {
+            let last = i == count;
+            let foot = along(a, b, 0.24 + 0.72 * i as f32 / count as f32);
+            let side = if last { 0.0 } else if i % 2 == 0 { 1.0 } else { -1.0 };
+            let (across, ahead) = sin_cos(side * (0.95 + 0.22 * self.vary()) + 0.12 * self.vary());
+            let long = 43.0 + 9.0 * self.vary();
+            let way = [c * ahead - s * across, s * ahead + c * across];
+            let base = [foot[0] + way[0] * 4.0, foot[1] + way[1] * 4.0];
+            let tip = [(base[0] + way[0] * long).clamp(12., 500.), (base[1] + way[1] * long).clamp(12., 500.)];
+            let wide = 11.4 + 2.1 * self.vary();
+            let shade = shade + 9.0 * self.vary();
+            self.leaf(base, tip, wide, shade);
+        }
+    }
+
+    /// A flat frond: side shoots in pairs, with shoots of their own.
+    fn frond(&mut self, alternate: bool) {
+        let sway = if alternate { 1.0 } else { -1.0 };
+        let stem = |y: f32| [256.0 + sway * 9.0 * sin_cos(y * 0.013).0, y];
+        let mut start = [256., 8.];
+        for i in 0..20 {
+            let t = i as f32 / 20.0;
+            let at = stem(26.0 + 372.0 * t + 6.0 * self.vary());
+            self.wood(start, at, 4.6 - t * 3.0);
+            start = at;
+            let side = if i % 2 == 0 { sway } else { -sway };
+            let span = (208.0 * (1.0 - t * t * 0.72) * (0.55 + 1.9 * t).min(1.0) + self.vary() * 20.0).min(226.0);
+            let end = [256.0 + span * side, at[1] + span * 0.52 + 12.0 * self.vary()];
+            for k in 0..3 {
+                let p = along(at, end, 0.34 + 0.2 * k as f32);
+                let turn = if k % 2 == 0 { 1.0 } else { -0.35 };
+                let long = (span * 0.30).max(18.0) * (1.0 - 0.2 * k as f32);
+                let tip = [p[0] + side * long * (0.72 - 0.35 * turn), (p[1] + long * (0.55 + 0.45 * turn)).min(498.0)];
+                self.needles(p, [tip[0].clamp(12., 500.), tip[1]], 11.0, -8.0);
+            }
+            self.needles(at, end, 14.0, 0.0);
+        }
+        self.needles(start, [256.0, 478.0], 14.0, 6.0);
+    }
+
+    fn needles(&mut self, a: Point, b: Point, long: f32, bright: f32) {
+        let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+        let len = sqrt(dx * dx + dy * dy);
+        let (c, s) = (dx / len, dy / len);
+        let tint = bright + 11.0 * self.vary();
+        self.wood(a, b, 1.3);
+        let count = (len * 0.62) as usize;
+        for i in 0..count * 2 {
+            let t = (i as f32 * 0.5 + 0.5 * self.vary()).max(0.0) / count as f32;
+            let [x, y] = along(a, b, t);
+            let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let (across, ahead) = sin_cos(side * (0.95 - 0.45 * t * t + 0.24 * self.vary()));
+            let reach = long * (1.0 - 0.3 * t + 0.2 * self.vary());
+            let tip = [x + reach * (c * ahead - s * across), y + reach * (s * ahead + c * across)];
+            let base = tint + 12.0 * self.vary() + 16.0 * t;
+            let radius = 0.95 + 0.2 * self.vary();
+            self.stroke([x, y], tip, radius, |p, side| {
+                let light = base + p * 24.0 + side * 4.0;
+                (radius * (1.0 - p * p * 0.8) - side.abs(), [21.0 + light * 0.77, 65.0 + light, 46.0 + light * 0.72])
+            });
         }
     }
 
@@ -188,10 +289,10 @@ impl Twig<'_> {
 }
 
 pub fn image() -> Vec<u8> {
-    let mut pixels = alloc::vec![0; SIDE * SIDE * 4];
-    for index in 0..4 {
+    let mut pixels = alloc::vec![0; SIDE * HIGH * 4];
+    for index in 0..8 {
         let offset = (index / 2 * SIDE + index % 2) * TILE;
-        let oak = index < 2;
+        let oak = index % 4 < 2;
         let air = if oak { [61, 110, 39, 0] } else { [44, 93, 65, 0] };
         for y in 0..TILE {
             let from = (offset + y * SIDE) * 4;
@@ -200,7 +301,11 @@ pub fn image() -> Vec<u8> {
             }
         }
         let mut twig = Twig { pixels: &mut pixels, offset, seed: 3871 + index as u32 * 319 };
-        if oak {
+        if index >= 6 {
+            twig.frond(index % 2 != 0);
+        } else if index >= 4 {
+            twig.bough(index % 2 != 0);
+        } else if oak {
             twig.oak(index % 2 != 0);
         } else {
             twig.spruce(index % 2 != 0);
@@ -212,8 +317,8 @@ pub fn image() -> Vec<u8> {
 #[test]
 fn twig_cards_have_soft_edges_and_open_sky() {
     let pixels = image();
-    assert_eq!(pixels.len(), SIDE * SIDE * 4);
-    for index in 0..4 {
+    assert_eq!(pixels.len(), SIDE * HIGH * 4);
+    for index in 0..8 {
         let offset = (index / 2 * SIDE + index % 2) * TILE;
         let alpha = |u: usize, v: usize| pixels[4 * (offset + v * SIDE + u) + 3];
         let (mut solid, mut soft) = (0, 0);

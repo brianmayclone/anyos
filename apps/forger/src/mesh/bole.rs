@@ -1,0 +1,247 @@
+//! The stem of a grown tree around the eye: it leans and bends a little, gets
+//! thinner upwards and stands on roots that run out into the ground.
+
+use super::vegetation::{hash, unit};
+use super::{block, push_vertex, textures, Vec, World};
+use crate::math::*;
+use core::f32::consts::TAU;
+
+const SIDES: usize = 12;
+type Ring = [V3; SIDES];
+/// Rings to a block.
+const RINGS: i32 = 2;
+
+pub struct Bole {
+    seed: u32,
+    foot: V3,
+    height: f32,
+    spruce: bool,
+}
+
+impl Bole {
+    pub fn new([x, base, z]: [i32; 3], top: i32, spruce: bool) -> Self {
+        Self { seed: hash(x, base, z), foot: [x as f32 + 0.5, base as f32, z as f32 + 0.5], height: (top - base) as f32, spruce }
+    }
+
+    /// Its middle at a height, also above its end, where the leader goes on.
+    pub fn middle(&self, y: f32) -> V3 {
+        let t = (y - self.foot[1]) / self.height;
+        let k = t.clamp(0.0, 1.35);
+        // A bow that is over where the crown begins.
+        let bow = sin_cos(t.clamp(0.0, 1.0) * core::f32::consts::PI).0 * if self.spruce { 0.03 } else { 0.11 };
+        let (s, c) = sin_cos(unit(self.seed, 16) * TAU);
+        [self.foot[0] + (unit(self.seed, 0) - 0.5) * 0.33 * k + c * bow, y, self.foot[2] + (unit(self.seed, 8) - 0.5) * 0.33 * k + s * bow]
+    }
+
+    pub fn attachment(&self, y: f32) -> V3 {
+        self.middle(y.clamp(self.foot[1] + 0.35, self.foot[1] + self.height))
+    }
+
+    pub fn radius(&self, y: f32) -> f32 {
+        let t = ((y - self.foot[1]) / self.height).clamp(0.0, 1.3);
+        // A young tree is slim.
+        let age = (0.3 + 0.14 * self.height).min(1.0) * (0.86 + 0.28 * unit(self.seed, 24));
+        age * if self.spruce { (0.27 * (1.0 - t * 0.93)).max(0.02) } else { (0.33 - 0.17 * t).max(0.05) }
+    }
+
+    /// Each buttress grows from the same rings as the stem. The ribs narrow
+    /// above the soil and recede again below it, even on an exposed bank.
+    fn ring(&self, level: i32, meadow: bool) -> Ring {
+        let over = level as f32 / RINGS as f32;
+        let y = self.foot[1] + over;
+        let mid = self.middle(y);
+        let radius = self.radius(y);
+        let phase = unit(self.seed, 4) * TAU;
+        let ribs = if self.seed & 1 == 0 { 3.0 } else { 4.0 };
+        let spread = if self.spruce { 0.83 } else { 1.15 };
+        let flare = 1.0 / (1.0 + 5.0 * over * over);
+        core::array::from_fn(|i| {
+            let angle = phase + i as f32 * TAU / SIDES as f32;
+            let (s, c) = sin_cos(angle);
+            let rib = 0.5 + 0.5 * sin_cos((angle - phase) * ribs + 0.24 * over).1;
+            let reach = 0.84 + 0.16 * sin_cos(angle + unit(self.seed, 12) * TAU).0;
+            let knots = sin_cos(angle * 2.0 + over * 1.9).0 * 0.045
+                + sin_cos(angle * 3.0 - over * 2.7).0 * 0.03;
+            let r = radius * (1.0 + knots + flare * (0.13 + spread * rib * rib * reach));
+            // Keep the basal flare inside the trunk cell beside a cut.
+            let shift = (mid[0] - self.foot[0]).abs().max((mid[2] - self.foot[2]).abs());
+            let r = if meadow || level > 1 { r } else { r.min(0.49 - shift) };
+            [mid[0] + c * r, y, mid[2] + s * r]
+        })
+    }
+
+    fn normals(below: &Ring, ring: &Ring, above: &Ring) -> Ring {
+        core::array::from_fn(|i| {
+            let around = sub(ring[(i + 1) % SIDES], ring[(i + SIDES - 1) % SIDES]);
+            normalize(cross(sub(above[i], below[i]), around))
+        })
+    }
+
+    /// The entire skirt, including its buried tips, fits in these nine
+    /// columns. Check across chunk boundaries before letting roots spread.
+    fn meadow(&self, world: &World) -> bool {
+        let [x, y, z] = cell(self.foot);
+        (0..9).all(|i| {
+            let (a, b) = (x + i % 3 - 1, z + i / 3 - 1);
+            let above = world.get_block(a, y, b);
+            world.natural(a, b) == y - 1
+                && world.get_block(a, y - 1, b) == block::GRASS
+                && (i == 4 || above == block::AIR || above == block::FERN || block::is_flower(above))
+                && !world.modifications.contains_key(&(a, y - 1, b))
+                && !world.modifications.contains_key(&(a, y, b))
+                && crate::relief::Slope::of(world, a, b).is_none()
+        })
+    }
+
+    /// Continue the high ribs into rounded ridges. Their first sections
+    /// are buried in the stem, both skirts and the last section in the turf.
+    fn roots(&self, out: &mut Vec<f32>, uv: (f32, f32, f32, f32)) {
+        let (u, v, s, t) = uv;
+        let count = if self.seed & 1 == 0 { 3 } else { 4 };
+        let size = (self.radius(self.foot[1]) / 0.32).clamp(0.50, 1.0);
+        for i in 0..count {
+            let seed = hash(self.seed as i32, i, 321);
+            let (dz, dx) = sin_cos((unit(self.seed, 4) + i as f32 / count as f32) * TAU);
+            let reach = (1.12 + 0.30 * unit(seed, 0)) * size;
+            let turn = (unit(seed, 8) - 0.5) * 0.30 * size;
+            let width = (0.16 + 0.05 * unit(seed, 16)) * size;
+            let rise = (0.54 + 0.16 * unit(seed, 24)) * size;
+            // Distance, bend, half-width and height along the root.
+            let sections = [
+                (0.055, 0.0, 0.46, 1.0),
+                (0.35, 0.25, 1.0, 0.58),
+                (0.62, 1.0, 0.74, 0.31),
+                (0.84, 0.52, 0.46, 0.17),
+                (1.00, 0.30, 0.21, 0.0),
+            ];
+            let rows = sections.map(|(along, bend, wide, high)| {
+                let centre = add(self.foot, scale([dx, 0.0, dz], along * reach));
+                [(-1., 0.), (-0.70, 0.68), (0., 1.), (0.70, 0.68), (1., 0.)].map(|(side, arch)| {
+                    let offset = bend * turn + side * wide * width;
+                    add(centre, [-dz * offset, (rise * high + 0.055) * arch - 0.06, dx * offset])
+                })
+            });
+            let verts = core::array::from_fn::<_, 5, _>(|j| {
+                core::array::from_fn::<_, 5, _>(|k| {
+                    let across = sub(rows[j][(k + 1).min(4)], rows[j][k.saturating_sub(1)]);
+                    let along = sub(rows[(j + 1).min(4)][k], rows[j.saturating_sub(1)][k]);
+                    let uv = (-(u + (s - u) * k as f32 * 0.25), v + (t - v) * sections[j].0);
+                    (rows[j][k], uv, normalize(cross(across, along)))
+                })
+            });
+            for pair in verts.windows(2) {
+                for k in 0..4 {
+                    for (row, col) in [(0, k), (0, k + 1), (1, k), (1, k), (0, k + 1), (1, k + 1)] {
+                        let (p, uv, n) = pair[row][col];
+                        push_vertex(out, p, uv, 0.98, n, 0.0);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn build(&self, out: &mut Vec<f32>, deep: f32, world: &World) {
+        let (u0, v0, u1, v1) = textures::block_uv(if self.spruce { textures::PINE_BARK } else { block::WOOD_LOG });
+        let meadow = self.height >= 3.0 && self.meadow(world);
+        if meadow {
+            self.roots(out, (u0, v0, u1, v1));
+        }
+        let low = -(deep * RINGS as f32) as i32;
+        let high = ((self.height + if self.spruce { 0.0 } else { 0.5 }) * RINGS as f32) as i32;
+        let tip = self.middle(self.foot[1] + high as f32 / RINGS as f32);
+        // Four mirrored strips meet on whole edges, including the wrap.
+        let u = |i: usize| {
+            let width = SIDES / 4;
+            let k = i % (width * 2);
+            let col = k.min(width * 2 - k);
+            -(u0 + (u1 - u0) * (col as f32 / width as f32))
+        };
+        let v = |k: i32| v1 + (v0 - v1) * k as f32 / RINGS as f32;
+        // Keep the next ring for the height tangent. Share positions and
+        // normals across both triangles and the following strip.
+        let mut bottom = self.ring(low, meadow);
+        let mut top = self.ring(low + 1, meadow);
+        let mut normals = Self::normals(&bottom, &bottom, &top);
+        for level in low..high {
+            let part = level.rem_euclid(RINGS);
+            let (a, b) = (v(part), v(part + 1));
+            if level + 1 == high {
+                for i in 0..SIDES {
+                    let j = (i + 1) % SIDES;
+                    let n = normalize(cross(sub(tip, bottom[i]), sub(bottom[j], bottom[i])));
+                    push_vertex(out, bottom[i], (u(i), a), 0.98, normals[i], 0.0);
+                    push_vertex(out, tip, ((u(i) + u(j)) * 0.5, b), 0.98, n, 0.0);
+                    push_vertex(out, bottom[j], (u(j), a), 0.98, normals[j], 0.0);
+                }
+                break;
+            }
+            let next = if level + 2 == high { [tip; SIDES] } else { self.ring(level + 2, meadow) };
+            let upper = Self::normals(&bottom, &top, &next);
+            for i in 0..SIDES {
+                let j = (i + 1) % SIDES;
+                for (k, up) in [(i, false), (i, true), (j, true), (i, false), (j, true), (j, false)] {
+                    let (p, n, t) = if up { (top[k], upper[k], b) } else { (bottom[k], normals[k], a) };
+                    push_vertex(out, p, (u(k), t), 0.98, n, 0.0);
+                }
+            }
+            bottom = top;
+            normals = upper;
+            top = next;
+        }
+    }
+}
+
+/// A limb in two pieces that bends up or down on its way. Gives its bend.
+pub fn bough(out: &mut Vec<f32>, from: V3, to: V3, lift: f32, thick: f32, thin: f32) -> V3 {
+    let knee = add(scale(add(from, to), 0.5), [0.0, lift, 0.0]);
+    let middle = (thick + thin) * 0.5;
+    super::foliage::wood(out, from, knee, thick, middle);
+    super::foliage::wood(out, knee, to, middle, thin);
+    knee
+}
+
+/// A point on the way of such a limb.
+pub fn on([from, knee, to]: [V3; 3], t: f32) -> V3 {
+    let (a, b, k) = if t < 0.5 { (from, knee, t * 2.0) } else { (knee, to, t * 2.0 - 1.0) };
+    add(a, scale(sub(b, a), k))
+}
+
+#[test]
+fn spreading_roots_stop_at_cuts_and_buildings() {
+    // At a chunk corner, the support checks must also see the other three chunks.
+    let mut world = World::new(0);
+    for cx in 0..2 {
+        for cz in 0..2 {
+            let mut chunk = crate::world::Chunk::new();
+            for x in 0..16 {
+                for z in 0..16 {
+                    chunk.set(x, 3, z, block::GRASS);
+                }
+            }
+            if (cx, cz) == (0, 0) {
+                for y in 4..10 {
+                    chunk.set(15, y, 15, block::WOOD_LOG);
+                }
+            }
+            chunk.survey();
+            world.chunks.insert((cx, cz), chunk);
+        }
+    }
+    let tree = Bole::new([15, 4, 15], 10, false);
+    let extent = |world: &World| {
+        let mut vertices = Vec::new();
+        tree.build(&mut vertices, 1.0, world);
+        assert!(vertices.iter().all(|v| v.is_finite()));
+        vertices.chunks_exact(super::FLOATS_PER_VERTEX)
+            .filter(|v| v[1] < 4.5)
+            .map(|v| (v[0] - 15.5).abs().max((v[2] - 15.5).abs()))
+            .fold(0.0, f32::max)
+    };
+    assert!(extent(&world) > 0.75);
+    let wall = world.chunks.get_mut(&(1, 1)).unwrap();
+    wall.set(0, 4, 0, block::WOOD_LOG);
+    assert!(extent(&world) < 0.5);
+    world.chunks.get_mut(&(1, 1)).unwrap().set(0, 4, 0, block::AIR);
+    world.set_block(16, 3, 15, block::AIR);
+    assert!(extent(&world) < 0.5);
+}

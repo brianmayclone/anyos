@@ -515,7 +515,9 @@ void main() {
 pub fn layered() -> [alloc::string::String; 2] {
     const CELL: &str = " * vec2(0.0625, 0.16666667);";
     let vs = VS_TERRAIN
-        .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;")
+        .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;\nuniform float uHide;")
+        // See mesh::foliage::SHADE.
+        .replace("    vec4 shadow = uLightMVP * world;", "    if (uHide > 0.5 && aTexCoord.x < 0.0 && (abs(aTranslucency - 0.48) < 0.004 || abs(aTranslucency - 0.68) < 0.004)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n    vec4 shadow = uLightMVP * world;")
         .replace("varying vec4 vShadow;", "varying vec4 vShadow;\nvarying vec3 vLocal;")
         .replace("    vWorld = aPosition;", "    vWorld = aPosition;\n    vLocal = aPosition - uNear;");
     let fs = FS_TERRAIN

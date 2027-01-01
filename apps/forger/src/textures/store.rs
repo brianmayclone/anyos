@@ -11,7 +11,7 @@ use super::{blocks, fine_tiles, generate_atlas, layer, stuff, Atlas, ATLAS_COLS,
 /// Small atlas, normals and the separate RGBA picture of tree branches.
 pub const SMALL: &str = "materials.tex";
 const PLANE: usize = ATLAS_W * ATLAS_H * 4;
-pub const SMALL_BYTES: usize = 2 * PLANE + 4 * super::sprays::SIDE * super::sprays::SIDE;
+pub const SMALL_BYTES: usize = 2 * PLANE + 4 * super::sprays::SIDE * super::sprays::HIGH;
 /// Bytes of one picture with all tiles for cards without layers.
 pub const LARGE_BYTES: usize = WIDE * HIGH * 4;
 pub const COARSE_SIZE: [usize; 2] = [WIDE / 4, HIGH / 4];

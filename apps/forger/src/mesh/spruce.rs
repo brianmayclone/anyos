@@ -73,13 +73,18 @@ fn extent(world: &World, [x, y, z]: [i32; 3], [dx, dz]: [f32; 2]) -> f32 {
 /// All spruces whose trunk is in this chunk, see `oak::build`.
 pub fn build(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool, bare: bool) {
     let Some(chunk) = world.chunks.get(&(cx, cz)) else { return };
+    let whole = !bare && foliage::fine() && (!far || !foliage::bare());
     for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
         let (wx, wz) = (cx * 16 + x as i32, cz * 16 + z as i32);
         let from = out.len();
         let shoots = [cards.main.len(), cards.close.len()];
-        for y in 1..=chunk.max_y {
-            if matches!(chunk.get(x, y, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y as i32, wz) {
-                layer(out, cards, world, [wx, y as i32, wz], far, bare);
+        if whole {
+            runs(world, chunk, [x, z], [wx, wz], |low, top| fine(out, cards, world, [wx, low, wz], top, far));
+        } else {
+            for y in 1..=chunk.max_y {
+                if matches!(chunk.get(x, y, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y as i32, wz) {
+                    layer(out, cards, world, [wx, y as i32, wz], far, bare);
+                }
             }
         }
         if far {
@@ -99,22 +104,42 @@ pub fn hulls(out: &mut Vec<f32>, world: &World, cx: i32, cz: i32) {
     for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
         let (wx, wz) = (cx * 16 + x as i32, cz * 16 + z as i32);
         let from = out.len();
-        let mut low = None;
-        for y in 1..=chunk.max_y as i32 + 1 {
-            let wood = matches!(chunk.get(x, y as usize, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y, wz);
-            // A shoot has needles of its own, even without boughs around it.
-            let green = || chunk.get(x, y as usize, z) == block::NEEDLES || RING.iter().any(|d| extent(world, [wx, y, wz], *d) > 0.);
-            if low.is_none() && wood && green() {
-                low = Some(y);
-            }
-            if !wood {
-                if let Some(low) = low.take() {
-                    cones(out, world, [wx, low, wz], y - 1);
-                }
-            }
-        }
+        runs(world, chunk, [x, z], [wx, wz], |low, top| cones(out, world, [wx, low, wz], top));
         super::distant::root(&mut out[from..], wx, wz);
     }
+}
+
+/// Each tree in a column, from its lowest boughs up to its last cell.
+fn runs(world: &World, chunk: &crate::world::Chunk, [x, z]: [usize; 2], [wx, wz]: [i32; 2], mut each: impl FnMut(i32, i32)) {
+    let mut low = None;
+    for y in 1..=chunk.max_y as i32 + 1 {
+        let wood = matches!(chunk.get(x, y as usize, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y, wz);
+        // A shoot has needles of its own, even without boughs around it.
+        let green = || chunk.get(x, y as usize, z) == block::NEEDLES || RING.iter().any(|d| extent(world, [wx, y, wz], *d) > 0.);
+        if low.is_none() && wood && green() {
+            low = Some(y);
+        }
+        if !wood {
+            if let Some(low) = low.take() {
+                each(low, y - 1);
+            }
+        }
+    }
+}
+
+/// The full tree for a strong card.
+fn fine(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, [x, low, z]: [i32; 3], top: i32, far: bool) {
+    let mut end = top;
+    while top - end < 2 && end > 0 && world.get_block(x, end, z) != block::WOOD_LOG {
+        end -= 1;
+    }
+    let mut base = end;
+    while end - base < 16 && world.get_block(x, base - 1, z) == block::WOOD_LOG {
+        base -= 1;
+    }
+    let bole = super::bole::Bole::new([x, base, z], end + 1, true);
+    let leader = world.get_block(x, top, z) == block::NEEDLES;
+    super::crowns::spruce(out, cards, [x, low, z], top, &bole, leader, far, |y, d| extent(world, [x, y, z], d));
 }
 
 /// From the lowest boughs up to the last cell of needles.

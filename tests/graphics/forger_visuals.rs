@@ -1762,3 +1762,184 @@ fn cracks_lie_on_the_worn_rock_of_caves() {
     // Something may hang before the rock, hardly ever more.
     assert!(met > 200 && opened * 100 > met * 97, "{opened} of {met}");
 }
+
+/// The renderer selects the quality once per process. Isolate that switch
+/// from the other mesher tests, even under the default parallel harness.
+#[test]
+fn fine_trees_keep_their_cells_and_distant_shape() {
+    use mesh::{foliage, FLOATS_PER_VERTEX as N};
+    const CHILD: &str = "FORGER_FINE_TREE_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "fine_trees_keep_their_cells_and_distant_shape", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&run.stdout);
+        print!("{log}");
+        assert!(run.status.success() && log.contains("trees checked"), "{}", String::from_utf8_lossy(&run.stderr));
+        return;
+    }
+
+    fn cells(scene: &world::World) -> Vec<block::Id> {
+        (0..16 * 16 * 16).map(|i| scene.get_block(i % 16, i / 256, i / 16 % 16)).collect()
+    }
+
+    for id in [block::LEAVES, block::NEEDLES] {
+        let mut scene = world::World::new(0);
+        let mut chunk = world::Chunk::new();
+        chunk.set(8, 3, 8, block::GRASS);
+        for y in 4..10 {
+            chunk.set(8, y, 8, block::WOOD_LOG);
+        }
+        let layers: [(usize, i32); 4] = if id == block::LEAVES {
+            [(8, 2), (9, 2), (10, 2), (11, 1)]
+        } else {
+            [(6, 3), (7, 1), (8, 2), (9, 1)]
+        };
+        for (y, r) in layers {
+            for dx in -r..=r {
+                for dz in -r..=r {
+                    if (dx, dz) != (0, 0) && dx.abs() + dz.abs() <= r + 1 {
+                        chunk.set((8 + dx) as usize, y, (8 + dz) as usize, id);
+                    }
+                }
+            }
+        }
+        chunk.set(8, 10, 8, id);
+        chunk.set(8, 11, 8, id);
+        chunk.survey();
+        scene.chunks.insert((0, 0), chunk);
+        let mut spread = [0.0f32; 2];
+        for cut in 0..2 {
+            if cut == 1 {
+                for y in 6..=11 {
+                    for z in 5..=11 {
+                        for x in 9..=11 {
+                            if scene.get_block(x, y, z) == id {
+                                scene.set_block(x, y, z, block::AIR);
+                            }
+                        }
+                    }
+                }
+                assert!(!scene.modifications.is_empty());
+            }
+            let blocks = cells(&scene);
+            let edits = scene.modifications.clone();
+            let near = |bare| mesh::chunk_mesh(&scene, 0, 0, bare).vertices;
+            let far = || mesh::distant::region(&scene, [0, 0], true).vertices;
+            let old = near(false);
+            let bare = near(true);
+            let distant = far();
+            assert!(!distant.is_empty());
+            foliage::without_shoots(true);
+            let simple = far();
+            foliage::without_shoots(false);
+            foliage::with_fine_trees(true);
+            let fine = near(false);
+            assert!(fine != old && fine == near(false));
+            // The distant spruce follows the fine silhouette with solid
+            // folds. The oak keeps its old distant crown. With no cards
+            // both trees must fall back to their original geometry.
+            let horizon = far();
+            assert!(horizon.iter().all(|n| n.is_finite()));
+            assert_eq!(horizon.len() % (3 * N), 0);
+            assert_eq!(distant != horizon, id == block::NEEDLES, "distant tree {id}");
+            foliage::without_shoots(true);
+            assert!(bare == mesh::build_chunk_mesh(&scene, 0, 0).vertices, "bare tree {id}");
+            assert!(simple == far(), "bare distant tree {id}");
+            foliage::without_shoots(false);
+            foliage::with_fine_trees(false);
+            assert!(near(false) == old);
+            assert_eq!(scene.modifications, edits);
+            assert!(cells(&scene) == blocks);
+            assert_eq!(fine.len() % (3 * N), 0);
+            assert!(fine.iter().all(|n| n.is_finite()));
+
+            // Bent shoots use the lower two atlas rows. Their transparent
+            // margins overhang the solid folds used to measure a cut.
+            let row = if id == block::LEAVES { 0.5 } else { 0.75 };
+            let bent = |v: &[f32]| v[3] < -2.0 && (row..row + 0.25).contains(&v[4]);
+            // The old two-row atlas overlaps these V coordinates, but
+            // a flat card has no middle strip. Test its original UVs too.
+            let base = if id == block::LEAVES { 0.006 } else { 0.506 };
+            let mut flat = 0;
+            for v in old.chunks_exact(N).filter(|v| v[3] < -2.0) {
+                assert!((v[4] - base).abs() < 0.0001 || (v[4] - base - 0.488).abs() < 0.0001);
+                flat += 1;
+            }
+            assert!(flat > 0 && flat % 6 == 0);
+            let mut middle = 0;
+            let mut cards = 0;
+            for v in fine.chunks_exact(N) {
+                if bent(v) {
+                    assert!((v[0] - 8.5).abs() < 5.0 && (v[2] - 8.5).abs() < 5.0 && (3.0..15.0).contains(&v[1]), "{v:?}");
+                    middle += usize::from((v[4] - row - 0.125).abs() < 0.0001);
+                    cards += 1;
+                }
+                if v[9] == block::translucency(id) + foliage::SHADE {
+                    spread[cut] = spread[cut].max(v[0] - 8.5);
+                }
+            }
+            assert_eq!(middle * 2, cards);
+            assert!(cards > 0 && cards % 12 == 0, "{id} cut={cut} corners={cards}");
+            println!("tree {id} cut={cut} bent={} east={:.3}", cards / 12, spread[cut]);
+        }
+        assert!(spread[0] > 1.5 && spread[1] < spread[0] - 0.25, "{id}: {spread:?}");
+    }
+    // Two adjacent oaks and the same cells after replacing a single log.
+    // Slice below the first fork, clear of the root flare and the foliage.
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for x in [7, 8] {
+        chunk.set(x, 3, 8, block::GRASS);
+        for y in 4..12 {
+            chunk.set(x, y, 8, block::WOOD_LOG);
+        }
+    }
+    for y in 12..14 {
+        for x in 6..10 {
+            for z in 7..10 {
+                chunk.set(x, y, z, block::LEAVES);
+            }
+        }
+    }
+    chunk.survey();
+    scene.chunks.insert((0, 0), chunk);
+    let natural = cells(&scene);
+    for placed in [false, true] {
+        if placed {
+            scene.set_block(8, 7, 8, block::AIR);
+            scene.set_block(8, 7, 8, block::WOOD_LOG);
+            assert_eq!(scene.modifications.get(&(8, 7, 8)), Some(&block::WOOD_LOG));
+        }
+        for (fine, bare) in [(false, false), (true, true), (true, false)] {
+            foliage::with_fine_trees(fine);
+            let mesh = mesh::chunk_mesh(&scene, 0, 0, bare);
+            let mut rings = [std::collections::BTreeSet::new(), std::collections::BTreeSet::new()];
+            let mut walls = [false; 2];
+            for tri in mesh.vertices.chunks_exact(3 * N) {
+                let v = [0, N, 2 * N].map(|i| &tri[i..i + N]);
+                for p in v {
+                    if p[1] == 6.5 && p[3] < 0.0 {
+                        rings[(p[0] > 8.0) as usize].insert((p[0].to_bits(), p[2].to_bits()));
+                    }
+                }
+                // Greedy quads can span several blocks without a corner at 6.5.
+                if v.iter().any(|p| p[1] < 6.5) && v.iter().any(|p| p[1] > 6.5) {
+                    for (i, x) in [7.0, 9.0].into_iter().enumerate() {
+                        walls[i] |= v.iter().all(|p| p[0] == x && (8.0..=9.0).contains(&p[2]) && p[3] >= 0.0);
+                    }
+                }
+            }
+            let round = fine && !bare && !placed;
+            let counts = rings.map(|r| r.len());
+            println!("adjacent trunks placed={placed} fine={fine} bare={bare} rings={counts:?} walls={walls:?}");
+            assert_eq!(counts, [if round { 12 } else { 0 }; 2]);
+            assert_eq!(walls, [!round; 2]);
+            assert!(cells(&scene) == natural);
+        }
+    }
+    foliage::with_fine_trees(false);
+    println!("trees checked");
+}

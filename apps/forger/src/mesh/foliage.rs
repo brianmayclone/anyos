@@ -14,7 +14,8 @@ pub fn without_shoots(yes: bool) {
     BARE.store(yes, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// A strong card draws finer trees. All others keep the light ones.
+/// A strong card draws whole crowns of small twigs around the eye, see
+/// `crowns.rs`. All others keep the light trees.
 static FINE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 pub fn with_fine_trees(yes: bool) {
@@ -307,18 +308,50 @@ pub(super) fn spray(out: &mut Vec<f32>, a: V3, along: V3, side: V3, normal: V3, 
     let u = (seed & 1) as f32 * 0.5;
     // The two tone bands share the wind attribute and select the atlas row.
     let v = if tone < 0.5 { 0.5 } else { 0. };
+    let rows = if fine() { 0.5 } else { 1.0 };
     let n = scale(normal, 0.9);
     let s = normalize(side);
     let tip = normalize(along);
     let verts = [(-1., 0.), (1., 0.), (1., 1.), (-1., 1.)].map(|(x, y)| {
         let pos = add(add(a, scale(along, y)), scale(side, x));
         let norm = normalize(add(add(n, scale(s, x * 0.68)), scale(tip, y - 0.18)));
-        let uv = (-(2.25 + u + 0.244 * x), v + 0.006 + 0.488 * y);
+        let uv = (-(2.25 + u + 0.244 * x), rows * (v + 0.006 + 0.488 * y));
         (pos, norm, uv, light * (0.78 + 0.28 * y))
     });
     for i in [0, 1, 2, 0, 2, 3] {
         let (p, n, uv, l) = verts[i];
         push_vertex(out, p, uv, l, n, tone);
+    }
+}
+
+/// Marks cover that the eye does not see, in place of `HEART`.
+pub const SHADE: f32 = 0.03;
+
+/// See `crowns.rs`. Twigs with small leaves hide the stem of this fold, but
+/// not its outline, so where twigs are drawn it only casts shadows.
+pub(super) fn shade(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block::Id, light: f32) {
+    let from = out.len();
+    fold(out, root, along, side, id, light * 0.6 / DARK);
+    out[from..].chunks_exact_mut(super::FLOATS_PER_VERTEX).for_each(|v| v[9] += SHADE);
+}
+
+/// A twig of the fine pictures, bent at half its length.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bent(out: &mut Vec<f32>, way: [V3; 3], side: V3, normal: V3, seed: u32, tone: f32, light: f32) {
+    let u = (seed & 1) as f32 * 0.5;
+    let v = if tone < 0.5 { 0.75 } else { 0.5 };
+    let s = normalize(side);
+    let tip = normalize(sub(way[2], way[0]));
+    let point = |row: usize, x: f32| {
+        let y = row as f32 * 0.5;
+        let norm = normalize(add(add(scale(normal, 0.95), scale(s, x * 0.55)), scale(tip, (y - 0.3) * 0.7)));
+        (add(way[row], scale(side, x)), norm, (-(2.25 + u + 0.244 * x), v + 0.003 + 0.244 * y), light * (0.84 + 0.22 * y))
+    };
+    for row in 0..2 {
+        for (up, x) in [(0, -1.), (0, 1.), (1, 1.), (0, -1.), (1, 1.), (1, -1.)] {
+            let (p, n, uv, l) = point(row + up, x);
+            push_vertex(out, p, uv, l, n, tone);
+        }
     }
 }
 
