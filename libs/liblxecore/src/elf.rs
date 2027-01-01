@@ -7,7 +7,7 @@ use crate::rootfs::{
 use alloc::string::String;
 use anyos_std::fs;
 
-mod header;
+pub(crate) mod header;
 use header::*;
 
 pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str) {

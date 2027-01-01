@@ -621,7 +621,7 @@ fn read_mosaic(path: &str) -> core::result::Result<alloc::vec::Vec<u8>, &'static
         return Err("Choose the Linux x86-64 build of Mosaic.");
     }
     let binary = fs::read_to_vec(path).map_err(|_| "Could not read the file.")?;
-    if !binary.starts_with(b"\x7fELF\x02\x01") || binary.get(18..20) != Some(&[62, 0]) {
+    if !runtime::is_x86_64_executable(&binary) {
         return Err("Choose the Linux x86-64 build of Mosaic.");
     }
     Ok(binary)

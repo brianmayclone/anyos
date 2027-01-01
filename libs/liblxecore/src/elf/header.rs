@@ -91,3 +91,52 @@ pub(super) fn layout(data: &[u8]) -> Option<Layout> {
         table_len,
     })
 }
+
+/// Check a local import before setup. This covers the loadable bytes and
+/// entry point, not dependencies or whether the application can run.
+pub fn is_x86_64_executable(data: &[u8]) -> bool {
+    executable_entry(data).is_some()
+}
+
+fn executable_entry(data: &[u8]) -> Option<u64> {
+    const ET_EXEC: u16 = 2;
+    const PT_LOAD: u32 = 1;
+    const PF_X: u32 = 1;
+    let h = layout(data)?;
+    let entry = read_u64(data, ELF64_E_ENTRY)?;
+    if h.i386
+        || !matches!(read_u16(data, ELF64_E_TYPE)?, ET_EXEC | ET_DYN)
+        || data[6] != 1
+        || read_u32(data, 20)? != 1
+        || read_u16(data, 52)? != 64
+        || h.phoff < 64
+        || h.phentsize != ELF64_PH_SIZE
+        || entry == 0
+    {
+        return None;
+    }
+    let start = usize::try_from(h.phoff).ok()?;
+    let table = data.get(start..start.checked_add(h.table_len)?)?;
+    let mut found = false;
+    for ph in table.chunks_exact(h.phentsize) {
+        let kind = read_u32(ph, ELF64_PH_TYPE)?;
+        if !matches!(kind, PT_LOAD | PT_INTERP) {
+            continue;
+        }
+        let offset = read_u64(ph, ELF64_PH_OFFSET)?;
+        let size = read_u64(ph, ELF64_PH_FILESZ)?;
+        if offset.checked_add(size)? > data.len() as u64 {
+            return None;
+        }
+        if kind == PT_LOAD {
+            let address = read_u64(ph, 16)?;
+            let memory = read_u64(ph, 40)?;
+            if size > memory {
+                return None;
+            }
+            let end = address.checked_add(size)?;
+            found |= read_u32(ph, 4)? & PF_X != 0 && (address..end).contains(&entry);
+        }
+    }
+    found.then_some(entry)
+}
