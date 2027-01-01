@@ -22,6 +22,8 @@ pub trait Gl {
     fn mesh(&mut self, old: Option<u32>, data: &[f32], often: bool) -> u32;
     /// Load red, green, blue, alpha into this texture or into a new one.
     fn texture(&mut self, old: Option<u32>, size: [i32; 2], pixels: &[u8], repeat: bool) -> u32;
+    /// Replace only a part of a texture.
+    fn patch(&mut self, texture: u32, at: [i32; 2], size: [i32; 2], pixels: &[u8]);
     fn bind(&mut self, unit: u32, texture: u32);
     /// 1, 2, 3 or 4 numbers, or a matrix of 16.
     fn set(&mut self, program: u32, name: &'static str, value: &[f32]);

@@ -23,7 +23,7 @@ impl Draw<'_> {
             + f32::from(u8::from(matches!(b.kind, Kind::Depot | Kind::Drones)))
             + if b.kind == Kind::Station { 7.0 } else { 0.0 }
             + f32::from(u8::from(steam > 0 || power > 0))
-            + if b.kind == Kind::Boiler { 3.0 } else { 0.0 };
+            + if b.kind.boils().is_some() { 3.0 } else { 0.0 };
         // A door to the window that belongs to it.
         let door = match b.kind {
             Kind::Dock => Some((Window::Trade, "Handel")),
@@ -105,7 +105,7 @@ impl Draw<'_> {
         let x = a.x + 20.0 * k;
         let mut y = a.y + 14.0 * k;
         self.p.piece(Part::Dial, [a.x + a.w - 34.0 * k, a.y + 34.0 * k], 1.0);
-        let speed = if b.kind == Kind::Boiler { w.boiler_load(n) as f32 / BOILER as f32 } else if !b.on { 0.0 } else if b.runs() { if spec.recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 } } else { 0.0 };
+        let speed = if let Some(most) = b.kind.boils() { w.boiler_load(n) as f32 / most as f32 } else if !b.on { 0.0 } else if b.runs() { if spec.recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 } } else { 0.0 };
         self.p.needle([a.x + a.w - 34.0 * k, a.y + 34.0 * k], 20.0 * k, speed, false);
         self.text(Font::Title, x, y, GOLD, &if house { say!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else { String::from(spec.name) });
         y += self.high(Font::Title) + 4.0 * k;
@@ -139,13 +139,13 @@ impl Draw<'_> {
             self.text(Font::Text, x, y, INK, &say!("{}: {} kW, bekommt {} %", name, need, share));
             y += line;
         }
-        if b.kind == Kind::Boiler {
+        if let Some(most) = b.kind.boils() {
             let load = w.boiler_load(n);
             let (demand, supply) = w.net_of(n, false).map_or((0, 0), |t| (t.demand, t.supply));
             let short = demand > supply;
-            self.text(Font::Text, x, y, INK, &say!("Abgerufen: {} von {} kW", load, BOILER));
+            self.text(Font::Text, x, y, INK, &say!("Abgerufen: {} von {} kW", load, most));
             y += line;
-            self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), load as f32 / BOILER as f32, if short { RED } else { GREEN });
+            self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), load as f32 / most as f32, if short { RED } else { GREEN });
             y += line;
             self.text(Font::Text, x, y, if short { RED } else { PALE }, &say!("Bedarf im Netz: {} von {} kW", demand, supply));
             y += line;
@@ -180,7 +180,11 @@ impl Draw<'_> {
         if house {
             y = self.house(x, y, wide - 40.0 * k, line, n);
         }
-        if let Some((crowns, goods, _)) = better {
+        if let Some(((_, until), part)) = b.raise.zip(b.raising(w.now)) {
+            self.text(Font::Text, x, y, GOLD, &say!("Umbau: noch {}", clock(until.saturating_sub(w.now))));
+            y += line;
+            self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), part, [0.92, 0.64, 0.24, 1.0]);
+        } else if let Some((crowns, goods, _)) = better {
             self.cost(x, y, crowns, &goods, false);
             y += line;
             if let Err(why) = w.can_upgrade(n) {
@@ -203,7 +207,7 @@ impl Draw<'_> {
             }
         }
         let half = (wide - 46.0 * k) / 2.0;
-        if better.is_some() {
+        if better.is_some() && b.raise.is_none() {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Upgrade, w.can_upgrade(n).is_ok(), "Aufwerten");
         } else if b.kind.switched() {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Switch, false, if b.on { "Anhalten" } else { "Anschalten" });

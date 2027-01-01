@@ -51,6 +51,10 @@ impl Gl for Blind {
         }
         id
     }
+    fn patch(&mut self, texture: u32, at: [i32; 2], size: [i32; 2], pixels: &[u8]) {
+        assert_eq!(pixels.len(), (size[0] * size[1] * 4) as usize);
+        assert!((1..=self.pages).contains(&texture) && at.iter().zip(size).all(|(a, s)| *a >= 0 && s > 0));
+    }
     fn bind(&mut self, _: u32, texture: u32) {
         assert!((1..=self.pages).contains(&texture));
         self.bound = texture;

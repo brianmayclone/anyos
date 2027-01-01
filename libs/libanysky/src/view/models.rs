@@ -8,8 +8,9 @@ use alloc::vec::Vec;
 use super::camera::{Camera, Sight};
 use super::gl::Gl;
 use super::ground::{self, Land, TILE};
-use super::scene::Craft;
-use super::shading::{Done, Shading};
+use super::light::SUN;
+use super::scene::{look_of, middle, quarter, Craft};
+use super::shade::{Area, Shade, Stand};
 use super::shape::{Detail, Shape, FLOATS};
 use super::{buildings, skin};
 use crate::math::*;
@@ -91,6 +92,32 @@ impl Model {
 struct Tile {
     land: Model,
     lines: Model,
+    /// What throws shadows on it, and how far.
+    casts: [(Shape, Option<Area>); 2],
+}
+
+/// Ground and lines lie where they are built.
+const HERE: Stand = Stand { at: [0.0; 3], turn: [1.0, 0.0] };
+
+/// Where the shadow of a new shape differs from that of the old one. Both are
+/// built field by field, so most of them begins and ends in the same way.
+fn differs(shade: &Shade, old: &[f32], new: &[f32]) -> Option<Area> {
+    const ONE: usize = 3 * FLOATS;
+    let same = |a: &[f32], b: &[f32]| a == b;
+    let front = old.chunks_exact(ONE).zip(new.chunks_exact(ONE)).take_while(|(a, b)| same(a, b)).count() * ONE;
+    let (old, new) = (&old[front..], &new[front..]);
+    let back = old.rchunks_exact(ONE).zip(new.rchunks_exact(ONE)).take_while(|(a, b)| same(a, b)).count() * ONE;
+    [&old[..old.len() - back], &new[..new.len() - back]].into_iter().filter_map(|v| shade.reach(v, HERE)).reduce(Area::with)
+}
+
+/// A building as it was when its shadow was painted.
+#[derive(Clone, Copy, PartialEq)]
+struct Stood {
+    key: Key,
+    at: V3,
+    turn: u8,
+    reach: Area,
+    below: Area,
 }
 
 pub(super) type Key = (Kind, u8, u32);
@@ -101,7 +128,9 @@ pub(super) struct Models {
     crafts: BTreeMap<Craft, Model>,
     tiles: Vec<Tile>,
     keel: Option<Mesh>,
-    shading: Shading,
+    casts: BTreeMap<Key, Shape>,
+    stood: Vec<Option<Stood>>,
+    pub shade: Option<Shade>,
     land: Option<Land>,
     seen: (u32, u32),
     haste: u32,
@@ -139,7 +168,7 @@ fn grade(dot: f32) -> usize {
 
 impl Models {
     pub fn new(simple: bool) -> Models {
-        Models { kinds: BTreeMap::new(), crafts: BTreeMap::new(), tiles: Vec::new(), keel: None, shading: Shading::new(simple), land: None, seen: (u32::MAX, u32::MAX), haste: 0, renewed: false, simple }
+        Models { kinds: BTreeMap::new(), crafts: BTreeMap::new(), tiles: Vec::new(), keel: None, casts: BTreeMap::new(), stood: Vec::new(), shade: None, land: None, seen: (u32::MAX, u32::MAX), haste: 0, renewed: false, simple }
     }
     fn detail(simple: bool, grade: usize) -> Detail {
         Detail { fine: !simple, dot: GRADES[grade] }
@@ -181,14 +210,14 @@ impl Models {
         }
     }
 
-    /// Whatever was built since the last picture. Returns new shadows, a few
-    /// pictures later, but at once for another isle.
-    pub fn refresh(&mut self, gl: &mut dyn Gl, world: &World) -> Option<Done> {
+    /// Whatever was built since the last picture. Returns where the shadows in
+    /// `shade` are new.
+    pub fn refresh(&mut self, gl: &mut dyn Gl, world: &World) -> Option<Area> {
+        if self.seen.0 == world.changed {
+            return None;
+        }
         let simple = self.simple;
         let casts = Detail { fine: false, dot: GRADES[CASTS] };
-        if self.seen.0 == world.changed {
-            return self.shading.work(world, self.land.as_ref()?, casts, false);
-        }
         // Ground and shadows need the most work, roads change neither.
         let mut rock = 17u32;
         for f in &world.fields {
@@ -204,10 +233,15 @@ impl Models {
         }
         self.seen = (world.changed, rock);
         let land = self.land.as_ref()?;
+        let mut changed = if self.shade.is_none() { Some(Shade::new(simple, SUN)) } else { None }.map(|s| self.shade.insert(s).whole());
+        let shade = self.shade.as_mut()?;
+        let more = |a: Option<Area>, b: Option<Area>| a.into_iter().chain(b).reduce(Area::with);
+        changed = more(changed, shade.lay(world));
         for i in 0..(SIDE / TILE) * (SIDE / TILE) {
             let at = [i % (SIDE / TILE), i / (SIDE / TILE)];
             if self.tiles.len() <= i as usize {
-                self.tiles.push(Tile { land: Model { state: 1, ..Model::default() }, lines: Model { state: 1, ..Model::default() } });
+                let none = || Shape { thrift: 1.0, ..Shape::new(casts) };
+                self.tiles.push(Tile { land: Model { state: 1, ..Model::default() }, lines: Model { state: 1, ..Model::default() }, casts: [(none(), None), (none(), None)] });
             }
             let tile = &mut self.tiles[i as usize];
             // One field around it counts too, there lines and kerbs join.
@@ -232,15 +266,53 @@ impl Models {
             }
             if tile.land.state != below {
                 tile.land.state = below;
-                self.shading.changed(i as usize, false);
+                let new = ground::island(world, land, at, casts);
+                changed = more(changed, differs(shade, &tile.casts[0].0.v, &new.v));
+                tile.casts[0] = (new, None);
             }
             if tile.lines.state != above {
                 tile.lines.state = above;
-                self.shading.changed(i as usize, true);
+                let new = ground::lines(world, at, casts);
+                changed = more(changed, differs(shade, &tile.casts[1].0.v, &new.v));
+                tile.casts[1] = (new, None);
+            }
+            for (shape, reach) in tile.casts.iter_mut().filter(|c| c.1.is_none()) {
+                *reach = shade.reach(&shape.v, HERE);
             }
         }
-        self.shading.work(world, land, casts, renewed)
+        self.stood.resize(self.stood.len().max(world.buildings.len()), None);
+        for (n, stood) in self.stood.iter_mut().enumerate() {
+            let old = *stood;
+            let b = world.building(n as u16);
+            if b.map(|b| ((b.kind, b.level, look_of(b)), middle(world, b), b.turn)) == old.map(|o| (o.key, o.at, o.turn)) {
+                continue;
+            }
+            *stood = b.map(|b| {
+                let key = (b.kind, b.level, look_of(b));
+                let model = self.casts.entry(key).or_insert_with(|| buildings::model(key.0, key.1, key.2, Detail { fine: true, ..casts }));
+                let below = shade.below([b.x, b.y], b.size());
+                let reach = shade.reach(&model.v, standing(b.turn, middle(world, b))).map_or(below, |r| r.with(below));
+                Stood { key, at: middle(world, b), turn: b.turn, reach, below }
+            });
+            changed = more(changed, more(old.map(|o| o.reach), stood.map(|o| o.reach)));
+        }
+        let part = changed?;
+        shade.clear(part);
+        for (shape, _) in self.tiles.iter().flat_map(|t| &t.casts).filter(|c| c.1.is_some_and(|r| r.meets(part))) {
+            shade.cast(&shape.v, HERE, part);
+        }
+        for (b, stood) in self.stood.iter().enumerate().filter_map(|(n, s)| Some((world.building(n as u16)?, s.filter(|s| s.reach.meets(part))?))) {
+            if let Some(model) = self.casts.get(&stood.key) {
+                shade.cast(&model.v, standing(b.turn, middle(world, b)), part);
+            }
+            shade.stand(stood.below, part);
+        }
+        Some(shade.around(part))
     }
+}
+
+fn standing(turn: u8, m: V3) -> Stand {
+    Stand { at: m, turn: quarter(turn) }
 }
 
 /// The page of surfaces.

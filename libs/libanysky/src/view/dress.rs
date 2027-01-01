@@ -1,5 +1,5 @@
 //! What plates, buttons and windows are made of: brass frames with brackets
-//! and screws, name plates, gears, a glowing tube, dials and levers. All is
+//! and screws, name plates, gears, a glowing vessel (`vessel.rs`), dials and levers. All is
 //! painted once for the current size of the letters, as heights in a light
 //! from the left above, so nothing of it is a file.
 
@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 
 use super::photo;
 use super::shape::*;
+use super::vessel;
 use crate::math::*;
 
 pub const PAGE: usize = 1024;
@@ -25,7 +26,7 @@ pub enum Part {
 const PLACES: [([u16; 4], u16); 20] = [
     ([0, 0, 96, 96], 34), ([98, 0, 48, 48], 14), ([98, 50, 64, 26], 20), ([164, 0, 36, 28], 11), ([202, 0, 36, 28], 11), ([240, 0, 36, 28], 11),
     ([164, 30, 40, 40], 13), ([206, 30, 40, 40], 13), ([248, 30, 40, 40], 13),
-    ([164, 72, 92, 36], 0), ([258, 72, 40, 40], 0), ([0, 98, 56, 56], 0), ([58, 98, 38, 38], 0), ([98, 98, 11, 11], 0), ([111, 98, 14, 14], 0), ([127, 98, 14, 14], 0),
+    ([28, 158, 160, 64], 0), ([258, 72, 40, 40], 0), ([0, 98, 56, 56], 0), ([58, 98, 38, 38], 0), ([98, 98, 11, 11], 0), ([111, 98, 14, 14], 0), ([127, 98, 14, 14], 0),
     ([98, 114, 40, 30], 0), ([140, 114, 40, 40], 0), ([200, 114, 110, 110], 0), ([0, 158, 24, 96], 0),
 ];
 
@@ -187,13 +188,14 @@ pub fn page(scale: f32) -> Vec<u8> {
         }
     }
     // Machine parts, photographed from the front.
-    for (part, shape) in [(Tube, tube()), (Dial, dial()), (Gear, gear(12, 5)), (Small, gear(9, 4)), (Lever, lever()), (Knob, knob())] {
+    for (part, shape) in [(Dial, dial()), (Gear, gear(12, 5)), (Small, gear(9, 4)), (Lever, lever()), (Knob, knob())] {
         let [x0, y0, x1, y1] = part.place(scale).map(|v| v as usize);
         let picture = photo::take(&shape, &ONE, [x1 - x0, y1 - y0], 3, 1.0);
         for (i, c) in picture.iter().enumerate() {
             put(x0 + i % (x1 - x0), y0 + i / (x1 - x0), *c);
         }
     }
+    vessel::paint(Tube.place(scale).map(|v| v as usize), &mut put);
     drawing(scale, &mut put);
     super::bench::picture(&mut put);
     out
@@ -238,22 +240,6 @@ fn gear(teeth: usize, spokes: usize) -> Shape {
         s.paint(IRON).ball([cos(a) * 0.46, sin(a) * 0.46, 0.09], [0.05, 0.05, 0.03], 6);
     }
     s.paint(COPPER).ball([0.0, 0.0, 0.12], [0.11, 0.11, 0.08], 10);
-    s
-}
-/// A glass tube with a glowing wire between two caps.
-fn tube() -> Shape {
-    let mut s = fine();
-    for z in [-1.0f32, 1.0] {
-        s.within(mul(&moved([0.62 * z, 0.0, 0.0]), &turned(2, -PI / 2.0 * z)), |s| {
-            s.paint(METAL).lathe([0.0; 3], &[[0.0, 0.42], [0.06, 0.46], [0.12, 0.42], [0.14, 0.34], [0.22, 0.34], [0.26, 0.40], [0.32, 0.36], [0.44, 0.20], [0.50, 0.11], [0.72, 0.09], [0.72, 0.0]], 16, false);
-        });
-        s.paint(METAL).block([0.66 * z, 0.38, 0.0], [0.09, 0.14, 0.09]).block([0.66 * z, -0.52, 0.0], [0.09, 0.14, 0.09]);
-    }
-    s.paint([1.0, 0.45, 0.10, 1.9]).tube([-0.62, 0.0, -0.2], [0.62, 0.0, -0.2], 0.30, 0.30, 14);
-    for z in [-0.07, 0.07] {
-        s.paint([1.0, 0.90, 0.55, 1.98]).tube([-0.62, z, 0.12], [0.62, z, 0.12], 0.03, 0.03, 6);
-    }
-    s.paint([1.0, 0.80, 0.50, 3.16]).tube([-0.62, 0.0, 0.0], [0.62, 0.0, 0.0], 0.36, 0.36, 16);
     s
 }
 fn dial() -> Shape {

@@ -2,8 +2,10 @@
 //! Every corner has a place, a direction, a paint and a place on the surface
 //! of what it is made of (`skin`).
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use super::parts::Parts;
 use super::skin::*;
 use crate::math::*;
 
@@ -91,13 +93,41 @@ pub struct Shape {
     /// Parts of its size that count when something is left out: less where
     /// the processor has to draw it all.
     pub thrift: f32,
+    /// What was built before, only for things that move.
+    pub parts: Option<Box<Parts>>,
+    /// It will be turned about, all its sides may be seen.
+    pub rolls: bool,
 }
+
+/// Places on a circle, worked out once for all rows of a body.
+struct Circle {
+    at: [[f32; 2]; Circle::MOST],
+    sides: usize,
+}
+impl Circle {
+    const MOST: usize = 65;
+    fn new(sides: usize) -> Circle {
+        let mut at = [[0.0; 2]; Circle::MOST];
+        for (i, a) in at.iter_mut().enumerate().take(sides + 1) {
+            *a = Circle::find(i, sides);
+        }
+        Circle { at, sides }
+    }
+    fn find(i: usize, sides: usize) -> [f32; 2] {
+        let a = i as f32 * TAU / sides as f32;
+        [cos(a), sin(a)]
+    }
+    fn at(&self, i: usize) -> [f32; 2] {
+        if i < Circle::MOST { self.at[i] } else { Circle::find(i, self.sides) }
+    }
+}
+
 /// For pictures without a graphics card.
 pub const THRIFT: f32 = 0.33;
 
 impl Default for Shape {
     fn default() -> Self {
-        Shape { v: Vec::new(), m: ONE, paint: STONE, skin: ASHLAR, fine: false, dot: 0.0, thrift: 1.0 }
+        Shape { v: Vec::new(), m: ONE, paint: STONE, skin: ASHLAR, fine: false, dot: 0.0, thrift: 1.0, parts: None, rolls: false }
     }
 }
 
@@ -217,7 +247,7 @@ impl Shape {
         let hi = [[x - c, y + h, z - e], [x + c, y + h, z - e], [x + c, y + h, z + e], [x - c, y + h, z + e]];
         self.quad([hi[3], hi[2], hi[1], hi[0]]);
         // From far away nobody sees what looks down.
-        let upright = self.m[5] > 0.9 * length([self.m[4], self.m[5], self.m[6]]);
+        let upright = !self.rolls && self.m[5] > 0.9 * length([self.m[4], self.m[5], self.m[6]]);
         if self.dot <= 0.0 || !upright {
             self.quad([lo[0], lo[1], lo[2], lo[3]]);
         }
@@ -264,6 +294,7 @@ impl Shape {
             let l = sqrt(d * d + e * e).max(1e-6);
             [d / l, e / l]
         };
+        let circle = Circle::new(sides);
         let mut far = 0.0;
         for i in 0..profile.len() - 1 {
             let (a, b) = (profile[i], profile[i + 1]);
@@ -276,7 +307,7 @@ impl Shape {
             }
             let next = far + sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])) * k;
             for s in 0..sides {
-                let dir = |s: usize| { let w = s as f32 * TAU / sides as f32; [cos(w), -sin(w)] };
+                let dir = |s: usize| { let [c, s] = circle.at(s); [c, -s] };
                 let (d, e) = (dir(s), dir(s + 1));
                 let at = |d: [f32; 2], p: [f32; 2]| [c[0] + d[0] * p[1], c[1] + p[0], c[2] + d[1] * p[1]];
                 let n = |d: [f32; 2], n: [f32; 2]| normalize([d[0] * n[0], n[1], d[1] * n[0]]);
@@ -303,9 +334,10 @@ impl Shape {
         let k = 1.0 / SIZES[self.skin as usize & 15];
         let (turns, far) = (floor(TAU * r0.max(r1) * k + 0.5).max(1.0), length(sub(to, from)) * k);
         let boards = self.skin == PLANKS;
+        let circle = Circle::new(sides);
         let ring = |i: usize| {
-            let a = i as f32 * TAU / sides as f32;
-            add(scale(u, cos(a)), scale(v, sin(a)))
+            let [c, s] = circle.at(i);
+            add(scale(u, c), scale(v, s))
         };
         for i in 0..sides {
             let (d, e) = (ring(i), ring(i + 1));
@@ -347,9 +379,10 @@ impl Shape {
             let y = sin(y * PI / 2.0);
             (y, sqrt(1.0 - y * y))
         };
+        let circle = Circle::new(sides);
         let at = |i: usize, (y, k): (f32, f32)| {
-            let a = i as f32 * TAU / sides as f32;
-            [cos(a) * k, y, -sin(a) * k]
+            let [c, s] = circle.at(i);
+            [c * k, y, -s * k]
         };
         for j in 0..rows {
             let (lo, hi) = (row(j), row(j + 1));
@@ -378,10 +411,11 @@ impl Shape {
         }
         let round = match self.pixels(small) { p if p < 1.0 => 3, p if p < 2.5 => 4, _ => 6 };
         let sides = self.round(sides, big);
+        let (long, thin) = (Circle::new(sides), Circle::new(round));
         let at = |i: usize, j: usize| {
-            let (a, b) = (i as f32 * TAU / sides as f32, j as f32 * TAU / round as f32);
-            let n = [cos(a) * cos(b), sin(b), -sin(a) * cos(b)];
-            ([c[0] + cos(a) * big + n[0] * small, c[1] + n[1] * small, c[2] - sin(a) * big + n[2] * small], n)
+            let ([ca, sa], [cb, sb]) = (long.at(i), thin.at(j));
+            let n = [ca * cb, sb, -sa * cb];
+            ([c[0] + ca * big + n[0] * small, c[1] + n[1] * small, c[2] - sa * big + n[2] * small], n)
         };
         for i in 0..sides {
             for j in 0..round {
@@ -393,6 +427,9 @@ impl Shape {
     }
     /// A toothed wheel around the z axis with spokes and hub.
     pub fn gear(&mut self, r: f32, thick: f32, teeth: usize) -> &mut Self {
+        self.part([1, r.to_bits(), thick.to_bits(), teeth as u32, 0], true, |s| { s.new_gear(r, thick, teeth); })
+    }
+    fn new_gear(&mut self, r: f32, thick: f32, teeth: usize) -> &mut Self {
         if self.tiny(r * 2.0) {
             return self;
         }
@@ -431,6 +468,9 @@ impl Shape {
     }
     /// A spoked wheel around the z axis.
     pub fn wheel(&mut self, r: f32, thick: f32, spokes: usize) -> &mut Self {
+        self.part([2, r.to_bits(), thick.to_bits(), spokes as u32, 0], true, |s| { s.new_wheel(r, thick, spokes); })
+    }
+    fn new_wheel(&mut self, r: f32, thick: f32, spokes: usize) -> &mut Self {
         self.within(turned(0, PI / 2.0), |s| { s.ring([0.0; 3], r - thick / 2.0, thick / 2.0, 14); });
         for k in 0..spokes {
             let a = k as f32 * TAU / spokes as f32;
@@ -440,6 +480,10 @@ impl Shape {
     }
     /// A tyre with cleats on a dished rim, around the z axis.
     pub fn tyre(&mut self, r: f32, thick: f32, cleats: usize, rim: Paint) -> &mut Self {
+        // The only rims there are differ in their red.
+        self.part([3, r.to_bits(), thick.to_bits(), cleats as u32, rim[0].to_bits()], true, |s| { s.new_tyre(r, thick, cleats, rim); })
+    }
+    fn new_tyre(&mut self, r: f32, thick: f32, cleats: usize, rim: Paint) -> &mut Self {
         let (h, i) = (thick / 2.0, r * 0.62);
         self.within(turned(0, PI / 2.0), |s| {
             s.paint(RUBBER).lathe([0.0; 3], &[[-h * 0.8, i], [-h, r * 0.76], [-h * 0.86, r * 0.92], [-h * 0.5, r], [h * 0.5, r], [h * 0.86, r * 0.92], [h, r * 0.76], [h * 0.8, i]], 14, true);

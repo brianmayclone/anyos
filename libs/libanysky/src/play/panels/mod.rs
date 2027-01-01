@@ -9,7 +9,7 @@ use super::act::{Act, Closed, Leave, Sure, Tool, Window, GROUPS};
 use super::session::Session;
 use super::settings::{self, Setting};
 use super::shelf;
-use crate::rules::energy::{self, BOILER};
+use crate::rules::energy;
 use crate::rules::goods::{self, Good};
 use crate::rules::kinds::{self, holds, wants, Kind};
 use crate::rules::people::{beds, needs, upgrade, LEVELS};
@@ -40,6 +40,8 @@ mod mind;
 mod plants;
 mod start;
 mod tools;
+
+pub use start::sign_place;
 
 type Spots = Vec<(Area, Act)>;
 
@@ -247,8 +249,8 @@ impl Draw<'_> {
             }
             at += self.good(at, y, *good, *n, INK, true);
         }
-        if kind == Kind::Boiler {
-            at += self.text(Font::Text, at, y, INK, "100 kW Dampf");
+        if let Some(most) = kind.boils() {
+            at += self.text(Font::Text, at, y, INK, &say!("{} kW Dampf", most));
         }
         // The cycle on the plate assumes a full supply.
         let tenths = (r.ms + speed as u32 / 2) / speed as u32;
@@ -289,7 +291,7 @@ impl Draw<'_> {
         self.centered(Font::Title, name, [0.16, 0.10, 0.05, 1.0], title);
         let free = r - 100.0 * k - (name.x + name.w);
         if free > 110.0 * k {
-            self.p.piece(Part::Tube, [name.x + name.w + free / 2.0, a.y + 31.0 * k], 1.0);
+            self.p.vessel([name.x + name.w + free / 2.0, a.y + 31.0 * k], 100.0 * k, self.s.clock);
         }
         self.p.gauge([r - 74.0 * k, a.y + 31.0 * k], 20.0 * k, 0.45 + 0.05 * sin(self.s.clock * 2.1), false);
         if foot > 20.0 {

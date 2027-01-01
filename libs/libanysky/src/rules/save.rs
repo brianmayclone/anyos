@@ -30,7 +30,7 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
 const SINGLE: u16 = 2;
@@ -44,13 +44,15 @@ const STANDARD: u16 = 5;
 const SHORT_SIGHT: u16 = 6;
 /// Without punched cards.
 const UNPUNCHED: u16 = 7;
+/// Houses became better at once.
+const HASTY: u16 = 8;
 /// All ground at one height.
-const LEVEL: u16 = 8;
+const LEVEL: u16 = 9;
 /// Goods, needs, kinds, topics and places there were at that time.
 const OLD: [usize; 5] = [15, 5, 25, 15, 1];
 const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
 const FOURTH: [usize; 5] = [25, 9, 49, 28, 9];
-const EIGHTH: [usize; 5] = [25, 9, 62, 30, 9];
+const NINTH: [usize; 5] = [25, 9, 63, 30, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -228,6 +230,7 @@ fn write_isle(o: &mut Out, w: &World) {
         o.num(u64::from(b.quarter));
         o.num(u64::from(b.mood));
         o.num(b.plan.map_or(0, |n| u64::from(n) + 1));
+        write_span(o, b.raise);
     }
     o.num(w.trains.len() as u64);
     for t in &w.trains {
@@ -345,6 +348,7 @@ pub fn write(w: &mut World) -> Vec<u8> {
             Event::Settle(n) => (10, u16::from(n), 0),
             Event::Flight(n) => (11, u16::from(n), 0),
             Event::Think => (12, 0, 0),
+            Event::Raised(n) => (13, n, 0),
         };
         [kind, u64::from(a), u64::from(b)].iter().for_each(|v| o.num(*v));
     }
@@ -361,7 +365,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= LEVEL { EIGHTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= LEVEL { NINTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -655,6 +659,12 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         if version > STANDARD {
             b.plan = read_plan(i, w, b.kind)?;
         }
+        if version > HASTY {
+            b.raise = read_span(i, w.now)?;
+            if b.raise.is_some() && (b.kind != Kind::House || b.level > 3) {
+                return None;
+            }
+        }
         let floor = w.field(b.x, b.y).level;
         for [x, y] in b.fields() {
             let f = w.fields.get_mut(if island::inside(x, y) { island::index(x, y) } else { usize::MAX })?;
@@ -686,7 +696,7 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool) -> Option<()> {
     for _ in 0..i.upto(1_000_000)? {
         let at = i.num().filter(|t| (w.now..=LATEST).contains(t))?;
         let isle = if old { 0 } else { i.upto(isles as u64 - 1)? as u8 };
-        let (kind, a, b) = (i.upto(if old { 8 } else { 12 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
+        let (kind, a, b) = (i.upto(if old { 8 } else { 13 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
         let small = u8::try_from(a).unwrap_or(u8::MAX);
         w.calendar.push(at, isle, match kind {
             0 => Event::Done(a, b),
@@ -701,7 +711,8 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool) -> Option<()> {
             9 => Event::Ship(a),
             10 => Event::Settle(small),
             11 => Event::Flight(small),
-            _ => { thoughts += 1; Event::Think }
+            12 => { thoughts += 1; Event::Think }
+            _ => Event::Raised(a),
         });
     }
     let once = |list: &[i32; sites::COUNT]| list.iter().enumerate().all(|(k, n)| *n == i32::from(k < isles));

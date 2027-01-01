@@ -88,7 +88,7 @@ pub enum Command {
 pub enum Refused {
     Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing, NoTrack, Short, Trains, Rolling,
     Stream, Wet, Soil, Site, NoAir, Heat, NoYard, NoDock, NoIsle, NoPad, NotOrbit, NoCrew,
-    NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy,
+    NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy, Rebuilding,
     NoBench, Parts, PlanName, PlanFull, PlanTaken, PlanUsed,
     NoPuncher, NoReader, DeckFull, Jumbled,
     Steep, Slope, Level,
@@ -132,6 +132,7 @@ impl Refused {
             Refused::TooFar => "So weit fliegen Drohnen nicht",
             Refused::NoTower => "Drüben fehlt ein Drohnenturm",
             Refused::Gloomy => "Erst muss die Zufriedenheit 70 erreichen",
+            Refused::Rebuilding => "Das Haus wird gerade umgebaut",
             Refused::NoBench => "Dafür muss hier ein Makerspace eingeschaltet sein",
             Refused::Parts => "Wähle eine Maschine und passende Bauteile",
             Refused::PlanName => "Der Bauplan braucht einen Namen",

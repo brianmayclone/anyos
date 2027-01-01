@@ -158,6 +158,13 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let homes: Vec<u16> = w.all().filter(|(_, b)| b.kind == kinds::Kind::House).map(|(n, _)| n).collect();
                 w.feast = Some(libanysky::rules::pleas::Feast { house: homes[0], until: w.now + 600_000 });
             }
+            // Every house that can become better begins to, the first one is chosen.
+            "rebuild" => {
+                let w = &mut stage.session.world;
+                let homes: Vec<u16> = w.all().filter(|(n, _)| w.can_upgrade(*n).is_ok()).map(|(n, _)| n).collect();
+                stage.session.chosen = homes.first().copied();
+                homes.into_iter().for_each(|building| { let _ = w.run(Command::Upgrade { building }); });
+            }
             "visit" => {
                 let w = &mut stage.session.world;
                 let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");

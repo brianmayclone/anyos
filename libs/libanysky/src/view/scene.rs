@@ -1,6 +1,7 @@
 //! Puts one picture together: sky, island, machines, people, vehicles, smoke
 //! and what lies in front of all.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::camera::Camera;
@@ -9,9 +10,11 @@ use super::ground::{BELT_HEIGHT, CABLE_HEIGHT, PIPE_HEIGHT};
 use super::letters::{self, Letters, WHITE};
 use super::light::{Light, SUN};
 use super::models::{self, Looker, Models};
+use super::parts::Parts;
 use super::plates::{self, Plates, FLAT};
 use super::shaders::*;
 use super::shape::{Detail, Paint, Shape, THRIFT};
+use super::sign::{self, Sign};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
@@ -134,9 +137,16 @@ pub struct Painter {
     /// Time each machine has been running, for its wheels.
     phases: Vec<f32>,
     moving: Option<u32>,
+    /// The corners of the last picture, whose room is used again, and the parts
+    /// they were put together from.
+    corners: Vec<f32>,
+    parts: Option<Box<Parts>>,
     smoke: Option<u32>,
     front: Option<u32>,
     back: Option<u32>,
+    /// The name of the game before everything, where and at which time.
+    pub sign_at: Option<(plates::Area, f32)>,
+    sign: Sign,
     /// Who drives and walks on the roads.
     pub(super) street: Street,
     fleet: diggers::Fleet,
@@ -206,7 +216,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
-            phases: Vec::new(), moving: None, smoke: None, front: None, back: None, street: Street::default(), fleet: Default::default(), letters, simple: false,
+            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), fleet: Default::default(), letters, simple: false,
         }
     }
 
@@ -233,12 +243,16 @@ impl Painter {
             let page = skin::swift_clouds(&skin::clouds());
             self.swift_clouds = Some(gl.texture(None, [skin::SWIFT_CLOUDS as i32; 2], &page, true));
         }
-        if let Some(done) = self.models.refresh(gl, world) {
-            if let Some(grey) = &done.grey {
-                self.grey_page = Some(gl.texture(self.grey_page, [done.side as i32; 2], grey, false));
-            }
-            self.shade_page = Some(gl.texture(self.shade_page, [done.side as i32; 2], &done.page, false));
+        let Some(part) = self.models.refresh(gl, world) else { return };
+        let Some(shade) = &self.models.shade else { return };
+        let load = |gl: &mut dyn Gl, page: &mut Option<u32>, pixels: Vec<u8>| match *page {
+            Some(page) if part != shade.whole() => gl.patch(page, part.lo.map(|v| v as i32), part.size().map(|v| v as i32), &pixels),
+            old => *page = Some(gl.texture(old, [shade.side as i32; 2], &pixels, false)),
+        };
+        if self.simple {
+            load(gl, &mut self.grey_page, shade.grey(part));
         }
+        load(gl, &mut self.shade_page, shade.picture(part));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -343,7 +357,8 @@ impl Painter {
             }
         }
 
-        let mut s = Shape { thrift: if self.simple { THRIFT } else { 1.0 }, ..Shape::default() };
+        self.corners.clear();
+        let mut s = Shape { v: core::mem::take(&mut self.corners), parts: self.parts.take(), thrift: if self.simple { THRIFT } else { 1.0 }, ..Shape::default() };
         let mut below = Sprites::default();
         let mut smoke = Sprites::default();
         let mut crafts: Vec<(Craft, V3, f32)> = Vec::new();
@@ -365,6 +380,9 @@ impl Painter {
             let light = if b.runs() { 1.0 } else { 0.0 };
             let m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
             s.within(m, |s| buildings::moving(s, b.kind, b.level, phase, b.progress(world.now), light));
+            if let Some(part) = b.raising(world.now) {
+                s.within(m, |s| super::scaffold::scaffold(s, part));
+            }
             if b.kind == Kind::House && world.feasts(n) {
                 s.within(m, |s| leisure::feast(s, t, world.feast.is_some_and(|f| f.house == n)));
             }
@@ -435,6 +453,7 @@ impl Painter {
         let id = gl.mesh(self.moving, &s.v, true);
         self.moving = Some(id);
         gl.draw(program, id, 0, s.count());
+        (self.corners, self.parts) = (s.v, s.parts);
         for (craft, at, turn) in crafts {
             let Some(dot) = by.dot(at, REACH) else { continue };
             // What is not finished yet shows the first of its parts.
@@ -534,6 +553,17 @@ impl Painter {
         }
         if !self.simple {
             self.corners(gl);
+        }
+        if let Some((area, clock)) = self.sign_at {
+            let by = sign::Tools {
+                solid: if self.simple { self.plain } else { self.solid },
+                puff: self.puff,
+                dots: self.dots,
+                puffs_page: self.puffs_page,
+                plate_page: self.plate_page,
+                shade_page: self.shade_page.unwrap_or(self.signs_page),
+            };
+            self.sign.draw(gl, &by, &mut self.models, self.simple, area, cam.size, clock);
         }
         self.front(gl, front);
     }

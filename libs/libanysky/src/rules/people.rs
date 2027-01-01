@@ -34,6 +34,11 @@ pub fn upgrade(level: u8) -> Option<(i64, [(Good, u16); 2], Topic)> {
     })
 }
 
+/// Milliseconds the work on a house of this level takes.
+pub fn rebuilding(level: u8) -> u64 {
+    [60_000, 120_000, 180_000][usize::from(level.clamp(1, 3)) - 1]
+}
+
 impl World {
     pub(super) fn count_hands(&mut self) {
         // Synths know every trade.
@@ -96,6 +101,9 @@ impl World {
 
     pub fn can_upgrade(&self, n: u16) -> Result<(), Refused> {
         let b = self.building(n).filter(|b| b.kind == Kind::House).ok_or(Refused::Busy)?;
+        if b.raise.is_some() {
+            return Err(Refused::Rebuilding);
+        }
         let (_, _, topic) = upgrade(b.level).ok_or(Refused::Busy)?;
         if !self.knows(topic) {
             return Err(Refused::Unknown);
@@ -110,14 +118,26 @@ impl World {
         Ok(())
     }
 
+    /// Pay for a better house and begin to work on it. Until that is done the
+    /// people live, work and pay as before.
     pub(super) fn upgrade(&mut self, n: u16) -> Result<(), Refused> {
         self.can_upgrade(n)?;
         let (crowns, goods, _) = self.building(n).and_then(|b| upgrade(b.level)).ok_or(Refused::Busy)?;
         self.pay(crowns, &goods)?;
-        if let Some(b) = self.building_mut(n) {
-            b.level += 1;
-        }
-        self.lay_out();
+        let now = self.now;
+        let Some(b) = self.building_mut(n) else { return Err(Refused::Nothing) };
+        let until = now + rebuilding(b.level);
+        b.raise = Some((now, until));
+        self.at(until, Event::Raised(n));
         Ok(())
+    }
+
+    /// The work on a house is done.
+    pub(super) fn raised(&mut self, n: u16) {
+        let Some(b) = self.building_mut(n).filter(|b| b.raise.is_some()) else { return };
+        b.raise = None;
+        b.level += 1;
+        self.lay_out();
+        self.look_around();
     }
 }

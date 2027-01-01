@@ -67,6 +67,10 @@ impl World {
         let Some(b) = self.building(n) else { return false };
         match b.kind {
             Kind::Boiler | Kind::Fusion => self.net_of(n, b.kind == Kind::Fusion).is_some_and(|t| t.demand > 0),
+            // Not for turbines alone: with them it would keep itself going.
+            Kind::ElectricBoiler => self.net_of(n, false).is_some_and(|t| {
+                t.members.iter().filter_map(|m| self.building(*m)).any(|m| m.on && m.kind != Kind::Turbine && self.demand(m, false) > 0)
+            }),
             Kind::TractorYard => b.near.iter().any(|a| self.building(*a).is_some_and(|a| a.on)),
             Kind::Paver => self.next_to_pave(n).is_some(),
             k if k.digs() => self.next_dig(k).is_some(),

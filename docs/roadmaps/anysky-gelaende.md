@@ -135,7 +135,7 @@ Das ist nur einmal zu bauen, und das Feld darunter oder darüber bleibt frei.
 | `rules/relief.rs` (neu) | Generator für Hügel, Auffahrten und Bachläufe. Entlastet `sites.rs` |
 | `rules/command.rs`, `carts.rs`, `belts.rs`, `rails.rs` | Prüfung von Höhe und Kanten beim Bauen, Fahren und Weitergeben |
 | `rules/earth.rs`, `rules/links.rs` (neu) | Aufträge der Maschinen, Verbindungen |
-| `rules/save.rs` | Version 9 mit eigenem Block für Höhen. Das Byte je Feld ist voll belegt |
+| `rules/save.rs` | Version 10 mit eigenem Block für Höhen. Das Byte je Feld ist voll belegt |
 | `view/ground.rs` | Boden, Fels und Wasser aus den Eckhöhen, Stützmauern, Stelzen |
 | `view/camera.rs` | Mausklick trifft das Gelände statt der Ebene auf Höhe 0, die Kamera folgt der Höhe |
 | `view/shade.rs`, `view/shaders.rs` | Schatten auf Hängen. Pfützen und Bodenlicht hängen heute an festen Höhen |
@@ -150,7 +150,7 @@ Hügel, und die Maschinen funktionieren auf den alten Inseln ebenso.
 | Nr. | Inhalt | Fertig, wenn |
 | --- | --- | --- |
 | 1 | **Stilprobe:** Höhenmodell, eine hügelige Insel mit Bach, Kamera, Mausklick, Schatten. Fahrzeuge folgen dem Boden | Bilder vom Host gefallen. **Hier entscheiden wir, ob es weitergeht** |
-| 2 | **Bauen am Hang:** Regeln für Rampen, Sockel und Anschlüsse, Spielstand Version 9 | Alte Stände laden unverändert. Kein Weg und kein Band überspringt eine Kante |
+| 2 | **Bauen am Hang:** Regeln für Rampen, Sockel und Anschlüsse, Spielstand Version 10 | Alte Stände laden unverändert. Kein Weg und kein Band überspringt eine Kante |
 | 3 | **Neue Inseln:** Generator für alle Inseln, größere Flächen, Bäche mit Gefälle, Wasserkraft und Wind nach Höhe | Bei 1000 Startwerten je Insel: Tal eben, Hafen frei, eine Auffahrt vorhanden, Bach fließt nie bergauf |
 | 4 | **Dampfbagger:** Aufträge, Vorschau, Abraum, Terrassen | Der Spieler im Test macht aus einem Hang Bauland. 8 Stunden am Stück und in Teilen ergeben denselben Stand |
 | 5 | **Verbindungen:** Schrägaufzug und Viadukt, dann Felsfräse mit Tunnel | Karren versorgen Häuser auf einer Hochebene ohne Auffahrt |
@@ -166,9 +166,10 @@ Nach Nummer 3 ist das Gelände für sich vollständig spielbar, jede weitere Num
 - Sechs Forschungen: Erdbau, Bergbau, Wasserbau, Schrägaufzüge, Brückenbau, Zahnradbahn.
 - Regeln in `rules/earth.rs`, `rules/links.rs` und `rules/water.rs`, geprüft in `tests/earth.rs`. Das Script `works` in
   `tools/anysky-host` zeigt alle Bauwerke in einer Szene.
-- Neue Schatten entstehen über mehrere Bilder verteilt (`view/shading.rs`). Das langsamste Bild beim Graben braucht auf
-  dem Host 37 statt 154 ms.
-- **Offen:** Tempo ohne 3D-Karte in anyOS messen.
+- Beim Graben werden nur die Schatten neu gemalt, die sich ändern, samt der Höhe des Bodens darunter (`view/shade.rs`).
+  `tests/shade.rs` prüft, dass dabei dasselbe herauskommt wie beim Malen des ganzen Bildes.
+- **Offen:** Tempo ohne 3D-Karte in anyOS messen, und das langsamste Bild beim Graben auf einem ruhigen Rechner
+  (`time 900` nach `works`). Am 2027-01-01 waren es neben anderen Programmen 42 bis 73 ms.
 
 ## Risiken
 

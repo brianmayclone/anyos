@@ -159,6 +159,10 @@ Auftrieb kostet Waren und Energie. An der Grenze lässt sich nichts mehr bauen, 
 
 Fehlt etwas, sinken Einnahmen und Aufstieg. Niemand stirbt oder zieht aus.
 
+**Aufwerten** (`rules/people.rs`) dauert 1, 2 und 3 Minuten Spielzeit bis Stufe 2, 3 und 4. Bezahlt wird am Anfang. Bis das
+Gerüst fällt, wohnen, arbeiten und zahlen die Bewohner wie vorher. Solange lässt sich das Haus nicht verladen, ein Abriss
+gibt auch die Kosten des Umbaus zurück.
+
 **Zufriedenheit** (`rules/mood.rs`): Jedes Haus hat 0 bis 100 Punkte. Bis zu 60 kommen aus den Waren, bis zu 40 aus
 dem Viertel, jeweils gleich verteilt auf das, was die Stufe verlangt. Wer alles bekommt und ruhig wohnt, hat auch ohne
 Dampfschänke 80 Punkte.
@@ -214,6 +218,7 @@ Fast jede Maschine braucht Energie, vom ersten Hammerwerk bis zum Fernschiff. Di
 | Quelle | Leistung | Eigenheit |
 | --- | --- | --- |
 | Dampfkessel | 100 kW Dampf | 7,5 Briketts und 7,5 Wasser pro Minute |
+| Elektrokessel | macht aus 100 kW Strom 80 kW Dampf | 7,5 Wasser pro Minute, keine Briketts, leise. Heizt nicht für Turbinen allein, fällt im starken Sturm aus |
 | Dampfturbine | macht aus 100 kW Dampf 60 kW Strom | überbrückt Flauten |
 | Solarfeld | 40 kW am Tag, im Mittel 20 kW | über den Wolken immer klar, braucht viel Fläche |
 | Windrad | 10 bis 60 kW, im Mittel 30 kW | am besten am Inselrand und auf der Sturmkante |
@@ -268,7 +273,7 @@ Sturm hält sie auf. LOTSE bleibt bequemer: Sie prüft alle Regeln alle 15 Sekun
 - **Bedingungen:** Bestand einer Ware, Sturm (ab mittlerer Stärke, 90 Sekunden vorher) und Nacht, jeweils auch umgekehrt.
 - **Reihenfolge:** Für jede Gebäudeart gilt die letzte Karte, die zutrifft. Trifft keine zu, gilt das Gegenteil der ersten.
 - **Vorrang:** Kleine Karten gehen vor großen, beide vor LOTSE. Das gilt nur, solange der Stapel gelesen wird.
-- **Keine Sackgasse:** Kartenlocher, Leser und Dampfkessel lassen sich nicht per Karte abschalten.
+- **Keine Sackgasse:** Kartenlocher, Leser, Dampfkessel und Elektrokessel lassen sich nicht per Karte abschalten.
 - **Mehrere Leser** einer Größe teilen sich den Stapel und sind zusammen schneller.
 - Die Löcher sind der echte Code (`view/punch.rs`), die Regel lässt sich also von der Karte ablesen.
 
@@ -423,16 +428,16 @@ Gemessen am 2026-12-29:
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-**Gebaut** (2026-12-30), 25 Waren, 57 Gebäude, 5 Dekorationen, 30 Forschungen, 8 Inseln:
+**Gebaut** (2027-01-01), 26 Waren, 63 Gebäude, 5 Dekorationen, 36 Forschungen, 8 Inseln:
 
-- Energie: Dampf, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
+- Energie: Dampf, Elektrokessel, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
 - Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, Omnibus, eigene Luftschiffe
   mit Farben und Wappen, Kran- und Forschungsschiff und Raketenfähre.
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
   Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
   Ein Klick auf „in 14 von 37 Häusern“ markiert die betroffenen Häuser auf der Insel und rückt sie ins Bild.
-- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten. Version 9 enthält Höhen, Erdarbeiten und Verbindungen.
-- Hügel, Baumaschinen und Wasserbau: [anysky-gelaende.md](anysky-gelaende.md). `tests/saves.rs` prüft die alten Versionen.
+- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten, Version 9 laufende Umbauten von Häusern, Version 10 Höhen, Erdarbeiten und Verbindungen. `tests/saves.rs` prüft die Versionen 1 bis 9.
+- Hügel, Baumaschinen und Wasserbau: [anysky-gelaende.md](anysky-gelaende.md).
 - Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
   entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
   und über VirGL2 auf einer RTX 2060 geprüft.
@@ -440,6 +445,7 @@ Gemessen am 2026-12-29:
 - LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
+- Schriftzug auf dem Startbildschirm als Maschine (`view/sign.rs`, Buchstaben aus `view/cast.rs`): Zahnräder, Ziffernröhren, Rauch und ein Luftschiff. Ist das Fenster zu schmal, steht der Name klein im Kasten.
 - Klang und Musik, vom Spiel selbst berechnet (`libanysky/src/sound`).
   - Jede Insel und der Startbildschirm haben einen eigenen Musikstil (`sound/tunes.rs`), aus dem `sound/music.rs` immer
     neue Stücke macht. Beim Inselwechsel wird sie aus- und danach die andere eingeblendet.
@@ -495,7 +501,7 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
 - **Shader:** `libgl` setzt für unbekannte Funktionen still 0 ein, auch für `step` und `smoothstep`.
   `tests/shaders.rs` lässt deshalb nur bekannte zu.
 - **Bewohner ansehen:** `evening` ist die Stadt mit allen Orten für den Feierabend, `dusk` wartet bis zum Abend,
-  `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
+  `rebuild` wertet alle Häuser auf, die es können, `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
 - **Fahrzeuge ansehen:** `show LargeEngine x y z drehung rollweg` in einem Script, dazu `SmallEngine`,
   `Tractor`, `Ship`, `Track`, `People` und `Finer`; `train drehung neigung abstand` schaut auf den ersten Zug; `bare` blendet die Tafeln aus.
 - **anyOS selbst:** QEMU am Ende jedes Meilensteins, einmal mit und einmal ohne 3D.
@@ -505,7 +511,8 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
 Oberflächen, Himmel und Rauch werden beim Start berechnet (`view/skin.rs`), es gibt keine Bilddateien.
 Schatten fallen auf alles, was fest steht; Fahrzeuge und Personen werfen nur einen weichen Fleck.
 Klares Glas wird nach allem anderen gezeichnet, das fernste zuerst (`view/tanks.rs`). Die Tafeln und
-Fenster sind Schilder aus Messing mit Zeigern, Röhren und Zahnrädern (`view/dress.rs`). Vorlagen dafür:
+Fenster sind Schilder aus Messing mit Zeigern und Zahnrädern (`view/dress.rs`). Der Glaskessel darin ist einmal
+gemalt, Sud, Blasen und Glühfäden werden in jedem Bild neu dahinter gezeichnet (`view/vessel.rs`). Vorlagen dafür:
 `docs/images/anysky-vorlage-tank.png` und `docs/images/anysky-vorlage-menue.png`.
 
 Jedes Modell gibt es in vier Stufen (`view/models.rs`): Was kleiner als ein Bildpunkt ist, fällt weg, was
@@ -515,12 +522,46 @@ Er hängt an den Namen `vLighting` und `vTexCoord`.
 
 | Rechner | Bilder je Sekunde |
 | --- | --- |
-| Linux, RTX 2060, große Stadt, 1280 × 800 | etwa 55, mit Zurücklesen |
+| Linux, RTX 2060, große Stadt, 1280 × 800 | etwa 160, mit Zurücklesen (2026-12-31), vorher etwa 70 |
 | anyOS in QEMU ohne 3D, leere Insel | 28, vorher 14 |
 | anyOS in QEMU ohne 3D, große Stadt | 17 |
 | anyOS in QEMU, VirGL auf dem Prozessor gerechnet, große Stadt | 7 |
 
-Einzeln gemessen am 2026-12-29 bei 1000 × 620 mit 4 Kernen. Auf echter Hardware unter anyOS noch nicht geprüft.
+anyOS einzeln gemessen am 2026-12-29 bei 1000 × 620 mit 4 Kernen, seitdem nicht wieder. Auf echter Hardware
+unter anyOS noch nicht geprüft.
+
+### Leistung
+
+Umgesetzt am 2026-12-31, gemessen auf dem Host in der großen Stadt:
+
+| Was | Vorher | Nachher |
+| --- | --- | --- |
+| Bild nach dem Bau eines Kabels oder Hauses | 100 bis 115 ms | 8 bis 13 ms |
+| dasselbe ohne 3D | etwa 60 ms | 3 bis 4 ms |
+| Die Walze macht ein Feld fest | 90 bis 140 ms, alle 3,5 s | keines über 30 ms |
+| Rechenzeit des Prozessors je Bild | 3,2 ms | 1,7 ms |
+| Bild zurücklesen für das Fenster unter Linux | 9,8 ms | 2,4 ms |
+
+- **Schatten:** Die Karte bleibt im Speicher (20 MiB, ohne 3D 5 MiB). Neu gemalt und geladen wird nur, wo sich ein
+  Schatten ändert (`view/shade.rs`). `tests/shade.rs` prüft, dass dabei dasselbe herauskommt wie beim Malen der ganzen Karte.
+- **Was sich bewegt:** Zahnräder, Räder, Reifen, Rumpf und Kopf entstehen einmal und werden dann nur noch
+  eingesetzt (`view/parts.rs`), höchstens 24 MiB.
+
+Noch offen, nach erwartetem Nutzen:
+
+| Was | Warum |
+| --- | --- |
+| Software-Renderer von `libgl` in QEMU mit der großen Stadt messen | Ohne 3D rechnet das Spiel selbst nur etwa 0,5 ms, der Rest der Zeit muss dort liegen. Hier entscheidet sich das Ziel von 30 FPS |
+| Bewegliche Teile auf der Grafikkarte drehen | Je Bild gehen weiter 7 MB an die Karte, aus der Nähe fast 10. Braucht einen Shader mit voller Drehung und gebündelte Aufrufe |
+| Start | Etwa 1,7 s auf dem Host, vermutlich vor allem für die Oberflächen (`view/skin.rs`). Noch nicht aufgeschlüsselt |
+
+Kleinigkeiten, jede höchstens etwa 0,15 ms je Bild:
+
+- Wartende Karren suchen ihren Weg in jedem Bild neu (`Mover::errand`). Den Weg behalten, bis Platz ist.
+- Der Himmel ohne 3D (`haze`) rechnet seine 252 Felder immer neu. Nur nötig, wenn Kamera oder Wolken sich bewegen.
+- Arme und Beine der Bewohner, Blasen in den Tanks und die Flügel der Windräder als Teile behalten.
+- Den Platz für Rauch, Schilder und Tafeln wie bei `corners` von Bild zu Bild weiterverwenden.
+- Ohne 3D werden zwei Schattenkarten geladen, meist wird nur eine gezeigt.
 
 ## Risiken
 

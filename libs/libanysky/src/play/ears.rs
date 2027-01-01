@@ -44,7 +44,7 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::GearShop | Kind::HullShop => Spot::Shop,
         Kind::Weaver | Kind::SuitShop => Spot::Loom,
         Kind::Smith => Spot::Smith,
-        Kind::Boiler | Kind::Lifter | Kind::SteamTank => Spot::Boiler,
+        Kind::Boiler | Kind::ElectricBoiler | Kind::Lifter | Kind::SteamTank => Spot::Boiler,
         Kind::Turbine => Spot::Turbine,
         Kind::Wind => Spot::Mill,
         Kind::Solar | Kind::Battery | Kind::DustTrap => Spot::Spark,
@@ -149,7 +149,7 @@ impl Session {
                 _ if spec.recipe.is_some() || b.kind == Kind::Wind || b.kind.reads() => s.wheels += 0.7 * n,
                 _ => {}
             }
-            if spec.steam > 0 {
+            if spec.steam > 0 || b.kind == Kind::ElectricBoiler {
                 s.steam += 0.4 * n;
             }
         }

@@ -52,6 +52,8 @@ pub struct Building {
     pub rate: u16,
     /// Residents, only in houses.
     pub level: u8,
+    /// Since when and until when it is rebuilt for the next level.
+    pub raise: Option<(u64, u64)>,
     pub people: u16,
     pub hunger: [u32; NEED],
     pub content: u16,
@@ -82,7 +84,7 @@ pub struct Building {
 impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
-            kind, plan: None, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1,
+            kind, plan: None, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1, raise: None,
             people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), fall: 0, pool: 0, visit: None, charge: 0, paused: 0, relay: None,
         }
     }
@@ -107,6 +109,10 @@ impl Building {
         let (Some(w), Some(r)) = (self.work, &self.kind.spec().recipe) else { return 0.0 };
         let left = w.left.saturating_sub(now.saturating_sub(w.since) * u64::from(w.rate));
         1.0 - left as f32 / (r.ms as f32 * 1000.0)
+    }
+    /// How far the work on a better house is, 0 to 1.
+    pub fn raising(&self, now: u64) -> Option<f32> {
+        self.raise.map(|(since, until)| (now.saturating_sub(since) as f32 / until.saturating_sub(since).max(1) as f32).min(1.0))
     }
     pub fn runs(&self) -> bool {
         match self.kind {
@@ -378,6 +384,7 @@ impl World {
                 Event::Belt(i) => self.belt_end(i as usize),
                 Event::Cart(n, c) => self.cart(n, c),
                 Event::House(n) => self.live(n),
+                Event::Raised(n) => self.raised(n),
                 Event::Weather => self.weather(),
                 Event::Minute => self.minute(),
                 Event::Trader(n) => self.trader(n),

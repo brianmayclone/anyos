@@ -1,35 +1,53 @@
 //! The start screen, the menu, saved games and settings.
 
 use super::*;
+use crate::view::sign;
+
+/// Where the machine at the left begins.
+fn left(size: [f32; 2], k: f32) -> f32 {
+    (size[0] * 0.06).max(16.0 * k)
+}
+/// Where the name of the game hangs, if there is room for it beside the machine.
+pub fn sign_place(size: [f32; 2], k: f32) -> Option<Area> {
+    let x = left(size, k) + 348.0 * k + 24.0 * k;
+    let w = size[0] - x - 24.0 * k;
+    let h = (w * sign::HIGH / sign::WIDE).min(size[1] * 0.52);
+    (w >= 420.0 * k).then(|| Area::new(x, 14.0 * k, w, h))
+}
 
 impl Draw<'_> {
     /// The machine at the left: the name of the game and where to go.
     pub(super) fn start(&mut self) {
         let k = self.k;
-        let (w, h) = (348.0 * k, 470.0 * k);
-        let a = Area::new((self.width() * 0.06).max(16.0 * k), floor((self.p.size[1] - h) / 2.0), w, h);
+        let named = sign_place(self.p.size, k).is_none();
+        // Without the large name there is a small one in the machine.
+        let top = if named { 100.0 * k } else { 0.0 };
+        let (w, h) = (348.0 * k, 370.0 * k + top);
+        let a = Area::new(left(self.p.size, k), floor((self.p.size[1] - h) / 2.0), w, h);
         self.p.fill(Area::new(a.x + 6.0 * k, a.y + 8.0 * k, a.w, a.h), [0.0, 0.0, 0.0, 0.45]);
         self.p.iron(a.inner(3.0 * k));
         self.spots.push((a, Act::Nothing));
         for x in [a.x + 8.0 * k, a.x + a.w - 22.0 * k] {
-            self.p.part(Part::Patina, Area::new(x, a.y + 126.0 * k, 14.0 * k, a.h - 150.0 * k), 0.95);
+            self.p.part(Part::Patina, Area::new(x, a.y + 26.0 * k + top, 14.0 * k, a.h - 50.0 * k - top), 0.95);
         }
-        let sign = Area::new(a.x + 22.0 * k, a.y + 20.0 * k, a.w - 44.0 * k, 88.0 * k);
-        self.p.glass(sign.inner(2.0 * k));
-        self.p.frame(sign, false);
-        // The letters glow like the wire of a tube that is not quite steady.
-        let glow = 0.92 + 0.08 * sin(self.s.clock * 3.1) * sin(self.s.clock * 7.3);
-        let wide = self.l.width(Font::Huge, "anySky");
-        let (x, y) = (sign.x + (sign.w - wide) / 2.0, sign.y + (sign.h - self.high(Font::Huge)) / 2.0);
-        for d in [2.0, 1.0] {
-            self.text(Font::Huge, x + d * k, y + d * k, [0.55, 0.22, 0.05, 0.5], "anySky");
+        if named {
+            let sign = Area::new(a.x + 22.0 * k, a.y + 20.0 * k, a.w - 44.0 * k, 88.0 * k);
+            self.p.glass(sign.inner(2.0 * k));
+            self.p.frame(sign, false);
+            // The letters glow like the wire of a tube that is not quite steady.
+            let glow = 0.92 + 0.08 * sin(self.s.clock * 3.1) * sin(self.s.clock * 7.3);
+            let wide = self.l.width(Font::Huge, "anySky");
+            let (x, y) = (sign.x + (sign.w - wide) / 2.0, sign.y + (sign.h - self.high(Font::Huge)) / 2.0);
+            for d in [2.0, 1.0] {
+                self.text(Font::Huge, x + d * k, y + d * k, [0.55, 0.22, 0.05, 0.5], "anySky");
+            }
+            self.text(Font::Huge, x, y, [glow, 0.74 * glow, 0.36 * glow, 1.0], "anySky");
         }
-        self.text(Font::Huge, x, y, [glow, 0.74 * glow, 0.36 * glow, 1.0], "anySky");
-        self.centered(Font::Small, Area::new(a.x, a.y + 110.0 * k, a.w, 20.0 * k), PALE, "Dampf, Inseln und eine alte Stimme");
+        self.centered(Font::Small, Area::new(a.x, a.y + 10.0 * k + top, a.w, 20.0 * k), PALE, "Dampf, Inseln und eine alte Stimme");
 
         let last = self.s.shelf.cards.iter().find(|c| !c.broken).map(|c| say!("{}, {}", c.name, shelf::ago(self.s.shelf.now().saturating_sub(c.stamp))));
         let (bw, bh) = (a.w - 76.0 * k, 36.0 * k);
-        let mut y = a.y + 140.0 * k;
+        let mut y = a.y + 40.0 * k + top;
         if let Some(last) = &last {
             let b = Area::new(a.x + 38.0 * k, y, bw, 46.0 * k);
             self.button(b, Act::Continue, true, "");
@@ -47,10 +65,10 @@ impl Draw<'_> {
             self.button(Area::new(a.x + 38.0 * k, y, bw, bh), act, last.is_none() && act == Act::Open(Window::New), text);
             y += bh + 7.0 * k;
         }
-        for (part, x, y) in [(Part::Gear, 46.0, 432.0), (Part::Small, 88.0, 442.0), (Part::Gear, 302.0, 432.0), (Part::Small, 260.0, 442.0)] {
-            self.p.piece(part, [a.x + x * k, a.y + y * k], 0.95);
+        for (part, x, y) in [(Part::Gear, 46.0, 38.0), (Part::Small, 88.0, 28.0), (Part::Gear, 302.0, 38.0), (Part::Small, 260.0, 28.0)] {
+            self.p.piece(part, [a.x + x * k, a.y + a.h - y * k], 0.95);
         }
-        self.p.piece(Part::Tube, [a.x + a.w / 2.0, a.y + 440.0 * k], 0.9 + 0.1 * sin(self.s.clock * 5.0));
+        self.p.vessel([a.x + a.w / 2.0, a.y + a.h - 30.0 * k], 120.0 * k, self.s.clock);
         self.p.frame(a, true);
     }
 

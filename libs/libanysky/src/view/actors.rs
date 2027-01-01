@@ -77,10 +77,10 @@ pub fn person(s: &mut Shape, level: u8, n: u32, step: f32) {
     s.within(sized([k, k, k]), |s| match level {
         4.. => diver(s, &look, step),
         3 => {
-            body(s, level, &look, step);
+            body(s, level, n, &look, step);
             signaller(s, &look, step);
         }
-        _ => body(s, level, &look, step),
+        _ => body(s, level, n, &look, step),
     });
 }
 
@@ -142,7 +142,7 @@ fn diver(s: &mut Shape, l: &Look, step: f32) {
     }
 }
 
-fn body(s: &mut Shape, level: u8, l: &Look, step: f32) {
+fn body(s: &mut Shape, level: u8, n: u32, l: &Look, step: f32) {
     let fine = level >= 2;
     let swing = sin(step);
     // The body is highest when a leg stands upright below it.
@@ -164,7 +164,11 @@ fn body(s: &mut Shape, level: u8, l: &Look, step: f32) {
         s.paint(BOOT).of(PLAIN).ball([foot[0] + 0.012, foot[1] - 0.006, z], [0.032, 0.015, 0.015], 6);
         s.block([foot[0] - 0.012, foot[1] - 0.021, z], [0.016, 0.014, 0.020]);
     }
-    trunk(s, fine, l, up(0.0), swing, w);
+    s.within(moved([0.0, bob, 0.0]), |s| {
+        s.part([4, n, level.into(), 0, 0], false, |s| trunk(s, fine, l, w));
+        tails(s, fine, l, swing, w);
+        s.part([5, n, level.into(), 0, 0], false, |s| head(s, fine, l, CHIN));
+    });
     for (z, a) in [(1.0f32, -swing), (-1.0, swing)] {
         let shoulder = [0.0, up(SHOULDER - 0.012), z * 0.052 * w];
         let elbow = [a * 0.040 - 0.004, up(0.268), z * 0.072 * w];
@@ -186,14 +190,21 @@ fn body(s: &mut Shape, level: u8, l: &Look, step: f32) {
             carry(s, fine, l, hand);
         }
     }
-    head(s, fine, l, up(CHIN));
+}
+
+/// The tails of a frock coat, which swing with the legs.
+fn tails(s: &mut Shape, fine: bool, l: &Look, swing: f32, w: f32) {
+    for z in if fine && !l.skirt { [0.026f32, -0.026].iter() } else { [].iter() } {
+        let out = swing * z.signum() * 0.010;
+        s.within(mul(&moved([-0.024, HIP + 0.02, z * w]), &turned(2, -0.10 + out)), |s| { s.paint(l.coat).of(CLOTH).taper([0.0, -0.125, 0.0], [0.024, 0.125, 0.046], 1.0); });
+    }
 }
 
 /// Coat, belt and what hangs from it.
-fn trunk(s: &mut Shape, fine: bool, l: &Look, up: f32, swing: f32, w: f32) {
+fn trunk(s: &mut Shape, fine: bool, l: &Look, w: f32) {
     let flat = |s: &mut Shape, x: f32, y: f32, f: &dyn Fn(&mut Shape)| {
         // Seen from the front a body is wider than from the side.
-        s.within(mul(&moved([x, up + y, 0.0]), &sized([0.74, 1.0, w])), |s| f(s));
+        s.within(mul(&moved([x, y, 0.0]), &sized([0.74, 1.0, w])), |s| f(s));
     };
     let waist = if l.skirt { 0.041 } else { 0.047 };
     let cloth = if fine { l.coat } else if l.skirt { l.coat } else { LINEN };
@@ -203,53 +214,47 @@ fn trunk(s: &mut Shape, fine: bool, l: &Look, up: f32, swing: f32, w: f32) {
     if l.skirt {
         // Down to the boots, with a bustle behind for the finer ones.
         flat(s, 0.0, 0.0, &|s| {
-            s.paint(l.below).of(CLOTH).lathe([swing.abs() * 0.004, 0.0, 0.0], &[[0.045, 0.098], [0.050, 0.100], [0.12, 0.080], [0.19, 0.060], [HIP + 0.028, waist + 0.002]], 11, true);
-            s.paint(if fine { l.vest } else { LINEN }).of(CLOTH).lathe([swing.abs() * 0.004, 0.0, 0.0], &[[0.036, 0.094], [0.046, 0.101], [0.058, 0.098]], 11, true);
+            s.paint(l.below).of(CLOTH).lathe([0.0; 3], &[[0.045, 0.098], [0.050, 0.100], [0.12, 0.080], [0.19, 0.060], [HIP + 0.028, waist + 0.002]], 11, true);
+            s.paint(if fine { l.vest } else { LINEN }).of(CLOTH).lathe([0.0; 3], &[[0.036, 0.094], [0.046, 0.101], [0.058, 0.098]], 11, true);
         });
         if fine {
-            s.paint(l.coat).of(CLOTH).ball([-0.044, up + 0.205, 0.0], [0.044, 0.036, 0.044], 7);
-            s.ball([-0.058, up + 0.165, 0.0], [0.036, 0.050, 0.038], 7);
+            s.paint(l.coat).of(CLOTH).ball([-0.044, 0.205, 0.0], [0.044, 0.036, 0.044], 7);
+            s.ball([-0.058, 0.165, 0.0], [0.036, 0.050, 0.038], 7);
         }
     }
     // Belt with a buckle.
     flat(s, 0.0, 0.0, &|s| { s.paint(HIDE).lathe([0.0; 3], &[[HIP + 0.016, waist + 0.004], [HIP + 0.034, waist + 0.004]], 9, false); });
-    s.paint(BRASS).block([0.74 * waist + 0.003, up + HIP + 0.015, 0.0], [0.006, 0.020, 0.022]);
+    s.paint(BRASS).block([0.74 * waist + 0.003, HIP + 0.015, 0.0], [0.006, 0.020, 0.022]);
     if fine {
         // Waistcoat between the open coat, watch chain, and the tails behind.
-        s.paint(l.vest).of(CLOTH).taper([0.037, up + HIP + 0.030, 0.0], [0.020, 0.105, 0.040 * w], 1.25);
-        s.paint(LINEN).of(PLAIN).block([0.043, up + 0.332, 0.0], [0.012, 0.034, 0.020]);
-        s.paint(l.vest).block([0.050, up + 0.352, 0.0], [0.010, 0.012, 0.026]);
-        s.paint(BRASS).tube([0.049, up + 0.268, -0.016], [0.051, up + 0.258, 0.004], 0.0022, 0.0022, 4).tube([0.051, up + 0.258, 0.004], [0.049, up + 0.270, 0.018], 0.0022, 0.0022, 4);
+        s.paint(l.vest).of(CLOTH).taper([0.037, HIP + 0.030, 0.0], [0.020, 0.105, 0.040 * w], 1.25);
+        s.paint(LINEN).of(PLAIN).block([0.043, 0.332, 0.0], [0.012, 0.034, 0.020]);
+        s.paint(l.vest).block([0.050, 0.352, 0.0], [0.010, 0.012, 0.026]);
+        s.paint(BRASS).tube([0.049, 0.268, -0.016], [0.051, 0.258, 0.004], 0.0022, 0.0022, 4).tube([0.051, 0.258, 0.004], [0.049, 0.270, 0.018], 0.0022, 0.0022, 4);
         for y in [0.285, 0.305] {
-            s.ball([0.0485, up + y, 0.0], [0.0032; 3], 4);
-        }
-        if !l.skirt {
-            for z in [0.026f32, -0.026] {
-                let out = swing * z.signum() * 0.010;
-                s.within(mul(&moved([-0.024, up + HIP + 0.02, z * w]), &turned(2, -0.10 + out)), |s| { s.paint(l.coat).of(CLOTH).taper([0.0, -0.125, 0.0], [0.024, 0.125, 0.046], 1.0); });
-            }
+            s.ball([0.0485, y, 0.0], [0.0032; 3], 4);
         }
         return;
     }
     if l.skirt {
-        s.paint(LINEN).of(CLOTH).taper([0.066, up + 0.085, 0.0], [0.010, 0.135, 0.095], 0.55);
-        s.taper([0.043, up + 0.235, 0.0], [0.010, 0.085, 0.052], 1.1);
+        s.paint(LINEN).of(CLOTH).taper([0.066, 0.085, 0.0], [0.010, 0.135, 0.095], 0.55);
+        s.taper([0.043, 0.235, 0.0], [0.010, 0.085, 0.052], 1.1);
         return;
     }
     // A leather apron on straps, tools in its pocket.
-    s.paint(HIDE).taper([0.040, up + 0.105, 0.0], [0.012, 0.125, 0.088 * w], 0.86).taper([0.042, up + 0.228, 0.0], [0.012, 0.095, 0.074 * w], 0.72);
+    s.paint(HIDE).taper([0.040, 0.105, 0.0], [0.012, 0.125, 0.088 * w], 0.86).taper([0.042, 0.228, 0.0], [0.012, 0.095, 0.074 * w], 0.72);
     for z in [0.024, -0.024] {
-        s.tube([0.044, up + 0.318, z], [0.0, up + 0.366, z * 1.1], 0.0055, 0.0055, 4).tube([0.0, up + 0.366, z * 1.1], [-0.044, up + 0.300, -z * 0.4], 0.0055, 0.0055, 4);
+        s.tube([0.044, 0.318, z], [0.0, 0.366, z * 1.1], 0.0055, 0.0055, 4).tube([0.0, 0.366, z * 1.1], [-0.044, 0.300, -z * 0.4], 0.0055, 0.0055, 4);
     }
-    s.block([0.049, up + 0.140, 0.014], [0.010, 0.036, 0.040]);
-    s.paint(STEEL).tube([0.051, up + 0.160, 0.006], [0.054, up + 0.205, 0.004], 0.0035, 0.0045, 4);
-    s.paint(BRASS).tube([0.051, up + 0.160, 0.024], [0.052, up + 0.196, 0.027], 0.0040, 0.0040, 4);
+    s.block([0.049, 0.140, 0.014], [0.010, 0.036, 0.040]);
+    s.paint(STEEL).tube([0.051, 0.160, 0.006], [0.054, 0.205, 0.004], 0.0035, 0.0045, 4);
+    s.paint(BRASS).tube([0.051, 0.160, 0.024], [0.052, 0.196, 0.027], 0.0040, 0.0040, 4);
     match l.carries {
         // A satchel at the hip, or a small boiler on the back.
-        0 | 1 => { s.paint(HIDE).block([-0.006, up + 0.165, -0.066 * w], [0.062, 0.050, 0.022]).paint(BRASS).block([0.004, up + 0.180, -0.079 * w], [0.012, 0.014, 0.004]); }
+        0 | 1 => { s.paint(HIDE).block([-0.006, 0.165, -0.066 * w], [0.062, 0.050, 0.022]).paint(BRASS).block([0.004, 0.180, -0.079 * w], [0.012, 0.014, 0.004]); }
         2 => {
-            s.paint(COPPER).post([-0.062, up + 0.235, 0.0], 0.095, 0.030, 8).dome([-0.062, up + 0.330, 0.0], [0.030, 0.018, 0.030], 8);
-            s.paint(BRASS).ring([-0.062, up + 0.250, 0.0], 0.030, 0.0045, 8).ring([-0.062, up + 0.315, 0.0], 0.030, 0.0045, 8).post([-0.062, up + 0.345, 0.0], 0.028, 0.005, 5);
+            s.paint(COPPER).post([-0.062, 0.235, 0.0], 0.095, 0.030, 8).dome([-0.062, 0.330, 0.0], [0.030, 0.018, 0.030], 8);
+            s.paint(BRASS).ring([-0.062, 0.250, 0.0], 0.030, 0.0045, 8).ring([-0.062, 0.315, 0.0], 0.030, 0.0045, 8).post([-0.062, 0.345, 0.0], 0.028, 0.005, 5);
         }
         _ => {}
     }

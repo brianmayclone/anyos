@@ -28,6 +28,8 @@ pub enum Event {
     Flight(u8),
     /// LOTSE looks at everything.
     Think,
+    /// A house has been rebuilt for its next level.
+    Raised(u16),
 }
 
 #[derive(Default)]

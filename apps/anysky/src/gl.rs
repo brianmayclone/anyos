@@ -69,6 +69,10 @@ impl Gl for Screen {
         }
         id
     }
+    fn patch(&mut self, texture: u32, at: [i32; 2], size: [i32; 2], pixels: &[u8]) {
+        self.bind(0, texture);
+        gl::tex_sub_image_2d(gl::GL_TEXTURE_2D, 0, at, size, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, pixels);
+    }
     fn bind(&mut self, unit: u32, texture: u32) {
         gl::active_texture(gl::GL_TEXTURE0 + unit);
         gl::bind_texture(gl::GL_TEXTURE_2D, texture);

@@ -126,10 +126,10 @@ impl Draw<'_> {
         let right = self.width() - if self.narrow() { 6.0 * k } else { self.switches() };
         let (mid, y) = ((left + right) / 2.0, h / 2.0 - 1.0 * k);
         if right - left > 120.0 * k {
-            self.p.piece(Part::Tube, [mid, y], 1.0);
+            self.p.vessel([mid, y], 100.0 * k, self.s.clock);
         }
         if right - left > 230.0 * k {
-            for (x, dy, part) in [(-78.0, 3.0, Part::Small), (78.0, 3.0, Part::Small), (-50.0, 0.0, Part::Screw), (50.0, 0.0, Part::Screw)] {
+            for (x, dy, part) in [(-84.0, 3.0, Part::Small), (84.0, 3.0, Part::Small), (-57.0, 0.0, Part::Screw), (57.0, 0.0, Part::Screw)] {
                 self.p.piece(part, [mid + x * k, y + dy * k], 0.9);
             }
         }

@@ -74,6 +74,11 @@ fn producer(good: Good) -> Option<Kind> {
     kinds::ALL.into_iter().filter(|k| !matches!(k, Kind::Pump | Kind::Salvage | Kind::Greenhouse | Kind::CrystalOven)).find(|k| k.spec().recipe.as_ref().is_some_and(|r| r.gives.iter().any(|t| t.0 == good)))
 }
 
+/// The level of a house once its scaffold is gone.
+fn soon(b: &Building) -> u8 {
+    b.level + u8::from(b.raise.is_some())
+}
+
 impl Bot {
     pub fn new(w: World, steps: Vec<Step>) -> Bot {
         Bot { found: RefCell::default(), full: RefCell::default(), w, steps, at: 0, reached: Vec::new(), log: Vec::new(), waits: String::new(), near: None, built: [0; 9], seen: Vec::new(), narrow: Vec::new(), stuck: Vec::new(), rescue: false }
@@ -302,7 +307,9 @@ impl Bot {
     /// The isle is full: for what the next step needs, small works and houses
     /// go. All of it is paid back, and they can stand elsewhere.
     fn make_room(&mut self, kind: Kind) -> bool {
-        if !kind.leisure() && !matches!(self.steps[self.at], Step::Have(_, k, _) if k == kind) {
+        // Without lifters nothing else can be built at all, and
+        // ships bring what there is no room to make.
+        if !kind.leisure() && !matches!(kind, Kind::Lifter | Kind::Dock) && !matches!(self.steps[self.at], Step::Have(_, k, _) if k == kind) {
             return kind != Kind::Depot && self.fewer_depots();
         }
         let w = &self.w;
@@ -388,9 +395,12 @@ impl Bot {
             self.waits = format!("{kind:?} is too heavy");
             // More kettles are of no use without more fire.
             if let Some(n) = cold {
-                if self.rescue || kind == Kind::Boiler {
+                if kind == Kind::Boiler {
                     // A depot less, and there is weight for the fire.
-                    return kind == Kind::Boiler && self.fewer_depots();
+                    return self.fewer_depots() || self.throttle();
+                }
+                if self.rescue {
+                    return false;
                 }
                 self.rescue = true;
                 self.seen.clear();
@@ -434,6 +444,23 @@ impl Bot {
         }
     }
 
+    /// No kettle can be added while the lifters are cold. After five minutes
+    /// without a way out a turbine stops, so that they get its steam.
+    fn throttle(&mut self) -> bool {
+        if self.w.now < self.built[self.w.here as usize] + 300_000 {
+            return false;
+        }
+        let hungry = self.w.all().find(|(_, b)| b.kind == Kind::Turbine && b.on).map(|b| b.0);
+        hungry.is_some_and(|building| self.w.run(Command::Switch { building }).is_ok())
+    }
+    /// It runs again as soon as there is steam to spare.
+    fn unthrottle(&mut self) -> bool {
+        let waits = self.w.all().find(|(n, b)| {
+            b.kind == Kind::Turbine && !b.on && self.w.net_of(*n, false).is_some_and(|t| t.supply - t.demand >= 120)
+        });
+        waits.map(|b| b.0).is_some_and(|building| self.w.run(Command::Switch { building }).is_ok())
+    }
+
     /// Whatever is short on this isle. True if something was done.
     fn care(&mut self) -> bool {
         let home = self.w.site == Site::Home;
@@ -455,6 +482,9 @@ impl Bot {
         }
         if self.waits_long() {
             return false;
+        }
+        if self.unthrottle() {
+            return true;
         }
         // Before anybody knows how to carry more, keep a place for the lab.
         let (tons, most) = self.w.weight();
@@ -495,7 +525,7 @@ impl Bot {
 
     fn hire(&mut self, crew: u8) -> bool {
         let level = crew + 1;
-        let places: u32 = self.w.all().filter(|(_, b)| b.kind == Kind::House && b.level == level).map(|_| u32::from(beds(level))).sum();
+        let places: u32 = self.w.all().filter(|(_, b)| b.kind == Kind::House && soon(b) == level).map(|_| u32::from(beds(level))).sum();
         if self.w.jobs(crew) <= places {
             return false;
         }
@@ -548,7 +578,12 @@ impl Bot {
             return false;
         };
         if self.w.crowns > 3000 && good.price() < 60 {
+            let short = self.w.orders[good as usize].deal == Deal::Buy && self.w.stock[good as usize] < 20;
             self.buy(good, 100 + kept);
+            // A ship brings 40 pieces and comes every three minutes.
+            if short && self.w.site == Site::Home && self.w.crowns > 15_000 && self.w.count(Kind::Dock) < 3 && self.build(Kind::Dock) {
+                return true;
+            }
         }
         if self.w.site != Site::Home && good.price() > 8 {
             return false;
@@ -601,7 +636,7 @@ impl Bot {
                 return true;
             }
             // Somebody has to learn before that, where there is more room.
-            let some = self.w.all().any(|(_, b)| b.kind == Kind::House && b.level == level && !self.narrow.contains(&[b.x, b.y]));
+            let some = self.w.all().any(|(_, b)| b.kind == Kind::House && (b.raise.is_some() && soon(b) == level || b.level == level && !self.narrow.contains(&[b.x, b.y])));
             let count = self.w.all().filter(|(_, b)| b.kind == Kind::House && b.level == level).count();
             if !some && count > 5 {
                 self.narrow.clear();
@@ -696,7 +731,7 @@ impl Bot {
                 if self.w.settlers(level) >= n {
                     return true;
                 }
-                let places: u32 = self.w.all().filter(|(_, b)| b.kind == Kind::House && b.level >= level).map(|(_, b)| u32::from(beds(b.level))).sum();
+                let places: u32 = self.w.all().filter(|(_, b)| b.kind == Kind::House && soon(b) >= level).map(|(_, b)| u32::from(beds(soon(b)))).sum();
                 if places < n + 6 {
                     self.lift(level - 1);
                 } else {
