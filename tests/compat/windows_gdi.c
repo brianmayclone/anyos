@@ -388,6 +388,24 @@ int main(void) {
   assert(outline.w.names[0] == 232 && !memcmp(outline.bytes + outline.w.names[2], u"Regular", 16));
   assert(GetOutlineTextMetricsA(outer, 320, &outline) == 258 && outline.a.size == 258);
   assert(outline.a.body.em == 2048 && !strcmp(outline.bytes + outline.a.names[1], "Inter"));
+  // Negative LOGFONT heights specify em pixels. Inter rounds the two
+  // distances from the baseline separately at 96 and 144 DPI.
+  // Positive and default heights include the internal leading.
+  static const struct { int height, em, ascent, descent; } sizes[] = {
+    {-12, 12, 12, 3}, {-18, 18, 17, 4}, {15, 12, 12, 3}, {0, 13, 13, 3},
+  };
+  for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; ++i) {
+    Handle font = CreateFontW(sizes[i].height, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, u"Segoe UI");
+    Handle old = SelectObject(outer, font);
+    TextMetrics tm;
+    assert(font && old && GetTextMetricsW(outer, &tm));
+    assert(tm.ascent == sizes[i].ascent && tm.descent == sizes[i].descent);
+    assert(tm.height == tm.ascent + tm.descent && tm.height - tm.internal == sizes[i].em);
+    assert(wxe_font_height(font) == sizes[i].em);
+    assert(GetOutlineTextMetricsW(outer, sizeof outline, &outline) == 284);
+    assert(outline.w.body.ascent == tm.ascent && outline.w.body.descent == -tm.descent);
+    assert(SelectObject(outer, old) == font && DeleteObject(font));
+  }
   uint16_t face_out[8] = {0};
   char short_face[4] = "!!!";
   assert(GetTextFaceW(outer, 0, NULL) == 6 && GetTextFaceW(outer, 8, face_out) == 6);
