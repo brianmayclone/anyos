@@ -1023,6 +1023,9 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
                 stack_arg(regs, 5).ok_or(87u32)
                     .and_then(|desired| sharing::duplicate_file(fd, inherit, Some(desired as u32)))
             };
+        if let Ok(copy) = result {
+            crt::console_copied(obj, copy);
+        }
         if flags & 1 != 0 && fd > 2 {
             sharing::close(fd);
         }
