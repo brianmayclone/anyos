@@ -739,3 +739,5 @@ mod fault_test;
 mod limit_test;
 #[path = "update_test.rs"]
 mod update_test;
+#[path = "two_names_test.rs"]
+mod two_names_test;
