@@ -1,5 +1,6 @@
 //! Places where light shows what it can: --glade in a wood against the sun,
-//! --dunes in a desert, --open-land over open land.
+//! --dunes in a desert, --open-land over open land. --one-oak=8 and
+//! --one-spruce=8 show a single tree from that far away.
 
 use super::{camera, Demo, Scene};
 use crate::land::{self, Region};
@@ -54,4 +55,41 @@ pub fn place(s: &mut GameState, kind: Place) -> Demo {
         let eye = [x as f32 + 0.5 + 2.5 * t, ground + high, z as f32 + 0.5];
         camera::look(s, sub(eye, [0.0, 1.6, 0.0]), add(eye, [5.0 - 3.0 * t, -down, -26.0]));
     }))
+}
+
+/// A tree of one kind near the start that stands free towards the eye.
+pub fn tree(s: &mut GameState, needles: bool, away: i32) -> Demo {
+    use crate::block;
+    let (x0, z0) = s.sim.world.start;
+    s.sim.weather.set(1.0, crate::weather::Kind::Clear, 0.0, 0.0);
+    s.sim.weather.settle();
+    s.sim.weather.cloud = 0.1;
+    let leaves = if needles { block::NEEDLES } else { block::LEAVES };
+    let mut found = None;
+    for ring in 0..24 {
+        let (x, z) = (x0 + [0, 60, -60, 0, 0, 90, -90, 90][ring % 8] * (1 + ring as i32 / 8), z0 + [0, 0, 0, 60, -60, 90, 90, -90][ring % 8] * (1 + ring as i32 / 8));
+        s.sim.world.ensure_chunks_around(x, z, 4);
+        let world = &s.sim.world;
+        found = (0..48 * 48).map(|i| (x + i % 48 - 24, z + i / 48 - 24)).find_map(|(x, z)| {
+            let mut foot = world.height(x, z) + 1;
+            while world.get_block(x, foot, z) == block::WOOD_LOG && world.get_block(x, foot - 1, z) == block::WOOD_LOG {
+                foot -= 1;
+            }
+            let tall = (0..12).take_while(|i| world.get_block(x, foot + i, z) == block::WOOD_LOG).count() as i32;
+            let free = (3..14).all(|d| (1..6).all(|up| (-2..=2).all(|k| world.get_block(x + k, foot + up, z + d) == block::AIR)));
+            let level = (world.height(x, z + 8) - foot).abs() < 3 && world.height(x, z + 8) > 65;
+            (tall >= if needles { 6 } else { 5 } && world.get_block(x, foot + tall, z) == leaves && free && level).then_some((x, foot, z, tall))
+        });
+        if found.is_some() {
+            break;
+        }
+    }
+    let Some((x, foot, z, tall)) = found else {
+        anyos_std::println!("forger: no such tree near the start");
+        return place(s, Place::Glade);
+    };
+    anyos_std::println!("forger: a tree at {} {} {}, {} high", x, foot, z, tall);
+    let eye = [x as f32 + 0.5 + away as f32 * 0.25, (foot as f32 + 1.7).max(s.sim.world.height(x, z + away) as f32 + 2.6), z as f32 + 0.5 + away as f32];
+    let to = [x as f32 + 0.5, foot as f32 + if away < 5 { 1.3 } else { tall as f32 * 0.62 }, z as f32 + 0.5];
+    Demo::of(Scene::always(move |_, s, _| camera::look(s, sub(eye, [0.0, 1.6, 0.0]), to)))
 }
