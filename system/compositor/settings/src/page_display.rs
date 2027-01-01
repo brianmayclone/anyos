@@ -426,8 +426,8 @@ fn build_accent_row(card: &ui::Card) {
     // In a narrow window the colours continue on a second line.
     style_row.set_auto_size(true);
     flow.set_dock(ui::DOCK_TOP);
-    flow.set_margin(196, 4, 0, 4);
-    flow.set_size(340, 36);
+    flow.set_margin(192, 4, 0, 4);
+    flow.set_size(344, 36);
 
     let is_light = ui::theme::is_light();
 
@@ -447,16 +447,16 @@ fn build_accent_row(card: &ui::Card) {
             view.set_color(color);
             view
         };
-        let swatch = disc(28, 0, if style.name == current_style { layout::text() } else { 0 });
-        swatch.set_margin(0, 2, 8, 2);
+        let swatch = disc(36, 0, 0);
         if style.name == current_style {
-            swatch.add(&disc(24, 2, ui::theme::colors().card_bg));
+            swatch.add(&disc(28, 4, layout::text()));
+            swatch.add(&disc(24, 6, ui::theme::colors().card_bg));
         }
-        swatch.add(&disc(20, 4, swatch_color));
-        // A button, so the keyboard reaches it
+        swatch.add(&disc(20, 8, swatch_color));
+        // A button, so the keyboard reaches it. Its frame is outside of the ring.
         let hit = ui::IconButton::new("");
         hit.set_flat_style(true);
-        hit.set_size(28, 28);
+        hit.set_size(36, 36);
         swatch.add(&hit);
 
         // Capture values for closure
