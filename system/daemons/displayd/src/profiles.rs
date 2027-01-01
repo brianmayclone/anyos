@@ -74,15 +74,22 @@ impl Profiles {
         self.panels.iter().filter(|p| p.raw == raw).count() > 1
     }
 
+    pub fn same_panel(&self, previous: &Self, live: u64) -> bool {
+        self.panels.iter().any(|p| {
+            p.live == live
+                && previous
+                    .panels
+                    .iter()
+                    .any(|old| old.port == p.port && old.live == live && old.raw == p.raw)
+        })
+    }
+
     pub fn keep_running(&self, previous: &Self, live: u64) -> bool {
         self.panels.iter().any(|p| {
             p.live == live
                 && !self.twins(p.raw)
                 && previous.twins(p.raw)
-                && previous
-                    .panels
-                    .iter()
-                    .any(|old| old.port == p.port && old.live == live && old.raw == p.raw)
+                && self.same_panel(previous, live)
         })
     }
 

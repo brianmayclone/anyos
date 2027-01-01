@@ -36,8 +36,8 @@
 //!
 //! ## CMD_PROBE_HOTPLUG (0x7005)
 //!
-//! Force a hotplug check now (otherwise it's polled once a second).
-//! Mainly for tests.
+//! Reconcile the connected outputs after a compositor notification.
+//! A requester of u32::MAX needs no reply.
 //!
 //!   evt[0] = 0x7005
 //!   evt[1] = requester_sub
@@ -102,22 +102,46 @@ pub const EVT_PROFILE_LOADED: u32 = 0x7012;
 pub const CMD_GET_OUTPUT_CONFIG: u32 = 0x7013;
 pub const EVT_OUTPUT_CONFIG_DATA: u32 = 0x7014;
 
+// PREVIEW [cmd,sub,shm,count,0] -> [event,status,token,0,0].
+// KEEP and CANCEL use [cmd,sub,token,0,0]. A reconnect invalidates the token.
+pub const CMD_PREVIEW: u32 = 0x7015;
+pub const EVT_PREVIEW: u32 = 0x7016;
+pub const CMD_KEEP: u32 = 0x7017;
+pub const EVT_KEEP: u32 = 0x7018;
+pub const CMD_CANCEL: u32 = 0x7019;
+pub const EVT_CANCEL: u32 = 0x701A;
+
+pub fn is_request(cmd: u32) -> bool {
+    (CMD_LIST_OUTPUTS..=CMD_CANCEL).contains(&cmd) && cmd & 1 == 1
+}
+
 pub fn handle_request(evt: &[u32; 5], active: &mut Active) -> [u32; 5] {
+    let refreshed = active.refresh();
+    if active.pending() && matches!(evt[0], CMD_REAPPLY_LAYOUT | CMD_PUSH_LAYOUT |
+        CMD_SET_SETUP_NAME | CMD_LOAD_PROFILE) {
+        return [evt[0] + 1, 1, 0, 0, 0];
+    }
     match evt[0] {
+        CMD_PREVIEW => {
+            let (r, token) = preview(evt[2], evt[3], active);
+            [EVT_PREVIEW, r, token, 0, 0]
+        }
+        CMD_KEEP | CMD_CANCEL => {
+            let keep = evt[0] == CMD_KEEP;
+            let r = active.finish(evt[2], keep);
+            [if keep { EVT_KEEP } else { EVT_CANCEL }, r, 0, 0, 0]
+        }
         CMD_LIST_OUTPUTS => {
             let infos = display::list(16);
             [EVT_OUTPUT_COUNT, infos.len() as u32, 0, 0, 0]
         }
         CMD_REAPPLY_LAYOUT => {
-            let r = active.apply();
+            let r = refreshed.unwrap_or_else(|| active.apply());
             let count = display::list(16).iter().filter(|o| o.is_connected()).count();
             [EVT_LAYOUT_CHANGED, r, count as u32, 0, 0]
         }
         CMD_PROBE_HOTPLUG => {
-            // Drain whatever the kernel has queued; the main loop will
-            // run apply_persisted_layout on a HotplugChanged event.
-            // Just acks here.
-            [EVT_HOTPLUG_DONE, 0, 0, 0, 0]
+            [EVT_HOTPLUG_DONE, refreshed.unwrap_or(0), 0, 0, 0]
         }
         CMD_SET_OUTPUT_CONFIG => {
             // SHM payload = OutputConfigBlob (#[repr(C)], 104 bytes,
@@ -136,7 +160,7 @@ pub fn handle_request(evt: &[u32; 5], active: &mut Active) -> [u32; 5] {
             // Wire: evt[2] = edid_hash low 32 bits, evt[3] = high 32.
             let edid_hash =
                 (evt[2] as u64) | ((evt[3] as u64) << 32);
-            if edid_hash == 0 {
+            if !active.includes(edid_hash) {
                 return [EVT_OUTPUT_CONFIG_DATA, u32::MAX, 0, 0, 0];
             }
             let shm = ipc::shm_create(OUTPUT_CONFIG_BLOB_SIZE as u32);
@@ -191,9 +215,8 @@ pub fn handle_request(evt: &[u32; 5], active: &mut Active) -> [u32; 5] {
         CMD_LOAD_PROFILE => {
             // Loading is automatic via the connected EDID set; just
             // re-apply.
-            active.activate(false);
-            active.apply();
-            [EVT_PROFILE_LOADED, 0, 0, 0, 0]
+            let r = refreshed.unwrap_or_else(|| active.apply());
+            [EVT_PROFILE_LOADED, r, 0, 0, 0]
         }
         CMD_PUSH_LAYOUT => {
             // Pushed by libdisplay_client::push_layout (in particular
@@ -252,6 +275,13 @@ pub(crate) const FRIENDLY_NAME_LEN: usize = 44;
 /// and apply the edit before committing it to the active profile.
 unsafe fn write_output_config(addr: u64, active: &mut Active) -> u32 {
     let bytes = core::slice::from_raw_parts(addr as *const u8, OUTPUT_CONFIG_BLOB_SIZE);
+    match decode_output(bytes) {
+        Ok((key, change)) => active.commit(Some(key), change),
+        Err(status) => status,
+    }
+}
+
+fn decode_output(bytes: &[u8]) -> Result<(u64, Change), u32> {
     let read_u64 = |off: usize| -> u64 {
         u64::from_le_bytes([
             bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3],
@@ -265,17 +295,17 @@ unsafe fn write_output_config(addr: u64, active: &mut Active) -> u32 {
 
     let edid_hash = read_u64(OFF_EDID_HASH);
     if edid_hash == 0 {
-        return 1;
+        return Err(1);
     }
     let mode = (read_u32(OFF_MODE_W), read_u32(OFF_MODE_H));
     let scale = read_u32(OFF_SCALE);
     if scale != 0 && (!(100..=300).contains(&scale) || scale % 25 != 0) {
-        return 6; // LayoutError::ScaleOutOfRange
+        return Err(6); // LayoutError::ScaleOutOfRange
     }
     if read_u32(OFF_ENABLED) != 0 && mode != (0, 0) {
         if let Some(output) = display::list(16).iter().find(|o| o.is_connected() && o.edid_hash == edid_hash) {
             if !display::modes(output.id).contains(&mode) {
-                return 5; // LayoutError::ModeUnsupported, do not persist
+                return Err(5); // LayoutError::ModeUnsupported, do not persist
             }
         }
     }
@@ -310,7 +340,7 @@ unsafe fn write_output_config(addr: u64, active: &mut Active) -> u32 {
     ] {
         change.fields.push((crate::schema::output_key(&hex, field), value));
     }
-    active.commit(Some(edid_hash), change)
+    Ok((edid_hash, change))
 }
 
 /// Marshal the persisted live OutputConfig for `edid_hash` into the
@@ -425,8 +455,12 @@ unsafe fn read_profile_name(shm_id: u32) -> alloc::string::String {
 /// Read a GlobalConfigBlob and persist `mirror_mode` and the
 /// canonical primary EDID hex string.
 unsafe fn write_global_config(addr: u64, active: &mut Active) -> u32 {
-    use crate::schema::edid_hex;
     let bytes = core::slice::from_raw_parts(addr as *const u8, 32);
+    active.commit(None, decode_global(bytes))
+}
+
+fn decode_global(bytes: &[u8]) -> Change {
+    use crate::schema::edid_hex;
     let mirror = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != 0;
     let primary_hash = u64::from_le_bytes([
         bytes[8], bytes[9], bytes[10], bytes[11],
@@ -440,5 +474,31 @@ unsafe fn write_global_config(addr: u64, active: &mut Active) -> u32 {
         edid_hex(primary_hash)
     };
     change.fields.push(("config/global/primary_edid_hash".into(), Text(primary_str)));
-    active.commit(None, change)
+    change
+}
+
+/// One GlobalConfig followed by one OutputConfig per connected display.
+/// Copy the bounded message before validation and any blocking calls.
+fn preview(shm: u32, count: u32, active: &mut Active) -> (u32, u32) {
+    if !(1..=16).contains(&count) {
+        return (1, 0);
+    }
+    let len = 32 + count as usize * OUTPUT_CONFIG_BLOB_SIZE;
+    if ipc::shm_size(shm) < len as u32 {
+        return (1, 0);
+    }
+    let addr = ipc::shm_map(shm);
+    if addr == 0 {
+        return (u32::MAX, 0);
+    }
+    let blob = unsafe { core::slice::from_raw_parts(addr as *const u8, len).to_vec() };
+    ipc::shm_unmap(shm);
+    let mut outputs = alloc::vec::Vec::new();
+    for bytes in blob[32..].chunks_exact(OUTPUT_CONFIG_BLOB_SIZE) {
+        match decode_output(bytes) {
+            Ok(output) => outputs.push(output),
+            Err(status) => return (status, 0),
+        }
+    }
+    active.preview(decode_global(&blob[..32]), outputs)
 }

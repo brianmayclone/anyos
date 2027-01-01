@@ -66,67 +66,28 @@ fn main() {
     println!("[displayd] ready (channel '{}')", CHANNEL_NAME);
 
     loop {
-        // Wait for the next event with a generous timeout. The timeout
-        // doubles as a hotplug-poll cadence — once SYS_DISPLAY_POLL_EVENT
-        // is wired into a real virtio config-change ISR this can drop
-        // to wait-forever, but for now polling once a second on idle is
-        // cheap and correct.
+        // Only the compositor consumes kernel events. It sends a probe
+        // when a connector changes. Idle wakeups bound the preview timer.
         ipc::evt_chan_wait(chan, sub, 1000);
-
+        active.expire();
         if active.retry {
-            active.activate(true);
-            active.apply();
+            active.refresh();
         }
-
-        // 1) Service IPC requests from clients.
         let mut evt = [0u32; 5];
         while ipc::evt_chan_poll(chan, sub, &mut evt) {
+            if !protocol::is_request(evt[0]) {
+                continue;
+            }
+            active.expire();
             let resp = protocol::handle_request(&evt, &mut active);
-            let requester_sub = evt[1];
-            ipc::evt_chan_emit_to(chan, requester_sub, &resp);
-        }
-
-        // 2) Drain hotplug events from the kernel and react.
-        //
-        // Critical: don't call apply_persisted_layout from
-        // LayoutApplied handlers. apply_persisted_layout itself
-        // emits SYS_DISPLAY_SET_LAYOUT which produces a fresh
-        // LayoutApplied event the next poll round — feeding back
-        // through here would be an infinite write loop and crashes
-        // confd within seconds. Only HotplugChanged means "the
-        // physical situation changed, re-evaluate the setup".
-        loop {
-            let ev = display::poll_event();
-            match ev {
-                display::DisplayEvent::None => break,
-                display::DisplayEvent::HotplugChanged => {
-                    println!("[displayd] hotplug — re-evaluating setup hash");
-                    active.activate(true);
-                    active.apply();
-                    ipc::evt_chan_emit(chan, &[protocol::EVT_LAYOUT_CHANGED, 0, 0, 0, 0]);
-                }
-                display::DisplayEvent::PreferredModeChanged { output } => {
-                    println!(
-                        "[displayd] preferred mode changed for output {}",
-                        output
-                    );
-                    // Mode-change is host-driven (vdagent monitors-config
-                    // resize, EDID refresh) — re-derive layout once.
-                    active.apply();
-                    ipc::evt_chan_emit(chan, &[protocol::EVT_LAYOUT_CHANGED, 0, 0, 0, 0]);
-                }
-                display::DisplayEvent::LayoutApplied { .. } => {
-                    // Confirmation that *some* layout was applied
-                    // (could be ours, could be the compositor's
-                    // boot-time setup). Notify subscribers so the
-                    // GUI can refresh, but DO NOT re-apply — that
-                    // would be an infinite loop.
-                    ipc::evt_chan_emit(chan, &[protocol::EVT_LAYOUT_CHANGED, 0, 0, 0, 0]);
-                }
+            if evt[1] != u32::MAX {
+                ipc::evt_chan_emit_to(chan, evt[1], &resp);
             }
         }
     }
 }
+
+use anyos_std::sys::uptime_ms as now_ms;
 
 // ── Auto-keyed monitor setups ───────────────────────────────────────
 //
