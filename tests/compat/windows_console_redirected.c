@@ -30,7 +30,7 @@ enum { READ_WRITE = 0xc0000000u, NO_WINDOW = 0x08000000 };
 
 static H console(const W *name) { return CreateFileW(name, READ_WRITE, 3, 0, 3, 0, 0); }
 
-static void child(void) {
+static void child(int with_input) {
     short screen[11];
     U mode, n;
     const H out = GetStdHandle(-11u);
@@ -44,9 +44,12 @@ static void child(void) {
     CHECK(GetConsoleMode(in, &mode) && mode == 0x1f7);
     CHECK(GetConsoleScreenBufferInfo(con, screen) && screen[0] > 0 && screen[1] > 0);
     CHECK(!GetConsoleScreenBufferInfo(in, screen) && GetLastError() == 6);
-    // Keys come from the standard input only, which is no console here. A
-    // program that heard otherwise would wait for them without an end.
-    CHECK(!GetNumberOfConsoleInputEvents(in, &n) && GetLastError() == 6);
+    // Keys come from the standard input only. If that is no console, a program
+    // that heard otherwise would wait for them without an end. A PE32 program
+    // that gets no input at all has the one of the terminal.
+    const int keys = GetConsoleMode(GetStdHandle(-10u), &mode);
+    CHECK(!GetNumberOfConsoleInputEvents(in, &n) == !keys && (keys || GetLastError() == 6));
+    CHECK(!with_input || !keys);
     // This text belongs to the console and must not get into the pipe.
     CHECK(WriteConsoleW(con, L"c\r\n", 3, &n, 0) && n == 3);
     CHECK(WriteFile(out, "pipe", 4, &n, 0) && n == 4);
@@ -61,12 +64,13 @@ static U run(const W *self, U flags, int with_input) {
     static struct { U size; W *text[3]; U numbers[7], flags; uint16_t show, more; void *data; H handles[3]; } startup;
     struct { H process, thread; U ids[2]; } process;
     struct { U size; void *security; int inherit; } share = {sizeof share, 0, 1};
-    static W line[] = L"test child";
+    static W line[] = L"test child"; // "iest" with an input
     H r, w, ir = 0, iw = 0;
     U code = 1, n, got = 0;
     char text[16];
     startup.size = sizeof startup;
     startup.flags = 0x100;
+    line[0] = with_input ? 'i' : 't';
     CHECK(CreatePipe(&r, &w, &share, 0) && SetHandleInformation(r, 1, 0));
     if (with_input) CHECK(CreatePipe(&ir, &iw, &share, 0) && SetHandleInformation(iw, 1, 0));
     startup.handles[0] = ir;
@@ -87,7 +91,7 @@ void mainCRTStartup(void) {
     U n = 0;
     while (line[n]) ++n;
     // The first word may be the path of the program.
-    if (n > 6 && line[n - 6] == ' ' && line[n - 5] == 'c' && line[n - 1] == 'd') child();
+    if (n > 6 && line[n - 6] == ' ' && line[n - 5] == 'c' && line[n - 1] == 'd') child(n > 9 && line[n - 10] == 'i');
     CHECK(GetModuleFileNameW(0, self, 300));
     for (U i = 0; i < 4; ++i) {
         const U code = run(self, i & 1 ? NO_WINDOW : 0, i & 2);
