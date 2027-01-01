@@ -35,6 +35,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "windows_drivers_without_a_setting",
+            run: crate::drivers::nt::test_missing_setting,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "windows_drivers_memory_in_a_range",
             run: crate::drivers::nt::test_ranges,
         },

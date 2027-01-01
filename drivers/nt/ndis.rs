@@ -841,8 +841,9 @@ unsafe extern "win64" fn read_value(
     name: *const u8,
     kind: u32,
 ) {
+    // When a setting is missing, MediaTek's drivers go on with the record already in `out`.
     status.write(FAILURE);
-    out.write(0);
+    if out.read() >> 47 != 0x1ffff || memory::physical(out.read()).is_none() { out.write(0) }
     let Some(nic) = own() else { return };
     let n = usize::from(field::<u16>(name, 0)) / 2;
     let text = field::<*const u16>(name, 8);
@@ -880,6 +881,9 @@ unsafe extern "win64" fn read_value(
         status.write(0);
     }
 }
+#[cfg(feature = "kunit")]
+#[path = "settings_test.rs"]
+pub(crate) mod settings_test;
 /// Settings last until the driver ends.
 unsafe extern "win64" fn write_value(status: *mut u32, _: u64, name: *const u8, value: *const u8) {
     let Some(nic) = own() else { return status.write(FAILURE) };

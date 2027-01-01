@@ -34,6 +34,8 @@ pub(crate) use wddm::messages::test_switches;
 pub(crate) use memory::{test_blocks, test_copies, test_ranges};
 mod native;
 mod ndis;
+#[cfg(feature = "kunit")]
+pub(crate) use ndis::settings_test::test_missing_setting;
 mod objects;
 mod parameters;
 mod places;

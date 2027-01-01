@@ -166,6 +166,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Wi-Fi
 
+- MediaTek's Windows drivers for MT7921 and MT7922 no longer stop at the start when a setting is missing. Checked with a modelled card only. (#1898)
 - Realtek Wi-Fi cards find the memory they need more reliably on computers with more than 4 GB, such as after waking up. (#1898)
 - If no driver runs your Wi-Fi card but anyOS has one of its own for it, the network menu says so. A click shows the card in Device Manager, where you can try that driver once. (#2555)
 
