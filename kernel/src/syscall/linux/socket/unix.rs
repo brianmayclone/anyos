@@ -649,7 +649,7 @@ pub(super) fn accept(fd: u32, token: u32, ptr: u64, lenp: u64, flags: u64) -> u6
             return linux_err(EAGAIN);
         }
         if scheduler::current_has_pending_signal() {
-            return linux_err(EINTR);
+            return linux_err(ERESTARTSYS);
         }
         data_wait::sleep_for(&waiter, registered, None);
     };

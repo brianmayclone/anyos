@@ -133,6 +133,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Blender 3.6 for Mac can save and reopen a scene in background mode. Its window gets past Metal pipeline creation but still stops when drawing the viewport. (#3191, #3190, #3195)
 - Linux worker threads can keep running when the main thread exits with `SYS_exit` (#3185).
 - Mac programs can query the character set of an explicit locale with nl_langinfo_l. Blender now gets past this startup check. (#3186)
+- Linux programs that wait for a pipe, a local socket, a FIFO or a file lock go on waiting after a signal if they asked for that (`SA_RESTART`). Before, the call ended with an error. (#2434)
 - In Zotero for Mac, choosing Book or Journal Article from the New Item toolbar menu now creates the entry. (#2985)
 - Linux programs can collect a child’s exit status with waitid using a process descriptor (#3171).
 - Linux programs such as `ionice` can query the default I/O priority of a thread (#3170).
