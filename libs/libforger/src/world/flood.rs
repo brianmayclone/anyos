@@ -124,6 +124,26 @@ impl World {
         above.then(level).filter(|level| *level > y as f32)
     }
 
+    /// For an eye below water: how high its surface is, and the part of the sky
+    /// that shines in, nothing for a lake in a cave.
+    pub fn daylight_below(&self, pos: V3) -> [f32; 2] {
+        let [x, y, z] = cell(pos);
+        let high = (y..y + 64).take_while(|y| self.get_block(x, *y, z) == block::WATER).last();
+        // High water on land has no cells of its own.
+        let surface = high.unwrap_or(SEA_LEVEL);
+        let (mut water, mut free) = (0, 0);
+        for (i, [x, z]) in (0..9).map(|i| (i, [x + (i % 3 - 1) * 3, z + (i / 3 - 1) * 3])) {
+            // A bank is no roof.
+            if i == 4 || self.get_block(x, surface, z) == block::WATER {
+                // Light comes through the crown of a tree.
+                let roof = (surface.max(y) + 2..=self.top(x, z)).any(|y| !matches!(self.get_block(x, y, z), block::AIR | block::LEAVES | block::NEEDLES));
+                water += 1;
+                free += !roof as i32;
+            }
+        }
+        [(surface + 1) as f32, free as f32 / water as f32]
+    }
+
     /// Whether a point is below water, high water on land counts too.
     pub fn is_under(&self, pos: V3) -> bool {
         let [x, y, z] = cell(pos);

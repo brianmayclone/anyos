@@ -56,7 +56,7 @@ use land::karst::{self, Find, Kind};
 use life::{Person, Species};
 use math::*;
 use sim::Sim;
-use world::World;
+use world::{World, SEA_LEVEL};
 
 const DT: f32 = 1.0 / 60.0;
 type Cell = [i32; 3];
@@ -350,4 +350,32 @@ fn full_blocks_lie_around_as_small_blocks() {
         assert!(!is_thing(id) && !is_shaped(id), "{}", name(id));
     }
     assert!(is_thing(GLOWCAP));
+}
+
+#[test]
+fn the_sun_shines_into_lakes_but_not_into_caves() {
+    let mut w = world(42);
+    let (x0, z0) = w.start;
+    w.ensure_chunks_around(x0, z0, 14);
+    let (mut dark, mut bright) = (0, 0);
+    for (x, z) in (-200..200).step_by(3).flat_map(|x| (-200..200).step_by(3).map(move |z| (x0 + x, z0 + z))) {
+        for y in 8..=SEA_LEVEL {
+            if w.get_block(x, y, z) != WATER || w.get_block(x, y + 1, z) == WATER {
+                continue;
+            }
+            let eye = [x as f32 + 0.5, y as f32 + 0.3, z as f32 + 0.5];
+            let [surface, open] = w.daylight_below(eye);
+            assert_eq!(surface, (y + 1) as f32);
+            // Some shafts are open up to the sky.
+            let shut = (-3..=3).step_by(3).all(|i| (-3..=3).step_by(3).all(|j| w.top(x + i, z + j) > y + 8));
+            if shut {
+                assert_eq!(open, 0.0, "{eye:?}");
+                dark += 1;
+            } else if y == SEA_LEVEL && w.top(x, z) == SEA_LEVEL {
+                assert!(open > 0.1, "{eye:?}");
+                bright += (open > 0.7) as i32;
+            }
+        }
+    }
+    assert!(dark > 10 && bright > 100, "{dark} {bright}");
 }

@@ -235,6 +235,7 @@ impl Renderer {
             pitch: 0.0,
             fog_distance: 32.0,
             under: false,
+            above: [crate::world::SEA_LEVEL as f32 + 1.0, 1.0],
             molten: false,
             falls: false,
             rise: 0.0,

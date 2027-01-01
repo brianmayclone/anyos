@@ -700,6 +700,9 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
     s.renderer.under = s.sim.world.is_under(eye);
+    if s.renderer.under {
+        s.renderer.above = s.sim.world.daylight_below(eye);
+    }
     s.renderer.molten = s.sim.world.get_block(player::floor(eye[0]), player::floor(eye[1]), player::floor(eye[2])) == block::LAVA;
     // Another way of drawing: waves and distant shadows come with the card.
     if s.sim.world.sea.fine != s.renderer.shows_waves() {

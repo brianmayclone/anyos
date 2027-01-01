@@ -280,6 +280,8 @@ pub struct Renderer {
     pub fog_distance: f32,
     /// The eye is below the surface of water.
     pub under: bool,
+    /// Height of that surface, and the part of the sky that shines in.
+    pub above: [f32; 2],
     /// The eye is in lava.
     pub molten: bool,
     /// Shooting stars cross the night.

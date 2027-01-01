@@ -94,9 +94,10 @@ pub(super) fn sink(sun: &mut SunState) {
 }
 
 /// Light below the surface: water swallows red first, and what is far away
-/// ends in green and blue instead of the sky.
-pub(super) fn dive(sun: &mut SunState) {
-    let day = 0.12 + 0.88 * sun.brightness;
+/// ends in green and blue instead of the sky. `open` is the part of the sky
+/// above the water, none in a cave.
+pub(super) fn dive(sun: &mut SunState, open: f32) {
+    let day = 0.12 + 0.88 * sun.brightness * open;
     sun.sky_horizon = [0.09 * day, 0.33 * day, 0.39 * day];
     sun.sky_top = [0.30 * day, 0.62 * day, 0.66 * day];
     sun.sky_bottom = [0.03 * day, 0.16 * day, 0.21 * day];

@@ -116,7 +116,7 @@ impl Renderer {
         overcast(&mut sun, &self.weather);
         shroud(&mut sun, self.mist);
         if self.under {
-            dive(&mut sun);
+            dive(&mut sun, self.above[1]);
         }
         if self.molten {
             sink(&mut sun);
@@ -596,8 +596,8 @@ impl Renderer {
                 eye: air::near_origin(eye),
                 dir,
                 color: light[3].map(|c| c * 0.95 + 0.004),
-                glow: if self.under { air::square(sun.color, 2.4 * sun.direct * sun.brightness) } else { light[0].map(|c| c * 0.55) },
-                mist: if self.under { [0.11, crate::world::SEA_LEVEL as f32 + 1.0, 22.0] } else { [mist * 0.05 * self.bright, self.air.low() + 2.0, 110.0] },
+                glow: if self.under { air::square(sun.color, 2.4 * sun.direct * sun.brightness * self.above[1]) } else { light[0].map(|c| c * 0.55) },
+                mist: if self.under { [0.11, self.above[0], 22.0] } else { [mist * 0.05 * self.bright, self.air.low() + 2.0, 110.0] },
                 under: self.under,
                 mask: self.mask,
                 faint: self.faint,
