@@ -165,7 +165,6 @@ size 1900 kernel/src/syscall/linux/mounts.rs
 size 2600 kernel/src/syscall/linux/process.rs
 size 2900 kernel/src/syscall/linux/socket.rs
 size 1800 kernel/src/syscall/windows/files.rs
-size 1800 kernel/src/syscall/windows/handles.rs
 size 4100 kernel/src/syscall/windows/mod.rs
 size 1800 kernel/src/task/loader.rs
 size 2600 kernel/src/task/loader/windows.rs
