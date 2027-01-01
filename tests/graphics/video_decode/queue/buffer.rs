@@ -32,6 +32,7 @@ struct Memory {
 struct Frame<'a> {
     planes: &'a [u8],
     image: vk::Image,
+    layer: u32,
     tag: u64,
     copied: Cell<bool>,
 }
@@ -214,7 +215,7 @@ unsafe extern "system" fn copy(
             || region.image_subresource.aspect_mask != aspect
             || region.image_extent.depth != 1
             || region.image_subresource.layer_count != 1
-            || region.image_subresource.base_array_layer != 0
+            || region.image_subresource.base_array_layer != frame.layer
             || region.image_subresource.mip_level != 0
             || region.image_offset != vk::Offset3D::default()
             || region.buffer_row_length != 0
@@ -276,6 +277,19 @@ pub unsafe fn compare_frame(
     let frame = Frame {
         planes,
         image: r.output,
+        layer: if r.output == r.dpb {
+            plan.with_slots(
+                r.dpb_view,
+                vk::Extent2D {
+                    width: 128,
+                    height: 96,
+                },
+                r.layers,
+                |setup, _| setup.slot_index as u32,
+            )?
+        } else {
+            0
+        },
         tag,
         copied: Cell::new(false),
     };

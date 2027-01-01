@@ -309,8 +309,7 @@ Eine fehlende aktive Referenz führt zum Abbruch. Der Gast prüft jede
 benutzte Platznummer gegen die Bildnummer aus FFmpegs `trace_headers`.
 Bei Main und Main10 stimmten die aktiven Referenzen aller 13 Bilder je
 Profil im fortlaufenden Test mit der Referenz überein.
-Das Modell setzt getrennte Ausgabebilder und eine serielle Verarbeitung
-voraus. Bei einem Sprung oder dem Verwerfen früherer Bilder muss der
+Das Modell verarbeitet die Bilder seriell. Bei einem Sprung oder dem Verwerfen früherer Bilder muss der
 Aufrufer die zugehörigen Ausgabepuffer selbst freigeben.
 
 `HevcReferences::with_slots` ordnet jedem aktiven Referenzplatz eine
@@ -327,7 +326,7 @@ Der Gast verwendet eine simulierte Bildansicht ohne Treiberaufruf.
 `HevcReferences::with_decode_info` baut für ein Bild mit einem Slice die
 Vulkan-Dekodierbeschreibung samt Parametersatznummern, Bildreihenfolge,
 kurzfristigen Referenzen und aufgefüllter Eingabelänge auf. Das Paket
-beginnt bei Pufferposition null. Die Ausgabe braucht ein eigenes Bild.
+beginnt bei Pufferposition null. Bei gemeinsamer Ausgabe nutzt sie dieselbe Ebene wie die Rekonstruktion.
 `with_coding_scope` erzeugt dazu die passende Beschreibung für
 [`vkCmdBeginVideoCodingKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdBeginVideoCodingKHR.html).
 Aktive Referenzen behalten ihre Platznummern. Die Ebene für die
@@ -448,8 +447,10 @@ und sendet keine AVC-Bildfolge an die Karte.
 `videodecode --verify-og8 VENDOR:DEVICE` und
 `videodecode --verify-og10 VENDOR:DEVICE` prüfen jeweils 13 Bilder in
 einer Sitzung. Die gleichen Auswahl- und Prozessregeln wie beim
-Einzelbildtest gelten. Zusätzlich müssen Referenzen und Ausgabe in
-getrennten Bildern liegen. Vor der Geräteauswahl prüft die Probe alle
+Einzelbildtest gelten. Bei `DPB_AND_OUTPUT_COINCIDE` kopiert die Probe
+beide Ebenen für Luma und Chroma aus der aktuellen Rekonstruktionsschicht
+und stellt deren DPB-Layout wieder her. Bei ausschließlich
+`DPB_AND_OUTPUT_DISTINCT` verwendet sie ein eigenes Ausgabebild. Vor der Geräteauswahl prüft die Probe alle
 Pakete und die Anzeigereihenfolge. Sie verwendet einen Eingabepuffer
 für das größte ausgerichtete Paket. Nach jedem bestätigten Auftrag
 vergleicht sie die Ausgabe, bevor sie den Puffer erneut beschreibt.
@@ -463,6 +464,29 @@ Die Hardwareprobe liest keine `.planes`-Dateien. Nur die erzeugten,
 vertrauenswürdigen Testclips in einem isolierten Prozess verwenden.
 Der Standard-VGA-Gast prüft die Ablehnung des Softwareadapters. Ein
 positiver Durchlauf auf einem Herstellertreiber steht aus.
+
+### Clipprüfung im Windows-Grafikdienst
+
+`tests/graphics/video_decode.py --service --output ZIEL` baut zusätzlich
+eine Diagnosefassung des Grafikdienstes mit zwei lokal erzeugten Clips.
+Sie nutzt den ICD-Lader des Dienstes direkt. Venus bleibt unverändert.
+Der reguläre Dienst enthält weder Testdaten noch Videooptionen.
+`MINGW_CC` wählt den Compiler. Optional nennt `ANYOS_VIRGL_SOURCE`
+ein lokales Git-Repository mit dem festgelegten virglrenderer-Tag.
+
+Der Standard-VGA-Gast ruft `graphics-video.exe /video-check` mit einer
+lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft beide Profile
+und die Ablehnung eines relativen Manifestpfads ohne Treiberzugriff.
+Das Zielverzeichnis erhält das Programm und `service.sha256`.
+
+Nur nach Freigabe im isolierten Test mit vertrauenswürdigem installiertem
+Herstellertreiber je Profil einen eigenen Prozess starten. Die Form ist
+`graphics-video.exe /video og8 VVVV:DDDD ABSOLUTER_JSON_PFAD`,
+für Main10 mit `og10`. Die Kennungen haben je vier Hexziffern.
+Manifest und aufgelöster DLL-Pfad brauchen einen Windows-Laufwerksbuchstaben
+und einen absoluten Pfad. Der Manifestpfad steht zuletzt ohne Anführungszeichen.
+Ein positives Ergebnis belegt nur den Bildvergleich im Dienstprozess.
+Für Venus, Direct3D Video, Surf und Videoplayer steht der Nachweis aus.
 
 ### Einzelbildprüfung für AVC High, HEVC Main und Main10
 

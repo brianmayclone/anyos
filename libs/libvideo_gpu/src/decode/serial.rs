@@ -43,7 +43,7 @@ impl HevcRecorder {
         layout: &Layout,
         emit: impl FnOnce(
             bool,
-            &[vk::ImageMemoryBarrier2<'_>; 2],
+            &[vk::ImageMemoryBarrier2<'_>],
             &vk::BufferMemoryBarrier2<'_>,
             &vk::VideoBeginCodingInfoKHR<'_>,
             &vk::VideoDecodeInfoKHR<'_>,
@@ -55,7 +55,7 @@ impl HevcRecorder {
             || r.query == vk::QueryPool::null()
             || r.dpb == vk::Image::null()
             || r.output == vk::Image::null()
-            || r.output == r.dpb
+            || (r.output == r.dpb) != (r.output_view == r.dpb_view)
             || r.staging == vk::Buffer::null()
             || r.staging == r.input
             || !(1..=16).contains(&r.layers)
@@ -116,7 +116,9 @@ impl HevcRecorder {
                     .src_access_mask(Access::HOST_WRITE)
                     .dst_stage_mask(Stage::VIDEO_DECODE_KHR)
                     .dst_access_mask(Access::VIDEO_DECODE_READ_KHR);
-                emit(first, &[dpb, dst], &input, begin, info)
+                let images = [dpb, dst];
+                let count = if r.output == r.dpb { 1 } else { 2 };
+                emit(first, &images[..count], &input, begin, info)
             },
         )??;
         self.slots = plan.retained;
@@ -128,7 +130,7 @@ impl HevcRecorder {
     ///
     /// # Safety
     /// Supply matching live resources on one synchronization2 decode/transfer
-    /// queue, a recording command buffer, a flushed planned packet, separate
+    /// queue, a recording command buffer, a flushed planned packet,
     /// fresh images on first use and sufficiently sized input and staging.
     /// Keep resources live through completion. Before reusing them require
     /// fence completion, successful decode status and consumption of the copy.
@@ -167,9 +169,18 @@ impl HevcRecorder {
                 device,
                 cmd,
                 r.output,
-                ImageLayout::VIDEO_DECODE_DST_KHR,
+                if r.output == r.dpb {
+                    ImageLayout::VIDEO_DECODE_DPB_KHR
+                } else {
+                    ImageLayout::VIDEO_DECODE_DST_KHR
+                },
                 r.staging,
                 layout,
+                if r.output == r.dpb {
+                    Some(info.dst_picture_resource.base_array_layer)
+                } else {
+                    None
+                },
             );
             Ok(())
         })

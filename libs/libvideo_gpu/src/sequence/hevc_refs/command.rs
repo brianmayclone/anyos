@@ -41,7 +41,7 @@ impl HevcReferences {
     }
 
     /// Describe a decode from the planned packet at buffer offset zero into
-    /// a distinct output image. All nested pointers expire on callback return.
+    /// the selected output layer. All nested pointers expire on callback return.
     /// This does not validate Vulkan handles or submit work to a queue.
     pub fn with_decode_info<T>(
         &self,
@@ -105,8 +105,8 @@ impl HevcReferences {
             .command
             .as_ref()
             .ok_or("no HEVC decode for skipped picture")?;
-        if input == vk::Buffer::null() || output == vk::ImageView::null() || output == dpb {
-            return Err("expected HEVC input and separate output");
+        if input == vk::Buffer::null() || output == vk::ImageView::null() {
+            return Err("expected HEVC input and output");
         }
         let mut flags = vk::native::StdVideoDecodeH265PictureInfoFlags {
             _bitfield_align_1: [],
@@ -136,6 +136,11 @@ impl HevcReferences {
                 .slice_segment_offsets(&[0]);
             let dst = vk::VideoPictureResourceInfoKHR::default()
                 .image_view_binding(output)
+                .base_array_layer(if output == dpb {
+                    setup.slot_index as u32
+                } else {
+                    0
+                })
                 .coded_extent(cmd.extent);
             let mut info = vk::VideoDecodeInfoKHR::default()
                 .src_buffer(input)

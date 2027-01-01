@@ -47,7 +47,12 @@ def run(args, work):
          "tick={} scale={} qp={} weighted={}").format(name, *reference_hevc_headers(work / f"{name}.mp4"))
         for name in ("hevc", "main10")
     ]
-    overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
+    extra = []
+    if args.service:
+        import video_icd
+        diagnostic = video_icd.build(work / "service", work)
+        extra.append((diagnostic, "/System/bin/graphics-video.exe"))
+    overlay(base, disk, [*extra, (native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
                          *files, *parser_only, *clips])
     args.output.mkdir(parents=True, exist_ok=True)
     with boot(args, disk, fresh=True, cpus=2) as guest:
@@ -61,6 +66,8 @@ def run(args, work):
                   and b"decoded=1" not in rejected and b" PASS" not in rejected,
                   f"{name} submission did not reject software")
         guest.command("wxe setup")
+        if args.service:
+            video_icd.check_guest(guest, args.output, diagnostic)
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
         (args.output / "wxe.log").write_bytes(d3d)
     check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2" in inventory,
@@ -77,6 +84,8 @@ def run(args, work):
         check(comparison.encode("ascii") in inventory, f"Missing HEVC clip comparison for {name}")
         staging = f"VIDEO staging model {name} frames=13 decoded=0".encode("ascii")
         check(staging in inventory, f"Missing HEVC staged comparison for {name}")
+        coincident = f"VIDEO coincident model {name} frames=13 decoded=0".encode("ascii")
+        check(coincident in inventory, f"Missing HEVC coincident comparison for {name}")
         queue = f"VIDEO queue model {name} consumed=13 timeout=stopped decoded=0".encode("ascii")
         check(queue in inventory, f"Missing HEVC queue model for {name}")
         command = f"VIDEO command model {name} pictures=13 skipped=3 scope=checked serial=checked decoded=0".encode("ascii")
@@ -146,6 +155,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--service", action="store_true", help="also test the diagnostic Windows graphics service")
     cli.add_argument("--package", type=Path, help="new directory for the tested native program, IDR fixtures and HEVC clips")
     cli.add_argument("--qemu", default="qemu-system-x86_64")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")

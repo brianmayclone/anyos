@@ -462,23 +462,21 @@ unsafe fn check(
             })
             && pictures.supports(instance, card, usage, layers)
     };
-    let pictures = if !frame.is_some_and(|f| f.clip.is_some())
-        && common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE)
-        && supports(dst | dpb, slots)
-    {
-        pictures
-    } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
-        && supports(dpb, slots)
-        && supports(dst, 1)
-    {
-        images::Plan {
-            references: dpb,
-            output: Some(dst),
-            ..pictures
-        }
-    } else {
-        return Err("no readable output and reference format");
-    };
+    let pictures =
+        if common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE) && supports(dst | dpb, slots) {
+            pictures
+        } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
+            && supports(dpb, slots)
+            && supports(dst, 1)
+        {
+            images::Plan {
+                references: dpb,
+                output: Some(dst),
+                ..pictures
+            }
+        } else {
+            return Err("no readable output and reference format");
+        };
     let info = vk::VideoSessionCreateInfoKHR::default()
         .queue_family_index(family)
         .video_profile(&profile)

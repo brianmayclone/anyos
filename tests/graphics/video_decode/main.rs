@@ -81,9 +81,11 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     let mut comparison = FrameComparison::new(&layout, &reference, &planar)?;
     let (device, memory) = queue::comparison_device();
     // SAFETY: this device resolves only local mock staging and queue operations.
-    let mut staged = unsafe {
-        libvideo_gpu::HevcComparison::new(&device, &memory, &layout, &reference, &planar)?
+    let comparison_model = || unsafe {
+        libvideo_gpu::HevcComparison::new(&device, &memory, &layout, &reference, &planar)
     };
+    let mut staged = comparison_model()?;
+    let mut coincident = comparison_model()?;
     let mut copies = planes.chunks_exact(layout.len());
     let mut samples = 0usize;
     let mut full_order = HevcOrder::new(&params);
@@ -237,8 +239,17 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
             },
         )?;
         let copy = copies.next().ok_or("missing two-plane frame")?;
-        // SAFETY: staged uses only comparison_device() above.
-        unsafe { queue::compare_frame(&mut staged, &resources, &plan, copy, tag)? };
+        let shared = libvideo_gpu::HevcResources {
+            output: resources.dpb,
+            output_view: resources.dpb_view,
+            ..resources
+        };
+        // SAFETY: both comparisons use comparison_device() above and own
+        // independent staging allocations and recording histories.
+        unsafe {
+            queue::compare_frame(&mut staged, &resources, &plan, copy, tag)?;
+            queue::compare_frame(&mut coincident, &shared, &plan, copy, tag)?;
+        }
         model.check(&resources, &plan, &layout, || {
             samples += comparison.compare(copy)?;
             Ok(())
@@ -278,6 +289,11 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         "VIDEO staging model {} frames={} decoded=0",
         name,
         staged.finish()?
+    );
+    println!(
+        "VIDEO coincident model {} frames={} decoded=0",
+        name,
+        coincident.finish()?
     );
     if !refs.is_empty() {
         return Err("unused HEVC reference records");

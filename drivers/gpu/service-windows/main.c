@@ -202,14 +202,8 @@ static bool rays_for_programs(void)
    return !no_rays;
 }
 
-/* Opens the driver and a device of it, so that it has read all its files. */
-static bool load(const char *description, bool early, bool *cpu)
+static bool open_icd(const char *path, bool early)
 {
-   char path[2 * MAX_PATH];
-   if (!library(description, path, sizeof path)) {
-      say("no driver in the description");
-      return false;
-   }
    HMODULE module = LoadLibraryExA(path, NULL, strchr(path, '\\') ? LOAD_WITH_ALTERED_SEARCH_PATH : 0);
    if (!module) {
       say("cannot load the driver");
@@ -229,6 +223,55 @@ static bool load(const char *description, bool early, bool *cpu)
       say("not a Vulkan driver");
       return false;
    }
+
+   return true;
+}
+
+#ifdef ANYOS_VIDEO_DIAGNOSTIC
+/* Isolated test process. No registration, worker jobs or client input. */
+extern int anyos_video_clip(PFN_vkGetInstanceProcAddr get, unsigned depth, unsigned vendor, unsigned device);
+
+static bool absolute_file(const char *path, const char *suffix)
+{
+   const size_t n = strlen(path), ext = strlen(suffix);
+   return n > ext + 3 && n < 2 * MAX_PATH &&
+          ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+          path[1] == ':' && (path[2] == '\\' || path[2] == '/') &&
+          !strchr(path + 3, ':') && !strchr(path, '"') && !_stricmp(path + n - ext, suffix);
+}
+
+static int video(const char *args)
+{
+   const unsigned depth = !strncmp(args, "og8 ", 4) ? 8 : !strncmp(args, "og10 ", 5) ? 10 : 0;
+   if (!depth)
+      return 1;
+   const char *id = args + (depth == 8 ? 4 : 5);
+   const char *hex = "0123456789abcdefABCDEF";
+   if (strspn(id, hex) != 4 || id[4] != ':' || strspn(id + 5, hex) != 4 || id[9] != ' ')
+      return 1;
+   const char *description = id + 10;
+   char path[2 * MAX_PATH];
+   if (!absolute_file(description, ".json") || !library(description, path, sizeof path) ||
+       !absolute_file(path, ".dll")) {
+      puts("VIDEO invalid ICD manifest or library path");
+      return 1;
+   }
+   if (!open_icd(path, false))
+      return 1;
+   return anyos_video_clip(driver, depth, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16));
+}
+#endif
+
+/* Opens the driver and a device of it, so that it has read all its files. */
+static bool load(const char *description, bool early, bool *cpu)
+{
+   char path[2 * MAX_PATH];
+   if (!library(description, path, sizeof path)) {
+      say("no driver in the description");
+      return false;
+   }
+   if (!open_icd(path, early))
+      return false;
 
    GET(vkCreateInstance);
    const VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1 };
@@ -438,8 +481,6 @@ static int service(const char *description)
 int main(void)
 {
    door = (Door)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "WxeGraphicsWorker");
-   if (!door)
-      return 1;
    /* The description comes last and may have spaces. */
    const char *line = GetCommandLineA();
    line = *line == '"' ? strchr(line + 1, '"') : strchr(line, ' ');
@@ -447,6 +488,14 @@ int main(void)
       return 1;
    line += strspn(line, "\" ");
    char *end;
+#ifdef ANYOS_VIDEO_DIAGNOSTIC
+   if (!strcmp(line, "/video-check"))
+      return anyos_video_clip(NULL, 0, 0, 0);
+   if (!strncmp(line, "/video ", 7))
+      return video(line + 7);
+#endif
+   if (!door)
+      return 1;
    if (!strncmp(line, "/caps ", 6)) {
       const uint64_t section = strtoull(line + 6, &end, 10);
       return capabilities((HANDLE)(uintptr_t)section, end + strspn(end, " "));

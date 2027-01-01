@@ -53,9 +53,11 @@ def trace_submits(source):
     queue.write_text(code)
 
 
-def program(cc, jobs, work, out, trace=None):
+def program(cc, jobs, work, out, trace=None, *, video_probe=None, local_source=None):
     source, made = work / "virglrenderer", work / "made"
     address, tag, commit = VIRGL
+    if local_source:
+        address = Path(local_source).resolve().as_uri()
     run("git", "-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", tag, address, source)
     if subprocess.run(["git", "rev-parse", "HEAD"], cwd=source, check=True, capture_output=True, text=True).stdout.strip() != commit:
         raise RuntimeError(f"virglrenderer {tag} is not the pinned commit")
@@ -83,6 +85,8 @@ def program(cc, jobs, work, out, trace=None):
         warnings = ["-Wall", "-Wextra", "-Werror", "-Wno-unknown-pragmas"] if file.parent == OWN else ["-w"]
         if file.parent == OWN:  # headers of others are not ours to correct
             warnings += [f"-isystem{f}" for f in folders[2:]]
+        if video_probe and file == OWN / "main.c":
+            warnings.append("-DANYOS_VIDEO_DIAGNOSTIC")
         run(*cc, *flags, *warnings, "-c", file, "-o", made / f"{number}.o")
         return made / f"{number}.o"
 
@@ -93,6 +97,8 @@ def program(cc, jobs, work, out, trace=None):
         files += (trace,)
     with ThreadPoolExecutor(jobs) as pool:
         objects = list(pool.map(one, enumerate(files)))
+    if video_probe:
+        objects.append(video_probe)
     run(*cc, "-static", "-s", "-Wl,--gc-sections", "-Wl,--no-insert-timestamp", "-o", out / "graphics-service.exe", *objects)
     shutil.copyfile(source / "COPYING", out / "virglrenderer.txt")
 
