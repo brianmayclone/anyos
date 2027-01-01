@@ -65,7 +65,8 @@ pub fn of(log: &str) -> Option<String> {
     let mut errors = diagnostics(log);
     let reason = errors.next()?;
     let incomplete = reason.starts_with("lxe ")
-        && reason.contains(": incomplete setup. Retry with lxe ");
+        && (reason.contains(": incomplete setup. Retry with lxe ")
+            || reason.ends_with(": missing runtime files or desktop caches"));
     // The setup summary can follow the actual error. Ignore older attempts.
     let cause = if incomplete { errors.next().unwrap_or(reason) } else { reason };
     if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
@@ -153,9 +154,12 @@ fn a_missing_network_is_named() {
 
 #[test]
 fn incomplete_linux_setup_offers_a_store_retry() {
-    for name in ["blender", "libreoffice"] {
-        let log = std::format!("[ERROR] lxe {name}: incomplete setup. Retry with lxe {name} --setup.\n");
-        assert_eq!(of(&log).as_deref(), Some(INCOMPLETE));
+    for log in [
+        "[ERROR] lxe blender: incomplete setup. Retry with lxe blender --setup.\n",
+        "[ERROR] lxe libreoffice: incomplete setup. Retry with lxe libreoffice --setup.\n",
+        "[ERROR] lxe gimp: missing runtime files or desktop caches\n",
+    ] {
+        assert_eq!(of(log).as_deref(), Some(INCOMPLETE));
         let cache = "[ERROR]\tlxe ldconfig: '/sbin/ldconfig' exited with status 1\n";
         assert_eq!(of(cache).as_deref(), Some(INCOMPLETE));
         assert_eq!(of(&std::format!("{cache}{log}")).as_deref(), Some(INCOMPLETE));

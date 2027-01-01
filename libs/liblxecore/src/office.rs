@@ -18,7 +18,7 @@ const MODULES: &[&str] = &[
     "res/fcfg_langpack_en-US",
 ];
 
-fn ready(config: &LxeConfig) -> bool {
+pub(super) fn ready(config: &LxeConfig) -> bool {
     let installed = |s: &str| file_size(&linux_path_in_rootfs(&config.rootfs, s)) != 0;
     [
         OFFICE,

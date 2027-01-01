@@ -27,7 +27,25 @@ pub fn ready(config: &LxeConfig) -> bool {
         && file(&format!("{}/usr/local/bin/lxe-user", config.rootfs))
 }
 
-pub fn installed(config: &LxeConfig, id: &str) -> bool {
+#[derive(PartialEq)]
+pub enum Installation {
+    Missing,
+    Partial,
+    Ready,
+}
+
+pub fn installation(config: &LxeConfig, id: &str) -> Installation {
+    if !files_present(config, id) {
+        Installation::Missing
+    } else if liblxecore::cli::setup_ready(config, id) == Some(false) {
+        Installation::Partial
+    } else {
+        Installation::Ready
+    }
+}
+
+// A missing runtime dependency alone does not prove that removal succeeded.
+fn files_present(config: &LxeConfig, id: &str) -> bool {
     let present = |path: &str| file(&format!("{}{path}", config.rootfs));
     match id {
         "teams-web" => present("/usr/share/applications/teams-web.desktop")
@@ -498,7 +516,7 @@ fn install_package(app: &Entry, local: &str, setup: bool) -> Result {
 }
 
 fn verify(cfg: &LxeConfig, app: &Entry) -> Result {
-    if !installed(cfg, &app.id) {
+    if installation(cfg, &app.id) != Installation::Ready {
         log_line("Expected files are missing after installation.");
         return Err("The installed files could not be verified.");
     }
@@ -512,7 +530,7 @@ fn remove(app: &Entry) -> Result {
         NOT_APPROVED => crate::reason::REMOVE_NOT_APPROVED,
         _ => "Failed to remove",
     })?;
-    if installed(&LxeConfig::load(), &app.id) {
+    if files_present(&LxeConfig::load(), &app.id) {
         return Err("Failed to remove");
     }
     Ok(())

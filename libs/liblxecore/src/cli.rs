@@ -439,6 +439,34 @@ fn prepare_gimp(config: &mut LxeConfig, verbose: bool) -> bool {
     true
 }
 
+/// Check the same runtime files as the dedicated setup commands, even
+/// when no record of the previous installation attempt survives.
+pub fn setup_ready(config: &LxeConfig, package: &str) -> Option<bool> {
+    match package {
+        "blender" => Some(blender::ready(config)),
+        "libreoffice" => Some(office::ready(config)),
+        "gimp" => Some(gimp_ready(config)),
+        _ => None,
+    }
+}
+
+fn gimp_ready(cfg: &LxeConfig) -> bool {
+    [
+        GIMP,
+        "/usr/bin/env",
+        "/etc/ld.so.cache",
+        "/usr/share/mime/mime.cache",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/gimp/2.0/themes/Dark/gtkrc",
+        "/usr/share/iso-codes/json/iso_639-2.json",
+        "/usr/lib/gimp/2.0/plug-ins/file-pnm/file-pnm",
+        "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+        "/usr/lib/x86_64-linux-gnu/gtk-2.0/2.10.0/engines/libpixmap.so",
+    ]
+    .iter()
+    .all(|p| crate::rootfs::file_size(&linux_path_in_rootfs(&cfg.rootfs, p)) != 0)
+}
+
 fn gimp(config: &mut LxeConfig, args: &[&str], verbose: bool) -> bool {
     let image = match args {
         [] | ["--setup"] | ["--version"] => None,
@@ -451,25 +479,9 @@ fn gimp(config: &mut LxeConfig, args: &[&str], verbose: bool) -> bool {
     if !user_launcher_installed(config) {
         return false;
     }
-    let ready = |cfg: &LxeConfig| {
-        [
-            GIMP,
-            "/usr/bin/env",
-            "/etc/ld.so.cache",
-            "/usr/share/mime/mime.cache",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/gimp/2.0/themes/Dark/gtkrc",
-            "/usr/share/iso-codes/json/iso_639-2.json",
-            "/usr/lib/gimp/2.0/plug-ins/file-pnm/file-pnm",
-            "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
-            "/usr/lib/x86_64-linux-gnu/gtk-2.0/2.10.0/engines/libpixmap.so",
-        ]
-        .iter()
-        .all(|p| crate::rootfs::file_size(&linux_path_in_rootfs(&cfg.rootfs, p)) != 0)
-    };
-    if args == ["--setup"] || !ready(config) {
+    if args == ["--setup"] || !gimp_ready(config) {
         log_ok!("lxe gimp: preparing Debian and GIMP. First use requires network access.");
-        if !prepare_gimp(config, verbose) || !ready(config) {
+        if !prepare_gimp(config, verbose) || !gimp_ready(config) {
             log_error!("lxe gimp: missing runtime files or desktop caches");
             return false;
         }
