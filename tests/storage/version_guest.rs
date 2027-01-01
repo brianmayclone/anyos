@@ -202,7 +202,22 @@ fn speed(rounds: u32) {
     println!("VG3203 SPEED_OK");
 }
 
+/// The first start still unpacks files of the system, which takes space, time
+/// and order from what is checked here.
+fn wait_for_quiet() {
+    let (start, mut quiet) = (uptime_ms(), 0);
+    while quiet < 10 {
+        assert!(uptime_ms().wrapping_sub(start) < 600_000, "the system never came to rest");
+        process::sleep(1000);
+        let busy = fs::stat("/System/var/lxe/rootfs/opt/axe.new", &mut [0; 7]) == 0;
+        quiet = if busy { 0 } else { quiet + 1 };
+    }
+    fs::sync();
+    println!("VG3203 QUIET after {} ms", uptime_ms().wrapping_sub(start));
+}
+
 fn main() {
+    wait_for_quiet();
     let mut buf = [0; 64];
     let mode = String::from(process::args(&mut buf));
     match mode.split_once(' ') {

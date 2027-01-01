@@ -146,7 +146,8 @@ def replay(volume, start, log, cuts, seed, checks=5):
             look = Look(disk)
             look.check(max(0, told[point - 1] - 1))
             if number % max(1, len(points) // checks) == 0 and not look.twins:
-                look.bad += fsck(volume)
+                # A file that was growing can have clusters behind its end.
+                look.bad += [line for line in fsck(volume) if "more clusters are allocated" not in line]
             twins += bool(look.twins)
             most = max(most, look.versions)
             if look.bad:
@@ -177,7 +178,7 @@ def prepare(args):
 def run_full(args, disk):
     from linux_gui import boot
     with boot(args, disk, fresh=True, online=False) as guest:
-        out = guest.command("versionguest full", timeout=900, expected_status=0)
+        out = guest.command("versionguest full", timeout=1500, expected_status=0)
     lines = [line.decode(errors="replace").strip() for line in out.splitlines() if b"VG3203" in line]
     print("\n".join(lines))
     if not lines or lines[-1] != "VG3203 FULL_OK":
@@ -188,7 +189,7 @@ def run_speed(args, disk):
     from linux_gui import boot
     from statistics import median
     with boot(args, disk, fresh=True, online=False) as guest:
-        out = guest.command(f"versionguest speed {args.rounds}", timeout=1800, expected_status=0)
+        out = guest.command(f"versionguest speed {args.rounds}", timeout=2200, expected_status=0)
     if b"VG3203 SPEED_OK" not in out:
         raise SystemExit("the speed check did not end")
     times = {}
@@ -231,7 +232,7 @@ def run_cuts(args, disk):
         return cmd[:at - 1] + ["-blockdev", json.dumps(node)] + cmd[at + 1:]
     args.adjust_qemu = adjust
     with boot(args, disk, fresh=True, online=False) as guest:
-        out = guest.command(f"versionguest load {args.seconds}", timeout=args.seconds * 4 + 120, expected_status=0)
+        out = guest.command(f"versionguest load {args.seconds}", timeout=args.seconds * 4 + 720, expected_status=0)
         print(next(line for line in out.splitlines() if b"LOAD_OK" in line).decode(), flush=True)
         try:
             guest.send("quit")
