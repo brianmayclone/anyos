@@ -363,7 +363,8 @@ impl ExFatFs {
                 Err(e) => return Err(e),
             }
         };
-        let file = &raw[found.file_entry_offset..][..32];
+        let set = raw[found.file_entry_offset..][..(1 + found.secondary_count as usize) * 32].to_vec();
+        let file = &set[..32];
         self.insert_object(shard, id, &found, &file[12..25], 1)?;
         // The change of the name covers the File and Stream entries. If they
         // are in different sectors, a crash can store one half. Recovery then
@@ -385,6 +386,7 @@ impl ExFatFs {
             self.forget_entry(shard, &object_name(id))?;
             return Err(e);
         }
+        self.history_moved(id, &set);
         Ok(Some((id, shard)))
     }
 
@@ -489,8 +491,15 @@ impl ExFatFs {
         for &id in ids {
             match self.object(id) {
                 Ok(file) => {
-                    self.forget_entry(self.shard(id)?, &object_name(id))?;
-                    streams.push(file);
+                    let version = self.begin_object_version(id);
+                    if let Err(e) = self.forget_entry(self.shard(id)?, &object_name(id)) {
+                        self.cancel_version(version);
+                        return Err(e);
+                    }
+                    match version {
+                        Some(version) => self.finish_version(version),
+                        None => streams.push(file),
+                    }
                 }
                 Err(FsError::NotFound) => {}
                 Err(e) => return Err(e),

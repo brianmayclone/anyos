@@ -44,7 +44,7 @@ last content also within one edit, as a spare that the next emptying replaces.
 | Rename over the file, open with truncation, truncate to 0 | Hand over the chain, no copy |
 | Overwrite inside, shorten, up to 4 MiB | Copy the old content once per edit, before the first change |
 | The same for larger files | Delta: only the blocks (64 KiB) about to change, and the old size |
-| Replaced while somebody has it open | `keep_open` made it an object of `.anyos-links`. The chain is handed over in `release_objects`, after the last close |
+| Replaced while somebody has it open | Up to the limit of `shm` a copy in memory serves the open file, and this is a normal hand-over. A larger one is an object of `.anyos-links`, handed over in `release_objects` after the last close. Lost if the power fails before |
 | Append | No version, the old content is still there |
 | Delete | The history goes too. The trash is a rename and keeps it |
 
@@ -77,7 +77,8 @@ clusters that can be reclaimed**, so every layer shows versions as free space. T
 One version per edit: none if the newest is younger than 60 seconds. Then all for an hour, one per hour for a day, one per day for 30
 days. At most 100 per file, 10 % of the volume in total, files up to 1 GiB. Scope: system volume, below `/Users`. Left out: names that
 start with a dot or `~`, `Library`, `AppData`, `node_modules`, `target`; temporary, log, database and virtual disk
-files by extension; everything in a `protected::scope`; files with several names; swap. A jump of the clock removes nothing by age. Values: `kernel/versions/*` in confd, set by `init`, off by default. The VFS decides by
+files by extension; everything in a `protected::scope`; files with several names; swap. The clock can be wrong: each hour
+at most 1/64 of all versions (or 16) goes by age, none for an hour after a jump, and none while the newest version is from the future. Values: `kernel/versions/*` in confd, set by `init`, off by default. The VFS decides by
 path and passes the answer down, the file system knows no paths of users.
 
 ## Rights
@@ -113,8 +114,8 @@ the boot volume (FAT) keeps its own backup.
 
 ## Parts and tests
 
-`index.rs` histories in memory, `store.rs` entries, `pending.rs` records, `hand_over.rs` queue and recent names, `copy.rs` and `delta.rs`, `policy.rs` thinning
-(no kernel types, tested on the host), `space.rs` reclaiming, `update.rs` groups. `tests/storage/exfat_versions.rs` runs the exFAT of the
+`index.rs` histories in memory, `store.rs` entries, `pending.rs` records, `hand_over.rs` queue and recent names, `copy.rs` and `delta.rs`, `policy.rs` what to keep
+(no kernel types, tested on the host), `thinning.rs` its rounds, `replaced.rs` open files, `reading.rs` open versions, `space.rs` reclaiming, `update.rs` groups. `tests/storage/exfat_versions.rs` runs the exFAT of the
 kernel on the host, on a disk in memory with the passes of the sector cache and the cache of the drive. It loses power at any write and must find: old or new content, every version
 of a change that arrived, no cluster with two owners, no used cluster marked free. The older power-failure tests of the kernel run there as well.
 Speed: sequential write and many small files before and after, at most 3 % slower.

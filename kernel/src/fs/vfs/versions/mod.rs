@@ -159,7 +159,11 @@ pub(crate) fn usage(path: &str) -> Result<Usage, FsError> {
 /// Let go of versions that no program has open any more. Part of the
 /// maintenance, like `links::maintain`.
 pub(super) fn release_closed(mount: &str, driver: &Arc<ExFatFsDriver>) {
-    let mut pinned = driver.lock_inner().pinned_versions();
+    let mut pinned = {
+        let mut fs = driver.lock_inner();
+        fs.thin_versions(uptime());
+        fs.pinned_versions()
+    };
     if pinned.is_empty() {
         return;
     }
@@ -173,4 +177,9 @@ pub(super) fn release_closed(mount: &str, driver: &Arc<ExFatFsDriver>) {
         }
     }
     driver.lock_inner().unpin_versions(&pinned);
+}
+
+/// In seconds
+fn uptime() -> u64 {
+    crate::arch::hal::timer_current_ticks64() / crate::arch::hal::timer_frequency_hz().max(1)
 }

@@ -1,5 +1,6 @@
 //! All versions of a volume in memory: whose they are, how old, how large.
 //! Knows nothing of the disk.
+use super::policy::{Policy, Thinning};
 use alloc::{collections::{BTreeMap, BTreeSet}, vec::Vec};
 
 /// The history of a file and the number of a version in it
@@ -158,6 +159,28 @@ impl Index {
     pub(crate) fn oldest(&self) -> Option<Id> {
         let owner = self.owners.values().max_by_key(|owner| owner.clusters)?;
         owner.by_age.first().map(|&(_, id)| id)
+    }
+
+    /// When the last version was made
+    pub(crate) fn latest(&self) -> u64 {
+        self.owners.values().filter_map(|owner| owner.by_age.last()).map(|&(saved, _)| saved.into()).max().unwrap_or(0)
+    }
+
+    /// What `policy` does not keep, with its time
+    pub(crate) fn superfluous(&self, now: u64, policy: Policy) -> Vec<(u32, Id)> {
+        let (mut found, mut file) = (Vec::new(), Vec::new());
+        let mut all = self.versions.iter().rev().peekable();
+        while let Some((&id, version)) = all.next() {
+            file.push((version.saved, id));
+            if all.peek().is_some_and(|(next, _)| next.0 == id.0) {
+                continue;
+            }
+            // By time, as the clock can have been set back
+            file.sort_unstable_by(|a, b| b.cmp(a));
+            let mut thinning = Thinning::new(now, policy);
+            found.extend(file.drain(..).filter(|&(saved, id)| !thinning.keep(saved.into()) && !self.is_pinned(id)));
+        }
+        found
     }
 
     /// Clusters of all versions

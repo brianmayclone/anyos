@@ -455,3 +455,66 @@ fn a_version_that_cannot_be_removed_stays() {
     assert_eq!((fs.versions.clusters(), fs.versions.index.oldest()), (0, None));
     host_disk::detach(id);
 }
+
+/// Somebody has the file open while it is replaced, twice.
+#[test]
+fn a_replaced_open_file_becomes_a_version_when_it_is_closed() {
+    let (id, mut fs) = new_volume(3000, 10);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    let mut objects = Vec::new();
+    for number in 1..3 {
+        wait(100);
+        objects.push(fs.move_to_store(root, "a").unwrap().unwrap().0);
+        save_by_rename(&mut fs, root, "a", &content(1, number), 5);
+    }
+    wait(100);
+    save_by_rename(&mut fs, root, "a", &content(1, 3), 5);
+    settle(&mut fs);
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 2)], "the others are still open");
+    assert_eq!(fs.orphans(), objects);
+    fs.release_objects(&objects).unwrap();
+    settle(&mut fs);
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0), (1, 1), (1, 2)]);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    // Deleted while it is open: nothing may stay.
+    let object = fs.move_to_store(root, "a").unwrap().unwrap().0;
+    fs.delete_file(root, "a").unwrap();
+    fs.release_objects(&[object]).unwrap();
+    settle(&mut fs);
+    assert_eq!((fs.versions.index.len(), check_clusters(&fs).unwrap()), (0, 0));
+    host_disk::detach(id);
+}
+
+#[test]
+fn a_wrong_clock_does_not_clear_everything() {
+    const DAY: u64 = 86_400;
+    let (id, mut fs) = new_volume(20_000, 11);
+    let root = fs.root_cluster;
+    for file in 0..60 { create(&mut fs, root, &format!("f{file}"), &content(file, 0), 5); }
+    for number in 1..4 {
+        wait(2 * DAY);
+        for file in 0..60 { save_by_rename(&mut fs, root, &format!("f{file}"), &content(file, number), 5); }
+        settle(&mut fs);
+    }
+    let count = |fs: &ExFatFs| fs.versions.index.len();
+    fs.thin_versions(0);
+    fs.thin_versions(600);
+    assert_eq!(count(&fs), 180, "one a day is kept");
+    // The clock jumps, and comes back before long.
+    wait(400 * DAY);
+    fs.thin_versions(4200);
+    assert_eq!(count(&fs), 180);
+    wait(3600);
+    fs.thin_versions(7800);
+    assert_eq!(count(&fs), 180 - 16);
+    NOW.set(NOW.get() - 400 * DAY);
+    for hour in 3..6 { wait(3600); fs.thin_versions(600 + hour * 3600); }
+    assert_eq!(count(&fs), 180 - 16);
+    // With a clock that is right, all expire.
+    for hour in 6..80 { wait(3600 + DAY / 2); fs.versions.rounds.last = None; fs.thin_versions(600 + hour * 3600); }
+    assert_eq!(count(&fs), 0);
+    settle(&mut fs);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}

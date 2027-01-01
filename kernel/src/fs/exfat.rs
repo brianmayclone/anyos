@@ -3644,6 +3644,7 @@ impl ExFatFs {
                     self.dir_cache_clear_dir(found.first_cluster);
                 }
                 if let Some(id) = found.link() {
+                    self.object_deleted(id);
                     self.metadata_dirty = true;
                     return self.drop_link(id);
                 }

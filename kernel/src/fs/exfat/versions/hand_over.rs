@@ -69,19 +69,32 @@ impl ExFatFs {
     pub(in crate::fs::exfat) fn begin_version(
         &mut self, set: &[u8], chain @ (first, contiguous, size): (u32, bool, u64), emptied: bool,
     ) -> Option<Ticket> {
-        let Settings { merge_seconds, largest_file, .. } = self.versions.settings;
         let attributes = u16::from_le_bytes([set[4], set[5]]);
-        if !self.versions.keep || !self.versions.enabled || first < 2 || size == 0 || size > largest_file
-            || attributes & !(u16::from(DOS_MASK)) != 0
+        if first < 2 || attributes & !u16::from(DOS_MASK) != 0
             || self.pinned_swap.contains(&first) || self.is_unwritten(first)
         {
             return None;
         }
+        let (id, spare) = self.next_version(mark_of(set), size, emptied)?;
+        let ticket = self.record_version(id, set, chain)?;
+        if let Some(spare) = spare {
+            self.remove_version(spare);
+        }
+        Some(ticket)
+    }
+
+    /// Whether a change makes a version of a file with this mark, which one,
+    /// and which one it replaces
+    pub(super) fn next_version(&mut self, (known, last): Mark, size: u64, emptied: bool) -> Option<(Id, Option<Id>)> {
+        let Settings { merge_seconds, largest_file } = self.versions.settings;
+        if !self.versions.keep || !self.versions.enabled || size == 0 || size > largest_file {
+            return None;
+        }
         let now = timestamps::changed_now(false).mtime?.0;
-        let (known, last) = mark_of(set);
-        let mut latest = self.versions.index.of(known).rev().map(|(number, version)| (number, version.saved)).filter(|_| known != 0);
-        let (newest, before) = (latest.next(), latest.next());
-        drop(latest);
+        let (newest, before) = {
+            let mut latest = self.versions.index.of(known).rev().map(|(number, version)| (number, version.saved)).filter(|_| known != 0);
+            (latest.next(), latest.next())
+        };
         let same_edit = |a: u32, b: u32| a.abs_diff(b) < merge_seconds;
         let always = known != 0 && self.versions.always == Some(known);
         let young = newest.filter(|&(_, saved)| !always && same_edit(now, saved));
@@ -90,19 +103,22 @@ impl ExFatFs {
         }
         let spare = young.filter(|&(_, saved)| before.is_some_and(|(_, earlier)| same_edit(saved, earlier)));
         let id = match newest {
-            Some((number, _)) => (known, number.checked_add(1)?),
+            // A later number can belong to a file that somebody has open.
+            Some((number, _)) => (known, number.checked_add(1 + u32::from(last.wrapping_sub(number as u16)) % (1 << 15))?),
             // All have expired. The numbers go on.
             None if known != 0 => (known, u32::from(last) + 1),
             None => (self.new_history()?, 1),
         };
+        Some((id, spare.map(|(number, _)| (known, number))))
+    }
+
+    pub(super) fn record_version(&mut self, id: Id, set: &[u8], chain @ (first, contiguous, size): (u32, bool, u64)) -> Option<Ticket> {
+        let now = timestamps::changed_now(false).mtime?.0;
         let clusters = self.chain_count(first, contiguous, size);
         let version = Version { clusters, ..pending::describe(set, chain, now) };
         let file = set[..32].try_into().ok()?;
         // Without a record the file is saved all the same.
         let slot = self.write_record(&Record { id, version, file }).ok()??;
-        if let Some((number, _)) = spare {
-            self.remove_version((known, number));
-        }
         Some(Ticket(Waiting { id, version, file, slot, pass: 0, entered: None }))
     }
 
@@ -136,6 +152,10 @@ impl ExFatFs {
 
     /// A file takes the place of another one. `set` is its new entry set.
     pub(in crate::fs::exfat) fn take_over_history(&mut self, before: &[u8], set: &mut [u8], old: &FoundEntry) -> Option<Ticket> {
+        if let Some(object) = old.link() {
+            self.take_over_object(object, set);
+            return None;
+        }
         let (theirs, own) = (mark_of(before), mark_of(set));
         let plain = ATTR_DIRECTORY | ATTR_SYMLINK | links::ATTR_LINK;
         // Somebody else must not get to read what the owner had in there.
@@ -145,13 +165,18 @@ impl ExFatFs {
         }
         let ticket = self.begin_version(before, (old.first_cluster, old.contiguous, old.data_length), false);
         let mark = ticket.as_ref().map_or(theirs, Ticket::mark);
+        self.inherit(set, mark, own);
+        ticket
+    }
+
+    /// The file with this set goes on with the history `mark`.
+    pub(super) fn inherit(&mut self, set: &mut [u8], mark: Mark, own: Mark) {
         if mark.0 != 0 {
             set_mark(set, mark);
             let checksum = Self::entry_set_checksum(set, set.len() / 32);
             set[2..4].copy_from_slice(&checksum.to_le_bytes());
             self.versions.replaced = (own.0 != 0 && own.0 != mark.0).then_some(own.0);
         }
-        ticket
     }
 
     /// Cut a file to nothing and release its chain.
@@ -183,6 +208,7 @@ impl ExFatFs {
 
     /// The file is gone for good, and so are its versions.
     pub(crate) fn forget_history(&mut self, history: u32) {
+        self.forget_moved(history);
         if history != 0 && self.versions.index.newest(history).is_some() {
             self.versions.doomed.push(history);
             self.metadata_dirty = true;

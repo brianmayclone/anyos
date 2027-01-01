@@ -5,9 +5,12 @@ use alloc::collections::VecDeque;
 mod hand_over;
 pub(crate) mod index;
 mod pending;
+mod policy;
 mod reading;
+mod replaced;
 mod space;
 mod store;
+mod thinning;
 #[cfg(test)]
 mod test;
 
@@ -43,6 +46,9 @@ pub(super) struct Versions {
     histories: (u32, u32),
     /// In the order of their passes
     waiting: VecDeque<hand_over::Waiting>,
+    /// Objects of `.anyos-links` by their number
+    moved: BTreeMap<u32, replaced::Moved>,
+    rounds: thinning::Rounds,
     /// Histories of deleted files
     doomed: Vec<u32>,
     /// A history that ends when the present rename succeeds
@@ -64,6 +70,8 @@ impl Versions {
             index: Default::default(),
             histories: (0, 0),
             waiting: VecDeque::new(),
+            moved: BTreeMap::new(),
+            rounds: Default::default(),
             doomed: Vec::new(),
             replaced: None,
             assign: None,
