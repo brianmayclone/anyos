@@ -26,6 +26,16 @@ pub fn state(at: [u8; 3]) -> Option<State> {
     }
 }
 
+/// The first wireless card that anyOS has its own driver for, and what is
+/// planned for it. For a card that no driver runs: nobody else says so there.
+pub fn on_offer() -> Option<([u8; 3], State)> {
+    crate::sys::pci_devices()?
+        .iter()
+        .filter(|d| matches!(d.class, [2, 0x80, _]))
+        .map(|d| [d.bus, d.device, d.function])
+        .find_map(|at| Some((at, state(at)?)))
+}
+
 /// What the next start does, once "at every start" was switched on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Always {

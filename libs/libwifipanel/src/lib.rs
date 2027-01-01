@@ -4,9 +4,12 @@
 #![no_std]
 
 #[cfg(not(netmon_test_radio))]
-use anyos_std::net as radio;
+mod radio {
+    pub use anyos_std::{net::*, wifi_trial::on_offer};
+}
 #[cfg(netmon_test_radio)]
 mod radio;
+pub use anyos_std::wifi_trial::State as Trial;
 pub use radio::{wifi_available, wifi_supports};
 
 use anyos_std::{
@@ -119,6 +122,9 @@ pub struct Wireless<const ROWS: usize> {
     pub enabled: bool,
     pub detected: bool,
     pub available: bool,
+    /// No driver runs the card, but anyOS has one of its own: where the card
+    /// is, and what is planned for it
+    pub offer: Option<([u8; 3], Trial)>,
     pub status: WifiStatus,
     pub networks: Vec<BssInfo>,
     pub view: View,
@@ -143,6 +149,7 @@ impl<const ROWS: usize> Wireless<ROWS> {
             enabled: true,
             detected: available || radio::wifi_detected(),
             available,
+            offer: None,
             status: radio::wifi_status(),
             networks: Vec::new(),
             view: View::List,
@@ -425,6 +432,10 @@ impl<const ROWS: usize> Wireless<ROWS> {
                 let detected = radio::wifi_detected();
                 changed |= detected != self.detected;
                 self.detected = detected;
+                // Asking reads the disk, so only while somebody looks.
+                let offer = if open && detected { radio::on_offer() } else { None };
+                changed |= offer != self.offer;
+                self.offer = offer;
             }
             self.cancel();
             self.last_scan = None;
@@ -433,6 +444,7 @@ impl<const ROWS: usize> Wireless<ROWS> {
             return changed;
         }
         self.detected = true;
+        self.offer = None;
         if !self.enabled {
             return changed;
         }
