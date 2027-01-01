@@ -247,6 +247,7 @@ impl Place<'_> {
                 "pieChart" | "pie3DChart" => Kind::Pie,
                 "doughnutChart" => Kind::Ring,
                 "scatterChart" => Kind::Scatter { lines: true },
+                "radarChart" => Kind::Net { filled: false },
                 "catAx" | "dateAx" | "valAx" => {
                     let axis = self.axis(reader, name != "valAx", found)?;
                     found.axes.push(axis);
@@ -269,6 +270,7 @@ impl Place<'_> {
                         _ => Stack::Beside,
                     },
                     ("scatterStyle", Some(_)) if matches!(val(tag), "marker" | "none") => found.kind = Some(Kind::Scatter { lines: false }),
+                    ("radarStyle", _) => found.kind = Some(Kind::Net { filled: val(tag) == "filled" }),
                     ("ser", _) => self.series(reader, found)?,
                     ("dLbls", _) => labels(reader, found)?,
                     _ => {}

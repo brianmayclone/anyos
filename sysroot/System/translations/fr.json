@@ -10073,6 +10073,7 @@
   "All borders": "Toutes les bordures",
   "This formula is not complete or has a mistake. The caret stands where it could not be read.": "Cette formule est incomplète ou contient une erreur. Le curseur est là où la lecture s'arrête.",
   "Point Chart": "Nuage de points",
+  "Net Chart": "Radar",
   "Hide Columns": "Masquer les colonnes",
   "This workbook cannot be saved as a file of this kind.": "Ce classeur ne peut pas être enregistré dans ce type de fichier.",
   "XLSX template": "Modèle XLSX",

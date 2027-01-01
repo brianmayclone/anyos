@@ -38,7 +38,7 @@ pub fn reach(chart: &Chart, data: &Data) -> (f64, f64) {
 }
 
 fn is_piled(chart: &Chart) -> bool {
-    chart.stack != Stack::Beside && !matches!(chart.kind, Kind::Scatter { .. })
+    chart.stack != Stack::Beside && !matches!(chart.kind, Kind::Scatter { .. } | Kind::Net { .. })
 }
 
 pub fn draw(pen: &mut Pen, chart: &Chart, data: &Data, field: &Field) {
@@ -46,11 +46,11 @@ pub fn draw(pen: &mut Pen, chart: &Chart, data: &Data, field: &Field) {
         Kind::Columns | Kind::Bars => bars(pen, chart, data, field),
         Kind::Lines | Kind::Areas => lines(pen, chart, data, field),
         Kind::Scatter { lines } => scatter(pen, data, field, lines, chart.labels),
-        Kind::Pie | Kind::Ring => {}
+        Kind::Pie | Kind::Ring | Kind::Net { .. } => {}
     }
 }
 
-fn colour(pen: &Pen, nth: usize, series: &Series) -> u32 {
+pub fn colour(pen: &Pen, nth: usize, series: &Series) -> u32 {
     series.colour.unwrap_or(pen.colours.of(nth))
 }
 

@@ -191,6 +191,8 @@ fn chart(tag: &Tag, reader: &mut Reader, looks: &Looks, book: &Workbook, sheet: 
         "circle" => Kind::Pie,
         "ring" => Kind::Ring,
         "scatter" => Kind::Scatter { lines: true },
+        "radar" => Kind::Net { filled: false },
+        "filled-radar" => Kind::Net { filled: true },
         _ => return Ok(None),
     };
     let scatter = matches!(kind, Kind::Scatter { .. });
@@ -231,6 +233,9 @@ fn chart(tag: &Tag, reader: &mut Reader, looks: &Looks, book: &Workbook, sheet: 
                 } else if looks.on(style, "stacked") {
                     stack = Stack::Stacked;
                 }
+                if stack != Stack::Beside && matches!(kind, Kind::Net { .. }) {
+                    return Ok(None);
+                }
                 labels = shows_numbers(looks, style);
                 more |= looks.on(style, "three-dimensional");
             }
@@ -243,7 +248,9 @@ fn chart(tag: &Tag, reader: &mut Reader, looks: &Looks, book: &Workbook, sheet: 
                 let limit = |name| looks.get(style, "chart", name).and_then(|n| n.parse::<f64>().ok()).filter(|n| n.is_finite());
                 (axis.least, axis.most) = (limit("minimum"), limit("maximum"));
                 axis.hidden = looks.get(style, "chart", "visible") == Some("false");
-                more |= looks.on(style, "logarithmic") || (looks.on(style, "reverse-direction") && !matches!(kind, Kind::Pie | Kind::Ring));
+                // In pies and nets this only says on which side the second value is
+                let turns = matches!(kind, Kind::Pie | Kind::Ring) || matches!(kind, Kind::Net { .. }) && !up_now;
+                more |= looks.on(style, "logarithmic") || (looks.on(style, "reverse-direction") && !turns);
                 if !looks.on(style, "link-data-style-to-source") {
                     axis.format = looks.get(style, "style", "data-style-name").map(|name| looks.formats.code(name)).filter(|code| code != "General");
                 }
@@ -257,7 +264,7 @@ fn chart(tag: &Tag, reader: &mut Reader, looks: &Looks, book: &Workbook, sheet: 
                     return Ok(None);
                 }
                 let Some(values) = reference(book, sheet, tag.attr("chart", "values-cell-range-address")) else { return Ok(None) };
-                let filled = matches!(kind, Kind::Columns | Kind::Bars | Kind::Areas | Kind::Pie | Kind::Ring);
+                let filled = matches!(kind, Kind::Columns | Kind::Bars | Kind::Areas | Kind::Pie | Kind::Ring | Kind::Net { filled: true });
                 let no_line = looks.get(style, "draw", "stroke") == Some("none");
                 let own = if filled || no_line { ("draw", "fill-color") } else { ("svg", "stroke-color") };
                 let own = looks.get(style, own.0, own.1).and_then(colour).map(Colour::rgb);

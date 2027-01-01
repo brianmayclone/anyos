@@ -52,6 +52,7 @@ impl ChartPanel {
         let kind = list(&mut page, "Kind", &charts::kinds(), |n| if let Some(&(kind, _)) = charts::KINDS.get(n) {
             charts::change(|c| c.kind = match (kind, c.kind) {
                 (Kind::Scatter { .. }, Kind::Scatter { lines }) => Kind::Scatter { lines },
+                (Kind::Net { .. }, Kind::Net { filled }) => Kind::Net { filled },
                 _ => kind,
             });
         });
@@ -182,8 +183,10 @@ pub fn refresh() -> bool {
         field.set_enabled(true);
     }
     let round = matches!(chart.kind, Kind::Pie | Kind::Ring);
-    p.across.set_enabled(!round);
-    p.up.set_enabled(!round);
+    // A net has no place for them
+    let sides = !round && !matches!(chart.kind, Kind::Net { .. });
+    p.across.set_enabled(sides);
+    p.up.set_enabled(sides);
     p.grid.set_enabled(!round);
     p.values.set_state(chart.labels as u32);
     p.grid.set_state(chart.up.grid as u32);

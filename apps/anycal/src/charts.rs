@@ -8,7 +8,7 @@ use libsheetview::{libchart::{self, Data}, Box2, Grip};
 /// Smaller than this, in points, a chart cannot be caught again.
 const LEAST: i32 = 60;
 
-pub const KINDS: [(Kind, &str); 7] = [
+pub const KINDS: [(Kind, &str); 8] = [
     (Kind::Columns, "Column Chart"),
     (Kind::Bars, "Bar Chart"),
     (Kind::Lines, "Line Chart"),
@@ -16,6 +16,7 @@ pub const KINDS: [(Kind, &str); 7] = [
     (Kind::Pie, "Pie Chart"),
     (Kind::Ring, "Ring Chart"),
     (Kind::Scatter { lines: false }, "Point Chart"),
+    (Kind::Net { filled: false }, "Net Chart"),
 ];
 
 /// The values of all charts of the shown sheet.

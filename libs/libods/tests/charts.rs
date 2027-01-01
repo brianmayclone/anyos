@@ -21,6 +21,7 @@ fn charts() -> Workbook {
     let kinds = [
         (Kind::Columns, Stack::Beside), (Kind::Bars, Stack::Stacked), (Kind::Lines, Stack::Beside), (Kind::Areas, Stack::Full), (Kind::Pie, Stack::Beside),
         (Kind::Ring, Stack::Beside), (Kind::Scatter { lines: false }, Stack::Beside), (Kind::Scatter { lines: true }, Stack::Beside),
+        (Kind::Net { filled: false }, Stack::Beside), (Kind::Net { filled: true }, Stack::Beside),
     ];
     let legends = [Legend::None, Legend::Right, Legend::Bottom, Legend::Top, Legend::Left];
     let all = kinds.into_iter().enumerate().map(|(place, (kind, stack))| {

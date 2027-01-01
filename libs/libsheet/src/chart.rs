@@ -14,6 +14,8 @@ pub enum Kind {
     Ring,
     /// Points with two numbers each, with or without lines
     Scatter { lines: bool },
+    /// Places around a middle, whose values are far from it. Never stacked
+    Net { filled: bool },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

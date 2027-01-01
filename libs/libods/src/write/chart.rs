@@ -95,7 +95,8 @@ impl Style<'_> {
 pub fn write(chart: &Chart, book: &Workbook) -> Vec<u8> {
     let scatter = matches!(chart.kind, Kind::Scatter { .. });
     let points_only = chart.kind == Kind::Scatter { lines: false };
-    let lines = scatter || chart.kind == Kind::Lines;
+    let lines = scatter || matches!(chart.kind, Kind::Lines | Kind::Net { filled: false });
+    let net = matches!(chart.kind, Kind::Net { .. });
     let yes = || String::from("true");
     let mut out = root("office:document-content");
     out.start("office:automatic-styles");
@@ -110,12 +111,13 @@ pub fn write(chart: &Chart, book: &Workbook) -> Vec<u8> {
     }
     match chart.stack {
         Stack::Beside => {}
+        _ if net => {}
         Stack::Stacked => plot.push(("chart:stacked", yes())),
         Stack::Full => plot.push(("chart:percentage", yes())),
     }
     Style { name: "plot", format: None, chart: plot, graphic: Vec::new() }.write(&mut out);
     let round = matches!(chart.kind, Kind::Pie | Kind::Ring);
-    axis_style(&mut out, "x", &chart.across, round);
+    axis_style(&mut out, "x", &chart.across, round || net);
     axis_style(&mut out, "y", &chart.up, false);
     Style { name: "grid", format: None, chart: Vec::new(), graphic: Vec::from([("svg:stroke-color", "#d9d9d9".into())]) }.write(&mut out);
     Style { name: "turned", format: None, chart: Vec::from([("style:rotation-angle", "90".into())]), graphic: Vec::new() }.write(&mut out);
@@ -154,6 +156,8 @@ pub fn write(chart: &Chart, book: &Workbook) -> Vec<u8> {
         Kind::Pie => "chart:circle",
         Kind::Ring => "chart:ring",
         Kind::Scatter { .. } => "chart:scatter",
+        Kind::Net { filled: false } => "chart:radar",
+        Kind::Net { filled: true } => "chart:filled-radar",
     });
     out.attr("chart:style-name", "frame");
     if let Some(title) = &chart.title {
@@ -210,7 +214,7 @@ pub fn write(chart: &Chart, book: &Workbook) -> Vec<u8> {
     out.finish()
 }
 
-/// The values of a pie run `backwards` against its usual direction, so clockwise.
+/// The values of a pie and of a net run `backwards` against its usual direction, so clockwise.
 fn axis_style(out: &mut Writer, name: &str, axis: &Axis, backwards: bool) {
     let shown = |on: bool| String::from(if on { "true" } else { "false" });
     let mut look = Vec::from([("chart:display-label", shown(!axis.hidden)), ("chart:visible", shown(!axis.hidden)), ("chart:link-data-style-to-source", shown(axis.format.is_none()))]);

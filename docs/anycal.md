@@ -43,7 +43,7 @@ languages English ones. Arguments are separated with `,` in English and with `;`
 - **Filter:** select the table and click the filter button. The arrow in each heading opens a list
   of values to choose and to sort. Hidden rows are also missing in charts and on paper.
 - **Charts:** select the cells with their headings and click the chart button. Columns, bars,
-  lines, areas, circles, rings and points are possible. Click a chart to move it, change its size or
+  lines, areas, circles, rings, points and nets are possible. Click a chart to move it, change its size or
   choose its options at the right.
 - **Colors by value:** select the cells and choose Format > Colors by Value. Cells can get a look
   when they meet a condition, a color scale or bars. The newest rule counts first. The same menu

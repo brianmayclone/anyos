@@ -10,6 +10,7 @@ extern crate alloc;
 mod data;
 mod layout;
 mod marks;
+mod net;
 mod pen;
 mod scale;
 mod suggest;
