@@ -296,3 +296,21 @@ fn notes_are_one_step() {
     desk.undo();
     assert!(desk.slide().unwrap().notes.is_empty() && !desk.can_undo());
 }
+
+#[test]
+fn notes_of_another_slide_are_another_step() {
+    let mut desk = Desk::new(templates::deck(0));
+    desk.duplicate_slides(&[0]);
+    let notes = |desk: &Desk| desk.deck().slides.iter().map(|s| text::plain(&s.notes)).collect::<Vec<_>>();
+    desk.go_to(0);
+    desk.set_notes("first");
+    desk.go_to(1);
+    desk.set_notes("second");
+    desk.undo();
+    assert_eq!(notes(&desk), ["first", ""]);
+    desk.redo();
+    desk.end_notes();
+    desk.set_notes("second, after saving");
+    desk.undo();
+    assert_eq!(notes(&desk), ["first", "second"]);
+}

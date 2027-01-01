@@ -180,6 +180,8 @@ impl Show {
             self.ready.clear();
         }
         if self.drawn != Some((self.seen, size.0, size.1)) {
+            // Before the next one is made, however fast somebody turns the slides.
+            self.tidy();
             if let Seen::Slide(at) = self.seen {
                 self.make(at, desk, supply);
             }
@@ -189,12 +191,18 @@ impl Show {
         }
         // Nothing to do: the neighbours are made, so that they come at once.
         let (at, last) = (self.at, self.order.len() - 1);
-        self.ready.retain(|n, _| n.abs_diff(at) <= 1);
+        self.tidy();
         for near in [(at + 1).min(last), at.saturating_sub(1)] {
             if self.make(near, desk, supply) {
                 return;
             }
         }
+    }
+
+    /// Only this slide and its neighbours stay, pictures of a whole display are large.
+    fn tidy(&mut self) {
+        let at = self.at;
+        self.ready.retain(|n, _| n.abs_diff(at) <= 1);
     }
 
     /// Says whether there was something to make.

@@ -26,6 +26,9 @@ pub struct File {
     origin: Option<libpptx::Origin>,
     /// The state of the presentation that is in the file.
     saved: u64,
+    /// Restored after a crash. The copy can have less than the file at `path`, so that
+    /// Save asks for a place.
+    restored: bool,
 }
 
 impl File {
@@ -57,6 +60,7 @@ fn show(deck: Deck, file: File) {
     crate::clip::forget_slides();
     a.desk = Desk::new(deck);
     a.file = File { saved: a.desk.version(), ..file };
+    a.titled = None;
     a.list.choose(Vec::new());
     crate::safety::clear();
     changed();
@@ -68,9 +72,31 @@ pub fn open_new(deck: Deck) {
 }
 
 /// What was kept before the program or the computer stopped. It is not saved yet.
-pub fn restore(deck: Deck, path: String) {
-    show(deck, File { path, ..Default::default() });
+pub fn restore(mut deck: Deck, path: String) {
+    for loss in missing(&path) {
+        if !deck.losses.contains(&loss) {
+            deck.losses.push(loss);
+        }
+    }
+    show(deck, File { path, restored: true, ..Default::default() });
     app().file.saved = 0;
+}
+
+/// What the file has, but a copy of it has not.
+fn missing(path: &str) -> Vec<Loss> {
+    let mut about = [0u32; 7];
+    if path.is_empty() || anyos_std::fs::stat(path, &mut about) != 0 {
+        return Vec::new();
+    }
+    let data = if about[1] > LARGEST { None } else { anyos_std::fs::read_to_vec(path).ok() };
+    let Some((deck, origin)) = data.and_then(|data| libpptx::read(&data).ok()) else {
+        return alloc::vec![Loss::Damaged];
+    };
+    let mut losses = libpptx::losses(&deck);
+    if origin.has_macros() && !losses.contains(&Loss::Macros) {
+        losses.push(Loss::Macros);
+    }
+    losses
 }
 
 fn ask(title: &str, question: &str, detail: &str, answers: &[&str], on_answer: impl FnOnce(usize) + 'static) {
@@ -125,7 +151,7 @@ pub fn open(path: String) {
     };
     match libpptx::read(&data) {
         Ok((deck, _)) if deck.slides.is_empty() => complain(&tf("{} has no slides.", &[&name])),
-        Ok((deck, origin)) => show(deck, File { path, origin: Some(origin), saved: 0 }),
+        Ok((deck, origin)) => show(deck, File { path, origin: Some(origin), ..Default::default() }),
         Err(error) => complain(&match error {
             libpptx::Error::NotAPackage => tf("{} is no presentation that {} can open.", &[&name, &NAME]),
             libpptx::Error::Encrypted => tf("{} is protected by a password and cannot be opened.", &[&name]),
@@ -143,7 +169,7 @@ pub fn save() {
 fn save_then(then: impl FnOnce() + 'static) {
     let file = &app().file;
     // Templates and files with macros stay as they are.
-    if !file.path.is_empty() && ending(&file.path) == SAVED {
+    if !file.path.is_empty() && !file.restored && ending(&file.path) == SAVED {
         checked(file.path.clone(), then);
     } else {
         save_as_then(then);
@@ -251,7 +277,9 @@ fn write(path: String, then: impl FnOnce()) {
     if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
         return complain(t(error.save_message()));
     }
-    a.file = File { path, origin: Some(origin), saved: a.desk.version() };
+    a.desk.end_notes();
+    a.titled = None;
+    a.file = File { path, origin: Some(origin), saved: a.desk.version(), restored: false };
     crate::safety::clear();
     then();
 }

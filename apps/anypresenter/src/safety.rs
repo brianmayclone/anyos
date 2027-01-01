@@ -21,6 +21,8 @@ pub struct Safety {
     last: u32,
     /// Grows for presentations that take long to write.
     pause: u32,
+    /// The name of the copy of this window. Numbers of programs come back, this does not.
+    name: String,
 }
 
 fn folder() -> Option<String> {
@@ -29,7 +31,17 @@ fn folder() -> Option<String> {
 
 /// The copy of this window, and the path that belongs to it.
 fn own() -> Option<(String, String)> {
-    let stem = format!("{}/{}", folder()?, process::getpid());
+    let (folder, name) = (folder()?, &mut app().safety.name);
+    while name.is_empty() {
+        let mut random = [0u8; 8];
+        sys::random(&mut random);
+        let fresh = format!("{}-{:016x}", process::getpid(), u64::from_le_bytes(random));
+        let mut about = [0u32; 7];
+        if fs::stat(&format!("{folder}/{fresh}.pptx"), &mut about) != 0 {
+            *name = fresh;
+        }
+    }
+    let stem = format!("{folder}/{name}");
     Some((format!("{stem}.pptx"), format!("{stem}.path")))
 }
 
@@ -96,15 +108,15 @@ pub fn offer() -> bool {
     let Ok(all) = fs::read_dir(&folder) else { return false };
     // A copy that cannot be read stays where it is, somebody may still rescue it.
     let found = all
-        .filter_map(|item| item.name.strip_suffix(".pptx").and_then(|n| n.parse::<u32>().ok()))
-        .filter(|owner| !in_use(*owner))
-        .find_map(|owner| {
-            let data = fs::read_to_vec(&format!("{folder}/{owner}.pptx")).ok()?;
+        .filter_map(|item| item.name.strip_suffix(".pptx").map(String::from))
+        .filter(|name| name.split('-').next().and_then(|n| n.parse().ok()).is_some_and(|owner| !in_use(owner)))
+        .find_map(|name| {
+            let data = fs::read_to_vec(&format!("{folder}/{name}.pptx")).ok()?;
             let (deck, _) = libpptx::read(&data).ok()?;
-            (!deck.slides.is_empty()).then_some((owner, deck))
+            (!deck.slides.is_empty()).then_some((name, deck))
         });
-    let Some((owner, deck)) = found else { return false };
-    let stem = format!("{folder}/{owner}");
+    let Some((left, deck)) = found else { return false };
+    let stem = format!("{folder}/{left}");
     let (copy, note) = (format!("{stem}.pptx"), format!("{stem}.path"));
     let forget = move || {
         fs::unlink(&copy);
@@ -121,7 +133,7 @@ pub fn offer() -> bool {
                 // The new copy comes first, so that there is always one.
                 app().safety = Safety { last: sys::uptime_ms().wrapping_sub(PAUSE), ..Default::default() };
                 tick();
-                if app().safety.kept != 0 && owner != process::getpid() {
+                if app().safety.kept != 0 {
                     forget();
                 }
             }

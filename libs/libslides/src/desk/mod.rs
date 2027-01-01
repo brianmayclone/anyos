@@ -93,6 +93,7 @@ impl Desk {
             if id != self.slide {
                 self.stop_writing();
                 self.shapes.clear();
+                self.end_notes();
                 self.slide = id;
             }
         }
@@ -142,6 +143,11 @@ impl Desk {
         }
     }
 
+    /// What is written into the notes from now on is a step of its own.
+    pub fn end_notes(&mut self) {
+        self.noted = 0;
+    }
+
     /// Before each change that is a step of its own.
     fn begin(&mut self) {
         if self.undo.len() == STEPS {
@@ -162,6 +168,7 @@ impl Desk {
     fn restore(&mut self, state: State) {
         (self.deck, self.slide, self.shapes, self.version) = (state.deck, state.slide, state.shapes, state.version);
         (self.text, self.drag) = (None, Default::default());
+        self.end_notes();
         self.guides.clear();
         self.settle();
         if let Some((shape, selection)) = state.text {
