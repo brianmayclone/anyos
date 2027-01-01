@@ -59,7 +59,14 @@ class GimpOverlap(TestCase):
                                         b"/System/var/lxe/rootfs/usr/bin/inkscape.lxe-tmp")
         body = FIRST + write + LAST
         self.assertEqual(workload(prefix + body + SAVED, len(prefix), len(prefix + body)), (2, 1))
-        for bad in (body.replace(b"inkscape", b"unrelated"),
+        second = write.replace(b"bin/inkscape.", b"bin/inkscape-extra.")
+        nested = write + FIRST + LAST + second
+        self.assertEqual(workload(prefix + nested + SAVED, len(prefix), len(prefix + nested)), (2, 2))
+        for bad in (FIRST + LAST + write + second,
+                    write + second + FIRST + LAST,
+                    FIRST + LAST + write + FIRST,
+                    write + FIRST + LAST + write,
+                    body.replace(b"inkscape", b"unrelated"),
                     FIRST + b"Setting up inkscape (1)\n" + write + LAST,
                     FIRST + LAST + b"Setting up inkscape (1)\n" + write):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):

@@ -51,18 +51,25 @@ def begin(guest, mouse, unpack):
     time.sleep(.3)
 
 
-def verify(log, start, end):
+def bundle_offsets(log, start, end):
     check(0 <= start < end <= len(log), "invalid GIMP interval")
     confirmed = list(re.finditer(CONFIRM, log))
     saved = list(re.finditer(SAVED, log))
     check(len(confirmed) == len(saved) == 1 and confirmed[0].end() <= start and end <= saved[0].start(),
           "expected one GIMP installation spanning the interval")
-    targets = set(re.findall(
+    targets = {}
+    for match in re.finditer(
         rb"\[exfat-commit\] path=/Applications/\.mxe-(\d+)/Contents/([^\r\n\[]+) "
-        rb"size=[1-9]\d* entry_dirty=true durable=true\r?\n", log[start:end]))
+        rb"size=[1-9]\d* entry_dirty=true durable=true\r?\n", log[start:end]):
+        targets.setdefault(match.groups(), match.start())
     check(len(targets) >= 2 and len({tid for tid, _ in targets}) == 1,
           "expected distinct files from one MXE copy")
-    return len(targets)
+    return targets.values()
+
+
+def verify(log, start, end):
+    return len(bundle_offsets(log, start, end))
+
 
 def workload(log, start, end):
     """Prove overlapping writes independently of the Store installation result."""
@@ -70,7 +77,10 @@ def workload(log, start, end):
     check(len(unpack) == 1 and unpack[0].end() <= start, "expected Inkscape unpack before typing")
     setup = re.search(firefox_store.SETUP, log)
     limit = min(setup.start(), end) if setup else end
-    gimp = verify(log, start, limit)
-    inkscape = firefox_store.package_writes(log[start:limit])
+    bundle = bundle_offsets(log, start, limit)
+    package = firefox_store.package_offsets(log[start:limit])
+    check(min(bundle) < max(package) and min(package) < max(bundle),
+          "GIMP and Inkscape writes were sequential during typing")
+    gimp, inkscape = len(bundle), len(package)
     print("Distinct GIMP and Inkscape targets during typing", gimp, inkscape, flush=True)
     return gimp, inkscape

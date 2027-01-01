@@ -273,7 +273,9 @@ Originalabbild von GIMP 3.2.8 für ARM64. Während Firefox ESR die 38
 simulierten Tasteneingaben erhielt, meldete exFAT Schreibvorgänge für
 438 verschiedene Dateien im GIMP-Paket und 659 temporäre Dateien von
 Inkscape. Nach dem Abschalten stimmten alle 38 Bytes der in Notepad
-gespeicherten Adresse. Der Test prüft die zeitliche Überschneidung.
+gespeicherten Adresse. Der Test wertet je Ziel den ersten bestätigten
+Schreibvorgang während der Eingabe aus. Im Protokoll muss mindestens ein
+solcher Eintrag zwischen zwei Einträgen des anderen Pakets liegen.
 Ob der Store die Installation abschloss, blieb ungeprüft. Der Lauf
 verwendete dieselbe Basis mit einem frisch eingerichteten Konto.
 Die Wiederholung nach unvollständiger Einrichtung und der Vergleich

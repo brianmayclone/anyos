@@ -47,13 +47,16 @@ def exit_pattern(tid):
     return rb"lxe exit: tid=" + re.escape(tid) + rb" parent=\d+ code=(-?\d+) "
 
 
-def package_writes(window):
-    files = set(re.findall(
+def package_offsets(window):
+    """First durable commit per Inkscape target, relative to the window."""
+    files = {}
+    for match in re.finditer(
         rb"\[exfat-commit\] path=(/System/var/lxe/rootfs/usr/[^\r\n\[]+?\.lxe-tmp) "
-        rb"size=[1-9]\d* entry_dirty=true durable=true\r?\n", window))
-    files = {path for path in files if re.search(rb"/(?:inkscape[./-]|org\.inkscape\.Inkscape[.-])", path)}
+        rb"size=[1-9]\d* entry_dirty=true durable=true\r?\n", window):
+        if re.search(rb"/(?:inkscape[./-]|org\.inkscape\.Inkscape[.-])", match[1]):
+            files.setdefault(match[1], match.start())
     check(files, "no Inkscape package writes while typing")
-    return len(files)
+    return files.values()
 
 
 def verify(log, start, end, tid):
@@ -65,7 +68,7 @@ def verify(log, start, end, tid):
     check(len(unpack) == len(setup) == len(exits) == 1, "ambiguous Inkscape installation")
     check(setup[0].end() <= exits[0].start() and exits[0][1] == b"0", "Inkscape setup failed")
     common = log[max(start, unpack[0].end()):min(end, setup[0].start())]
-    count = package_writes(common)
+    count = len(package_offsets(common))
     check(re.search(rb"\[exfat-commit\] path=/users/brian/received/payload/[0-3]/(?:[0-2]\d|3[01])/"
                     rb"(?:[0-2]\d|3[01])\.bin size=131072 entry_dirty=true durable=true\r?\n",
                     common, re.I), "no Finder writes during the common interval")
