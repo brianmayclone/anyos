@@ -5,8 +5,10 @@
 mod deeds;
 mod engine;
 mod music;
+mod people;
 mod sheets;
 mod spots;
+mod throat;
 mod tunes;
 mod voice;
 
