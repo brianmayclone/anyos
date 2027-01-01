@@ -243,7 +243,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Pluma 1.26.0-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved a writable copy with Save As and verified the reopened text. |
 | [PrusaSlicer 2.5.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened an STL cube, sliced it and saved the G-code. Needs the package `locales-all`, which the App Store installs with it. Without it, the program ends at the start. |
 | [PuTTY 0.78-2+deb12u2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved and reloaded a local SSH profile. Network login was not tested. |
-| [Qalculate! 4.5.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 after the window finished drawing. [Early input can crash the app](https://github.com/brianmayclone/anyos/issues/1952). |
+| [Qalculate! 4.5.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | On 0.6.10572, first launch and relaunch both showed 7 × 6 = 42 and 75 − 32 = 43, then exited normally. The earlier [startup crash](https://github.com/brianmayclone/anyos/issues/1952) remains unexplained. |
 | [qBittorrent 4.5.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [QGIS 3.22.16](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [qiv 2.3.3-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between images using Space and Backspace. |
