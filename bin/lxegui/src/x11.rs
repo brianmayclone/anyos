@@ -1874,10 +1874,10 @@ impl Display {
             12 if b.len() >= 12 => {
                 let xid = id(b, 4);
                 let s = self.tree.get(xid)?;
-                if self.views.get(&xid).is_some_and(|v| v.windowed.is_some()) {
+                let mask = word(b, 8) as u32;
+                if self.desktop_sizes(xid, mask) {
                     return self.configure_notify(fd, xid);
                 }
-                let mask = word(b, 8) as u32;
                 let x = value(mask, &b[12..], 1)?.map_or(s.x, |v| v as i16 as i32);
                 let y = value(mask, &b[12..], 2)?.map_or(s.y, |v| v as i16 as i32);
                 let w = value(mask, &b[12..], 4)?.unwrap_or(s.w as u32);

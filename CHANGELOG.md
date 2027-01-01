@@ -146,6 +146,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Linux, Mac and Android programs
 
 - Mac programs with OpenGL can draw through the graphics card's Vulkan driver, like those with Metal. A moving test picture was right on an RTX 5090. Without a card the processor draws as before. (#3105)
+- LibreOffice Writer stays visible after leaving safe mode. A late resize request could shrink the maximized document window to a single column of pixels. (#3018)
 - Blender 3.6 for Mac can save and reopen a scene in background mode. Its window gets past Metal pipeline creation but still stops when drawing the viewport. (#3191, #3190, #3195)
 - Linux worker threads can keep running when the main thread exits with `SYS_exit` (#3185).
 - Inkscape for Mac no longer crashes when you browse for a file to open from its welcome screen. (#3047)
