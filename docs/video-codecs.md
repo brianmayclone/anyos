@@ -638,8 +638,11 @@ Die Obergrenze von 64 KiB pro Puffer gilt für die Diagnosebilder.
 Nur der mit `--service` erzeugte Diagnosedienst kennt den Aufruf
 `graphics-video.exe /video-d3d11 avc 10de:2b85`. Für `hevc` und
 `main10` ist jeweils ein eigener Prozess vorgesehen. Die PCI-Kennung
-muss genau einen Hardwareadapter auswählen. Nach dem Anlegen des Geräts
-müssen LUID und PCI-Kennung übereinstimmen. Der Test verlangt kurze
+muss genau einen Hardwareadapter auswählen. Der Test merkt sich die
+vollständige 64-Bit-LUID aus der Aufzählung und prüft sie zusammen mit
+der PCI-Kennung vor und nach dem Anlegen des Geräts. Zwei passende Karten,
+eine unvollständige Aufzählung oder ein Lesefehler führen zum Abbruch.
+Das WXE-Modell prüft die Auswahl und die Freigabe der Adapter. Der Test verlangt kurze
 Slice-Einträge und prüft ein einzelnes IDR ohne frühere Referenzbilder.
 Dieser Dienst gehört in kein Release-Abbild.
 

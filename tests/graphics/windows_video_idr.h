@@ -10,29 +10,8 @@ typedef struct {
     U count;
     const unsigned char *reference;
     U size;
+    Q luid;
 } Request;
-
-// Fail closed if enumeration does not finish or two boards match.
-static Obj *select_adapter(Obj *factory,const Request *request) {
-    Obj *chosen=0;
-    for (U i=0;i<64;i++) {
-        Obj *adapter=0;
-        int hr=FN(factory,12,U,Obj **)(factory,i,&adapter);
-        if ((U)hr==0x887a0002) return chosen;
-        if (hr || !adapter) break;
-        Adapter a;
-        if (FN(adapter,10,Adapter *)(adapter,&a)) {
-            release(adapter);
-            break;
-        }
-        if (a.vendor==request->vendor && a.device==request->device && describe(adapter,&a)) {
-            if (chosen) { release(adapter); break; }
-            chosen=adapter;
-        } else release(adapter);
-    }
-    release(chosen);
-    return 0;
-}
 
 static int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Obj *vc,const Request *r) {
     const Codec *codec=&codecs[r->profile];

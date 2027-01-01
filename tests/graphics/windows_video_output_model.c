@@ -219,6 +219,7 @@ static int readback_model(void) {
 }
 
 #include "windows_video_submit_model.h"
+#include "windows_video_adapter_model.h"
 
 void mainCRTStartup(void) {
     static void *device_methods[6]={[2]=drop_object,[5]=make_texture};
@@ -264,5 +265,11 @@ void mainCRTStartup(void) {
         return;
     }
     LOG("submission model PASS decoded=0");
+    if (!adapter_model()) {
+        LOG("adapter model failed");
+        ExitProcess(1);
+        return;
+    }
+    LOG("adapter model PASS decoded=0");
     ExitProcess(0);
 }
