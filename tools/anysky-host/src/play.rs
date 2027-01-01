@@ -98,6 +98,9 @@ pub fn play(folder: &Path, first: &Path) {
         let down = window.get_keys();
         for k in down.iter().filter(|k| !keys.contains(k)) {
             key(*k).into_iter().for_each(|k| s.input(Input::Key(k, true)));
+            if let Some(c) = letter(*k).filter(|_| down.contains(&minifb::Key::LeftAlt)) {
+                s.input(Input::Chord(c));
+            }
         }
         for k in keys.iter().filter(|k| !down.contains(k)) {
             key(*k).into_iter().for_each(|k| s.input(Input::Key(k, false)));
@@ -116,6 +119,12 @@ pub fn play(folder: &Path, first: &Path) {
     if !s.quit && !s.keep() {
         eprintln!("The game could not be saved.");
     }
+}
+
+/// The letter on a key, whatever else is held.
+fn letter(k: minifb::Key) -> Option<char> {
+    let n = (k as u32).checked_sub(minifb::Key::A as u32)?;
+    (n < 26).then(|| (b'a' + n as u8) as char)
 }
 
 fn key(k: minifb::Key) -> Option<Key> {

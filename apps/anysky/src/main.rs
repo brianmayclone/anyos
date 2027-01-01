@@ -63,6 +63,12 @@ fn letter(k: &ui::KeyEvent) -> Option<char> {
     char::from_u32(k.char_code).filter(|c| *c >= ' ' && k.modifiers & (ui::MOD_CTRL | ui::MOD_ALT) == 0)
 }
 
+/// A letter while Alt is held. AltGr only makes other signs.
+fn chord(k: &ui::KeyEvent) -> Option<char> {
+    let held = k.modifiers & (ui::MOD_ALT | ui::MOD_CTRL | ui::MOD_ALTGR) == ui::MOD_ALT;
+    char::from_u32(k.char_code).filter(|c| held && c.is_ascii_alphabetic()).map(|c| c.to_ascii_lowercase())
+}
+
 fn main() {
     if !ui::init() || !libfont_client::init() || !libgl_client::init() {
         anyos_std::println!("anySky: a library is missing");
@@ -116,6 +122,7 @@ fn main() {
     window.on_key_down(move |k| {
         key(k).into_iter().for_each(|k| send(Input::Key(k, true)));
         letter(k).into_iter().for_each(|c| send(Input::Text(c)));
+        chord(k).into_iter().for_each(|c| send(Input::Chord(c)));
     });
     let send = push(&inputs);
     window.on_key_up(move |k| key(k).into_iter().for_each(|k| send(Input::Key(k, false))));

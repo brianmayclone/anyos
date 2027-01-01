@@ -23,6 +23,7 @@
 //!   open Settings      a window             act Continue: some of the buttons
 //!   evening            town with a Makerspace; open Bench brings up its workbench
 //!   cards              the same town with punched cards in its readers
+//!   showcase           the game behind Alt and "anysky"; tells what is amiss in it
 //!   type text          into a name plate
 //!   record name 10     writes name.wav
 //!   choose Tavern      the first building of this kind, as if by a click
@@ -38,6 +39,7 @@ mod demo;
 mod gl;
 mod pen;
 mod play;
+mod showcase;
 mod sound;
 
 use std::path::Path;
@@ -133,6 +135,12 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "sky" => stage.settle(demo::sky()),
             "evening" => stage.settle(demo::evening()),
             "cards" => stage.settle(demo::cards()),
+            // Afterwards `save showcase.save`, it belongs in libanysky/src/play.
+            "showcase" => {
+                let mut world = showcase::world();
+                showcase::about(&mut world);
+                stage.settle(world);
+            }
             // Until lamps are lit.
             "dusk" => {
                 let w = &mut stage.session.world;

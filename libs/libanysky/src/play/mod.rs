@@ -10,6 +10,7 @@ pub mod plants;
 pub mod session;
 pub mod settings;
 pub mod shelf;
+mod showcase;
 mod title;
 mod voyage;
 
@@ -43,6 +44,8 @@ pub enum Input {
     Key(Key, bool),
     /// A letter as it was typed, for names. Comes beside the key.
     Text(char),
+    /// A letter while Alt is held. Comes beside the key as well.
+    Chord(char),
     Size(f32, f32),
 }
 

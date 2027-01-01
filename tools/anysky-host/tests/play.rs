@@ -491,6 +491,33 @@ fn from_the_start_screen_into_a_game_and_back() {
 }
 
 #[test]
+fn the_hidden_word_opens_a_game_with_everything() {
+    let d = Drawer::default();
+    let mut t = open(&d);
+    let word = |t: &mut Table, text: &str| text.chars().for_each(|c| t.s.input(Input::Chord(c)));
+    // Without Alt, or with something in between, nothing happens.
+    "anysky".chars().for_each(|c| t.s.input(Input::Text(c)));
+    word(&mut t, "anyxsky");
+    assert!(t.s.title && t.s.shelf.cards.is_empty());
+    // A wrong beginning and a key that is held long do no harm.
+    word(&mut t, "ananyyysky");
+    assert_eq!((t.s.title, t.s.name.as_str(), t.s.world.isles.len()), (false, "anysky", 9));
+    for _ in 0..3 {
+        t.frame();
+    }
+    // In a game the word means nothing.
+    let game = t.s.game;
+    word(&mut t, "anysky");
+    assert_eq!((t.s.game, t.s.shelf.cards.len()), (game, 1));
+    t.s.world.crowns = 77;
+    t.s.act(Act::Leave(Leave::Title));
+    // The next one is another game, the first stays as it was left.
+    word(&mut t, "anysky");
+    assert_eq!((t.s.name.as_str(), t.s.shelf.cards.len()), ("anysky 2", 2));
+    assert_eq!(t.s.shelf.load(game.unwrap()).unwrap().0.crowns, 77);
+}
+
+#[test]
 fn a_full_or_damaged_disk_loses_nothing() {
     let d = Drawer::default();
     d.0.borrow_mut().time = 1000;

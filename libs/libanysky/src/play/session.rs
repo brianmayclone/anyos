@@ -88,6 +88,8 @@ pub struct Session {
     /// take. It says how it went with `arrived`.
     pub parcel: Option<super::parcel::Parcel>,
     pub(super) waits: bool,
+    /// How much of the hidden word was typed, see `showcase`.
+    pub(super) spelled: usize,
     /// The language of the computer.
     pub tongue: Tongue,
 
@@ -165,7 +167,7 @@ impl Session {
             bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, filter: 0, row_at: 0, chosen: None, sought: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
-            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, tongue: Tongue::German,
+            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, spelled: 0, tongue: Tongue::German,
             page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, heard_for: (None, false), rolled: true,
         }
@@ -290,7 +292,7 @@ impl Session {
                     self.keys.retain(|k| *k != key);
                     return self.keys.push(key);
                 }
-                Input::Wheel(_) | Input::Text(_) => return,
+                Input::Wheel(_) | Input::Text(_) | Input::Chord(_) => return,
                 _ => {}
             }
         }
@@ -350,6 +352,7 @@ impl Session {
                     self.field.push(c);
                 }
             }
+            Input::Chord(c) => self.spell(c),
             Input::Key(key, down) => {
                 self.keys.retain(|k| *k != key);
                 if down {

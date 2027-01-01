@@ -502,6 +502,11 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
   Startbildschirm und Fenster und schreiben eine WAV-Datei.
 - **Shader:** `libgl` setzt für unbekannte Funktionen still 0 ein, auch für `step` und `smoothstep`.
   `tests/shaders.rs` lässt deshalb nur bekannte zu.
+- **Alles ausprobieren:** Auf dem Startbildschirm die linke Alt-Taste halten und `anysky` tippen. Das legt einen neuen
+  Spielstand „anysky“ an und öffnet ihn: alle neun Inseln besiedelt, jedes Gebäude, jede Schiffsklasse, zwei Züge und
+  in jedem Fenster etwas zu entscheiden. Satellit und Fernschiff stehen startbereit, zwei Forschungen sind offen. Der Stand liegt als `play/showcase.save` im Spiel
+  und entsteht in `tools/anysky-host/src/showcase.rs`. Kommt ein Gebäude dazu, dort eintragen und ihn mit den Schritten
+  `showcase` und `save showcase.save` neu erzeugen. `tests/showcase.rs` meldet, was fehlt.
 - **Bewohner ansehen:** `evening` ist die Stadt mit allen Orten für den Feierabend, `dusk` wartet bis zum Abend,
   `rebuild` wertet alle Häuser auf, die es können, `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
 - **Fahrzeuge ansehen:** `show LargeEngine x y z drehung rollweg` in einem Script, dazu `SmallEngine`,

@@ -231,7 +231,7 @@ impl Shelf {
     }
 
     /// This name, with a number behind it if another game has it.
-    fn unused(&self, name: &str) -> String {
+    pub(super) fn unused(&self, name: &str) -> String {
         let used = |n: &str| self.cards.iter().any(|c| c.name == n);
         let mut out = String::from(name);
         let mut n = 2;
