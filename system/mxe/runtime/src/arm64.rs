@@ -167,6 +167,14 @@ pub unsafe fn report_host(signal: c_int, address: usize, ip: usize, sp: usize) {
     let places = std::iter::once(&ip).chain(words).filter(|w| (start..&raw const etext as usize).contains(*w));
     let places: String = places.take(90).map(|w| format!(" {:#x}", w - start)).collect();
     eprintln!("mxe: signal {signal} at {address:#x} within MXE:{places}");
+    // What the program had called, and with what.
+    let t = CURRENT.get();
+    if !t.is_null() {
+        let x: [u64; 4] = std::array::from_fn(|n| (*t).x(n));
+        eprintln!("mxe: the program called with {x:#x?}");
+        let link = crate::sys::signal::Link::new((*t).x(SP) as usize, (*t).x(29) as usize, (*t).x(LINK) as usize);
+        crate::sys::extra::tell_calls_from("signal", &link.frame);
+    }
 }
 
 extern "C" fn fetch(_: *mut c_void, address: u64, word: *mut u32) -> c_int {
