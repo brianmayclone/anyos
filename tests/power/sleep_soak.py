@@ -66,6 +66,7 @@ class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/load":
             return self.stream()
+        began = time.monotonic()
         body = b"anyos" * 400_000
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -73,6 +74,7 @@ class Page(BaseHTTPRequestHandler):
         try:
             self.wfile.write(body)
             loads.append(self.path)
+            print(f"page {len(loads)} handed out after {time.monotonic() - began:.1f} s", flush=True)
         except OSError as error:
             print("page broken off:", error, flush=True)
 
@@ -226,7 +228,14 @@ def main():
                     time.sleep(1)
                 guest.send("sendkey a" if args.light else "system_wakeup")
                 up.append(until(f"round {n}: does not wake up", awake))
-            page = until(f"round {n}: no network", lambda: len(loads) >= n and pages(guest.log.read_bytes()) >= n)
+            try:
+                page = until(f"round {n}: no network", lambda: len(loads) >= n and pages(guest.log.read_bytes()) >= n)
+            except RuntimeError:
+                # Who has the data: the test, QEMU or the guest?
+                print(f"{len(loads)} pages handed out, last part of the constant transfer "
+                      f"{time.monotonic() - flow[0]:.1f} s ago")
+                print(guest.send("info usernet").decode(errors="replace"), flush=True)
+                raise
             print(f"round {n}: awake after {up[-1]:.2f} s, page after {page:.2f} s more", flush=True)
         for name, times in (("asleep", down), ("awake", up)):
             if times:
