@@ -7733,7 +7733,7 @@
   "Radio driver is not ready": "Der Funktreiber ist nicht bereit",
   "Try the driver of anyOS": "Treiber von anyOS ausprobieren",
   "Driver test at the next restart": "Treibertest beim nächsten Neustart",
-  "The driver of anyOS did not start": "Treiber von anyOS startete nicht",
+  "The driver of anyOS is not ready": "Treiber von anyOS nicht bereit",
   "Connect a compatible adapter": "Schließe einen passenden Adapter an",
   "Wi-Fi is off": "WLAN ist aus",
   "Networks": "Netzwerke",

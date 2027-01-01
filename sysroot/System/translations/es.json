@@ -7750,7 +7750,7 @@
   "Radio driver is not ready": "El controlador de radio no está listo",
   "Try the driver of anyOS": "Probar el controlador de anyOS",
   "Driver test at the next restart": "Prueba del controlador al reiniciar",
-  "The driver of anyOS did not start": "El controlador de anyOS no se inició",
+  "The driver of anyOS is not ready": "El controlador de anyOS no está listo",
   "Connect a compatible adapter": "Conecte un adaptador compatible",
   "Wi-Fi is off": "Wifi desactivada",
   "Networks": "Redes",
