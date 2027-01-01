@@ -230,11 +230,11 @@ pub(super) fn view(native: String) -> String {
     }
 }
 
-/// WXE's riched20.dll only stands for the window classes of USER32 and has no
-/// text services. It must not hide the complete library of a package.
+/// These libraries of WXE only stand for the window classes of USER32 and have
+/// no text services. They must not hide the complete library of a package.
 #[cfg(not(test))]
 pub(super) fn instead_of_system(pd: u64, app: &str, dll: &str) -> Option<String> {
-    if app.is_empty() || dll != "riched20.dll" {
+    if app.is_empty() || !matches!(dll, "riched20.dll" | "msftedit.dll") {
         return None;
     }
     find(pd, app, dll)

@@ -94,6 +94,9 @@ pub(super) fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) ->
         write_user_u32(last_error_address(), 1158); // ERROR_NO_MORE_USER_HANDLES
         return None;
     }
+    // A negative size counts as none.
+    width = (width as i32).max(0) as u32;
+    height = (height as i32).max(0) as u32;
     // Only a child of a window of another process or thread gets here with WS_CHILD.
     let embedded = if regs.r9 & 0x4000_0000 != 0 { creation[3] } else { 0 };
     if embedded != 0 {

@@ -13,10 +13,10 @@ declare -A names=(
         GetFileAttributesW@4 GetFullPathNameW@16 lstrcmpW@8 LoadLibraryW@4 FreeLibrary@4 GetProcAddress@8 SetLastError@4 GetLastError@0
         GetModuleFileNameW@12 CopyFileW@12 SetFilePointer@16 GetFileSize@8 BeginUpdateResourceW@8 UpdateResourceW@24
         UpdateResourceA@24 EndUpdateResourceW@8 LoadLibraryExW@12 FindResourceExW@16 SizeofResource@8 LoadResource@8
-        LockResource@4 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 GetCommandLineW@0 Sleep@4'
+        LockResource@4 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 GetCommandLineW@0 Sleep@4 GlobalAlloc@8 GlobalReAlloc@12 GlobalSize@4 GlobalFree@4'
     [user32]='ReleaseDC@8 GetDC@4 GetClassInfoW@12 GetClassInfoA@12 GetClassInfoExW@12 RegisterClassW@4 RegisterClassA@4 CreateWindowExW@48
         CreateWindowExA@48 SendMessageW@16 SendMessageA@16 CallWindowProcW@20 CallWindowProcA@20 DefWindowProcW@16
-        GetClassNameW@12 DestroyWindow@4 IsWindow@4 SetWindowPos@28 LoadBitmapW@8 DispatchMessageW@4 PeekMessageW@20 ShowWindow@8 GetClientRect@8 SetWindowTextW@8 DrawTextW@20 GetDlgItem@8'
+        GetClassNameW@12 DestroyWindow@4 IsWindow@4 SetWindowPos@28 LoadBitmapW@8 DispatchMessageW@4 PeekMessageW@20 ShowWindow@8 GetClientRect@8 SetWindowTextW@8 DrawTextW@20 DrawTextExW@24 GetDlgItem@8'
     [gdi32]='CreateFontW@56 GetTextExtentPoint32W@16
         CreateCompatibleDC@4 CreateCompatibleBitmap@12 CreateDIBSection@24 SelectObject@8 DeleteObject@4 GetPixel@12
         SetPixel@16 GdiFlush@0 GetDIBColorTable@16 SetDIBColorTable@16 SetDIBits@28

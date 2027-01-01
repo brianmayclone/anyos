@@ -24,6 +24,12 @@ API(H) SelectObject(H, H);
 API(int) DeleteObject(H);
 API(int) GetTextExtentPoint32W(H, const W *, int, int *);
 API(int) DrawTextW(H, const W *, int, int *, U);
+API(int) DrawTextExW(H, W *, int, int *, U, void *);
+API(int) DestroyWindow(H);
+API(void *) GlobalAlloc(U, uintptr_t);
+API(void *) GlobalReAlloc(void *, uintptr_t, U);
+API(uintptr_t) GlobalSize(void *);
+API(void *) GlobalFree(void *);
 #define CHECK(ok) do { if (!(ok)) ExitProcess(__LINE__); } while (0)
 
 // Installer captions are sized on the display DC before the first window.
@@ -116,12 +122,41 @@ static void measure(H dc) {
     int wide[4] = {0, 0, 10000, 10000}, none[4] = {5, 6, 10000, 10000};
     CHECK(DrawTextW(dc, L"One", 3, wide, 0x460) == one[3] && wide[2] == one[2] && wide[3] == one[3]);
     CHECK(DrawTextW(dc, L"", 0, none, 0x460) >= 8 && none[2] == 5 && none[3] > 6 && none[3] <= 70);
+    // Windows Forms measures with INT_MAX and margins for each side.
+    static const U flags[] = {0x400, 0x420, 0x424, 0x426, 0x410, 0x8420};
+    for (unsigned i = 0; i < sizeof flags / sizeof *flags; ++i) {
+        W text[8] = L"One";
+        struct { U size; int tab, left, right; U drawn; } margins = {20, 0, 3, 4, 0};
+        int most[4] = {0, 0, 0x7fffffff, 0x7fffffff}, plain[4] = {-7, 2, 0x7fffffff, 0x7fffffff};
+        CHECK(DrawTextExW(dc, text, 3, most, flags[i], &margins) == one[3]);
+        CHECK(most[0] == 0 && most[1] == 0 && most[2] == one[2] + 7 && most[3] == one[3] && margins.drawn == 3);
+        CHECK(DrawTextW(dc, text, 3, plain, flags[i]) == one[3]);
+        CHECK(plain[0] == -7 && plain[1] == 2 && plain[2] == one[2] - 7 && plain[3] == one[3] + 2);
+    }
     none[2] = none[3] = 10000;
     CHECK(DrawTextW(dc, L"", -1, none, 0x440) >= 8 && none[2] == 5 && none[3] == 6);
 }
 
+// Windows Forms makes one byte for the clipboard and lets it grow.
+static void grow(void) {
+    void *memory = GlobalAlloc(0x2042, 1);
+    CHECK(memory);
+    memory = GlobalReAlloc(memory, 300, 0x2042);
+    CHECK(memory && GlobalSize(memory) >= 300 && !GlobalFree(memory));
+}
+
+// A negative size counts as none.
+static void negative(const W *name, H instance) {
+    static const U styles[] = {0x82000000, 0x02000000, 0x02cf0000};
+    for (int i = 0; i < 9; ++i) {
+        H window = CreateWindowExW(0, name, L"", styles[i % 3], 0, 0, i < 6 ? -5 : 100, i >= 3 ? -3 : 25, 0, 0, instance, 0);
+        CHECK(window && DestroyWindow(window));
+    }
+}
+
 void mainCRTStartup(void) {
     H instance = GetModuleHandleW(0);
+    grow();
     H font = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, L"Segoe UI");
     CHECK(font);
     Caption before = {0}, after = {0};
@@ -130,6 +165,7 @@ void mainCRTStartup(void) {
     measure(CreateCompatibleDC(0));
     WC c = {.proc = DefWindowProcW, .inst = instance, .name = L"Measure"};
     CHECK(RegisterClassW(&c));
+    negative(c.name, instance);
     H main = CreateWindowExW(0, c.name, L"", 0x84ca0000, 300, 300, 0, 0, 0, 0, instance, 0); // without a size
     CHECK(main);
     measure(CreateCompatibleDC(0));

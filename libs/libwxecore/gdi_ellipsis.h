@@ -58,7 +58,7 @@ static int ellipsis_draw(uintptr_t dc, const uint16_t *s, int n, Rect *r, uint32
     if (!(flags & 0x20)) for (int i = 0; i < n; ++i) if (s[i] == '\n' || s[i] == '\r') return 0;
     uint16_t local[128], *out = n + 5 <= 128 ? local : malloc((size_t)(n + 5) * sizeof *out);
     if (!out) return 0;
-    const int k = ellipsis_text(dc, out, s, n, r->right - r->left, flags);
+    const int k = ellipsis_text(dc, out, s, n, far_edge(r->right) - r->left, flags);
     if (k) {
         *result = DrawTextW(dc, out, k, r, flags & ~(uint32_t)(DT_ELLIPSIS | DT_MODIFY));
         // The caller leaves room for four more units.

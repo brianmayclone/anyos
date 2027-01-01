@@ -10,7 +10,7 @@ DRAW_EX DrawTextExW(uintptr_t dc, uint16_t *s, int n, Rect *r, uint32_t flags, T
     if (!p)
         return DrawTextW(dc, s, n, r, flags);
     if (!s || !r || p->size != sizeof(*p) || n < -1 || n > 4096 ||
-        !limited(r->left) || !limited(r->right) || !limited(p->left) || !limited(p->right)) {
+        !limited(r->left) || !limited(far_edge(r->right)) || !limited(p->left) || !limited(p->right)) {
         SetLastError(87);
         return 0;
     }
@@ -24,7 +24,7 @@ DRAW_EX DrawTextExW(uintptr_t dc, uint16_t *s, int n, Rect *r, uint32_t flags, T
     }
     Rect box = *r;
     box.left += p->left;
-    box.right -= p->right;
+    box.right = far_edge(box.right) - p->right;
     int result = DrawTextW(dc, s, n, &box, flags);
     if (result) {
         p->drawn = n;

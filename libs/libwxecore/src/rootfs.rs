@@ -185,6 +185,7 @@ devobj.dll
 drvstore.dll
 msasn1.dll
 wldp.dll
+msftedit.dll
 ";
 
 /// What each generated DLL exports, from `routes/dll`. Put together by `routes.rs`.
@@ -436,6 +437,7 @@ const BASE_DLLS: &[&str] = &[
     "drvstore.dll",
     "msasn1.dll",
     "wldp.dll",
+    "msftedit.dll",
 ];
 
 /// Native path of services.exe if it has an automatic service to start.

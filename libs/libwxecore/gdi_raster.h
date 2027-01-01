@@ -22,6 +22,8 @@ static Color swap_rb(Color v) {
 static int min_i(int a, int b) { return a < b ? a : b; }
 static int max_i(int a, int b) { return a > b ? a : b; }
 static int limited(int x) { return x >= -65536 && x <= 65536; }
+// Programs pass INT_MAX as the right or lower edge for "as much as it takes".
+static int far_edge(int x) { return min_i(x, 65536); }
 
 static Color *row(const Image *im, int y) {
   return im->bits + (im->bottom_up ? im->h - y - 1 : y) * im->w;

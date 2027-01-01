@@ -36,6 +36,12 @@ static int draw_nothing(const u16 *s, int n, Rect *r, u32 flags, int height) {
 
 static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags, int size,
                      u32 *pixels, int width, int height, int pitch, u32 fg, u32 bg, int opaque, Rect clip) {
+    Rect *const caller = r;
+    Rect near;
+    if (r) {
+        near = (Rect){r->left, r->top, far_edge(r->right), far_edge(r->bottom)};
+        r = &near;
+    }
     if (!s || !r || n < -1 || n > 4096 || !limited(r->left) || !limited(r->right) ||
         !limited(r->top) || !limited(r->bottom)) {
         SetLastError(87);
@@ -59,8 +65,8 @@ static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags,
     if (flags & 0x400) {
         if (!request_text(surface, s, n, &req))
             return 0;
-        r->right = r->left + req.measured;
-        r->bottom = r->top + req.extent;
+        caller->right = r->left + req.measured;
+        caller->bottom = r->top + req.extent;
         return req.extent;
     }
     if (!pixels)

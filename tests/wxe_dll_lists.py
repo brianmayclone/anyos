@@ -19,8 +19,8 @@ WITHOUT_FILE = set()
 INSTALLED = {"vcruntime140.dll"}
 # The runtime itself, which no program names in its imports.
 OWN = {"wxe32.dll"}
-# Programs load it by name for its window class. Its other functions are missing.
-WINDOW_CLASS = {"riched20.dll"}
+# Programs load them by name for their window class. The other functions are missing.
+WINDOW_CLASS = {"riched20.dll", "msftedit.dll"}
 
 
 def names(text):
