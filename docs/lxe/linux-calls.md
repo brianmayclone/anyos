@@ -1,6 +1,6 @@
 # Linux calls missing from LXE
 
-Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 274 entries, 111 missing entries.
+Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 275 entries, 110 missing entries.
 Two more calls always return `ENOSYS`. An entry only counts a route through
 `dispatch_checked`. Individual arguments, flags and restrictions may still change
 the result. This count excludes i386, x32 and the private LXE extensions.
@@ -108,6 +108,10 @@ With Python 3.10 or later, run `linux_splice_python.py` inside LXE to check
 
 ## Scheduling interval
 
+`ioprio_get(IOPRIO_WHO_PROCESS, tid)` reports the default class NONE and
+data zero for the calling thread (tid zero) or a visible live Linux thread.
+Group and user queries and `ioprio_set` remain unavailable.
+
 `sched_rr_get_interval` reports one scheduler tick for OTHER and BATCH.
 The x86-64 call (148) and i386 time64 (423) use two 64-bit fields,
 while i386 time32 (161) uses two 32-bit fields. Querying the interval
@@ -139,7 +143,7 @@ numbers still assigned in the headers.
 | Own restrictions | `landlock_create_ruleset` (444), `landlock_add_rule` (445), `landlock_restrict_self` (446), `lsm_get_self_attr` (459), `lsm_set_self_attr` (460), `lsm_list_modules` (461) | Must enforce the restrictions |
 | Mounts | `open_tree` (428), `move_mount` (429), `fsopen` (430), `fsconfig` (431), `fsmount` (432), `fspick` (433), `statmount` (457), `listmount` (458), `open_tree_attr` (467), `listns` (470) | For containers |
 | Extended attributes | `setxattrat` (463), `getxattrat` (464), `listxattrat` (465), `removexattrat` (466), `file_getattr` (468), `file_setattr` (469) | As needed |
-| Scheduling | `ioprio_set` (251), `ioprio_get` (252), `rseq_slice_yield` (471) | As needed |
+| Scheduling | `ioprio_set` (251), `rseq_slice_yield` (471) | As needed |
 | Keys and watching files | `add_key` (248), `request_key` (249), `keyctl` (250), `fanotify_init` (300), `fanotify_mark` (301) | As needed |
 | System time | `adjtimex` (159), `settimeofday` (164), `clock_settime` (227), `clock_adjtime` (305) | Controlled by anyOS |
 | Administration | `syslog` (103), `vhangup` (153), `acct` (163), `reboot` (169), `iopl` (172), `ioperm` (173), `init_module` (175), `delete_module` (176), `quotactl` (179), `kexec_load` (246), `finit_module` (313), `kexec_file_load` (320), `bpf` (321), `quotactl_fd` (443) | Mostly reserved to anyOS |

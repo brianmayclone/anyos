@@ -119,6 +119,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_SETGROUPS => "setgroups",
         LINUX_SYS_SETRESUID => "setresuid",
         LINUX_SYS_SETRESGID => "setresgid",
+        LINUX_SYS_IOPRIO_GET => "ioprio_get",
         LINUX_SYS_GETPRIORITY => "getpriority",
         LINUX_SYS_SETPRIORITY => "setpriority",
         LINUX_SYS_SCHED_SETPARAM => "sched_setparam",

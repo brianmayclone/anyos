@@ -278,6 +278,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         nr @ 277..=282 => return mqueue::syscall(nr as u64 - 37, a, b, c, d, e, true),
         nr @ 418..=419 => return mqueue::syscall(nr as u64 - 176, a, b, c, d, e, false),
         284 => LINUX_SYS_WAITID,
+        290 => LINUX_SYS_IOPRIO_GET,
         295 => LINUX_SYS_OPENAT,
         296 => LINUX_SYS_MKDIRAT,
         297 => LINUX_SYS_MKNODAT,

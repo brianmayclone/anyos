@@ -67,6 +67,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 ## Linux apps
 
+[ionice 2.38.1](https://github.com/brianmayclone/anyos/issues/3170) · Technical check outside the app totals. Debian's x86-64 `ionice` without arguments printed `none: prio 0` and exited successfully as an ordinary LXE user. Group and user queries and changing I/O priority remain unsupported.
+
 [Debian Perl 5.36.0](https://github.com/brianmayclone/anyos/issues/2433) · Technical check outside the app totals. On Debian 12.15 in an offline LXE guest, Perl accepted a loopback TCP connection and read zero IPv4 option bytes, previously four. The [ABI test](../tests/compat/linux_ip_options.c) also passed on i386 and x86-64. OpenSSH login remains unverified.
 
 [GNU tar 1.35](https://github.com/brianmayclone/anyos/issues/2435) · Technical check outside the app totals. The Ubuntu 26.04 x86-64 executable with its matching loader and libraries extracted two nested files and a relative symbolic link under LXE. Both files matched byte for byte. With `-xpf`, directories kept mode 0775 and files kept 0664. Package installation was not tested.

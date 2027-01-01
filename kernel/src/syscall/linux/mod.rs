@@ -390,6 +390,7 @@ const LINUX_SYS_TGKILL: u64 = 234;
 const LINUX_SYS_RT_TGSIGQUEUEINFO: u64 = 297;
 const LINUX_SYS_WAITID: u64 = 247;
 const LINUX_SYS_UTIMES: u64 = 235;
+const LINUX_SYS_IOPRIO_GET: u64 = 252;
 const LINUX_SYS_INOTIFY_INIT: u64 = 253;
 const LINUX_SYS_INOTIFY_ADD_WATCH: u64 = 254;
 const LINUX_SYS_INOTIFY_RM_WATCH: u64 = 255;
@@ -865,6 +866,7 @@ fn dispatch_checked(regs: &mut SyscallRegs, time32: bool) -> u64 {
         LINUX_SYS_UTIME => linux_utime(a1, a2),
         LINUX_SYS_STATFS => linux_statfs(a1, a2),
         LINUX_SYS_FSTATFS => linux_fstatfs(a1 as u32, a2),
+        LINUX_SYS_IOPRIO_GET => scheduling::ioprio_get(linux_i32_arg(a1), linux_i32_arg(a2)),
         LINUX_SYS_GETPRIORITY => scheduling::getpriority(a1, linux_i32_arg(a2)),
         LINUX_SYS_SETPRIORITY => linux_setpriority(a1, linux_i32_arg(a2), linux_i32_arg(a3)),
         LINUX_SYS_SCHED_SETPARAM => scheduling::set(linux_i32_arg(a1), None, a2),

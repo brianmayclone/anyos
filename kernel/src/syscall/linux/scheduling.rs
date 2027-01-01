@@ -98,6 +98,18 @@ pub(super) fn interval(pid: i32, dest: u64, time32: bool) -> u64 {
     }
 }
 
+/// LXE has no per-thread I/O priority override. A live Linux task therefore
+/// reports IOPRIO_CLASS_NONE with data zero, independent of CPU nice values.
+pub(super) fn ioprio_get(which: i32, who: i32) -> u64 {
+    match which {
+        1 if who < 0 => linux_err(ESRCH),
+        1 => attributes(who).map_or_else(|error| error, |_| 0),
+        // Process groups and users require aggregation across tasks.
+        2 | 3 => linux_err(ENOSYS),
+        _ => linux_err(EINVAL),
+    }
+}
+
 /// The raw call returns 1 to 40, as a value below 0 would be an error.
 pub(super) fn getpriority(which: u64, who: i32) -> u64 {
     match which {
