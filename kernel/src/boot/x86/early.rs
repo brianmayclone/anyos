@@ -9,6 +9,9 @@ pub(super) fn early_output() {
     let version = option_env!("ANYOS_VERSION").unwrap_or("dev");
     serial_println!("");
     serial_println!("  .anyOS Kernel (x86_64) v{}", version);
+    if let Some(switches) = option_env!("ANYOS_TEST_SWITCHES") {
+        serial_println!("  {}", switches);
+    }
 }
 
 pub(super) fn read_boot_info(boot_info_addr: u64) -> &'static BootInfo {

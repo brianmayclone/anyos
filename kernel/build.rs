@@ -168,6 +168,18 @@ fn build_wlan() {
     println!("cargo:rustc-link-lib=static=anyos_wlan");
 }
 
+/// Switches that no release may have: all but these, so that nobody has to add a new one.
+fn test_switches() -> Vec<String> {
+    const OTHERS: [&str; 8] = [
+        "default", "debug-verbose", "driver-visit", "visit-drivers", "kept-drivers", "signed-drivers", "ps2-synaptics",
+        "smbus-touchpad",
+    ];
+    let name = |(key, _): (String, String)| Some(key.strip_prefix("CARGO_FEATURE_")?.to_lowercase().replace('_', "-"));
+    let mut all: Vec<_> = env::vars().filter_map(name).filter(|n| !OTHERS.contains(&n.as_str())).collect();
+    all.sort();
+    all
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
 
@@ -179,6 +191,12 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ANYOS_VERSION");
     if let Ok(ver) = std::env::var("ANYOS_VERSION") {
         println!("cargo:rustc-env=ANYOS_VERSION={}", ver);
+    }
+
+    // The kernel says it at its start, and scripts/no_test_parts.sh looks for it.
+    let switches = test_switches();
+    if !switches.is_empty() {
+        println!("cargo:rustc-env=ANYOS_TEST_SWITCHES=Kernel only for tests: {}", switches.join(", "));
     }
 
     println!("cargo:rerun-if-env-changed=ANYOS_ASM_OBJECTS");
