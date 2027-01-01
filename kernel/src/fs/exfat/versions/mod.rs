@@ -2,6 +2,7 @@
 use super::*;
 use alloc::collections::VecDeque;
 
+mod copy;
 mod hand_over;
 pub(crate) mod index;
 mod pending;

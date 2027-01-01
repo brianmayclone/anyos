@@ -1530,6 +1530,7 @@ fn insert_detached_open(mut result: DetachedOpenResult) -> Result<FileDescriptor
     }
 
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
+    versions::inside::opened(slot_id, result.size);
     let position = if result.flags.append { result.size } else { 0 };
     let file = OpenFile {
         dos_attrs: result.dos_attrs,
@@ -3963,6 +3964,7 @@ fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend:
     };
     let mut place = None;
     if let Some(held) = &gate {
+        versions::inside::before_write(slot, &plan, held);
         if plan.overwrites() {
             place = held.overwrite();
         } else {
@@ -6486,9 +6488,10 @@ fn resize_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(
     if let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, true)
     {
-        let _gate = extent::gate(path);
+        let gate = extent::gate(path);
         opened.map_or(Ok(()), |opened| opened.check())?;
         extent::settle(path)?;
+        versions::inside::before_cut(&driver, &relative, new_size, &gate);
         // Resolve the current directory entry even after rename. Large
         // zero-fill writes must not hold the global VFS lock.
         let (inode, times) = {

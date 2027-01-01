@@ -5,6 +5,7 @@ use super::*;
 use crate::fs::exfat::versions::{self as store, index::Version, Id, Settings, Usage};
 use crate::fs::permissions::{check_permission, PERM_MODIFY, PERM_READ};
 
+pub(super) mod inside;
 pub(crate) mod scope;
 
 /// Whether the content of this file is worth keeping. `path` is the one on

@@ -260,7 +260,7 @@ impl ExFatFs {
     }
 
     /// Edit the entry set of a name in place, in one directory write.
-    fn edit_entry(
+    pub(super) fn edit_entry(
         &mut self, dir: u32, name: &str, edit: impl FnOnce(&mut [u8]) -> Result<(), FsError>,
     ) -> Result<(), FsError> {
         let mut cur = dir;

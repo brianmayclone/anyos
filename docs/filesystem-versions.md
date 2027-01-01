@@ -43,18 +43,19 @@ is full or has an error: saving goes on as without versions.
 | Change | What happens |
 | --- | --- |
 | Rename over the file, open with truncation, truncate to 0 | Hand over the chain, no copy |
-| Overwrite inside, shorten, up to 4 MiB | Copy the old content once per edit, before the first change |
-| The same for larger files | Delta: only the blocks (64 KiB) about to change, and the old size |
+| Overwrite inside, shorten | Up to 64 MiB: copy the old content before the first change, once while the file is open. Larger: no version |
+| New file that is completed at its beginning | No version: it was empty when it was opened |
 | Replaced while somebody has it open | Up to the limit of `shm` a copy in memory serves the open file, and this is a normal hand-over. A larger one is an object of `.anyos-links`, handed over in `release_objects` after the last close. Lost if the power fails before |
 | Append | No version, the old content is still there |
 | Delete | The history goes too. The trash is a rename and keeps it |
 
-`write_detached` secures the old content while it holds the gate of the file, after `settle_overwriters` and before it gives the gate up for a
-direct overwrite. Chains of swap files (`pinned_swap`, `unwritten`) are never handed over.
+`write_detached` makes the copy while it holds the gate of the file, after `settle_overwriters` and before it gives the gate up for a
+direct overwrite. It copies in parts of 1 MiB and leaves the volume to others between them. No version is given up for it, and without twice the room there is
+no copy. It gets its entry after its data, so it needs no flush and no record: without the entry there is no version. Power loss during the edit itself can
+find the file partly changed and the copy missing, as today. Chains of swap files (`pinned_swap`, `unwritten`) are never handed over.
 
-A copy gets its entry after its data, so it needs no flush: without the entry there is no version. A delta reads the rest from the next newer
-version or the file. As long as it is the newest version, **every** later change of the file adds the blocks it still lacks. OPEN protects all versions that it reads from. It is marked open, durable before the first change, and closed once its blocks are durable. An open delta found at
-mount is discarded with the older deltas that build on it. A version that a delta needs is not thinned out before it.
+There are no deltas: every later change of a file would have to complete all older versions, and one mistake there would damage them without a trace. Large
+files that programs change inside are nearly all databases and disks, which are left out anyway.
 
 Many programs save as: rename `a` to `a~`, create `a`, delete `a~`. For 15 seconds the volume remembers that `a` became `a~`. The history stays with `a~`. Only
 if `a~` is deleted in that time and there is a new `a` **of the same owner**, the old chain becomes a version of `a`, which takes the history over. Two
@@ -116,7 +117,7 @@ the boot volume (FAT) keeps its own backup.
 
 ## Parts and tests
 
-`index.rs` histories in memory, `store.rs` entries, `pending.rs` records, `hand_over.rs` queue and recent names, `copy.rs` and `delta.rs`, `policy.rs` what to keep
+`index.rs` histories in memory, `store.rs` entries, `pending.rs` records, `hand_over.rs` queue, `recent.rs` recent names, `copy.rs` changes inside, `policy.rs` what to keep
 (no kernel types, tested on the host), `thinning.rs` its rounds, `replaced.rs` open files, `reading.rs` open versions, `space.rs` reclaiming, `update.rs` groups. `tests/storage/exfat_versions.rs` runs the exFAT of the
 kernel on the host, on a disk in memory with the passes of the sector cache and the cache of the drive. It loses power at any write and must find: old or new content, every version
 of a change that arrived, no cluster with two owners, no used cluster marked free. The older power-failure tests of the kernel run there as well.

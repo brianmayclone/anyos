@@ -548,3 +548,93 @@ fn saving_goes_on_when_no_version_is_possible() {
     assert_eq!((fs.versions.index.len(), check_clusters(&fs).unwrap()), (0, 0));
     host_disk::detach(id);
 }
+
+/// As the VFS does it before the first change inside a file
+fn copy(fs: &mut ExFatFs, dir: u32, name: &str) -> bool {
+    let (inode, _, size, ..) = fs.lookup_in_dir(dir, name).unwrap();
+    let Some(mut job) = fs.begin_copy(dir, name, inode, size) else { return false };
+    while !fs.copy_part(&mut job).unwrap() {}
+    fs.finish_copy(job).unwrap();
+    true
+}
+
+#[test]
+fn a_change_inside_keeps_a_copy() {
+    let (id, mut fs) = new_volume(3000, 13);
+    let root = fs.root_cluster;
+    // More than one part
+    let old: Vec<u8> = (0..2_500_000u32).map(|i| (i % 251) as u8).collect();
+    create(&mut fs, root, "a", &old, 5);
+    assert!(copy(&mut fs, root, "a"));
+    let (inode, _, size, ..) = fs.lookup_in_dir(root, "a").unwrap();
+    fs.write_file(inode, 1000, &[255; 5000], size).unwrap();
+    assert!(!copy(&mut fs, root, "a"), "the same edit");
+    let (_, version) = fs.versions_of(history(&fs, root, "a"))[0];
+    assert!(read(&fs, encode_inode(version.first, version.contiguous), version.size) == old);
+    // The next ways of saving go on with the same history.
+    wait(100);
+    save_by_rename(&mut fs, root, "a", &content(1, 0), 5);
+    settle(&mut fs);
+    assert_eq!(fs.versions_of(history(&fs, root, "a")).len(), 2);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    // No version is given up to make room for a copy, and none is made then.
+    let fill = (fs.free_clusters - 5) as usize * 4096;
+    create(&mut fs, root, "b", &content(2, 20), 5);
+    create(&mut fs, root, "fill", &vec![1; fill - 16 * 4096], 5);
+    let count = fs.versions.index.len();
+    while fs.free_clusters > 3 { fs.alloc_cluster().unwrap(); }
+    assert!(!copy(&mut fs, root, "b"));
+    assert_eq!(fs.versions.index.len(), count);
+    host_disk::detach(id);
+}
+
+/// The copy is complete or not there, and the volume is valid at any time.
+#[test]
+fn a_copy_is_whole_or_missing_after_a_loss_of_power() {
+    let mut seen = (0, 0);
+    for seed in 1..40u64 {
+        let (id, mut fs) = new_volume(1500, seed);
+        let root = fs.root_cluster;
+        for file in 0..3 { create(&mut fs, root, &format!("f{file}"), &content(file, 0), 5); }
+        settle(&mut fs);
+        disk(id).as_mut().unwrap().cut_every = 3;
+        for number in 1..4 {
+            wait(70);
+            for file in 0..3 {
+                let name = format!("f{file}");
+                assert!(copy(&mut fs, root, &name));
+                let (inode, _, size, ..) = fs.lookup_in_dir(root, &name).unwrap();
+                // Of the same size, so that it stays one change inside
+                let mut data = content(file, number);
+                data.resize(size as usize, 0);
+                fs.write_file(inode, 0, &data, size).unwrap();
+            }
+            if seed % 2 == 0 { host_disk::pass(id); } else { fs.link_barrier().unwrap(); }
+        }
+        drop(fs);
+        let cuts = std::mem::take(&mut disk(id).as_mut().unwrap().cuts);
+        host_disk::detach(id);
+        for (at, (_, image)) in cuts.into_iter().enumerate() {
+            let id = host_disk::attach(image, at as u64 + 1);
+            let mut fs = mount(id);
+            for round in 0..2 {
+                check_clusters(&fs).unwrap_or_else(|e| panic!("seed {seed}, cut {at}, round {round}: {e}"));
+                for file in 0..3 {
+                    for (_, version) in fs.versions_of(history(&fs, root, &format!("f{file}"))) {
+                        let data = read(&fs, encode_inode(version.first, version.contiguous), version.size);
+                        let number = u32::from_le_bytes(data[4..8].try_into().unwrap());
+                        let mut whole = content(file, number);
+                        whole.resize(data.len(), 0);
+                        assert!(data == whole, "seed {seed}, cut {at}: version of f{file} is mixed");
+                        seen.0 += 1;
+                    }
+                }
+                settle(&mut fs);
+            }
+            seen.1 += 1;
+            host_disk::detach(id);
+        }
+    }
+    println!("{} whole copies after {} losses of power", seen.0, seen.1);
+    assert!(seen.0 > 100 && seen.1 > 100);
+}
