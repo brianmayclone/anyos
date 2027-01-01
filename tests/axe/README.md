@@ -1021,6 +1021,15 @@ its local URL to this file.
 | app1.apk | io.github.dlbeswick.kreuungching | 1.19 | f92585044655 | WebView error for `https://localhost/index.html` |
 | app2.apk | com.orgzlyrevived | 1.26.0 | 784dbc823a0a | What's New dialog |
 
+In a separate offline test with UID 1000 on the same base, we installed
+Orgzly Revived 1.26.0 with a development AXE Java archive and WebView
+service. Dismiss **What's New**, close the navigation drawer and choose
+**+** in **Notebooks**. Enter `sample`, confirm, open that notebook and
+choose **+**. Enter `example` in **Title** and press Enter. The notebook
+listed `example` and showed **Note created**. The app closed with status 0.
+The subsequent WebView test in this guest failed during service startup.
+The Orgzly check only covered the notebook and note list.
+
 ## Android archive decoding (#3159)
 
 Run the host checks with Rust and the `xz` command on PATH. The optional
