@@ -149,4 +149,5 @@ fn unrepresentable_new_shape_warns_before_saving() {
     let free = Shape { kind: Kind::Form(Outline::Free(Rc::new(vec![]))), ..Shape::default() };
     deck.add(0, Slide { shapes: vec![Rc::new(free)], ..Slide::default() });
     assert!(losses(&deck).contains(&Loss::Shapes));
+    assert!(matches!(write(&deck, None), Err(Error::Damaged)));
 }

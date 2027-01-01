@@ -15,9 +15,10 @@ For edits and for exports without an origin, show `losses(&deck)` **before**
 writing. Give the user a way to cancel or save a separate copy. The writer
 rebuilds the package. Every imported deck carries a conservative warning about
 formatting, extensions and embedded objects. A rebuilt file omits macros,
-external links, animations, custom extensions and unsupported objects such as
-tables, groups and charts. Custom paths become rectangles. Fields keep their
-visible text. Picture bullets, marker sizes, custom numbering, effects, advanced paragraph formatting and
+text-run links, animations, custom extensions and unsupported objects such as
+tables and charts. Unsupported fields keep their visible text. Arc commands
+and custom geometry formulas can cause an entire subpath to be omitted.
+Picture bullets, marker sizes, custom numbering, complex effects, paragraph formatting and
 some theme transforms can change. Keep the original file on any write error.
 The writer checks that the reader accepts the new bytes before returning them.
 
@@ -31,6 +32,12 @@ The writer checks that the reader accepts the new bytes before returning them.
 - Paragraphs and levels retain character bullets, decimal numbering, upper
   and lower case letters and Roman numerals, marker fonts and colours. Explicit
   indents override the list defaults. An explicit no-bullet overrides inheritance.
+- Groups preserve child coordinates, nesting up to 16 groups deep, slide-local
+  shape IDs unique across the tree, picture relationships and external shape
+  hyperlinks. Links are stored as data and never followed by the library.
+- Outer shadows and explicit shadow suppression, dash patterns, end markers,
+  line and cubic paths, slide numbers and date fields round-trip. Quadratic
+  paths convert to cubic curves. Gradient strokes use the first stop.
 - Embedded PNG, JPEG, GIF, BMP, EMF and WMF data pass through without rendering.
   The output only includes referenced media. An unsupported image format in
   use fails the export.
@@ -48,3 +55,9 @@ Two synthetic Impress presentations with opposite slide order retained Unicode
 text, notes, slide size, shape colour and PNG pixels. Positions and dimensions
 were within 0.01 mm. These checks cover file exchange on the host. A guest
 editor session and Microsoft PowerPoint rendering need separate checks.
+
+
+Use `tools/slides-sample` to compare the rendered templates before and after
+a rebuild. The six template sheets matched byte for byte in the host renderer.
+The separate shape gallery had no channel differences above the sample
+threshold of 24. This compares the two renders within the same engine.

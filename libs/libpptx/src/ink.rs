@@ -231,4 +231,48 @@ mod tests {
         g.turn = None;
         roundtrip(Fill::Gradient(g));
     }
+
+    #[test]
+    fn template_gradients_and_rules_survive_export() {
+        use libslides::{templates, Deck, Line};
+
+        fn paints(deck: &Deck) -> (Vec<Gradient>, Vec<Line>) {
+            let mut gradients = Vec::new();
+            let mut rules = Vec::new();
+            let mut paint = |f: &Fill| {
+                if let Fill::Gradient(g) = f {
+                    gradients.push(g.clone());
+                }
+            };
+            for master in &deck.masters {
+                paint(&master.ground);
+                for layout in &master.layouts {
+                    if let Some(bg) = &layout.ground {
+                        paint(bg);
+                    }
+                }
+                for shape in master.shapes.iter().chain(master.layouts.iter().flat_map(|l| &l.shapes)) {
+                    if let Some(fill) = &shape.fill {
+                        paint(fill);
+                    }
+                    if let Some(line) = &shape.line {
+                        rules.push(line.clone());
+                    }
+                }
+            }
+            (gradients, rules)
+        }
+
+        let (mut gradients, mut rules) = (0, 0);
+        for n in 0..templates::NAMES.len() {
+            let deck = templates::deck(n);
+            let expected = paints(&deck);
+            gradients += expected.0.len();
+            rules += expected.1.len();
+            let bytes = crate::write(&deck, None).unwrap();
+            let reopened = crate::read(&bytes).unwrap().0;
+            assert_eq!(paints(&reopened), expected, "{}", templates::NAMES[n]);
+        }
+        assert!(gradients > 0 && rules > 0);
+    }
 }

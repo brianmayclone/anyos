@@ -8,3 +8,4 @@ description = "Read and write PowerPoint presentations"
 libopc = { path = "../libopc" }
 libdocument = { path = "../libdocument" }
 libslides = { path = "../libslides" }
+libpdfwrite = { path = "../libpdfwrite" }

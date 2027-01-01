@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! DrawingML shape properties. Missing values inherit from the layout and master.
-use crate::{ink, text, FORMAT};
+use crate::{text, FORMAT};
 use alloc::{rc::Rc, vec::Vec};
 use libopc::{
     xml::{Reader, Tag},
     Error,
 };
-use libslides::{Dash, Fill, Kept, Kind, Line, Outline, Place, Role, RoleKind, Shape, Tip};
+use libslides::{Kept, Kind, Outline, Place, Role, RoleKind, Shape, DEEPEST};
 
 pub const ROLES: &[(RoleKind, &str)] = &[
     (RoleKind::Title, "title"),
@@ -58,6 +58,7 @@ fn properties(
     r: &mut Reader,
     s: &mut Shape,
     outline: &mut Outline,
+    inner: &mut libdocument::layout::Rect,
     images: &alloc::collections::BTreeMap<alloc::string::String, usize>,
 ) -> Result<(), Error> {
     r.children::<Error>(|r, t| {
@@ -76,6 +77,14 @@ fn properties(
                             p.area.x = coord("x");
                             p.area.y = coord("y");
                         }
+                        ("a", "chOff") => {
+                            inner.x = coord("x");
+                            inner.y = coord("y");
+                        }
+                        ("a", "chExt") => {
+                            inner.w = coord("cx").max(0);
+                            inner.h = coord("cy").max(0);
+                        }
                         ("a", "ext") => {
                             p.area.w = coord("cx").max(0);
                             p.area.h = coord("cy").max(0);
@@ -87,47 +96,9 @@ fn properties(
                 s.place = Some(p);
             }
             ("a", "prstGeom") => *outline = geometry(r, &t)?,
-            ("a", "ln") => {
-                let mut line = Line { round: t.attr("", "cap") == Some("rnd"), ..Line::default() };
-                if t.attr("", "w").is_some() {
-                    line.width = i64::from(number::<u32>(&t, "w"));
-                }
-                r.children::<Error>(|r, t| {
-                    match t.key() {
-                        ("a", "round") => line.round = true,
-                        ("a", "prstDash") => {
-                            line.dash = match t.attr("", "val") {
-                                Some("dot" | "sysDot") => Dash::Dots,
-                                Some("dash" | "sysDash") => Dash::Dashes,
-                                Some("lgDash") => Dash::Long,
-                                Some("dashDot" | "sysDashDot") => Dash::DashDot,
-                                _ => Dash::Solid,
-                            }
-                        }
-                        ("a", end @ ("headEnd" | "tailEnd")) => {
-                            let tip = match t.attr("", "type") {
-                                Some("triangle") => Tip::Triangle,
-                                Some("arrow") => Tip::Arrow,
-                                Some("stealth") => Tip::Stealth,
-                                Some("diamond") => Tip::Diamond,
-                                Some("oval") => Tip::Circle,
-                                _ => Tip::None,
-                            };
-                            if end == "headEnd" {
-                                line.start = tip;
-                            } else {
-                                line.end = tip;
-                            }
-                        }
-                        _ => {}
-                    }
-                    if let Some(Fill::Even(c)) = ink::read(r, &t)? {
-                        line.ink = Some(c);
-                    }
-                    Ok(())
-                })?;
-                s.line = Some(line);
-            }
+            ("a", "custGeom") => *outline = crate::geometry::read(r, s.place.as_ref())?,
+            ("a", "effectLst") => s.shadow = Some(crate::effects::read(r)?),
+            ("a", "ln") => s.line = Some(crate::line::read(r, &t)?),
             _ => {
                 if let Some(fill) = crate::images::read(r, &t, images)? {
                     s.fill = Some(fill);
@@ -142,26 +113,38 @@ pub fn parse(
     r: &mut Reader,
     kind: &str,
     images: &alloc::collections::BTreeMap<alloc::string::String, usize>,
+    links: &alloc::collections::BTreeMap<alloc::string::String, Rc<str>>,
     lists: &mut libdocument::list::Lists,
+    count: &mut usize,
+    depth: usize,
 ) -> Result<Shape, Error> {
+    *count = count.checked_sub(1).ok_or(Error::TooLarge)?;
+    let mut children = Vec::new();
+    let mut inner = Default::default();
     let mut s = Shape::default();
     let mut outline = Outline::default();
     let mut image = None;
     let mut crop = [0; 4];
-    if !matches!(kind, "pic" | "sp" | "cxnSp") {
+    if (kind == "grpSp" && depth >= DEEPEST) || !matches!(kind, "grpSp" | "pic" | "sp" | "cxnSp") {
         s.kind = Kind::Other { picture: None };
         s.kept = Some(Rc::new(Kept { format: FORMAT, label: kind.into(), data: r.capture()?.into_bytes() }));
         return Ok(s);
     }
     r.children::<Error>(|r, t| {
         match t.key() {
-            ("p", "nvSpPr" | "nvPicPr" | "nvCxnSpPr") => r.children::<Error>(|r, t| {
+            ("p", "nvGrpSpPr" | "nvSpPr" | "nvPicPr" | "nvCxnSpPr") => r.children::<Error>(|r, t| {
                 match t.key() {
                     ("p", "cNvPr") => {
                         s.name = t.attr("", "name").unwrap_or("").into();
                         s.about = t.attr("", "descr").unwrap_or("").into();
                         s.id = number(&t, "id");
                         s.hidden = yes(&t, "hidden");
+                        r.children::<Error>(|_, t| {
+                            if t.key() == ("a", "hlinkClick") {
+                                s.link = t.attr("r", "id").and_then(|id| links.get(id)).cloned();
+                            }
+                            Ok(())
+                        })?;
                     }
                     ("p", "nvPr") => r.children::<Error>(|_, t| {
                         if t.key() == ("p", "ph") {
@@ -185,13 +168,17 @@ pub fn parse(
                 }
                 Ok(())
             })?,
-            ("p", "spPr") => properties(r, &mut s, &mut outline, images)?,
+            ("p", "spPr" | "grpSpPr") => properties(r, &mut s, &mut outline, &mut inner, images)?,
+            ("p", name) if kind == "grpSp" && name != "extLst" => {
+                children.push(Rc::new(parse(r, name, images, links, lists, count, depth + 1)?));
+            }
             ("p", "txBody") => s.text = Some(text::read(r, lists)?),
             _ => {}
         }
         Ok(())
     })?;
     s.kind = match kind {
+        "grpSp" => Kind::Group { inner, shapes: children },
         "pic" => {
             if let Some(media) = image {
                 Kind::Picture { media, crop, outline }

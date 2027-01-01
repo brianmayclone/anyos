@@ -4,7 +4,8 @@
 use alloc::{format, rc::Rc, string::ToString};
 use libdocument::list::Lists;
 use libdocument::{
-    length, Align, Block, Letters, LineHeight, Para, Paragraph, Shift, Span, StyleId, Underline, LINE_BREAK,
+    length, Align, Block, Field, FieldKind, Letters, LineHeight, Object, Para, Paragraph, Shift, Span, StyleId,
+    Underline, LINE_BREAK, OBJECT,
 };
 use libopc::{
     xml::{Reader, Tag, Writer},
@@ -132,6 +133,27 @@ fn props(
     Ok(())
 }
 
+// Keep the DrawingML date variant as the pattern. A cached label alone
+// cannot tell which of the locale-specific formats the author chose.
+fn date_type(name: &str) -> bool {
+    matches!(
+        name.strip_prefix("datetime"),
+        Some("" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13")
+    )
+}
+
+fn field_type(kind: &FieldKind) -> Option<&str> {
+    match kind {
+        FieldKind::PageNumber => Some("slidenum"),
+        FieldKind::Date(name) if date_type(name) => Some(name),
+        _ => None,
+    }
+}
+
+pub(crate) fn supported(object: &Object) -> bool {
+    matches!(object, Object::Field(field) if field_type(&field.kind).is_some())
+}
+
 fn paragraph(r: &mut Reader, remaining: &mut usize, lists: &mut Lists) -> Result<Paragraph, Error> {
     let mut p = Paragraph::default();
     let mut defaults = Letters::default();
@@ -146,12 +168,20 @@ fn paragraph(r: &mut Reader, remaining: &mut usize, lists: &mut Lists) -> Result
             ("a", kind @ ("r" | "fld" | "br")) => {
                 *remaining = remaining.checked_sub(1).ok_or(Error::TooLarge)?;
                 let mut span = Span { own: Rc::new(defaults.clone()), ..Default::default() };
+                let mut field = match (kind, t.attr("", "type")) {
+                    ("fld", Some("slidenum")) => Some(FieldKind::PageNumber),
+                    ("fld", Some(name)) if date_type(name) => Some(FieldKind::Date(name.into())),
+                    _ => None,
+                }
+                .map(|kind| Field { kind, shown: Default::default() });
                 r.children::<Error>(|r, t| {
                     match t.key() {
                         ("a", "rPr") => Rc::make_mut(&mut span.own).put(&letters(r, &t)?),
                         ("a", "t") => {
                             let s = r.text()?;
-                            if s.contains(['\n', '\r']) {
+                            if let Some(f) = &mut field {
+                                f.shown.push_str(&s);
+                            } else if s.contains(['\n', '\r']) {
                                 p.push(&s.replace("\r\n", "\n").replace(['\n', '\r'], "\u{2028}"), span.clone());
                             } else {
                                 p.push(&s, span.clone());
@@ -161,7 +191,9 @@ fn paragraph(r: &mut Reader, remaining: &mut usize, lists: &mut Lists) -> Result
                     }
                     Ok(())
                 })?;
-                if kind == "br" {
+                if let Some(f) = field {
+                    p.push_object(Object::Field(f), span);
+                } else if kind == "br" {
                     p.push("\u{2028}", span);
                 }
             }
@@ -339,6 +371,12 @@ fn write_props(w: &mut Writer, p: &Para, lists: &Lists) {
             first = first.or((l.first != base.first).then_some(l.first));
         }
     }
+    // DrawingML stores list indents on the paragraph. Cancelling an
+    // inherited marker also cancels its hanging indent unless overridden.
+    if p.item == Some(None) {
+        left = left.or(Some(0));
+        first = first.or(Some(0));
+    }
     for (key, n, min) in [("marL", left, 0), ("marR", p.right, 0), ("indent", first, -51206400)] {
         if let Some(v) = n {
             numeric(w, key, v.clamp(min, 51206400));
@@ -367,7 +405,25 @@ fn write_props(w: &mut Writer, p: &Para, lists: &Lists) {
     crate::bullet::write(w, p, lists);
 }
 
-fn write_paragraph(w: &mut Writer, p: &Paragraph, lists: &Lists) {
+fn write_run(w: &mut Writer, letters: &Letters, text: &str) {
+    for (i, s) in text.split(LINE_BREAK).enumerate() {
+        if i > 0 {
+            w.start("a:br");
+            write_letters(w, "a:rPr", letters);
+            w.end();
+        }
+        if !s.is_empty() {
+            w.start("a:r");
+            write_letters(w, "a:rPr", letters);
+            w.start("a:t");
+            w.text(s);
+            w.end();
+            w.end();
+        }
+    }
+}
+
+fn write_paragraph(w: &mut Writer, p: &Paragraph, lists: &Lists, shape: usize, sequence: &mut usize) {
     w.start("a:p");
     if p.style.is_some() || !p.own.is_empty() {
         w.start("a:pPr");
@@ -377,22 +433,28 @@ fn write_paragraph(w: &mut Writer, p: &Paragraph, lists: &Lists) {
         write_props(w, &p.own, lists);
         w.end();
     }
+    let mut objects = p.objects().iter();
     for (range, span) in p.runs() {
-        for (i, s) in p.text()[range].split(LINE_BREAK).enumerate() {
-            if i > 0 {
-                w.start("a:br");
-                write_letters(w, "a:rPr", &span.own);
-                w.end();
+        let mut pieces = p.text()[range].split(OBJECT);
+        write_run(w, &span.own, pieces.next().unwrap_or_default());
+        for after in pieces {
+            if let Some(Object::Field(field)) = objects.next() {
+                if let Some(name) = field_type(&field.kind) {
+                    // Stable ids for fields in different shapes and paragraphs of this part.
+                    *sequence += 1;
+                    w.start("a:fld");
+                    w.attr("id", &format!("{{{shape:08X}-F1E1-4000-8000-{:012X}}}", *sequence));
+                    w.attr("type", name);
+                    write_letters(w, "a:rPr", &span.own);
+                    w.start("a:t");
+                    w.text(&field.shown);
+                    w.end();
+                    w.end();
+                } else {
+                    write_run(w, &span.own, &field.shown);
+                }
             }
-            if s.is_empty() {
-                continue;
-            }
-            w.start("a:r");
-            write_letters(w, "a:rPr", &span.own);
-            w.start("a:t");
-            w.text(s);
-            w.end();
-            w.end();
+            write_run(w, &span.own, after);
         }
     }
     write_letters(w, "a:endParaRPr", &p.mark);
@@ -414,6 +476,11 @@ pub fn write_levels(w: &mut Writer, tag: &str, levels: &Levels, lists: &Lists) {
 }
 
 pub fn write(w: &mut Writer, t: &Text, lists: &Lists) {
+    write_shape(w, t, lists, 2);
+}
+
+pub fn write_shape(w: &mut Writer, t: &Text, lists: &Lists, shape: usize) {
+    let mut sequence = 0;
     w.start("p:txBody");
     w.start("a:bodyPr");
     if let Some(insets) = t.inset {
@@ -451,7 +518,7 @@ pub fn write(w: &mut Writer, t: &Text, lists: &Lists) {
     let mut any = false;
     for block in &t.blocks {
         if let Block::Paragraph(p) = block {
-            write_paragraph(w, p, lists);
+            write_paragraph(w, p, lists, shape, &mut sequence);
             any = true;
         }
     }
@@ -523,6 +590,46 @@ mod tests {
         assert_eq!(p.spans()[1].own.bold, Some(false));
         assert_eq!(p.spans()[1].own.colour, Some(libdocument::Colour::Rgb(0x2a7011)));
         assert_eq!(roundtrip(&text), text);
+    }
+
+    #[test]
+    fn slide_number_and_date_remain_fields_between_runs() {
+        let text = parse(
+            r#"<p:txBody xmlns:p="slide" xmlns:a="drawing">
+            <a:p><a:r><a:t>Ω</a:t></a:r><a:fld type="slidenum"><a:t>7</a:t></a:fld>
+            <a:br/><a:fld type="datetime13"><a:rPr b="1"/><a:t>1 &amp; 2</a:t></a:fld>
+            <a:r><a:t>!</a:t></a:r></a:p><a:p><a:fld type="datetime"/></a:p></p:txBody>"#,
+        );
+        let Block::Paragraph(p) = &text.blocks[0] else { panic!() };
+        assert_eq!(p.text(), "Ω\u{fffc}\u{2028}\u{fffc}!");
+        assert_eq!(
+            p.objects(),
+            &[
+                Object::Field(Field { kind: FieldKind::PageNumber, shown: "7".into() }),
+                Object::Field(Field { kind: FieldKind::Date("datetime13".into()), shown: "1 & 2".into() }),
+            ]
+        );
+        assert_eq!(p.spans()[1].own.bold, Some(true));
+        let Block::Paragraph(empty) = &text.blocks[1] else { panic!() };
+        assert_eq!(empty.objects().len(), 1);
+        assert!(supported(&empty.objects()[0]));
+        assert_eq!(roundtrip(&text), text);
+    }
+
+    #[test]
+    fn template_number_keeps_its_empty_cache() {
+        let deck = libslides::templates::deck(0);
+        let master = &deck.masters[0];
+        let number = master
+            .shapes
+            .iter()
+            .chain(master.layouts.iter().flat_map(|l| &l.shapes))
+            .find(|s| s.role.is_some_and(|r| r.kind == libslides::RoleKind::Number))
+            .unwrap();
+        let text = number.text.as_ref().unwrap();
+        let exported = roundtrip(text);
+        let Block::Paragraph(p) = &exported.blocks[0] else { panic!() };
+        assert_eq!(p.objects(), &[Object::Field(Field { kind: FieldKind::PageNumber, shown: String::new() })]);
     }
 
     #[test]

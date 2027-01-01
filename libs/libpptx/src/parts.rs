@@ -23,7 +23,12 @@ impl Load<'_> {
             return Err(Error::Damaged);
         }
         let mut images = BTreeMap::new();
+        let mut links = BTreeMap::new();
         for rel in self.p.relationships(name)? {
+            if rel.external && rel.kind == "hyperlink" {
+                links.insert(rel.id, Rc::from(rel.target));
+                continue;
+            }
             if rel.external || rel.kind != "image" {
                 continue;
             }
@@ -40,8 +45,8 @@ impl Load<'_> {
             };
             images.insert(rel.id, id);
         }
-        let sheet = slide::parse(&self.p.read(name)?, kind, &images, &mut self.deck.lists)?;
-        self.remaining = self.remaining.checked_sub(sheet.shapes.len()).ok_or(Error::TooLarge)?;
+        let sheet =
+            slide::parse(&self.p.read(name)?, kind, &images, &links, &mut self.deck.lists, &mut self.remaining)?;
         Ok(sheet)
     }
 }

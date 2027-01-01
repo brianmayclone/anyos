@@ -6,9 +6,12 @@
 extern crate alloc;
 mod bullet;
 mod drawing;
+mod effects;
 mod emit;
+mod geometry;
 mod images;
 mod ink;
+mod line;
 mod master;
 mod package;
 mod parts;
@@ -65,7 +68,9 @@ pub fn losses(deck: &Deck) -> Vec<Loss> {
     };
     let incomplete = |blocks: &[Block]| {
         blocks.iter().any(|b| match b {
-            Block::Paragraph(p) => !p.objects().is_empty(),
+            Block::Paragraph(p) => {
+                p.objects().iter().any(|o| !text::supported(o)) || p.runs().any(|(_, s)| s.link.is_some())
+            }
             _ => true,
         })
     };
@@ -93,20 +98,21 @@ pub fn losses(deck: &Deck) -> Vec<Loss> {
         .flat_map(|s| &s.shapes)
         .chain(deck.masters.iter().flat_map(|m| m.shapes.iter().chain(m.layouts.iter().flat_map(|l| &l.shapes))))
     {
-        if !matches!(shape.kind, Kind::Picture { .. } | Kind::Form(_) | Kind::Line(_))
-            || matches!(
-                shape.kind,
-                Kind::Picture { outline: Outline::Free(_), .. }
-                    | Kind::Line(Outline::Free(_))
-                    | Kind::Form(Outline::Free(_))
-            )
-            || shape.text.as_ref().is_some_and(|t| !matches!(shape.kind, Kind::Form(_)) || incomplete(&t.blocks))
-            || shape.kept.is_some()
-            || shape.shadow.is_some()
-            || shape.link.is_some()
-        {
-            add(Loss::Shapes);
-        }
+        shape.each(&mut |shape| {
+            let unsupported = match &shape.kind {
+                Kind::Picture { outline, .. } | Kind::Line(outline) | Kind::Form(outline) => {
+                    matches!(outline,Outline::Free(v) if !geometry::valid(v))
+                }
+                Kind::Group { .. } => shape.line.is_some(),
+                _ => true,
+            };
+            if unsupported
+                || shape.text.as_ref().is_some_and(|t| !matches!(shape.kind, Kind::Form(_)) || incomplete(&t.blocks))
+                || shape.kept.is_some()
+            {
+                add(Loss::Shapes);
+            }
+        });
     }
     list
 }

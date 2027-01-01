@@ -32,10 +32,24 @@ fn template_lists_follow_the_master_through_every_layout() {
             let slide = templates::slide(&d, LayoutId { master: 0, layout });
             d.add(d.slides.len(), slide);
         }
+        assert!(libpptx::losses(&d).is_empty(), "{}", templates::NAMES[n]);
         let expected = markers(&d);
         assert!(expected.iter().any(|m| m.3 == "•"));
         assert!(expected.iter().any(|m| m.3 == "–"));
         let (opened, _) = libpptx::read(&libpptx::write(&d, None).unwrap()).unwrap();
+        for (src, dst) in d.slides.iter().zip(&opened.slides) {
+            for (a, b) in src.shapes.iter().zip(&dst.shapes) {
+                let old = d.whole(Sheet::Slide(src), a);
+                let new = opened.whole(Sheet::Slide(dst), b);
+                for (x, y) in old.levels.iter().zip(&new.levels) {
+                    if x.para.item == Some(None) {
+                        assert_eq!(y.para.item, Some(None));
+                        assert_eq!(x.para.left.unwrap_or(0), y.para.left.unwrap_or(0));
+                        assert_eq!(x.para.first.unwrap_or(0), y.para.first.unwrap_or(0));
+                    }
+                }
+            }
+        }
         assert_eq!(markers(&opened), expected, "{}", templates::NAMES[n]);
     }
 }

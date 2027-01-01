@@ -5,7 +5,7 @@ use libopc::{
     xml::{self, Reader, Writer},
     Builder, Error,
 };
-use libslides::{Fill, Kind, LayoutKind, Shape};
+use libslides::{Fill, LayoutKind, Shape};
 
 pub const KINDS: &[(LayoutKind, &str)] = &[
     (LayoutKind::Title, "title"),
@@ -33,7 +33,9 @@ pub fn parse(
     bytes: &[u8],
     kind: &str,
     images: &BTreeMap<String, usize>,
+    links: &BTreeMap<String, Rc<str>>,
     lists: &mut libdocument::list::Lists,
+    remaining: &mut usize,
 ) -> Result<Contents, Error> {
     let text = xml::decode(bytes)?;
     let mut r = Reader::new(&text, package::NAMES);
@@ -47,6 +49,8 @@ pub fn parse(
         kind: KINDS.iter().find(|(_, s)| Some(*s) == root.attr("", "type")).map_or(LayoutKind::Other, |v| v.0),
         ..Contents::default()
     };
+    let mut count = (*remaining).min(10000);
+    let initial = count;
     let mut found = false;
     r.children::<Error>(|r, t| {
         if t.key() == ("p", "txStyles") {
@@ -89,7 +93,15 @@ pub fn parse(
                             if content.shapes.len() >= 10000 {
                                 return Err(Error::TooLarge);
                             }
-                            content.shapes.push(Rc::new(drawing::parse(r, t.key().1, images, lists)?));
+                            content.shapes.push(Rc::new(drawing::parse(
+                                r,
+                                t.key().1,
+                                images,
+                                links,
+                                lists,
+                                &mut count,
+                                0,
+                            )?));
                         }
                         Ok(())
                     })?;
@@ -107,6 +119,7 @@ pub fn parse(
             return Err(Error::Damaged);
         }
     }
+    *remaining -= initial - count;
     Ok(content)
 }
 
@@ -135,10 +148,9 @@ pub fn emit(
         w.end();
     }
     package::tree(w);
-    for (i, s) in shapes.iter().enumerate() {
-        let id = if let Kind::Picture { media: id, .. } = s.kind { Some(media.link(b, part, id)?) } else { None };
-        let fill = if let Some(f) = &s.fill { media.fill_link(b, part, f)? } else { None };
-        emit::shape(w, s, i + 2, id.as_deref(), fill.as_deref(), lists);
+    let mut tree = emit::Tree { b, part, media, lists, next: 2 };
+    for s in shapes {
+        tree.shape(w, s, 0)?;
     }
     w.end();
     w.end();
