@@ -94,18 +94,21 @@ fn in_use(owner: u32) -> bool {
 pub fn offer() -> bool {
     let Some(folder) = folder() else { return false };
     let Ok(all) = fs::read_dir(&folder) else { return false };
-    let left = all.filter_map(|item| item.name.strip_suffix(".pptx").and_then(|n| n.parse::<u32>().ok())).find(|owner| !in_use(*owner));
-    let Some(owner) = left else { return false };
+    // A copy that cannot be read stays where it is, somebody may still rescue it.
+    let found = all
+        .filter_map(|item| item.name.strip_suffix(".pptx").and_then(|n| n.parse::<u32>().ok()))
+        .filter(|owner| !in_use(*owner))
+        .find_map(|owner| {
+            let data = fs::read_to_vec(&format!("{folder}/{owner}.pptx")).ok()?;
+            let (deck, _) = libpptx::read(&data).ok()?;
+            (!deck.slides.is_empty()).then_some((owner, deck))
+        });
+    let Some((owner, deck)) = found else { return false };
     let stem = format!("{folder}/{owner}");
     let (copy, note) = (format!("{stem}.pptx"), format!("{stem}.path"));
-    let known = fs::read_to_vec(&copy).ok().and_then(|data| libpptx::read(&data).ok()).filter(|k| !k.0.slides.is_empty());
     let forget = move || {
         fs::unlink(&copy);
         fs::unlink(&note);
-    };
-    let Some((deck, _)) = known else {
-        forget();
-        return false;
     };
     let path = fs::read_to_vec(&format!("{stem}.path")).ok().and_then(|p| String::from_utf8(p).ok()).unwrap_or_default();
     let name = if path.is_empty() { String::from(t("Untitled")) } else { String::from(anyos_std::path::basename(&path)) };
