@@ -8,6 +8,7 @@
 //! QEMU: `-vga virtio` (virtio-vga with VGA BIOS compat) or `-device virtio-gpu-pci`.
 
 mod grid;
+mod scanout;
 mod venus;
 use super::GpuDriver;
 use crate::drivers::pci::PciDevice;
@@ -503,7 +504,7 @@ pub struct VirtioGpu {
     edid_capable: bool,
 
     // Monitor detection: per-scanout display info cached from GET_DISPLAY_INFO
-    display_infos: Vec<(u32, u32, bool)>, // (width, height, enabled) per scanout
+    display_infos: Vec<scanout::Scanout>,
     enabled_scanout_count: u32,
 
     // 3D (virgl) state
@@ -862,13 +863,12 @@ impl VirtioGpu {
             return;
         }
         let resp = unsafe { &*(self.resp_buf_ptr() as *const RespDisplayInfo) };
-        self.display_infos.clear();
+        self.display_infos
+            .resize(resp.pmodes.len(), scanout::Scanout::default());
         self.enabled_scanout_count = 0;
-        for i in 0..16 {
-            let d = &resp.pmodes[i];
-            let enabled = d.enabled != 0 && d.r_width > 0 && d.r_height > 0;
-            self.display_infos.push((d.r_width, d.r_height, enabled));
-            if enabled {
+        for (state, d) in self.display_infos.iter_mut().zip(&resp.pmodes) {
+            state.update(d.r_width, d.r_height, d.enabled != 0);
+            if matches!(state.mode(), Some((_, _, true))) {
                 self.enabled_scanout_count += 1;
             }
         }
@@ -2536,7 +2536,7 @@ impl GpuDriver for VirtioGpu {
     }
 
     fn display_info(&self, output: u32) -> Option<(u32, u32, bool)> {
-        self.display_infos.get(output as usize).copied()
+        self.display_infos.get(output as usize)?.mode()
     }
 
     fn refresh_display_info(&mut self) {
@@ -2793,17 +2793,12 @@ impl GpuDriver for VirtioGpu {
             return None;
         }
         let mut info = OutputInfo::placeholder(output_id);
-        // From cached GET_DISPLAY_INFO. Note: virtio-gpu reports `enabled=0`
-        // for scanouts that have no resource attached yet, even when EDID
-        // is valid and a host monitor is logically attached. Treat "has a
-        // non-zero preferred mode" as the canonical "connected" signal so
-        // user-space layout code (init_secondary_outputs, displayd) sees
-        // the output before it has been activated for the first time.
-        if let Some((w, h, _enabled)) = self.display_infos.get(output_id as usize).copied() {
-            if w > 0 && h > 0 {
-                info.preferred_mode = Some(OutputMode::new(w, h));
-                info.connected = true;
-            }
+        let edid = self.cmd_get_edid(output_id);
+        let state = self.display_infos.get(output_id as usize)
+            .copied().unwrap_or_default();
+        if let Some((w, h)) = state.preferred(edid.as_ref()) {
+            info.preferred_mode = Some(OutputMode::new(w, h));
+            info.connected = true;
         }
         // Current mode (own state, more authoritative than the cached
         // GET_DISPLAY_INFO which may be stale after a mode change).
@@ -2849,7 +2844,7 @@ impl GpuDriver for VirtioGpu {
             }
         }
         // EDID-derived metadata (manufacturer, physical size, hash).
-        if let Some(edid) = self.cmd_get_edid(output_id) {
+        if let Some(edid) = edid {
             info.edid_hash = crate::drivers::gpu::output::edid_hash(&edid);
             let raw = ((edid[8] as u16) << 8) | (edid[9] as u16);
             info.manufacturer[0] = b'A' + (((raw >> 10) & 0x1F) as u8).saturating_sub(1);
@@ -2857,22 +2852,6 @@ impl GpuDriver for VirtioGpu {
             info.manufacturer[2] = b'A' + ((raw & 0x1F) as u8).saturating_sub(1);
             info.manufacturer[3] = 0;
             info.physical_mm = ((edid[21] as u16) * 10, (edid[22] as u16) * 10);
-
-            // Parse EDID detailed timing #1 (bytes 54..71) as a fallback
-            // preferred_mode source. virtio-gpu reports r_width = 0 for
-            // scanouts that have no host-side resource attached yet, even
-            // when EDID is fully populated and the host monitor would
-            // happily run the timing — without this fallback secondary
-            // outputs look "disconnected" to user-space layout code on
-            // the very first cold boot.
-            if info.preferred_mode.is_none() {
-                let h_active = (edid[56] as u32) | (((edid[58] as u32) >> 4) << 8);
-                let v_active = (edid[59] as u32) | (((edid[61] as u32) >> 4) << 8);
-                if h_active >= 640 && v_active >= 480 {
-                    info.preferred_mode = Some(OutputMode::new(h_active, v_active));
-                    info.connected = true;
-                }
-            }
         }
         Some(info)
     }
@@ -3298,20 +3277,11 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         for output_id in 1..gpu.num_scanouts_advertised {
             // Pick preferred mode: from cached GET_DISPLAY_INFO if set,
             // otherwise EDID detailed timing #1, otherwise skip.
-            let (pw, ph) = match gpu.display_infos.get(output_id as usize).copied() {
+            let (pw, ph) = match gpu.display_info(output_id) {
                 Some((w, h, _)) if w >= 640 && h >= 480 => (w, h),
-                _ => match gpu.cmd_get_edid(output_id) {
-                    Some(edid) => {
-                        let h_active = (edid[56] as u32) | (((edid[58] as u32) >> 4) << 8);
-                        let v_active = (edid[59] as u32) | (((edid[61] as u32) >> 4) << 8);
-                        if h_active >= 640 && v_active >= 480 {
-                            (h_active, v_active)
-                        } else {
-                            (0, 0)
-                        }
-                    }
-                    None => (0, 0),
-                },
+                _ => gpu.cmd_get_edid(output_id)
+                    .and_then(|edid| scanout::detailed_mode(&edid))
+                    .unwrap_or((0, 0)),
             };
             if pw == 0 {
                 crate::serial_verbose_println!(
