@@ -22,6 +22,8 @@ API(H) CreateEventW(void *, int, int, const W *);
 API(H) CreateThread(void *, uintptr_t, U(__stdcall *)(void *), void *, U, U *);
 API(U) WaitForSingleObject(H, U);
 API(int) GetExitCodeThread(H, U *);
+API(H) CreateIoCompletionPort(H, H, uintptr_t, U);
+API(int) GetQueuedCompletionStatus(H, U *, uintptr_t *, Overlapped **, U);
 API(void) Sleep(U);
 API(U) SleepEx(U, int);
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(U);
@@ -117,6 +119,19 @@ void start(void) {
         put(ROOT L"\\two.txt");
         if (flags) break;
     }
+
+    // A call that blocks reports nothing at the port of its folder.
+    h = folder(0x40000000);
+    H port = CreateIoCompletionPort(h, 0, 7, 1);
+    CHECK(port);
+    H thread = CreateThread(0, 0, blocked, h, 0, 0);
+    CHECK(thread && WaitForSingleObject(thread, 300) == 258 && DeleteFileW(ROOT L"\\two.txt"));
+    CHECK(result(thread) < 2048 && is(2, L"two.txt"));
+    uintptr_t key;
+    Overlapped *done = &op;
+    CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &done, 300) && !done && GetLastError() == 258);
+    CHECK(CloseHandle(h) && CloseHandle(port));
+    put(ROOT L"\\two.txt");
 
     CHECK(DeleteFileW(ROOT L"\\one.txt") && DeleteFileW(ROOT L"\\two.txt") && RemoveDirectoryW(ROOT));
     ExitProcess(0);

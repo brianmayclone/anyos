@@ -15,7 +15,7 @@ build() { # OUT TARGET MACHINE LIBRARIES
     }
     library kernel32 CreateFileW@28 CloseHandle@4 CreateDirectoryW@8 RemoveDirectoryW@4 DeleteFileW@4 GetLastError@0 \
         ReadDirectoryChangesW@32 GetOverlappedResult@16 CancelIoEx@8 CreateEventW@16 CreateThread@24 \
-        WaitForSingleObject@8 GetExitCodeThread@8 Sleep@4 SleepEx@8 ExitProcess@4
+        WaitForSingleObject@8 GetExitCodeThread@8 CreateIoCompletionPort@16 GetQueuedCompletionStatus@20 Sleep@4 SleepEx@8 ExitProcess@4
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
         -c "$source" -o "$tmp/test.obj"
     lld-link /machine:"$machine" /nodefaultlib /subsystem:console /entry:start /out:"$out" "$tmp"/{test.obj,kernel32.lib}

@@ -334,7 +334,7 @@ int WIN(ReadDirectoryChangesW, 32) ReadDirectoryChangesW(uintptr_t file, u32 *bu
     if (callback && (blocking || !unbound)) return fail(87);
     uintptr_t own[OV_EVENT + 1] = {0}, *request = blocking ? own : op;
     uintptr_t event = blocking ? 0 : op[OV_EVENT];
-    Watch w = {.file = file, .port = event & 1 ? 0 : (uintptr_t)binding[0], .key = (uintptr_t)binding[1], .op = request,
+    Watch w = {.file = file, .port = blocking || event & 1 ? 0 : (uintptr_t)binding[0], .key = (uintptr_t)binding[1], .op = request,
                .out = buf, .capacity = bytes, .mask = mask, .checked = GetTickCount(), .owner = GetCurrentThreadId(),
                .recursive = subtree, .routine = callback, .pause = PAUSE, .blocking = blocking};
     u32 error = 0;
