@@ -77,6 +77,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Visual Studio Code for macOS no longer loses its graphics process three times at every start. Metal functions can now read a picture with several samples for each pixel while they draw into it (#3052).
 - Visual Studio Code and other Mac programs of several processes no longer fill the memory with pieces that they had given back (#3052).
 - Mac programs that draw with Metal no longer crash when the memory is almost full. They are told that there is none (#3052).
+- Mac programs for Apple Silicon with many threads need less memory. Visual Studio Code took 3.2 instead of 4.1 GB in a test on Linux. (#3052)
 - Icons in DBeaver have the right size, their small buttons are no longer blue squares, and texts that were black on dark grey are readable. (#3100)
 - Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).
 - `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).

@@ -3,6 +3,7 @@
 // "run self" tests the interface.
 // A64_CACHE=FILE keeps translated code, A64_VERIFY=1 compares it with new
 // translations, A64_COUNTS=1 reports how much was taken over.
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -172,18 +173,116 @@ static void follows(uint32_t* code) {
     };
     CHECK(go(cpu, 0) == 6 && go(cpu, 1) == 14 && go(cpu, 0) == 6);
     code[512] = 0x91004000;  // add x0,x0,#16
-    // Another thread takes over blocks, but none whose function has changed.
+    // Another thread has the same blocks. None stays whose function has changed.
     a64_cpu* other = a64_create(&c);
-    CHECK(go(other, 0) == 34);
+    CHECK(go(other, 0) == 6);
     a64_discard(cpu, (uint64_t)(code + 512), 4);
-    CHECK(go(cpu, 0) == 34 && go(cpu, 1) == 42);
-    uint64_t reused, added;
+    CHECK(go(other, 0) == 34 && go(cpu, 0) == 34 && go(cpu, 1) == 42);
+    // The same for a thread with exact faults, whose blocks are others.
+    c.exact_faults = 1;
+    a64_cpu* exact = a64_create(&c);
+    CHECK(go(exact, 0) == 34);
+    a64_destroy(exact);
+    code[512] = 0x91008000;  // add x0,x0,#32
+    a64_discard(cpu, (uint64_t)(code + 512), 4);
+    exact = a64_create(&c);
+    CHECK(go(exact, 0) == 66 && go(other, 0) == 66);
+    a64_destroy(exact);
+    code[512] = 0x91004000;
+    a64_discard(cpu, (uint64_t)(code + 512), 4);
+    c.exact_faults = 0;
+    CHECK(go(cpu, 1) == 42);
+    uint64_t reused, before, added;
+    a64_cache_counts(c.cache, &reused, &before);
     a64_cpu* third = a64_create(&c);
     CHECK(go(third, 1) == 42);
     a64_cache_counts(c.cache, &reused, &added);
-    CHECK(reused);
+    CHECK(before && added == before);
     a64_destroy(cpu); a64_destroy(other); a64_destroy(third);
     a64_cache_destroy(c.cache);
+}
+
+// A function changes the code behind its call. The return must not lead to the
+// old version, no matter which thread drops that.
+struct Returns { uint32_t* code; a64_cpu* by; bool change; };
+static void returns(uint32_t* code) {
+    Returns now{code, nullptr, false};
+    a64_config c{};
+    c.size = sizeof c; c.user = &now;
+    c.svc = [](void* user, a64_cpu*, uint32_t) {
+        auto& r = *(Returns*)user;
+        if (!r.change) return;
+        r.code[1] += 1 << 5;
+        std::thread([&] { a64_discard(r.by, (uint64_t)(r.code + 1), 4); }).join();
+    };
+    for (const bool cached : {true, false}) {
+        c.cache = cached ? a64_cache_create() : nullptr;
+        c.stable = [](void*, uint64_t) { return 0; };
+        a64_cpu* cpu = a64_create(&c);
+        a64_cpu* other = a64_create(&c);
+        // 0: bl 16; mov x1,#1; brk #1    16: svc; ret
+        code[0] = 0x94000010; code[1] = 0xd2800021; code[2] = 0xd4200020; code[16] = 0xd4000001; code[17] = 0xd65f03c0;
+        uint64_t expected = 1;
+        for (int round = 0; round < 12; round++) {
+            now.change = round % 3 == 2;
+            expected += now.change;
+            now.by = cached && round % 2 ? other : cpu;
+            a64_set(cpu, A64_PC, (uint64_t)code);
+            CHECK(a64_run(cpu) == A64_BREAKPOINT && a64_get(cpu, 1) == expected);
+        }
+        a64_destroy(cpu); a64_destroy(other);
+        if (cached) a64_cache_destroy(c.cache);
+    }
+}
+
+// Threads run code while others change it, until the memory for translations
+// has been full several times. Nobody may see a version that was dropped before.
+static void changes() {
+    constexpr int functions = 2048, size = 16, runners = 4;
+    auto* code = (uint32_t*)mmap(0, functions * size * 4, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    // mov x10,#version; cmp x0,x10; csel x0,x0,x10,hi; cmp x1,x10; csel x1,x1,x10,lo; cbz x2,(end); b (next one)
+    const auto version = [](uint32_t v) { return 0xd280000a | v << 5; };
+    for (int i = 0; i < functions; i++) {
+        const uint32_t f[] = {version(1), 0xeb0a001f, 0x9a8a8000, 0xeb0a003f, 0x9a8a3021, 0xb4000042, 0x1400000a, 0xd4200020};
+        memcpy(code + i * size, f, sizeof f);
+    }
+    code[(functions - 1) * size + 6] = 0xd4200020;
+    Thread thread;
+    a64_config c{};
+    c.size = sizeof c; c.user = &thread; c.svc = svc; c.cache_size = 8 << 20;
+    c.stable = [](void*, uint64_t) { return 0; };
+    c.cache = a64_cache_create();
+    a64_cpu* keeper = a64_create(&c);
+    std::atomic<uint32_t> done{1};
+    std::atomic<bool> end{false};
+    std::vector<std::thread> all;
+    for (int t = 0; t < runners; t++) all.emplace_back([&, t] {
+        a64_config mine = c;
+        mine.exact_faults = t & 1;
+        a64_cpu* cpu = a64_create(&mine);
+        CHECK(cpu);
+        for (unsigned n = t; !end; n++) {
+            const uint32_t before = done;
+            a64_set(cpu, 0, 0); a64_set(cpu, 1, ~0ull); a64_set(cpu, 2, 1);
+            a64_set(cpu, A64_PC, (uint64_t)(code + n * 37 % functions * size));
+            CHECK(a64_run(cpu) == A64_BREAKPOINT);
+            const uint32_t after = done;
+            CHECK(a64_get(cpu, 0) <= after + 1 && a64_get(cpu, 1) >= before);
+        }
+        a64_destroy(cpu);
+    });
+    for (uint32_t v = 2; v < 400; v++) {
+        for (int i = 0; i < functions; i++) __atomic_store_n(code + i * size, version(v), __ATOMIC_RELEASE);
+        // One range, or many small ones.
+        if (v % 8) a64_discard(keeper, (uint64_t)code, functions * size * 4);
+        else for (int i = 0; i < functions; i++) a64_discard(keeper, (uint64_t)(code + i * size), 4);
+        done = v;
+    }
+    end = true;
+    for (auto& t : all) t.join();
+    a64_destroy(keeper);
+    a64_cache_destroy(c.cache);
+    munmap(code, functions * size * 4);
 }
 
 static void self() {
@@ -249,6 +348,8 @@ static void self() {
     a64_destroy(cpu);
     calls(code + 1024);
     follows(code + 4096);
+    returns(code + 6144);
+    changes();
     puts("interface ok");
 }
 

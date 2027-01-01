@@ -183,6 +183,7 @@ a64_cpu* a64_create(const a64_config* config) try {
         c.verify_block_store = config->verify;
     }
     c.code_cache_size = config->cache_size ? config->cache_size : 64 << 20;
+    if (config->cache) c.shared_code = config->cache->code[config->exact_faults != 0];
     try {
         cpu->jit.emplace(c);
     } catch (...) {
@@ -266,6 +267,8 @@ uint64_t (*a64_vectors(a64_cpu* cpu))[2] { return reinterpret_cast<uint64_t(*)[2
 void a64_discard(a64_cpu* cpu, uint64_t address, size_t length) {
     if (length) {
         cpu->jit->InvalidateCacheRange(address, length);
+        // There may be code of the other kind too, and no thread that has it now.
+        if (cpu->config.cache) A64::InvalidateSharedCode(cpu->config.cache->code[!cpu->config.exact_faults].get(), address, length);
     }
 }
 
@@ -278,9 +281,9 @@ a64_cache* a64_cache_create(void) {
     a64_cache* none = nullptr;
     if (cache && process_cache.compare_exchange_strong(none, cache)) {
         static const int guard = pthread_atfork(
-            [] { if (auto* c = process_cache.load()) c->lock.lock(); },
-            [] { if (auto* c = process_cache.load()) c->lock.unlock(); },
-            [] { if (auto* c = process_cache.load()) c->lock.unlock(); });
+            [] { if (auto* c = process_cache.load()) c->hold(); },
+            [] { if (auto* c = process_cache.load()) c->release(); },
+            [] { if (auto* c = process_cache.load()) c->release(); });
         (void)guard;
     }
     return cache;
