@@ -184,6 +184,27 @@ neither a driver match nor certificate, policy or driver-store support.
 Build `tests/compat/build-pe-driver-dependencies.sh OUT32 OUT64` and run each
 output without arguments to check module identities and dynamic exports.
 
+## Local Windows object names
+
+The process borrows a cached handle from `BaseGetNamedObjectDirectory`.
+The kernel associates its directory with the account and session. A second
+thread gets the same handle. A local duplicate has query and traversal
+rights only. The handle is neither inheritable nor waitable. The directory
+supports type, name and basic information queries. Enumerating its contents
+and resolving arbitrary relative NT paths are outside this interface.
+
+Local `\\.\mailslot\` names identify a reader within one account. Opening a
+writer also checks the pipe capability and the reader's access policy. The
+last reader closes the slot. Writers to an old slot cannot address a new
+reader that later takes the same name. The queue holds at most 256 messages
+and 256 KiB per slot, with up to 128 live names. A short read leaves the
+next message in place. Only synchronous transfers are supported.
+
+Use `tests/compat/build-pe-mailslot.sh OUT32 OUT64` and
+`tests/compat/build-pe-directory-object.sh OUT32 OUT64` to build the probes.
+Each takes no arguments for the local check. The mailslot probe also accepts
+`listen`, `foreign` and `send` for a separate, concurrent two-account check.
+
 ## Tests
 
 | Test | What it checks |

@@ -1,3 +1,4 @@
+BaseGetNamedObjectDirectory=forward:wxegdi.dll!BaseGetNamedObjectDirectory
 GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
 GetCurrentPackagePath=forward:wxegdi.dll!GetCurrentPackagePath
 GetPackagePathByFullName=forward:wxegdi.dll!GetPackagePathByFullName
@@ -513,3 +514,7 @@ GetStringScripts=forward:wxegdi.dll!GetStringScripts
 VerifyScripts=forward:wxegdi.dll!VerifyScripts
 FindPackagesByPackageFamily=forward:wxegdi.dll!FindPackagesByPackageFamily
 QueueUserAPC2=forward:wxegdi.dll!QueueUserAPC2
+CreateMailslotA=forward:wxegdi.dll!CreateMailslotA
+CreateMailslotW=forward:wxegdi.dll!CreateMailslotW
+GetMailslotInfo=forward:wxegdi.dll!GetMailslotInfo
+SetMailslotInfo=forward:wxegdi.dll!SetMailslotInfo

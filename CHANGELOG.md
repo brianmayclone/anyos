@@ -137,6 +137,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
 - Windows buttons that allow multiple lines now wrap long labels, including both “Find All” buttons in Notepad++. (#3145)
 - WXE includes basic file, process, registry and service commands for both 32-bit and 64-bit programs. (#3160)
+- Windows applications can exchange local mailslot messages within the same account and query their named object directory. (#3161)
 - Windows programs can measure the height of their menu bar when sizing a window. On a 1024 × 768 desktop, gVim now opens with 25 rows instead of two. (#3131)
 - Copy up to 1 MiB of text between Windows and anyOS programs in either direction (#2864).
 - VLC for 64-bit Windows no longer cuts off the bottom of letters in menus and settings (#3083).

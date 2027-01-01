@@ -108,6 +108,14 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     let Some(ov) = stack_arg(regs, 5) else {
         return fail(998);
     };
+    if let Some(end) = mailslot::lookup(regs.r10) {
+        if ov != 0 { return fail(50) }
+        return match mailslot::transfer(end, regs.r10, buffer, len, write) {
+            Ok(bytes) if count == 0 || write_user_u32(count, bytes) => 1,
+            Ok(_) => fail(998),
+            Err(error) => fail(error),
+        };
+    }
     if let Some(end) = named_pipe::lookup(regs.r10) {
         let event = if ov == 0 {
             None

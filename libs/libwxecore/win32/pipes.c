@@ -396,3 +396,35 @@ int WIN(GetNamedPipeClientComputerNameW, 12) GetNamedPipeClientComputerNameW(uin
     if (GetNamedPipeClientProcessId(h, &pid)) SetLastError(229); // ERROR_PIPE_LOCAL
     return 0;
 }
+
+// Both ABIs exchange DWORD arrays, never structures with native pointer widths.
+uintptr_t WIN(CreateMailslotW, 16) CreateMailslotW(const u16 *name, u32 maximum, u32 timeout,
+                                                    const SecurityAttributes *attrs) {
+    u32 options[] = {maximum, timeout};
+    uintptr_t h = WxeNamedPipe(21, (uintptr_t)name, (uintptr_t)options, attrs);
+    return h ? h : UINTPTR_MAX;
+}
+
+uintptr_t WIN(CreateMailslotA, 16) CreateMailslotA(const char *name, u32 maximum, u32 timeout,
+                                                    const SecurityAttributes *attrs) {
+    u16 path[260];
+    if (!name || !MultiByteToWideChar(0, 0, name, -1, path, 260)) {
+        SetLastError(name ? 206 : 87);
+        return UINTPTR_MAX;
+    }
+    return CreateMailslotW(path, maximum, timeout, attrs);
+}
+
+int WIN(GetMailslotInfo, 20) GetMailslotInfo(uintptr_t h, u32 *maximum, u32 *next, u32 *count, u32 *timeout) {
+    u32 info[4];
+    if (!WxeNamedPipe(22, h, (uintptr_t)info, NULL)) return 0;
+    if (maximum) *maximum = info[0];
+    if (next) *next = info[1];
+    if (count) *count = info[2];
+    if (timeout) *timeout = info[3];
+    return 1;
+}
+
+int WIN(SetMailslotInfo, 8) SetMailslotInfo(uintptr_t h, u32 timeout) {
+    return !!WxeNamedPipe(23, h, timeout, NULL);
+}

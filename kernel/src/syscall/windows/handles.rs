@@ -5,6 +5,9 @@ use super::security::{Kind, Policy, EVENT_MODIFY_STATE, SEMAPHORE_MODIFY_STATE, 
 use alloc::sync::{Arc, Weak};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+#[cfg(target_arch = "x86_64")]
+mod directory;
+
 pub(super) const CREATE_EVENT: u32 = 0x0270;
 pub(super) const CREATE_EVENT_W: u32 = 0x02bc;
 pub(super) const CREATE_EVENT_EX: u32 = 0x02bd;
@@ -42,14 +45,10 @@ fn slot_index(handle: u64) -> Option<usize> {
     is_object_handle(handle).then(|| ((handle - BASE32) / STEP) as usize % MAX_SLOTS)
 }
 
-fn slot_handle(tag: u64, index: usize) -> u64 {
-    tag + index as u64 * STEP
-}
+fn slot_handle(tag: u64, index: usize) -> u64 { tag + index as u64 * STEP }
 
 pub(super) fn base() -> u64 {
-    if crate::task::scheduler::current_thread_abi()
-        == crate::task::abi::AbiPersonality::WindowsI386
-    {
+    if crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
         BASE32
     } else {
         BASE64
@@ -61,8 +60,10 @@ pub(super) const FAILED: u64 = u32::MAX as u64;
 #[derive(Clone)]
 pub(super) enum Object {
     Pipe(Arc<super::named_pipe::End>),
+    Mailslot(Arc<super::mailslot::End>),
     /// `\\.\pipe\` opened as a directory, with the entries still to be read
     PipeDirectory(Arc<super::pipe_files::Listing>),
+    NamedDirectory { uid: u16, session: u32 },
     #[cfg(target_arch = "x86_64")]
     Section(Arc<super::sections::Section>, u32),
     #[cfg(target_arch = "x86_64")]
@@ -79,24 +80,14 @@ pub(super) enum Object {
         worker: Option<Arc<threads::Worker>>,
     },
     Process { access: u32, pid: u32, status: Arc<Life> },
-    Mutex {
-        state: Arc<AtomicU64>,
-        access: u32,
-    },
-    Semaphore {
-        count: Arc<AtomicU32>,
-        max: u32,
-        access: u32,
-    },
-    Event {
-        signal: Arc<Spinlock<Event>>,
-        access: u32,
-    },
+    Mutex { state: Arc<AtomicU64>, access: u32 },
+    Semaphore { count: Arc<AtomicU32>, max: u32, access: u32 },
+    Event { signal: Arc<Spinlock<Event>>, access: u32 },
 }
 
 #[cfg(target_arch = "x86_64")]
 impl Object {
-    /// Process, Thread, Section, Mutant, Semaphore, Event or File from 1 on.
+    /// Process, Thread, Section, Mutant, Semaphore, Event, File or Directory from 1 on.
     fn kind(&self) -> Option<u32> {
         Some(match self {
             Self::Process { .. } => 1,
@@ -105,7 +96,8 @@ impl Object {
             Self::Mutex { .. } => 4,
             Self::Semaphore { .. } => 5,
             Self::Event { .. } => 6,
-            Self::Pipe(_) | Self::PipeDirectory(_) => 7,
+            Self::Pipe(_) | Self::Mailslot(_) | Self::PipeDirectory(_) => 7,
+            Self::NamedDirectory { .. } => 8,
             _ => return None,
         })
     }
@@ -115,6 +107,8 @@ impl Object {
             Self::Process { access, .. } | Self::Thread { access, .. } | Self::Section(_, access)
             | Self::Mutex { access, .. } | Self::Semaphore { access, .. } | Self::Event { access, .. } => Some(*access),
             Self::Pipe(end) => Some(end.access()),
+            Self::Mailslot(end) => Some(end.access()),
+            Self::NamedDirectory { .. } => Some(3), // DIRECTORY_QUERY | DIRECTORY_TRAVERSE
             _ => None,
         }
     }
@@ -122,7 +116,9 @@ impl Object {
     /// Whether both handles refer to one kernel object.
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::NamedDirectory { uid, session }, Self::NamedDirectory { uid: u, session: s }) => uid == u && session == s,
             (Self::Pipe(a), Self::Pipe(b)) => Arc::ptr_eq(a, b),
+            (Self::Mailslot(a), Self::Mailslot(b)) => Arc::ptr_eq(a, b),
             (Self::Section(a, _), Self::Section(b, _)) => Arc::ptr_eq(a, b),
             (Self::Thread { tid: a, .. }, Self::Thread { tid: b, .. }) => a == b,
             (Self::Process { status: a, .. }, Self::Process { status: b, .. }) => Arc::ptr_eq(a, b),
@@ -215,9 +211,7 @@ pub(super) fn pipe_completion(end: &Arc<named_pipe::End>, bind: Option<[u64; 2]>
     }).unwrap_or(Err(1168))
 }
 
-pub(super) fn open(obj: Object) -> u64 {
-    open_slot(obj, Some(false))
-}
+pub(super) fn open(obj: Object) -> u64 { open_slot(obj, Some(false)) }
 
 pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
     let tag = base();
@@ -231,7 +225,11 @@ pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
 pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
     let index = slot_index(handle)?;
     with_handles(|h| {
-        let inherit = h.slots.get_mut(index)?.as_mut()?.inherit.as_mut()?;
+        let slot = h.slots.get_mut(index)?.as_mut()?;
+        if matches!(slot.object, Object::NamedDirectory { .. }) {
+            return Some(if op == 1 { 1 } else if flags & 1 == 0 { FAILED } else { 0 });
+        }
+        let inherit = slot.inherit.as_mut()?;
         if op == 1 {
             Some(!*inherit as u64)
         } else {
@@ -754,10 +752,12 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
 /// process, 2 the number of open handles of a process, 3 + 256 * n the base
 /// of its module n. For any object 4 is its type, in the order
 /// of `Object::kind`, 5 the granted access and 6 the number of handles to it.
+/// 8 gets the process's local directory, 9 returns its session plus one.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn object_info(handle: u64, op: u64) -> u64 {
     const THREAD_QUERY: u32 = 0x0040 | 0x0800;
     let own = || current_identity().map(|(pid, _)| pid);
+    if op == 8 && handle == 0 { return directory::cached(); }
     if op & 0xff == 3 {
         let life = match (handle, lookup(handle)) {
             (NT_CURRENT_PROCESS, _) => current_identity().map(|(_, own)| own),
@@ -774,6 +774,7 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
         };
     }
     let result = match (op, handle, lookup(handle)) {
+        (9, _, Some(Object::NamedDirectory { session, .. })) => Ok(session + 1), // zero denotes failure
         (4, NT_CURRENT_PROCESS, _) => Ok(1),
         (4, NT_CURRENT_THREAD, _) => Ok(2),
         (5, NT_CURRENT_PROCESS | NT_CURRENT_THREAD, _) => Ok(PROCESS_ALL),
@@ -955,15 +956,14 @@ fn duplicate_between(
         if let Some(to) = &to {
             use crate::task::capabilities::{CAP_PIPE, CAP_SHM};
             let target = find(&table, &to.1).ok_or(5u32)?;
-            let needed = match &copy {
-                Object::Pipe(_) => CAP_PIPE,
-                Object::Section(..) => CAP_SHM,
-                // These refer to state of the source process alone.
-                Object::VenusMemory { .. } => return Err(50),
-                _ => 0,
+            result = match &copy {
+                Object::Pipe(_) | Object::Mailslot(_) if caps & CAP_PIPE == 0 => Err(5),
+                Object::Section(..) if caps & CAP_SHM == 0 => Err(5),
+                // Process-local objects still honor DUPLICATE_CLOSE_SOURCE below.
+                Object::VenusMemory { .. } | Object::NamedDirectory { .. } => Err(50),
+                _ => Ok(()),
             };
-            result = if caps & needed != needed { Err(5) }
-                else if flags & 2 == 0 { restrict(&mut copy, desired) } else { Ok(()) };
+            if result.is_ok() && flags & 2 == 0 { result = restrict(&mut copy, desired); }
             if result.is_ok() {
                 match insert(&mut table[target].handles.slots, Slot { object: copy, inherit: Some(inherit) }, MAX_SLOTS) {
                     Some(i) => id = slot_handle(tag_of(&table[target]), i),
@@ -1074,11 +1074,13 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         }
     }
     #[cfg(target_arch = "x86_64")]
-    if matches!(copy, Object::VenusMemory { .. })
+    if matches!(copy, Object::VenusMemory { .. } | Object::NamedDirectory { .. })
         && (flags & !1 != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0))
     {
         return fail(50);
     }
+    // Mailslot handles keep the access granted when opened.
+    if matches!(copy, Object::Mailslot(_)) && flags & !1 != 2 { return fail(50); }
     let restricted = match &mut copy {
         #[cfg(target_arch = "x86_64")]
         Object::Section(_, access) => Some((access, Kind::Section)),

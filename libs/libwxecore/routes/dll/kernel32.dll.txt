@@ -1,3 +1,4 @@
+BaseGetNamedObjectDirectory=forward:kernelbase.dll!BaseGetNamedObjectDirectory
 GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
 GetCurrentPackagePath=forward:wxegdi.dll!GetCurrentPackagePath
 GetPackagePathByFullName=forward:wxegdi.dll!GetPackagePathByFullName
@@ -986,3 +987,7 @@ ReadFileScatter=forward:wxegdi.dll!ReadFileScatter
 WriteFileGather=forward:wxegdi.dll!WriteFileGather
 GetBinaryTypeA=forward:wxegdi.dll!GetBinaryTypeA
 __chkstk=forward:wxegdi.dll!__chkstk
+CreateMailslotA=forward:kernelbase.dll!CreateMailslotA
+CreateMailslotW=forward:kernelbase.dll!CreateMailslotW
+GetMailslotInfo=forward:kernelbase.dll!GetMailslotInfo
+SetMailslotInfo=forward:kernelbase.dll!SetMailslotInfo

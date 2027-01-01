@@ -377,6 +377,7 @@ fn waitable(handle: u64) -> Result<Object, u32> {
         return Err(6);
     }
     match &object {
+        Object::Mailslot(_) | Object::NamedDirectory { .. } => Err(6),
         Object::Process { access, .. } | Object::Thread { access, .. } | Object::Mutex { access, .. }
         | Object::Semaphore { access, .. } | Object::Event { access, .. } if access & SYNCHRONIZE == 0 => Err(5),
         _ => Ok(object),

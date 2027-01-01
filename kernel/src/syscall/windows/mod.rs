@@ -88,6 +88,7 @@ mod object_path;
 mod object_security;
 mod activation;
 mod rpc;
+mod mailslot;
 mod named_pipe;
 mod pipe_files;
 mod pipe_handles;
@@ -731,7 +732,11 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         overlapped::RESULT => return overlapped::result(a1, a2, a3, a4 as u32 != 0),
         0x030d => {
             let result = if super::syscall_capability_allowed(super::SYS_PIPE2) {
-                named_pipe::command(a1, a2, a3, a4)
+                match a1 {
+                    21..=23 => mailslot::command(a1, a2, a3, a4),
+                    15 if mailslot::lookup(a2).is_some() => Ok(1), // Synchronous ReadFile / WriteFile
+                    _ => named_pipe::command(a1, a2, a3, a4),
+                }
             } else {
                 Err(5)
             };
@@ -1290,7 +1295,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
-        0x0290 if named_pipe::lookup(a1).is_some() => return 3,
+        0x0290 if named_pipe::lookup(a1).is_some() || mailslot::lookup(a1).is_some() => return 3,
         0x0290 => {
             // FILE_TYPE_UNKNOWN stands for both, the error tells them apart.
             let kind = files::file_type(a1);
@@ -2667,6 +2672,13 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     // FILE_FLAG_DELETE_ON_CLOSE asks for DELETE access by itself.
     let temporary = stack_arg(regs, 6).unwrap_or(0) & 0x0400_0000 != 0;
     let desired_access = if temporary { desired_access | DELETE_ACCESS } else { desired_access };
+    if mailslot::local(&name) {
+        let flags = stack_arg(regs, 6).unwrap_or(0) as u32;
+        return mailslot::client(&name, desired_access as u32, creation, flags).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            INVALID_HANDLE_VALUE
+        });
+    }
     if named_pipe::local(&name) {
         let opened = pipe_files::open(&name, creation).unwrap_or_else(|| {
             named_pipe::client(&name, desired_access as u32, creation, stack_arg(regs, 6).unwrap_or(0) as u32)
