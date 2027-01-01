@@ -79,7 +79,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Android setup uses a faster XZ decoder when unpacking the system files. (#3159)
 - Text that an Android app brings itself also shows a picture that it only uses as a background (#2901).
 - Android apps that ask whether the clock sets itself get an answer. Stratum showed an error after adding an account. (#2218)
-- Android apps with ARM64 code that write new code while they run, and have many threads, spend less time on it. (#3052)
+- Android apps with ARM64 code that write new code while they run, and have many threads, spend less time on it: 1.4 instead of 2.4 seconds in a test with 30 threads (#3052).
 
 ### Graphics
 
