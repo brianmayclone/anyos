@@ -79,7 +79,7 @@ const BENCH_TOP: block::Id = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
 pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
-const LATER: [block::Id; 31] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7, block::LAVA, block::BASALT, block::OBSIDIAN, PETAL];
+const LATER: [block::Id; 32] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7, block::LAVA, block::BASALT, block::OBSIDIAN, PETAL, PINE_BARK];
 /// Gas that is hotter than the sun, seen through a window.
 pub const PLASMA: block::Id = STRAW + 1;
 /// Petals of sunflowers, a yellow that stays one in full sun.
@@ -87,8 +87,13 @@ pub const PETAL: block::Id = PLASMA + 1;
 /// The player's own hands, seen from closer than any other skin. Nothing is
 /// drawn with a picture of air, so they have its place in the atlas.
 pub const HAND: block::Id = PETAL + 1;
+/// Scales on the stem of a spruce. Only cards with a layer for each material
+/// have them, the others have no place left and show `WOOD_LOG`.
+pub const PINE_BARK: block::Id = HAND + 1;
 const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;
 pub const TILE_COUNT: usize = LATER_FROM + LATER.len();
+/// Those that the larger picture of all materials has.
+const FLAT_COUNT: usize = TILE_COUNT - 1;
 
 /// Place of a tile in the atlas. Furniture borrows the look of others.
 pub fn slot(id: block::Id) -> usize {
@@ -180,7 +185,7 @@ fn sign(gate: usize, x: usize, y: usize) -> bool {
     let Some(y) = y.checked_sub(20).map(|y| y / 3) else { return false };
     letters.get(x / 6).is_some_and(|rows| y < 7 && x % 6 < 5 && rows[y] >> (4 - x % 6) & 1 == 1)
 }
-const _: () = assert!(TILE_COUNT <= ATLAS_COLS * ATLAS_ROWS && TILE_COUNT <= ATLAS_COLS * FINE_ROWS);
+const _: () = assert!(TILE_COUNT <= ATLAS_COLS * ATLAS_ROWS && FLAT_COUNT <= ATLAS_COLS * FINE_ROWS);
 
 fn shade(rgb: [i16; 3], light: i16) -> (u8, u8, u8, u8) {
     let [r, g, b] = rgb.map(|c| (c + light).clamp(0, 255) as u8);
@@ -449,6 +454,11 @@ fn material(id: block::Id, x: usize, y: usize) -> (Color, i16) {
                 ridge + groove / 3 - fissure * 2,
             )
         }
+        PINE_BARK => {
+            let ridge = field(x, y, 8, 8, 13);
+            let groove = (field(x, y, 4, 4, 52) - 5).max(0);
+            (shade([126, 88, 68], ridge + patch / 2 + grain / 3 - groove * 2), ridge / 2 - groove)
+        }
         CUT_LOG => {
             let dx = x as f32 - 30.0;
             let dy = y as f32 - 32.0;
@@ -677,7 +687,7 @@ pub const HIGH: usize = FINE_ROWS * (FINE + FINE / 4);
 /// All tiles in the large size, one after the other: place, colours, slopes.
 pub fn fine_tiles() -> impl Iterator<Item = ([usize; 2], [Vec<u8>; 2])> {
     let step = FINE + FINE / 4;
-    (0..TILE_COUNT).map(move |id| ([id % ATLAS_COLS * step, id / ATLAS_COLS * step], fine::framed(tile_at(id), FINE, softness(tile_at(id)))))
+    (0..FLAT_COUNT).map(move |id| ([id % ATLAS_COLS * step, id / ATLAS_COLS * step], fine::framed(tile_at(id), FINE, softness(tile_at(id)))))
 }
 
 /// Heights of a material, see `stuff::DEEP`.
@@ -699,7 +709,7 @@ pub fn layer(id: usize, size: usize) -> [Vec<u8>; 2] {
 fn softness(id: block::Id) -> u8 {
     match id {
         block::GRASS | GRASS_BANK | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP => 255,
-        block::DIRT | block::SAND | block::WOOD_LOG => 84,
+        block::DIRT | block::SAND | block::WOOD_LOG | PINE_BARK => 84,
         _ => 0,
     }
 }

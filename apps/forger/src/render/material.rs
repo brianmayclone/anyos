@@ -57,6 +57,23 @@ const SOAK: [&str; 2] = ["    float soak = vSurface.y < -0.05 ? 0.0 : 0.9;", "  
             drift += vec2(step(topmost(lie + vec2(edge, 0.0)), top) - step(topmost(lie - vec2(edge, 0.0)), top), step(topmost(lie + vec2(0.0, edge)), top) - step(topmost(lie - vec2(0.0, edge)), top)) * 0.6;
         }
     }
+    // Moss grows on stems where the sun does not come, first in the furrows,
+    // and lichen in pale spots on what stands out.
+    bool stem = brought && (abs(layers.x - BARK) < 0.5 || abs(layers.x - SCALES) < 0.5);
+    if (stem && open > 0.01) {
+        vec2 round = vec2(vWorld.x + vWorld.z, vWorld.y);
+        float tree = texture2D(uVariation, fract(floor(vWorld.xz * 0.25 + 0.5) * 0.37)).r;
+        float blot = texture2D(uVariation, fract(round * vec2(0.31, 0.17) + vWorld.zx * 0.11)).r;
+        float tuft = texture2D(uVariation, fract(round * 2.3)).r;
+        float shady = clamp(0.35 - n.z * 0.75 + max(n.y, 0.0) * 1.3, 0.0, 1.0);
+        float moss = clamp((shady * 0.62 + blot * 0.9 + (0.5 - stuff.r) * 0.35 + (tuft - 0.5) * 0.5 + tree * 0.4 - 1.02) * 4.0, 0.0, 1.0) * open;
+        float crust = clamp((texture2D(uVariation, fract(round * 0.83 + 0.4)).r + stuff.r * 0.22 - 0.80 + (tuft - 0.5) * 0.3) * 7.0, 0.0, 1.0) * (1.0 - moss) * open;
+        albedo = mix(albedo, vec3(0.235, 0.262, 0.205) * (0.8 + 0.4 * tuft), crust * 0.55);
+        albedo = mix(albedo, vec3(0.055, 0.092, 0.022) * (0.55 + 1.1 * tuft), moss * 0.88);
+        vec2 nap = vec2(tuft - texture2D(uVariation, fract(round * 2.3 + vec2(0.02, 0.0))).r, tuft - texture2D(uVariation, fract(round * 2.3 + vec2(0.0, 0.02))).r);
+        bumped = normalize(mix(bumped, n + right * nap.x * 2.2 + down * nap.y * 2.2, moss * 0.8 * near));
+        stuff.g = mix(stuff.g, 1.0, max(moss, crust * 0.5));
+    }
     float soak = vSurface.y < -0.05 ? 0.0 : vSurface.y > 0.1 ? 0.95 : clamp(stuff.g * 3.2 - 1.3, 0.0, 1.0) * (1.0 - stuff.a);"];
 
 /// `DEPTH` stands for how deep a relief is, in parts of a tile.
@@ -233,8 +250,10 @@ const MIRROR: [&str; 2] = ["    // Polished things have a negative value here", 
     // Polished things have a negative value here"];
 
 /// The land with all this. `None` if its source has changed.
-pub fn rich(layered: &str) -> Option<String> {
+/// `stems` are the layers of the bark of an oak and of a spruce.
+pub fn rich(layered: &str, stems: [usize; 2]) -> Option<String> {
+    let [bark, scales] = stems.map(|layer| alloc::format!("{layer}.0"));
     [SAMPLER, DEPTH, SOAK, GLOSS, JOINTS, MIRROR].into_iter().chain(COLOURS).try_fold(String::from(layered), |text, [from, to]| {
-        (text.matches(from).count() == 1).then(|| text.replace(from, &to.replace("DEPTH", "0.13")))
+        (text.matches(from).count() == 1).then(|| text.replace(from, &to.replace("DEPTH", "0.13").replace("BARK", &bark).replace("SCALES", &scales)))
     })
 }

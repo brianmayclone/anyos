@@ -110,7 +110,7 @@ mod splendour;
 #[test]
 fn every_effect_of_a_strong_card_fits_its_shader() {
     let [_, layered] = rich::layered();
-    let full = material::rich(&rich::furnished(&layered)).unwrap();
+    let full = material::rich(&rich::furnished(&layered), [4, 116]).unwrap();
     for source in [full.as_str(), &layered, rich::FS_SPRAYS, living::FS_LIVING] {
         let text = splendour::below_clouds(source);
         assert!(text.contains("sunlight = uSunLight * cloudy(vWorld)"));
@@ -132,7 +132,7 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
 #[test]
 fn no_name_is_declared_twice_in_the_shader_of_the_land() {
     let [_, layered] = rich::layered();
-    let full = material::rich(&rich::furnished(&layered)).unwrap();
+    let full = material::rich(&rich::furnished(&layered), [4, 116]).unwrap();
     let traced = traced::shader(&full).unwrap();
     for land in [rich::FS_TERRAIN, &layered, &full, &traced] {
         let mut names = std::collections::BTreeSet::new();
@@ -205,7 +205,7 @@ fn rich_programs_translate_and_fit_one_submission() {
     assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains("float glitter"));
     let [layered_vs, layered_fs] = rich::layered();
     // So has what the materials are like, which only layers have.
-    let full = material::rich(&rich::furnished(&layered_fs)).expect("the shader of the land has changed");
+    let full = material::rich(&rich::furnished(&layered_fs), [4, 116]).expect("the shader of the land has changed");
     assert!(full.contains("uniform sampler2DArray uStuff;") && !full.contains("DEPTH") && traced::shader(&full).is_some());
     // No puddle below a roof, on snow or on a slope, whatever the map says.
     let line = |name: &str| full.lines().find(|l| l.trim_start().starts_with(name)).unwrap();

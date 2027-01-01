@@ -14,6 +14,17 @@ pub fn without_shoots(yes: bool) {
     BARE.store(yes, core::sync::atomic::Ordering::Relaxed);
 }
 
+/// A strong card draws finer trees. All others keep the light ones.
+static FINE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn with_fine_trees(yes: bool) {
+    FINE.store(yes, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub(super) fn fine() -> bool {
+    FINE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 pub(super) fn bare() -> bool {
     BARE.load(core::sync::atomic::Ordering::Relaxed)
 }

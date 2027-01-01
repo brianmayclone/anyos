@@ -327,12 +327,12 @@ pub(super) fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32,
 }
 
 pub(super) fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32) {
-    limb_of(out, start, end, r0, r1, 8)
+    limb_of(out, start, end, r0, r1, 8, block::WOOD_LOG)
 }
 
 /// A limb with four or eight sides.
-fn limb_of(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32, sides: usize) {
-    let (u0, v0, u1, v1) = textures::block_uv(block::WOOD_LOG);
+fn limb_of(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32, sides: usize, bark: block::Id) {
+    let (u0, v0, u1, v1) = textures::block_uv(bark);
     let wraps = if r0 > 0.28 { 4 } else { 8 };
     let step = 8 / sides;
     for i in 0..sides {
@@ -373,6 +373,7 @@ fn cap(out: &mut Vec<f32>, [x, y, z]: [f32; 3], radius: f32, sides: usize) {
 
 fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, ground: Option<block::Id>, far: bool) {
     let seed = hash(x, base, z);
+    let bark = if spruce && super::foliage::fine() { textures::PINE_BARK } else { block::WOOD_LOG };
     let cx = x as f32 + 0.5;
     let cz = z as f32 + 0.5;
     let height = (top - base) as f32;
@@ -399,12 +400,12 @@ fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, gro
     if far {
         // One piece down into the slope, its branches hide in the crown.
         let ((a, r0), (b, r1)) = (stem(base), stem(top));
-        return limb_of(out, [a[0], a[1] - 2.0, a[2]], b, r0, r1, 4);
+        return limb_of(out, [a[0], a[1] - 2.0, a[2]], b, r0, r1, 4, bark);
     }
     for y in base..top {
         let (a, r0) = stem(y);
         let (b, r1) = stem(y + 1);
-        limb(out, a, b, r0, r1);
+        limb_of(out, a, b, r0, r1, 8, bark);
     }
     for i in 0..if height < 4.0 || spruce { 0 } else { 3 } {
         let [dx, dz] = RING[((seed as usize & 7) + i * 3) % 8];
@@ -416,7 +417,7 @@ fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, gro
     let Some(ground) = ground else {
         // Roots reach down the slope.
         let (foot, wide) = stem(base);
-        limb(out, [foot[0], foot[1] - 2.0, foot[2]], foot, wide * 1.25, wide);
+        limb_of(out, [foot[0], foot[1] - 2.0, foot[2]], foot, wide * 1.25, wide, 8, bark);
         return;
     };
     floor(out, [x, base, z], ground);

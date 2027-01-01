@@ -31,7 +31,7 @@ impl Renderer {
             let fs = if cfg!(target_os = "none") { fs } else { gpu_shaders::furnished(&fs) };
             // Without a real card the many looks into the relief take too long.
             let strong = layered && !cfg!(target_os = "none") && !gl::has_extension("FORGER_drawn_by_processor");
-            let fs = if strong { super::material::rich(&fs).unwrap_or(fs) } else { fs };
+            let fs = if strong { super::material::rich(&fs, [crate::block::WOOD_LOG, crate::textures::PINE_BARK].map(crate::textures::slot)).unwrap_or(fs) } else { fs };
             let clouded = |fs: String| if mighty { super::splendour::below_clouds(&super::splendour::soft_edges(&fs)) } else { fs };
             if traced::available() {
                 if let Some(fs) = traced::shader(&fs) {
@@ -154,6 +154,7 @@ impl Renderer {
 
         let branches = if rich { super::foliage::Branches::new(&atlas.sprays, mighty) } else { None };
         crate::mesh::foliage::without_shoots(branches.is_none());
+        crate::mesh::foliage::with_fine_trees(mighty && branches.is_some());
         crate::mesh::firelight::want(!rich);
         Renderer {
             raytrace_enabled: false,
