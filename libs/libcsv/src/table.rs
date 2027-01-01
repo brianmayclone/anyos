@@ -244,7 +244,7 @@ pub fn save(book: &Workbook, id: SheetId, charset: Charset, dialect: Dialect, lo
             next += 1;
         }
     }
-    for (lost, key) in [(formulas, "formula"), (styles, "style"), (!sheet.charts.is_empty(), "chart"), (!sheet.notes.is_empty(), "comment")] {
+    for (lost, key) in [(formulas, "formula"), (styles, "style"), (!sheet.charts.is_empty(), "chart"), (!sheet.pictures.is_empty(), "drawing"), (!sheet.notes.is_empty(), "comment")] {
         if lost {
             losses.push(Loss { key, sheet: Some(id) });
         }

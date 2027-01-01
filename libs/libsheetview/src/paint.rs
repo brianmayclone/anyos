@@ -48,6 +48,8 @@ pub struct Extras {
     pub written: Option<At>,
     /// The values of the charts, in the order of the sheet
     pub charts: Arc<Vec<libchart::Data>>,
+    /// The pictures, in the order of the sheet. Without one only its frame is shown
+    pub pictures: Arc<Vec<Option<Arc<crate::Bitmap>>>>,
     /// The chart that is selected, and where it is while it is pulled
     pub chart: Option<(usize, Option<Box2>)>,
     /// The new edge of a column (`true`) or row while it is pulled
@@ -60,6 +62,7 @@ pub fn paint(frame: &mut Frame, view: &View, sheet: &Sheet, styles: &Styles, sou
     for part in &parts {
         cells(frame, view, sheet, styles, source, colours, extras, part);
         marks(frame, view, sheet, colours, extras, part);
+        crate::pictures::paint(frame, view, sheet, colours, extras, part);
         crate::charts::paint(frame, view, sheet, colours, extras, part);
     }
     let (x, y) = view.frozen_end();

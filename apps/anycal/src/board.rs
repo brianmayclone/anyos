@@ -31,6 +31,8 @@ pub struct Board {
     pub filling: Option<Area>,
     pub guide: Option<(bool, i32)>,
     pub charts: Arc<Vec<Data>>,
+    pub pictures: crate::pictures::Shown,
+    pub store: crate::pictures::Pictures,
     /// The selected chart, and where it is while it is pulled
     pub chart: Option<usize>,
     pub pulled: Option<Box2>,
@@ -105,6 +107,8 @@ impl Board {
             filling: None,
             guide: None,
             charts: Default::default(),
+            pictures: Default::default(),
+            store: Default::default(),
             chart: None,
             pulled: None,
             dirty: true,
@@ -155,6 +159,7 @@ impl Board {
         self.view.size = (self.canvas.get_stride() as i32, self.canvas.get_height() as i32);
         self.facts = Facts::new(book, a.sheet());
         self.charts = crate::charts::read();
+        self.pictures = crate::pictures::read();
         self.chart = self.chart.filter(|&n| n < self.charts.len());
         self.stale = false;
         self.scroll_to(scroll);
@@ -287,6 +292,7 @@ pub fn paint() {
         written: a.writing.as_ref().filter(|w| w.sheet == a.sheet && !w.in_bar).map(|w| w.at),
         guide: board.guide,
         charts: board.charts.clone(),
+        pictures: board.pictures.clone(),
         chart: board.chart.map(|n| (n, board.pulled)),
     };
     let mut pixels = core::mem::take(&mut board.frame);

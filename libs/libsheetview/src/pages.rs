@@ -1,6 +1,6 @@
 //! Divides a sheet into pages and paints them for paper.
 use crate::{frame::{Box2, Frame, Letters, Op}, paint::{paint, Colours, Extras, Source}, view::View, Axis};
-use alloc::{borrow::Cow, format, string::String, sync::Arc, vec::Vec};
+use alloc::{borrow::Cow, format, string::String, vec::Vec};
 use libsheet::{style::Styles, Area, At, Sheet, Value};
 
 /// Black on white, whatever the window looks like.
@@ -94,21 +94,21 @@ impl Pages {
     }
     fn is_filled(&self, sheet: &Sheet, part: Area) -> bool {
         let looks = |at: At, c: &libsheet::Cell| !c.is_blank() || c.style.0 != 0 && at.inside();
-        sheet.cells(part).any(|(at, c)| looks(at, c)) || sheet.charts.iter().any(|c| Area::new(c.first.at, c.last.at).common(&part).is_some())
+        sheet.cells(part).any(|(at, c)| looks(at, c)) || things(sheet).any(|a| a.common(&part).is_some())
             // A long text of the column before reaches into this one
             || part.first.column > 0 && (part.first.row..=part.last.row).any(|row| sheet.row(row).is_some_and(|r| r.between(0, part.first.column - 1).last().is_some_and(|c| matches!(c.1.value, Value::Text(_)))))
     }
 
     /// Everything on a page but its head and foot, for places from its left top corner. `sheet`
-    /// comes from [`for_paper`].
+    /// comes from [`for_paper`], `shown` has its charts and pictures.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&self, page: usize, sheet: &Sheet, styles: &Styles, source: &dyn Source, charts: &Arc<Vec<libchart::Data>>, letters: &dyn Letters) -> Vec<Block> {
+    pub fn paint(&self, page: usize, sheet: &Sheet, styles: &Styles, source: &dyn Source, shown: &Extras, letters: &dyn Letters) -> Vec<Block> {
         let part = self.parts[page];
         let (across, down) = (&self.view.across, &self.view.down);
         let wide = |axis: &Axis, from: u32, to: u32| (axis.start(to + 1) - axis.start(from)) as i32;
         let columns = pieces(part.first.column, part.last.column, self.repeat.0);
         let rows = pieces(part.first.row, part.last.row, self.repeat.1);
-        let extras = Extras { charts: charts.clone(), ..Extras::default() };
+        let extras = Extras { charts: shown.charts.clone(), pictures: shown.pictures.clone(), ..Extras::default() };
         let mut blocks = Vec::new();
         let head = self.view.head;
         let mut y = self.margins[1];
@@ -174,7 +174,7 @@ pub fn for_paper(sheet: &Sheet) -> Cow<'_, Sheet> {
     Cow::Owned(plain)
 }
 
-/// The cells to print: chosen ones, or all with content and the charts.
+/// The cells to print: chosen ones, or all with content, charts and pictures.
 fn extent(sheet: &Sheet, view: &View, styles: &Styles, letters: &dyn Letters) -> Option<Area> {
     if let Some(area) = sheet.paper.area {
         return Some(area);
@@ -191,8 +191,7 @@ fn extent(sheet: &Sheet, view: &View, styles: &Styles, letters: &dyn Letters) ->
             area = Some(area.map_or(here, |a| a.with(&here)));
         }
     }
-    for chart in &sheet.charts {
-        let here = Area::new(chart.first.at, chart.last.at);
+    for here in things(sheet) {
         area = Some(area.map_or(here, |a| a.with(&here)));
     }
     for merged in &sheet.merged {
@@ -218,6 +217,11 @@ fn extent(sheet: &Sheet, view: &View, styles: &Styles, letters: &dyn Letters) ->
         area.last.column = view.across.at(far - 1).max(area.last.column);
     }
     Some(area)
+}
+
+/// The cells below charts and pictures.
+fn things(sheet: &Sheet) -> impl Iterator<Item = Area> + '_ {
+    sheet.charts.iter().map(|c| Area::new(c.first.at, c.last.at)).chain(sheet.pictures.iter().map(|p| Area::new(p.first.at, p.last.at)))
 }
 
 /// As many as fit on a page each, but at least one.

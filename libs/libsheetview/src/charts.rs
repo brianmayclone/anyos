@@ -55,7 +55,7 @@ pub(crate) fn paint(frame: &mut Frame, view: &View, sheet: &Sheet, colours: &Col
         let chosen = extras.chart.filter(|c| c.0 == n);
         let b = match chosen {
             Some((_, Some(pulled))) => pulled,
-            _ => view.chart(chart, part),
+            _ => view.lies(&chart.first, &chart.last, part),
         };
         if b.grown(4 * line).common(&part.clip).is_empty() {
             continue;
@@ -89,6 +89,9 @@ impl View {
     }
     /// Where a chart lies, as one part of the window shows it.
     pub fn chart(&self, chart: &Chart, part: &Part) -> Box2 {
+        self.lies(&chart.first, &chart.last, part)
+    }
+    pub(crate) fn lies(&self, first: &Corner, last: &Corner, part: &Part) -> Box2 {
         let (across, down) = self.moves(part);
         let corner = |c: &Corner| {
             let inside = |axis: &crate::Axis, index: u32, emu: u32| axis.start(index) + if emu == 0 { 0 } else { self.pixels(emu) as i64 }.min(axis.size(index) as i64);
@@ -96,7 +99,7 @@ impl View {
             let y = self.head.1 as i64 + inside(&self.down, c.at.row, c.down) - if down { self.scroll.1 } else { 0 };
             (x.clamp(-30_000_000, 30_000_000) as i32, y.clamp(-30_000_000, 30_000_000) as i32)
         };
-        let ((left, top), (right, bottom)) = (corner(&chart.first), corner(&chart.last));
+        let ((left, top), (right, bottom)) = (corner(first), corner(last));
         Box2::new(left, top, right, bottom)
     }
     /// The corner of a chart for a place in the part that scrolls.

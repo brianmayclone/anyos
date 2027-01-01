@@ -197,6 +197,7 @@ dependencies = [
  "libanyui_client",
  "libcsv",
  "libfont_client",
+ "libimage_client",
  "libnumfmt",
  "libods",
  "libole",

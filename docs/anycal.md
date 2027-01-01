@@ -47,6 +47,7 @@ languages English ones. Arguments are separated with `,` in English and with `;`
 - **Colors by value:** select the cells and choose Format > Colors by Value. Cells can get a look
   when they meet a condition, a color scale or bars. The newest rule counts first. The same menu
   then lists the rules of the sheet, to change or delete them.
+- **Pictures** of a file are shown and printed. They follow inserted and deleted rows and columns.
 - **Copy:** other programs get cells as a table with its looks, and a chart as a picture.
 - **Print:** File has a switch that puts all columns on one page.
 
@@ -73,7 +74,10 @@ stays as a value, and anyCal says so. Undo brings the formula back.
 
 ## Not there yet
 
-- Pivot tables and pictures are not shown. In an XLSX file they stay when you save it
+- Pivot tables are not shown. In an XLSX file they stay when you save it
+- Pictures cannot be inserted, moved or deleted. Turned and mirrored ones are shown upright, and
+  those in groups or of the kinds EMF, WMF and SVG are not shown. An XLSX file keeps all of
+  this. When a picture is cut and you save as ODS, all of it is seen again, and anyCal says so
 - Color scales and bars of a file can be deleted, but not changed
 - Texts that are turned in a file are shown straight. The file keeps the angle
 - XLS is only read. XLSB and Numbers files cannot be opened

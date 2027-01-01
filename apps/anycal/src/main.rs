@@ -25,6 +25,7 @@ mod keys;
 mod menu;
 mod numbers;
 mod picture;
+mod pictures;
 mod pointer;
 mod printing;
 mod question;
@@ -215,5 +216,7 @@ fn tick() {
     if core::mem::take(&mut a.board.dirty) {
         board::paint();
         writing::follow();
+    } else {
+        pictures::step();
     }
 }

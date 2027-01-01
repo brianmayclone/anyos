@@ -131,6 +131,9 @@ fn plain_losses(book: &Workbook) -> Vec<&'static str> {
     if sheets.iter().any(|s| !s.charts.is_empty()) {
         out.push("chart");
     }
+    if sheets.iter().any(|s| !s.pictures.is_empty()) {
+        out.push("drawing");
+    }
     if sheets.iter().any(|s| !s.notes.is_empty()) {
         out.push("comment");
     }

@@ -110,3 +110,22 @@ fn empty_sheets_and_long_texts() {
     book.sheet_mut(id).unwrap().paper.margins = [0.0, 400.0, 0.0, 400.0];
     assert!(pages(&book, id).count() > 0);
 }
+
+#[test]
+fn pictures_are_on_paper() {
+    use libsheet::{chart::Corner, picture::Picture};
+    let (mut book, id) = table(0, 0);
+    let corner = |row, column| Corner { at: At::new(row, column), right: 0, down: 0 };
+    let sheet = book.sheet_mut(id).unwrap();
+    sheet.pictures = vec![Picture { name: "Logo".into(), first: corner(2, 1), last: corner(6, 3), crop: [0, 0, 50_000, 0], data: (*b"x").into(), kept: None }];
+    let pages = pages(&book, id);
+    assert_eq!(pages.count(), 1);
+    let bitmap = std::sync::Arc::new(libsheetview::Bitmap { width: 1, height: 1, pixels: vec![0xffff_0000] });
+    let shown = libsheetview::Extras { pictures: vec![Some(bitmap)].into(), ..Default::default() };
+    let sheet = book.sheet(id).unwrap();
+    let ops: Vec<Op> = pages.paint(0, sheet, &book.styles, &Words(sheet), &shown, &Half).into_iter().flat_map(|b| b.ops).collect();
+    let found: Vec<_> = ops.iter().filter_map(|op| match op { Op::Picture { whole, clip, .. } => Some((whole, clip)), _ => None }).collect();
+    let [(whole, clip)] = found[..] else { panic!("{}", found.len()) };
+    // Its right half is cut off
+    assert_eq!((whole[0] as i32, whole[1] as i32, whole[2] as i32), (clip.left, clip.top, clip.width() * 2));
+}

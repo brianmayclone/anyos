@@ -361,3 +361,27 @@ fn a_number_shrinks_a_little_before_it_disappears() {
     assert!(less[0].1 < wide[0].1, "{less:?}");
     assert!(texts(&mut book, 300_000)[0].0.starts_with('#'));
 }
+
+#[test]
+fn pictures_lie_on_the_cells() {
+    use libsheet::{chart::Corner, picture::Picture};
+    use libsheetview::Bitmap;
+    let (mut book, id) = book();
+    let corner = |row, column| Corner { at: At::new(row, column), right: 0, down: 0 };
+    let sheet = book.sheet_mut(id).unwrap();
+    sheet.grid = false;
+    let one = Picture { name: String::new(), first: corner(1, 1), last: corner(5, 3), crop: [0; 4], data: (*b"x").into(), kept: None };
+    sheet.pictures = vec![one.clone(), Picture { first: corner(7, 1), last: corner(11, 3), crop: [50_000, 0, 0, 0], ..one.clone() }, Picture { first: corner(13, 1), last: corner(17, 3), ..one }];
+    let view = view(&book, 100);
+    // Left red, right clear
+    let bitmap = std::sync::Arc::new(Bitmap { width: 400, height: 400, pixels: (0..160_000).map(|n| if n % 400 < 200 { 0xffff_0000 } else { 0x0000_ff00 }).collect() }.reduced(100));
+    assert_eq!((bitmap.width, bitmap.pixels[0], bitmap.pixels[99]), (100, 0xffff_0000, 0));
+    let extras = Extras { pictures: vec![Some(bitmap.clone()), Some(bitmap), None].into(), ..Extras::default() };
+    let (with, without) = (picture(&book, &view, &extras), { book.sheet_mut(id).unwrap().pictures.clear(); picture(&book, &view, &Extras::default()) });
+    let spot = |cell: &str, part: i32| { let b = view.place(Area::parse(cell).unwrap()); ((b.top + b.height() / 2) * 800 + b.left + b.width() * part / 8) as usize };
+    assert_eq!((with[spot("B3", 1)], with[spot("B3", 7)]), (0xffff_0000, 0xffff_0000));
+    assert_eq!(with[spot("C3", 4)], without[spot("C3", 4)], "clear");
+    assert_eq!(with[spot("B9", 4)], without[spot("B9", 4)], "the red half is cut off");
+    assert_ne!(with[spot("B15", 4)], without[spot("B15", 4)], "an empty frame");
+    assert_eq!(with[spot("B20", 4)], without[spot("B20", 4)]);
+}
