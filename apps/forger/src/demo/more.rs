@@ -83,7 +83,7 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
         s.demo = Some(demo::hands::hands(s));
     }
     if has(opts, "--treesnow") {
-        s.demo = Some(demo::treesnow::treesnow(s));
+        s.demo = Some(demo::treesnow::treesnow(s, has(opts, "--broad")));
     }
     if has(opts, "--ice") {
         s.demo = Some(demo::ice::ice(s));

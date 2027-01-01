@@ -1,6 +1,7 @@
 //! A tree at the edge of a clearing loses its snow: first in the thaw, then
 //! after a blow at its trunk, and again. `--season=3 --snow=80` shows powder
-//! in the wind in place of the thaw.
+//! in the wind in place of the thaw, `--broad` takes a broad tree, also in the
+//! other seasons: `--broad --season=2`.
 
 use super::{camera, Demo, Scene};
 use crate::block;
@@ -11,14 +12,16 @@ use crate::state::GameState;
 const PART: u32 = 10;
 const AWAY: f32 = 8.0;
 
-pub fn treesnow(s: &mut GameState) -> Demo {
+pub fn treesnow(s: &mut GameState, broad: bool) -> Demo {
     let pos = s.player.position();
     let [x, _, z] = cell(pos.into());
     s.sim.world.ensure_chunks_around(x, z, 3);
     let w = &s.sim.world;
     let trunk = |x: i32, z: i32| {
         let y = w.natural(x, z) + 1;
-        (4..8).all(|k| w.get_block(x, y + k, z) == block::WOOD_LOG).then_some([x, y + 1, z])
+        let leaves = if broad { block::LEAVES } else { block::NEEDLES };
+        let top = (y..y + 30).take_while(|&y| w.get_block(x, y, z) == block::WOOD_LOG).count() as i32;
+        (top > 3 && w.get_block(x, y + top, z) == leaves).then_some([x, y + 1, z])
     };
     let sides = (0..8).map(|i| sin_cos(i as f32 * core::f32::consts::FRAC_PI_4));
     // Nothing may stand between the eye and the tree.
@@ -31,7 +34,7 @@ pub fn treesnow(s: &mut GameState) -> Demo {
     let mut places: alloc::vec::Vec<_> = (-32..=32).flat_map(|a: i32| (-32..=32).map(move |b: i32| (a * a + b * b, [x + a, z + b]))).collect();
     places.sort_unstable();
     let found = places.into_iter().filter_map(|(_, [x, z])| trunk(x, z)).find_map(|t| sides.clone().find(|d| free(t, *d)).map(|d| (t, d)));
-    if s.sim.weather.snow < 0.1 {
+    if s.sim.weather.snow < 0.1 && !broad {
         s.sim.weather.set(0.12, crate::weather::Kind::Clear, 0.0, 0.9);
         s.sim.weather.settle();
     }

@@ -95,9 +95,9 @@ void main() {
     float away = clamp((length(place.xz - uEye.xz) - 50.0) * 0.03, 0.0, 1.0);
     vSurface = vec4(light, aTranslucency, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
     // Little light gets to the heart of a shoot or through it, see
-    // mesh::foliage::heart.
+    // mesh::foliage::heart. Leaves stay above 0.5 and keep their season.
     if (aTexCoord.x < 0.0 && (abs(aTranslucency - 0.47) < 0.005 || abs(aTranslucency - 0.67) < 0.005)) {
-        vSurface.yw = vec2(0.1, vSurface.w * 0.4);
+        vSurface.yw = vec2(aTranslucency > 0.5 ? 0.51 : 0.1, vSurface.w * 0.4);
     }
     vec4 shadow = uLightMVP * world;
     // In the thaw snow goes first where the sun comes, for less time below

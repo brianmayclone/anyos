@@ -36,6 +36,23 @@ mod tokamak;
 #[path = "../../libs/libforger/src/world.rs"]
 mod world;
 
+/// Only what the spray needs of it, without a context for 3D.
+mod smoke {
+    pub struct Disc {
+        pub pos: [f32; 3],
+        pub wide: f32,
+        pub high: f32,
+        pub light: f32,
+        pub dense: f32,
+    }
+    pub struct Smoke;
+    impl Smoke {
+        pub fn steam(&mut self, _: [f32; 3], _: usize) {}
+    }
+}
+#[path = "../../apps/forger/src/render/spray.rs"]
+mod spray;
+
 use mesh::{sunny, FLOATS_PER_VERTEX as F};
 
 const Y: i32 = 40;
@@ -301,4 +318,26 @@ fn snow_slides_off_trees_and_nothing_else() {
     assert!(covered.laden(7, 7).is_none() && covered.shaken([8, Y + 2, 8]).is_empty());
     let beams = meadow(&(1..=5).map(|k| ([8, Y + k, 8], block::WOOD_LOG)).collect::<Vec<_>>());
     assert!(beams.shaken([8, Y + 2, 8]).is_empty() && w.shaken([7, Y + 2, 7]).is_empty());
+}
+
+#[test]
+fn falling_snow_leaves_powder_in_the_air() {
+    let w = meadow(&oak());
+    // Most of it starts between the leaves.
+    let mut spray = spray::Spray::new(5);
+    spray.slide([7.5, (Y + 7) as f32 + 0.6, 7.5], 0, 20);
+    (0..18).for_each(|_| spray.step(&w, 1.0 / 60.0));
+    assert!(spray.dust() >= 16, "{} of 20 after 0.3 s", spray.dust());
+    // A lump that falls on the open ground bursts, is heard once and is gone.
+    let mut spray = spray::Spray::new(5);
+    spray.slide([2.5, (Y + 4) as f32, 2.5], 5, 0);
+    let (mut heard, mut most) = (0, 0);
+    for _ in 0..120 {
+        spray.step(&w, 1.0 / 60.0);
+        heard += spray.thumps.len();
+        most = most.max(spray.dust());
+    }
+    assert!(heard == 1 && most >= 4, "heard {heard}, {most} of dust");
+    (0..300).for_each(|_| spray.step(&w, 1.0 / 60.0));
+    assert!(spray.discs().is_empty());
 }

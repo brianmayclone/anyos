@@ -134,15 +134,17 @@ impl Spray {
                 Kind::Lump(_) => d.vel = add(d.vel, scale([-d.vel[0], -11.0 - d.vel[1] * 1.5, -d.vel[2]], dt.min(0.1))),
                 Kind::Drop | Kind::Drip => d.vel[1] -= 16.0 * dt,
             }
+            let before = d.pos;
             d.pos = add(d.pos, scale(d.vel, dt));
             let [x, y, z] = cell(d.pos);
             let id = world.get_block(x, y, z);
             let boughs = block::is_leaves(id);
-            let hits = id == block::WATER || block::is_solid(id) && !(boughs && matches!(d.kind, Kind::Lump(_) | Kind::Drip));
+            let hits = id == block::WATER || block::is_solid(id) && !(boughs && matches!(d.kind, Kind::Lump(_) | Kind::Drip | Kind::Powder));
             match d.kind {
                 Kind::Drip if hits => landed.push(d.pos),
                 Kind::Lump(first) if hits => {
-                    dust.push((d.pos, 0.12, 0.9));
+                    // In front of what it hit, or the dust would be inside.
+                    dust.push((before, 0.0, 0.9));
                     if first {
                         thumps.push(d.pos);
                     }
@@ -158,6 +160,12 @@ impl Spray {
             d.age < d.kind.life() && (matches!(d.kind, Kind::Mist) || !hits)
         });
         dust.into_iter().for_each(|(at, wide, force)| self.powder(at, wide, force));
+    }
+
+    /// How much powder is in the air.
+    #[cfg(test)]
+    pub fn dust(&self) -> usize {
+        self.drops.iter().filter(|d| d.kind == Kind::Powder).count()
     }
 
     pub fn discs(&self) -> Vec<Disc> {
