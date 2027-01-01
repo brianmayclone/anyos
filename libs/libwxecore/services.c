@@ -629,6 +629,7 @@ Handle WIN(CreateServiceW, 52)
 CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, u32 type,
                u32 start, u32 error, const u16 *binary, const u16 *group, u32 *tag,
                const u16 *dependencies, const u16 *account, const u16 *password) {
+    if (!lookup(manager, MANAGER, 2, NULL)) return 0; // Without the right there is nothing to wait for.
     Handle held = hold_entries();
     if (!held) return 0;
     Handle h = create_entry(manager, name, display, access, type, start, error, binary, group, tag, dependencies, account,
@@ -688,6 +689,7 @@ static int delete_entry(Handle h) {
     return err ? fail((u32)err) : 1;
 }
 int WIN(DeleteService, 4) DeleteService(Handle h) {
+    if (!lookup(h, SERVICE, 0x10000, NULL)) return 0;
     Handle held = hold_entries();
     if (!held) return 0;
     int ok = delete_entry(h);
