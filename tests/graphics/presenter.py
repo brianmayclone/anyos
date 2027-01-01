@@ -181,6 +181,50 @@ def moves(args):
         shot("back")
 
 
+def builds(args):
+    """A shape that flies in, with the settings of its animation."""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("builds-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        begin(guest)
+        time.sleep(5)
+        guest.key("esc")
+        mouse.drag(366, 117)
+        time.sleep(.6)
+        guest.key("down")
+        guest.key("ret")
+        time.sleep(1)
+        for _ in range(15):
+            mouse.drag(770, 500, button="wheel-down")
+        shot("panel")
+        mouse.drag(845, 577)
+        for _ in range(3):
+            guest.key("down")
+        guest.key("ret")
+        shot("fly")
+        for _ in range(8):
+            mouse.drag(770, 300, button="wheel-down")
+        # Long enough for several pictures.
+        mouse.drag(890, 541)
+        guest.key("ctrl-a")
+        guest.text("6")
+        guest.key("ret")
+        shot("settings")
+        guest.key("f5")
+        shot("before", 3)
+        guest.key("right")
+        for number in range(5):
+            shot(f"step-{number}", .5)
+        shot("after", 3)
+        guest.key("left")
+        shot("taken-back", 1.5)
+        guest.key("esc")
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
@@ -188,11 +232,14 @@ def main():
     parser.add_argument("--large", action="store_true", help="a display of 1920x1080, with keys only")
     parser.add_argument("--words", action="store_true", help="the texts of an image in another language, light")
     parser.add_argument("--moves", action="store_true", help="transitions")
+    parser.add_argument("--builds", action="store_true", help="animations of shapes")
     parser.add_argument("--files", action="store_true", help="insert a picture, print and write a PDF file")
     parser.add_argument("--picture", default="/media/wallpapers/waves.png", help="a picture in the guest")
     args = parser.parse_args()
     if args.moves:
         return moves(args)
+    if args.builds:
+        return builds(args)
     if args.files:
         return files(args)
     if args.large:
