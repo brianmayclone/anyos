@@ -126,6 +126,9 @@ mod drivers {
         pub mod service {
             pub const MARK: u32 = 1 << 31;
             pub const CAPS_BYTES: usize = 256;
+            pub fn card_generation() -> u64 {
+                if crate::WINDOWS.get() { 0x1_0000_0007 } else { 0 }
+            }
             pub fn caps() -> Option<[u8; 256]> {
                 let mut caps = [7; 256];
                 caps[164..168].copy_from_slice(&u32::from(crate::CPU_DRIVER.get()).to_le_bytes());
@@ -289,6 +292,20 @@ fn deny_before_renderer_access() {
         assert_eq!(dispatch(input), 0, "{input:?}");
     }
     assert_eq!(CALLS.get(), 0);
+}
+
+#[test]
+fn registration_number_only_observes_an_existing_card_service() {
+    let query = [0, 0, 2, 0, 7, 0];
+    CARD.set(false);
+    assert_eq!(dispatch(query), 0);
+    WINDOWS.set(true);
+    assert_eq!(dispatch(query), 0x1_0000_0007);
+    assert_eq!(dispatch([4096, 0, 2, 0, 7, 0]), 0);
+    assert_eq!(dispatch([0, 256, 2, 0, 7, 0]), 0);
+    CARD.set(true);
+    assert_eq!(dispatch(query), 0);
+    assert_eq!(READY.get(), 0);
 }
 
 #[test]

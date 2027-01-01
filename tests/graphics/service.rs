@@ -10,13 +10,31 @@ mod service;
 #[path = "../../kernel/src/drivers/gpu/service_fences.rs"]
 mod service_fences;
 use service::{Memory, Op, MARK};
+#[path = "../../kernel/src/drivers/gpu/service_start.rs"]
+mod service_start;
+#[path = "../../drivers/gpu/routing.rs"]
+mod routing;
+
+mod adapters {
+    pub fn preferred() -> Option<crate::routing::choice::Card> { None }
+}
+mod syscall {
+    pub mod windows {
+        pub fn is_or_was_started_by(_: u32) -> bool { false }
+        pub fn native_to_dos_path(path: &str) -> String { path.into() }
+    }
+}
 
 /// The real one lives in drivers/gpu/mod.rs, the parent of the broker.
 fn register_3d_owner(_: u64) {}
 #[macro_export]
-macro_rules! serial_println { ($($t:tt)*) => {} }
+macro_rules! serial_println { ($($t:tt)*) => {()} }
 
 thread_local! {
+    // A deterministic clock only for the startup test.
+    static NOW: Cell<Option<u32>> = const { Cell::new(None) };
+    static WATCH: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static STOP: Cell<Option<(u32, u64, u32, u32)>> = const { Cell::new(None) };
     static SPACE: Cell<u64> = const { Cell::new(0) };
     static USER: Cell<u16> = const { Cell::new(1000) };
 }
@@ -25,6 +43,7 @@ mod arch {
         /// Milliseconds, and those that `patience_ends` has skipped.
         pub fn timer_frequency_hz() -> u64 { 1000 }
         pub fn timer_current_ticks() -> u32 {
+            if let Some(now) = crate::NOW.get() { return now; }
             static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
             START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u32
                 + crate::SKIPPED.load(std::sync::atomic::Ordering::Relaxed)
@@ -35,7 +54,11 @@ mod drivers {
     pub mod module { pub mod device { pub struct Held; } }
 }
 mod fs {
+    pub mod permissions { pub const PERM_MODIFY: u16 = 2; }
     pub mod vfs {
+        pub mod tmpfs { pub fn native_path(_: &str) -> bool { true } }
+        pub fn get_permissions(_: &str) -> Result<(u16, u16, u16), ()> { Ok((0, 0, 0)) }
+        pub fn read_file_to_vec(_: &str) -> Result<Vec<u8>, ()> { Ok(b"vulkan=slow.json\nvulkan=next.json".to_vec()) }
         pub mod shm {
             pub struct Anonymous;
             /// One page that stays, like a program's mapping of it.
@@ -51,7 +74,15 @@ mod fs {
 }
 mod memory {
     /// 16 GiB
-    pub mod physical { pub fn total_frames() -> usize { 4 << 20 } }
+    pub const FRAME_SIZE: usize = 4096;
+    pub mod heap {
+        pub const HEAP_MAX_SIZE: usize = 1 << 30;
+        pub fn heap_stats() -> (usize, usize) { (0, HEAP_MAX_SIZE) }
+    }
+    pub mod physical {
+        pub fn total_frames() -> usize { 4 << 20 }
+        pub fn free_frame_count() -> usize { total_frames() }
+    }
     pub mod physmap {
         pub fn phys_to_virt(frame: usize) -> Option<*mut u8> { Some(frame as *mut u8) }
     }
@@ -78,6 +109,14 @@ mod sync {
     }
 }
 mod task {
+    pub mod loader {
+        pub fn load_and_run_windows_with_args(_: &str, _: &str, driver: &str) -> Result<u32, &'static str> {
+            Ok(if driver == "slow.json" { 76 } else { 77 })
+        }
+        pub fn load_and_run_linux_with_args(_: &str, _: &str, _: &str) -> Result<u32, &'static str> {
+            Err("no processor service in this model")
+        }
+    }
     pub mod scheduler {
         pub struct Pd(u64);
         impl Pd { pub fn as_u64(&self) -> u64 { self.0 } }
@@ -91,7 +130,30 @@ mod task {
             wake_thread(tid);
             true
         }
-        pub fn terminate_windows_process(_: u32, _: u64, _: u32) { unreachable!("every program here counts as one of Linux") }
+        pub fn spawn(watch: extern "C" fn(), _: u32, _: &str) -> u32 {
+            crate::WATCH.set(Some(watch));
+            42
+        }
+        pub fn exit_current(_: u32) {}
+        pub fn sleep_until(tick: u32) { crate::NOW.set(Some(tick)); }
+        pub fn thread_page_directory(_: u32) -> Option<Pd> { Some(Pd(crate::BOSS)) }
+        pub fn try_waitpid(tid: u32) -> u32 {
+            let now = crate::arch::hal::timer_current_ticks();
+            if tid == 77 && now >= 59_990 {
+                // Register one watchdog tick before the second deadline. Simulate
+                // exit after crossing it, before the broker receives release().
+                if now >= 60_500 { return 0; }
+                crate::as_process(crate::BOSS, || crate::service::register([7; 256], Some(tid)));
+            }
+            if crate::STOP.get().is_some_and(|s| s.0 == tid) || now > 125_000 {
+                return 0;
+            }
+            u32::MAX - 1
+        }
+        pub fn terminate_windows_process(tid: u32, pd: u64, code: u32) -> bool {
+            crate::STOP.set(Some((tid, pd, code, crate::arch::hal::timer_current_ticks())));
+            true
+        }
         pub fn user_retirement_requested() -> bool { false }
         pub fn prepare_to_block_until(end: u32) { crate::SLEEPING.lock().unwrap().push((current_tid(), end)); }
         pub fn arm_signal_sleep(until: Option<u32>) -> bool {
@@ -164,11 +226,25 @@ fn as_process<T>(space: u64, f: impl FnOnce() -> T) -> T {
     result
 }
 #[test]
-fn only_programs_of_the_running_service_become_workers() {
+fn startup_deadline_and_only_workers_of_the_registered_service() {
     let _turn = turn();
     assert!(!as_process(10, || service::join(Some(77))), "a Windows program for the service of Linux");
     service::release(BOSS);
-    assert!(as_process(BOSS, || service::register([7; 256], Some(77))));
+    assert_eq!(service::in_use(None), None);
+    assert_eq!(service::card_generation(), 0);
+    // Let the caller exhaust its own 15 s first, then run the queued
+    // watchdog with its own clock, starting at zero.
+    NOW.set(Some(0));
+    assert!(!service_start::ready());
+    assert_eq!(NOW.get(), Some(15_000));
+    NOW.set(Some(0));
+    WATCH.take().unwrap()();
+    NOW.set(None);
+    assert_eq!(STOP.take(), Some((76, BOSS, 1, 30_000)));
+    assert_eq!(service::in_use(Some(76)), None);
+    assert_eq!(service::in_use(Some(77)), Some(false));
+    assert_ne!(service::card_generation(), 0);
+    assert!(!service::retire(77, Some(BOSS), true), "registration won the race");
     assert!(!as_process(10, || service::join(None)), "a Linux program for the service of Windows");
     assert!(!as_process(10, || service::join(Some(78))), "started by somebody else");
     assert!(as_process(10, || service::join(Some(77))));
@@ -508,25 +584,25 @@ fn a_program_without_an_instance_takes_no_place() {
     for space in 1000..1200 {
         let (thread, _seen) = worker(space);
         let instance = as_process(space + 1000, service::open).expect("a place");
-        assert!(service::in_use());
+        assert_eq!(service::in_use(None), Some(true));
         assert!(as_process(space + 1000, || service::close(instance)));
-        assert!(!service::in_use());
+        assert_eq!(service::in_use(None), Some(false));
         thread.join().unwrap();
     }
     // The same without a worker, when opening fails.
     for space in 3000..3100 {
         assert!(patience_ends(space, service::open).is_none());
     }
-    assert!(!service::in_use());
+    assert_eq!(service::in_use(None), Some(false));
     // Memory outlasts its instance, so the program keeps its place until then.
     let (thread, _seen) = worker(10);
     let a = as_process(100, service::open).unwrap();
     let (_, id) = as_process(100, || service::memory(a, 4096, 0, None)).unwrap();
     as_process(100, || service::placed(a, id, 4096));
     assert!(as_process(100, || service::close(a)));
-    assert!(service::in_use());
+    assert_eq!(service::in_use(None), Some(true));
     assert_eq!(as_process(100, || service::free(a, id, 4096)), Some(4096));
-    assert!(!service::in_use());
+    assert_eq!(service::in_use(None), Some(false));
     thread.join().unwrap();
 }
 
@@ -564,7 +640,7 @@ fn a_user_leaves_room_for_others() {
     for space in 400..501 {
         service::release(space);
     }
-    assert!(!service::in_use());
+    assert_eq!(service::in_use(None), Some(false));
     threads.into_iter().for_each(|t| t.join().unwrap());
 }
 
