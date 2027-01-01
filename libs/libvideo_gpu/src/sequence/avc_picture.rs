@@ -161,6 +161,44 @@ mod tests {
     }
 
     #[test]
+    fn dxva_idr_packs_the_coded_frame_and_flat_scaling_lists() {
+        let frame = idr(&[FIRST]);
+        let dxva = frame.dxva_avc_picture(126, 0x1234_abcd).unwrap();
+        let p: &[u8; 1040] = &dxva.parameters;
+        // Eight by six macroblocks before cropping, surface 126 and four references.
+        assert_eq!(&p[..6], &[7, 0, 5, 0, 126, 4]);
+        // 4:2:0 reference, weighted P and implicit B prediction, consecutive
+        // frame macroblocks, 8x8 transform and intra picture at level 1.0.
+        assert_eq!(u16::from_le_bytes([p[6], p[7]]), 0xbd50);
+        assert_eq!(&p[8..12], &[0, 0, 3, 0]);
+        assert_eq!(&p[12..16], &[0xcd, 0xab, 0x34, 0x12]);
+        assert_eq!(&p[16..32], &[0xff; 16]); // no prior surfaces
+        assert!(p[32..168].iter().all(|&b| b == 0)); // all field order counts
+
+        // QS, two chroma offsets, continuation, QP and L0/L1 defaults.
+        assert_eq!(&p[168..175], &[0, 0xfe, 0xfe, 1, 0xfd, 2, 0]);
+        assert!(p[176..216].iter().all(|&b| b == 0)); // no references, frame 0
+        assert_eq!(&p[216..227], &[0, 0, 2, 0, 1, 1, 0, 0, 0, 1, 0]);
+        assert!(p[228..].iter().all(|&b| b == 0)); // no slice groups
+        assert_eq!(dxva.matrix, [16; 224]);
+    }
+
+    #[test]
+    fn dxva_rejects_reserved_surfaces_zero_feedback_and_invalid_idr() {
+        let mut frame = idr(&[FIRST]);
+        assert!(frame.dxva_avc_picture(0, 1).is_ok());
+        for index in [127, 128, 255] {
+            assert!(frame.dxva_avc_picture(index, 1).is_err());
+        }
+        assert!(frame.dxva_avc_picture(0, 0).is_err());
+        frame.packet.bytes[4] = 0x41; // replace IDR with non-IDR
+        assert!(frame.dxva_avc_picture(0, 1).is_err());
+        frame.packet.bytes[4] = FIRST[0];
+        frame.packet.bytes[6] ^= 8; // nonzero IDR frame_num
+        assert!(frame.dxva_avc_picture(0, 1).is_err());
+    }
+
+    #[test]
     fn x264_first_picture_and_additional_intra_slice() {
         let frame = idr(&[FIRST, SECOND]);
         let pair = frame.avc_parameters().unwrap();

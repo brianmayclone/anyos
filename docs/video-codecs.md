@@ -606,8 +606,17 @@ Slice-Steuerdaten und einen Bitstrom. Nach jedem erfolgreichen
 `GetDecoderBuffer` gibt es den Puffer auch bei fehlender Adresse oder zu
 geringer Kapazität zurück. Nur vollständig übertragene Daten werden
 eingereicht. Jeder erfolgreiche `DecoderBeginFrame` hat genau einen
-`DecoderEndFrame`. Die Erzeugung echter DXVA-Parameter aus AVC und HEVC
-steht noch aus.
+`DecoderEndFrame`.
+
+Für das erste progressive AVC-High-IDR erzeugt `dxva_avc_picture` die
+1040 Byte von `DXVA_PicParams_H264` und die 224 Byte von `DXVA_Qmatrix_H264`.
+Die Feldbelegung orientiert sich am [AVC-Decoder von FFmpeg](https://ffmpeg.org/doxygen/trunk/dxva2__h264_8c_source.html).
+Der Parser prüft alle Slice-Köpfe des Bildes. Unterstützt sind 8 Bit,
+4:2:0, Bildnummer und beide Bildordnungswerte null, ohne Langzeitreferenz,
+Transformationsumgehung oder eigene Skalierungsmatrizen. Der WXE-Selbsttest
+vergleicht die Parameter mit einer aus FFmpegs `trace_headers` abgeleiteten
+Referenz und prüft alle Matrixwerte auf 16. Die Übergabe dieses Bildes an
+einen D3D11-Treiber und die HEVC-Bildparameter stehen noch aus.
 
 Nur das Modell prüft bislang das Zurücklesen einer einzelnen Ausgabefläche
 über eine Staging-Textur. Es vergleicht Y und die verschachtelten U/V-Werte

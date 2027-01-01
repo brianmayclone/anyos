@@ -3,6 +3,7 @@
 #![no_std]
 extern crate alloc;
 use alloc::format;
+use libvideo_gpu::config::Config;
 use libvideo_gpu::packet::DxvaPacket;
 use libvideo_gpu::{verify_avc_clip, verify_hevc_clip, verify_idr, Profile, Proof};
 use windows::print;
@@ -183,6 +184,18 @@ unsafe fn run(
                     "ICD model {} DXVA bytes=matched controls=matched decoded=0\n",
                     clip.name
                 ));
+            }
+            if clip.profile == Profile::AvcHigh && matches!(clip.kind, Input::Idr { .. }) {
+                let picture = Config::avcc(clip.config)?
+                    .idr(clip.input, 1)?
+                    .dxva_avc_picture(0, 1)?;
+                if &picture.parameters != fixture!("avc", ".picture") {
+                    return Err("DXVA AVC picture differs from FFmpeg reference");
+                }
+                if picture.matrix != [16; 224] {
+                    return Err("DXVA AVC matrix is not flat");
+                }
+                print("ICD model avc DXVA picture=1040 matrix=224 matched decoded=0\n");
             }
             if matches!(clip.kind, Input::AvcChain) {
                 // Remove frame 15 before the wrap. Even a loader with no
