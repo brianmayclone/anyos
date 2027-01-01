@@ -311,9 +311,20 @@ Bei Main und Main10 stimmten die aktiven Referenzen aller 13 Bilder je
 Profil im fortlaufenden Test mit der Referenz überein.
 Das Modell setzt getrennte Ausgabebilder und eine serielle Verarbeitung
 voraus. Bei einem Sprung oder dem Verwerfen früherer Bilder muss der
-Aufrufer die zugehörigen Ausgabepuffer selbst freigeben. Die Bindung
-der Plätze an GPU-Bilder, Synchronisation und die tatsächliche Ausgabe
-mehrerer GPU-Bilder fehlen weiterhin.
+Aufrufer die zugehörigen Ausgabepuffer selbst freigeben.
+
+`HevcReferences::with_slots` ordnet jedem aktiven Referenzplatz eine
+Ebene derselben Vulkan-Bildansicht zu. Für die Rekonstruktion bleibt
+eine eigene Ebene frei, auch bei Bildern ohne spätere Referenzfunktion.
+Bei `maxDpbSlots > 0` verlangt
+[`vkCmdDecodeVideoKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDecodeVideoKHR.html)
+ein gültiges `pSetupReferenceSlot`. `setup == None` bedeutet bei einem
+dekodierten Bild nur, dass der Platz danach frei wird. Übersprungene
+RASL-Bilder erhalten keinen Dekodierauftrag.
+Die Zeiger auf die Bildbeschreibungen und HEVC-Strukturen gelten nur
+während des Rückrufs. Die Hosttests prüfen die Zeigerketten und Ebenen.
+Der Gast verwendet eine simulierte Bildansicht ohne Treiberaufruf.
+Die Synchronisation und Ausgabe mehrerer GPU-Bilder fehlen weiterhin.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge

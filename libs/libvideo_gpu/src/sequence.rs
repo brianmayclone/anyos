@@ -12,6 +12,7 @@ pub use avc_sps::AvcParameters;
 mod hevc;
 mod hevc_refs;
 pub use hevc_refs::HevcReferences;
+pub(crate) use hevc_refs::reference as hevc_reference;
 mod hevc_order;
 pub use hevc_order::HevcOrder;
 mod hevc_stream;

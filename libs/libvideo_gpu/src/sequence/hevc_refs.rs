@@ -3,14 +3,18 @@
 //! Slots are not GPU resources. The caller must wait for completion and
 //! preserve delayed display images separately before reusing a slot.
 use super::{Bits, Result};
+mod bindings;
+pub(crate) use bindings::reference;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Dpb([Option<i32>; 16]);
 
 #[derive(Debug)]
 pub struct HevcReferences {
+    active: [Option<i32>; 16],
+    reconstruction: Option<u8>,
     pub poc: i32,
-    /// Reconstruction slot. None for a skipped RASL or non-reference picture.
+    /// Retained reference slot. Temporary reconstructions do not occupy it.
     pub setup: Option<u8>,
     /// Active slot indices in negative and positive delta order, padded with 0xff.
     pub before: [u8; 8],
@@ -30,6 +34,8 @@ impl Dpb {
         skip: bool,
     ) -> Result<(Self, HevcReferences)> {
         let mut refs = HevcReferences {
+            active: [None; 16],
+            reconstruction: None,
             poc,
             setup: None,
             before: [0xff; 8],
@@ -73,6 +79,7 @@ impl Dpb {
                     };
                     next.0[slot] = Some(target);
                     if used {
+                        refs.active[slot] = Some(target);
                         *slots
                             .get_mut(active)
                             .ok_or("too many HEVC references in one direction")? = slot as u8;
@@ -82,11 +89,14 @@ impl Dpb {
             }
             refs.set_bits = (b.at - start) as u16;
         }
+        // Non-reference pictures also need a reconstruction resource in a
+        // session with DPB slots, but do not retain it in the next state.
+        let slot = next.0[..=usize::from(limit)]
+            .iter()
+            .position(Option::is_none)
+            .ok_or("no HEVC reconstruction slot")?;
+        refs.reconstruction = Some(slot as u8);
         if kind >= 16 || kind & 1 != 0 {
-            let slot = next.0[..=usize::from(limit)]
-                .iter()
-                .position(Option::is_none)
-                .ok_or("no HEVC reconstruction slot")?;
             next.0[slot] = Some(poc);
             refs.setup = Some(slot as u8);
         }

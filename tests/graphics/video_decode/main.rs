@@ -9,6 +9,7 @@ use libvideo_gpu::{
     packet::Packet,
     readback::{Error, Layout},
     sequence::{AvcParameters, HevcOrder, HevcParameters, HevcStream, Sequence},
+    vk::{self, Handle},
     Adapter, Profile,
 };
 
@@ -122,6 +123,32 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
             .split_at_checked(usize::from(*count) * 4)
             .ok_or("truncated HEVC reference record")?;
         refs = remaining;
+        // This sentinel view never enters a driver call. Exercise the same
+        // typed slot construction on the guest as in the host pointer tests.
+        let extent = vk::Extent2D {
+            width: params.sequence().coded_width,
+            height: params.sequence().coded_height,
+        };
+        let layers = u32::from(params.dpb().max_dec_pic_buffering_minus1[0]) + 1;
+        let valid = plan.with_slots(
+            vk::ImageView::from_raw(1),
+            extent,
+            layers,
+            |setup, active| {
+                active.len() == usize::from(*count)
+                    && active.iter().all(|s| s.slot_index != setup.slot_index)
+                    && plan.setup.is_none_or(|s| i32::from(s) == setup.slot_index)
+                    && active.iter().map(|s| s.slot_index).eq(plan
+                        .before
+                        .into_iter()
+                        .chain(plan.after)
+                        .filter(|&s| s != 0xff)
+                        .map(i32::from))
+            },
+        )?;
+        if !valid {
+            return Err("HEVC Vulkan slot model mismatch");
+        }
         let mut targets = expected_refs.chunks_exact(4);
         for slot in plan
             .before
@@ -131,7 +158,10 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         {
             let bytes = targets.next().ok_or("extra HEVC reference")?;
             let target = i32::from_le_bytes(bytes.try_into().unwrap());
-            if Some(slot) == plan.setup || slots.get(usize::from(slot)) != Some(&Some(target)) {
+            if Some(slot) == plan.setup
+                || plan.reference_poc(slot) != Some(target)
+                || slots.get(usize::from(slot)) != Some(&Some(target))
+            {
                 return Err("HEVC reference slot mismatch");
             }
         }
@@ -156,6 +186,7 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         "VIDEO references {} pictures={} matched decoded=0",
         name, tag
     );
+    println!("VIDEO slot model {} pictures={} decoded=0", name, tag);
     full_order.finish(|t| full_tags.push(t));
     seek_order.finish(|t| seek_tags.push(t));
     eos_order.finish(|t| eos_tags.push(t));

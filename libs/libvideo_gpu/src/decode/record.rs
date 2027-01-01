@@ -123,14 +123,7 @@ pub(super) unsafe fn record(
             (decode.fp().cmd_decode_video_khr)(cmd, &info);
         }
         Picture::Hevc(pic) => {
-            let reference = vk::native::StdVideoDecodeH265ReferenceInfo {
-                flags: vk::native::StdVideoDecodeH265ReferenceInfoFlags {
-                    _bitfield_align_1: [],
-                    _bitfield_1: Default::default(),
-                    __bindgen_padding_0: [0; 3],
-                },
-                PicOrderCntVal: pic.PicOrderCntVal,
-            };
+            let reference = crate::sequence::hevc_reference(pic.PicOrderCntVal, false);
             let mut slot =
                 vk::VideoDecodeH265DpbSlotInfoKHR::default().std_reference_info(&reference);
             let setup = setup.push_next(&mut slot);

@@ -4,7 +4,9 @@
 #![no_std]
 extern crate alloc;
 use alloc::{vec, vec::Vec};
-use ash::{khr, vk};
+use ash::khr;
+// Public video callbacks use these exact Vulkan ABI types.
+pub use ash::vk;
 use core::{ffi::CStr, ptr};
 
 pub mod config;
