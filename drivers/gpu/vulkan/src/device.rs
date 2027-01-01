@@ -9,6 +9,11 @@ use libgpu::adapters;
 
 pub type Result<T> = core::result::Result<T, vk::Result>;
 
+/// Preserve the original Vulkan result for the caller.
+pub fn failure(op: &'static str) -> impl FnOnce(&vk::Result) {
+    move |why| libsyscall::serial_println!("[vulkan] {} result={}", op, why.as_raw())
+}
+
 const LIBRARY: &str = "/Libraries/libvulkan.so";
 
 pub struct Card {
@@ -82,9 +87,37 @@ impl Card {
             libsyscall::serial_println!("[vulkan] {}", name.to_str().unwrap_or("?"));
         }
         // The program is bound to a card by now.
-        let place = match about.device_type {
-            vk::PhysicalDeviceType::CPU => None,
-            _ => place::find(place::ask(instance, physical), adapters::in_virtual_card(), (0..).map_while(adapters::get)),
+        let place = if about.device_type == vk::PhysicalDeviceType::CPU {
+            None
+        } else {
+            let said = place::ask(instance, physical);
+            let virtual_card = adapters::in_virtual_card();
+            let found = place::find(said, virtual_card, (0..).map_while(adapters::get));
+            if let Some(bdf) = found {
+                if only_card {
+                    libsyscall::serial_println!(
+                        "[vulkan] pci={:04x}:{:04x} reported domain/bus/slot/function={:?} inventory bdf={:04x} virtual={}",
+                        said.vendor, said.device, said.at, bdf, virtual_card
+                    );
+                }
+            } else {
+                libsyscall::serial_println!(
+                    "[vulkan] no PCI match for {:04x}:{:04x} domain/bus/slot/function={:?} virtual={}",
+                    said.vendor, said.device, said.at, virtual_card
+                );
+                let mut count = 0;
+                for card in (0..).map_while(adapters::get) {
+                    libsyscall::serial_println!(
+                        "[vulkan] inventory bdf={:04x} pci={:04x}:{:04x} flags={:#x}",
+                        card.bdf, card.vendor, card.device, card.flags
+                    );
+                    count += 1;
+                }
+                if count == 0 {
+                    libsyscall::serial_println!("[vulkan] empty PCI inventory");
+                }
+            }
+            found
         };
         let depth = instance.get_physical_device_format_properties(physical, vk::Format::D32_SFLOAT);
         Ok(Self {
@@ -98,15 +131,6 @@ impl Card {
             smooth_depth: depth.optimal_tiling_features.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR),
             place, instance: instance.clone(), physical, device, family,
         })
-    }
-
-    /// The kind of memory with the first of the wishes that one fulfils.
-    pub fn memory_kind(&self, bits: u32, wishes: &[vk::MemoryPropertyFlags]) -> Result<u32> {
-        wishes.iter()
-            .find_map(|wish| (0..self.kinds.memory_type_count).find(|&i| {
-                bits >> i & 1 != 0 && self.kinds.memory_types[i as usize].property_flags.contains(*wish)
-            }))
-            .ok_or(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)
     }
 
     pub fn close(self) {

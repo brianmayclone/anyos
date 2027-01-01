@@ -110,6 +110,8 @@ pub(crate) mod sharing;
 mod small_heap;
 #[cfg(target_arch = "x86_64")]
 mod display_driver;
+#[cfg(feature = "display-real-card-test")]
+mod display_times;
 #[cfg(target_arch = "x86_64")]
 mod graphics_worker;
 mod process_identity;

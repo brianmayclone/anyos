@@ -31,6 +31,8 @@ const MODE_CHANGE: u64 = 1;
 const PENDING: u32 = 0x103;
 /// D3DKMDT_WIRE_FORMAT_AND_PREFERENCE: red, green and blue with 8 bits each
 const WIRE: u32 = 2 << 2;
+/// DXGK_PATH_UPDATE_REMOVED in the same flags
+const REMOVED: u32 = 3;
 /// Input flags of DXGK_SET_TIMING_PATH_INFO: the path is new, and it is used.
 const NEW: u32 = 1;
 const ACTIVE: u32 = 1 << 2;
@@ -209,8 +211,11 @@ impl Screen {
     /// Darken the output before the driver stops.
     pub fn hide(&self, driver: &impl Driver) -> Result<(), String> {
         visible(driver, self.source, false)?;
-        // The path stays, but without a signal.
-        timings(driver, &self.network, self.target, 0).unwrap_or(Ok(()))
+        // First the path stays, but without a signal. Then the network has none any more.
+        let Some(dark) = timings(driver, &self.network, self.target, 0) else { return Ok(()) };
+        dark?;
+        self.network.clear();
+        timings(driver, &self.network, self.target, REMOVED).unwrap_or(Ok(()))
     }
 }
 

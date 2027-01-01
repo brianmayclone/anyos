@@ -195,7 +195,7 @@ impl Gl {
                 .depth_stencil_state(&depth)
                 .color_blend_state(&vk::PipelineColorBlendStateCreateInfo::default().attachments(mix))
                 .dynamic_state(&vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic))
-                .layout(self.pipeline_layout).render_pass(pass)], None).map_err(|(_, why)| why).and_then(only)?
+                .layout(self.pipeline_layout).render_pass(pass)], None).map_err(|(_, why)| why).and_then(only).inspect_err(crate::device::failure("vkCreateGraphicsPipelines"))?
         };
         self.pipelines.insert(key, pipeline);
         Ok(pipeline)

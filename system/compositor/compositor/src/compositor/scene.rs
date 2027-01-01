@@ -450,7 +450,9 @@ impl Compositor {
             .render(area, &mut self.layers[first..end], self.focused_layer_id)
             .is_none()
         {
-            anyos_std::println!("compositor: GPU draw failed, reverting to CPU");
+            if !scene.discovery.draining() {
+                anyos_std::println!("compositor: GPU draw failed, reverting to CPU");
+            }
             self.glass.revoke(&mut self.layers);
             scene.discovery.draw_failed();
             scene.reset(None);

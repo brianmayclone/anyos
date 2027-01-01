@@ -139,7 +139,7 @@ impl Gl {
             .mip_levels(shape.levels).array_layers(shape.layers.max(1)).samples(vk::SampleCountFlags::TYPE_1).usage(usage);
         // SAFETY: what was created before a failure is destroyed.
         unsafe {
-            let image = d.create_image(&info, None)?;
+            let image = d.create_image(&info, None).inspect_err(crate::device::failure("vkCreateImage"))?;
             let need = d.get_image_memory_requirements(image);
             let span = match self.image_memory.texture(&self.card, &need) {
                 Ok(span) => span,
@@ -149,6 +149,7 @@ impl Gl {
                 }
             };
             if let Err(why) = d.bind_image_memory(image, self.image_memory.memory(span), span.at) {
+                libsyscall::serial_println!("[vulkan] vkBindImageMemory bytes={} mask={:#x} result={}", need.size, need.memory_type_bits, why.as_raw());
                 d.destroy_image(image, None);
                 self.image_memory.give(&self.card, span);
                 return Err(why);
@@ -193,7 +194,7 @@ impl Gl {
         }
         self.card.device.create_image_view(&vk::ImageViewCreateInfo::default().image(image.image).view_type(kind).format(image.format).components(order)
             .subresource_range(vk::ImageSubresourceRange::default().aspect_mask(image.aspect()).level_count(levels)
-                .layer_count(image.layers.max(1))), None)
+                .layer_count(image.layers.max(1))), None).inspect_err(crate::device::failure("vkCreateImageView"))
     }
 
     pub fn release(&mut self, index: usize) {
@@ -404,7 +405,8 @@ impl Gl {
         if !whole(x, w, across) || !whole(y, h, down) || x > across || y > down || w > across - x || h > down - y || data.is_some_and(|data| data.len() as u64 != bytes * d as u64) {
             return Err(REFUSED);
         }
-        let index = match self.named(name) {
+        let previous = self.named(name);
+        let index = match previous {
             Some(index) => {
                 let same = self.image(index).is_some_and(|i| (i.size, i.layers, i.format) == ((width, height), layers, format));
                 if !same {
@@ -414,23 +416,32 @@ impl Gl {
             }
             None => {
                 let levels = width.max(height).ilog2() + 1;
-                let index = self.create(name, &Shape { format, size: (width, height), levels, layers, target: false })?;
-                self.fill(index, 0)?;
-                index
+                self.create(name, &Shape { format, size: (width, height), levels, layers, target: false })?
             }
         };
-        if let Some(data) = data {
-            let length = (w.div_ceil(block.side) * block.bytes) as usize;
-            let parts: Vec<Part> = data.chunks_exact(bytes as usize).enumerate().map(|(layer, data)| Part {
-                level, layer: z + layer as u32, x, y, w, h, side: block.side,
-                rows: Rows { data, length, stride: length, count: h.div_ceil(block.side) as usize },
-            }).collect();
-            self.write(index, &parts)?;
+        let result = (|| {
+            if previous.is_none() {
+                self.fill(index, 0)?;
+            }
+            if let Some(data) = data {
+                let length = (w.div_ceil(block.side) * block.bytes) as usize;
+                let parts: Vec<Part> = data.chunks_exact(bytes as usize).enumerate().map(|(layer, data)| Part {
+                    level, layer: z + layer as u32, x, y, w, h, side: block.side,
+                    rows: Rows { data, length, stride: length, count: h.div_ceil(block.side) as usize },
+                }).collect();
+                self.write(index, &parts)?;
+            }
+            if [x, y, z, w, h, d] == [0, 0, 0, across, down, count] {
+                self.fill(index, 1 << level)?;
+            }
+            Ok(index as u32 + 1)
+        })();
+        // Keep an existing texture on a rejected update. A new one must
+        // relinquish its name and retire any uploads already recorded.
+        if result.is_err() && previous.is_none() {
+            self.release(index);
         }
-        if [x, y, z, w, h, d] == [0, 0, 0, across, down, count] {
-            self.fill(index, 1 << level)?;
-        }
-        Ok(index as u32 + 1)
+        result
     }
 
     /// Show the shaders the levels from zero on that are complete now.
@@ -537,4 +548,31 @@ impl Gl {
             unsafe { self.card.device.destroy_sampler(sampler, None) };
         }
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn rejected_first_upload_releases_only_the_new_image() {
+    let mut gl = Gl::open(32, 16).unwrap();
+    let size = [4, 4, 2];
+    let area = [0, 0, 0, 4, 4, 2];
+    let data = [0u8; 32];
+    let existing = gl.write_stored(1, BC7, size, 0, area, None).unwrap();
+    let live = gl.images.iter().flatten().count();
+
+    // Make the first staging buffer impossible while device images still fit.
+    let kinds = gl.card.kinds;
+    for kind in &mut gl.card.kinds.memory_types {
+        kind.property_flags &= !vk::MemoryPropertyFlags::HOST_COHERENT;
+    }
+    for name in [1, 2] {
+        assert_eq!(gl.write_stored(name, BC7, size, 0, area, Some(&data)), Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY));
+    }
+    gl.card.kinds = kinds;
+    assert_eq!(gl.named(1), Some(Gl::resource(existing)));
+    assert_eq!(gl.named(2), None);
+    assert_eq!(gl.images.iter().flatten().count(), live);
+    // Retry with another format. A stale BC7 definition would reject BC5.
+    gl.write_stored(2, BC5, size, 0, area, Some(&data)).unwrap();
+    gl.close();
 }

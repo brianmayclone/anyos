@@ -153,6 +153,11 @@ fn accepts_source_over_and_nearest_scaling() {
 }
 
 #[test]
+fn rejects_one_wrong_source_over_pixel() {
+    check_probe(0, 1, false, false);
+}
+
+#[test]
 fn rejects_one_wrong_replica_after_correct_source_over() {
     check_probe(0, 2, false, false);
 }

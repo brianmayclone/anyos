@@ -208,6 +208,9 @@ pub(super) fn find(luid: [u32; 2]) -> Option<&'static Adapter> {
     running().into_iter().find(|a| a.luid() == luid)
 }
 
+/// PowerDeviceD3
+const ASLEEP: u64 = 4;
+
 impl Adapter {
     /// Work for the control thread that nobody waits for. It runs as the system, so it
     /// may only clean up and never carries data of a program.
@@ -311,6 +314,7 @@ impl Adapter {
         if let Some(cpu) = messages.first().and_then(interrupt::processor) {
             crate::serial_println!("NT display: interrupts of the card go to processor {}", cpu);
         }
+        super::messages::begin(p, &messages);
         let page = Run::new(4096).ok_or(MEMORY)?;
         // One list for the bus, with the entries behind its head
         set(page.ptr, 0, 1u32);
@@ -599,11 +603,20 @@ impl Adapter {
         let target = self.hands_over();
         let screen = self.screen.lock().take();
         let mode = screen.map(|screen| screen.end(self, target.is_some()));
+        if target.is_none() {
+            self.monitor_sleeps();
+        }
         monitors::leave(self);
         self.engine.stop(self);
         delay::tell("while running");
         super::progress::begins(self.host.domain, true);
         let over = target.is_some_and(|target| self.hand_over(target));
+        // To find out on a real card what else its driver waits for
+        #[cfg(feature = "display-sleep-test")]
+        if !over && self.full() && self.target.load(Ordering::Acquire) != 0 {
+            let status = call!(self.function(Place::SetPowerState as usize), self.device(), u64::from(u32::MAX), ASLEEP, 0u64) as u32;
+            crate::serial_println!("NT display: the card sleeps {:#x}", status);
+        }
         let status = if over { 0 } else { call!(self.table.at(ddi::STOP), self.device()) as u32 };
         super::progress::over();
         drop(mode);
@@ -615,20 +628,28 @@ impl Adapter {
         self.remove();
     }
 
-    /// The output whose monitor the driver hands over when it stops. Windows stops a driver
-    /// with a monitor like this: the output stays on. That of NVIDIA never comes back from
-    /// the plain stop then. Drivers without 3D do it only for the picture of the firmware,
-    /// which does not come back by itself. None: the plain stop has to do.
+    /// The output whose monitor the driver hands over when it stops: only on the card that
+    /// showed the picture of the firmware, which does not come back by itself. Drivers refuse
+    /// it on others. None: the output is switched off, and the plain stop follows.
     unsafe fn hands_over(&self) -> Option<u32> {
-        let firmware = desktop::from_firmware() && desktop::wanted(self.at()).is_some();
-        if self.table.at(ddi::STOP_AND_RELEASE) == 0 || !(firmware || self.full()) {
+        if self.table.at(ddi::STOP_AND_RELEASE) == 0 || leaving() || !desktop::from_firmware() || desktop::wanted(self.at()).is_none() {
             return None;
         }
-        if self.target.load(Ordering::Acquire) == 0 && firmware {
+        if self.target.load(Ordering::Acquire) == 0 {
             // It failed before anybody looked for a monitor.
             let _ = self.outputs(self.children.load(Ordering::Acquire), true);
         }
         self.target.load(Ordering::Acquire).checked_sub(1)
+    }
+    /// The monitor goes to sleep, also one that never got a picture. Windows tells the driver
+    /// so before it stops the card.
+    unsafe fn monitor_sleeps(&self) {
+        let (run, target) = (self.function(Place::SetPowerState as usize), self.target.load(Ordering::Acquire));
+        if let (true, Some(target)) = (self.full() && run != 0, target.checked_sub(1)) {
+            let begun = pit::get_ticks();
+            let status = call!(run, self.device(), target, ASLEEP, 0u64) as u32;
+            crate::serial_println!("NT display: the monitor sleeps {:#x}, {} ms", status, pit::get_ticks().wrapping_sub(begun));
+        }
     }
     /// Stop the card like this. What the driver leaves is a plain picture in the memory of its
     /// card. False if the card still has to be stopped.
@@ -639,8 +660,7 @@ impl Adapter {
         let left = page.ptr.cast::<post::Information>().read();
         crate::serial_println!("NT display: the driver gives the picture back with {:#x}: {:?}", status, left);
         let done = status as i32 >= 0;
-        // Only the card of the desktop without another one needs it.
-        if done && !leaving() && desktop::from_firmware() && desktop::wanted(self.at()).is_some() {
+        if done {
             post::left(self.at(), &left, |at, bytes| self.has(at, bytes));
         }
         done

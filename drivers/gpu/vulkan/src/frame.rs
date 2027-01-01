@@ -104,10 +104,10 @@ impl Gl {
         // SAFETY: the fence says that the device has finished all this.
         unsafe {
             if core::mem::take(&mut turn.running) {
-                self.card.device.wait_for_fences(&[turn.done], true, PATIENCE)?;
-                self.card.device.reset_fences(&[turn.done])?;
+                self.card.device.wait_for_fences(&[turn.done], true, PATIENCE).inspect_err(crate::device::failure("vkWaitForFences"))?;
+                self.card.device.reset_fences(&[turn.done]).inspect_err(crate::device::failure("vkResetFences"))?;
             }
-            self.card.device.reset_command_pool(turn.pool, vk::CommandPoolResetFlags::empty())?;
+            self.card.device.reset_command_pool(turn.pool, vk::CommandPoolResetFlags::empty()).inspect_err(crate::device::failure("vkResetCommandPool"))?;
         }
         // Large ones that the last turn had no use for.
         let mut i = turn.chunk + 1;
@@ -151,7 +151,7 @@ impl Gl {
         if !self.recording {
             self.renew()?;
             let main = self.turns[self.turn].main;
-            unsafe { self.card.device.begin_command_buffer(main, &once())? };
+            unsafe { self.card.device.begin_command_buffer(main, &once()).inspect_err(crate::device::failure("vkBeginCommandBuffer"))? };
             self.recording = true;
             self.bound = Default::default();
         }
@@ -163,7 +163,7 @@ impl Gl {
         self.list()?;
         let turn = &mut self.turns[self.turn];
         if !turn.has_early {
-            unsafe { self.card.device.begin_command_buffer(turn.early, &once())? };
+            unsafe { self.card.device.begin_command_buffer(turn.early, &once()).inspect_err(crate::device::failure("vkBeginCommandBuffer upload"))? };
             turn.has_early = true;
         }
         Ok(turn.early)
@@ -228,16 +228,16 @@ impl Gl {
         let d = &self.card.device;
         // SAFETY: both lists are complete, the fence is not in use.
         unsafe {
-            d.end_command_buffer(turn.main)?;
+            d.end_command_buffer(turn.main).inspect_err(crate::device::failure("vkEndCommandBuffer"))?;
             let mut lists = [turn.early, turn.main];
             let lists = if turn.has_early {
-                d.end_command_buffer(turn.early)?;
+                d.end_command_buffer(turn.early).inspect_err(crate::device::failure("vkEndCommandBuffer upload"))?;
                 &lists[..]
             } else {
                 lists.swap(0, 1);
                 &lists[..1]
             };
-            d.queue_submit(self.card.queue, &[vk::SubmitInfo::default().command_buffers(lists)], turn.done)?;
+            d.queue_submit(self.card.queue, &[vk::SubmitInfo::default().command_buffers(lists)], turn.done).inspect_err(crate::device::failure("vkQueueSubmit"))?;
         }
         turn.running = true;
         self.turn = (self.turn + 1) % TURNS;
@@ -356,10 +356,10 @@ impl Sets {
         ];
         let pool = unsafe {
             card.device.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(SETS).pool_sizes(&sizes)
-                .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET), None)?
+                .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET), None).inspect_err(crate::device::failure("vkCreateDescriptorPool"))?
         };
         self.pools.push(pool);
-        take(pool)
+        take(pool).inspect_err(crate::device::failure("vkAllocateDescriptorSets"))
     }
 
     fn uniforms(&mut self, card: &Card, buffer: vk::Buffer) -> Result<(vk::DescriptorPool, vk::DescriptorSet)> {

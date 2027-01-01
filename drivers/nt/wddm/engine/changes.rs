@@ -148,7 +148,9 @@ impl<G: Ground> Engine<G> {
         let Some(w) = next.and_then(|i| self.changes.remove(i)) else { return false };
         let mut list = Vec::new();
         let mut left = Left { pieces: PIECES, bytes: REACH, seen: SEEN };
+        let mut last = None;
         let done = w.list.iter().try_for_each(|change| {
+            last = Some(*change);
             // Earlier changes may have cut what this one copies.
             self.cost(w.program, change, &mut left)?;
             self.apply(w.program, *change, &mut list)?;
@@ -158,9 +160,15 @@ impl<G: Ground> Engine<G> {
         let ran = self.run(&list, &[]);
         match done.and(ran) {
             Ok(()) => drop(self.signal(w.fence, w.value + 1)),
-            // The program has taken away what it wanted to change. It is not told that
-            // all is well, and nobody waits for it for ever.
-            Err(_) => self.lose(w.program),
+            // It is not told that all is well, and nobody waits for it for ever.
+            Err(_why) => {
+                #[cfg(not(test))]
+                crate::serial_println!(
+                    "NT display: {:?} at {:x?}, one of {}, {} pieces, {:#x} bytes and {} looks left",
+                    _why, last, w.list.len(), left.pieces, left.bytes, left.seen
+                );
+                self.lose(w.program)
+            }
         }
         true
     }
@@ -291,6 +299,18 @@ impl<G: Ground> Engine<G> {
                     *change = Change::Clear { at, bytes, zero: false };
                 }
             }
+        }
+    }
+    /// The program gives these addresses back. As in Windows, what was still to be done with
+    /// them is left out, and the fence gets its value all the same. They may belong to
+    /// something new before the turn of the change comes.
+    pub(super) fn forget_range(&mut self, program: u32, at: u64, end: u64) {
+        let meets = |start: u64, bytes: u64| start < end && at < start + bytes;
+        for w in self.changes.iter_mut().filter(|w| w.program == program) {
+            w.list.retain(|change| match *change {
+                Change::Map { at, bytes, .. } | Change::Clear { at, bytes, .. } => !meets(at, bytes),
+                Change::Copy { from, at, bytes } => !meets(from, bytes) && !meets(at, bytes),
+            });
         }
     }
     pub(super) fn end_changes(&mut self, context: u32) {

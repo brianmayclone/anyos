@@ -424,6 +424,9 @@ pub extern "C" fn drv_draw_vbo(mode: u32, first: u32, count: u32, mesh: u32, str
     let Some((mesh, buffer, _)) = gl.mesh_at(mesh) else { return };
     let place = (buffer, mesh.span.at);
     let done = gl.draw(mode, first, count, stride, attribs, place);
+    if done.is_err() {
+        libsyscall::serial_println!("[vulkan] mesh mode={} first={} count={} stride={} program={}", mode, first, count, stride, gl.program);
+    }
     gl.check("mesh", done);
 }
 
@@ -484,10 +487,17 @@ pub extern "C" fn drv_picture_v1(len: u32) -> *const u8 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_upload_texture(name: u32, data: *const u8, len: u32, width: u32, height: u32) -> u32 {
-    let fits = name != 0 && width != 0 && height != 0 && len as u64 == width as u64 * height as u64 * 4;
-    let Some(gl) = gl().filter(|_| fits) else { return 0 };
+    let fits = name != 0 && len != 0 && len % 4 == 0 && u64::from(len / 4) == u64::from(width) * u64::from(height);
+    let Some(gl) = gl().filter(|_| fits && !data.is_null()) else {
+        libsyscall::serial_println!("[vulkan] upload rejected name={} size={}x{} bytes={} valid={} data={}",
+            name, width, height, len, fits, !data.is_null());
+        return 0;
+    };
     // SAFETY: whole texels of libgl, which are aligned.
-    unsafe { given(data.cast::<u32>(), len as usize / 4) }.map_or(0, |texels| number(gl.upload(name, (width, height), &[texels])))
+    let texels = unsafe { slice::from_raw_parts(data.cast::<u32>(), len as usize / 4) };
+    number(gl.upload(name, (width, height), &[texels]).inspect_err(|why|
+        libsyscall::serial_println!("[vulkan] upload name={} size={}x{} bytes={} result={}",
+            name, width, height, len, why.as_raw())))
 }
 
 #[unsafe(no_mangle)]
@@ -534,7 +544,10 @@ pub unsafe extern "C" fn drv_write_stored_v1(
     name: u32, kind: u32, size: *const [u32; 3], level: u32, area: *const [u32; 6], data: *const u8, len: u32,
 ) -> u32 {
     let (Some(gl), Some(size), Some(area)) = (gl(), unsafe { size.as_ref() }, unsafe { area.as_ref() }) else { return 0 };
-    number(gl.write_stored(name, kind, *size, level, *area, unsafe { given(data, len as usize) }))
+    number(gl.write_stored(name, kind, *size, level, *area, unsafe { given(data, len as usize) })
+        .inspect_err(|why| libsyscall::serial_println!(
+            "[vulkan] stored kind={:#x} size={}x{}x{} level={} bytes={} result={}",
+            kind, size[0], size[1], size[2], level, len, why.as_raw())))
 }
 
 #[unsafe(no_mangle)]

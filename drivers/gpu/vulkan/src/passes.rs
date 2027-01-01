@@ -86,7 +86,7 @@ impl Gl {
             .dst_stage_mask(stages).src_access_mask(writes).dst_access_mask(writes | reads)];
         let steps = [step];
         let info = vk::RenderPassCreateInfo::default().attachments(&parts).subpasses(&steps).dependencies(&order);
-        let pass = unsafe { self.card.device.create_render_pass(&info, None)? };
+        let pass = unsafe { self.card.device.create_render_pass(&info, None).inspect_err(crate::device::failure("vkCreateRenderPass"))? };
         self.passes.push((key, pass));
         Ok(pass)
     }
@@ -121,7 +121,7 @@ impl Gl {
                 let views: Vec<_> = parts.iter().flatten().filter_map(|i| self.image(*i)).map(|i| i.view).collect();
                 let info = vk::FramebufferCreateInfo::default().render_pass(pass).attachments(&views)
                     .width(size.0).height(size.1).layers(1);
-                let frame = unsafe { self.card.device.create_framebuffer(&info, None)? };
+                let frame = unsafe { self.card.device.create_framebuffer(&info, None).inspect_err(crate::device::failure("vkCreateFramebuffer"))? };
                 self.frames.push((key, frame));
                 frame
             }

@@ -63,6 +63,18 @@ impl State {
 }
 
 impl Display {
+    /// Older programs take away the border and fill the screen instead of asking for
+    /// fullscreen. A window that shows what is behind it stays a window, and so does the
+    /// background of a file manager.
+    pub(super) fn fills_screen(&self, xid: u32) -> bool {
+        let Ok(surface) = self.tree.get(xid) else { return false };
+        (surface.w as u32, surface.h as u32) == self.desktop.screen
+            && surface.depth != 32
+            && self.state.borderless(xid)
+            && !self.state.is_background(xid)
+            && !self.tree.shapes.is_cut(xid)
+    }
+
     /// Deliver what happened to the frames since the last call.
     pub(super) fn window_changes(&mut self, fd: u32) -> Result<()> {
         const QUIET_MS: u32 = 300;

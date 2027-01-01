@@ -35,6 +35,16 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "windows_drivers_memory_in_a_range",
+            run: crate::drivers::nt::test_ranges,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "graphics_cards_keep_their_messages",
+            run: crate::drivers::nt::test_switches,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "crashes_in_windows_drivers",
             run: crate::drivers::nt::test_crashes,
         },

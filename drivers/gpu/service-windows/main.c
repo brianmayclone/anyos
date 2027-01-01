@@ -7,7 +7,8 @@
  *
  *   graphics-service.exe DESCRIPTION             the service
  *   graphics-service.exe /caps SECTION DESCRIPTION     asks the driver
- *   graphics-service.exe /work NUMBER EVENT DESCRIPTION  a worker
+ *   graphics-service.exe /work EVENT DESCRIPTION     a worker
+ *   graphics-service.exe /plain EVENT DESCRIPTION    a worker, and the card makes no device with ray tracing
  *
  * DESCRIPTION is the JSON file that a card maker installs for the Vulkan
  * loader. The kernel takes all rights from a worker before its first job. */
@@ -23,6 +24,7 @@
 
 #include "virglrenderer.h"
 #include "venus_hw.h"
+#include "vkr_physical_device.h"
 #include "vkr_renderer.h"
 
 enum { VENUS = 4, CAPS_BYTES = 256, SPARE = 2, JOB_MS = 10000 };
@@ -46,6 +48,9 @@ union caps {
 
 Door door;
 static PFN_vkGetInstanceProcAddr driver;
+static VkInstance instance;
+static VkPhysicalDevice card;
+static bool no_rays; /* ray tracing is not offered to programs */
 
 static void say(const char *what)
 {
@@ -121,6 +126,82 @@ static void load_early(const char *driver)
    }
 }
 
+#define GET(name) PFN_##name name = (PFN_##name)(void *)driver(instance, #name)
+/* Whether the driver makes a device with the ray tracing that it offers. NVIDIA's 621.47 said
+ * -3 on a real card, and Direct3D 12 asks for all that is offered and then has no device. */
+static bool rays(const char *when)
+{
+   static const char *const wanted[] = {
+      "VK_KHR_acceleration_structure", "VK_KHR_ray_tracing_pipeline", "VK_KHR_ray_query", "VK_KHR_deferred_host_operations",
+      "VK_KHR_buffer_device_address", "VK_EXT_descriptor_indexing", "VK_KHR_spirv_1_4", "VK_KHR_shader_float_controls",
+   };
+   enum { STRUCTURE, PIPELINE, QUERY, KINDS = sizeof wanted / sizeof *wanted };
+   GET(vkEnumerateDeviceExtensionProperties);
+   GET(vkCreateDevice);
+   GET(vkDestroyDevice);
+   uint32_t count = 0;
+   VkExtensionProperties *all = NULL;
+   if (vkEnumerateDeviceExtensionProperties(card, NULL, &count, NULL) || !(all = calloc(count + 1, sizeof *all)) ||
+       vkEnumerateDeviceExtensionProperties(card, NULL, &count, all)) {
+      free(all);
+      return true; /* then nothing is offered either */
+   }
+   const char *names[KINDS];
+   bool has[KINDS] = { 0 };
+   uint32_t used = 0;
+   for (uint32_t k = 0; k < KINDS; k++) {
+      for (uint32_t i = 0; i < count && !has[k]; i++)
+         has[k] = !strcmp(all[i].extensionName, wanted[k]);
+      if (has[k])
+         names[used++] = wanted[k];
+   }
+   free(all);
+   if (!has[STRUCTURE])
+      return true;
+   VkPhysicalDeviceBufferDeviceAddressFeatures address = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES, .bufferDeviceAddress = VK_TRUE,
+   };
+   VkPhysicalDeviceAccelerationStructureFeaturesKHR structure = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, .pNext = &address, .accelerationStructure = VK_TRUE,
+   };
+   VkPhysicalDeviceRayTracingPipelineFeaturesKHR pipeline = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR, .pNext = &structure, .rayTracingPipeline = VK_TRUE,
+   };
+   const void *chain = has[PIPELINE] ? (void *)&pipeline : (void *)&structure;
+   VkPhysicalDeviceRayQueryFeaturesKHR query = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, .pNext = (void *)chain, .rayQuery = VK_TRUE,
+   };
+   if (has[QUERY])
+      chain = &query;
+   const float priority = 1;
+   GET(vkGetPhysicalDeviceQueueFamilyProperties);
+   const VkDeviceQueueCreateInfo queue = {
+      .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+      .queueFamilyIndex = drawing_family(vkGetPhysicalDeviceQueueFamilyProperties, card), .queueCount = 1, .pQueuePriorities = &priority,
+   };
+   const VkDeviceCreateInfo info = {
+      .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = chain, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue,
+      .enabledExtensionCount = used, .ppEnabledExtensionNames = names,
+   };
+   VkDevice device = VK_NULL_HANDLE;
+   const VkResult result = vkCreateDevice(card, &info, NULL, &device);
+   if (!result)
+      vkDestroyDevice(device, NULL);
+   fprintf(stderr, "graphics service: a device with ray tracing %s: %d%s\n", when, result, result ? ", programs do without" : "");
+   fflush(stderr);
+   return !result;
+}
+
+/* Asked when a program looks at the card. By then the worker is locked in, and the answer may be another one. */
+static bool rays_for_programs(void)
+{
+   static bool asked;
+   if (!no_rays && !asked)
+      no_rays = !rays("in the locked worker");
+   asked = true;
+   return !no_rays;
+}
+
 /* Opens the driver and a device of it, so that it has read all its files. */
 static bool load(const char *description, bool early, bool *cpu)
 {
@@ -149,8 +230,6 @@ static bool load(const char *description, bool early, bool *cpu)
       return false;
    }
 
-#define GET(name) PFN_##name name = (PFN_##name)(void *)driver(instance, #name)
-   VkInstance instance = NULL;
    GET(vkCreateInstance);
    const VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1 };
    const VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
@@ -159,13 +238,15 @@ static bool load(const char *description, bool early, bool *cpu)
       fprintf(stderr, "graphics service: the driver makes no instance, %d\n", result);
       return false;
    }
-   GET(vkDestroyInstance);
-#undef GET
-   if (!vkDestroyInstance)
+   /* A worker makes a second device. Its card can be lost while the first one ends, and then
+    * it must not wait for a program. The service starts another worker. */
+   if (!probe_device(driver, instance, cpu) || (early && !probe_device(driver, instance, NULL)))
       return false;
-   bool ready = probe_device(driver, instance, cpu);
-   vkDestroyInstance(instance, NULL);
-   return ready;
+   /* The instance stays for `rays`, which also asks later. It ends with the process. */
+   GET(vkEnumeratePhysicalDevices);
+   uint32_t count = 1;
+   result = vkEnumeratePhysicalDevices(instance, &count, &card);
+   return (!result || result == VK_INCOMPLETE) && count;
 }
 
 /* Returns success and, for memory, the descriptor of its pages. */
@@ -213,14 +294,20 @@ static DWORD WINAPI watch(void *unused)
    }
 }
 
-static int worker(HANDLE taken, const char *description)
+static int worker(HANDLE taken, const char *description, bool plain)
 {
    static const struct vkr_renderer_callbacks callbacks = { message, retired };
    if (!door(JOIN, 0, 0, 0)) {
       say("no worker");
       return 1;
    }
-   if (!load(description, true, NULL) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks) ||
+   vkr_ray_tracing_works = rays_for_programs;
+   no_rays = plain;
+   if (!load(description, true, NULL))
+      return 1;
+   if (!no_rays) /* the driver reads its files for it while it still can */
+      no_rays = !rays("in the worker");
+   if (!vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks) ||
        !CreateThread(NULL, 0, watch, NULL, 0, NULL))
       return 1;
    static struct order order;
@@ -268,7 +355,7 @@ static HANDLE again(const char *arguments, const char *description)
 }
 
 /* Asks the driver in a process of its own, so that the service stays small. */
-static bool ask(const char *description, union caps *caps)
+static bool ask(const char *description, union caps *caps, bool *plain)
 {
    SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
    HANDLE section = CreateFileMappingA(INVALID_HANDLE_VALUE, &inherit, PAGE_READWRITE, 0, 4096, NULL);
@@ -283,8 +370,10 @@ static bool ask(const char *description, union caps *caps)
       CloseHandle(child);
    }
    const void *view = status == 0 ? MapViewOfFile(section, FILE_MAP_READ, 0, 0, 0) : NULL;
-   if (view)
+   if (view) {
       memcpy(caps, view, sizeof *caps);
+      *plain = ((const union caps *)view)[1].words[0]; /* behind the capabilities */
+   }
    return view != NULL;
 }
 
@@ -296,13 +385,15 @@ static int capabilities(HANDLE section, const char *description)
       return 1;
    /* The kernel filters card-only queries. Word 40 is for ring wakeups. */
    caps->words[41] = cpu;
+   caps[1].words[0] = !rays("before the first worker");
    return 0;
 }
 
 static int service(const char *description)
 {
    union caps caps = { 0 };
-   if (!ask(description, &caps))
+   bool plain = false;
+   if (!ask(description, &caps, &plain))
       return 1;
    /* After the standard ones: rings wake whoever sleeps, see the patch. */
    _Static_assert(sizeof caps.venus == 160, "words[40] is free");
@@ -322,7 +413,7 @@ static int service(const char *description)
          if (wait[i])
             continue;
          char arguments[64];
-         snprintf(arguments, sizeof arguments, "/work %llu", (unsigned long long)(uintptr_t)wait[SPARE + i]);
+         snprintf(arguments, sizeof arguments, "/%s %llu", plain ? "plain" : "work", (unsigned long long)(uintptr_t)wait[SPARE + i]);
          /* A worker only gets its own event, or it could make the service start others all the time. */
          SetHandleInformation(wait[SPARE + i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
          wait[i] = again(arguments, description);
@@ -360,9 +451,10 @@ int main(void)
       const uint64_t section = strtoull(line + 6, &end, 10);
       return capabilities((HANDLE)(uintptr_t)section, end + strspn(end, " "));
    }
-   if (!strncmp(line, "/work ", 6)) {
-      const uint64_t taken = strtoull(line + 6, &end, 10);
-      return worker((HANDLE)(uintptr_t)taken, end + strspn(end, " "));
+   const bool plain = !strncmp(line, "/plain ", 7);
+   if (plain || !strncmp(line, "/work ", 6)) {
+      const uint64_t taken = strtoull(line + (plain ? 7 : 6), &end, 10);
+      return worker((HANDLE)(uintptr_t)taken, end + strspn(end, " "), plain);
    }
    return *line ? service(line) : 1;
 }

@@ -73,25 +73,91 @@ pub struct Block {
     free: Ranges,
 }
 
+/// A compatible heap can still be full or unavailable for host mapping.
+/// Try each allowed type once, in preference order. Never relax the flags
+/// required by the caller or retry a lost device.
+fn allocate<T>(
+    kinds: &[vk::MemoryType], bits: u32, wishes: &[vk::MemoryPropertyFlags],
+    mut attempt: impl FnMut(u32) -> Result<T>,
+) -> Result<T> {
+    // Ordinary resources, without protected or device-coherent features.
+    let excluded = vk::MemoryPropertyFlags::PROTECTED | vk::MemoryPropertyFlags::LAZILY_ALLOCATED
+        | vk::MemoryPropertyFlags::DEVICE_COHERENT_AMD;
+    let mut remaining = bits;
+    let mut last = vk::Result::ERROR_OUT_OF_DEVICE_MEMORY;
+    for wish in wishes {
+        for (i, kind) in kinds.iter().enumerate() {
+            if remaining & (1 << i) == 0 || !kind.property_flags.contains(*wish)
+                || kind.property_flags.intersects(excluded)
+            {
+                continue;
+            }
+            remaining &= !(1 << i);
+            match attempt(i as u32) {
+                Err(e) if e != vk::Result::ERROR_DEVICE_LOST => last = e,
+                other => return other,
+            }
+        }
+    }
+    Err(last)
+}
+
+fn storage<T>(
+    card: &Card, need: vk::MemoryRequirements, wishes: &[vk::MemoryPropertyFlags],
+    mut use_memory: impl FnMut(vk::DeviceMemory, u32) -> Result<T>,
+) -> Result<T> {
+    let kinds = &card.kinds.memory_types[..card.kinds.memory_type_count as usize];
+    let mut tried = false;
+    let result = allocate(kinds, need.memory_type_bits, wishes, |kind| {
+        let retry = tried;
+        tried = true;
+        let info = vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(kind);
+        let mut step = "vkAllocateMemory";
+        // SAFETY: the successful block takes ownership. Failed attempts never
+        // leave the allocation bound to an object.
+        let result = unsafe { card.device.allocate_memory(&info, None) }.and_then(|memory| {
+            step = "vkMapMemory";
+            use_memory(memory, kind).inspect_err(|_| unsafe { card.device.free_memory(memory, None) })
+        });
+        if retry && result.is_ok() {
+            libsyscall::serial_println!("[vulkan] retry succeeded bytes={} type={} flags={:#x}",
+                need.size, kind, kinds[kind as usize].property_flags.as_raw());
+        }
+        result.inspect_err(|why| {
+            let ty = kinds[kind as usize];
+            libsyscall::serial_println!("[vulkan] {} result={} bytes={} mask={:#x} type={} flags={:#x} heap={}",
+                step, why.as_raw(), need.size, need.memory_type_bits, kind, ty.property_flags.as_raw(), ty.heap_index);
+        })
+    });
+    if !tried {
+        libsyscall::serial_println!("[vulkan] no memory type bytes={} mask={:#x} count={}", need.size, need.memory_type_bits, kinds.len());
+        for wish in wishes {
+            libsyscall::serial_println!("[vulkan] requested flags={:#x}", wish.as_raw());
+        }
+    }
+    result
+}
+
 impl Block {
     /// One buffer over the whole memory, visible to the processor.
     pub fn buffer(card: &Card, size: u64, usage: vk::BufferUsageFlags, wishes: &[vk::MemoryPropertyFlags]) -> Result<Self> {
         let d = &card.device;
-        // SAFETY: every object is used after its creation and destroyed on failure.
+        // SAFETY: map before binding so a failed map can try another heap
+        // without ever rebinding a buffer.
         unsafe {
-            let buffer = d.create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None)?;
+            let buffer = d.create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None)
+                .inspect_err(|e| libsyscall::serial_println!("[vulkan] vkCreateBuffer bytes={} usage={:#x} result={}", size, usage.as_raw(), e.as_raw()))?;
             let need = d.get_buffer_memory_requirements(buffer);
-            let made = card.memory_kind(need.memory_type_bits, wishes).and_then(|kind| {
-                let memory = d.allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(kind), None)?;
-                let map = d.bind_buffer_memory(buffer, memory, 0)
-                    .and_then(|()| d.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()));
-                match map {
-                    Ok(map) => Ok(Self { memory, buffer, map: map.cast(), size, kind, free: Ranges::new(size) }),
-                    Err(why) => {
-                        d.free_memory(memory, None);
-                        Err(why)
-                    }
+            let made = storage(card, need, wishes, |memory, kind| {
+                let map = d.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())?;
+                Ok(Self { memory, buffer, map: map.cast(), size, kind, free: Ranges::new(size) })
+            }).and_then(|block| {
+                if let Err(why) = d.bind_buffer_memory(buffer, block.memory, 0) {
+                    libsyscall::serial_println!("[vulkan] vkBindBufferMemory bytes={} type={} result={}", need.size, block.kind, why.as_raw());
+                    d.free_memory(block.memory, None);
+                    return Err(why);
                 }
+                Ok(block)
             });
             if made.is_err() {
                 d.destroy_buffer(buffer, None);
@@ -100,10 +166,10 @@ impl Block {
         }
     }
 
-    fn textures(card: &Card, size: u64, kind: u32) -> Result<Self> {
-        let info = vk::MemoryAllocateInfo::default().allocation_size(size).memory_type_index(kind);
-        let memory = unsafe { card.device.allocate_memory(&info, None)? };
-        Ok(Self { memory, buffer: vk::Buffer::null(), map: core::ptr::null_mut(), size, kind, free: Ranges::new(size) })
+    fn textures(card: &Card, need: vk::MemoryRequirements) -> Result<Self> {
+        storage(card, need, &[vk::MemoryPropertyFlags::DEVICE_LOCAL, vk::MemoryPropertyFlags::empty()], |memory, kind| {
+            Ok(Self { memory, buffer: vk::Buffer::null(), map: core::ptr::null_mut(), size: need.size, kind, free: Ranges::new(need.size) })
+        })
     }
 
     pub fn destroy(&self, card: &Card) {
@@ -163,8 +229,7 @@ impl Pool {
         if let Some(span) = self.place(need.size, need.alignment, fits) {
             return Ok(span);
         }
-        let kind = card.memory_kind(need.memory_type_bits, &[vk::MemoryPropertyFlags::DEVICE_LOCAL, vk::MemoryPropertyFlags::empty()])?;
-        self.add(Block::textures(card, need.size.max(TEXTURES), kind)?);
+        self.add(Block::textures(card, vk::MemoryRequirements { size: need.size.max(TEXTURES), ..*need })?);
         self.place(need.size, need.alignment, fits).ok_or(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)
     }
 
@@ -197,3 +262,54 @@ impl Pool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kind(flags: u32) -> vk::MemoryType {
+        vk::MemoryType { property_flags: vk::MemoryPropertyFlags::from_raw(flags), heap_index: 0 }
+    }
+
+    #[test]
+    fn mapped_buffers_fall_back_once_per_compatible_type() {
+        let kinds = [kind(6), kind(7), kind(7), kind(2), kind(7 | 32), kind(7 | 64), kind(7 | 16)];
+        for failure in [
+            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY, vk::Result::ERROR_MEMORY_MAP_FAILED,
+            vk::Result::ERROR_INVALID_EXTERNAL_HANDLE, vk::Result::ERROR_OUT_OF_HOST_MEMORY,
+            vk::Result::ERROR_INITIALIZATION_FAILED, vk::Result::ERROR_UNKNOWN,
+        ] {
+            let mut tried = Vec::new();
+            let found = allocate(&kinds, 0b11011, &SHARED, |i| {
+                tried.push(i);
+                if i == 1 { Err(failure) } else { Ok(i) }
+            });
+            assert_eq!(found, Ok(0));
+            assert_eq!(tried, [1, 0]);
+            let mut calls = 0;
+            let failed = allocate(&kinds, 0b1111010, &SHARED, |_| {
+                calls += 1;
+                Err::<(), _>(failure)
+            });
+            assert_eq!(failed, Err(failure));
+            assert_eq!(calls, 1);
+        }
+    }
+
+    #[test]
+    fn device_loss_is_final_and_missing_types_never_allocate() {
+        let kinds = [kind(6), kind(7)];
+        let failed = allocate(&kinds, 3, &SHARED, |i| {
+            assert_eq!(i, 1);
+            Err::<(), _>(vk::Result::ERROR_DEVICE_LOST)
+        });
+        assert_eq!(failed, Err(vk::Result::ERROR_DEVICE_LOST));
+        assert_eq!(allocate::<()>(&kinds, 0, &SHARED, |_| unreachable!()), Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY));
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod upload_test;
+
+#[cfg(all(test, feature = "host"))]
+mod mapping_tests;

@@ -552,7 +552,7 @@ impl Display {
             let exit = fullscreen_event.clone();
             win.on_fullscreen_enter(move |_| enter.set(Some(true)));
             win.on_fullscreen_exit(move |_| exit.set(Some(false)));
-            if self.state.fullscreen(xid) {
+            if self.state.fullscreen(xid) || self.fills_screen(xid) {
                 win.enter_fullscreen_with_escape();
             } else {
                 win.set_fullscreen_capable(false);

@@ -80,6 +80,14 @@ fn computed(thread: u32) -> &'static AtomicU32 {
 pub(super) fn tick() {
     computed(scheduler::current_tid()).fetch_add(1, Ordering::Relaxed);
 }
+/// Microseconds that each thread stood at a gate, kept like `COMPUTED`
+#[cfg(feature = "display-real-card-test")]
+static STOOD: [AtomicU64; 1024] = [const { AtomicU64::new(0) }; 1024];
+/// Those of the present thread so far
+#[cfg(feature = "display-real-card-test")]
+pub(crate) fn stood() -> u64 {
+    STOOD[scheduler::current_tid() as usize % STOOD.len()].load(Ordering::Relaxed)
+}
 fn processor() -> u32 {
     crate::arch::x86::smp::current_cpu_id().into()
 }
@@ -168,6 +176,10 @@ pub(super) fn over(what: What, since: u64, domain: &Domain) {
     COUNT[i].fetch_add(1, Ordering::Relaxed);
     OFTEN[i].fetch_add(u32::from(us >= LONG_US), Ordering::Relaxed);
     SUM[i].fetch_add(us.into(), Ordering::Relaxed);
+    #[cfg(feature = "display-real-card-test")]
+    if matches!(what, What::Gate) {
+        STOOD[scheduler::current_tid() as usize % STOOD.len()].fetch_add(us.into(), Ordering::Relaxed);
+    }
     if matches!(what, What::Interrupt) && us >= LONG_US {
         LONGEST.lock().long(0, us);
     }

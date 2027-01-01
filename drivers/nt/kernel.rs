@@ -370,8 +370,8 @@ unsafe extern "win64" fn release_mutex(p: *mut u8, _wait: u8) -> i32 {
 pub(super) unsafe fn take(p: *mut u8) -> bool {
     let state = p.add(4).cast::<i32>();
     match p.read() & 0x7f {
-        // Notification event, thread
-        0 | 6 => state.read_volatile() > 0,
+        // Notification event, thread, notification timer
+        0 | 6 | 8 => state.read_volatile() > 0,
         MUTANT => {
             let owner = p.add(0x28).cast::<u64>();
             let me = u64::from(crate::task::scheduler::current_tid());

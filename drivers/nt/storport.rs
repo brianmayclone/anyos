@@ -649,15 +649,10 @@ unsafe extern "win64" fn extended(
         0x5e => *(a as *mut u32) = 1,
         // Contiguous memory: size, lowest and highest address, boundary
         0x18 | 0x52 => {
-            let Some(run) = Run::new(a as usize) else { return NO_MEMORY };
-            let (first, last) = (run.physical(), run.physical() + a.max(1) - 1);
-            let (low, high, boundary) = (b, c, d);
-            if first < low || last > high || boundary != 0 && first / boundary != last / boundary {
-                return NO_MEMORY;
-            }
+            let Some(run) = Run::within(a as usize, b, c, d) else { return NO_MEMORY };
             *(g as *mut u64) = run.ptr as u64;
             if code == 0x52 {
-                *(h as *mut u64) = first;
+                *(h as *mut u64) = run.physical();
             }
             let _ = (e, f); // cache type and node
             adapter.worker().pool.push(run);

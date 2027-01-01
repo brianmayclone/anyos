@@ -136,6 +136,12 @@ pub(crate) fn reference(handle: u64, access: u32) -> Result<u64, u32> {
 }
 
 pub(crate) fn adjust(object: u64, add: bool) -> Option<u64> {
+    adjust_pinned(object, add).map(|(count, _)| count)
+}
+
+/// Return the final storage reference to the caller for immediate or
+/// deferred release outside the table lock. Waiters hold independent pins.
+pub(crate) fn adjust_pinned(object: u64, add: bool) -> Option<(u64, Option<Arc<Event>>)> {
     let domain = context::domain()?;
     let mut table = domain.events.lock();
     let i = table.entries.iter().position(|e| e.object.0 == object)?;
@@ -145,7 +151,10 @@ pub(crate) fn adjust(object: u64, add: bool) -> Option<u64> {
     } else {
         *refs = refs.saturating_sub(1);
     }
-    Some(table.release(i))
+    if *refs == 0 && table.entries[i].handles.is_empty() {
+        return Some((0, Some(table.entries.swap_remove(i).object)));
+    }
+    Some((table.release(i), None))
 }
 
 /// Single rights in place of the general ones. MAXIMUM_ALLOWED gives all.

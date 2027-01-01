@@ -165,7 +165,11 @@ pub(super) fn call(op: u32, at: u64) -> u32 {
     }
     let Some(program) = scheduler::current_thread_page_directory() else { return ACCESS_DENIED };
     let narrow = scheduler::current_thread_abi() == AbiPersonality::WindowsI386;
+    #[cfg(feature = "display-real-card-test")]
+    let begun = super::display_times::begin();
     let status = display::serve(op, at, narrow, program.as_u64(), &Caller);
+    #[cfg(feature = "display-real-card-test")]
+    super::display_times::end(op, begun);
     note(op, status);
     #[cfg(feature = "display-real-card-test")]
     if status != 0 {
