@@ -128,7 +128,9 @@ pub fn build() {
             ca
         } else if active_file.ends_with(".rs") {
             s.output.show_output();
-            s.output.append_line("Use a short Rust path without spaces in your home or Linux folder.");
+            s.output.append_line(t(
+                "Open a short Rust project path without spaces in your home or Linux folder.",
+            ));
             return;
         } else {
             build::build_command(proj.build_type, &s.config)
@@ -331,7 +333,9 @@ pub fn run_project() {
             ca
         } else if active_file.ends_with(".rs") {
             s.output.show_output();
-            s.output.append_line("Use a short Rust path without spaces in your home or Linux folder.");
+            s.output.append_line(t(
+                "Open a short Rust project path without spaces in your home or Linux folder.",
+            ));
             return;
         } else {
             build::run_command(proj.build_type, &s.config)
