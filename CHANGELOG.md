@@ -233,6 +233,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows programs accept signatures of software makers that were made with Microsoft’s signing service, such as that of paint.net. (#2972)
 - When a Windows program asks for a message to stay on top, clicking its main window now leaves the message visible and its buttons accessible. (#3206)
 - A Windows service that is removed while it still runs is gone once it has stopped. Before, removing it failed and its entry stayed, so installing it again failed too. (#2429)
+- A Windows service can be started again right after it has stopped. Before, this sometimes failed because it still counted as running. (#2429)
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
 - Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
