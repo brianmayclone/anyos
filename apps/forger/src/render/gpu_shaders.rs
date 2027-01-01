@@ -928,7 +928,10 @@ void main() {
     float faces = abs(dot(out_of, normalize(vec3(slope.x, 1.0, slope.y)))) / max(length(out_of), 0.0000001);
     wave *= clamp(faces * 1.6 - 0.5, 0.0, 1.0);
     float net = wave * wave * clamp(deep * 0.7, 0.0, 1.0) * clamp(1.1 - z * 0.045, 0.0, 1.0);
-    gl_FragColor = vec4(uGlow * (sum * stride * uMist.x * (0.55 + toward) + net * 0.38), 0.0);
+    // Where the eye looks along a beam it must not turn into a white cloud.
+    float shine = sum * stride * uMist.x * (0.55 + toward);
+    shine = shine * 0.75 / (1.0 + shine * 3.0);
+    gl_FragColor = vec4(uGlow * (shine + net * 0.38), 0.0);
 }
 "
 );
