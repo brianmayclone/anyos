@@ -6,3 +6,53 @@
     cdt->async = util_queue_is_initialized(&screen->flush_queue) &&
 -                cdt->type != KOPPER_WAYLAND;
 +                cdt->type != KOPPER_WAYLAND && cdt->type != KOPPER_WIN32;
+--- a/src/gallium/drivers/zink/zink_bo.c
++++ b/src/gallium/drivers/zink/zink_bo.c
+@@ -255,3 +255,5 @@
+    struct zink_bo *bo = NULL;
+-   bool init_pb_cache;
++   /* Only the caller's chain constrains reuse. Device addresses and
++    * normal allocation priority are common to this screen's pool. */
++   const bool init_pb_cache = !pNext && !(flags & ZINK_ALLOC_NO_SUBALLOC);
+
+@@ -290,5 +292,2 @@
+
+-   /* all non-suballocated bo can cache */
+-   init_pb_cache = !pNext;
+-
+    if (!bo)
+@@ -586,3 +585,3 @@
+    /* Sub-allocate small buffers from slabs. */
+-   if (!(flags & (ZINK_ALLOC_NO_SUBALLOC | ZINK_ALLOC_SPARSE)) &&
++   if (!pNext && !(flags & (ZINK_ALLOC_NO_SUBALLOC | ZINK_ALLOC_SPARSE)) &&
+        size <= max_slab_entry_size) {
+@@ -663,3 +662,3 @@
+
+-   bool use_reusable_pool = !(flags & ZINK_ALLOC_NO_SUBALLOC);
++   bool use_reusable_pool = !pNext && !(flags & ZINK_ALLOC_NO_SUBALLOC);
+
+--- a/src/gallium/drivers/zink/zink_resource.c
++++ b/src/gallium/drivers/zink/zink_resource.c
+@@ -804,3 +804,3 @@
+ get_image_memory_requirement(struct zink_screen *screen, struct zink_resource_object *obj,
+-                             unsigned num_planes, VkMemoryRequirements *reqs)
++                             unsigned num_planes, VkMemoryRequirements *reqs, bool external)
+ {
+@@ -834,3 +834,7 @@
+          reqs->memoryTypeBits |= req2.memoryRequirements.memoryTypeBits;
+-         need_dedicated |= ded.prefersDedicatedAllocation || ded.requiresDedicatedAllocation;
++         /* Up to max_slab_order in zink_bo_init, an optimal image might
++          * share a slab with buffers. Avoid introducing mixed granules. */
++         const bool mixed = screen->info.props.limits.bufferImageGranularity > 1 &&
++                            req2.memoryRequirements.size <= (1u << 20);
++         need_dedicated |= ded.requiresDedicatedAllocation || ((external || mixed) && ded.prefersDedicatedAllocation);
+       }
+@@ -1426,3 +1430,7 @@
+
+-   alloc_info->need_dedicated = get_image_memory_requirement(screen, obj, num_planes, &reqs);
++   /* Preserve the driver's preference for shared and imported images. */
++   const bool external = alloc_info->external || alloc_info->shared || alloc_info->whandle ||
++                         alloc_info->user_mem || (templ->bind & (PIPE_BIND_SHARED | ZINK_BIND_VIDEO | ZINK_BIND_DMABUF)) ||
++                         (ici.flags & VK_IMAGE_CREATE_DISJOINT_BIT);
++   alloc_info->need_dedicated = get_image_memory_requirement(screen, obj, num_planes, &reqs, external);
+    if (templ->usage == PIPE_USAGE_STAGING && ici.tiling == VK_IMAGE_TILING_LINEAR)
