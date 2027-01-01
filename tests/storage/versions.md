@@ -59,3 +59,20 @@ Readback is outside the timing and repeated after a cold boot.
 
 For each workload the median paired throughput must be at least 97% of
 baseline. These tests are separate from stress under competing writers.
+
+## Everything in one guest
+
+`version_guest.py` needs the base image, a flat kernel and an empty folder for
+its output:
+
+    tests/storage/version_guest.py full --base BASE --kernel FLAT --output DIR
+    tests/storage/version_guest.py cuts --base BASE --kernel FLAT --output DIR
+    tests/storage/version_guest.py speed --base BASE --kernel FLAT --output DIR
+
+- `full` fills the disk to the last byte that is reported as free. Versions have
+  to make room, those that are open and the copies of an update have to stay.
+- `cuts` saves all the time, and then looks at the disk as it was at random
+  writes.
+- `speed` replaces files with and without versions in turn, within one start. It
+  fails if the median of the pairs is more than 3 % slower. The disk of the
+  guest does not wait for flushes, so their cost is not part of the result.

@@ -153,7 +153,11 @@ fn full() {
     println!("VG3203 FULL_OK");
 }
 
-/// Replace what is there, with and without versions in turn. New files each time.
+/// Files of each kind in one turn of `speed`
+const FILES: usize = 128;
+
+/// Replace what is there, with and without versions in turn. Every turn has new
+/// files, and is short, so that the load of the host meets both alike.
 fn speed(rounds: u32) {
     assert_eq!(fs::mkdir(ROOT), 0);
     let small = content(1, 1, 4096);
@@ -164,15 +168,17 @@ fn speed(rounds: u32) {
             switch(on);
             let folder = format!("{ROOT}/{round}-{turn}");
             assert_eq!(fs::mkdir(&folder), 0);
-            let many = |prefix: &str| (0..1024).for_each(|n| write(&format!("{folder}/{prefix}{n}.txt"), &small));
+            let many = |prefix: &str| (0..FILES).for_each(|n| write(&format!("{folder}/{prefix}{n}.txt"), &small));
             let big = || {
                 let mut file = File::create(&format!("{folder}/big.txt")).unwrap();
-                (0..128).for_each(|_| file.write_all(&large).unwrap());
+                (0..32).for_each(|_| file.write_all(&large).unwrap());
                 file.finish().unwrap();
             };
             many("cut");
             many("ren");
-            big();
+            // A large file is a third of the rounds: they fill the disk.
+            let with_big = round % 3 == 0;
+            if with_big { big(); }
             fs::sync();
             let time = |name: &str, work: &dyn Fn()| {
                 let start = uptime_ms();
@@ -181,15 +187,16 @@ fn speed(rounds: u32) {
                 println!("VG3203 TIME {name} {round} {} {}", u8::from(on), uptime_ms().wrapping_sub(start));
             };
             time("empty", &|| many("cut"));
-            time("rename", &|| (0..1024).for_each(|n| {
+            time("rename", &|| (0..FILES).for_each(|n| {
                 let new = format!("{folder}/new");
                 write(&new, &small);
                 assert_eq!(fs::rename(&new, &format!("{folder}/ren{n}.txt")), 0);
             }));
-            time("large", &big);
+            if with_big { time("large", &big); }
             let count = |name: &str| versions::list(&format!("{folder}/{name}.txt")).unwrap().len();
-            let made = (0..1024).map(|n| count(&format!("cut{n}")) + count(&format!("ren{n}"))).sum::<usize>() + count("big");
-            assert_eq!(made, if on { 2049 } else { 0 });
+            let made = (0..FILES).map(|n| count(&format!("cut{n}")) + count(&format!("ren{n}"))).sum::<usize>()
+                + if with_big { count("big") } else { 0 };
+            assert_eq!(made, if on { 2 * FILES + usize::from(with_big) } else { 0 });
         }
     }
     println!("VG3203 SPEED_OK");

@@ -186,7 +186,7 @@ def run_full(args, disk):
 
 def run_speed(args, disk):
     from linux_gui import boot
-    from statistics import median, quantiles
+    from statistics import median
     with boot(args, disk, fresh=True, online=False) as guest:
         out = guest.command(f"versionguest speed {args.rounds}", timeout=1800, expected_status=0)
     if b"VG3203 SPEED_OK" not in out:
@@ -196,16 +196,24 @@ def run_speed(args, disk):
         if line.startswith(b"VG3203 TIME "):
             name, turn, on, ms = line.decode().split()[2:]
             times.setdefault(name, {}).setdefault(int(turn), {})[int(on)] = max(1, int(ms))
-    slow = []
+    slow, unsure = [], []
     for name, rounds in times.items():
         ratios = [pair[0] / pair[1] for pair in rounds.values()]
-        low, middle, high = quantiles(ratios, n=4)
-        print(f"{name}: {middle:.3f} of the throughput without versions (quartiles {low:.3f} to {high:.3f}), "
+        middle = median(ratios)
+        # How far the median moves when the pairs are drawn again
+        draw = random.Random(1)
+        again = sorted(median(draw.choices(ratios, k=len(ratios))) for _ in range(4000))
+        low, high = again[100], again[-101]
+        print(f"{name}: {middle:.3f} of the throughput without versions (95 %: {low:.3f} to {high:.3f}), "
               f"{median(p[0] for p in rounds.values())} and {median(p[1] for p in rounds.values())} ms, {len(ratios)} pairs", flush=True)
         if middle < .97:
             slow.append(name)
+        elif low < .97:
+            unsure.append(name)
     if slow:
         raise SystemExit("more than 3 % slower: " + ", ".join(slow))
+    if unsure:
+        print("the load of the host allows no sure answer for: " + ", ".join(unsure))
 
 
 def run_cuts(args, disk):
@@ -248,7 +256,7 @@ def main():
     for option in ("base", "kernel", "output"):
         cli.add_argument("--" + option, type=Path, required=True)
     cli.add_argument("--cuts", type=int, default=300)
-    cli.add_argument("--rounds", type=int, default=16)
+    cli.add_argument("--rounds", type=int, default=150)
     cli.add_argument("--seconds", type=int, default=15)
     cli.add_argument("--seed", type=int, default=1)
     cli.add_argument("--keep", action="store_true")
