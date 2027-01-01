@@ -1391,7 +1391,7 @@
   "A new project opened in the 3D editor with Vulkan.": "Nowy projekt otworzył się w edytorze 3D z obsługą Vulkan.",
   "An M4A file played from the music library. Opening it directly did not start playback.": "Odtworzono plik M4A z biblioteki muzycznej. Bezpośrednie otwarcie pliku nie rozpoczęło odtwarzania.",
   "LocalSend accepted files shared from Finder. Sending them to another device remains untested.": "LocalSend przyjął pliki udostępnione z Findera. Nie sprawdzono jeszcze wysyłania ich na inne urządzenie.",
-  "The app closed before displaying a map.": "Aplikacja zamknęła się przed wyświetleniem mapy.",
+  "In the offline test, the map menu opened. A WebView error appeared in place of the map.": "W teście offline otworzyło się menu map. Zamiast mapy pojawił się komunikat o błędzie WebView.",
   "The game advanced to the next turn and resumed from a saved game after a restart.": "Gra przeszła do następnej tury, a po ponownym uruchomieniu wznowiła rozgrywkę z zapisanego stanu.",
   "Removing this app also deletes its local app data.": "Usunięcie tej aplikacji spowoduje też usunięcie jej lokalnych danych.",
   "Create and extract archives in formats including 7z and ZIP.": "Twórz i rozpakowuj archiwa między innymi w formatach 7z i ZIP.",
