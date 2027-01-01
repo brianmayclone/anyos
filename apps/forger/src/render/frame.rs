@@ -83,11 +83,25 @@ impl Renderer {
         let window = [width, height];
         let size = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
         let mirrored = self.mirror_land(&sun, eye, size, &light_mvp, shadows_ready);
+        let close = shadows_ready && !self.traced.on && !self.movers.low.is_empty()
+            && self.splendour.is_some_and(|own| own.has(super::splendour::CONTACT));
+        if let Some(pass) = self.close_shadow.as_ref().filter(|_| close) {
+            pass.capture(&self.movers.low, self.movers_vbo, &sun);
+        }
         let lens = self.draw_sky(now, eye, &sun, day, size, aspect);
         let frame = Frame { eye, now, day, sun, fog, size, lens, shadows_ready, light_mvp };
 
         self.phases.mark(2);
         let terrain = self.draw_terrain(&frame);
+        if let Some(pass) = self.close_shadow.as_mut().filter(|_| close) {
+            pass.draw(&self.movers.low, world, &terrain.mvp, &frame.sun, eye);
+            // Water reuses the terrain arrays, including attribute zero.
+            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
+                gl::enable_vertex_attrib_array(at as u32);
+            }
+            gl::bind_texture(gl::GL_TEXTURE_2D, 0);
+            gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
+        }
         self.draw_water(&frame, &terrain, mirrored);
         self.phases.mark(4);
         self.draw_glass(&frame, &terrain.mvp);

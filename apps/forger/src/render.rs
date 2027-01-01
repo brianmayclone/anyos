@@ -49,6 +49,8 @@ mod phases;
 mod skies;
 #[path = "render/shade.rs"]
 mod shade;
+#[path = "render/close_shadow.rs"]
+mod close_shadow;
 #[path = "render/layers.rs"]
 mod layers;
 pub use layers::work as takes_layers;
@@ -197,6 +199,7 @@ pub struct Renderer {
     /// The game chooses it, by how well the card keeps up.
     strain: Option<strain::Strain>,
     /// What only a strong card shows, `None` elsewhere.
+    close_shadow: Option<close_shadow::Pass>,
     pub splendour: Option<splendour::Splendour>,
     pub blown: Option<blown::Blown>,
     /// See `uDrift` in `splendour.rs`.

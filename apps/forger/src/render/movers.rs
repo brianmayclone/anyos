@@ -32,6 +32,7 @@ pub struct Movers {
     pub study: Option<crate::demo::study::Frame>,
     pub vertices: Vec<f32>,
     pub marks: Marks,
+    pub(super) low: Vec<super::close_shadow::Shape>,
     /// See `Weather::wind`.
     pub wind: [f32; 2],
     /// Where the picture is taken from.
@@ -143,6 +144,7 @@ impl Movers {
     pub fn build(&mut self, world: &World, bodies: &Bodies, lifts: &crate::machines::lift::Lifts, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
         self.marks.clear();
+        self.low.clear();
         self.grains.clear();
         if let Some(frame) = self.study.take() {
             let simple = frame.simple;
@@ -164,7 +166,12 @@ impl Movers {
                 self.cuboid(add(at, [0.0, 0.15, 0.0]), &turn, [0.008, 0.05, 0.008], block::COAL_ORE, 0.1, 0x3F);
             }
             if c.species.is_desert() {
+                let first = self.vertices.len() / FLOATS_PER_VERTEX;
                 self.beast_on(c, now, world);
+                if c.grounded && length(sub(c.pos, self.eye)) < 12.0 {
+                    let count = self.vertices.len() / FLOATS_PER_VERTEX - first;
+                    self.low.push((c.pos, first as i32, count as i32));
+                }
             } else {
                 self.creature(c, now);
             }
@@ -180,6 +187,10 @@ impl Movers {
             }
             let pull = archery.pull(p.id);
             self.person(p, pull, crate::angling::dives(world, p.pos), now);
+        }
+        if self.low.len() > 2 {
+            let distance = |pos| { let d = sub(pos, self.eye); dot(d, d) };
+            self.low.sort_unstable_by(|a, b| distance(a.0).total_cmp(&distance(b.0)));
         }
         self.footing.sweep(now);
         let mut hands = alloc::vec![me];

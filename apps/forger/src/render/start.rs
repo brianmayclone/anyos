@@ -163,6 +163,7 @@ impl Renderer {
             strain: None,
             drifting: [0.0, 1.0, 0.0],
             blown: if rich && mighty { super::blown::Blown::new() } else { None },
+            close_shadow: if rich && mighty { super::close_shadow::Pass::new() } else { None },
             splendour: (rich && mighty).then(Default::default),
             focus: Default::default(),
             blur: 0.0,
