@@ -53,7 +53,8 @@ impl ExFatFsDriver {
             return Err(FsError::InvalidPath);
         }
         let keep = replace && fs.keeps_versions() && crate::fs::vfs::versions::wanted(new);
-        if replace { fs.keeping(keep, |fs| fs.rename_entry(from, old_name, to, new_name)) } else { fs.rename_to_free(from, old_name, to, new_name) }
+        let thread = crate::task::scheduler::current_tid();
+        if replace { fs.rename_over(thread, keep, |fs| fs.rename_entry(from, old_name, to, new_name)) } else { fs.rename_to_free(from, old_name, to, new_name) }
     }
 
     /// Rename an entry that `allowed` accepts by its owner and mode. The way to
@@ -187,6 +188,9 @@ impl ExFatFs {
             }
             self.check_replace(&target.found)?;
         }
+        if target.is_none() && self.versions.must.is_some() {
+            return Err(FsError::NotFound);
+        }
         let same_name = target.is_none() && old_parent == new_parent
             && Self::names_equal_utf16(&Self::encode_name_utf16(old_name), &utf16);
         if found.link().is_some() {
@@ -308,7 +312,7 @@ impl ExFatFs {
         }
         let before = target.part.data[target.range()].to_vec();
         let mut set = set.to_vec();
-        let version = self.take_over_history(&before, &mut set, &old);
+        let version = self.take_over_history(&before, &mut set, &old)?;
         let together = source.part.cluster() == target.part.cluster()
             && source.in_one_sector() && target.in_one_sector()
             && source.range().start / 512 == target.range().start / 512;

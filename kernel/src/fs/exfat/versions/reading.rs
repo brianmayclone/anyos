@@ -57,10 +57,23 @@ impl ExFatFs {
         self.show_free();
     }
 
-    /// Until this is called with None, each change of this history makes a
-    /// version.
-    pub(crate) fn keep_always(&mut self, history: Option<u32>) {
-        self.versions.always = history;
+    /// The next rename of this thread fails unless it makes a version.
+    pub(crate) fn restoring(&mut self, thread: u32, must: Option<Must>) {
+        match must {
+            Some(must) => self.versions.restoring.insert(thread, must),
+            None => self.versions.restoring.remove(&thread),
+        };
+    }
+
+    /// Rename a file over another one for this thread.
+    pub(in crate::fs::exfat) fn rename_over(
+        &mut self, thread: u32, keep: bool, rename: impl FnOnce(&mut Self) -> Result<(), FsError>,
+    ) -> Result<(), FsError> {
+        self.versions.must = self.versions.restoring.remove(&thread);
+        let keep = keep || self.versions.must.is_some();
+        let result = self.keeping(keep, rename);
+        self.versions.must = None;
+        result
     }
 
     /// `keeping` needs no answer without this.

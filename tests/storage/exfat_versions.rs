@@ -193,6 +193,7 @@ pub mod task {
     pub mod scheduler {
         pub fn current_thread_uid() -> u16 { 0 }
         pub fn current_thread_gid() -> u16 { 0 }
+        pub fn current_tid() -> u32 { 1 }
     }
     pub mod linux_identity { pub const CAP_FOWNER: u64 = 3; }
 }

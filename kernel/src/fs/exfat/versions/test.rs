@@ -386,9 +386,23 @@ fn restoring_keeps_also_what_is_young() {
     save_by_rename(&mut fs, root, "a", &content(1, 1), 5);
     save_by_rename(&mut fs, root, "a", &content(1, 2), 5);
     assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0)], "one edit");
-    fs.keep_always(Some(history(&fs, root, "a")));
-    save_by_rename(&mut fs, root, "a", &content(1, 0), 5);
-    fs.keep_always(None);
+    let must = Must { history: history(&fs, root, "a"), owner: 5, mode: 0xF11 };
+    let restore = |fs: &mut ExFatFs, must| {
+        fs.restoring(1, Some(must));
+        fs.rename_over(1, false, |fs| fs.rename_entry(root, "copy", root, "a"))
+    };
+    create(&mut fs, root, "copy", &content(1, 0), 5);
+    // Another file or other rights than those that were checked
+    for wrong in [Must { history: must.history + 1, ..must }, Must { mode: 0xFFF, ..must }, Must { owner: 6, ..must }] {
+        assert!(matches!(restore(&mut fs, wrong), Err(FsError::PermissionDenied)));
+    }
+    // Without a place for the record the file stays as it is.
+    let records = fs.versions.records.take();
+    assert!(matches!(restore(&mut fs, must), Err(FsError::NoSpace)));
+    fs.versions.records = records;
+    let (inode, _, size, ..) = fs.lookup_in_dir(root, "a").unwrap();
+    assert_eq!((which(&read(&fs, inode, size)).unwrap(), history(&fs, root, "a")), ((1, 2), must.history));
+    restore(&mut fs, must).unwrap();
     assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0), (1, 2)]);
     settle(&mut fs);
     assert_eq!(check_clusters(&fs).unwrap(), 0);
@@ -516,5 +530,21 @@ fn a_wrong_clock_does_not_clear_everything() {
     assert_eq!(count(&fs), 0);
     settle(&mut fs);
     assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
+
+/// The exception to "the old content is always a version": with a full table
+/// of records or an error, a file is emptied as it always was.
+#[test]
+fn saving_goes_on_when_no_version_is_possible() {
+    let (id, mut fs) = new_volume(2000, 12);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    fs.versions.records = None;
+    save_in_place(&mut fs, root, "a", &content(1, 1));
+    let (inode, _, size, ..) = fs.lookup_in_dir(root, "a").unwrap();
+    assert_eq!(which(&read(&fs, inode, size)).unwrap(), (1, 1));
+    settle(&mut fs);
+    assert_eq!((fs.versions.index.len(), check_clusters(&fs).unwrap()), (0, 0));
     host_disk::detach(id);
 }

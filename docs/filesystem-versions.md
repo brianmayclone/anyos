@@ -37,7 +37,8 @@ because of a version. Chains in this queue are counted on their own, not as `fre
 The raw medium is valid after every cut, without a repair: that is why the version entry never comes first. The promise "old or new" holds for
 one rename. A program that empties a file and writes it again does two changes, and overwriting several sectors was never one step. Both stay
 as they are today, also if there is no room for a version. Then the version is what brings the old content back: emptying a file keeps its
-last content also within one edit, as a spare that the next emptying replaces.
+last content also within one edit, as a spare that the next emptying replaces. There is none if the disk
+is full or has an error: saving goes on as without versions.
 
 | Change | What happens |
 | --- | --- |
@@ -87,6 +88,7 @@ Every call names the **file**, never a version. It passes the same checks as ope
 restore and delete. LIST leaves out versions that the caller may not read. So later changes of its rights count. Reading a version needs **its own** stored rights as well: a private file that was
 emptied and then shared does not show what it had before. `give` and `adopt` change the versions together with the file. Restoring reads the version through OPEN, so its own rights count there as well, and then
 renames through the VFS with all checks. It keeps the present owner and mode, and never brings setuid back. Only the owner and root can do it: with another owner the history would end.
+The rename checks history, owner and mode of the file again. A file above the limit of `shm` that somebody has open is `Busy`.
 An open version has no path for programs, and nobody can change its rights or write to it. A file that replaces one of **another owner** does not take over the history;
 it is deleted. Otherwise the new owner could read old contents of somebody else. Update copies are for root only.
 
@@ -98,7 +100,7 @@ One system call, `SYS_FILE_VERSIONS(op, a, b, c)` (752); Rust: `anyos_std::fs::v
 | --- | --- | --- |
 | 1 LIST | path, buffer, bytes | Number of versions, newest first. Records of 32 bytes: `id u64, size u64, modified u64, saved u64` (Unix seconds) |
 | 2 OPEN | path, pointer to id | Descriptor, read only. The version is not reclaimed while it is open. Programs that need a path get a copy in the private temporary folder |
-| 3 RESTORE | path, path of the new file | Renames a complete copy, which the library has made from OPEN, over the file. The present content always becomes a version |
+| 3 RESTORE | path, path of the new file | Renames a complete copy, which the library has made from OPEN, over the file. The present content always becomes a version, otherwise the call fails and nothing changes |
 | 4 DELETE | path, pointer to id (0: all) | |
 | 5 SETTINGS | pointer, bytes | Unrestricted native root. `enabled u32, merge_seconds u32, largest_file u64` |
 | 6 USAGE | path on the volume, pointer | `reclaimable u64, fixed u64, versions u64` in bytes, bytes, number |

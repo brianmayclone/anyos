@@ -31,12 +31,23 @@ pub(crate) struct Settings {
     pub(crate) largest_file: u64,
 }
 
+/// The file that a restored version replaces. It must still be the one whose
+/// rights were checked.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Must {
+    pub(crate) history: u32,
+    pub(crate) owner: u16,
+    pub(crate) mode: u16,
+}
+
 pub(super) struct Versions {
     enabled: bool,
     /// The caller wants a version of what the present operation replaces.
     keep: bool,
-    /// For this history also if the last version is young
-    always: Option<u32>,
+    /// The present rename has to make a version, or fail.
+    pub(super) must: Option<Must>,
+    /// The same for the next rename of a thread
+    restoring: BTreeMap<u32, Must>,
     busy: bool,
     settings: Settings,
     folders: Vec<u32>,
@@ -62,7 +73,8 @@ impl Versions {
         Self {
             enabled: false,
             keep: false,
-            always: None,
+            must: None,
+            restoring: BTreeMap::new(),
             busy: false,
             settings: Settings { merge_seconds: 60, largest_file: 1 << 30 },
             folders: Vec::new(),

@@ -87,7 +87,8 @@ impl ExFatFs {
     /// and which one it replaces
     pub(super) fn next_version(&mut self, (known, last): Mark, size: u64, emptied: bool) -> Option<(Id, Option<Id>)> {
         let Settings { merge_seconds, largest_file } = self.versions.settings;
-        if !self.versions.keep || !self.versions.enabled || size == 0 || size > largest_file {
+        let must = self.versions.must.is_some();
+        if !must && (!self.versions.keep || !self.versions.enabled || size > largest_file) || size == 0 {
             return None;
         }
         let now = timestamps::changed_now(false).mtime?.0;
@@ -96,8 +97,7 @@ impl ExFatFs {
             (latest.next(), latest.next())
         };
         let same_edit = |a: u32, b: u32| a.abs_diff(b) < merge_seconds;
-        let always = known != 0 && self.versions.always == Some(known);
-        let young = newest.filter(|&(_, saved)| !always && same_edit(now, saved));
+        let young = newest.filter(|&(_, saved)| !must && same_edit(now, saved));
         if young.is_some() && !emptied {
             return None;
         }
@@ -151,11 +151,34 @@ impl ExFatFs {
     }
 
     /// A file takes the place of another one. `set` is its new entry set.
-    pub(in crate::fs::exfat) fn take_over_history(&mut self, before: &[u8], set: &mut [u8], old: &FoundEntry) -> Option<Ticket> {
+    /// An error if that had to make a version. Then nothing has changed.
+    pub(in crate::fs::exfat) fn take_over_history(
+        &mut self, before: &[u8], set: &mut [u8], old: &FoundEntry,
+    ) -> Result<Option<Ticket>, FsError> {
+        let field = |at: usize| u16::from_le_bytes([before[at], before[at + 1]]);
+        if let Some(must) = self.versions.must {
+            let now = Must { history: mark_of(before).0, owner: field(6), mode: field(10) };
+            // A large file that somebody has open has no history in its name.
+            if old.link().is_some() {
+                return Err(FsError::Busy);
+            }
+            if now != must || set[6..8] != before[6..8] {
+                return Err(FsError::PermissionDenied);
+            }
+        }
         if let Some(object) = old.link() {
             self.take_over_object(object, set);
-            return None;
+            return Ok(None);
         }
+        let ticket = self.take_over_file(before, set, old);
+        if self.versions.must.is_some() && ticket.is_none() && old.data_length != 0 {
+            self.versions.replaced = None;
+            return Err(FsError::NoSpace);
+        }
+        Ok(ticket)
+    }
+
+    fn take_over_file(&mut self, before: &[u8], set: &mut [u8], old: &FoundEntry) -> Option<Ticket> {
         let (theirs, own) = (mark_of(before), mark_of(set));
         let plain = ATTR_DIRECTORY | ATTR_SYMLINK | links::ATTR_LINK;
         // Somebody else must not get to read what the owner had in there.

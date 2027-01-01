@@ -22,6 +22,7 @@ type Stat = [u32; 7];
 const DEVICE: u32 = 2;
 /// The rights of a file for which nobody has set any
 const ALL_RIGHTS: u32 = 0xFFF;
+const ONLY_OWNER: u16 = 0xF00;
 
 /// Links are not followed.
 fn stat(path: &str) -> Option<Stat> {
@@ -214,6 +215,7 @@ pub fn save<E>(path: &str, write: impl Fn(&str) -> core::result::Result<(), E>) 
 /// Puts a new file in the place of `target`. `None` if that is not possible
 /// here, then nothing has changed.
 fn replace<E>(target: &str, old: &Stat, write: impl Fn(&str) -> core::result::Result<(), E>) -> Option<core::result::Result<(), E>> {
+    let write = |part: &str| write(part).map_err(Some);
     match complete(target, old, write, |part| if fs::rename(part, target) == 0 { Ok(()) } else { Err(None) }) {
         Some(Ok(())) => Some(Ok(())),
         Some(Err(Some(error))) => Some(Err(error)),
@@ -222,12 +224,18 @@ fn replace<E>(target: &str, old: &Stat, write: impl Fn(&str) -> core::result::Re
 }
 
 /// The same with another way to put the new file, whose path `put` gets, in
-/// the place of `target`. That one has no setuid bits then.
+/// the place of `target`. Nobody else can read the new file before it is
+/// complete, and it has the rights of the old one or does not take its place.
 pub(crate) fn replace_by<E>(
     target: &str, write: impl Fn(&str) -> core::result::Result<(), E>, put: impl Fn(&str) -> core::result::Result<(), E>,
 ) -> Option<core::result::Result<(), E>> {
     let old = stat(target).filter(|old| kind_of(old) == Kind::File)?;
-    match complete(target, &old, write, |part| put(part).map_err(Some))? {
+    let write = |part: &str| {
+        if fs::chmod(part, ONLY_OWNER) == 0 { write(part).map_err(Some) } else { Err(None) }
+    };
+    let rights = |part: &str| stat(part).is_some_and(|new| new[3..6] == old[3..6]);
+    let put = |part: &str| if rights(part) { put(part).map_err(Some) } else { Err(None) };
+    match complete(target, &old, write, put)? {
         Err(None) => None,
         Err(Some(error)) => Some(Err(error)),
         Ok(()) => Some(Ok(())),
@@ -236,7 +244,7 @@ pub(crate) fn replace_by<E>(
 
 /// `Err(None)` if `target` cannot be replaced like this.
 fn complete<E>(
-    target: &str, old: &Stat, write: impl Fn(&str) -> core::result::Result<(), E>,
+    target: &str, old: &Stat, write: impl Fn(&str) -> core::result::Result<(), Option<E>>,
     put: impl Fn(&str) -> core::result::Result<(), Option<E>>,
 ) -> Option<core::result::Result<(), Option<E>>> {
     let part = (0..100)
@@ -247,7 +255,7 @@ fn complete<E>(
             fs::close(created);
             created != u32::MAX
         })?;
-    let done = write(&part).map_err(Some).and_then(|()| {
+    let done = write(&part).and_then(|()| {
         if !same_owner(&part, old) {
             return Err(None);
         }

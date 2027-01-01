@@ -17,8 +17,11 @@ struct Found {
     driver: Arc<ExFatFsDriver>,
     /// Where the volume is mounted, empty for the system
     mount: String,
+    /// On the disk, whatever the caller calls it
+    path: String,
     history: u32,
-    owner: (u16, u16),
+    owner: u16,
+    mode: u16,
 }
 
 /// The checks of opening the file now, and then its history. `NotSupported`
@@ -52,9 +55,9 @@ fn find(path: &str, change: bool) -> Result<Found, FsError> {
         entry.check_open_access(if change { PERM_READ | PERM_MODIFY } else { PERM_READ })?;
         let folder = resolve_exfat_path(&fs, parent, true)?;
         let history = fs.history_of(crate::fs::exfat::decode_inode(folder.inode).0, name)?;
-        (history, (entry.uid, entry.gid))
+        (history, entry.uid, entry.mode)
     };
-    Ok(Found { driver, mount, history: found.0, owner: found.1 })
+    Ok(Found { driver, mount, path: String::from(path), history: found.0, owner: found.1, mode: found.2 })
 }
 
 /// A version can be more private than the file is now.
@@ -126,19 +129,31 @@ pub(crate) fn delete(path: &str, id: Option<Id>) -> Result<(), FsError> {
 }
 
 /// Put `new`, a complete copy of a version, in the place of the file. What the
-/// file has now always becomes a version, however young the last one is.
+/// file has now always becomes a version, however young the last one is. If
+/// that fails, nothing changes.
 pub(crate) fn restore(path: &str, new: &str) -> Result<(), FsError> {
     let (found, copy) = (find(path, true)?, find(new, true)?);
     if found.history == 0 || !Arc::ptr_eq(&found.driver, &copy.driver) {
         return Err(FsError::NotSupported);
     }
     // The history would end with the change of the owner.
-    if found.owner.0 != copy.owner.0 {
+    if found.owner != copy.owner {
         return Err(FsError::PermissionDenied);
     }
-    found.driver.lock_inner().keep_always(Some(found.history));
+    // It would become an object, and its history would end.
+    #[cfg(target_arch = "x86_64")]
+    let open = vfs_lock().as_ref().is_some_and(|state| state.open_files.iter().flatten().any(|file| {
+        file.size > shm::MAX_UNLINKED_COPY && extent::same_name(file, &found.path)
+    }));
+    #[cfg(target_arch = "x86_64")]
+    if open {
+        return Err(FsError::Busy);
+    }
+    let thread = crate::task::scheduler::current_tid();
+    let must = store::Must { history: found.history, owner: found.owner, mode: found.mode };
+    found.driver.lock_inner().restoring(thread, Some(must));
     let result = rename(new, path);
-    found.driver.lock_inner().keep_always(None);
+    found.driver.lock_inner().restoring(thread, None);
     result
 }
 
