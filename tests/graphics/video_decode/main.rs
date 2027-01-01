@@ -8,7 +8,7 @@ mod queue;
 use libvideo_gpu::{
     config::Config,
     packet::Packet,
-    readback::{Error, Layout},
+    readback::{Error, FrameComparison, Layout},
     sequence::{AvcParameters, HevcOrder, HevcParameters, HevcStream, Sequence},
     vk::{self, Handle},
     Adapter, Profile,
@@ -73,6 +73,13 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     let mut model = queue::Model::default();
     let mut recorder = libvideo_gpu::HevcRecorder::new();
     let layout = Layout::new(&params.sequence())?;
+    let planar = fs::read_to_vec(&format!("/System/bin/{name}.planar"))
+        .map_err(|_| "missing planar clip")?;
+    let planes = fs::read_to_vec(&format!("/System/bin/{name}.planes"))
+        .map_err(|_| "missing two-plane clip")?;
+    let mut comparison = FrameComparison::new(&layout, &reference, &planar)?;
+    let mut copies = planes.chunks_exact(layout.len());
+    let mut samples = 0usize;
     let mut full_order = HevcOrder::new(&params);
     let mut seek_order = HevcOrder::new(&params);
     let mut eos_order = HevcOrder::new(&params);
@@ -223,7 +230,11 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
                 Ok(())
             },
         )?;
-        model.check(&resources, &plan, &layout)?;
+        model.check(&resources, &plan, &layout, || {
+            let copy = copies.next().ok_or("missing two-plane frame")?;
+            samples += comparison.compare(copy)?;
+            Ok(())
+        })?;
         let seek_plan = seek_order.plan(&after_seek, tag, |t| seek_tags.push(t))?;
         let described = seek_plan.with_coding_scope(
             session,
@@ -245,6 +256,15 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     println!(
         "VIDEO queue model {} consumed={} timeout=stopped decoded=0",
         name, model.consumed
+    );
+    if copies.next().is_some() || !copies.remainder().is_empty() {
+        return Err("unused two-plane clip data");
+    }
+    println!(
+        "VIDEO comparison model {} frames={} samples={} decoded=0",
+        name,
+        comparison.finish()?,
+        samples
     );
     if !refs.is_empty() {
         return Err("unused HEVC reference records");

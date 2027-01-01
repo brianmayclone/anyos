@@ -146,6 +146,7 @@ impl Model {
         r: &HevcResources,
         plan: &HevcReferences,
         layout: &Layout,
+        consume: impl FnOnce() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
         // SAFETY: all dispatch goes through typed local mocks. Handles are
         // scalar test tokens and never passed to a loader or dereferenced.
@@ -156,6 +157,7 @@ impl Model {
             let device = Device::load_with(load, vk::Device::from_raw(1));
             self.good
                 .execute(&device, &instance, queue, cmd, r, plan, layout, || {
+                    consume()?;
                     self.consumed += 1;
                     Ok(())
                 })?;

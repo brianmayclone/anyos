@@ -355,9 +355,19 @@ Testprozess muss dann enden, ohne Fence oder Ressourcen freizugeben.
 Die Hosttests simulieren Geräteverlust, Fristablauf und Fehler beim
 Dekodieren und Auslesen. Der Gast prüft beide Profile mit einer lokalen
 Vulkan-Funktionstabelle, einmal mit Erfolgsmeldungen und einmal mit
-Fristablauf beim ersten Auftrag. Der Rückruf zählt Aufträge und liest
-keine Bilddaten. Ein Vergleich der Bildfolge auf einer echten Karte
-steht aus. Hardwarewiedergabe ist weiterhin nicht belegt.
+Fristablauf beim ersten Auftrag. Der Rückruf im Erfolgsfall vergleicht
+für Main und Main10 jeweils 13 Bilder mit je 18.432 sichtbaren YUV-Werten.
+Beide Bildfolgen stammen aus FFmpeg. Ein Lauf erzeugt planare Referenzen
+in Anzeigereihenfolge, der zweite NV12 oder P010 für die simulierte
+Rückgabe in Dekodierreihenfolge. Die Paketpositionen aus ffprobe
+verbinden beide Reihenfolgen.
+
+`FrameComparison` akzeptiert bis zu 256 Bilder mit genau einem sichtbaren
+Bild pro Paket. Fehlende, zusätzliche oder vertauschte Bilder mit
+abweichenden Werten verhindern einen erfolgreichen Abschluss. Der Test
+prüft die Zuordnung und alle sichtbaren Komponenten. Ein Vergleich mit
+dem Ausgabepuffer einer echten Karte steht aus. Hardwarewiedergabe ist
+weiterhin nicht belegt.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge
