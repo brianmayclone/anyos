@@ -32,11 +32,13 @@ pub struct Slides {
     letters: BTreeMap<(Face, char), Option<Rc<Path>>>,
     /// Texts for empty placeholders. Nothing is drawn for them without it.
     pub prompts: Option<fn(RoleKind) -> Option<&'static str>>,
+    /// Lines without text show their bullet.
+    pub edited: bool,
 }
 
 impl Slides {
     pub fn new(fonts: Fonts, decode: impl Fn(&Media) -> Option<Bitmap> + 'static) -> Self {
-        Self { fonts, decode: Box::new(decode), pictures: BTreeMap::new(), letters: BTreeMap::new(), prompts: None }
+        Self { fonts, decode: Box::new(decode), pictures: BTreeMap::new(), letters: BTreeMap::new(), prompts: None, edited: false }
     }
 }
 
@@ -107,7 +109,7 @@ impl Supply for Slides {
         self.prompts.and_then(|find| find(role))
     }
     fn is_edited(&self) -> bool {
-        self.prompts.is_some()
+        self.edited
     }
 }
 
@@ -132,7 +134,7 @@ impl Canvas for Pdf {
 
 /// The slides with these numbers, counted from 0. Nothing without one.
 pub fn pdf(title: &str, deck: &Deck, numbers: impl Iterator<Item = usize>, supply: &mut Slides) -> Option<Vec<u8>> {
-    let prompts = supply.prompts.take();
+    let (prompts, edited) = (supply.prompts.take(), core::mem::take(&mut supply.edited));
     let mut out = Pdf { writer: Writer::new(), shapes: BTreeMap::new() };
     let (width, height) = (points(deck.width), points(deck.height));
     for number in numbers.filter(|n| *n < deck.slides.len()) {
@@ -141,6 +143,6 @@ pub fn pdf(title: &str, deck: &Deck, numbers: impl Iterator<Item = usize>, suppl
         slide(deck, number, supply, &mut out);
         out.writer.end_page();
     }
-    supply.prompts = prompts;
+    (supply.prompts, supply.edited) = (prompts, edited);
     (out.writer.pages() > 0).then(|| out.writer.finish(title))
 }

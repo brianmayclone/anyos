@@ -95,6 +95,7 @@ fn main() {
     fonts.translate = t;
     let mut supply = Slides::new(fonts, libtypeset::decode::decode);
     supply.prompts = Some(prompt);
+    supply.edited = true;
 
     let (_, _, area_w, area_h) = ui::work_area();
     let win = ui::Window::new(NAME, -1, -1, area_w.saturating_sub(60).clamp(560, 1360), area_h.saturating_sub(70).clamp(360, 860));

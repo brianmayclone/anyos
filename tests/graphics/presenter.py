@@ -13,11 +13,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compat.desktop import desktop, options
 
 
+def large(args):
+    with desktop(args, vga="none", extra_devices=["VGA,xres=1920,yres=1080,vgamem_mb=32"]) as (guest, _):
+        guest.enter("echo de > /System/settings/language.conf")
+        time.sleep(1)
+        guest.enter("open /Applications/anyPresenter.app")
+        guest.wait(rb"\[permdialog\] entering event loop", 30)
+        guest.allow()
+        for name, keys in (("templates", []), ("night", ["right", "ret"]), ("title", ["tab", "ret"])):
+            for key in keys:
+                guest.key(key)
+            time.sleep(5 if name == "templates" else 1.5)
+            guest.screenshot("large-" + name)
+        guest.text("Quartalsbericht")
+        guest.key("esc")
+        guest.key("esc")
+        guest.key("ctrl-m")
+        time.sleep(1)
+        guest.screenshot("large-second")
+        guest.key("f5")
+        time.sleep(3)
+        guest.screenshot("large-show")
+        guest.key("esc")
+        time.sleep(1)
+        guest.key("ctrl-q")
+        time.sleep(1)
+        guest.screenshot("large-unsaved")
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
     parser.add_argument("--crash", action="store_true", help="end the program hard and restore its copy")
+    parser.add_argument("--large", action="store_true", help="a display of 1920x1080, in German, with keys only")
     args = parser.parse_args()
+    if args.large:
+        return large(args)
     with desktop(args) as (guest, mouse):
         def shot(name, pause=1.0):
             time.sleep(pause)

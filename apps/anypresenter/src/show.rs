@@ -210,7 +210,7 @@ impl Show {
         if self.ready.contains_key(&at) {
             return false;
         }
-        let picture = paint::fitted(desk.deck(), self.order[at], supply, self.size.0, self.size.1);
+        let picture = paint::fitted(desk.deck(), self.order[at], supply, self.size.0, self.size.1, false);
         self.ready.insert(at, picture);
         true
     }

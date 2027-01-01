@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 //! The window with the templates, for a new presentation.
 
+use alloc::vec::Vec;
+
 use anyos_std::i18n::t;
 use libanyui_client as ui;
 use libslides::{templates, Deck, Text};
@@ -24,6 +26,14 @@ fn sample(number: usize) -> Deck {
         }
     }
     deck
+}
+
+/// A tile is less wide than a slide and would cut off its sides. The first and the last
+/// line of pixels go on above and below instead.
+fn taller(w: usize, h: usize, pixels: &[u32]) -> (usize, Vec<u32>) {
+    let more = (w * 5 / 8).saturating_sub(h) / 2;
+    let line = |y: usize| &pixels[y * w..][..w];
+    (h + 2 * more, [line(0).repeat(more), pixels.to_vec(), line(h - 1).repeat(more)].concat())
 }
 
 /// `asked`: the user wants a new presentation, and changes of the old one are saved first.
@@ -51,7 +61,8 @@ pub fn choose(asked: bool) {
     win.add(&grid);
     win.add(&menu);
     for number in 0..templates::NAMES.len() {
-        let (w, h, pixels) = paint::fitted(&sample(number), 0, &mut app().supply, 440, 248);
+        let (w, h, pixels) = paint::fitted(&sample(number), 0, &mut app().supply, 440, 248, false);
+        let (h, pixels) = taller(w, h, &pixels);
         grid.set_picture(number, &pixels, w as u32, h as u32, ui::TilePicture::View);
     }
     let close = move || {
