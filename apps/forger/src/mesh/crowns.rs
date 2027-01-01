@@ -64,54 +64,89 @@ impl Oak<'_> {
         };
         let open_x = bias * gale_x + downhill(1, 0);
         let open_z = bias * gale_z + downhill(0, 1);
-        for i in 0..count {
-            let own = hash(seed as i32, i, 745);
-            let tier = (i as f32 + unit(own, 4)) / count as f32;
-            let (dz, dx) = sin_cos(i as f32 * 2.4 + unit(seed, 8) * TAU + (unit(own, 8) - 0.5) * 0.7);
-            // Wide in the middle, round above, and a few low boughs.
-            let level = -1.35 + 2.85 * tier + lift * (1.0 - tier);
-            let ring = sqrt((1.0 - (level / 1.8) * (level / 1.8)).max(0.05));
-            let r = (1.9 + 0.5 * unit(own, 0)) * spread * width * ring * (1.0 + dx * open_x + dz * open_z);
-            let rise = (level + 0.45 * (unit(own, 16) - 0.5)) * height;
-            let delta = reach(self.world, self.at, [dx * r + lean * rise, rise, dz * r]);
-            let extent = length(delta);
-            if extent < 0.87 {
-                continue;
-            }
-            let end = add(heart, scale(delta, 0.80));
-            let start = self.bole.attachment(heart[1] - 2.5 + 2.35 * tier + 0.3 * unit(own, 12));
-            let thick = 0.095 - 0.045 * tier;
-            let knee = bough(out, start, end, 0.16 - 0.34 * (1.0 - tier) * unit(own, 24), thick, 0.030);
-            let way = [start, knee, end];
-            let outward = normalize(add(delta, [0.0, 0.5, 0.0]));
-            for j in 0..5 {
-                let fork = hash(own as i32, j, 147);
-                let t = [1.0, 0.86, 0.72, 0.58, 0.46][j as usize];
-                let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
-                let root = on(way, t);
-                let side = scale([-dz, 0.0, dx], if j == 0 { 0.1 } else { sign * (0.50 + 0.4 * unit(fork, 0)) });
-                // Give each fork its own elevation. A fan in a single plane
-                // leaves a horizontal shelf when seen from the side.
-                let pitch = [0.08, 0.48, -0.18, 0.02, 0.57][j as usize];
-                let up = pitch + 0.42 * (unit(fork, 8) - 0.5) + 0.08 * tier;
-                let long = (0.62 + 0.34 * unit(fork, 16)) * (extent * 0.72).min(1.0);
-                let dir = normalize(add(add(scale(outward, 0.62), side), [0.0, up, 0.0]));
-                let goal = sub(add(root, scale(dir, long)), heart);
-                let tip = add(heart, reach(self.world, self.at, goal));
-                // A pruned fork must not double back through its parent.
-                if dot(sub(tip, root), dir) < 0.10 {
+        // A central leader stays inside the harvestable column. The other
+        // arms spread into separate lobes instead of radiating from a pole.
+        let fork = self.bole.fork();
+        let base = self.bole.middle(fork - 0.12);
+        let rise = heart[1] - base[1];
+        let axis = |t| self.bole.middle(base[1] + t * rise);
+        let leader = [base, axis(0.33), axis(0.66), axis(1.0)];
+        let radius = self.bole.radius(fork);
+        super::limbs::arm(out, leader, radius * 0.68);
+        let arms = 3 + (seed >> 13 & 1) as i32;
+        for arm in 0..=arms {
+            let main = arm == arms;
+            let key = hash(seed as i32, arm, 301);
+            let angle = unit(seed, 8) * TAU + (arm as f32 + 0.28 * unit(key, 0)) * TAU / arms as f32;
+            let (az, ax) = sin_cos(angle);
+            let size = (0.90 + 0.27 * unit(key, 8)) * (1.0 + ax * open_x + az * open_z);
+            let range = (2.6 * width * spread * size).clamp(1.7, 3.2);
+            let level = -0.62 + 0.96 * unit(key, 16) + lift;
+            let path = if main {
+                leader
+            } else {
+                let room = reach(self.world, self.at, [ax * range, level, az * range]);
+                if length(room) < 0.86 { continue; }
+                let end = add(heart, scale(room, 0.73));
+                let span = sub(end, base);
+                let bend = scale([-az, 0.0, ax], 0.65 * (unit(key, 24) - 0.5));
+                let elbow = |r: f32, u: f32, twist: f32| add(base, add(
+                    [span[0] * r, span[1] * u, span[2] * r], scale(bend, twist)));
+                let path = [base, elbow(0.46, 0.29, 0.5), elbow(0.65, 0.66, 1.0), end];
+                let girth = radius * (0.53 + 0.16 * unit(key, 4));
+                if !super::limbs::clear(self.world, path, girth) {
                     continue;
                 }
-                // A broken spur on a shaded lower bough.
-                if j == 4 && tier < 0.4 && fork & 3 == 0 {
-                    foliage::wood(out, root, add(root, scale(sub(tip, root), 0.48)), 0.030, 0.014);
-                    continue;
+                super::limbs::arm(out, path, girth);
+                path
+            };
+            let fans = if main { 4 } else { (count - 3 + arm) / arms };
+            for fan in 0..fans {
+                let i = arm * 8 + fan;
+                let own = hash(seed as i32, i, 745);
+                let tier = (fan as f32 + unit(own, 4)) / fans as f32;
+                let turn = if main { tier * TAU } else { (tier - 0.5) * 1.85 };
+                let (dz, dx) = sin_cos(angle + turn);
+                let r = if main { 0.6 + 0.85 * unit(own, 0) } else { range * (0.92 + 0.25 * unit(own, 0)) };
+                let rise = if main { 0.79 + unit(own, 12) * height } else { level + (unit(own, 12) - 0.45) * 1.62 };
+                let delta = reach(self.world, self.at, [dx * r + lean * rise, rise, dz * r]);
+                let extent = length(delta);
+                if extent < 0.87 { continue; }
+                let end = add(heart, scale(delta, if main { 0.93 } else { 0.98 }));
+                let start = if fan == 0 { path[2] } else { path[3] };
+                if length(sub(end, start)) < 0.15 { continue; }
+                let knee = bough(out, start, end, -0.15 + 0.36 * unit(own, 24), 0.052, 0.024);
+                let way = [start, knee, end];
+                let outward = normalize(add(delta, [0.0, 0.5, 0.0]));
+                for j in 0..5 {
+                    let fork = hash(own as i32, j, 147);
+                    let t = [1.0, 0.86, 0.72, 0.58, 0.46][j as usize];
+                    let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+                    let root = on(way, t);
+                    let side = scale([-dz, 0.0, dx], if j == 0 { 0.1 } else { sign * (0.50 + 0.4 * unit(fork, 0)) });
+                    // Give each fork its own elevation. A fan in a single plane
+                    // leaves a horizontal shelf when seen from the side.
+                    let pitch = [0.08, 0.48, -0.18, 0.02, 0.57][j as usize];
+                    let up = pitch + 0.42 * (unit(fork, 8) - 0.5) + 0.08 * tier;
+                    let long = (0.62 + 0.34 * unit(fork, 16)) * (extent * 0.72).min(1.0);
+                    let dir = normalize(add(add(scale(outward, 0.62), side), [0.0, up, 0.0]));
+                    let goal = sub(add(root, scale(dir, long)), heart);
+                    let tip = add(heart, reach(self.world, self.at, goal));
+                    // A pruned fork must not double back through its parent.
+                    if dot(sub(tip, root), dir) < 0.10 {
+                        continue;
+                    }
+                    // A broken spur on a shaded lower bough.
+                    if j == 4 && tier < 0.4 && fork & 3 == 0 {
+                        foliage::wood(out, root, add(root, scale(sub(tip, root), 0.48)), 0.030, 0.014);
+                        continue;
+                    }
+                    foliage::wood(out, root, tip, 0.024, 0.0);
+                    self.leaves(out, sprays, heart, root, tip, fork, j);
                 }
-                foliage::wood(out, root, tip, 0.024, 0.0);
-                self.leaves(out, sprays, heart, root, tip, fork, j);
-            }
-            if self.bloom && i % 2 == 0 {
-                foliage::bloom(out, add(end, scale(outward, 0.55)), outward, own, false);
+                if self.bloom && i % 2 == 0 {
+                    foliage::bloom(out, add(end, scale(outward, 0.55)), outward, own, false);
+                }
             }
         }
     }
@@ -128,7 +163,7 @@ impl Oak<'_> {
             let turn = if k == 0 { 0.35 * (unit(key, 0) - 0.5) } else { sign * (0.55 + 0.6 * unit(key, 0)) };
             let climb = [0.12, -0.55, 0.64, -0.23][k as usize] + 0.44 * (unit(key, 8) - 0.5);
             let along = normalize(add(add(ahead, scale(flat, turn)), [0.0, climb, 0.0]));
-            let long = 0.74 + 0.30 * unit(key, 16);
+            let long = 0.70 + 0.26 * unit(key, 16);
             let from_heart = sub(at, heart);
             let n = normalize(add(normalize(from_heart), [0.0, 0.62, 0.0]));
             // Leaves turn their faces to the sky, each twig a bit another way.
@@ -209,13 +244,15 @@ pub fn spruce(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, [x, low, z]: [i3
     for layer in low..=top {
         let level = hash(tree as i32, layer, 33);
         let down = ((top - layer) as f32 + 0.5) / (top - low + 1) as f32;
-        let cone = (0.32 + 3.05 * down) * spread * (1.0 - 0.16 * ((down - 0.87) * 7.0).clamp(0.0, 1.0));
+        let cone = (0.30 + 3.24 * down) * spread;
         let extra = (top - layer) % spacing as i32 == 0 && down > 0.25;
         let twist = (unit(level, 0) - 0.5) * 0.49;
         // Eight principal boughs, with four shorter ones between selected tiers.
         for k in 0..if extra { 12 } else { 8 } {
             let own = hash(level as i32, k, 19);
             let small = k >= 8;
+            // Older, shaded whorls lose an occasional secondary spray.
+            if down > 0.69 && small && own & 1 == 0 { continue; }
             let index = if small { (k - 8) * 2 } else { k };
             let spoke = super::vegetation::RING[index as usize];
             let angle = index as f32 * TAU / 8.0 + if small { 0.39 } else { twist } + (unit(own, 0) - 0.5) * 0.19;

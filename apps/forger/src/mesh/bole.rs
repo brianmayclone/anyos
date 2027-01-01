@@ -8,6 +8,7 @@ use crate::relief::Slope;
 use core::f32::consts::TAU;
 
 const SIDES: usize = 12;
+const ROOT_ROWS: usize = 7;
 type Ring = [V3; SIDES];
 /// Rings to a block.
 const RINGS: i32 = 2;
@@ -29,9 +30,17 @@ impl Bole {
         let t = (y - self.foot[1]) / self.height;
         let k = t.clamp(0.0, 1.35);
         // A bow that is over where the crown begins.
-        let bow = sin_cos(t.clamp(0.0, 1.0) * core::f32::consts::PI).0 * if self.spruce { 0.03 } else { 0.11 };
+        let arch = sin_cos(t.clamp(0.0, 1.0) * core::f32::consts::PI).0;
+        let bow = arch * (self.height / 5.0).min(1.0) * if self.spruce { 0.085 } else { 0.16 };
         let (s, c) = sin_cos(unit(self.seed, 16) * TAU);
         [self.foot[0] + (unit(self.seed, 0) - 0.5) * 0.33 * k + c * bow, y, self.foot[2] + (unit(self.seed, 8) - 0.5) * 0.33 * k + s * bow]
+    }
+
+    /// Absolute height of the last full ring, where the oak forks.
+    pub fn fork(&self) -> f32 {
+        let start = self.height * (0.45 + 0.14 * unit(self.seed, 12));
+        let level = (start * RINGS as f32 + 0.5) as i32;
+        self.foot[1] + (level as f32 / RINGS as f32).max(1.5).min(self.height)
     }
 
     pub fn attachment(&self, y: f32) -> V3 {
@@ -42,7 +51,7 @@ impl Bole {
         let t = ((y - self.foot[1]) / self.height).clamp(0.0, 1.3);
         // A young tree is slim.
         let age = (0.3 + 0.14 * self.height).min(1.0) * (0.86 + 0.28 * unit(self.seed, 24));
-        age * if self.spruce { (0.27 * (1.0 - t * 0.93)).max(0.02) } else { (0.33 - 0.17 * t).max(0.05) }
+        age * if self.spruce { (0.27 * (1.0 - 0.97 * t) * (1.0 - 0.32 * t)).max(0.012) } else { (0.33 - 0.17 * t).max(0.05) }
     }
 
     /// Each buttress grows from the same rings as the stem. The ribs narrow
@@ -53,13 +62,12 @@ impl Bole {
         let mid = self.middle(y);
         let radius = self.radius(y);
         let phase = unit(self.seed, 4) * TAU;
-        let ribs = if self.seed & 1 == 0 { 3.0 } else { 4.0 };
-        let spread = if self.spruce { 0.83 } else { 1.15 };
+        let spread = if self.spruce { 0.42 } else { 0.56 };
         let flare = 1.0 / (1.0 + 5.0 * over * over);
         core::array::from_fn(|i| {
             let angle = phase + i as f32 * TAU / SIDES as f32;
             let (s, c) = sin_cos(angle);
-            let rib = 0.5 + 0.5 * sin_cos((angle - phase) * ribs + 0.24 * over).1;
+            let rib = unit(hash(self.seed as i32, i as i32, 111), 8);
             let reach = 0.84 + 0.16 * sin_cos(angle + unit(self.seed, 12) * TAU).0;
             let knots = sin_cos(angle * 2.0 + over * 1.9).0 * 0.045
                 + sin_cos(angle * 3.0 - over * 2.7).0 * 0.03;
@@ -106,7 +114,7 @@ impl Bole {
 
     /// Check every column in the footprint, including corners straddled by
     /// triangles. A flat tile beside a slope can still leave a vertical wall.
-    fn anchor(&self, tiles: &[Option<Slope>; 9], rows: &mut [[V3; 5]; 5]) -> Option<()> {
+    fn anchor(&self, tiles: &[Option<Slope>; 9], rows: &mut [[V3; 5]; ROOT_ROWS]) -> Option<()> {
         let [x, _, z] = cell(self.foot);
         let mut bounds = [1, 1, 1, 1];
         for p in rows.iter_mut().flatten() {
@@ -148,37 +156,51 @@ impl Bole {
     /// are buried in the stem, both skirts and the last section in the turf.
     fn roots(&self, out: &mut Vec<f32>, tiles: &[Option<Slope>; 9], uv: (f32, f32, f32, f32)) {
         let (u, v, s, t) = uv;
-        let count = if self.seed & 1 == 0 { 3 } else { 4 };
+        let count = 5 + (self.seed % 3) as i32;
         let size = (self.radius(self.foot[1]) / 0.32).clamp(0.50, 1.0);
         for i in 0..count {
             let seed = hash(self.seed as i32, i, 321);
-            let (dz, dx) = sin_cos((unit(self.seed, 4) + i as f32 / count as f32) * TAU);
-            let reach = (1.12 + 0.30 * unit(seed, 0)) * size;
-            let turn = (unit(seed, 8) - 0.5) * 0.30 * size;
-            let width = (0.16 + 0.05 * unit(seed, 16)) * size;
-            let rise = (0.54 + 0.16 * unit(seed, 24)) * size;
-            // Distance, bend, half-width and height along the root.
+            let shape = hash(i, self.seed as i32, 512);
+            // Shift the starts within their sectors. The larger roots run
+            // farther before disappearing and carry a broader shoulder.
+            let spoke = i as f32 + 0.56 * (unit(shape, 0) - 0.5);
+            let (dz, dx) = sin_cos((unit(self.seed, 4) + spoke / count as f32) * TAU);
+            let weight = 0.6 * unit(seed, 0) + 0.4 * (i % 2) as f32;
+            let reach = (0.78 + 0.65 * weight) * size;
+            let turn = (unit(seed, 8) - 0.5) * 0.36 * reach;
+            let curl = (unit(shape, 8) - 0.5) * 0.19 * reach;
+            let width = (0.14 + 0.06 * weight + 0.04 * unit(seed, 16)) * size;
+            let rise = (0.28 + 0.08 * weight + 0.09 * unit(seed, 24)) * size;
+            let twist = (unit(shape, 16) - 0.5) * 0.32;
+            // Distance, half-width and height. The last exposed crest and
+            // the buried tip are also sampled by the sloping bank test.
             let sections = [
-                (0.055, 0.0, 0.46, 1.0),
-                (0.35, 0.25, 1.0, 0.58),
-                (0.62, 1.0, 0.74, 0.31),
-                (0.84, 0.52, 0.46, 0.17),
-                (1.00, 0.30, 0.21, 0.0),
+                (0.05, 0.39, 1.00),
+                (0.24, 0.94, 0.84),
+                (0.40, 1.00, 0.59),
+                (0.56, 0.78, 0.42),
+                (0.70, 0.62, 0.29),
+                (0.84, 0.39, 0.18),
+                (1.00, 0.16, 0.00),
             ];
-            let mut rows = sections.map(|(along, bend, wide, high)| {
+            let mut rows = sections.map(|(along, wide, high)| {
                 let centre = add(self.foot, scale([dx, 0.0, dz], along * reach));
+                // A gentle bend with a smaller, independent countercurve.
+                // Parallel sections never fold back along the root.
+                let arc = 4.0 * along * (1.0 - along);
+                let bend = turn * along * along + curl * arc * (2.0 * along - 1.0);
                 [(-1., 0.), (-0.70, 0.68), (0., 1.), (0.70, 0.68), (1., 0.)].map(|(side, arch)| {
-                    let offset = bend * turn + side * wide * width;
+                    let offset = bend + (side + twist * arch * arc) * wide * width;
                     add(centre, [-dz * offset, (rise * high + 0.08) * arch - 0.10, dx * offset])
                 })
             });
             if self.anchor(tiles, &mut rows).is_none() {
                 continue;
             }
-            let verts = core::array::from_fn::<_, 5, _>(|j| {
+            let verts = core::array::from_fn::<_, ROOT_ROWS, _>(|j| {
                 core::array::from_fn::<_, 5, _>(|k| {
                     let across = sub(rows[j][(k + 1).min(4)], rows[j][k.saturating_sub(1)]);
-                    let along = sub(rows[(j + 1).min(4)][k], rows[j.saturating_sub(1)][k]);
+                    let along = sub(rows[(j + 1).min(ROOT_ROWS - 1)][k], rows[j.saturating_sub(1)][k]);
                     let uv = (-(u + (s - u) * k as f32 * 0.25), v + (t - v) * sections[j].0);
                     (rows[j][k], uv, normalize(cross(across, along)))
                 })
@@ -202,7 +224,11 @@ impl Bole {
             self.roots(out, &tiles, (u0, v0, u1, v1));
         }
         let low = -(deep * RINGS as f32) as i32;
-        let high = ((self.height + if self.spruce { 0.0 } else { 0.5 }) * RINGS as f32) as i32;
+        let high = if self.spruce {
+            (self.height * RINGS as f32) as i32
+        } else {
+            ((self.fork() - self.foot[1]) * RINGS as f32) as i32 + 1
+        };
         let tip = self.middle(self.foot[1] + high as f32 / RINGS as f32);
         // Four mirrored strips meet on whole edges, including the wrap.
         let u = |i: usize| {
@@ -283,6 +309,23 @@ fn spreading_roots_stop_at_cuts_and_buildings() {
         }
     }
     let tree = Bole::new([15, 4, 15], 10, false);
+    let mut ridges = Vec::new();
+    tree.roots(&mut ridges, &tree.soil(&world), textures::block_uv(block::WOOD_LOG));
+    let stride = (ROOT_ROWS - 1) * 4 * 6 * super::FLOATS_PER_VERTEX;
+    assert_eq!(ridges.len() % stride, 0);
+    assert!((5..=7).contains(&(ridges.len() / stride)));
+    let mut shortest = f32::MAX;
+    let mut longest = 0.0f32;
+    for root in ridges.chunks_exact(stride) {
+        let mut reach = 0.0f32;
+        for v in root.chunks_exact(super::FLOATS_PER_VERTEX) {
+            assert!(v[1] < 4.45);
+            reach = reach.max(length([v[0] - 15.5, 0.0, v[2] - 15.5]));
+        }
+        shortest = shortest.min(reach);
+        longest = longest.max(reach);
+    }
+    assert!(longest - shortest > 0.1);
     let footprint = |world: &World| {
         let mut vertices = Vec::new();
         tree.build(&mut vertices, 1.0, world);
@@ -311,6 +354,19 @@ fn spreading_roots_stop_at_cuts_and_buildings() {
             assert!(!clipped[i], "root in obstructed column {x},{z}");
             assert!(clipped.iter().filter(|&&reached| reached).count() > 1);
             world.chunks.get_mut(&chunk).unwrap().set(x % 16, h, z % 16, restore);
+        }
+    }
+}
+
+#[test]
+fn the_oak_forks_on_a_full_ring() {
+    for h in 1..=16 {
+        let tree = Bole::new([8, 70, 8], 70 + h, false);
+        let fork = tree.fork() - 70.0;
+        assert!(fork <= h as f32 && fork >= 1.5f32.min(h as f32));
+        assert_eq!(fork * 2.0, floor(fork * 2.0) as f32);
+        if h >= 4 {
+            assert!((0.45 * h as f32 - 0.25..=0.59 * h as f32 + 0.25).contains(&fork));
         }
     }
 }

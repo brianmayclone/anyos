@@ -1763,6 +1763,72 @@ fn cracks_lie_on_the_worn_rock_of_caves() {
     assert!(met > 200 && opened * 100 > met * 97, "{opened} of {met}");
 }
 
+/// Slice the six-block oak horizontally. Join cut edges into contours so
+/// several triangles of a single wide trunk cannot count as separate limbs.
+fn oak_forks(vertices: &[f32]) {
+    use mesh::FLOATS_PER_VERTEX as N;
+    let (u, v, s, t) = textures::block_uv(block::WOOD_LOG);
+    let distance = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let mut best = Vec::new();
+    for fraction in [0.61, 0.66, 0.71, 0.76, 0.79] {
+        let y = 4.0 + 6.0 * fraction;
+        let mut edges = Vec::new();
+        for tri in vertices.chunks_exact(3 * N) {
+            let points = [0, N, 2 * N].map(|i| &tri[i..i + N]);
+            if !points.iter().all(|p| (-s..=-u).contains(&p[3]) && (v..=t).contains(&p[4])) {
+                continue;
+            }
+            let mut cut = Vec::new();
+            for i in 0..3 {
+                let (a, b) = (points[i], points[(i + 1) % 3]);
+                if (a[1] < y) != (b[1] < y) {
+                    let k = (y - a[1]) / (b[1] - a[1]);
+                    cut.push([0, 2].map(|j| a[j] + k * (b[j] - a[j]) - 8.5));
+                }
+            }
+            if cut.len() == 2 {
+                edges.push([cut[0], cut[1]]);
+            }
+        }
+        let mut limbs = Vec::new();
+        while let Some([start, mut end]) = edges.pop() {
+            let mut ring = vec![start];
+            while distance(start, end) > 0.0001 {
+                ring.push(end);
+                let Some(i) = edges.iter().position(|pair| pair.iter().any(|&p| distance(p, end) < 0.0001)) else { break };
+                let [a, b] = edges.swap_remove(i);
+                end = if distance(a, end) < 0.0001 { b } else { a };
+            }
+            if ring.len() < 3 || distance(start, end) > 0.0001 {
+                continue;
+            }
+            // Reject thin twigs, including those cut at a shallow angle.
+            let span = |dx: f32, dz: f32| ring.iter().map(|p| dx * p[0] + dz * p[1])
+                .fold((f32::MAX, f32::MIN), |(lo, hi), d| (lo.min(d), hi.max(d)));
+            if (0..16).all(|i| {
+                let (dx, dz) = (i as f32 * std::f32::consts::PI / 16.0).sin_cos();
+                let (lo, hi) = span(dx, dz);
+                hi - lo >= 0.14
+            }) {
+                let centre = [span(1.0, 0.0), span(0.0, 1.0)].map(|(lo, hi)| (lo + hi) * 0.5);
+                if limbs.iter().all(|&p| distance(p, centre) > 0.2) {
+                    limbs.push(centre);
+                }
+            }
+        }
+        // One leader may remain over the log. Two others must fan apart.
+        let side = |p| distance(p, [0.0; 2]) >= 0.26;
+        if limbs.len() >= 3 && limbs.iter().any(|&a| side(a) && limbs.iter().any(|&b| side(b) && distance(a, b) > 0.50)) {
+            println!("oak at {fraction} height: thick limbs {limbs:?}");
+            return;
+        }
+        if limbs.len() > best.len() {
+            best = limbs;
+        }
+    }
+    panic!("expected three thick diverging limbs at 60–80% height, found {best:?}");
+}
+
 /// The renderer selects the quality once per process. Isolate that switch
 /// from the other mesher tests, even under the default parallel harness.
 #[test]
@@ -1838,6 +1904,9 @@ fn fine_trees_keep_their_cells_and_distant_shape() {
             foliage::with_fine_trees(true);
             let fine = near(false);
             assert!(fine != old && fine == near(false));
+            if id == block::LEAVES && cut == 0 {
+                oak_forks(&fine);
+            }
             // The distant spruce follows the fine silhouette with solid
             // folds. The oak keeps its old distant crown. With no cards
             // both trees must fall back to their original geometry.

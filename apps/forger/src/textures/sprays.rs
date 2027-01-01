@@ -137,22 +137,43 @@ impl Twig<'_> {
         }
     }
 
-    /// A branch with side twigs, each with small leaves to both sides. The ones
-    /// behind come first and are darker.
+    /// Three rounded pairs of lobes and the terminal lobe. On a short blade
+    /// the tips of the lobes must stay several pixels apart after filtering.
+    fn oaklet(&mut self, a: Point, b: Point, wide: f32, tint: Colour) {
+        let bend = self.vary() * wide * 0.23;
+        let offset = self.vary() * 0.11;
+        self.stroke(a, b, wide + bend.abs(), |t, side| {
+            let arc = 4.0 * t * (1.0 - t);
+            let s = side - bend * arc;
+            let out = s.abs() / wide;
+            // Lead each lobe forwards from its vein. Stagger the two edges
+            // without moving the junctions on the midrib.
+            let row = t * 3.8 - 0.37 * out + offset * s / wide;
+            let line = (row - (row + 0.5) as i32 as f32).abs();
+            let lobe = 1.0 - smooth(0.06, 0.50, line);
+            let rim = wide * sqrt(arc) * (0.74 + 0.34 * t) * (0.62 + 0.38 * lobe);
+            let rib = 1.0 - smooth(0.12, 1.14 - 0.55 * t, s.abs());
+            let vein = (1.0 - smooth(0.0, 0.10, line)) * (1.0 - out);
+            let light = t * 16.0 + s * 0.9 - out * 13.0 + rib * 36.0 + vein * 17.0;
+            (rim - s.abs(), [tint[0] + light, tint[1] + light, tint[2] + light * 0.55])
+        });
+    }
+
+    /// Interleave the darker back twigs with the front ones so the blades
+    /// have room to separate even towards the narrow end of the branch.
     fn bough(&mut self, alternate: bool) {
         let sway = if alternate { 1.0 } else { -1.0 };
         let stem = |t: f32| [256.0 + sway * 24.0 * sin_cos(t * 3.4).0, 8.0 + 400.0 * t];
         for layer in 0..2 {
-            let shade = if layer == 0 { 24.0 } else { 0.0 };
-            for i in 0..12 {
-                let t = 0.06 + 0.074 * i as f32 + 0.018 * self.vary() + 0.04 * layer as f32;
+            for i in 0..10 {
+                let t = 0.065 + 0.09 * i as f32 + 0.014 * self.vary();
                 let from = stem(t);
                 let side = if (i + layer) % 2 == 0 { sway } else { -sway };
                 let long = (205.0 - 105.0 * t + 24.0 * self.vary()) * if layer == 0 { 0.82 } else { 1.0 };
                 let (s, c) = sin_cos(1.02 - 0.42 * t + 0.16 * self.vary());
                 let to = [(from[0] + side * s * long).clamp(40., 472.), (from[1] + c * long).min(470.0)];
                 self.wood(from, to, 2.3);
-                self.row(from, to, 10, shade);
+                self.row(from, to, 10, layer == 0);
             }
             if layer == 0 {
                 for k in 0..8 {
@@ -160,26 +181,35 @@ impl Twig<'_> {
                 }
             }
         }
-        self.row(stem(0.72), [256.0 + sway * 8.0, 470.0], 6, 0.0);
+        self.row(stem(0.72), [256.0 + sway * 8.0, 470.0], 6, false);
     }
 
     /// Leaves in turn to both sides of a twig, and one at its end.
-    fn row(&mut self, a: Point, b: Point, count: i32, shade: f32) {
+    fn row(&mut self, a: Point, b: Point, count: i32, behind: bool) {
         let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
         let len = sqrt(dx * dx + dy * dy);
         let (c, s) = (dx / len, dy / len);
         for i in 0..=count {
             let last = i == count;
-            let foot = along(a, b, 0.24 + 0.72 * i as f32 / count as f32);
+            let t = i as f32 / count as f32;
+            let foot = along(a, b, 0.18 + 0.82 * t);
             let side = if last { 0.0 } else if i % 2 == 0 { 1.0 } else { -1.0 };
             let (across, ahead) = sin_cos(side * (0.95 + 0.22 * self.vary()) + 0.12 * self.vary());
-            let long = 43.0 + 9.0 * self.vary();
+            let long = 34.0 + 5.0 * self.vary();
             let way = [c * ahead - s * across, s * ahead + c * across];
             let base = [foot[0] + way[0] * 4.0, foot[1] + way[1] * 4.0];
             let tip = [(base[0] + way[0] * long).clamp(12., 500.), (base[1] + way[1] * long).clamp(12., 500.)];
-            let wide = 11.4 + 2.1 * self.vary();
-            let shade = shade + 9.0 * self.vary();
-            self.leaf(base, tip, wide, shade);
+            let wide = 9.4 + 1.35 * self.vary();
+            let light = t * 0.65 + self.vary() * 0.38 - if behind { 0.48 } else { 0.0 };
+            let tint = if light < 0.0 {
+                [39., 84., 36.]
+            } else if light < 0.48 {
+                [58., 111., 36.]
+            } else {
+                [83., 132., 41.]
+            };
+            self.wood(foot, along(base, tip, 0.04), 0.92);
+            self.oaklet(base, tip, wide, tint);
         }
     }
 
@@ -315,6 +345,20 @@ pub fn image() -> Vec<u8> {
 }
 
 #[test]
+fn small_oak_blade_has_separate_lobes_and_a_continuous_midrib() {
+    let mut pixels = alloc::vec![0; SIDE * 32 * 4];
+    let mut twig = Twig { pixels: &mut pixels, offset: 0, seed: 3871 };
+    twig.oaklet([12., 16.], [46., 16.], 9.4, [58., 111., 36.]);
+    let width = |x: usize| (0..32).filter(|&y| pixels[4 * (y * SIDE + x + 8) + 3] >= 128).count();
+    assert!((5..37).all(|x| width(x) > 0));
+    for (left, notch, right) in [(12..17, 17..21, 21..26), (21..26, 26..30, 30..35)] {
+        let waist = notch.map(width).min().unwrap();
+        assert!(left.map(width).max().unwrap() >= waist + 2);
+        assert!(right.map(width).max().unwrap() >= waist + 2);
+    }
+}
+
+#[test]
 fn twig_cards_have_soft_edges_and_open_sky() {
     let pixels = image();
     assert_eq!(pixels.len(), SIDE * HIGH * 4);
@@ -335,5 +379,23 @@ fn twig_cards_have_soft_edges_and_open_sky() {
         assert!(alpha(256, 10) >= 128);
         assert!(solid > TILE * TILE / 6 && solid < TILE * TILE * 2 / 3);
         assert!(soft > TILE * 4);
+        if index == 4 || index == 5 {
+            // Count gaps between shoots well inside the card, away from the border.
+            let mut gaps = 0;
+            let mut tones = [0; 3];
+            for y in 128..384 {
+                for x in 128..384 {
+                    let i = 4 * (offset + y * SIDE + x);
+                    let green = pixels[i + 1];
+                    if alpha(x, y) == 0 {
+                        gaps += 1;
+                    } else if alpha(x, y) == 255 && green > pixels[i] {
+                        tones[usize::from(green >= 98) + usize::from(green >= 124)] += 1;
+                    }
+                }
+            }
+            assert!(gaps > 256 * 256 / 6);
+            assert!(tones.iter().all(|&count| count > 512));
+        }
     }
 }
