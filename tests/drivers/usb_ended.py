@@ -164,6 +164,8 @@ class Opening(usb_camera.Camera):
         self.wrong = []
         # The first question of a program, and the setting whose answer waits
         self.asked, self.switching = threading.Event(), threading.Event()
+        # The setting without images is chosen
+        self.off = threading.Event()
 
     def picture(self):
         return bytes([self.image & 255]) * usb_camera.SIZE
@@ -177,10 +179,13 @@ class Opening(usb_camera.Camera):
     def message(self, kind, number, body):
         slow = kind == SET_ALT and body[0] == 1 and body[1]
         if slow:
+            self.off.clear()
             self.switching.set()
             time.sleep(LATE)
             self.switching.clear()
         super().message(kind, number, body)
+        if kind == SET_ALT and body[0] == 1 and not body[1]:
+            self.off.set()
 
     def interrupt(self, guest, command):
         """The command ends while the answer about the setting is awaited."""
@@ -375,6 +380,8 @@ def openings(args, guest, log, name, mouse, wire):
             tid = started_tid(log, start, name)
             if not ended_one(guest, name, tid, camera):
                 raise RuntimeError(f"{name} was gone in round {n}")
+            if not switched_off(camera, n):
+                return False
         start = log.stat().st_size
         guest.enter(f"/System/bin/{name} &")
         guest.wait(rb"ASKED for it", 20)
@@ -382,6 +389,8 @@ def openings(args, guest, log, name, mouse, wire):
         try:
             tid = wait_used(guest, log, start, name)
         except TimeoutError:
+            if not others_go_on(log):
+                return False
             if not n:
                 raise RuntimeError("the device did not work to begin with") from None
             print(f"FAIL round {n}: not usable any more, refused {log.read_bytes().count(b'NOT POSSIBLE')} times")
@@ -389,6 +398,20 @@ def openings(args, guest, log, name, mouse, wire):
         print(f"round {n}: T{tid} used it", flush=True)
         if not ended_one(guest, name, tid):
             raise RuntimeError(f"could not end {name} in round {n}")
+        if not switched_off(camera, n):
+            return False
+    return others_go_on(log)
+
+
+def switched_off(camera, n):
+    """No camera films on without a program, not even until the next one comes."""
+    if camera.off.wait(8):
+        return True
+    print(f"FAIL round {n}: the camera stays on after the end of its program")
+    return False
+
+
+def others_go_on(log):
     held = [int(ms) for ms in re.findall(rb"xHCI: lock held (\d+) ms at [^ ]*(?:iso|camera|talk)\.rs", log.read_bytes())]
     print("other USB devices waited at most", max(held, default=0), "ms")
     if max(held, default=0) > 100:
