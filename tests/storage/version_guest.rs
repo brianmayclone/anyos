@@ -125,18 +125,22 @@ fn full() {
 
     let fill = format!("{ROOT}/fill.bin");
     let mut writer = File::create(&fill).unwrap();
-    let (mut written, mut longest) = (0i64, 0);
+    // Versions have to go for the last part only. What takes long before that
+    // is the disk or the host.
+    let shortage = pinned[0] - pinned[1] - 512 * MIB as i64;
+    let (mut written, mut longest) = (0i64, [(0, 0i64); 2]);
     for block in [4 * MIB, 4096] {
         let data = content(70, 1, block);
         loop {
             let start = uptime_ms();
             let done = writer.write_all(&data);
-            longest = longest.max(uptime_ms().wrapping_sub(start));
+            let part = &mut longest[usize::from(written >= shortage)];
+            *part = (*part).max((uptime_ms().wrapping_sub(start), written));
             if done.is_err() { break; }
             written += block as i64;
         }
     }
-    println!("VG3203 filled={written} longest_ms={longest}");
+    println!("VG3203 filled={written} shortage={shortage} longest_ms_at={longest:?}");
     let after = space("full");
     assert!(near(written, pinned[0]), "the writer did not get what statfs promised");
     assert!(near(after[0], 0) && near(after[1], 0) && near(after[2], pinned[2]));
@@ -156,35 +160,37 @@ fn full() {
 /// Files of each kind in one turn of `speed`
 const FILES: usize = 128;
 
-/// Replace what is there, with and without versions in turn. Every turn has new
-/// files, and is short, so that the load of the host meets both alike.
+/// Replace what is there, with versions and twice without, in changing order.
+/// The two without tell how far the load of the host alone moves a result.
 fn speed(rounds: u32) {
+    const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 2, 1], [2, 0, 1], [1, 0, 2]];
     assert_eq!(fs::mkdir(ROOT), 0);
     let small = content(1, 1, 4096);
     let large = content(1, 1, MIB);
     for round in 0..rounds {
-        for turn in 0..2 {
-            let on = (round + turn) % 2 == 1;
+        for turn in ORDERS[round as usize % 6] {
+            // 0 and 2 are without versions.
+            let on = turn == 1;
             switch(on);
             let folder = format!("{ROOT}/{round}-{turn}");
             assert_eq!(fs::mkdir(&folder), 0);
             let many = |prefix: &str| (0..FILES).for_each(|n| write(&format!("{folder}/{prefix}{n}.txt"), &small));
             let big = || {
                 let mut file = File::create(&format!("{folder}/big.txt")).unwrap();
-                (0..32).for_each(|_| file.write_all(&large).unwrap());
+                (0..8).for_each(|_| file.write_all(&large).unwrap());
                 file.finish().unwrap();
             };
             many("cut");
             many("ren");
-            // A large file is a third of the rounds: they fill the disk.
-            let with_big = round % 3 == 0;
+            // Large files in few of the rounds: they fill the disk.
+            let with_big = round % 12 < 6 && round < 60;
             if with_big { big(); }
             fs::sync();
             let time = |name: &str, work: &dyn Fn()| {
                 let start = uptime_ms();
                 work();
                 fs::sync();
-                println!("VG3203 TIME {name} {round} {} {}", u8::from(on), uptime_ms().wrapping_sub(start));
+                println!("VG3203 TIME {name} {round} {turn} {}", uptime_ms().wrapping_sub(start));
             };
             time("empty", &|| many("cut"));
             time("rename", &|| (0..FILES).for_each(|n| {
@@ -192,11 +198,11 @@ fn speed(rounds: u32) {
                 write(&new, &small);
                 assert_eq!(fs::rename(&new, &format!("{folder}/ren{n}.txt")), 0);
             }));
-            if with_big { time("large", &big); }
+            if with_big { time("large", &|| (0..3).for_each(|_| big())); }
             let count = |name: &str| versions::list(&format!("{folder}/{name}.txt")).unwrap().len();
             let made = (0..FILES).map(|n| count(&format!("cut{n}")) + count(&format!("ren{n}"))).sum::<usize>()
                 + if with_big { count("big") } else { 0 };
-            assert_eq!(made, if on { 2 * FILES + usize::from(with_big) } else { 0 });
+            assert_eq!(made, if on { 2 * FILES + 3 * usize::from(with_big) } else { 0 });
         }
     }
     println!("VG3203 SPEED_OK");

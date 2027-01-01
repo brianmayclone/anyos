@@ -11,8 +11,10 @@ cache, and looks at it before any mount:
   - every version is one whole generation of its file
   - no cluster has two owners, and none in use is marked free
 
-`speed` replaces files with and without versions in turn within one start, so
-the load of the host meets both. The disk of the test does not wait for flushes.
+`speed` replaces files with versions and twice without, within one start, so
+the load of the host meets all. The two without versions are compared as well:
+they tell how sure the result can be. The disk of the test does not wait for
+flushes. With --output on a memory disk no other work on the disk disturbs it.
 Two names of one file after an interrupted rename are #2445 and are counted.
 """
 import argparse
@@ -198,23 +200,26 @@ def run_speed(args, disk):
             name, turn, on, ms = line.decode().split()[2:]
             times.setdefault(name, {}).setdefault(int(turn), {})[int(on)] = max(1, int(ms))
     slow, unsure = [], []
-    for name, rounds in times.items():
-        ratios = [pair[0] / pair[1] for pair in rounds.values()]
-        middle = median(ratios)
-        # How far the median moves when the pairs are drawn again
-        draw = random.Random(1)
+    draw = random.Random(1)
+
+    def compare(ratios):
+        # How far the median moves when the rounds are drawn again
         again = sorted(median(draw.choices(ratios, k=len(ratios))) for _ in range(4000))
-        low, high = again[100], again[-101]
+        return median(ratios), again[100], again[-101]
+    for name, rounds in times.items():
+        middle, low, high = compare([(t[0] * t[2]) ** .5 / t[1] for t in rounds.values()])
+        same = compare([t[0] / t[2] for t in rounds.values()])
         print(f"{name}: {middle:.3f} of the throughput without versions (95 %: {low:.3f} to {high:.3f}), "
-              f"{median(p[0] for p in rounds.values())} and {median(p[1] for p in rounds.values())} ms, {len(ratios)} pairs", flush=True)
-        if middle < .97:
+              f"{[median(t[turn] for t in rounds.values()) for turn in (0, 1, 2)]} ms, {len(rounds)} rounds; "
+              f"twice without: {same[0]:.3f} ({same[1]:.3f} to {same[2]:.3f})", flush=True)
+        if high < .97:
             slow.append(name)
         elif low < .97:
             unsure.append(name)
     if slow:
         raise SystemExit("more than 3 % slower: " + ", ".join(slow))
     if unsure:
-        print("the load of the host allows no sure answer for: " + ", ".join(unsure))
+        raise SystemExit("the load of the host allows no sure answer for: " + ", ".join(unsure))
 
 
 def run_cuts(args, disk):

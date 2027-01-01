@@ -73,6 +73,9 @@ its output:
   to make room, those that are open and the copies of an update have to stay.
 - `cuts` saves all the time, and then looks at the disk as it was at random
   writes.
-- `speed` replaces files with and without versions in turn, within one start. It
-  fails if the median of the pairs is more than 3 % slower. The disk of the
+- `speed` replaces files with versions and twice without, in changing order,
+  within one start. The two without show what the load of the host does to a
+  result. It passes only if the 95 % interval of the median lies above 97 %, and
+  says so if the load allows no answer. Use an output folder on a memory disk:
+  it takes about 4 GB. The disk of the
   guest does not wait for flushes, so their cost is not part of the result.
