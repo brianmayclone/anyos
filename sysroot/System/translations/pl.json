@@ -10395,5 +10395,9 @@
   "{} (headings)": "{} (nagłówki)",
   "{} has no slides.": "{} nie zawiera slajdów.",
   "{} is no presentation that {} can open.": "{} nie jest prezentacją, którą może otworzyć {}.",
-  "Make and show presentations": "Twórz i pokazuj prezentacje"
+  "Make and show presentations": "Twórz i pokazuj prezentacje",
+  "Special formatting and embedded objects": "Specjalne formatowanie i osadzone obiekty",
+  "Custom list numbering": "Własna numeracja list",
+  "Presentation settings and metadata": "Ustawienia i dane prezentacji",
+  "Slide effects and extensions": "Efekty i rozszerzenia slajdów"
 }

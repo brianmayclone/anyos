@@ -124,9 +124,10 @@ def main():
         shot("23-shape")
         mouse.drag(472, 347, 60, 50)
         shot("24-moved")
-        guest.key("ctrl-z")
-        shot("25-undone")
+        # The guest has a German keyboard, where Y and Z change places.
         guest.key("ctrl-y")
+        shot("25-undone")
+        guest.key("ctrl-z")
         # Saving, and opening by the kind of the file, in German and light.
         guest.key("ctrl-s")
         time.sleep(2)
@@ -153,6 +154,14 @@ def main():
         shot("34-chosen")
         guest.key("ctrl-n")
         shot("35-templates", 3)
+        guest.key("esc")
+        # A second window must not take the copy of the first one, which is still open.
+        mouse.drag(472, 347)
+        guest.key("delete")
+        time.sleep(12)
+        guest.open_terminal()
+        start()
+        shot("36-second-window", 5)
 
 
 if __name__ == "__main__":

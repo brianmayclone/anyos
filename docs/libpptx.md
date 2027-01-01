@@ -13,8 +13,9 @@ choosing the extension. Never rename a macro-enabled file to PPTX.
 
 For edits and for exports without an origin, show `losses(&deck)` **before**
 writing. Give the user a way to cancel or save a separate copy. The writer
-rebuilds the package. Every imported deck carries a conservative warning about
-formatting, extensions and embedded objects. A rebuilt file omits macros,
+rebuilds the package. Imported decks carry a conservative warning about
+formatting and embedded objects, except files that come out byte for byte the same
+when they are written again, such as our own. A rebuilt file omits macros,
 text-run links, animations, custom extensions and unsupported objects such as
 tables and charts. Unsupported fields keep their visible text. Arc commands
 and custom geometry formulas can cause an entire subpath to be omitted.

@@ -51,6 +51,9 @@ impl Load<'_> {
     }
 }
 
+/// Everything that a file can have and the model has not.
+pub const UNKNOWN: &str = "Special formatting and embedded objects";
+
 pub const LIMITS: Limits = Limits { part: 32 << 20, total: 256 << 20, parts: 20000 };
 pub fn read(bytes: &[u8]) -> Result<(Deck, bool), Error> {
     let limits = LIMITS;
@@ -75,7 +78,7 @@ pub fn read(bytes: &[u8]) -> Result<(Deck, bool), Error> {
     }
     // The writer reconstructs edited decks. Until all extensions, run properties
     // and inherited styles are represented, warn even for unfamiliar XML.
-    load.deck.lose(Loss::Other("Original presentation formatting, extensions and embedded objects".into()));
+    load.deck.lose(Loss::Other(UNKNOWN.into()));
     let mut layouts = BTreeMap::new();
     let mut themes = BTreeMap::new();
     for path in idx.masters {

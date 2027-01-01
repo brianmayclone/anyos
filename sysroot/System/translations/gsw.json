@@ -7736,5 +7736,9 @@
   "{} (headings)": "{} (Überschrifte)",
   "{} has no slides.": "{} het kei Folie.",
   "{} is no presentation that {} can open.": "{} isch kei Präsentation, wo {} chan uuftue.",
-  "Make and show presentations": "Präsentatione gstalte und vorfüehre"
+  "Make and show presentations": "Präsentatione gstalte und vorfüehre",
+  "Special formatting and embedded objects": "Bsunderi Formatierige und ibetteti Objekt",
+  "Custom list numbering": "Eigeni Lischtenummerierig",
+  "Presentation settings and metadata": "Iistellige und Aagabe zur Präsentation",
+  "Slide effects and extensions": "Folieeffekt und Erwiiterige"
 }

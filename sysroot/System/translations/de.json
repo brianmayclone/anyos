@@ -10202,5 +10202,9 @@
   "{} (headings)": "{} (Überschriften)",
   "{} has no slides.": "{} enthält keine Folien.",
   "{} is no presentation that {} can open.": "{} ist keine Präsentation, die {} öffnen kann.",
-  "Make and show presentations": "Präsentationen gestalten und vorführen"
+  "Make and show presentations": "Präsentationen gestalten und vorführen",
+  "Special formatting and embedded objects": "Besondere Formatierungen und eingebettete Objekte",
+  "Custom list numbering": "Eigene Listennummerierung",
+  "Presentation settings and metadata": "Einstellungen und Angaben zur Präsentation",
+  "Slide effects and extensions": "Folieneffekte und Erweiterungen"
 }

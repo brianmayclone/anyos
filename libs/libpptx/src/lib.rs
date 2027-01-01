@@ -42,7 +42,16 @@ impl Origin {
 }
 
 pub fn read(bytes: &[u8]) -> Result<(Deck, Origin), Error> {
-    let (d, macros) = parts::read(bytes)?;
+    let (mut d, macros) = parts::read(bytes)?;
+    // A file that comes out the same when it is written again has nothing else in it.
+    if let [Loss::Other(name)] = &d.losses[..] {
+        if name == parts::UNKNOWN && !macros {
+            let doubts = core::mem::take(&mut d.losses);
+            if !write(&d, None).is_ok_and(|again| again == bytes) {
+                d.losses = doubts;
+            }
+        }
+    }
     let origin = Origin { original: bytes.to_vec(), before: d.clone(), macros };
     Ok((d, origin))
 }
