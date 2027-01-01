@@ -152,6 +152,8 @@ static void *enter(void *p) { NSThread *t = p; pthread_setspecific(current, t); 
   // A started thread gets its run loop in a moment.
   for (;;) {
     pthread_mutex_lock(&guard); CFRunLoopRef l = _loop ? (CFRunLoopRef)CFRetain(_loop) : NULL;
+    // Read under the lock: later the thread may be past its start, with a loop that was not seen here.
+    int state = __atomic_load_n(&_state, __ATOMIC_ACQUIRE);
     if (l) {
       if (!_errands) { _errands = [[NSMutableArray alloc] init]; _sources = [[NSMutableDictionary alloc] init]; }
       MXEErrand *e = [[MXEErrand alloc] init]; e->work = [b copy]; e->modes = [modes copy]; [_errands addObject:e]; [e release];
@@ -168,7 +170,7 @@ static void *enter(void *p) { NSThread *t = p; pthread_setspecific(current, t); 
     }
     pthread_mutex_unlock(&guard);
     if (l) { CFRunLoopWakeUp(l); CFRelease(l); return YES; }
-    if (__atomic_load_n(&_state, __ATOMIC_ACQUIRE) != STARTED) return NO;
+    if (state != STARTED) return NO;
     usleep(100);
   }
 }
