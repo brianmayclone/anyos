@@ -2,7 +2,7 @@
 
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
-F-Droid and IzzyOnDroid releases tested from 23 to 30 December 2026.
+F-Droid and IzzyOnDroid releases tested from 23 to 30 December 2026, with a Dolphin Emulator startup check on 1 January 2027.
 The results include test images and checks after upgrading an existing
 profile to [anyOS 0.6.10009](README.md#published-versions).
 
@@ -62,8 +62,6 @@ this round. The other seven apps ran from staged APKs.
   anyOS asks for the camera and for the microphone.
 - The location, contacts and the calendar are not available. A
   notification says so when an app asks. Some apps close then.
-- Programs that use AVX-512 without asking the system for it end with an error on
-  processors that have it.
 - An app can keep a file or a folder that you have opened for it, also after it
   was restarted. If you move or rename the file, you have to open it again.
 - Apps for music, pictures and videos can ask for these files of yours. anyOS
@@ -104,7 +102,7 @@ this round. The other seven apps ran from staged APKs.
 | Daily Crossword | 1.0.2 | x86-64 | ✓ | **✓** Entered the first word of the daily puzzle. |
 | Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **✓** Played the first level of the campaign: placed a figure and let a wave of monsters run. |
 | Disc Tracker | 0.28.1 | ARM64 | ✓ | **✓** Added a disc, which then showed in the collection. |
-| Dolphin Emulator | 2603a | x86-64 | ✓ | **✗** Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
+| Dolphin Emulator | 2603a | x86-64 | ✓ | **?** A previous startup failure on an AVX-512 processor did not recur on guest `5647ae911dbe` with `XCR0=0xe7`. Installed the local F-Droid APK offline as a standard user. The main window showed the usage statistics prompt and closed normally. No game was loaded. |
 | Dungeon Crawl Stone Soup | 0.35.0-2-g68a83ab4c3 | x86-64 | ✓ | **✓** Created a character, explored the first floor by keyboard and met two monsters. |
 | Easter Eggs | 5.8.2 | x86-64 | ✓ | **?** Opened the entry of a version with its time line. No egg was started. |
 | Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ | **✓** Flutter. Started the song and played a round, which was lost at the first tiles. |

@@ -729,7 +729,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Breezy Weather 6.2.3_freenet](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a place and showed its weather and the forecast, also after a restart. |
 | [Immich 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Flutter. Opened the settings. It needs an own server. |
 | [Tusky 33.1](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
-| [Dolphin Emulator 2603a](axe/apps.md) | Android · AXE | ? | ✗ | Ended at start on a processor with AVX-512, which anyOS did not offer to programs then. Not tried again since anyOS offers it. |
+| [Dolphin Emulator 2603a](axe/apps.md) | Android · AXE | ✓ | ? | Offline guest `5647ae911dbe` with AVX-512 enabled. A standard user installed the F-Droid APK and reached the main window with the usage statistics prompt. The earlier startup crash did not recur. Emulation remains untested. |
 | [Doodle Dudette 1.0.8](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Colored a flower red in landscape mode. Reopened and removed the app. Undo was not tested. |
 | [Droid-ify 0.7.8](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | [K-9 Mail 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to adding an account. No account was added. |
