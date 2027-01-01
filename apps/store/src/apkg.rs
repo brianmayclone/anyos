@@ -194,7 +194,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
     let mut out = Vec::new();
     for (name, pkg_val) in pkgs_obj.iter() {
-        let version: String = pkg_val["version"].as_str().unwrap_or("0.0.0").into();
+        let version: String = pkg_val["version"].as_str().unwrap_or("").into();
         let bundles = parse_string_array(&pkg_val["files"]).iter().filter_map(|file| {
             let path = file.strip_suffix("/Info.conf")?.trim_start_matches('/');
             (path.starts_with("Applications/") && path.ends_with(".app")).then(|| format!("/{path}"))

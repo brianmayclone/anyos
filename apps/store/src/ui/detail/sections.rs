@@ -78,6 +78,7 @@ pub(super) fn stats(
 }
 
 pub(super) fn info(
+    state: &AppState,
     view: &ui::View,
     l: &Layout,
     pkg: &apkg::PackageInfo,
@@ -118,6 +119,12 @@ pub(super) fn info(
         .collect::<Vec<_>>()
         .join(", ");
     let version = crate::layout::short_version(&m.version, pkg.linux.is_some() && m.estimate);
+    let installed = pkg.managed(&state.installed)
+        .map(|entry| entry.version.as_str())
+        .or_else(|| state.inventory.installed_version(pkg))
+        .map(|v| if v.eq_ignore_ascii_case("unknown") { "" } else { v });
+    let update = apkg::get_status(pkg, &state.installed) == PkgStatus::Updatable;
+    let [current, available] = crate::layout::version_rows(installed, version, update);
     for (key, value) in [
         ("Publisher", m.publisher.as_str()),
         (
@@ -129,7 +136,8 @@ pub(super) fn info(
                 .next()
                 .unwrap_or(""),
         ),
-        ("Version", version),
+        current,
+        available,
         ("Source", source),
         (
             "License",

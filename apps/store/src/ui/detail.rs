@@ -288,7 +288,7 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
         y += 21;
     }
     let info = if l.split { &page } else { &view };
-    right = sections::info(info, &l, pkg, &m, if l.split { right } else { y });
+    right = sections::info(state, info, &l, pkg, &m, if l.split { right } else { y });
     right = actions::secondary(state, info, index, l.right_x, right, ready);
     if !l.split {
         y = right;
