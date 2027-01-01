@@ -131,6 +131,7 @@ fn executable_entry(data: &[u8]) -> Option<u64> {
         if kind == PT_LOAD {
             let address = read_u64(ph, 16)?;
             let memory = read_u64(ph, 40)?;
+            address.checked_add(memory)?;
             if size > memory {
                 return None;
             }

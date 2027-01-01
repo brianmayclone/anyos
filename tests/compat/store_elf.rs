@@ -70,7 +70,7 @@ fn requires_an_entry_in_an_executable_load_segment() {
 
 #[test]
 fn rejects_overflow_and_a_truncated_second_segment() {
-    for offset in [32, 72, 80, 96] {
+    for offset in [32, 72, 80, 96, 104] {
         let mut elf = image(2);
         elf[offset..offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
         assert!(!is_x86_64_executable(&elf), "offset {offset}");
