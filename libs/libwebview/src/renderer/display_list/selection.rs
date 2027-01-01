@@ -92,20 +92,20 @@ impl DisplayList {
     /// Byte offset in this run that `point` maps to for the given edge.
     /// Returns `None` when the run lies entirely outside the selection on
     /// that side (before the start / after the end).
-    fn run_edge_offset(cmd: &DrawCmd, text: &str, point: (i32, i32), edge: Edge) -> Option<usize> {
+    fn run_edge_offset(cmd: &DrawCmd, text: &str, point: (i32, i32), edge: Edge, rtl: bool) -> Option<usize> {
         let top = cmd.src_y;
         let bottom = cmd.src_y + cmd.src_h;
         if point.1 < top {
             // Point is above the run: run follows the start / is past the end.
             return match edge {
-                Edge::Start => Some(0),
+                Edge::Start => Some(if rtl { text.len() } else { 0 }),
                 Edge::End => None,
             };
         }
         if point.1 >= bottom {
             return match edge {
                 Edge::Start => None,
-                Edge::End => Some(text.len()),
+                Edge::End => Some(if rtl { 0 } else { text.len() }),
             };
         }
         Some(Self::run_offset_at(cmd, text, point.0 - cmd.src_x))
@@ -113,15 +113,18 @@ impl DisplayList {
 
     /// Selected byte range of a text command, if any.
     fn selected_range(cmd: &DrawCmd, sel: &TextSelection) -> Option<(usize, usize)> {
-        let DrawKind::Text { text: logical, visual, .. } = &cmd.kind else { return None };
+        let DrawKind::Text { text: logical, visual, rtl, .. } = &cmd.kind else { return None };
         let text = super::bidi::shown(logical, visual.as_deref());
         if cmd.rotation.is_some() || text.is_empty() || cmd.src_h <= 0 {
             return None;
         }
         let (start, end) = sel.ordered();
-        let s = Self::run_edge_offset(cmd, text, start, Edge::Start)?;
-        let e = Self::run_edge_offset(cmd, text, end, Edge::End)?;
-        (s < e).then_some((s, e))
+        // On a line crossed by the selection, continue to the paragraph's
+        // inline end and resume at its inline start. Painting and copying
+        // both need increasing visual offsets, including for a reverse drag.
+        let s = Self::run_edge_offset(cmd, text, start, Edge::Start, *rtl)?;
+        let e = Self::run_edge_offset(cmd, text, end, Edge::End, *rtl)?;
+        (s != e).then_some((s.min(e), s.max(e)))
     }
 
     /// Paint the selection highlight beneath a text command.
@@ -264,5 +267,43 @@ impl DisplayList {
             }
         }
         (lo < hi).then_some(TextSelection { ax: lo - 1, ay: mid, fx: hi + 1, fy: mid })
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use super::{DisplayList, DrawKind, TextSelection};
+
+    #[test]
+    fn multiline_selection_follows_inline_edges_in_both_directions() {
+        for (dir, first, last, start, end, expected) in [
+            ("rtl", "אבג", "דהו", 2, 1, "בג\nדה"),
+            ("ltr", "abc", "def", 1, 2, "bc\nde"),
+            // One glyph per run, so no reordered string is needed.
+            ("rtl", "א", "ב", 1, 0, "א\nב"),
+        ] {
+            let mut page = crate::WebView::new_headless(400, 200);
+            page.set_html_no_js(&alloc::format!(
+                "<body style='margin:0'><div dir={dir}>{first}<br>{last}</div></body>"
+            ));
+            let mut list = DisplayList::new();
+            list.rebuild(page.layout_root_ref().unwrap(), None);
+            let point = |line: &str, chars: usize| {
+                list.cmds.iter().find_map(|cmd| {
+                    let DrawKind::Text { text, visual, .. } = &cmd.kind else { return None };
+                    if text != line { return None }
+                    let shown = super::super::bidi::shown(text, visual.as_deref());
+                    let at = shown.char_indices().nth(chars).map_or(shown.len(), |(i, _)| i);
+                    let x = cmd.src_x + DisplayList::run_prefix_width(&cmd.kind, shown, at);
+                    Some((x, cmd.src_y + cmd.src_h / 2))
+                }).unwrap()
+            };
+            let (ax, ay) = point(first, start);
+            let (fx, fy) = point(last, end);
+            assert!(ay < fy);
+            assert_eq!(list.selected_text(&TextSelection { ax, ay, fx, fy }), expected);
+            let reverse = TextSelection { ax: fx, ay: fy, fx: ax, fy: ay };
+            assert_eq!(list.selected_text(&reverse), expected);
+        }
     }
 }

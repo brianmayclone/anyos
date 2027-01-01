@@ -785,6 +785,7 @@ impl DisplayList {
                                         letter_spacing: bx.letter_spacing,
                                         synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                                         text: String::from(ch),
+                                        rtl: bx.text_rtl,
                                         visual: None,
                                     },
                                 );
@@ -807,6 +808,7 @@ impl DisplayList {
                             letter_spacing: bx.letter_spacing,
                             synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                             text: text.clone(),
+                            rtl: bx.text_rtl,
                             visual,
                         },
                     );

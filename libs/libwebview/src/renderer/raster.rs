@@ -220,7 +220,7 @@ fn synthetic_bold_passes(font_size: FontSize) -> i32 {
 
 /// Draw the text of a `DrawKind::Text` with its first line at `draw_y`.
 fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i32, draw_y: i32) {
-    let DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text, visual } = kind else { return };
+    let DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text, visual, .. } = kind else { return };
     let text = super::bidi::shown(text, visual.as_deref());
     #[cfg(feature = "host")]
     if libjs::debug_flag!("SURF_DEBUG_PAINT_TEXT")
