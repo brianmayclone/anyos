@@ -195,3 +195,83 @@ def samples(work):
             path.write_bytes(payload)
             files.append((path, "/System/bin/" + path.name))
     return files, geometry
+
+
+def first_hevc_vcl(sample):
+    """Check all four-byte lengths and reject in-band parameter sets."""
+    first = None
+    pos = 0
+    while pos < len(sample):
+        size = int.from_bytes(sample[pos:pos + 4], "big")
+        pos += 4
+        if size < 2 or pos + size > len(sample):
+            raise ValueError("Invalid HEVC NAL size in open GOP")
+        kind = (sample[pos] >> 1) & 63
+        if kind in (32, 33, 34):
+            raise ValueError("Unexpected inline HEVC parameter set in open GOP")
+        if first is None and kind < 32:
+            first = kind
+        pos += size
+    if first is None:
+        raise ValueError("Missing HEVC picture in open GOP")
+    return first
+
+
+def open_gop(work):
+    """IDR through the packet preceding the second CRA, in decode order."""
+    files = []
+    for name, profile, pixels in (("og8", "Main", "yuv420p"),
+                                  ("og10", "Main 10", "yuv420p10le")):
+        clip = work / f"{name}.mp4"
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
+            "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-frames:v", "21",
+            "-c:v", "libx265", "-threads", "1", "-pix_fmt", pixels,
+            "-profile:v", profile.lower().replace(" ", ""), "-tag:v", "hvc1",
+            "-x265-params", "repeat-headers=0:pools=none:wpp=0:frame-threads=1:log-level=error:"
+            "open-gop=1:keyint=8:min-keyint=8:scenecut=0:bframes=3:b-adapt=0", clip,
+        ], check=True)
+        _, _, cfg, _, _ = read_sample(clip, profile, pixels, "128x96", "hvc1", False)
+        packets = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "packet=pos,size,pts,dts", "-of", "json", clip,
+        ]))["packets"]
+        gop = bytearray()
+        cra_pts = last_dts = None
+        suppressed = 0
+        with clip.open("rb") as source:
+            for index, packet in enumerate(packets):
+                dts, pts = int(packet["dts"]), int(packet["pts"])
+                if last_dts is not None and dts <= last_dts:
+                    raise ValueError(f"Unexpected decode order in {clip.name}")
+                last_dts = dts
+                size = int(packet["size"])
+                source.seek(int(packet["pos"]))
+                sample = source.read(size)
+                if len(sample) != size:
+                    raise ValueError(f"Truncated sample in {clip.name}")
+                kind = first_hevc_vcl(sample)
+                if index == 0 and kind not in (19, 20):
+                    raise ValueError(f"Expected initial IDR in {clip.name}")
+                if kind == 21:
+                    if cra_pts is not None:
+                        break
+                    cra_pts = pts
+                # Use timestamps as an independent oracle for random access.
+                skip = cra_pts is not None and pts < cra_pts
+                if skip != (kind in (8, 9)):
+                    raise ValueError(f"RASL and presentation order disagree in {clip.name}")
+                suppressed += skip
+                gop.extend((kind, int(skip)))
+                gop.extend(size.to_bytes(4, "little"))
+                gop.extend(sample)
+            else:
+                raise ValueError(f"Missing second CRA in {clip.name}")
+        if not suppressed:
+            raise ValueError(f"Missing RASL after CRA in {clip.name}")
+        print(f"{name} open GOP packets={index} suppressed={suppressed}", flush=True)
+        for suffix, payload in (("cfg", cfg), ("gop", gop)):
+            path = work / f"{name}.{suffix}"
+            path.write_bytes(payload)
+            files.append((path, "/System/bin/" + path.name))
+    return files

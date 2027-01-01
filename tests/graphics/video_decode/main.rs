@@ -8,7 +8,7 @@ use libvideo_gpu::{
     config::Config,
     packet::Packet,
     readback::{Error, Layout},
-    sequence::{AvcParameters, HevcParameters, Sequence},
+    sequence::{AvcParameters, HevcParameters, HevcStream, Sequence},
     Adapter, Profile,
 };
 
@@ -46,6 +46,61 @@ fn packet_test() -> bool {
         }
     }
     true
+}
+
+// Compare continuous decoding, a seek and an explicit EOS before the CRA.
+// The host supplied presentation timestamps independently of the parser.
+fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
+    let record =
+        fs::read_to_vec(&format!("/System/bin/{name}.cfg")).map_err(|_| "missing configuration")?;
+    let data = fs::read_to_vec(&format!("/System/bin/{name}.gop")).map_err(|_| "missing GOP")?;
+    let config = Config::hvcc(&record)?;
+    if config.profile != profile || config.length_size != 4 {
+        return Err("unexpected HEVC configuration");
+    }
+    let mut continuous = HevcStream::new(&config)?;
+    let mut seek = HevcStream::new(&config)?;
+    let mut boundary = HevcStream::new(&config)?;
+    let mut input = data.as_slice();
+    let mut suppressed = 0;
+    while !input.is_empty() {
+        let [kind, expected, a, b, c, d, rest @ ..] = input else {
+            return Err("truncated GOP header");
+        };
+        let len = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+        let (sample, tail) = rest.split_at_checked(len).ok_or("truncated GOP sample")?;
+        let picture = continuous.push(sample, 96)?;
+        if picture.nal_type != *kind || picture.suppress_rasl {
+            return Err("unexpected continuous output restriction");
+        }
+        if *kind == 21 {
+            seek.reset();
+        }
+        let after_seek = seek.push(sample, 96)?;
+        let after_eos = if tail.first() == Some(&21) {
+            let mut marked = sample.to_vec();
+            marked.extend_from_slice(&[0, 0, 0, 2, 72, 1]);
+            boundary.push(&marked, 96)?
+        } else {
+            boundary.push(sample, 96)?
+        };
+        if u8::from(after_seek.suppress_rasl) != *expected
+            || after_eos.suppress_rasl != after_seek.suppress_rasl
+            || after_eos.packet.bytes != picture.packet.bytes
+        {
+            return Err("random access differs from presentation order");
+        }
+        suppressed += usize::from(after_seek.suppress_rasl);
+        input = tail;
+    }
+    if suppressed == 0 {
+        return Err("missing HEVC leading pictures");
+    }
+    println!(
+        "VIDEO GOP {} continuous=0 seek={} eos={} decoded=0",
+        name, suppressed, suppressed
+    );
+    Ok(())
 }
 
 // Keep WPP fixtures out of the list used for Vulkan session probes.
@@ -295,6 +350,12 @@ fn main() {
         for (name, profile) in [("wpp8", Profile::HevcMain), ("wpp10", Profile::HevcMain10)] {
             if let Err(reason) = wpp_sample(name, profile) {
                 println!("VIDEO WPP {} failed {}", name, reason);
+                process::exit(1);
+            }
+        }
+        for (name, profile) in [("og8", Profile::HevcMain), ("og10", Profile::HevcMain10)] {
+            if let Err(reason) = open_gop(name, profile) {
+                println!("VIDEO GOP {} failed {}", name, reason);
                 process::exit(1);
             }
         }

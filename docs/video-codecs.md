@@ -277,9 +277,21 @@ Endmarkierungen der Sequenz und des Stroms (AVC 10/11 und HEVC 36/37)
 meldet das Paket getrennt als `end_of_sequence` und `end_of_stream`.
 Sie gelangen nicht in den Slice-Puffer. Markierungen allein liefern kein
 Bild. Ein weiterer Slice nach einer Endmarkierung im selben Paket führt
-zum Abbruch. Die spätere Bildausgabe muss das Sequenzende noch auswerten.
-Folgt auf HEVC-Typ 36 ein CRA-Bild, beginnt eine neue Folge. Die zugehörigen
-RASL-Bilder dürfen dann nicht angezeigt werden (`NoRaslOutputFlag = 1`).
+zum Abbruch.
+
+`HevcStream::push` verarbeitet die Pakete in Dekodierreihenfolge.
+Nach einem Sprung oder Sequenzende beginnt ein CRA-Bild eine neue Folge.
+Die zugehörigen RASL-Bilder markiert die Bibliothek mit `suppress_rasl`.
+Bei einem CRA innerhalb der laufenden Folge entfällt diese Einschränkung.
+Nach dem Stromende ist ein Neustart mit `reset` erforderlich. Der Gasttest
+vergleicht diese Entscheidung für Main und Main10 mit den Zeitstempeln
+von `ffprobe`. Bei beiden Profilen enthielt die Probe je 13 Pakete.
+Im durchgehenden Lauf markierte der Gast kein Bild zum Auslassen.
+Nach dem Sprung und nach einem eingefügten Sequenzende markierte er
+jeweils dieselben drei RASL-Bilder. Der Test wertete die Paketköpfe aus.
+Referenzverwaltung, Sortierung und tatsächliche Ausgabe
+mehrerer GPU-Bilder fehlen weiterhin.
+
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge
 im Konfigurationsblock spielt dabei keine Rolle. Fehlende oder mehrdeutige
