@@ -2,7 +2,7 @@
 //! The App Store asks for lines `MXE-PROGRESS PERCENT TEXT` with `--progress`.
 use crate::install::{self, Image, Progress};
 use crate::private;
-use anyos_std::{authorization::Action, format, fs, i18n, println, process, String};
+use anyos_std::{format, fs, i18n, println, process, String};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use libdmg::Source;
 use libmxecore::catalog::{self, Item};
@@ -89,7 +89,7 @@ pub fn get(id: &str, records: bool) -> Result<()> {
     i18n::init();
     let item = catalog::find(id, i18n::lang()).ok_or_else(|| format!("{} is not in the list, see: mxe catalog", id))?;
     // Asked first, so that nobody waits for a download in vain.
-    let _approval = Action::Applications.request().map_err(String::from)?;
+    let _approval = crate::application_approval()?;
     println!("{} {} from {}", item.name, item.version, item.url);
     let (_file, image) = fetch(&item)?;
     show(UNPACK, "Unpacking");

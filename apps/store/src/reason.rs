@@ -7,18 +7,18 @@ pub const OFFLINE: &str = "Check your internet connection and try again.";
 pub const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
 
 const FILE_NOT_APPROVED: &str = "Administrator approval was not granted. Select the file again to retry.";
-pub const REMOVE_NOT_APPROVED: &str = "Administrator approval was not granted.";
+pub const APPROVAL_MISSING: &str = "Administrator approval was not granted.";
 
 // LXE reports all unsuccessful approval requests with the same status.
 pub fn approval_missing(error: &str) -> bool {
-    matches!(error, NOT_APPROVED | FILE_NOT_APPROVED | REMOVE_NOT_APPROVED)
+    matches!(error, NOT_APPROVED | FILE_NOT_APPROVED | APPROVAL_MISSING)
 }
 
 #[test]
 fn approval_outcomes_keep_their_retry_action() {
     assert!(approval_missing(linux_install(NOT_APPROVED, false)));
     assert!(approval_missing(linux_install(NOT_APPROVED, true)));
-    assert!(approval_missing(REMOVE_NOT_APPROVED));
+    assert!(approval_missing(APPROVAL_MISSING));
     assert_ne!(linux_install(NOT_APPROVED, true), NOT_APPROVED);
     assert!(!approval_missing("Failed to remove"));
     assert!(!approval_missing("Installation cancelled"));

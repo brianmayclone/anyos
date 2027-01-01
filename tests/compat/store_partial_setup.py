@@ -46,10 +46,17 @@ TITLES = {
 }
 
 
-def has_label(image, left, width, height, expected):
+def label_y(image, left, width, height, expected):
     strip = image.crop((left, 80, left + width, 677)).convert("L").point(lambda c: 255 if c > 160 else 0)
-    return any(hashlib.sha256(strip.crop((0, y, width, y + height)).tobytes()).hexdigest() == expected
-               for y in range(strip.height - height + 1))
+    for y in range(strip.height - height + 1):
+        pixels = strip.crop((0, y, width, y + height)).tobytes()
+        if hashlib.sha256(pixels).hexdigest() == expected:
+            return y + 80
+    return None
+
+
+def has_label(image, left, width, height, expected):
+    return label_y(image, left, width, height, expected) is not None
 
 
 def exercise(guest, mouse):

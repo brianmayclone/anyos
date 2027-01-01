@@ -229,6 +229,19 @@ fn run_bundle(program: &str, files: &[&str]) -> Result<u32, String> {
     run(&args.iter().map(String::as_str).collect::<Vec<_>>(), script)
 }
 
+/// Only the authorization request can report a declined change. Do not
+/// infer it from error text supplied by an image or application.
+fn application_approval() -> Result<anyos_std::authorization::Approval, String> {
+    use anyos_std::authorization::{Action, NOT_APPROVED};
+    match Action::Applications.request() {
+        Err(NOT_APPROVED) => {
+            println!("mxe: {}", NOT_APPROVED);
+            process::exit(libmxecore::NOT_APPROVED)
+        }
+        result => result.map_err(String::from),
+    }
+}
+
 fn main() {
     let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let len = process::getargs(&mut buf);

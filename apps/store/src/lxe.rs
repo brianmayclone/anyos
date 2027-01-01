@@ -381,6 +381,7 @@ struct Subsystem {
     path: &'static str,
     /// It reports its progress only when asked.
     ask: bool,
+    approval_failed: Option<(u32, &'static str)>,
     start: &'static str,
     failed: &'static str,
 }
@@ -389,6 +390,7 @@ const LXE: Subsystem = Subsystem {
     name: "lxe",
     path: "/System/bin/lxe",
     ask: true,
+    approval_failed: Some((liblxecore::daemon::APPROVAL_FAILED, NOT_APPROVED)),
     start: "Could not start the Linux environment.",
     failed: "The installation failed.",
 };
@@ -396,6 +398,7 @@ const AXE: Subsystem = Subsystem {
     name: "axe",
     path: "/System/bin/axe",
     ask: false,
+    approval_failed: None,
     start: "Could not start the Android environment.",
     failed: "The Android environment could not complete the request. See Details.",
 };
@@ -403,6 +406,7 @@ const MXE: Subsystem = Subsystem {
     name: "mxe",
     path: "/System/bin/mxe",
     ask: false,
+    approval_failed: Some((libmxecore::NOT_APPROVED, crate::reason::APPROVAL_MISSING)),
     start: "Could not start the macOS environment.",
     failed: "The macOS environment could not complete the request. See Details.",
 };
@@ -452,8 +456,8 @@ fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
         ipc::pipe_close(pipe);
         status
     };
-    if tool.ask && code == liblxecore::daemon::APPROVAL_FAILED {
-        return Err(NOT_APPROVED);
+    if let Some((_, message)) = tool.approval_failed.filter(|(status, _)| *status == code) {
+        return Err(message);
     }
     if code != 0 {
         log_line(&format!("{} exited with code {code}", tool.name));
@@ -523,7 +527,7 @@ fn remove(app: &Entry) -> Result {
     let command = app.remove_command().ok_or("Failed to remove")?;
     // The messages of an installation do not fit here.
     run(&command).map_err(|error| match error {
-        NOT_APPROVED => crate::reason::REMOVE_NOT_APPROVED,
+        NOT_APPROVED => crate::reason::APPROVAL_MISSING,
         _ => "Failed to remove",
     })?;
     if files_present(&LxeConfig::load(), &app.id) {
