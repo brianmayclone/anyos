@@ -1,6 +1,6 @@
 //! Rows, columns and sheets that come and go. All formulas follow.
 use super::{Document, Refused};
-use crate::{chart::{Chart, Title}, formula::{shift::Move, Formula}, place::{Area, At, COLUMNS, ROWS}, sheet::{Allow, Sheet, SheetId, Stop, When}, workbook::{Name, Workbook}};
+use crate::{chart::{Chart, Corner, Title}, formula::{shift::Move, Formula}, picture::Stays, place::{Area, At, COLUMNS, ROWS}, sheet::{Allow, Sheet, SheetId, Stop, When}, workbook::{Name, Workbook}};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 /// Every formula of a sheet that stands in no cell, with the sheet it belongs to.
@@ -131,6 +131,7 @@ impl Document {
             }
         };
         let Some(s) = self.book.sheet_mut(id) else { return Err(Refused) };
+        let sizes: Vec<_> = s.pictures.iter().map(|p| (s.distance(&Corner::default(), &p.first), s.distance(&p.first, &p.last))).collect();
         s.move_lines(rows, first, by > 0, count, &there);
         let area = |a: Area| step.area(id, a).map(|m| m.1);
         s.merged = s.merged.iter().filter_map(|m| area(*m)).filter(|m| m.count() > 1).collect();
@@ -165,6 +166,17 @@ impl Document {
         for corner in places.flatten() {
             let line = if rows { &mut corner.at.row } else { &mut corner.at.column };
             *line = there(*line).unwrap_or(first).min(limit - 1);
+        }
+        for (n, (place, size)) in sizes.into_iter().enumerate() {
+            let (stays, mut from) = (s.pictures[n].stays, s.pictures[n].first);
+            if stays == Stays::Cells {
+                continue;
+            }
+            if stays == Stays::Place {
+                from = s.moved(&Corner::default(), place);
+            }
+            let last = s.moved(&from, size);
+            (s.pictures[n].first, s.pictures[n].last) = (from, last);
         }
         self.follow(&step, &|_, _| false);
         self.book.link_all();

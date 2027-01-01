@@ -4,7 +4,7 @@ use super::{chart, kept::{self, link, Links}, sheet::Common, LINKS};
 use crate::{own, read};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use libopc::{xml::Writer, Error};
-use libsheet::{chart::{Chart, Corner}, picture::{self, Picture}, Loss, Sheet};
+use libsheet::{chart::{Chart, Corner}, picture::{self, Picture, Stays}, Loss, Sheet};
 
 const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
 pub const SHAPES: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -79,7 +79,9 @@ pub fn write(sheet: &Sheet, name: &str, links: &mut Links, common: &mut Common) 
             (None, _) => match inner.xml(&anchor.xml, common.to, common.used)? {
                 Some(xml) => {
                     let moved = shown.filter(|now| anchor.picture.as_ref().is_some_and(|old| (old.first, old.last) != (now.first, now.last)));
-                    out.raw(&moved.and_then(|now| placed(&xml, now)).unwrap_or(xml));
+                    let placed = moved.map(|now| placed(&xml, now));
+                    lost |= placed == Some(None);
+                    out.raw(&placed.flatten().unwrap_or(xml));
                     any = true;
                 }
                 None => lost = true,
@@ -128,31 +130,50 @@ pub fn write(sheet: &Sheet, name: &str, links: &mut Links, common: &mut Common) 
     Ok(Some(link("drawing", &id)))
 }
 
-/// The XML of an old anchor with the new place of its picture.
+/// Where the inside of the first element of this name starts and ends. Blanks in its tags are allowed.
+fn inside(xml: &str, name: &str) -> Option<(usize, usize)> {
+    let tag = |open: &str, from: usize| {
+        let found = xml[from..].match_indices(open).map(|(at, _)| from + at).find(|at| xml[at + open.len()..].starts_with([' ', '>', '\n', '\r', '\t']))?;
+        Some((found, found + xml[found..].find('>')? + 1))
+    };
+    let start = tag(&format!("<{name}"), 0)?.1;
+    Some((start, tag(&format!("</{name}"), start)?.0))
+}
+
+/// The XML of an old anchor with the new place of its picture. `None` if that cannot be written there.
 fn placed(xml: &str, now: &Picture) -> Option<String> {
     let name = xml.strip_prefix('<')?.split([' ', '>', '\n', '\r', '\t']).next()?;
-    let prefix = &name[..name.find(':').map_or(0, |at| at + 1)];
+    let (prefix, kind) = name.split_at(name.find(':').map_or(0, |at| at + 1));
+    let sides: &[_] = match kind {
+        "twoCellAnchor" => &[("from", now.first), ("to", now.last)],
+        // It has a size instead of the other corner
+        "oneCellAnchor" => &[("from", now.first)],
+        // Cells do not move it
+        _ => &[],
+    };
     let mut out = String::from(xml);
-    for (side, corner) in [("from", now.first), ("to", now.last)] {
-        let (start, end) = (format!("<{prefix}{side}>"), format!("</{prefix}{side}>"));
-        // Pictures in one cell only have the first corner
-        let Some(from) = out.find(&start) else { continue };
-        let to = from + out[from..].find(&end)?;
+    for (side, corner) in sides {
+        let (from, to) = inside(&out, &format!("{prefix}{side}"))?;
         let values = [("col", corner.at.column), ("colOff", corner.right), ("row", corner.at.row), ("rowOff", corner.down)];
-        let inside: String = values.iter().map(|(name, value)| format!("<{prefix}{name}>{value}</{prefix}{name}>")).collect();
-        out.replace_range(from + start.len()..to, &inside);
+        let text: String = values.iter().map(|(name, value)| format!("<{prefix}{name}>{value}</{prefix}{name}>")).collect();
+        out.replace_range(from..to, &text);
     }
     Some(out)
 }
 
 /// The start of an anchor, up to what it holds.
-fn anchor(out: &mut Writer, first: Corner, last: Corner) {
+fn anchor(out: &mut Writer, first: Corner, last: Corner, stays: Stays) {
     let plain = |out: &mut Writer, name: &str, value: u32| {
         out.start(name);
         out.text(&value.to_string());
         out.end();
     };
     out.start("xdr:twoCellAnchor");
+    match stays {
+        Stays::Cells => {}
+        Stays::Size => out.attr("editAs", "oneCell"),
+        Stays::Place => out.attr("editAs", "absolute"),
+    }
     for (name, corner) in [("xdr:from", first), ("xdr:to", last)] {
         out.start(name);
         plain(out, "xdr:col", corner.at.column);
@@ -165,7 +186,7 @@ fn anchor(out: &mut Writer, first: Corner, last: Corner) {
 
 /// A new picture with its place.
 fn image(out: &mut Writer, one: &Picture, id: &str, number: usize) {
-    anchor(out, one.first, one.last);
+    anchor(out, one.first, one.last, one.stays);
     out.start("xdr:pic");
     out.start("xdr:nvPicPr");
     let name = if one.name.is_empty() { format!("Picture {number}") } else { one.name.clone() };
@@ -188,7 +209,7 @@ fn image(out: &mut Writer, one: &Picture, id: &str, number: usize) {
 
 /// A chart with its place.
 fn frame(out: &mut Writer, chart: &Chart, id: &str, count: usize) {
-    anchor(out, chart.first, chart.last);
+    anchor(out, chart.first, chart.last, Stays::Cells);
     out.start("xdr:graphicFrame");
     out.attr("macro", "");
     out.start("xdr:nvGraphicFramePr");

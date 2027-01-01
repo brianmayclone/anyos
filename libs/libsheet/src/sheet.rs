@@ -1,6 +1,6 @@
 //! One sheet: its cells and everything that belongs to its look. Lengths are
 //! whole numbers of 1/914400 inch (EMU), one point is 12700.
-use crate::{chart::Chart, formula::Formula, place::{Area, At}, style::StyleId, style::Colour, value::Value};
+use crate::{chart::{Chart, Corner}, formula::Formula, place::{Area, At, COLUMNS, ROWS}, style::StyleId, style::Colour, value::Value};
 use alloc::{boxed::Box, collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 
 /// Stays the same when sheets are renamed or moved.
@@ -444,6 +444,53 @@ impl Sheet {
             Some(c) => c.width.unwrap_or(self.usual_width),
             None => self.usual_width,
         }
+    }
+    /// What is seen of a row, in EMU.
+    pub fn height(&self, row: u32) -> u32 {
+        self.rows.get(&row).map_or(self.usual_height, |r| self.height_of(r))
+    }
+    fn height_of(&self, row: &Row) -> u32 {
+        if row.hidden || row.filtered { 0 } else { row.height.unwrap_or(self.usual_height) }
+    }
+    /// How far a place is from the corner of the sheet, in EMU.
+    fn far(&self, corner: &Corner) -> (u64, u64) {
+        let across = (0..corner.at.column).map(|c| self.width(c) as u64).sum::<u64>();
+        let known = self.rows.range(..corner.at.row);
+        let (count, sum) = known.fold((0, 0), |(count, sum), (_, r)| (count + 1, sum + self.height_of(r) as u64));
+        let down = sum + (corner.at.row as u64 - count) * self.usual_height as u64;
+        (across + corner.right.min(self.width(corner.at.column)) as u64, down + corner.down.min(self.height(corner.at.row)) as u64)
+    }
+    /// How far one place is right of and below another one, in EMU.
+    pub fn distance(&self, first: &Corner, last: &Corner) -> (u32, u32) {
+        let (a, b) = (self.far(first), self.far(last));
+        let one = |a: u64, b: u64| b.saturating_sub(a).min(u32::MAX as u64) as u32;
+        (one(a.0, b.0), one(a.1, b.1))
+    }
+    /// The place that is so far to the right and below, in EMU.
+    pub fn moved(&self, from: &Corner, by: (u32, u32)) -> Corner {
+        let mut at = from.at;
+        let (mut right, mut down) = (by.0.saturating_add(from.right), by.1.saturating_add(from.down));
+        while at.column + 1 < COLUMNS && right >= self.width(at.column).max(1) {
+            right -= self.width(at.column);
+            at.column += 1;
+        }
+        // Rows that nobody changed are all alike, a sheet has a million of them
+        let mut known = self.rows.range(at.row..);
+        while at.row + 1 < ROWS {
+            let next = known.next();
+            let gap = next.map_or(ROWS - 1, |(row, _)| *row) - at.row;
+            let fit = down.checked_div(self.usual_height).unwrap_or(if down > 0 { gap } else { 0 }).min(gap);
+            at.row += fit;
+            down -= fit * self.usual_height;
+            let Some((_, row)) = next.filter(|_| fit == gap && at.row + 1 < ROWS) else { break };
+            let height = self.height_of(row);
+            if down < height.max(1) {
+                break;
+            }
+            down -= height;
+            at.row += 1;
+        }
+        Corner { at, right, down }
     }
     /// The smallest area with every cell that holds something. `None` for an empty sheet.
     pub fn used(&self) -> Option<Area> {

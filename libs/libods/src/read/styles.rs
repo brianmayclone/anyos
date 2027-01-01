@@ -8,7 +8,7 @@ use libsheet::{sheet::Look, style::{Across, Border, Borders, Colour, Down, Font,
 /// Only what one style says itself.
 #[derive(Clone, Default)]
 pub struct Own {
-    /// A picture is cut or mirrored
+    /// A picture is cut, mirrored, has a frame or the like
     pub changed: bool,
     parent: Option<String>,
     format: Option<String>,
@@ -124,8 +124,16 @@ impl Styles {
                     own.automatic = tag.attr("style", "use-optimal-row-height") == Some("true");
                 }
                 ("style", "graphic-properties") => {
-                    own.changed = tag.attr("fo", "clip").is_some_and(|clip| clip.contains(|c: char| matches!(c, '1'..='9')))
-                        || tag.attr("style", "mirror").is_some_and(|mirror| mirror != "none");
+                    let zero = |text: &str| !text.contains(|c: char| matches!(c, '1'..='9'));
+                    // What changes a picture, and when it does not
+                    own.changed = tag.attrs.iter().any(|a| match a.key {
+                        ("fo", "clip") | ("draw", "luminance" | "contrast" | "red" | "green" | "blue") => !zero(&a.value),
+                        ("style", "mirror") | ("draw", "stroke" | "fill") | ("fo" | "style", "border") => a.value != "none",
+                        ("draw", "image-opacity" | "opacity" | "gamma") => !matches!(&*a.value, "100%" | "1"),
+                        ("draw", "color-mode") => a.value != "standard",
+                        ("draw", "shadow") => a.value == "visible",
+                        _ => false,
+                    });
                 }
                 ("style", "table-properties") => {
                     own.hidden = tag.attr("table", "display") == Some("false");

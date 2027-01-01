@@ -3,7 +3,7 @@ use super::{colour::Palette, tag::finite, text, NAMES};
 use crate::FORMAT;
 use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader, Tag}, Error, Package, Relationship};
-use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::read_or_keep, picture::Picture, place::{COLUMNS, ROWS}, sheet::Kept, style::Colour, At, Formula, Grammar, SheetId, Workbook};
+use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::read_or_keep, picture::{Picture, Stays}, place::{COLUMNS, ROWS}, sheet::Kept, style::Colour, At, Formula, Grammar, SheetId, Workbook};
 
 /// One thing in a drawing: where it is and what it shows, as XML.
 pub struct Anchor {
@@ -93,6 +93,11 @@ impl Place<'_> {
         let mut reader = Reader::new(xml, NAMES);
         let Event::Start(tag) = reader.next()? else { return Ok(Thing::Unknown) };
         let ("xdr", kind @ ("twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor")) = tag.key() else { return Ok(Thing::Unknown) };
+        let stays = match (kind, tag.attr("", "editAs")) {
+            ("twoCellAnchor", None | Some("twoCell")) => Stays::Cells,
+            ("oneCellAnchor", _) | (_, Some("oneCell")) => Stays::Size,
+            _ => Stays::Place,
+        };
         let (mut first, mut last, mut size) = (Corner::default(), None, (0, 0));
         let (mut name, mut link, mut image) = (String::new(), None, None);
         children(&mut reader, &mut |tag, reader| {
@@ -133,7 +138,7 @@ impl Place<'_> {
                 },
             };
             let kept = Some(Kept { format: FORMAT, name: String::new(), data: if more { Arc::from([1]) } else { Arc::default() } });
-            return Ok(Thing::Picture(Picture { name, first, last, crop, data, kept }));
+            return Ok(Thing::Picture(Picture { name, first, last, stays, crop, data, kept }));
         }
         let Some(id) = link else { return Ok(Thing::Unknown) };
         let Some(part) = target(&id) else { return Ok(Thing::Unknown) };
@@ -142,21 +147,8 @@ impl Place<'_> {
         Ok(Thing::Chart(chart, id))
     }
 
-    /// The place that is so far to the right and below.
-    fn moved(&self, from: Corner, (mut right, mut down): (u32, u32)) -> Corner {
-        let mut at = from.at;
-        let Some(sheet) = self.book.sheet(self.sheet) else { return from };
-        (right, down) = (right.saturating_add(from.right), down.saturating_add(from.down));
-        while at.column + 1 < COLUMNS && right >= sheet.width(at.column).max(1) {
-            right -= sheet.width(at.column);
-            at.column += 1;
-        }
-        let height = |row| sheet.row(row).and_then(|row| row.height).unwrap_or(sheet.usual_height);
-        while at.row + 1 < ROWS && down >= height(at.row).max(1) {
-            down -= height(at.row);
-            at.row += 1;
-        }
-        Corner { at, right, down }
+    fn moved(&self, from: Corner, by: (u32, u32)) -> Corner {
+        self.book.sheet(self.sheet).map_or(from, |sheet| sheet.moved(&from, by))
     }
 
     fn formula(&self, text: &str) -> Formula {
@@ -430,30 +422,39 @@ struct Image {
 /// What is inside of `xdr:pic`. `None` if it is hidden or not in this file.
 fn picture(reader: &mut Reader) -> Result<Option<Image>, Error> {
     let mut image = Image { name: String::new(), link: String::new(), crop: [0; 4], more: false };
-    let (mut hidden, mut line) = (false, false);
+    let mut hidden = false;
     let inside = reader.depth();
     while reader.depth() >= inside {
         let Event::Start(tag) = reader.next()? else { continue };
+        let is = |name: &str| !matches!(tag.attr("", name), None | Some("" | "0" | "false"));
         match tag.key() {
             ("xdr", "cNvPr") => {
                 image.name = tag.attr("", "name").unwrap_or("").into();
-                hidden = matches!(tag.attr("", "hidden"), Some("1" | "true"));
-                image.more |= tag.attr("", "descr").is_some_and(|text| !text.is_empty());
+                hidden = is("hidden");
+                image.more |= is("descr") || is("title");
             }
-            ("a", "blip") => image.link = tag.attr("r", "embed").unwrap_or("").into(),
+            ("a", "blip") => {
+                image.link = tag.attr("r", "embed").unwrap_or("").into();
+                image.more |= tag.attr("r", "link").is_some();
+            }
             ("a", "srcRect") => image.crop = ["l", "t", "r", "b"].map(|side| {
                 let text = tag.attr("", side).unwrap_or("0").trim();
                 // The strict variant writes percent
                 let part = text.strip_suffix('%').map_or_else(|| text.parse::<f64>().unwrap_or(0.0), |p| p.parse::<f64>().unwrap_or(0.0) * 1000.0);
+                // Less than nothing is room around the picture
+                image.more |= part < 0.0;
                 part.clamp(0.0, 100_000.0) as u32
             }),
-            ("a", "xfrm") => image.more |= ["rot", "flipH", "flipV"].iter().any(|name| !matches!(tag.attr("", name), None | Some("0" | "false"))),
-            ("a", "hlinkClick" | "effectLst" | "alphaModFix" | "lum" | "grayscl" | "duotone") => image.more = true,
-            ("a", "ln") => line = true,
-            // Without a line there is an `a:ln` as well, with `a:noFill`
-            ("a", "solidFill" | "gradFill") if line => image.more = true,
+            ("a", "xfrm") => image.more |= ["rot", "flipH", "flipV"].into_iter().any(is),
+            ("a", "fillRect") => image.more |= ["l", "t", "r", "b"].into_iter().any(is),
             ("a", "prstGeom") => image.more |= tag.attr("", "prst") != Some("rect"),
-            _ => {}
+            ("xdr", "nvPicPr" | "cNvPicPr" | "blipFill" | "spPr") => {}
+            // A line without a filling is not seen
+            ("a", "picLocks" | "stretch" | "off" | "ext" | "avLst" | "ln" | "noFill" | "extLst") => {}
+            // Notes for the program itself
+            (_, "useLocalDpi" | "creationId") => {}
+            // Everything else may change how it looks
+            _ => image.more = true,
         }
     }
     if image.crop[0] + image.crop[2] >= 100_000 || image.crop[1] + image.crop[3] >= 100_000 {

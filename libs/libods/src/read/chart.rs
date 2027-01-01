@@ -3,7 +3,7 @@ use super::{condition::address, styles::Styles, units::{colour, emu}};
 use crate::{names::NAMES, number::Formats};
 use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{self, Event, Reader, Tag}, Error, Package};
-use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::Expr, picture::{self, Picture}, place::{Point, COLUMNS, ROWS}, style::Colour, At, Formula, SheetId, Workbook};
+use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::Expr, picture::{self, Picture, Stays}, place::Point, style::Colour, At, Formula, SheetId, Workbook};
 
 /// Something that lies on the cells.
 pub struct Frame {
@@ -13,7 +13,8 @@ pub struct Frame {
     images: Vec<String>,
     /// Its graphic style
     style: Option<String>,
-    turned: bool,
+    /// It is turned, has a description or the like
+    more: bool,
     name: String,
     /// Without a cell it is measured from the corner of the sheet.
     cell: Option<At>,
@@ -31,7 +32,7 @@ impl Frame {
             folder: String::new(),
             images: Vec::new(),
             style: tag.attr("draw", "style-name").map(String::from),
-            turned: tag.attr("draw", "transform").is_some(),
+            more: tag.attr("draw", "transform").is_some(),
             name: tag.attr("draw", "name").unwrap_or("").into(),
             cell,
             place: (length("svg", "x"), length("svg", "y")),
@@ -41,48 +42,65 @@ impl Frame {
         let is_frame = tag.key() == ("draw", "frame");
         let mut other = false;
         let outside = reader.depth() - 1;
+        let mut pictures = 0;
         while reader.depth() > outside {
-            let Event::Start(tag) = reader.next()? else { continue };
+            let tag = match reader.next()? {
+                Event::Start(tag) => tag,
+                Event::Text(text) => {
+                    frame.more |= !text.trim().is_empty();
+                    continue;
+                }
+                _ => continue,
+            };
             // Nothing is loaded from outside of the file.
             let link = tag.attr("xlink", "href").map(|link| link.trim_start_matches("./").trim_end_matches('/'));
-            let Some(link) = link.filter(|link| !link.is_empty() && !link.contains(':') && !link.starts_with(['/', '.'])) else { continue };
-            match tag.key() {
-                ("draw", "object") => frame.folder = link.into(),
-                ("draw", "image") if frame.images.len() < 10 => frame.images.push(link.into()),
+            let link = link.filter(|link| !link.is_empty() && !link.contains(':') && !link.starts_with(['/', '.']));
+            match (tag.key(), link) {
+                (("draw", "object"), Some(link)) => frame.folder = link.into(),
+                (("draw", "image"), link) => {
+                    // The same in several kinds, of which only one is taken over
+                    pictures += 1;
+                    frame.more |= pictures > 1;
+                    frame.images.extend(link.filter(|_| pictures <= 10).map(String::from));
+                }
                 // Something else with a picture of it
-                ("draw", "object-ole" | "plugin" | "applet" | "floating-frame") => other = true,
-                _ => {}
+                (("draw", "object-ole" | "plugin" | "applet" | "floating-frame"), _) => other = true,
+                (("text", "p"), _) => {}
+                _ => frame.more = true,
             }
         }
         Ok(Some(frame).filter(|frame| is_frame && !other && !(frame.folder.is_empty() && frame.images.is_empty())))
     }
 
     /// The picture, and whether it looks different in the file. Pictures of the same file share it.
-    pub fn picture(&self, package: &Package, book: &Workbook, sheet: SheetId, styles: &Styles, files: &mut BTreeMap<String, Arc<[u8]>>) -> Option<(Picture, bool)> {
+    pub fn picture(&self, package: &Package, book: &Workbook, sheet: SheetId, styles: &Styles, files: &mut BTreeMap<String, Option<Arc<[u8]>>>) -> Option<(Picture, bool)> {
         if !self.folder.is_empty() {
             return None;
         }
         let data = self.images.iter().find_map(|name| {
             if let Some(known) = files.get(name) {
-                return Some(known.clone());
+                return known.clone();
             }
-            let data: Arc<[u8]> = package.read(name).ok()?.into();
-            picture::kind(&data)?;
+            // Also what is no picture, so that it is not read for each frame
+            let data = package.read(name).ok().filter(|data| picture::kind(data).is_some()).map(Arc::from);
             files.insert(name.clone(), data.clone());
-            Some(data)
+            data
         })?;
         let (first, last) = self.corners(book, sheet);
-        let more = self.turned || self.style.as_ref().and_then(|name| styles.get("graphic", name)).is_some_and(|own| own.changed);
-        Some((Picture { name: self.name.clone(), first, last, crop: [0; 4], data, kept: None }, more))
+        let stays = match (self.cell, &self.end) {
+            (None, _) => Stays::Place,
+            (_, None) => Stays::Size,
+            _ => Stays::Cells,
+        };
+        let more = self.more || self.style.as_ref().and_then(|name| styles.get("graphic", name)).is_some_and(|own| own.changed);
+        Some((Picture { name: self.name.clone(), first, last, stays, crop: [0; 4], data, kept: None }, more))
     }
 
     fn corners(&self, book: &Workbook, sheet: SheetId) -> (Corner, Corner) {
-        let first = moved(book, sheet, self.cell.unwrap_or_default(), self.place);
+        let moved = |from: Corner, by| book.sheet(sheet).map_or(from, |sheet| sheet.moved(&from, by));
+        let first = moved(Corner { at: self.cell.unwrap_or_default(), ..Corner::default() }, self.place);
         let end = self.end.as_ref().and_then(|(end, right, down)| Some(Corner { at: address(book, sheet, end)?.1.first, right: *right, down: *down }));
-        let last = end.filter(|end| end.at.row >= first.at.row && end.at.column >= first.at.column).unwrap_or_else(|| {
-            let (right, down) = (first.right.saturating_add(self.size.0), first.down.saturating_add(self.size.1));
-            moved(book, sheet, first.at, (right, down))
-        });
+        let last = end.filter(|end| end.at.row >= first.at.row && end.at.column >= first.at.column).unwrap_or_else(|| moved(first, self.size));
         (first, last)
     }
 
@@ -95,22 +113,6 @@ impl Frame {
         (chart.first, chart.last) = self.corners(book, sheet);
         Some((chart, more))
     }
-}
-
-/// The place that is so far to the right and below a cell.
-fn moved(book: &Workbook, sheet: SheetId, mut at: At, (mut right, mut down): (u32, u32)) -> Corner {
-    if let Some(sheet) = book.sheet(sheet) {
-        while at.column + 1 < COLUMNS && right >= sheet.width(at.column).max(1) {
-            right -= sheet.width(at.column);
-            at.column += 1;
-        }
-        let height = |row| sheet.row(row).and_then(|row| row.height).unwrap_or(sheet.usual_height);
-        while at.row + 1 < ROWS && down >= height(at.row).max(1) {
-            down -= height(at.row);
-            at.row += 1;
-        }
-    }
-    Corner { at, right, down }
 }
 
 /// Attributes of a style, by namespace and name

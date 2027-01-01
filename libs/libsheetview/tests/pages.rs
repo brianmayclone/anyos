@@ -117,7 +117,7 @@ fn pictures_are_on_paper() {
     let (mut book, id) = table(0, 0);
     let corner = |row, column| Corner { at: At::new(row, column), right: 0, down: 0 };
     let sheet = book.sheet_mut(id).unwrap();
-    sheet.pictures = vec![Picture { name: "Logo".into(), first: corner(2, 1), last: corner(6, 3), crop: [0, 0, 50_000, 0], data: (*b"x").into(), kept: None }];
+    sheet.pictures = vec![Picture { name: "Logo".into(), first: corner(2, 1), last: corner(6, 3), stays: Default::default(), crop: [0, 0, 50_000, 0], data: (*b"x").into(), kept: None }];
     let pages = pages(&book, id);
     assert_eq!(pages.count(), 1);
     let bitmap = std::sync::Arc::new(libsheetview::Bitmap { width: 1, height: 1, pixels: vec![0xffff_0000] });

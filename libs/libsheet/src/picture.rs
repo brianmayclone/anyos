@@ -2,11 +2,24 @@
 use crate::{chart::Corner, sheet::Kept};
 use alloc::{string::String, sync::Arc};
 
+/// What stays when rows and columns before or below it are inserted, deleted or change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stays {
+    /// Both corners stay in their cells
+    #[default]
+    Cells,
+    /// The first corner stays in its cell, and the size stays
+    Size,
+    /// Place and size on the sheet
+    Place,
+}
+
 #[derive(Clone, Debug)]
 pub struct Picture {
     pub name: String,
     pub first: Corner,
     pub last: Corner,
+    pub stays: Stays,
     /// What is cut off at the left, top, right and bottom, in 1/100000 of the picture
     pub crop: [u32; 4],
     /// The file of the picture, such as PNG. Pictures of the same file share it.

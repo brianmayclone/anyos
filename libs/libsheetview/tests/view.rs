@@ -370,7 +370,7 @@ fn pictures_lie_on_the_cells() {
     let corner = |row, column| Corner { at: At::new(row, column), right: 0, down: 0 };
     let sheet = book.sheet_mut(id).unwrap();
     sheet.grid = false;
-    let one = Picture { name: String::new(), first: corner(1, 1), last: corner(5, 3), crop: [0; 4], data: (*b"x").into(), kept: None };
+    let one = Picture { name: String::new(), first: corner(1, 1), last: corner(5, 3), stays: Default::default(), crop: [0; 4], data: (*b"x").into(), kept: None };
     sheet.pictures = vec![one.clone(), Picture { first: corner(7, 1), last: corner(11, 3), crop: [50_000, 0, 0, 0], ..one.clone() }, Picture { first: corner(13, 1), last: corner(17, 3), ..one }];
     let view = view(&book, 100);
     // Left red, right clear

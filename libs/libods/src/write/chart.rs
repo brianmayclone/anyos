@@ -3,17 +3,10 @@ use super::{address, number, points, root, styles::colour};
 use crate::number as formats;
 use alloc::{format, string::String, vec::Vec};
 use libopc::xml::Writer;
-use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Stack, Title}, picture::Picture, Area, Formula, Sheet, Value, Workbook};
+use libsheet::{chart::{Axis, Chart, Kind, Legend, Stack, Title}, picture::{Picture, Stays}, Area, Formula, Sheet, Value, Workbook};
 
 /// The colours of a series without one, those that `libchart` shows on white paper
 const COLOURS: [u32; 8] = [0x257DE0, 0xF47230, 0x00B894, 0xF2A600, 0xEE7FAC, 0x008A17, 0x6A4CE2, 0xEC4647];
-
-/// Width and height in EMU
-fn size(first: Corner, last: Corner, sheet: &Sheet) -> (u32, u32) {
-    let height = |row| sheet.row(row).and_then(|row| row.height).unwrap_or(sheet.usual_height);
-    let sum = |lengths: &mut dyn Iterator<Item = u32>, from: u32, to: u32| lengths.take(10_000).fold(0u32, |sum, one| sum.saturating_add(one)).saturating_add(to).saturating_sub(from).max(9525);
-    (sum(&mut (first.at.column..last.at.column).map(|column| sheet.width(column)), first.right, last.right), sum(&mut (first.at.row..last.at.row).map(height), first.down, last.down))
-}
 
 /// What lies on the cells, in the cell where it begins.
 pub enum Thing<'a> {
@@ -29,7 +22,8 @@ pub fn frame(out: &mut Writer, thing: &Thing, sheet: &Sheet, book: &Workbook) {
         Thing::Chart(chart, _) => (&chart.name, chart.first, chart.last),
         Thing::Picture(one, _) => (&one.name, one.first, one.last),
     };
-    let (width, height) = size(first, last, sheet);
+    let (width, height) = sheet.distance(&first, &last);
+    let (width, height) = (width.max(9525), height.max(9525));
     out.start("draw:frame");
     if !name.is_empty() {
         out.attr("draw:name", name);
@@ -40,7 +34,8 @@ pub fn frame(out: &mut Writer, thing: &Thing, sheet: &Sheet, book: &Workbook) {
     out.attr("draw:style-name", "chart");
     // Other programs choose the height of automatic rows themselves. An end in a cell would
     // then change the size of the chart, and counts more than its size.
-    if (first.at.row..=last.at.row).take(10_000).all(|row| sheet.row(row).is_some_and(|row| row.height.is_some())) {
+    let in_cells = !matches!(thing, Thing::Picture(one, _) if one.stays != Stays::Cells);
+    if in_cells && (first.at.row..=last.at.row).take(10_000).all(|row| sheet.row(row).is_some_and(|row| row.height.is_some())) {
         out.attr("table:end-x", &points(last.right));
         out.attr("table:end-y", &points(last.down));
         out.attr("table:end-cell-address", &address(book, sheet.id(), Area::cell(last.at), false));
