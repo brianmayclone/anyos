@@ -243,6 +243,8 @@ unsafe fn run(job: &Job) -> Result<Vec<u8>, u32> {
     memory::free(page);
     result
 }
+/// So many transfers in a row without an end: the controller stands still.
+const SLOW: u32 = 3;
 const STUCK: u32 = 0xc000_00b5; // STATUS_IO_TIMEOUT
 
 // ---- the bus for anyOS ---------------------------------------------------------------------------------
@@ -264,12 +266,16 @@ static BUSES: Spinlock<Vec<&'static Bus>> = Spinlock::new(Vec::new());
 
 unsafe extern "win64" fn present(bus: u64, _: u64) {
     let bus = &*(bus as *const Bus);
+    let mut row = 0;
     while !bus.stuck.load(Ordering::Acquire) {
         while let Some(job) = { let job = bus.jobs.lock().pop_front(); job } {
+            let since = pit::real_ms_since_boot();
             let result = run(&job);
+            let late = result.is_err() && pit::real_ms_since_boot() - since >= LIMIT_MS / 2;
+            row = if late { row + 1 } else { 0 };
             if let Err(status) = result {
                 crate::serial_verbose_println!("NT driver: I2C request ended with {:#x}", status);
-                bus.stuck.store(status == STUCK, Ordering::Release);
+                bus.stuck.store(status == STUCK || row == SLOW, Ordering::Release);
             }
             *job.answer.lock() = Some(result);
         }
@@ -319,7 +325,7 @@ pub(crate) fn transfer(place: Place, address: u8, hz: u32, tx: &[u8], rx: &mut [
                 return true;
             }
             Some(Err(_)) => return false,
-            None if bus.host.domain.dead() => return false,
+            None if bus.host.domain.dead() || bus.stuck.load(Ordering::Acquire) => return false,
             // Its thread does not come back from the driver.
             None if pit::real_ms_since_boot() - since > 10 * LIMIT_MS => {
                 bus.stuck.store(true, Ordering::Release);
