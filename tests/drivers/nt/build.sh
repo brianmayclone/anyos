@@ -25,6 +25,10 @@ printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nIoGetDeviceObjectPointer\nIoBuildDeviceIo
 llvm-dlltool -m i386:x86-64 -d "$out/gpu.def" -l "$out/gpu.lib"
 clang --target=x86_64-pc-windows-msvc -O1 -fasync-exceptions -fasynchronous-unwind-tables -ffreestanding -fno-builtin -fno-strict-aliasing -fno-stack-protector -mno-stack-arg-probe -w -c "$here/gpusim.c" -o "$out/gpusim.obj"
 lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/gpusim.sys" "$out/gpusim.obj" "$out/gpu.lib"
+# The same, as large as the image of a vendor's driver has to be to count
+printf 'char room[6 << 20];\n' > "$out/room.c"
+clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -c "$out/room.c" -o "$out/room.obj"
+lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /include:room /out:"$out/gpusim_large.sys" "$out/gpusim.obj" "$out/room.obj" "$out/gpu.lib"
 # A display driver that fails in several places
 printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nIoGetDeviceObjectPointer\nIoBuildDeviceIoControlRequest\nIofCallDriver\nKeStallExecutionProcessor\nKfRaiseIrql\n' > "$out/faults.def"
 llvm-dlltool -m i386:x86-64 -d "$out/faults.def" -l "$out/faults.lib"

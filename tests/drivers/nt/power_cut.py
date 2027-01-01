@@ -1041,6 +1041,38 @@ def held(machine):
     print("PASS held: no other driver until the computer starts again", flush=True)
 
 
+def worn(machine):
+    """A driver as large as that of a vendor is cut off three times. Its images stay in the
+    memory, so the fourth start is refused before the card is touched. The desktop goes on,
+    and after a restart of the computer the driver works again."""
+    folder = "/System/Drivers/nt/1af4-1050"
+    refused = b"this driver did not end properly several times, restart the computer"
+    with machine.start(fresh=True) as guest:
+        install(guest, "s")
+        guest.command(f"cp /System/gfx/gpusim_large.sys {folder}/gpusim.sys", 90, expected_status=0)
+        for turn in (1, 2, 3):
+            guest.command("live_start /System/gfx/order-large-live", 90, expected_status=0)
+            machine.until(DRAWS, 60, turn)
+            guest.command("live_start stop /System/gfx/order-large", 90, expected_status=0)
+            linux_gui.check(machine.count(CUT_OFF) == turn and not machine.count(refused), f"turn {turn}: not cut off")
+        guest.command("live_start /System/gfx/order-large-live", 90)
+        machine.until(refused, 60)
+        linux_gui.check(machine.count(LOADED) == 3 and machine.count(DRAWS) == 3, "the fourth start went further")
+        seen = []
+        for name in ("before", "after"):
+            guest.screenshot(f"refused-{name}")
+            seen.append(machine.log.with_name(f"{machine.log.stem}-refused-{name}.png").read_bytes())
+            guest.command("ls /System/bin", 90, expected_status=0)
+        linux_gui.check(seen[0] != seen[1], "the picture stands still")
+        guest.command("sync", 90)
+    print("PASS worn: cut off three times, the fourth start is refused and the desktop goes on", flush=True)
+    with machine.start() as guest:
+        guest.command("live_start /System/gfx/order-large-live", 90, expected_status=0)
+        machine.until(DRAWS, 60)
+        linux_gui.check(not machine.count(refused), "refused after the restart as well")
+    print("PASS worn: after a restart the driver works again", flush=True)
+
+
 def only_card(machine):
     """The only card, with the numbers of AMD. It shows the picture of the firmware, which does
     not tell whose that is. Its driver is tried without a question. This card has no message
@@ -1330,7 +1362,7 @@ CASES = {
     "sight": (DESKTOP, None), "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "reset": (SECOND, "r"),
     "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
-    "runs": (SECOND, "g"), "again": (SECOND, None), "busy": (SECOND, None),
+    "runs": (SECOND, "g"), "again": (SECOND, None), "worn": (SECOND, None), "busy": (SECOND, None),
     "held": (SECOND, None), "pointer": (SECOND, None), "guarded": (SECOND, None), "shared": (SECOND, None), "gone": (SECOND, None),
     "order": (SECOND, None), "ranges": (SECOND, None), "events": (SECOND, None), "opened": (SECOND, None), "lent": (SECOND, None), "lent_crash": (SECOND, None), "quick": (SECOND, None), "hung": (SECOND, None), "moved": (SECOND, None),
     # OVMF has no driver for ati-vga. Its picture is in main memory, so anyOS cannot
@@ -1345,7 +1377,7 @@ CASES = {
     "hybrid": ([*DESKTOP, "-device", "virtio-gpu-pci,addr=9"], None),
 }
 
-OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "found": found, "busy": busy, "held": held,
+OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "worn": worn, "found": found, "busy": busy, "held": held,
           "pointer": pointer, "guarded": guarded, "shared": shared, "gone": gone, "order": order, "ranges": ranges, "events": events, "opened": opened, "lent": lent, "lent_crash": lent_crash, "hung": hung, "quick": quick, "aside": aside, "both": both, "loaded": loaded, "spins": spins, "alone": alone, "starts": starts,
           "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "off": off, "named": named, "firmware": firmware, "lit": lit, "messages": messages, "taken": taken, "moved": moved, "dark": dark, "slow": slow, "hybrid": hybrid}
 
@@ -1376,6 +1408,11 @@ def run(args, work):
     first.write_text(order.read_text().rstrip() + " live first\n")
     second = work / "order-second"
     second.write_text(order.read_text().rstrip() + " live second\n")
+    large = work / "own/gpusim_large.sys"
+    order_large = work / "order-large"
+    order_large.write_text(f"00:08.0 {VIOGPU} {hashlib.sha256(large.read_bytes()).hexdigest()}\n")
+    large_live = work / "order-large-live"
+    large_live.write_text(order_large.read_text().rstrip() + " live\n")
     other = work / "order9"
     other.write_text(order.read_text().replace(f"00:08.0 {numbers[0]}", f"00:09.0 {numbers[1]}"))
     other_live = work / "order9-live"
@@ -1398,7 +1435,8 @@ def run(args, work):
              *((p, f"/System/translations/{p.name}") for p in sorted((REPO / "sysroot/System/translations").glob("*.json"))),
              (built["devicemanager"], "/Applications/Device Manager.app/Device Manager"),
              (order, "/System/gfx/order"), (live, "/System/gfx/order-live"), (first, "/System/gfx/order-first"), (second, "/System/gfx/order-second"), (other, "/System/gfx/order9"), (other_live, "/System/gfx/order9-live"),
-             (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
+             (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys"),
+             (large, "/System/gfx/gpusim_large.sys"), (order_large, "/System/gfx/order-large"), (large_live, "/System/gfx/order-large-live")]
     # The self test is cut while the card hangs, so that it surely runs.
     for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "7": "Sim7", "2": "Sim2"}.items():
         about = work / f"{letter}.conf"
