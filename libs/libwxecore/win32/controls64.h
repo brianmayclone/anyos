@@ -102,7 +102,8 @@ static void release_children(uintptr_t h) {
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
                                   uintptr_t module, u32 style, u32 extended, int owner_button, int edit,
                                   const u16 *class_name) {
-    if (!h || !(style & 0x40000000))
+    // A control that is no child is a tooltip. It has a number like the others.
+    if (!h || (!(style & 0x40000000) && (h < 0x40000000 || h >= 0x7ffe0000)))
         return h;
     enter();
     // Registered classes were already bound before WM_NCCREATE.
@@ -683,6 +684,7 @@ static void window_placed(uintptr_t h, uintptr_t data) {
     if (!(p.flags & 2))
         call_bound(h, serial, 3, 0, (u16)p.x | (u32)(u16)p.y << 16);
 }
+#include "moved_order64.h"
 int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int y, int w, int height, u32 flags) {
     u32 serial = child_serial(h);
     WindowPos64 p = {h, after, x, y, w, height, flags};
@@ -714,8 +716,11 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
         apply_style(h);
         if (!measure_later) client_frame(h, root, style);
     }
-    u32 layout = wxe_child_layout(h, p.after, p.flags) | (popup ? 0x80000000u : 0);
-    int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
+    uintptr_t place = p.after;
+    u32 native = p.flags;
+    native_place(h, &place, &native);
+    u32 layout = wxe_child_layout(h, place, native) | (popup ? 0x80000000u : 0);
+    int result = WxeSetWindowPos(h, place, p.x, p.y, p.w, p.h, layout);
     if (result && layout & SWP_BEHIND_SIBLINGS) wxe_child_layer(h, 0);
     if (result && layout & SWP_ABOVE_SIBLINGS) wxe_child_layer(h, 1);
     if (result && measure_later && (p.flags & 0x20)) client_frame(h, root, style);

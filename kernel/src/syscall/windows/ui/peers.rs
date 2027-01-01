@@ -131,7 +131,7 @@ pub(super) fn is_foreign(pd: u64, hwnd: u64) -> bool {
 
 /// Live top-level window that is `hwnd` or contains it. Helper windows have
 /// no surface and are not among them.
-fn root(d: &Desktop, hwnd: u64) -> Option<&WindowState> {
+pub(super) fn root(d: &Desktop, hwnd: u64) -> Option<&WindowState> {
     d.windows.iter().find(|w| {
         !w.close_sent && w.quit.is_none() && w.host != 0
             && (w.shm as u64 == hwnd

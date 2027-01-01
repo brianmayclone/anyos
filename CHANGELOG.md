@@ -221,6 +221,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A Windows program that needs .NET Framework says so when it is missing, and offers the download page. Before, it ended without a word. (#3188)
 - Programs made with Windows Forms measure their texts correctly and can copy to the clipboard. Before, programs like KeePass ended with an error at the start. (#3192)
 - Windows programs with a field for formatted text can save files of every type but .rtf. Before, the dialog only took .txt files. (#3202)
+- The menu and the shortcuts of KeePass and other Windows programs work that create their menu before the window. It also stands above the tool bar again. (#3202)
 - 64-bit Windows Forms programs no longer end when they show a tooltip, and their menus open right below the menu bar. (#3202)
 - Installer pages show all choices inside a group box. (#3142)
 - Settings shows the product version of new Windows shortcuts when the program supplies one. Run `wxe apps` to update existing shortcuts. The command also works before the first Windows program starts in a new account. (#3078, #3104)

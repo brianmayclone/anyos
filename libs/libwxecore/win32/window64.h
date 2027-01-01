@@ -53,7 +53,8 @@ typedef struct {
     // A window without pixels, such as a message-only one, cannot hold its
     // children itself. Each of them lives in a hidden carrier until SetParent
     // shows it elsewhere. `carrying` is the carrier of a child in creation.
-    uintptr_t carrier, carrying;
+    // `behind` is its place there, see moved_order64.h.
+    uintptr_t carrier, carrying, behind;
     const u16 *class_name; // of a control drawn by the desktop
     uintptr_t front;       // the program's procedure before such a control, see derived64.h
     int front_ended;
