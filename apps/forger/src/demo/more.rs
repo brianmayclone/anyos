@@ -296,6 +296,9 @@ pub(super) fn finish(s: &mut GameState, opts: &str) {
     if has(opts, "--trench") {
         s.demo = Some(demo::yards::trench(s));
     }
+    if has(opts, "--pit") {
+        s.demo = Some(demo::yards::pit(s));
+    }
     if has(opts, "--pond") {
         s.demo = Some(demo::yards::pond(s));
     }

@@ -97,6 +97,8 @@ mod rubble;
 mod oak;
 #[path = "mesh/spruce.rs"]
 mod spruce;
+#[path = "mesh/damp.rs"]
+pub mod damp;
 #[path = "mesh/sunlight.rs"]
 pub mod sunlight;
 #[path = "mesh/visibility.rs"]
@@ -470,6 +472,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
         ground.ends(world, &mut plants.trees);
         for part in layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]) {
             shelter::cover(world, &plants.roofs, plants.sky.as_ref(), part);
+        }
+        if let Some(waters) = &plants.waters {
+            layers.iter_mut().chain([&mut plants.trees]).for_each(|part| waters.mark(part));
         }
     }
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;

@@ -382,8 +382,8 @@ void main() {
     float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
     float snow = open * level * clamp((vShadow.w - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
     float wet = open * uGround.y * (1.0 - snow);
-    // The waves keep the shore wet, and it is dark there.
-    float shore = open * clamp(65.65 - vWorld.y, 0.0, 0.45);
+    // Waves keep the shore wet and dark, but no dry pit.
+    float shore = min(open, 1.0 + vSurface.y * 250.0) * clamp(65.65 - vWorld.y, 0.0, 0.45);
     albedo = mix(albedo * (1.0 - max(0.38 * wet, shore)), vec3(0.49, 0.53, 0.60), snow);
     bumped = normalize(mix(bumped, n, snow * 0.8));
 

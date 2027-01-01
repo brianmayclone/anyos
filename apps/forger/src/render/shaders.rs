@@ -52,9 +52,9 @@ void main() {
     float sunTerm = mix(0.08, 0.61, uSunBrightness) * sunDiffuse;
     float transmit = mix(0.04, 0.42, uSunBrightness) * sunBack * max(aTranslucency, 0.0);
     float light = mix(aLight, 1.0, clamp((aTranslucency - 0.9) * 10.0, 0.0, 1.0));
-    // The waves keep the shore wet and dark, see `FS_TERRAIN`. Caves stay as
-    // they are.
-    light *= 1.0 - clamp(aLight * 6.0 - 3.6, 0.0, 1.0) * clamp(65.65 - aPosition.y, 0.0, 0.45);
+    // The waves keep the shore wet and dark, see `FS_TERRAIN`. Caves and
+    // dry pits stay as they are, see mesh/damp.rs.
+    light *= 1.0 - clamp(aLight * 6.0 - 3.6, 0.0, 1.0) * clamp(65.65 - aPosition.y, 0.0, 0.45) * clamp(1.0 + aTranslucency * 250.0, 0.0, 1.0);
     vLighting = clamp((ambient + sunTerm + transmit) * light, 0.12, 1.15);
     vDist = gl_Position.w;
     vShadowCoord = uLightMVP * worldPos;

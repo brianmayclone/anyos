@@ -1597,3 +1597,32 @@ fn a_level_mirror_shows_the_shore_and_not_the_ground_of_the_lake() {
     assert!((11..90).all(|t| at(t as f32 * 0.1) < at(t as f32 * 0.1 + 0.1)));
     assert!(plane::below(&mvp, level, -0.2).is_none());
 }
+
+/// Two holes reach equally far below the level of the sea. Only the land
+/// beside the one with water in it is marked as washed by waves.
+#[test]
+fn a_pit_far_from_water_stays_dry() {
+    use mesh::{damp::DRY, FLOATS_PER_VERTEX};
+    use world::SEA_LEVEL;
+    let dig = |pond: bool| {
+        let mut world = world::World::new(1);
+        for (cx, cz) in (0..9).map(|i| (i % 3 - 1, i / 3 - 1)) {
+            let mut chunk = world::Chunk::new();
+            (0..256).for_each(|i| (50..=SEA_LEVEL as usize).for_each(|y| chunk.set(i % 16, y, i / 16, block::STONE)));
+            world.chunks.insert((cx, cz), chunk);
+        }
+        for (x, z) in (0..16).map(|i| (6 + i % 4, 6 + i / 4)) {
+            (SEA_LEVEL - 4..=SEA_LEVEL).for_each(|y| {
+                world.set_block(x, y, z, if pond { block::WATER } else { block::AIR });
+            });
+        }
+        let mesh = mesh::build_chunk_mesh(&world, 0, 0);
+        // The rim and the walls of the hole: height and mark.
+        let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX];
+        let near = |v: &&[f32]| [v[0], v[2]].iter().all(|p| (6.0..=10.0).contains(p)) && (SEA_LEVEL as f32 - 4.0..=SEA_LEVEL as f32 + 1.0).contains(&v[1]);
+        solid.chunks_exact(FLOATS_PER_VERTEX).filter(near).map(|v| (v[1], v[9])).collect::<Vec<_>>()
+    };
+    let (dry, wet) = (dig(false), dig(true));
+    assert!(dry.len() > 20 && dry.iter().all(|v| v.1 == DRY), "{:?}", &dry[..8]);
+    assert!(wet.len() > 20 && wet.iter().all(|v| v.1 == 0.0), "{:?}", &wet[..8]);
+}
