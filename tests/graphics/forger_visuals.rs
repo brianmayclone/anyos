@@ -2064,3 +2064,29 @@ fn fine_trees_keep_their_cells_and_distant_shape() {
     foliage::with_fine_trees(false);
     println!("trees checked");
 }
+
+/// Ferns grow below trees and clumps on meadows, out of as many blades as
+/// before, and none of them without the effect.
+#[test]
+fn undergrowth_costs_no_more_than_grass() {
+    use mesh::turf::{grow, CORNERS, EACH};
+    let mut scene = world::World::new(0);
+    for (cx, leaves) in [(40, false), (41, true)] {
+        let mut chunk = world::Chunk::new();
+        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            chunk.set(x, 70, z, block::GRASS);
+            if leaves {
+                chunk.set(x, 77, z, block::LEAVES);
+            }
+        }
+        chunk.survey();
+        scene.chunks.insert((cx, 40), chunk);
+    }
+    let high = |mesh: &[f32]| mesh.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] > 71.46).count();
+    for cx in [40, 41] {
+        let [plain, rich] = [false, true].map(|rich| grow(&scene, cx, 40, EACH, rich));
+        assert_eq!(plain.len(), rich.len());
+        assert_eq!(rich.len(), 256 * EACH * CORNERS * mesh::FLOATS_PER_VERTEX);
+        assert!(high(&rich) > high(&plain) + 200, "{cx}: {} {}", high(&plain), high(&rich));
+    }
+}

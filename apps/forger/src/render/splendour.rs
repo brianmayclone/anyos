@@ -12,15 +12,19 @@ pub const CONTACT: u32 = 4;
 pub const HEAT: u32 = 8;
 pub const BLOWN: u32 = 16;
 pub const SHEER: u32 = 32;
+pub const DEEP: u32 = 64;
+pub const FLOOR: u32 = 128;
 
 /// What the settings show: a bit, its name and what it does.
-pub const ALL: [(u32, &str, &str); 6] = [
+pub const ALL: [(u32, &str, &str); 8] = [
     (SHAFTS, "Sunbeams", "Light falls through leaves, windows and dust"),
     (CLOUDS, "Shadows of clouds", "They wander over the land below the clouds"),
     (CONTACT, "Fine shadows", "Dark right below things, soft further away"),
     (HEAT, "Hot air", "Trembles over sand in the sun"),
     (BLOWN, "Carried by the wind", "Leaves, sand, embers and dust in the light"),
     (SHEER, "Glowing leaves", "The sun shines through them from behind"),
+    (DEEP, "Deep colours", "Dark shade and clear light instead of haze"),
+    (FLOOR, "Forest floor", "Fallen leaves, ferns and high grass"),
 ];
 
 /// Pictures per second below which there is less of it, and how long.
@@ -57,7 +61,7 @@ impl Splendour {
 
     pub fn has(&self, what: u32) -> bool {
         // The others cost next to nothing.
-        self.wished & what != 0 && (self.step < 2 || what & (CLOUDS | HEAT | SHEER) != 0)
+        self.wished & what != 0 && (self.step < 2 || what & (CLOUDS | HEAT | SHEER | DEEP | FLOOR) != 0)
     }
 
     /// Looks along a ray, half as many where it is tight.
@@ -144,6 +148,16 @@ const SMALL: [&str; 3] = ["uniform vec2 uPoint;", "uniform vec2 uPoint;\nuniform
 pub fn small_shadows(occlusion: &str) -> String {
     let [from, to, end] = SMALL;
     occlusion.replace(from, to).replace("    gl_FragColor =", end)
+}
+
+/// Shade gets dark and colours get clear, where the curve alone leaves a pale
+/// veil over the picture. Less of the glow around bright things lies over it.
+pub fn deep_colours(picture: &str) -> String {
+    picture
+        .replace("uniform float uClock;", "uniform float uClock;\nuniform float uDeep;")
+        .replace("* 0.35 + texture2D(uWide, vUv).rgb * 0.45;", "* (0.35 - 0.08 * uDeep) + texture2D(uWide, vUv).rgb * (0.45 - 0.25 * uDeep);")
+        .replace("    float grey = dot(color, vec3(0.299, 0.587, 0.114));", "    color = mix(color, color * color * (3.0 - 2.0 * color), 0.55 * uDeep);
+    float grey = dot(color, vec3(0.299, 0.587, 0.114));")
 }
 
 /// Far things tremble over hot ground.

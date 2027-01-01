@@ -234,6 +234,8 @@ pub struct Light {
     /// Strength of the small shadows, and of hot air.
     pub small: f32,
     pub hot: f32,
+    /// How dark shade gets, less at night.
+    pub deep: f32,
 }
 
 /// What is in the air of this picture.
@@ -283,7 +285,7 @@ impl Post {
             mist: Pass::new(FS_MIST),
             beams: Pass::new(FS_BEAMS),
             focus: Pass::new(FS_FOCUS),
-            picture: if mighty { Pass::new(&splendour::hot_air(FS_PICTURE)) } else { Pass::new(FS_PICTURE) },
+            picture: if mighty { Pass::new(&splendour::deep_colours(&splendour::hot_air(FS_PICTURE))) } else { Pass::new(FS_PICTURE) },
             smooth: Pass::new(FS_SMOOTH),
             gather: Pass::new(FS_GATHER),
             moves: Pass::new(FS_MOVES),
@@ -511,6 +513,7 @@ impl Post {
             // The line where land and sky meet is the hottest.
             let level = 0.5 + lens.forward[1] / (lens.up[1].max(0.2) * sy);
             gl::uniform2f(p.at("uHot"), haze.light.as_ref().map_or(0.0, |l| l.hot), level);
+            gl::uniform1f(p.at("uDeep"), haze.light.as_ref().map_or(0.0, |l| l.deep));
             for (name, h) in ["uHeat0", "uHeat1", "uHeat2", "uHeat3"].into_iter().zip(haze.heats) {
                 gl::uniform4f(p.at(name), h[0], h[1], h[2], h[3]);
             }

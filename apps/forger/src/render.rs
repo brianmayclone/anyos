@@ -614,7 +614,7 @@ impl Renderer {
             self.fall.look(world, x, z, now);
         }
         if let Some(basin) = &mut self.basin {
-            basin.look(world, &self.weather, x, z, now);
+            basin.look(world, &self.weather, x, z, now, self.splendour.is_some_and(|own| own.has(splendour::FLOOR)));
         }
         // Without a graphics card, and in reflections, the colours of the
         // season are part of the texture. It changes only now and then.
@@ -632,6 +632,10 @@ impl Renderer {
     pub fn set_splendour(&mut self, off: u32) {
         if let Some(light) = &mut self.splendour {
             light.wish(off);
+            let grows = off & splendour::FLOOR == 0;
+            if crate::mesh::turf::undergrowth(grows) != grows {
+                self.turf.clear();
+            }
         }
     }
 

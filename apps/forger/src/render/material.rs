@@ -13,6 +13,7 @@ uniform sampler2DArray uStuff;
 uniform vec3 uRain;
 uniform sampler2D uBasin;
 uniform vec3 uBasinFrom;
+uniform float uFloor;
 // Height of the land from above, see `hollows.rs`.
 float topmost(vec2 at) {
     vec2 cell = clamp(floor((at - uBasinFrom.xy) * 2.0), 0.0, 191.0);
@@ -55,6 +56,44 @@ const SOAK: [&str; 2] = ["    float soak = vSurface.y < -0.05 ? 0.0 : 0.9;", "  
             float top = vWorld.y - 0.35;
             float edge = 0.13 + 0.05 * here;
             drift += vec2(step(topmost(lie + vec2(edge, 0.0)), top) - step(topmost(lie - vec2(edge, 0.0)), top), step(topmost(lie + vec2(0.0, edge)), top) - step(topmost(lie - vec2(0.0, edge)), top)) * 0.6;
+        }
+    }
+    // What has fallen from the trees covers the meadow below them.
+    if (uFloor * uBasinFrom.z * green * level > 0.01 && vSurface.y > -0.01 && vSurface.y < 0.09) {
+        vec2 span = (vWorld.xz - uBasinFrom.xy) / 96.0;
+        vec2 brink = abs(span - 0.5);
+        float mottle = texture2D(uVariation, fract(vWorld.xz * 0.31)).r;
+        float crumb = texture2D(uVariation, fract(vWorld.xz * 1.7)).r;
+        float shelter = texture2D(uBasin, span).g * clamp((0.5 - max(brink.x, brink.y)) * 12.0, 0.0, 1.0);
+        float litter = clamp((shelter * 1.6 + (mottle - 0.45) * 1.5 + (crumb - 0.45) * 0.5 - 0.55) * 2.4, 0.0, 1.0) * clamp(green * 2.0, 0.0, 1.0) * level * (1.0 - snow);
+        if (litter > 0.01) {
+            vec3 fallen = vec3(0.060, 0.040, 0.022) * (0.55 + crumb);
+            vec3 sheet = vec3(0.118, 0.070, 0.030) * (0.6 + 0.9 * mottle);
+            float seen4 = clamp(1.5 - vSurface.z * 0.07, 0.0, 1.0);
+            vec2 tip = vec2(0.0);
+            if (seen4 > 0.01) {
+                for (int i = 0; i < 4; i++) {
+                    float k = float(i);
+                    vec2 p = mat2(0.8, 0.6, -0.6, 0.8) * vWorld.xz * (5.5 + k * 1.3) + k * 3.71;
+                    if (i > 1) p = p.yx * vec2(1.0, -1.0);
+                    vec2 cell = floor(p);
+                    vec4 luck = fract(sin(vec4(dot(cell, vec2(12.9898, 78.233)), dot(cell, vec2(39.346, 11.135)), dot(cell, vec2(73.156, 52.235)), dot(cell, vec2(27.17, 91.73))) + k) * 43758.5);
+                    vec2 q = p - cell - 0.5 - (luck.xy - 0.5) * 0.35;
+                    float turn4 = luck.z * 6.2832;
+                    q = vec2(q.x * cos(turn4) + q.y * sin(turn4), q.y * cos(turn4) - q.x * sin(turn4)) / (0.30 + 0.09 * luck.w);
+                    // Lobes along the rim, pointed at both ends.
+                    float broad = 0.48 * (1.0 - q.x * q.x) * (0.84 + 0.16 * sin(q.x * 15.0));
+                    float leaf = clamp((broad - abs(q.y)) * 9.0, 0.0, 1.0);
+                    fallen *= 1.0 - 0.35 * clamp((broad + 0.22 - abs(q.y + 0.1)) * 4.0, 0.0, 1.0) * step(abs(q.x), 1.0);
+                    vec3 dry = mix(vec3(0.085, 0.045, 0.020), mix(vec3(0.25, 0.125, 0.036), vec3(0.21, 0.15, 0.065), luck.x), luck.w);
+                    dry *= 0.8 + 0.4 * luck.y - 0.28 * clamp(1.0 - abs(q.y) * 16.0, 0.0, 1.0);
+                    fallen = mix(fallen, dry, leaf);
+                    tip = mix(tip, (luck.xy - 0.5) * 0.9 + vec2(-sin(turn4), cos(turn4)) * q.y * 0.9, leaf);
+                }
+            }
+            albedo = mix(albedo, mix(sheet, fallen, seen4), litter);
+            bumped = normalize(mix(bumped, normalize(n + vec3(tip.x, 0.0, tip.y)), litter * seen4));
+            stuff.g = mix(stuff.g, 0.85, litter);
         }
     }
     // Moss grows on stems where the sun does not come, first in the furrows,

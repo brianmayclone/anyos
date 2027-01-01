@@ -45,25 +45,38 @@ pub struct Hollows {
     pub from: [i32; 2],
     rows: usize,
     heights: Vec<f32>,
+    /// Blocks that lie below leaves.
+    below: Vec<bool>,
 }
 
 impl Hollows {
     pub fn around(x: f32, z: f32) -> Self {
         let from = [x, z].map(|v| (floor(v) as i32 >> 3 << 3) - WIDE / 2);
-        Self { from, rows: 0, heights: alloc::vec![0.0; SIDE * SIDE] }
+        Self { from, rows: 0, heights: alloc::vec![0.0; SIDE * SIDE], below: alloc::vec![false; (WIDE * WIDE) as usize] }
     }
 
     /// Look at the next rows of blocks. True when all are known.
     pub fn look(&mut self, world: &World, rows: usize) -> bool {
         let last = (self.rows + rows).min(SIDE / FINE);
+        // The old shore stays as it is.
+        let old = world.lines.cove().map(|c| c.pos);
         for b in self.rows..last {
             let z = self.from[1] + b as i32;
             for a in 0..SIDE / FINE {
                 let x = self.from[0] + a as i32;
                 let mut y = world.top(x, z);
-                while y > 0 && (block::is_leaves(world.get_block(x, y, z)) || !block::is_solid(world.get_block(x, y, z))) {
+                let mut leaves = false;
+                while y > 0 {
+                    let id = world.get_block(x, y, z);
+                    leaves |= block::is_leaves(id);
+                    if block::is_solid(id) && !block::is_leaves(id) {
+                        break;
+                    }
                     y -= 1;
                 }
+                // A stem stands in the middle of what has fallen from it.
+                let shore = old.is_some_and(|c| (x - c[0]).abs() < 48 && (z - c[2]).abs() < 48);
+                self.below[b * WIDE as usize + a] = !shore && (leaves || world.get_block(x, y, z) == block::WOOD_LOG);
                 let slope = Slope::of(world, x, z).filter(|s| s.cell == y);
                 for (i, k) in (0..FINE).flat_map(|k| (0..FINE).map(move |i| (i, k))) {
                     let [u, v] = [i, k].map(|n| (n as f32 + 0.5) / FINE as f32);
@@ -88,11 +101,29 @@ impl Hollows {
         (0..SIDE * SIDE).map(|i| full[i].min(low[i] + DEEPEST) - ground[i]).collect()
     }
 
-    /// Four bytes for each cell: depth, nothing, and the height in two parts.
-    pub fn picture(&self) -> Vec<u8> {
-        self.depths().iter().zip(&self.heights).flat_map(|(d, h)| {
+    /// How much each block lies among others that have leaves above them.
+    fn shade(&self) -> Vec<u8> {
+        let wide = WIDE as usize;
+        let along = |from: &[u32], step: usize, next: usize| {
+            let mut out = alloc::vec![0; from.len()];
+            for (line, i) in (0..wide).flat_map(|l| (0..wide).map(move |i| (l, i))) {
+                out[line * next + i * step] = (-2..=2).map(|k| from[line * next + (i as i32 + k).clamp(0, WIDE - 1) as usize * step]).sum();
+            }
+            out
+        };
+        let below: Vec<u32> = self.below.iter().map(|b| *b as u32).collect();
+        along(&along(&below, 1, wide), wide, 1).iter().map(|n| (n * 255 / 25) as u8).collect()
+    }
+
+    /// Four bytes for each cell: depth, leaves above, and the height in two
+    /// parts. Nobody asks for the depths while it is dry.
+    pub fn picture(&self, dry: bool) -> Vec<u8> {
+        let depths = if dry { alloc::vec![-RANGE; SIDE * SIDE] } else { self.depths() };
+        let shade = self.shade();
+        depths.iter().zip(&self.heights).enumerate().flat_map(|(i, (d, h))| {
+            let shade = shade[i / SIDE / FINE * WIDE as usize + i % SIDE / FINE];
             let high = (h.clamp(0.0, 255.9) * 256.0) as u32;
-            [((d / RANGE + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8, 0, (high >> 8) as u8, high as u8]
+            [((d / RANGE + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8, shade, (high >> 8) as u8, high as u8]
         }).collect()
     }
 }
@@ -177,6 +208,18 @@ mod tests {
     fn the_heights_come_back_from_the_picture() {
         let mut h = Hollows::around(0.0, 0.0);
         h.heights.fill(71.25);
-        assert_eq!(h.picture()[2..4], [71, 64]);
+        assert_eq!(h.picture(true)[2..4], [71, 64]);
+    }
+
+    #[test]
+    fn leaves_shade_the_ground_around_them_softly() {
+        let mut h = Hollows::around(0.0, 0.0);
+        let wide = WIDE as usize;
+        for i in 0..wide * wide {
+            h.below[i] = (40..50).contains(&(i % wide)) && (40..50).contains(&(i / wide));
+        }
+        let shade = h.shade();
+        assert_eq!([shade[45 * wide + 45], shade[45 * wide + 60]], [255, 0]);
+        assert!((100..160).contains(&shade[45 * wide + 40]));
     }
 }

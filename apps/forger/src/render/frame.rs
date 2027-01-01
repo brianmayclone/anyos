@@ -474,6 +474,8 @@ impl Renderer {
             gl::uniform3f(gl::get_uniform_location(self.block_program, "uRain"), turn(now) * 10.0, w.fall * (1.0 - w.flakes), w.wet);
             if let Some(basin) = &self.basin {
                 basin.bind(self.block_program);
+                let leaves = self.splendour.is_some_and(|own| own.has(super::splendour::FLOOR));
+                gl::uniform1f(gl::get_uniform_location(self.block_program, "uFloor"), leaves as u8 as f32);
             }
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
@@ -721,7 +723,7 @@ impl Renderer {
     }
 
     fn light(&self, own: super::splendour::Splendour, frame: &Frame) -> post::Light {
-        use super::splendour::{CONTACT, HEAT, SHAFTS};
+        use super::splendour::{CONTACT, DEEP, HEAT, SHAFTS};
         let sun = &frame.sun;
         let day = sun.visible_opacity * sun.direct;
         let w = &self.weather;
@@ -735,6 +737,7 @@ impl Renderer {
             looks: own.looks(),
             small: if own.has(CONTACT) { day } else { 0.0 },
             hot: if own.has(HEAT) { self.air.sand() * day * smoothstep(0.35, 0.8, sun.elevation) * (1.0 - w.wet) } else { 0.0 },
+            deep: if own.has(DEEP) && !self.under { 0.3 + 0.7 * smoothstep(-0.05, 0.25, sun.elevation) } else { 0.0 },
         }
     }
 
