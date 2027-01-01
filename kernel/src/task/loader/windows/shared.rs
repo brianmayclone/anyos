@@ -224,6 +224,9 @@ fn load_parts(file: &File, len: u64, fixed: bool, program: bool, gaps: bool) -> 
     if info.is_dll == program || info.image_base % PAGE_SIZE != 0 || info.size_of_headers as usize > prefix {
         return None;
     }
+    if program && info.entry_rva == 0 {
+        return None; // A .NET program. Its runtime starts it, see open_program.
+    }
     let moves = info.dynamic_base && !fixed && info.reloc_rva != 0 && info.reloc_size != 0;
     if !moves && info.image_base < PROGRAM_LOAD_ADDR {
         return None; // The private path moves it.
