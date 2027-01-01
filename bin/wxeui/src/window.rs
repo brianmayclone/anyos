@@ -566,7 +566,12 @@ pub fn run(args: &str) {
         }
         if size != carried && (size.is_some() || lent == 0) {
             let (w, h) = size.unwrap_or(dimensions);
-            win.resize(dpi::logical_size(w, scale).max(1), dpi::logical_size(h, scale).max(1));
+            let (lw, lh) = (dpi::logical_size(w, scale).max(1), dpi::logical_size(h, scale).max(1));
+            win.resize(lw, lh);
+            // The canvas takes the mouse for the lent child as well. Its picture
+            // stays empty, and the size of the hidden window is not changed.
+            canvas.set_size(lw, lh);
+            shown.set(None);
             carried = size;
         }
         let inside = surface.embedded.load(Ordering::Acquire) != 0;
