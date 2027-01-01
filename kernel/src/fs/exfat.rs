@@ -1644,6 +1644,7 @@ impl ExFatFs {
     /// Allocate a single cluster. Marks bitmap + writes EOC to FAT (deferred flush).
     fn alloc_cluster(&mut self) -> Result<u32, FsError> {
         for _ in 0..self.cluster_count {
+            self.ensure_free(1)?;
             let Some(i) = self.find_free_cluster_idx() else {
                 if self.make_room() {
                     continue;
@@ -1671,9 +1672,7 @@ impl ExFatFs {
         if n == 0 {
             return Err(FsError::IoError);
         }
-        if self.free_clusters < n {
-            return Err(FsError::NoSpace);
-        }
+        self.ensure_free(u64::from(n))?;
         if n == 1 {
             return self.alloc_cluster();
         }
@@ -3786,9 +3785,7 @@ impl ExFatFs {
         // with partially allocated, unreachable clusters.
         let cs = self.cluster_size() as u64;
         let needed = new_size.div_ceil(cs).saturating_sub(old_size.div_ceil(cs));
-        if needed > self.free_clusters as u64 {
-            return Err(FsError::NoSpace);
-        }
+        self.ensure_free(needed)?;
 
         if new_size == 0 {
             self.empty_file(parent_cluster, name, (start_cluster, was_contiguous, old_size))?;

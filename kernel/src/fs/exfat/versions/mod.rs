@@ -5,6 +5,7 @@ use alloc::collections::VecDeque;
 mod hand_over;
 pub(crate) mod index;
 mod pending;
+mod space;
 mod store;
 #[cfg(test)]
 mod test;

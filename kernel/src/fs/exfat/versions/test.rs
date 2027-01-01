@@ -333,3 +333,6 @@ fn saving_needs_hardly_more_flushes() {
     // Only folders of the store that grow need some.
     assert!(with.1 * 100 <= without.1 * 102 && with.0 * 100 <= without.0 * 115);
 }
+
+#[path = "space_test.rs"]
+mod space_test;
