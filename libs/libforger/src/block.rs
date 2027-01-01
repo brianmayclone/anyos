@@ -932,6 +932,9 @@ pub fn is_transparent(id: Id) -> bool {
     matches!(id, AIR | WATER | LEAVES | NEEDLES) || is_glass(id) || is_shaped(id)
 }
 
+/// Cells that the light of a fire gets across in pictures without a card for 3D.
+pub const FIRELIGHT: i32 = 9;
+
 #[inline]
 pub fn is_light_source(id: Id) -> bool {
     matches!(id, TORCH | LAMP_ON | MELT | GLOWCAP | CANDLE | LANTERN | LAVA | BOILER_ON | CAMPS..ASHES)
