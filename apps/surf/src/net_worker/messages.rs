@@ -88,6 +88,7 @@ pub(crate) enum FetchRequest {
         url: Url,
         width: u32,
         height: u32,
+        scale_percent: u32,
         /// What the `sandbox` of the element permits.
         runs_scripts: bool,
         saves_files: bool,

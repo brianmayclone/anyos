@@ -1204,17 +1204,14 @@ pub(crate) fn add_iframe_snapshot_from_html(
     runs_scripts: bool,
     generation: u32,
 ) -> bool {
-    {
-        let st = crate::state();
-        if tab_index >= st.tabs.len()
-            || !st.tabs[tab_index].load_state.generation_matches(generation)
-        {
-            return false;
-        }
-    }
+    let scale_percent = {
+        let tab = crate::state().tabs.get(tab_index);
+        let Some(tab) = tab.filter(|t| t.load_state.generation_matches(generation)) else { return false };
+        tab.webview.scale_percent()
+    };
     let Some((pixels, w, h, _frame)) =
         render_iframe_snapshot_pixels(url, body, headers, stylesheets,
-            crate::net_worker::FrameScripts {entries:scripts,modules:Vec::new()}, width, height, runs_scripts)
+            crate::net_worker::FrameScripts {entries:scripts,modules:Vec::new()}, width, height, scale_percent, runs_scripts)
     else {
         return false;
     };
@@ -1259,6 +1256,7 @@ pub(crate) fn render_iframe_snapshot_pixels(
     scripts: crate::net_worker::FrameScripts,
     width: u32,
     height: u32,
+    scale_percent: u32,
     runs_scripts: bool,
 ) -> Option<(Vec<u32>, u32, u32, alloc::boxed::Box<libwebview::WebView>)> {
     let width = width.max(1);
@@ -1272,6 +1270,7 @@ pub(crate) fn render_iframe_snapshot_pixels(
     // would create compositor controls (ScrollView/View/Canvas) from off the
     // UI thread, racing the UI thread's libanyui IPC — the iframe freeze.
     let mut frame = libwebview::WebView::new_child_frame(width, height);
+    frame.resize_scaled(width, height, scale_percent);
     let document_url = crate::ui::format_url(url);
     frame.set_url(&document_url);
     frame.set_html_dom_only(html);

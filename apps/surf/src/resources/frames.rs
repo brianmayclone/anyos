@@ -195,6 +195,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
         }
     }
 
+    let scale_percent = crate::state().tabs[tab_index].webview.scale_percent();
     let mut submitted = 0usize;
     let mut rendered_inline = 0usize;
     for candidate in candidates {
@@ -213,6 +214,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                     url,
                     width: candidate.width,
                     height: candidate.height,
+                    scale_percent,
                     runs_scripts: candidate.runs_scripts,
                     saves_files: candidate.saves_files,
                     generation,

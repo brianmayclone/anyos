@@ -23,6 +23,7 @@ impl WebView {
         if self.viewport_width == w as i32 && self.viewport_height == h && self.scale_percent == scale_percent {
             return;
         }
+        let density_changed = self.scale_percent != scale_percent;
         self.scale_percent = scale_percent;
         self.renderer.set_tile_density(scale_percent);
         self.viewport_width = w as i32;
@@ -44,6 +45,9 @@ impl WebView {
         // If we have a DOM, re-layout (invalidates cached layout tree).
         if self.dom_val.is_some() {
             self.relayout();
+            if density_changed {
+                self.update_child_pixels();
+            }
         } else if !self.headless {
             self.content_view.set_size(w, h.max(1));
             self.color_page(self.base_background);
@@ -64,4 +68,43 @@ fn density_survives_worker_return_at_constant_css_width() {
     assert_eq!(dom.picture_url(image).as_deref(), Some("high.png"));
     page.execute_js(&["console.log(window.devicePixelRatio)".into()]);
     assert_eq!(page.js_console().join("|"), "1|1.5");
+}
+
+#[test]
+fn frame_density_follows_parent_on_attachment_resize_and_worker_return() {
+    fn document(name: &str) -> WebView {
+        let mut view = WebView::new_child_frame(320, 180);
+        view.set_url(&alloc::format!("https://example.test/{name}"));
+        view.set_html_no_js("<body><img src='low.png' srcset='high.png 2x'><iframe width='320' height='180' src='child'></iframe></body>");
+        view.execute_js(&["document.title = 'ready'".into()]);
+        view
+    }
+    fn attach(page: &mut WebView, child: WebView) -> usize {
+        let dom = page.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(dom::Tag::Iframe)).unwrap();
+        assert!(page.complete_frame_navigation(id, "child", "https://example.test/child", alloc::boxed::Box::new(child)));
+        id
+    }
+    let mut parent = document("parent");
+    let mut child = document("child");
+    let nested = attach(&mut child, document("child"));
+    parent.resize_scaled(320, 180, 150);
+    let id = attach(&mut parent, child);
+    for scale in [150, 200, 100] {
+        if scale == 200 {
+            let state = parent.take_js_execution_state().unwrap();
+            parent.resize_scaled(320, 180, scale);
+            parent.finish_js_execution_state(state);
+        } else {
+            parent.resize_scaled(320, 180, scale);
+        }
+        for path in [&[id][..], &[id, nested][..]] {
+            let page = parent.embedded_page(path).unwrap();
+            assert_eq!(page.scale_percent(), scale);
+            let dom = page.dom().unwrap();
+            let image = (0..dom.nodes.len()).find(|&i| dom.tag(i) == Some(dom::Tag::Img)).unwrap();
+            let expected = if scale > 100 { "high.png" } else { "low.png" };
+            assert_eq!(dom.picture_url(image).as_deref(), Some(expected));
+        }
+    }
 }

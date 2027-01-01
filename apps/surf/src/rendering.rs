@@ -46,6 +46,7 @@ pub(crate) fn resize_active_webview_now() {
         if density_changed {
             tab.density_images_pending = true;
             refresh_density_images(index);
+            crate::schedule_js_runtime_timer();
         }
     }
     media::fullscreen::repaint();
