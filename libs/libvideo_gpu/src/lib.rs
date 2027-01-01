@@ -8,6 +8,8 @@ use ash::{khr, vk};
 use core::{ffi::CStr, ptr};
 
 mod images;
+mod input;
+pub mod packet;
 mod session;
 
 #[cfg(test)]
@@ -45,7 +47,7 @@ pub fn probe(report: impl FnMut(Adapter, Profile, Result<u32>)) -> Result<()> {
 }
 
 /// One diagnostic session per adapter and profile. Ok(family) only means
-/// that session and picture allocation succeeded. No frame has been decoded.
+/// that session setup and a synthetic input upload succeeded. No frame has been decoded.
 pub fn inspect(
     entry: &ash::Entry,
     mut report: impl FnMut(Adapter, Profile, Result<u32>),
@@ -214,6 +216,18 @@ unsafe fn check(
     {
         return Err("extent or reference limits");
     }
+    // A single synthetic NAL checks framing and upload only. Never send this
+    // incomplete picture to a decoder. Offset zero meets any valid alignment.
+    if !(1..=packet::MAX_ALIGNMENT).contains(&caps.min_bitstream_buffer_offset_alignment) {
+        return Err("unsupported decode offset alignment");
+    }
+    let sample: &[u8] = if avc {
+        &[2, 0x65, 0x80]
+    } else {
+        &[3, 0x26, 1, 0x80]
+    };
+    let packet =
+        packet::Packet::from_mp4(codec, sample, 1, caps.min_bitstream_buffer_size_alignment)?;
     let header = caps.std_header_version;
     use vk::{ImageUsageFlags as Usage, VideoDecodeCapabilityFlagsKHR as Mode};
     let dst = Usage::VIDEO_DECODE_DST_KHR | Usage::TRANSFER_SRC;
@@ -280,7 +294,7 @@ unsafe fn check(
         .max_dpb_slots(2)
         .max_active_reference_pictures(1)
         .std_header_version(&header);
-    session(instance, card, family, &names, &info, &pictures)?;
+    session(instance, card, family, &names, &info, &pictures, &packet)?;
     Ok(family)
 }
 
@@ -291,6 +305,7 @@ unsafe fn session(
     names: &[&CStr],
     info: &vk::VideoSessionCreateInfoKHR<'_>,
     pictures: &images::Plan<'_>,
+    packet: &packet::Packet,
 ) -> Result<()> {
     let queues = [vk::DeviceQueueCreateInfo::default()
         .queue_family_index(family)
@@ -315,6 +330,13 @@ unsafe fn session(
         c"vkCreateImageView",
         c"vkDestroyImageView",
         c"vkDestroyImage",
+        c"vkCreateBuffer",
+        c"vkDestroyBuffer",
+        c"vkGetBufferMemoryRequirements",
+        c"vkBindBufferMemory",
+        c"vkMapMemory",
+        c"vkFlushMappedMemoryRanges",
+        c"vkUnmapMemory",
     ]
     .iter()
     .any(|n| {
@@ -325,10 +347,10 @@ unsafe fn session(
         Err("missing video session command")
     } else {
         session::Session::open(instance, card, &device, info).and_then(|_session| {
-            pictures.probe(
-                &device,
-                &instance.get_physical_device_memory_properties(card),
-            )
+            let memory = instance.get_physical_device_memory_properties(card);
+            let _images = pictures.allocate(&device, &memory)?;
+            let _input = input::Input::upload(&device, &memory, pictures.profile, packet)?;
+            Ok(())
         })
     };
     device.destroy_device(None);

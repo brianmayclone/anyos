@@ -44,17 +44,20 @@ impl Plan<'_> {
             && limits.sample_counts.contains(vk::SampleCountFlags::TYPE_1)
     }
 
-    pub unsafe fn probe(
+    pub unsafe fn allocate<'d>(
         &self,
-        device: &ash::Device,
+        device: &'d ash::Device,
         memory: &vk::PhysicalDeviceMemoryProperties,
-    ) -> Result<()> {
+    ) -> Result<Pictures<'d>> {
         let _references = self.create(device, memory, self.references, 2)?;
         let _output = self
             .output
             .map(|usage| self.create(device, memory, usage, 1))
             .transpose()?;
-        Ok(())
+        Ok(Pictures {
+            _output,
+            _references,
+        })
     }
 
     unsafe fn create<'d>(
@@ -131,6 +134,11 @@ impl Plan<'_> {
         );
         Ok(picture)
     }
+}
+
+pub(super) struct Pictures<'a> {
+    _output: Option<Picture<'a>>,
+    _references: Picture<'a>,
 }
 
 struct Picture<'a> {

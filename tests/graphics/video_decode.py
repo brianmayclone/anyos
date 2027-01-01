@@ -24,6 +24,7 @@ def run(args, work):
     print("Baseline", commit, flush=True)
     native = build_probe(work, base / "buildsystem/anyelf", HERE / "video_decode/main.rs",
                          "videodecode", libraries=("libvideo_gpu",))
+    check(b"upload=ready" in native.read_bytes(), "Native probe lacks the input upload path")
     windows = work / "video11.exe"
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"
@@ -35,6 +36,8 @@ def run(args, work):
         guest.command("wxe setup")
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
         (args.output / "wxe.log").write_bytes(d3d)
+    check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96" in inventory,
+          "Guest did not verify AVC and HEVC packet layout")
     check(b"VIDEO inventory complete" in inventory, "Native inventory did not finish")
     check(b"VIDEO unavailable" not in inventory and
           b"VIDEO skipped not an integrated or discrete GPU" in inventory,

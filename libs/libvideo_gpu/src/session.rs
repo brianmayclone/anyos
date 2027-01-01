@@ -110,6 +110,15 @@ pub(super) fn memory_type(
     bits: u32,
     size: u64,
 ) -> Option<u32> {
+    memory_type_with_flags(memory, bits, size, vk::MemoryPropertyFlags::empty())
+}
+
+pub(super) fn memory_type_with_flags(
+    memory: &vk::PhysicalDeviceMemoryProperties,
+    bits: u32,
+    size: u64,
+    required: vk::MemoryPropertyFlags,
+) -> Option<u32> {
     use vk::MemoryPropertyFlags as Flags;
     // This probe enables no protected, lazy-image or AMD coherent memory features.
     let excluded = Flags::PROTECTED | Flags::LAZILY_ALLOCATED | Flags::DEVICE_COHERENT_AMD;
@@ -119,6 +128,7 @@ pub(super) fn memory_type(
         .take(memory.memory_type_count as usize)
         .enumerate()
         .filter(|(i, m)| bits & (1u32 << i) != 0 && !m.property_flags.intersects(excluded))
+        .filter(|(_, m)| m.property_flags.contains(required))
         .filter(|(_, m)| {
             m.heap_index < memory.memory_heap_count
                 && memory

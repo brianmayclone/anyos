@@ -187,6 +187,23 @@ bindet ihn und erstellt die Bildansicht. Die Meldung `images=ready`
 belegt nur die Einrichtung. Es gibt noch keinen Dekodierauftrag und
 keine Rücklesung.
 
+Die Eingabeprobe verarbeitet ein bereits aus MP4 entnommenes Paket mit
+NAL-Längenfeldern von einem, zwei oder vier Byte. Sie schreibt die
+Slices mit Annex-B-Startcodes und merkt sich die Position jedes Startcodes
+für [AVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH264PictureInfoKHR.html)
+oder [HEVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH265PictureInfoKHR.html).
+Das Paket darf einschließlich Auffüllung höchstens 16 MiB groß sein und
+bis zu 4096 NAL-Einheiten enthalten. Die Probe prüft Längen und NAL-Köpfe.
+Sie interpretiert keine Slice-Syntax. Sie lehnt eingebettete Parametersätze
+ab, bis die Sitzung entsprechend aktualisiert werden kann.
+
+Der Versuch kopiert synthetische Bytes an Offset null in einen CPU-seitig
+beschreibbaren Vulkan-Eingabepuffer. Die Bereichsgröße berücksichtigt
+die vom Gerät verlangte [Ausrichtung](https://docs.vulkan.org/spec/latest/chapters/videocoding.html).
+Die Probe akzeptiert Werte von 1 bis 4096 Byte, auch 96 Byte. Bei nicht kohärentem Speicher macht
+die Probe die Schreibzugriffe vor dem Aufheben der Abbildung sichtbar.
+Sie reicht keinen dieser Testdatenblöcke zur Decodierung ein.
+
 Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
 den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
 Decoderprofil, die Ausgabeformate und Konfigurationen für 1920 × 1080.
@@ -217,7 +234,7 @@ Auch Zeitstempel, verzögerte Bilder am Dateiende, Springen und Nachladen
 in Surf gehören zum Test. Erst danach soll `libvideo::Decoder` automatisch
 einen geeigneten Hardwarepfad wählen.
 
-Am 1. Januar 2027 bestand das Vulkan-Modell 16 Fälle mit jeweils drei
+Am 1. Januar 2027 bestand das Vulkan-Modell 20 Fälle mit jeweils drei
 Profilen. Es prüft unter anderem die Bindungsindizes 3 und 11, fehlende
 oder unvereinbare Speicheranforderungen, doppelte Indizes, einen Abbruch
 bei der zweiten Zuweisung und einen fehlgeschlagenen Bindungsaufruf.
@@ -225,9 +242,15 @@ Für die Bilder prüft es gemeinsame und getrennte Ausgabe, zu wenige
 Bildebenen, einen Fehler beim Binden des Bildspeichers und den Abbruch
 beim Erstellen der zweiten Bildansicht. Es kontrolliert die Reihenfolge
 der Freigaben auch auf diesen Fehlerpfaden.
+Für die Eingabe prüft es die Aufbereitung im nicht kohärenten Speicher,
+ungültige Ausrichtungen und Fehler beim Abbilden und Synchronisieren.
+Sechs Tests prüfen die Paketaufbereitung und ihre Grenzen.
 Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
 
-Die Standard-VGA-VM auf Basis `5647ae911dbe` meldete Vulkan
+Die Standard-VGA-VM auf Basis `5647ae911dbe` bestätigte in allen drei
+Profilen für je zwei synthetische Slices die Positionen, Bytefolge und
+Nullauffüllung auf 96 Byte. Sie lehnte abgeschnittene Pakete ab.
+Der Vulkan-Lader meldete Vulkan
 1.4.305 auf dem CPU-Gerät `10005:0001`. DXGI kennzeichnete den einzigen
 Adapter als Software- oder Remoteadapter. Beide Proben lehnten die Geräte
 vor dem Erstellen einer Sitzung ab. Die Vulkan-Version gilt nur für das

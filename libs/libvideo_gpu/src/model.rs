@@ -2,6 +2,7 @@
 //! Host-only Vulkan dispatch. No driver, GPU or decoded picture is involved.
 extern crate std;
 mod images;
+mod input;
 use ash::vk::{self, Handle};
 use core::{
     cell::RefCell,
@@ -27,6 +28,10 @@ enum Case {
     Layers,
     ImageBind,
     SecondView,
+    Map,
+    Flush,
+    OffsetAlignment,
+    SizeAlignment,
     Ready,
 }
 
@@ -146,6 +151,7 @@ unsafe extern "system" fn capabilities(
     out: *mut vk::VideoCapabilitiesKHR,
 ) -> vk::Result {
     images::profile(&*profile);
+    input::profile(&*profile);
     let mode = event('C');
     if mode == Case::Caps {
         return vk::Result::ERROR_FEATURE_NOT_PRESENT;
@@ -154,6 +160,9 @@ unsafe extern "system" fn capabilities(
         width: 1920,
         height: 1088,
     };
+    (*out).min_bitstream_buffer_offset_alignment =
+        if mode == Case::OffsetAlignment { 0 } else { 3 };
+    (*out).min_bitstream_buffer_size_alignment = if mode == Case::SizeAlignment { 0 } else { 128 };
     (*out).max_dpb_slots = 2;
     (*out).max_active_reference_pictures = 1;
     let mut node = (*out).p_next.cast::<vk::BaseOutStructure>();
@@ -292,6 +301,10 @@ unsafe extern "system" fn allocate(
     out: *mut vk::DeviceMemory,
 ) -> vk::Result {
     if !(*info).p_next.is_null() {
+        let d = &*(*info).p_next.cast::<vk::MemoryDedicatedAllocateInfo>();
+        if !d.buffer.is_null() {
+            return input::allocate(&*info, out);
+        }
         return images::allocate(&*info, out);
     }
     let handle = match ((*info).allocation_size, (*info).memory_type_index) {
@@ -322,6 +335,7 @@ unsafe extern "system" fn free(_: vk::Device, memory: vk::DeviceMemory, _: Alloc
         6 => 'b',
         17 => 'm',
         18 => 'n',
+        19 => 'j',
         _ => '!',
     });
 }
@@ -386,6 +400,13 @@ unsafe extern "system" fn proc(_: vk::Instance, name: *const c_char) -> vk::PFN_
         b"vkCreateImageView" => images::view as *const (),
         b"vkDestroyImageView" => images::drop_view as *const (),
         b"vkDestroyImage" => images::drop_image as *const (),
+        b"vkCreateBuffer" => input::create as *const (),
+        b"vkGetBufferMemoryRequirements" => input::requirements as *const (),
+        b"vkBindBufferMemory" => input::bind as *const (),
+        b"vkMapMemory" => input::map as *const (),
+        b"vkFlushMappedMemoryRanges" => input::flush as *const (),
+        b"vkUnmapMemory" => input::unmap as *const (),
+        b"vkDestroyBuffer" => input::destroy as *const (),
         b"vkCreateDevice" => device as *const (),
         b"vkGetDeviceProcAddr" => device_proc as *const (),
         b"vkDestroyDevice" => drop_device as *const (),
@@ -416,6 +437,10 @@ fn discovery_and_release() {
         Case::Layers,
         Case::ImageBind,
         Case::SecondView,
+        Case::Map,
+        Case::Flush,
+        Case::OffsetAlignment,
+        Case::SizeAlignment,
         Case::Ready,
     ] {
         STATE.with(|s| *s.borrow_mut() = (case, String::new()));
@@ -444,19 +469,22 @@ fn discovery_and_release() {
         // Destroy the session (s) before freeing memory (b/a) and device (d).
         // H/M/T/V create, allocate, bind and view the DPB. O/N/U/W do
         // the same for separate output. Lowercase records destruction.
+        // Y/J/Z create, allocate and bind the input. K/f/k map, flush and unmap.
         let resources: String = events
             .chars()
-            .filter(|c| "IiDdSsRABXLab!HMTVvhmONUWwon".contains(*c))
+            .filter(|c| "IiDdSsRABXLab!HMTVvhmONUWwonYJZKfkyj".contains(*c))
             .collect();
         let per_profile = match case {
-            Case::Ready => "DSRRABL HMTV vhm sbad",
-            Case::Distinct => "DSRRABL HMTV ONUW won vhm sbad",
+            Case::Ready => "DSRRABL HMTV YJZKfkyj vhm sbad",
+            Case::Map => "DSRRABL HMTV YJZKyj vhm sbad",
+            Case::Flush => "DSRRABL HMTV YJZKfkyj vhm sbad",
+            Case::Distinct => "DSRRABL HMTV ONUW YJZKfkyj won vhm sbad",
             Case::SecondView => "DSRRABL HMTV ONUW on vhm sbad",
             Case::ImageBind => "DSRRABL HMT hm sbad",
             Case::Bind => "DSRRABLsbad",
             Case::Allocate => "DSRRAXsad",
             Case::Duplicate | Case::Incompatible => "DSRRsd",
-            Case::Empty => "DSR HMTV vhm sd",
+            Case::Empty => "DSR HMTV YJZKfkyj vhm sd",
             Case::Session => "DSd",
             _ => "",
         };
@@ -466,6 +494,9 @@ fn discovery_and_release() {
             Case::Cpu | Case::Extension | Case::Queue => assert!(!events.contains('C')),
             Case::Caps => assert!(events.contains('C') && !events.contains('F')),
             Case::Format => assert!(events.contains('F')),
+            Case::OffsetAlignment | Case::SizeAlignment => {
+                assert_eq!(events.matches('C').count(), 3)
+            }
             Case::Layers => assert_eq!(events.matches('G').count(), 3),
             _ => {}
         }

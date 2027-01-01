@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: MIT
+//! Convert one length-prefixed MP4 access unit to a Vulkan Video source range.
+//! This checks framing and NAL headers only. Picture boundaries, slice syntax
+//! and the matching parameter sets are the responsibility of the caller.
+use super::{Profile, Result};
+use alloc::vec::Vec;
+
+// Per-picture resource limits, including skipped NALs and final padding.
+const MAX_BYTES: usize = 16 << 20;
+const MAX_NALS: usize = 4096;
+// Vulkan Video H.264 and H.265 profile limits. VUIDs 07138/07139
+// require multiples of the reported alignments, including non-powers of two.
+pub(super) const MAX_ALIGNMENT: u64 = 4096;
+const START: [u8; 4] = [0, 0, 0, 1];
+
+#[derive(Debug)]
+pub struct Packet {
+    /// Annex B slices followed by zeroes up to the device's size alignment.
+    pub bytes: Vec<u8>,
+    /// Byte offset of each four-byte start code, relative to this packet.
+    pub offsets: Vec<u32>,
+    /// Number of bytes before adding the final padding.
+    pub payload_len: usize,
+}
+
+impl Packet {
+    /// `length_size` is the actual width in bytes, not lengthSizeMinusOne.
+    /// Inline parameter sets need a session update and must not be discarded.
+    pub fn from_mp4(
+        profile: Profile,
+        sample: &[u8],
+        length_size: usize,
+        alignment: u64,
+    ) -> Result<Self> {
+        if !matches!(length_size, 1 | 2 | 4) {
+            return Err("unsupported MP4 NAL length width");
+        }
+        if !(1..=MAX_ALIGNMENT).contains(&alignment) {
+            return Err("invalid video bitstream size alignment");
+        }
+        if sample.len() > MAX_BYTES {
+            return Err("video sample too large");
+        }
+
+        // Validate before allocating. Each run sees the same immutable sample.
+        // At most MAX_BYTES + 4 * MAX_NALS fits even on a 32-bit target.
+        let mut payload_len = 0usize;
+        let mut count = 0usize;
+        slices(profile, sample, length_size, |nal| {
+            payload_len += START.len() + nal.len();
+            count += 1;
+        })?;
+        if count == 0 {
+            return Err("no video slices");
+        }
+        let padded = payload_len.next_multiple_of(alignment as usize);
+        if padded > MAX_BYTES {
+            return Err("video packet too large");
+        }
+        let mut bytes = Vec::new();
+        let mut offsets = Vec::new();
+        bytes
+            .try_reserve_exact(padded)
+            .map_err(|_| "video packet allocation failed")?;
+        offsets
+            .try_reserve_exact(count)
+            .map_err(|_| "video offsets allocation failed")?;
+        slices(profile, sample, length_size, |nal| {
+            offsets.push(bytes.len() as u32);
+            bytes.extend_from_slice(&START);
+            bytes.extend_from_slice(nal);
+        })?;
+        bytes.resize(padded, 0);
+        Ok(Self {
+            bytes,
+            offsets,
+            payload_len,
+        })
+    }
+}
+
+fn slices(
+    profile: Profile,
+    mut sample: &[u8],
+    width: usize,
+    mut visit: impl FnMut(&[u8]),
+) -> Result<()> {
+    for _ in 0..MAX_NALS {
+        if sample.is_empty() {
+            break;
+        }
+        let (size, rest) = sample
+            .split_at_checked(width)
+            .ok_or("truncated MP4 NAL length")?;
+        let len = size.iter().fold(0usize, |n, &b| (n << 8) | b as usize);
+        let (nal, tail) = rest.split_at_checked(len).ok_or("truncated MP4 NAL")?;
+        sample = tail;
+        if is_slice(profile, nal)? {
+            visit(nal);
+        }
+    }
+    if !sample.is_empty() {
+        return Err("too many video NAL units");
+    }
+    Ok(())
+}
+
+fn is_slice(profile: Profile, nal: &[u8]) -> Result<bool> {
+    let first = *nal.first().ok_or("empty video NAL")?;
+    if first & 0x80 != 0 {
+        return Err("forbidden video NAL bit");
+    }
+    if profile == Profile::AvcHigh {
+        if nal.len() < 2 {
+            return Err("missing AVC NAL payload");
+        }
+        let reference = first & 0x60 != 0;
+        return match first & 31 {
+            1 => Ok(true),
+            5 if reference => Ok(true), // IDR
+            7 | 8 | 13 | 15 => Err("inline AVC parameter set"),
+            6 | 9 | 12 if !reference => Ok(false), // SEI, AUD, filler
+            _ => Err("invalid or unsupported AVC NAL"),
+        };
+    }
+
+    if nal.len() < 3 {
+        return Err("truncated HEVC NAL");
+    }
+    if first & 1 != 0 || nal[1] & 0xf8 != 0 {
+        return Err("unsupported HEVC layer");
+    }
+    let kind = first >> 1;
+    let temporal_plus_one = nal[1] & 7;
+    if temporal_plus_one == 0
+        || ((16..=21).contains(&kind) && temporal_plus_one != 1)
+        || ((2..=5).contains(&kind) && temporal_plus_one == 1)
+    {
+        return Err("invalid HEVC temporal ID");
+    }
+    match kind {
+        0..=9 | 16..=21 => Ok(true),
+        32..=34 => Err("inline HEVC parameter set"),
+        35 | 38..=40 => Ok(false), // AUD, filler, prefix/suffix SEI
+        _ => Err("unsupported HEVC NAL"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Packet, Profile::*, MAX_ALIGNMENT, MAX_BYTES, MAX_NALS};
+    use alloc::vec;
+
+    #[test]
+    fn avc_keeps_slice_bytes_and_pads_once() {
+        // AUD, IDR, SEI, non-IDR and filler. Preserve emulation prevention.
+        let sample = [
+            2, 9, 0x10, 5, 0x65, 0, 0, 3, 1, 2, 6, 0x80, 2, 0x41, 0x80, 2, 12, 0x80,
+        ];
+        let packet = Packet::from_mp4(AvcHigh, &sample, 1, 128).unwrap();
+        assert_eq!(packet.offsets, [0, 9]);
+        assert_eq!(packet.payload_len, 15);
+        assert_eq!(
+            &packet.bytes[..15],
+            &[0, 0, 0, 1, 0x65, 0, 0, 3, 1, 0, 0, 0, 1, 0x41, 0x80]
+        );
+        assert_eq!(packet.bytes.len(), 128);
+        assert!(packet.bytes[15..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn hevc_both_profiles_and_widths() {
+        for profile in [HevcMain, HevcMain10] {
+            for width in [2, 4] {
+                let mut sample = vec![];
+                for kind in [35, 39, 19, 19, 40, 38] {
+                    sample.extend_from_slice(&4u32.to_be_bytes()[4 - width..]);
+                    sample.extend_from_slice(&[kind << 1, 1, 0x80, 0x55]);
+                }
+                let packet = Packet::from_mp4(profile, &sample, width, 16).unwrap();
+                assert_eq!(packet.offsets, [0, 8]);
+                assert_eq!(packet.bytes.len(), 16);
+                assert_eq!(packet.payload_len, 16);
+                assert_eq!(&packet.bytes[..8], &[0, 0, 0, 1, 38, 1, 0x80, 0x55]);
+            }
+        }
+    }
+
+    #[test]
+    fn length_fields_are_big_endian_and_bounded() {
+        let mut sample = vec![1, 0, 0x61];
+        sample.resize(258, 0x80);
+        assert_eq!(
+            Packet::from_mp4(AvcHigh, &sample, 2, 1)
+                .unwrap()
+                .payload_len,
+            260
+        );
+        for (sample, width) in [
+            (&[][..], 1),
+            (&[0], 1),
+            (&[0], 2),
+            (&[0, 0, 0], 4),
+            (&[0xff; 4], 4),
+            (&[2, 0x61], 1),
+            (&[2, 0x61, 0x80, 1], 1),
+            (&[2, 9, 0x80], 1),
+        ] {
+            assert!(Packet::from_mp4(AvcHigh, sample, width, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn bad_headers_and_inline_parameter_sets_fail_the_whole_sample() {
+        for header in [0x81, 0x05, 0x67, 0x68, 0x6d, 0x6f, 0x46, 0x62, 0x74] {
+            let sample = [2, 0x65, 0x80, 2, header, 0x80];
+            assert!(Packet::from_mp4(AvcHigh, &sample, 1, 1).is_err());
+        }
+        assert!(Packet::from_mp4(AvcHigh, &[1, 0x61], 1, 1).is_err());
+        assert!(Packet::from_mp4(HevcMain, &[2, 38, 1], 1, 1).is_err());
+        for (a, b) in [
+            (0x80, 1),
+            (39, 1),
+            (38, 9),
+            (38, 0),
+            (38, 2),
+            (4, 1),
+            (64, 1),
+            (66, 1),
+            (68, 1),
+            (44, 1),
+        ] {
+            let sample = [3, 38, 1, 0x80, 3, a, b, 0x80];
+            assert!(Packet::from_mp4(HevcMain10, &sample, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn ranges_follow_device_multiples() {
+        let sample = [3, 0x26, 1, 0x80];
+        for (alignment, expected) in [(1, 7), (3, 9), (96, 96), (4096, 4096)] {
+            let packet = Packet::from_mp4(HevcMain, &sample, 1, alignment).unwrap();
+            assert_eq!(packet.payload_len, 7);
+            assert_eq!(packet.bytes.len(), expected);
+            assert!(packet.bytes[7..].iter().all(|&b| b == 0));
+        }
+    }
+
+    #[test]
+    fn reject_excessive_sizes_and_work() {
+        let sample = [2, 0x61, 0x80];
+        for width in [0, 3, 5, usize::MAX] {
+            assert!(Packet::from_mp4(AvcHigh, &sample, width, 1).is_err());
+        }
+        for alignment in [0, MAX_ALIGNMENT + 1, u64::MAX] {
+            assert!(Packet::from_mp4(AvcHigh, &sample, 1, alignment).is_err());
+        }
+        let mut many = [2, 9, 0x80].repeat(MAX_NALS);
+        many.extend_from_slice(&sample);
+        assert!(Packet::from_mp4(AvcHigh, &many, 1, 1).is_err());
+        let big = vec![0u8; MAX_BYTES + 1];
+        assert_eq!(
+            Packet::from_mp4(AvcHigh, &big, 4, 1).unwrap_err(),
+            "video sample too large"
+        );
+    }
+}
