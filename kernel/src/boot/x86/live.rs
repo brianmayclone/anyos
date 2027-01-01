@@ -53,14 +53,25 @@ pub(super) fn mount(stick: Option<&BlockDevice>, save: bool) -> bool {
 
 /// The system with the changes of earlier sessions, or why it has to do without
 fn saved(volume: &Arc<Volume>, stick: Option<&BlockDevice>, iso_blocks: u32) -> Result<Live, &'static str> {
-    let place = stick
-        .and_then(|dev| Some((dev.disk_id, place::on_stick(dev)?)))
-        .or_else(|| place::in_file(stick.map(|dev| dev.disk_id)))
-        .or_else(|| {
-            let dev = stick?;
-            Some((dev.disk_id, place::prepare_stick(dev, iso_blocks.checked_mul(4)?)?))
-        });
-    let (disk, extents) = place.ok_or("nowhere")?;
+    // The ISO signature identifies a readable source, not a writable stick.
+    // Keep optical, internal and uncertain boots in RAM. Never substitute
+    // an unrelated disk or recapture a recycled disk number for writes.
+    let dev = stick.ok_or("memory")?;
+    let disk = volume.source_disk().ok_or("memory")?;
+    let current = blockdev::get_device(dev.id).ok_or("memory")?;
+    if dev.transport != blockdev::Transport::Usb || current.transport != blockdev::Transport::Usb
+        || dev.partition.is_some() || current.partition.is_some()
+        || dev.start_lba != 0 || current.start_lba != 0
+        || dev.size_sectors == 0 || current.size_sectors != dev.size_sectors
+        || current.disk_id != dev.disk_id || disk.current_disk() != Some(dev.disk_id)
+        || !blockdev::is_removable(dev.disk_id)
+        || crate::drivers::usb::storage::optical_drives().iter().any(|&(id, _)| id == dev.disk_id)
+    {
+        return Err("memory");
+    }
+    let extents = place::on_stick(dev)
+        .or_else(|| place::prepare_stick(dev, disk, iso_blocks.checked_mul(4)?))
+        .ok_or("nowhere")?;
     Live::saved(Arc::clone(volume), disk, extents).map_err(|e| {
         serial_println!("  Live system: saved data cannot be used ({:?})", e);
         match e {

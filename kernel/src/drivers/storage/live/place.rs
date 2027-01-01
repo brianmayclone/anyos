@@ -37,8 +37,7 @@ fn unused(mbr: &[u8], image: u32, disk: u64) -> Option<(u32, u32)> {
 }
 
 /// Use the part of the stick behind the image, `image` sectors long.
-pub(crate) fn prepare_stick(dev: &BlockDevice, image: u32) -> Option<Vec<Extent>> {
-    let disk = Attachment::capture(dev.disk_id);
+pub(crate) fn prepare_stick(dev: &BlockDevice, disk: Attachment, image: u32) -> Option<Vec<Extent>> {
     let mut mbr = [0; 512];
     if !dev.read_sector(0, &mut mbr) {
         return None;

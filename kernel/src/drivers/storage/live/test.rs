@@ -115,7 +115,7 @@ impl Model {
 fn open(blocks: u32) -> Result<Live, StoreError> {
     // In two pieces, the first one ends inside of the map.
     let extents = vec![Extent { lba: LBA, blocks: 5 }, Extent { lba: LBA + 5000, blocks: blocks - 5 }];
-    Live::saved(volume(), DISK, extents)
+    Live::saved(volume(), Attachment::capture(DISK), extents)
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -209,5 +209,5 @@ fn saved(ctx: &mut TestContext) {
     other[8..12].copy_from_slice(&sum.to_le_bytes());
     let other = Arc::new(Volume::parse(Medium::Test(medium), &other, 5000).unwrap());
     let extents = vec![Extent { lba: LBA, blocks: 5 }, Extent { lba: LBA + 5000, blocks: MIN_STORE_BLOCKS - 5 }];
-    ctx.expect_true(matches!(Live::saved(other, DISK, extents), Err(StoreError::Foreign)), "another version");
+    ctx.expect_true(matches!(Live::saved(other, Attachment::capture(DISK), extents), Err(StoreError::Foreign)), "another version");
 }

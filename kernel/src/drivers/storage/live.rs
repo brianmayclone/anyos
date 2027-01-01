@@ -140,6 +140,14 @@ impl Medium {
 }
 
 impl Volume {
+    /// Keep the attachment used to read the live volume through persistence setup.
+    pub(crate) fn source_disk(&self) -> Option<Attachment> {
+        match self.medium {
+            Medium::Disk(disk) => Some(disk),
+            _ => None,
+        }
+    }
+
     /// Read the description. None if the medium is only an installer.
     pub(crate) fn find(iso: &Iso9660Fs, disk: Option<u8>) -> Option<Self> {
         let medium = match (iso.drive(), disk) {
@@ -430,7 +438,7 @@ impl Live {
 
     /// Changes go to this place on a disk, and those of an earlier session are
     /// there.
-    pub(crate) fn saved(volume: Arc<Volume>, disk: u8, extents: Vec<Extent>) -> Result<Self, StoreError> {
+    pub(crate) fn saved(volume: Arc<Volume>, disk: Attachment, extents: Vec<Extent>) -> Result<Self, StoreError> {
         let blocks = Saved::blocks(&extents);
         if blocks < MIN_STORE_BLOCKS || extents[0].blocks == 0 {
             return Err(StoreError::TooSmall);
@@ -441,7 +449,6 @@ impl Live {
             slots -= 1;
         }
         let map_blocks = slots.div_ceil(ENTRIES * SECTORS);
-        let disk = Attachment::capture(disk);
         let mut saved = Saved {
             disk,
             extents,
