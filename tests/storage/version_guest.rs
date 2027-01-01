@@ -127,7 +127,7 @@ fn full() {
     let mut writer = File::create(&fill).unwrap();
     // Versions have to go for the last part only. What takes long before that
     // is the disk or the host.
-    let shortage = pinned[0] - pinned[1] - 512 * MIB as i64;
+    let shortage = pinned[0] - pinned[1] - 1280 * MIB as i64;
     let (mut written, mut longest) = (0i64, [(0, 0i64); 2]);
     for block in [4 * MIB, 4096] {
         let data = content(70, 1, block);

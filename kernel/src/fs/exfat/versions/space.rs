@@ -4,6 +4,8 @@
 use super::{ExFatFs, FsError};
 
 const BATCH_BYTES: u64 = 256 << 20;
+/// Versions that a writer removes for later ones. Each is a change of a folder.
+const BATCH: u32 = 1024;
 
 impl ExFatFs {
     /// Keep the common case independent of the version index. Use u64 here
@@ -41,10 +43,12 @@ impl ExFatFs {
         while u64::from(self.free_clusters) < needed {
             let target = needed.max(u64::from(self.free_clusters) + batch);
             let before = self.free_clusters;
-            while u64::from(self.free_clusters) < target {
+            let mut removed = 0;
+            while u64::from(self.free_clusters) < if removed < BATCH { target } else { needed } {
                 if !self.reclaim_oldest()? {
                     break;
                 }
+                removed += 1;
             }
             if self.free_clusters == before {
                 return Err(FsError::NoSpace);
@@ -59,12 +63,15 @@ impl ExFatFs {
     }
 }
 
-/// Round up to whole clusters, including when a cluster exceeds one percent.
+/// What stays really free: 3 %, in whole clusters. A fast writer takes hundreds
+/// of megabytes until the next pass of the writeback has given more back, and
+/// would have to wait for that pass.
 fn reserve_clusters(total: u32, cluster_size: u32) -> u32 {
     let size = u64::from(cluster_size);
     let bytes = (u64::from(total) * size)
+        .saturating_mul(3)
         .div_ceil(100)
-        .clamp(64 << 20, 2 << 30);
+        .clamp(64 << 20, 4 << 30);
     bytes.div_ceil(size).min(u64::from(total)) as u32
 }
 
@@ -87,7 +94,7 @@ impl ExFatFs {
     /// Pending removals already count towards the target. Their bitmap bits
     /// stay set until release_freed observes a durable pass.
     pub(crate) fn replenish_version_reserve(&mut self) {
-        const STEPS: usize = 8;
+        const STEPS: usize = 64;
         if !self.versions.enabled || self.versions.busy || self.versions.clusters() == 0 {
             return;
         }
@@ -108,8 +115,8 @@ fn reserve_limits_and_rounding() {
     const MIB: u32 = 1 << 20;
     assert_eq!(reserve_clusters(256, 4096), 256);
     assert_eq!(reserve_clusters(1024, MIB), 64);
-    assert_eq!(reserve_clusters(10_000, MIB), 100);
-    assert_eq!(reserve_clusters(10_001, MIB), 101);
-    assert_eq!(reserve_clusters(300_000, MIB), 2048);
-    assert_eq!(reserve_clusters(u32::MAX, 512), (2 << 30) / 512);
+    assert_eq!(reserve_clusters(10_000, MIB), 300);
+    assert_eq!(reserve_clusters(10_001, MIB), 301);
+    assert_eq!(reserve_clusters(300_000, MIB), 4096);
+    assert_eq!(reserve_clusters(u32::MAX, 512), 8 << 20);
 }

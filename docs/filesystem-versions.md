@@ -68,9 +68,9 @@ clusters that can be reclaimed**, so every layer shows versions as free space. T
 
 - `alloc_cluster`, `alloc_clusters` and `truncate_open_file_to` ask `ensure_free(n)` before they look at `free_clusters`, and a write asks for all it needs at once, so one that cannot fit costs no version. It runs under the volume lock that the caller holds, takes no other lock of the VFS and
   never allocates itself (the store drops a version rather than reclaim for it).
-- It removes the oldest versions first, beginning with the user whose versions take the most, so nobody can push out those of others. It works in batches of what is missing, at least 256 MiB, then one `make_room`, and looks at the real number again until it is enough or nothing is left. Clusters are given out only
+- It removes the oldest versions first, beginning with the user whose versions take the most, so nobody can push out those of others. It works in batches of what is missing, at least 256 MiB but no more than 1024 versions beyond the need, then one `make_room`, and looks at the real number again until it is enough or nothing is left. Clusters are given out only
   after the medium has forgotten the entry. Only then `NoSpace`.
-- A background step keeps 1 % (64 MiB to 2 GiB) really free, so a writer rarely waits for that flush.
+- A background step keeps 3 % (64 MiB to 4 GiB) really free, so a writer rarely waits for that flush.
 - A removed version leaves the reclaimable number before `free_when_forgotten` adds it to `free_clusters`. `make_room` itself removes no versions.
 - Not reclaimable and not reported as free: update copies, and versions that are open.
 

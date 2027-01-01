@@ -189,11 +189,11 @@ fn reserve_waits_for_close_and_regular_writeback() {
 }
 
 #[test]
-fn reserve_removes_at_most_eight_versions_per_step() {
-    let (id, mut fs) = new_volume(256, 122);
+fn reserve_removes_a_limited_number_of_versions_per_step() {
+    let (id, mut fs) = new_volume(1000, 122);
     let root = fs.root_cluster;
     create(&mut fs, root, "a", &content(3, 0), 5);
-    for number in 1..=10 {
+    for number in 1..=66 {
         wait(100);
         save_by_rename(&mut fs, root, "a", &content(3, number), 5);
     }
@@ -202,10 +202,10 @@ fn reserve_removes_at_most_eight_versions_per_step() {
     create(&mut fs, root, "fill", &vec![0x55; fill], 5);
     settle(&mut fs);
     assert_eq!(fs.count_free_clusters(), 0);
-    assert_eq!(fs.versions.index.len(), 10);
+    assert_eq!(fs.versions.index.len(), 66);
     let advertised = fs.fs_stats().1;
     fs.replenish_version_reserve();
-    assert_eq!(versions(&fs, root, "a").unwrap(), [(3, 8), (3, 9)]);
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(3, 64), (3, 65)]);
     assert_eq!(fs.fs_stats().1, advertised);
     settle(&mut fs);
     fs.replenish_version_reserve();
@@ -243,5 +243,30 @@ fn reserve_stops_at_target_even_before_the_pass_is_durable() {
     settle(&mut fs);
     assert_eq!(fs.count_free_clusters(), TARGET);
     assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
+
+/// A single write needs room, and only very small versions can give it.
+#[test]
+fn many_small_versions_do_not_go_all_at_once() {
+    let (id, mut fs) = new_volume(9000, 125);
+    let root = fs.root_cluster;
+    let folder = fs.create_dir(root, "small").unwrap();
+    for file in 0..1500 { create(&mut fs, folder, &format!("f{file}"), &[1; 4096], 5); }
+    settle(&mut fs);
+    wait(1000);
+    for file in 0..1500 {
+        save_in_place(&mut fs, folder, &format!("f{file}"), &[2; 4096]);
+        if file % 100 == 99 { settle(&mut fs); }
+    }
+    assert_eq!(fs.versions.index.len(), 1500);
+    let fill = fs.free_clusters as usize * 4096;
+    create(&mut fs, root, "fill", &vec![0x55; fill], 5);
+    settle(&mut fs);
+    let left = fs.versions.index.len();
+    fs.alloc_cluster().unwrap();
+    assert_eq!(fs.versions.index.len(), left - 1024);
+    fs.alloc_clusters(1200).unwrap();
+    assert!(fs.free_or_versions() < left as u64);
     host_disk::detach(id);
 }
