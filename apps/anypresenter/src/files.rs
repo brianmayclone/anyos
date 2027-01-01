@@ -295,6 +295,10 @@ fn pdf(range: Option<(u32, u32)>) -> Option<Vec<u8>> {
 
 pub fn export() {
     let Some(path) = ask_path(("PDF", "pdf")) else { return };
+    // Under another ending it could take the place of the presentation itself.
+    if ending(&path) != "pdf" {
+        return complain(t("The name of a PDF file must end with .pdf."));
+    }
     let Some(data) = pdf(None) else {
         return complain(t("All slides are skipped. Show at least one again first."));
     };

@@ -10391,5 +10391,6 @@
   "Special formatting and embedded objects": "Mises en forme spéciales et objets incorporés",
   "Custom list numbering": "Numérotation de liste personnalisée",
   "Presentation settings and metadata": "Réglages et informations de la présentation",
-  "Slide effects and extensions": "Effets et extensions des diapositives"
+  "Slide effects and extensions": "Effets et extensions des diapositives",
+  "The name of a PDF file must end with .pdf.": "Le nom d’un fichier PDF doit se terminer par .pdf."
 }
