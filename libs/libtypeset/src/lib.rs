@@ -10,14 +10,16 @@ mod fonts;
 mod pdf;
 mod pictures;
 mod screen;
+#[cfg(feature = "slides")]
+pub mod slides;
 
 pub use fonts::{Family, Fonts, System};
 pub use pdf::pdf;
 pub use pictures::{Bitmap, Pictures};
 pub use screen::Screen;
 
-use libdocument::layout::{Rect, Run};
-use libdocument::{Colour, Length, Look, Underline};
+use libdocument::layout::Run;
+use libdocument::Colour;
 
 const LINK: u32 = 0x0B57D0;
 

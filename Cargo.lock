@@ -2869,6 +2869,7 @@ dependencies = [
  "libdocument",
  "libfont_client",
  "libpdfwrite",
+ "libslides",
 ]
 
 [[package]]
