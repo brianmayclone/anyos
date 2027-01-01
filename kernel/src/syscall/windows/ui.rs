@@ -51,6 +51,8 @@ pub(super) use classes::Class;
 pub(super) use dialogs::dialog_owner;
 pub(super) use dialogs::dialog;
 pub(super) use helper_windows::HelperWindow;
+#[cfg(feature = "kunit")]
+pub(crate) use helper_windows::Taken;
 
 #[derive(Default, Copy, Clone)]
 pub(super) struct WindowState {

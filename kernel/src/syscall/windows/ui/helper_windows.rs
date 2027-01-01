@@ -23,13 +23,62 @@ pub(super) fn helper_mut(windows: &mut [Option<HelperWindow>], handle: u64) -> O
     windows.iter_mut().flatten().find(|w| w.handle == handle)
 }
 
+/// Of these one account gets a part only, so that it cannot take them all.
+const ACCOUNT_HANDLES: usize = 0x4000;
+
+/// Which handles are in use, one bit each. Made anew for every window from the
+/// windows themselves, so nothing has to be given back when they end.
+pub(crate) struct Taken(Vec<u64>);
+
+impl Taken {
+    const WORDS: usize = HELPER_HANDLES as usize / 64;
+
+    pub(crate) fn new() -> Option<Self> {
+        let mut words = Vec::new();
+        words.try_reserve_exact(Self::WORDS).ok()?;
+        words.resize(Self::WORDS, 0);
+        Some(Self(words))
+    }
+
+    pub(crate) fn mark(&mut self, number: u32) {
+        let number = number % HELPER_HANDLES;
+        self.0[number as usize / 64] |= 1 << (number % 64);
+    }
+
+    /// The first free number from `start` on, around the end. Looks at each
+    /// word once, and at the first one twice.
+    pub(crate) fn free_from(&self, start: u32) -> Option<u32> {
+        let start = start % HELPER_HANDLES;
+        let (first, later) = (start as usize / 64, !0u64 << (start % 64));
+        (0..=Self::WORDS).find_map(|i| {
+            let word = (first + i) % Self::WORDS;
+            let wanted = if i == 0 { later } else if i == Self::WORDS { !later } else { !0 };
+            let free = !self.0[word] & wanted;
+            (free != 0).then(|| word as u32 * 64 + free.trailing_zeros())
+        })
+    }
+}
+
 /// Programs hand these handles to each other, so no two processes have the
-/// same one. A handle comes back only after all others were used.
-fn new_handle(table: &[WxeProcessState]) -> Option<u64> {
+/// same one. A handle comes back only after the others were used.
+fn new_handle(table: &[WxeProcessState], pd: u64, mut taken: Taken) -> Option<u64> {
     static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    (0..HELPER_HANDLES)
-        .map(|_| HELPER_BASE + (NEXT.fetch_add(1, Ordering::Relaxed) % HELPER_HANDLES) as u64)
-        .find(|handle| !table.iter().any(|p| helper(&p.helper_windows, *handle).is_some()))
+    let account = |p: &WxeProcessState| p.identity.map(|(_, uid)| uid);
+    let own = account(table.iter().find(|p| p.pd == pd)?);
+    let mut count = 0;
+    for process in table {
+        let mine = account(process) == own;
+        for window in process.helper_windows.iter().flatten() {
+            taken.mark((window.handle - HELPER_BASE) as u32);
+            count += mine as usize;
+        }
+    }
+    if count >= ACCOUNT_HANDLES {
+        return None;
+    }
+    let number = taken.free_from(NEXT.load(Ordering::Relaxed))?;
+    NEXT.store(number + 1, Ordering::Relaxed);
+    Some(HELPER_BASE + number as u64)
 }
 
 #[derive(Clone, Copy)]
@@ -48,8 +97,9 @@ pub(in crate::syscall::windows) struct HelperWindow {
 
 pub(super) fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], popup: bool, caption: String) -> Option<u64> {
     let owner = scheduler::current_tid();
+    let taken = Taken::new()?;
     let mut table = WXE_PROCESSES.lock();
-    let handle = new_handle(&table)?;
+    let handle = new_handle(&table, pd, taken)?;
     let process = table.iter_mut().find(|p| p.pd == pd)?;
     let slots = &mut process.helper_windows;
     let index = slots.iter().position(Option::is_none).unwrap_or(slots.len());

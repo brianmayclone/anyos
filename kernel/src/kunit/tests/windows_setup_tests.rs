@@ -20,6 +20,8 @@ pub static SUITE: TestSuite = TestSuite {
         #[cfg(target_arch = "x86_64")]
         TestCase { name: "windows_of_asker", run: windows_of_asker },
         #[cfg(target_arch = "x86_64")]
+        TestCase { name: "helper_handles", run: helper_handles },
+        #[cfg(target_arch = "x86_64")]
         TestCase { name: "execution_level", run: execution_level },
     ],
 };
@@ -95,6 +97,24 @@ fn windows_of_asker(ctx: &mut TestContext) {
     ctx.expect_true(!reached(1001, UID, 1000), "not to another user");
     ctx.expect_true(!reached(1000, UID, 0) && !reached(0, UID, 0), "not without an approval");
     ctx.expect_true(!reached(UID, 1000, 0), "and nobody talks to the setup");
+}
+
+/// Handles of windows without pixels, also when all are in use.
+#[cfg(target_arch = "x86_64")]
+fn helper_handles(ctx: &mut TestContext) {
+    use crate::syscall::windows::HelperHandles;
+    let Some(mut taken) = HelperHandles::new() else { return ctx.expect_true(false, "memory for the map") };
+    ctx.expect_true(taken.free_from(0) == Some(0) && taken.free_from(70) == Some(70), "the next one while it is free");
+    (70..200).for_each(|n| taken.mark(n));
+    ctx.expect_true(taken.free_from(70) == Some(200), "past those in use");
+    ctx.expect_true(taken.free_from(0x1_0000) == Some(0), "from the start again after the last one");
+    (0..0x1_0000).filter(|n| *n != 65).for_each(|n| taken.mark(n));
+    ctx.expect_true([0, 64, 65, 66, 127, 0xffff].iter().all(|n| taken.free_from(*n) == Some(65)), "the only free one from everywhere");
+    taken.mark(65);
+    let begin = crate::syscall::handlers::sys_uptime_ms();
+    ctx.expect_true((0..1000).all(|n| taken.free_from(n * 61).is_none()), "none when all are in use");
+    let took = crate::syscall::handlers::sys_uptime_ms().wrapping_sub(begin);
+    ctx.expect_true(took < 1000, "1000 searches of a full map in less than a second");
 }
 
 #[cfg(target_arch = "x86_64")]
