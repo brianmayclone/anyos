@@ -75,6 +75,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - VLC for macOS shows H.264 films correctly from the start. Before, the picture was grey and distorted for the first seconds (#3115).
 - The menus of VLC for macOS no longer end in an error while a film plays (#3116).
 - Visual Studio Code for macOS no longer loses its graphics process three times at every start. Metal functions can now read a picture with several samples for each pixel while they draw into it (#3052).
+- Visual Studio Code and other Mac programs of several processes no longer fill the memory with pieces that they had given back (#3052).
 - Mac programs that draw with Metal no longer crash when the memory is almost full. They are told that there is none (#3052).
 - Icons in DBeaver have the right size, their small buttons are no longer blue squares, and texts that were black on dark grey are readable. (#3100)
 - Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).

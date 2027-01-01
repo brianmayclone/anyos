@@ -191,8 +191,10 @@ pub fn try_hold_metal() -> Option<crate::sys::fork::Held> {
     unsafe { mxe_metal_forks() }.then(|| Box::new(Leaving(())) as _)
 }
 /// The program gives this memory back, or puts other memory in its place. Call
-/// it before that happens, and drop the result afterwards.
+/// it before that happens, and drop the result afterwards. The system always
+/// takes whole pages. A rest that stayed here would keep the file open.
 pub fn memory_leaves(at: usize, size: usize) -> Leaving {
+    let size = size.checked_next_multiple_of(PAGE).unwrap_or(size);
     let known = at != 0 && size != 0 && at.checked_add(size).is_some();
     let leaving = if known { Leaving::begin(at, size) } else { Leaving::begin(0, 0) };
     if known {
