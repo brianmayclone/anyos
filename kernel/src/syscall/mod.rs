@@ -154,7 +154,7 @@ fn syscall_capability_allowed(syscall_num: u32) -> bool {
         crate::serial_println!(
             "DENIED: T{} ({}) syscall {}({}) requires cap {:#x}, has {:#x}",
             crate::task::scheduler::current_tid(),
-            name,
+            name.escape_debug(),
             table::syscall_name(syscall_num),
             syscall_num,
             required,
