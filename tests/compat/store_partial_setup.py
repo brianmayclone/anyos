@@ -1,0 +1,90 @@
+"""Partial Linux setups on the English 1024x768 desktop with LXE installed.
+
+Use --nvme --base build/common-base/current --output build/partial-setup.
+Only the disposable overlay receives placeholder files. Decline the terms
+and check both actions without running an installer or removing anything.
+"""
+import hashlib
+from pathlib import Path
+import time
+
+from PIL import Image
+
+from run import check
+from store_keyboard import launch
+from store_versions import run_guest
+
+
+def fixture(work):
+    dummy = work / "fixture"
+    dummy.write_bytes(b"partial")
+    catalog = work / "catalog.tsv"
+    data = Path("apps/store/catalog.tsv").read_text()
+    # Sort these three first without changing the package IDs.
+    for prefix, name in zip(("Aaa", "Aab", "Aac"), ("Blender", "GIMP", "LibreOffice")):
+        original = f"\t{name}\t"
+        check(original in data, f"missing {name} in catalog")
+        data = data.replace(original, f"\t{prefix} {name}\t")
+    catalog.write_text(data)
+    paths = [
+        "usr/bin/blender", "usr/lib/x86_64-linux-gnu/dri/swrast_dri.so",
+        "usr/bin/gimp-2.10", "usr/share/mime/mime.cache",
+        "usr/lib/libreoffice/program/soffice.bin",
+        "etc/libreoffice/registry/writer.xcd", "etc/libreoffice/registry/calc.xcd",
+    ]
+    files = [(dummy, "/System/var/lxe/rootfs/" + p) for p in paths]
+    return files + [(catalog, "/System/share/store/catalog.tsv")]
+
+
+# Thresholded English button labels from the visually checked Blender page.
+GET = "a2a7737b28e213dc0ea28ad5d1292c59a1a8174d7621b2aa5b87d007fa8e245d"
+REMOVE = "6ee9683dff8b03e804f11ee0c0bc2faa802b366987b813cefb9dd9c14266eecc"
+
+
+TITLES = {
+    "blender": "01531578b73dda63ba91d91e0342301374d2bcf5973aea7d30831e1574aeb54e",
+    "gimp": "12c420d42d2ca94d000827fb4beec3917900da7bf72a464eab06ecbacbb6bcf7",
+    "office": "3682153ce97271a9cf02796e35d46a86fd3ffce70082daf5f6bfeafe3b4fbe70",
+}
+
+
+def has_label(image, left, width, height, expected):
+    strip = image.crop((left, 80, left + width, 677)).convert("L").point(lambda c: 255 if c > 160 else 0)
+    return any(hashlib.sha256(strip.crop((0, y, width, y + height)).tobytes()).hexdigest() == expected
+               for y in range(strip.height - height + 1))
+
+
+def exercise(guest, mouse):
+    def capture(name):
+        time.sleep(1)
+        guest.screenshot(name)
+        with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
+            return image.convert("RGB")
+
+    def page(name, x, y):
+        mouse((x, y), "left-down", "left-up", (950, 725))
+        return capture(name)
+
+    rows = (244, 130, 975, 310)
+    first = launch(guest, True)
+    listing = page("installed", 110, 222).crop(rows)
+    page("terms", 110, 147)
+    mouse((770, 662), "left-down", "left-up")
+    guest.wait(rb"lxe exit: tid=" + first + rb" parent=\d+ code=0 ", 12)
+    check(launch(guest, False) != first, "expected a new Store process")
+    check(page("reopened", 110, 222).crop(rows) == listing, "Installed changed on restart")
+    for name, x, y in (("blender", 340, 210), ("gimp", 715, 210), ("office", 340, 284)):
+        detail = page(name, x, y)
+        title = detail.crop((357, 116, 625, 155)).convert("L").point(lambda c: 255 if c > 160 else 0)
+        check(hashlib.sha256(title.tobytes()).hexdigest() == TITLES[name], f"expected {name}")
+        check(has_label(detail, 885, 22, 9, GET), f"missing Get for {name}")
+        mouse((800, 420), *(["wheel-down"] * 20), (950, 725))
+        bottom = capture(name + "-bottom")
+        mouse((800, 420), *(["wheel-up"] * 20), (950, 725))
+        check(page(name + "-back", 278, 94).crop(rows) == listing, f"Back failed for {name}")
+        check(has_label(bottom, 728, 66, 13, REMOVE), f"missing Remove for {name}")
+    print("PASS partial setups retain Get and Remove after Store restart")
+
+
+if __name__ == "__main__":
+    run_guest(__doc__, fixture, exercise)
