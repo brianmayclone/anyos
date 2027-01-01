@@ -1272,6 +1272,20 @@ both timing markers remain available. Record the boot mode, clock and
 endpoints separately for each run. A missing log entry alone cannot
 establish that a process failed to start.
 
+### Program folders for mixed architectures (#3082)
+
+Build the 32-bit test with NSIS 3.10 in an empty directory. Copy
+`tests/compat/windows_nsis_folders.nsi` there and run
+`makensis windows_nsis_folders.nsi`. Put `folders.exe` on a fresh WXE
+drive, run `wxe setup` and launch the test with `wxe run`. It reads both
+registry views without installing a program. Expect exit code 0.
+
+Codes 11–13 check the default 32-bit folder and the explicit 64-bit
+program and common folders. Code 21 checks `ProgramFilesDir` after
+`SetRegView 64`. Codes 22 and 23 check that the explicit 32-bit
+folders still point to `Program Files (x86)`. Code 31 checks the
+registry value after switching back to the 32-bit view.
+
 ### Timing the silent NSIS fixture (#2703)
 
 With makensis on PATH, run
