@@ -2364,8 +2364,9 @@ the failure before the changes below.
 * VirtualAlloc2FromApp supports the current process, non-executable
   private pages and one address requirement. The upper bound is
   inclusive. Explicit reservations go through VirtualAlloc and never
-  overwrite an existing mapping. A constrained search stops after 4096
-  queries. Constrained top-down allocation, NUMA and placeholders remain
+  overwrite a live mapping. Placeholder replacement requires an exact
+  vacant range. A constrained search stops after 4096
+  queries. Constrained top-down allocation and NUMA remain
   unsupported. With verbose serial output, the first eight failures
   report size, allocation type, protection, parameter count, whether a
   base was specified, and the error in hexadecimal.
