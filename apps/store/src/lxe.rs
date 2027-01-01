@@ -477,14 +477,24 @@ fn run_first(command: &str, setup: bool) -> Result {
 
 fn install(request: &Install) -> Result {
     let mut cfg = LxeConfig::load();
-    // The Store copies these two itself and asks for that.
-    let own = matches!(request.app.id.as_str(), "geekbench" | "mosaic");
+    let local = request.local.as_deref().unwrap_or("");
     let setup = !ready(&cfg) && request.setup;
-    if setup && !own {
-        let local = request.local.as_deref().unwrap_or("");
-        install_package(&request.app, local, true)?;
-        return verify(&LxeConfig::load(), &request.app);
+    // Validate local imports before asking to set up Linux. Keep the checked
+    // bytes so a later change to the selected path cannot change the import.
+    enum Source {
+        Download,
+        Local(alloc::vec::Vec<u8>),
+        Package,
     }
+    let source = match request.app.id.as_str() {
+        "geekbench" => Source::Download,
+        "mosaic" => Source::Local(read_mosaic(local)?),
+        _ if setup => {
+            install_package(&request.app, local, true)?;
+            return verify(&LxeConfig::load(), &request.app);
+        }
+        _ => Source::Package,
+    };
     if setup {
         run("lxe setup")?;
         cfg = LxeConfig::load();
@@ -500,11 +510,10 @@ fn install(request: &Install) -> Result {
     }
     SETUP.store(false, Ordering::Release);
     progress::busy(Phase::Install);
-    let local = request.local.as_deref().unwrap_or("");
-    match request.app.id.as_str() {
-        "geekbench" => geekbench(&mut cfg)?,
-        "mosaic" => mosaic(&mut cfg, local)?,
-        _ => install_package(&request.app, local, false)?,
+    match source {
+        Source::Download => geekbench(&mut cfg)?,
+        Source::Local(binary) => mosaic(&mut cfg, &binary)?,
+        Source::Package => install_package(&request.app, local, false)?,
     }
     verify(&cfg, &request.app)
 }
@@ -606,7 +615,7 @@ fn create(path: &str, bytes: &[u8], mode: u16) -> Result {
     Ok(())
 }
 
-fn mosaic(config: &mut LxeConfig, path: &str) -> Result {
+fn read_mosaic(path: &str) -> core::result::Result<alloc::vec::Vec<u8>, &'static str> {
     let mut st = [0; 7];
     if fs::stat(path, &mut st) != 0 || st[0] != 0 || st[1] > 16 * 1024 * 1024 {
         return Err("Choose the Linux x86-64 build of Mosaic.");
@@ -615,11 +624,15 @@ fn mosaic(config: &mut LxeConfig, path: &str) -> Result {
     if !binary.starts_with(b"\x7fELF\x02\x01") || binary.get(18..20) != Some(&[62, 0]) {
         return Err("Choose the Linux x86-64 build of Mosaic.");
     }
+    Ok(binary)
+}
+
+fn mosaic(config: &mut LxeConfig, binary: &[u8]) -> Result {
     let lease = liblxecore::daemon::acquire_write(config, "store-mosaic").map_err(write_request_error)?;
     let dest = directory(&config.rootfs, "opt")?;
     let apps = directory(&config.rootfs, "usr/share/applications")?;
     let path = format!("{dest}/mosaic");
-    create(&path, &binary, 0o755)?;
+    create(&path, binary, 0o755)?;
     if let Err(e)=create(&format!("{apps}/anyos-mosaic.desktop"),b"[Desktop Entry]\nType=Application\nName=Mosaic Studio\nExec=/opt/mosaic\nTerminal=false\n",0o644){
         let _=fs::unlink(&path);
         return Err(e);
