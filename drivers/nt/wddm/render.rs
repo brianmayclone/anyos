@@ -275,8 +275,8 @@ fn run<U: User>(op: Op, c: &Call<U>, cards: &(impl Render + Facts + Objects + Ra
         }
         Op::UpdateGpuVirtualAddress => ranges::change(c, first, cards),
         Op::SignalSynchronizationObjectFromGpu2 => ranges::signal(c, cards),
-        Op::SignalSynchronizationObjectFromGpu => cards.queue(first, &c.fences([16; 2])?, Some(How::default())),
-        Op::WaitForSynchronizationObjectFromGpu => cards.queue(first, &c.fences([16; 2])?, None),
+        Op::SignalSynchronizationObjectFromGpu => ranges::in_line_of_one(c, Some(How::default()), cards),
+        Op::WaitForSynchronizationObjectFromGpu => ranges::in_line_of_one(c, None, cards),
         Op::Lock2 => {
             let allocation = c.word([4; 2]);
             let at = cards.lock(first, allocation)?;

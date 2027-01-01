@@ -149,6 +149,21 @@ impl Pages for Run {
     }
 }
 
+/// The call that the driver is in, as its place in the table and one, and its argument
+static NOW: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// For the log when the driver ends with an exception
+pub(in super::super) fn tell_call() {
+    let (call, at) = (NOW[0].load(Ordering::Relaxed), NOW[1].load(Ordering::Relaxed));
+    if call == 0 {
+        return;
+    }
+    crate::serial_println!("NT display: the engine was in call {} of the driver", call - 1);
+    if call - 1 == Place::SubmitCommandVirtual as u64 && super::super::memory::look(at).is_some() {
+        // SAFETY: the thread is still in this call, so its argument is there.
+        crate::serial_println!("NT display: {:x?}", unsafe { &*(at as *const SubmitVirtual) });
+    }
+}
+
 impl Ground for Kernel {
     type Pages = Run;
     fn virtual_lists(&self) -> bool {
@@ -197,7 +212,10 @@ impl Ground for Kernel {
             self.0.reset_since.store(crate::arch::x86::pit::get_ticks().max(1), Ordering::Relaxed);
         }
         unsafe { super::timeline::called(&function, argument) };
+        NOW[1].store(argument, Ordering::Relaxed);
+        NOW[0].store(function as u64 + 1, Ordering::Relaxed);
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
+        NOW[0].store(0, Ordering::Relaxed);
         if reset {
             self.0.reset_since.store(0, Ordering::Relaxed);
         }
@@ -259,7 +277,9 @@ impl Ground for Kernel {
         self.0.engine.lent.swap(engine, Ordering::AcqRel)
     }
     fn rest(&self) {
-        context::outside(|| context::pause(1));
+        // The next report of the card ends it. Each small piece of work for the tables would
+        // otherwise cost a whole tick.
+        context::outside(|| self.0.idle.sleep(|| self.0.reports.any()));
     }
     fn now(&self) -> u64 {
         pit::elapsed_100ns() / 10_000

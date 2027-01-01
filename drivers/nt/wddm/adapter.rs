@@ -412,6 +412,8 @@ impl Adapter {
         let (sources, children) = (sources.read(), children.read());
         self.pictures.store(sources, Ordering::Release);
         crate::serial_println!("NT display: started, {} pictures, {} outputs", sources, children);
+        #[cfg(feature = "display-head-test")]
+        super::headstate::begins(self);
         self.children.store(children.min(MOST_CHILDREN), Ordering::Release);
         let result = if children > MOST_CHILDREN {
             Err("driver reported too many outputs".into())
@@ -599,6 +601,8 @@ impl Adapter {
     unsafe fn stop(&self) {
         // A failed desktop handover can stop us without going through retire.
         self.ready.store(false, Ordering::Release);
+        #[cfg(feature = "display-head-test")]
+        super::headstate::ends();
         self.check();
         let target = self.hands_over();
         let screen = self.screen.lock().take();

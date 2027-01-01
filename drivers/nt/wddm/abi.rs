@@ -175,7 +175,7 @@ pub fn may_start(vendor: u16) -> bool {
 
 /// So long may a large card take until its first picture. NVIDIA's driver needs 15 to 17
 /// seconds until its card is started.
-pub const FIRST_MS: u32 = 30_000;
+pub const FIRST_MS: u32 = if cfg!(feature = "display-stages-test") { 180_000 } else { 30_000 };
 /// The same for a card of this maker. Those of virtual machines are there at once.
 pub fn first_picture(vendor: u16) -> u32 {
     if matches!(vendor, 0x10de | 0x1002 | 0x8086) { FIRST_MS } else { 6_000 }

@@ -129,7 +129,7 @@ pub trait Ground: Clone {
     /// Until this is taken back, the driver may ask this engine for something from
     /// within a call. Returns what was lent before.
     fn lend(&self, engine: *mut ()) -> *mut ();
-    /// Lets others run for about a millisecond.
+    /// Lets others run until the card reports something, for a millisecond at most.
     fn rest(&self);
     /// In milliseconds
     fn now(&self) -> u64;
@@ -546,6 +546,7 @@ impl<G: Ground> Engine<G> {
         let Some(program) = self.books.programs.get(&id) else { return };
         let contexts: Vec<u32> = program.contexts.keys().copied().collect();
         contexts.into_iter().for_each(|c| self.remove_context(id, c));
+        self.end_views(id);
         let fences: Vec<u32> = self.fences.iter().filter(|(_, f)| f.owner == id).map(|(&f, _)| f).collect();
         fences.into_iter().for_each(|f| self.remove_fence(f));
         let unseen: Vec<u32> = self.unseen.iter().filter(|(_, owner)| **owner == id).map(|(&o, _)| o).collect();
@@ -613,7 +614,7 @@ impl<G: Ground> Engine<G> {
         let _ = self.open_call(Function::DestroyContext, context, 0);
     }
 
-    /// Lets others run for about a millisecond.
+    /// Lets others run until the card reports something, for a millisecond at most.
     pub fn rest(&self) {
         self.ground.rest();
     }

@@ -38,6 +38,44 @@ pub(super) fn busiest() -> String {
     }
     text
 }
+/// Where a driver calls from while it goes round in a circle: function and caller, with how
+/// often. Only while `counts_places`.
+const PLACES: usize = 256;
+static PLACE: [(AtomicU64, AtomicU32); PLACES] = [const { (AtomicU64::new(0), AtomicU32::new(0)) }; PLACES];
+static COUNTING: AtomicBool = AtomicBool::new(false);
+
+fn place(number: u32, caller: u64) {
+    // An image lies in the last 2 GiB below its end, so 48 bits name every caller.
+    let key = u64::from(number) << 48 | caller & 0xffff_ffff_ffff;
+    let first = (key ^ key >> 9 ^ key >> 48).wrapping_mul(31) as usize;
+    for i in 0..8 {
+        let (name, count) = &PLACE[(first + i) % PLACES];
+        let free = name.compare_exchange(0, key, Ordering::Relaxed, Ordering::Relaxed);
+        if free.is_ok() || free == Err(key) {
+            count.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+    }
+}
+/// Nothing without `trace=6`
+pub(super) fn counts_places() {
+    COUNTING.store(ON.load(Ordering::Relaxed), Ordering::Release);
+}
+/// The places since then, the busiest first
+pub(super) fn tell_places() {
+    if !COUNTING.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let mut all: Vec<(u32, u64)> = PLACE.iter().map(|(key, n)| (n.swap(0, Ordering::Relaxed), key.swap(0, Ordering::Relaxed))).collect();
+    all.retain(|(n, _)| *n != 0);
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    // Without any call it turns inside its own image.
+    crate::serial_println!("NT circle: {} places", all.len());
+    for (n, key) in all.iter().take(60) {
+        let name = IMPORTS.lock().get((key >> 48) as usize).map_or(String::from("?"), |import| import.name.clone());
+        crate::serial_println!("NT circle: {} times {} from {:#x}", n, name, key & 0xffff_ffff_ffff);
+    }
+}
 static IMPORTS: Spinlock<Vec<Import>> = Spinlock::new(Vec::new());
 static LAST: AtomicUsize = AtomicUsize::new(usize::MAX);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
@@ -94,6 +132,9 @@ extern "C" {
 /// in registers, the return address, their room and the further arguments.
 unsafe extern "win64" fn show(number: u32, stack: *mut u64) -> u64 {
     COUNTS[number as usize % ENTRIES].fetch_add(1, Ordering::Relaxed);
+    if COUNTING.load(Ordering::Relaxed) {
+        place(number, stack.add(4).read());
+    }
     let (name, target) = {
         let list = IMPORTS.lock();
         let import = &list[number as usize];

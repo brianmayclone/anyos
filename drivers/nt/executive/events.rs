@@ -16,9 +16,11 @@ const COLLISION: u32 = 0xc000_0035;
 const EXISTS: u32 = 0x4000_0000;
 const NO_MEMORY: u32 = 0xc000_009a;
 const UNSUPPORTED: u32 = 0xc000_00bb;
+const BAD_DESCRIPTOR: u32 = 0xc000_0079;
 const ALL: u32 = 0x1f_0003;
 const INSENSITIVE: u32 = 0x40;
 const OPENIF: u32 = 0x80;
+const PERMANENT: u32 = 0x10;
 const KERNEL: u32 = 0x200;
 
 pub(crate) struct Event(u64);
@@ -43,6 +45,8 @@ struct Entry {
     name: Option<Vec<u16>>,
     handles: Vec<Handle>,
     refs: u64,
+    /// Keeps its name without a handle, until the driver is gone
+    permanent: bool,
 }
 
 #[derive(Default)]
@@ -85,11 +89,11 @@ impl Table {
 
     fn release(&mut self, i: usize) -> u64 {
         let entry = &mut self.entries[i];
-        if entry.handles.is_empty() {
+        if entry.handles.is_empty() && !entry.permanent {
             entry.name = None;
         }
         let count = entry.handles.len() as u64 + entry.refs;
-        if count == 0 {
+        if count == 0 && !entry.permanent {
             self.entries.swap_remove(i);
         }
         count
@@ -151,7 +155,7 @@ pub(crate) fn adjust_pinned(object: u64, add: bool) -> Option<(u64, Option<Arc<E
     } else {
         *refs = refs.saturating_sub(1);
     }
-    if *refs == 0 && table.entries[i].handles.is_empty() {
+    if *refs == 0 && table.entries[i].handles.is_empty() && !table.entries[i].permanent {
         return Some((0, Some(table.entries.swap_remove(i).object)));
     }
     Some((table.release(i), None))
@@ -179,7 +183,7 @@ unsafe fn acquire(
     if access & !ALL != 0 {
         return Err(DENIED);
     }
-    if flags & !(KERNEL | OPENIF | INSENSITIVE) != 0 {
+    if flags & !(KERNEL | OPENIF | INSENSITIVE | PERMANENT) != 0 {
         return Err(UNSUPPORTED);
     }
     let name = if name.is_null() {
@@ -247,6 +251,7 @@ unsafe fn acquire(
         kernel::object(p, kind, 0x18, i32::from(state != 0));
         table.entries.push(Entry {
             object: Arc::new(Event(p as u64)),
+            permanent: flags & PERMANENT != 0 && name.is_some(),
             name,
             handles: alloc::vec![handle],
             refs: 0,
@@ -269,9 +274,13 @@ unsafe fn zw(out: *mut u64, access: u32, attrs: *const u8, init: Option<(u8, u8)
         if field::<u64>(attrs, 8) != 0 {
             return BAD_HANDLE;
         }
-        if field::<u64>(attrs, 32) != 0 || field::<u64>(attrs, 40) != 0 {
-            return UNSUPPORTED;
+        // A descriptor limits programs. Zw calls come from the kernel and are not checked
+        // against it, and no program can reach the events of a driver.
+        let limits: *const u8 = field(attrs, 32);
+        if !limits.is_null() && field::<u8>(limits, 0) != 1 {
+            return BAD_DESCRIPTOR;
         }
+        // The quality of service only matters for a server that takes over a caller.
         (field(attrs, 16), field(attrs, 24))
     };
     match acquire(name, access, flags, init) {
@@ -279,7 +288,12 @@ unsafe fn zw(out: *mut u64, access: u32, attrs: *const u8, init: Option<(u8, u8)
             out.write_unaligned(id);
             status
         }
-        Err(status) => status,
+        Err(status) => {
+            if status == UNSUPPORTED {
+                crate::serial_println!("NT driver: event refused, attributes {:#x}", flags);
+            }
+            status
+        }
     }
 }
 

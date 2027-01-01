@@ -47,6 +47,8 @@ struct Turns {
     longest: u64,
     /// The card failed so often at this picture.
     failed: u32,
+    /// Pictures that the driver reported by their number
+    named: u64,
 }
 /// So long a picture waits for the report that it is seen.
 const TURN_MS: u64 = 50;
@@ -54,7 +56,7 @@ const TURN_MS: u64 = 50;
 const FAILURES: u32 = 3;
 /// So many pictures come between two lines of the log.
 const TOLD: u64 = 3600;
-/// This one is read back once, so that a log without anybody at the monitor says what it shows.
+/// This one is read back, and in tests with a real card one for each line of the log
 const CHECKED: u64 = 30;
 
 fn now() -> u64 {
@@ -136,6 +138,7 @@ fn on_card(
     engine: &mut Engine<Kernel>, newer: Newer, source: u32, target: u32, wanted: (u32, u32),
 ) -> Result<(present::Screen, engine::Screen<Run>), String> {
     let plan = Plan::new(&Through(RefCell::new(engine), newer), source, target, wanted)?;
+    crate::serial_println!("NT display: signal {}", plan.signal);
     let mode = engine::Mode { width: plan.width, height: plan.height, refresh: plan.refresh, source, node: engine.picture_node() };
     let screen = engine.add_screen(mode).map_err(|why| format!("no memory for the picture, {why:?}"))?;
     let place = match engine.scanout(&screen) {
@@ -189,7 +192,7 @@ impl Output {
         let made = adapter.engine.with(|e| e.take_turns(&mut card.borrow_mut()));
         crate::serial_println!("NT display: two pictures take turns: {:?}", made);
         if let Some(Ok(())) = made {
-            self.turns = Some(Cell::new(Turns { step: Step::Ready, number: 1, silent: 0, longest: 0, failed: 0 }));
+            self.turns = Some(Cell::new(Turns { step: Step::Ready, number: 1, silent: 0, longest: 0, failed: 0, named: 0 }));
         }
     }
     /// One step of the picture that is on its way. True if the next one may come.
@@ -214,6 +217,9 @@ impl Output {
                     let place = e.scanout(&screen).map_err(|why| format!("the picture has no place, {why:?}"))?;
                     let through = Through(RefCell::new(e), Newer { timings: false, planes: true });
                     let (began, beats) = (now(), clock.beats());
+                    if t.number <= 2 {
+                        crate::serial_println!("NT display: picture {} is at {:#x} of segment {:?}", t.number + 1, place.address, place.segment);
+                    }
                     self.shown.turn(&through, &primary(place), t.number + 1)?;
                     Ok::<_, String>(Some((began, beats)))
                 });
@@ -235,19 +241,20 @@ impl Output {
                     return Ok(false);
                 }
                 t.silent += u64::from(!seen && !passed);
+                t.named += u64::from(seen);
                 t.step = Step::Ready;
-                if t.number == CHECKED {
+                if t.number == CHECKED || cfg!(feature = "display-real-card-test") && t.number % TOLD == 0 {
                     let began = now();
                     let wrong = adapter.engine.with(|e| e.wrong_points(&mut card.borrow_mut()));
                     crate::serial_println!(
-                        "NT display: picture {} on the monitor has {:?} wrong points of {}, read in {} ms",
+                        "NT display: picture {} for the monitor has {:?} wrong points and points unlike the first, of {}, read in {} ms",
                         t.number, wrong, self.width * self.height, now() - began
                     );
                 }
                 if t.number == 2 || t.number % TOLD == 0 {
                     crate::serial_println!(
-                        "NT display: {} pictures took turns, {} without a report, longest call {} ms",
-                        t.number - 1, t.silent, t.longest
+                        "NT display: {} pictures took turns, {} without a report, {} reported by number, longest call {} ms",
+                        t.number - 1, t.silent, t.named, t.longest
                     );
                     t.longest = 0;
                 }

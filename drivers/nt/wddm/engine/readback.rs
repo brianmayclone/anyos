@@ -30,21 +30,23 @@ impl<G: Ground> Engine<G> {
         result
     }
 
-    /// How many points of the picture on the monitor are not as `draw_screen` got them. For
-    /// two pictures that take turns, while none is on its way.
-    pub fn wrong_points(&mut self, screen: &mut Screen<G::Pages>) -> Result<usize> {
+    /// How many points of the picture that the output was given are not as `draw_screen` got
+    /// them, and how many have another colour than the first: with none it is black or as good
+    /// as that. For two pictures that take turns, while none is on its way. It reads memory of the card, so it says nothing about the signal.
+    pub fn wrong_points(&mut self, screen: &mut Screen<G::Pages>) -> Result<(usize, usize)> {
         let (width, height) = (screen.mode.width as usize, screen.mode.height as usize);
         let mut seen = vec![0; width * height];
         screen.turn();
         let read = self.read_screen(screen, &mut seen);
         screen.turn();
         read?;
+        let others = seen.iter().filter(|p| (*p ^ seen[0]) & 0xff_ffff != 0).count();
         let (mut wrong, mut row) = (0, vec![0; width]);
         for (y, seen) in seen.chunks_exact(width).enumerate() {
             self.read(&screen.shadow, (0, y), &mut row)?;
             wrong += seen.iter().zip(&row).filter(|(a, b)| (*a ^ *b) & 0xff_ffff != 0).count();
         }
-        Ok(wrong)
+        Ok((wrong, others))
     }
 
     /// Waits until the card has done all that `draw_screen` gave it.

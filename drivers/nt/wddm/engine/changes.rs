@@ -18,7 +18,7 @@ use super::{
     memory::lowest,
     Engine, Error, Ground, Outcome, Result, CONFLICT, INVALID,
 };
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::{collections::VecDeque, vec, vec::Vec};
 
 /// Calls of one program that may stand in line, as in Windows
 const WAITING: usize = 128;
@@ -303,18 +303,46 @@ impl<G: Ground> Engine<G> {
     }
     /// The program gives these addresses back. As in Windows, what was still to be done with
     /// them is left out, and the fence gets its value all the same. They may belong to
-    /// something new before the turn of the change comes.
+    /// something new before the turn of the change comes. What is beside them stays, but
+    /// not of a copy: in parts it could read what it has written itself.
     pub(super) fn forget_range(&mut self, program: u32, at: u64, end: u64) {
         let meets = |start: u64, bytes: u64| start < end && at < start + bytes;
         for w in self.changes.iter_mut().filter(|w| w.program == program) {
-            w.list.retain(|change| match *change {
-                Change::Map { at, bytes, .. } | Change::Clear { at, bytes, .. } => !meets(at, bytes),
-                Change::Copy { from, at, bytes } => !meets(from, bytes) && !meets(at, bytes),
-            });
+            let all = core::mem::take(&mut w.list).into_iter();
+            w.list = all.flat_map(|change| match change {
+                Change::Map { at: a, bytes, .. } | Change::Clear { at: a, bytes, .. } if meets(a, bytes) => beside(change, at, end),
+                Change::Copy { from, at, bytes } if meets(from, bytes) || meets(at, bytes) => Vec::new(),
+                _ => vec![change],
+            }).collect();
         }
     }
     pub(super) fn end_changes(&mut self, context: u32) {
         self.changes.retain(|w| w.context != context);
+    }
+}
+
+/// What is left of a change without the addresses from `low` to `high`
+fn beside(change: Change, low: u64, high: u64) -> Vec<Change> {
+    match change {
+        Change::Clear { at, bytes, zero } => {
+            let parts = [(at, low.max(at)), (high.min(at + bytes), at + bytes)];
+            parts.into_iter().filter(|(a, b)| a < b).map(|(a, b)| Change::Clear { at: a, bytes: b - a, zero }).collect()
+        }
+        Change::Map { at, bytes, allocation, offset, size, write, execute, protection } => {
+            // The same memory comes again every `size` bytes, so a cut may go through one of them.
+            let part = |a: u64, b: u64, offset, size| {
+                (a < b).then_some(Change::Map { at: a, bytes: b - a, allocation, offset, size, write, execute, protection })
+            };
+            let (low, high, end) = (low.max(at), high.min(at + bytes), at + bytes);
+            let (left, right) = (low - (low - at) % size, (high + (size - (high - at) % size) % size));
+            [
+                part(at, left, offset, size),
+                part(left, low, offset, low - left),
+                part(high, right, offset + size - (right - high), right - high),
+                part(right, end, offset, size),
+            ].into_iter().flatten().collect()
+        }
+        Change::Copy { .. } => Vec::new(),
     }
 }
 

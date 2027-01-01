@@ -81,8 +81,7 @@ unsafe extern "system" fn destroy(_: vk::Device, _: vk::Buffer, _: *const vk::Al
     PROBE.with_borrow_mut(|p| p.calls.push(Destroy));
 }
 
-fn run(mask: u32, failure: vk::Result) -> (Result<u32>, Vec<Call>) {
-    PROBE.with_borrow_mut(|p| *p = Probe { mask, failure, calls: Vec::new() });
+fn card() -> Card {
     let mut kinds = vk::PhysicalDeviceMemoryProperties::default();
     kinds.memory_heap_count = 2;
     kinds.memory_type_count = 5;
@@ -92,7 +91,7 @@ fn run(mask: u32, failure: vk::Result) -> (Result<u32>, Vec<Call>) {
     }
     // SAFETY: all Vulkan entry points used here have their matching ABI.
     // The test uses neither the instance nor any real driver.
-    let card = unsafe {
+    unsafe {
         Card {
             instance: ash::Instance::load_with(|_| ptr::null(), vk::Instance::null()),
             device: ash::Device::load_with(|name| match name.to_bytes() {
@@ -107,14 +106,18 @@ fn run(mask: u32, failure: vk::Result) -> (Result<u32>, Vec<Call>) {
             }, vk::Device::null()),
             physical: vk::PhysicalDevice::null(), queue: vk::Queue::null(), family: 0,
             kinds, limits: Default::default(), anisotropy: false, processor: false,
-            compressed: false, smooth_depth: false, place: None,
+            compressed: false, smooth_depth: false, place: None, shared_kind: Default::default(),
         }
-    };
+    }
+}
+
+fn run(card: &Card, mask: u32, failure: vk::Result) -> (Result<u32>, Vec<Call>) {
+    PROBE.with_borrow_mut(|p| *p = Probe { mask, failure, calls: Vec::new() });
     let usage = vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::VERTEX_BUFFER
         | vk::BufferUsageFlags::INDEX_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC;
     let size = crate::frame::CHUNK + crate::frame::UNIFORM_BYTES;
-    let result = Block::buffer(&card, size, usage, &SHARED).map(|block| {
-        block.destroy(&card);
+    let result = Block::buffer(card, size, usage, &SHARED).map(|block| {
+        block.destroy(card);
         block.kind
     });
     (result, PROBE.with_borrow_mut(|p| core::mem::take(&mut p.calls)))
@@ -122,7 +125,7 @@ fn run(mask: u32, failure: vk::Result) -> (Result<u32>, Vec<Call>) {
 
 #[test]
 fn retry_failed_map_before_binding_the_upload_buffer() {
-    let (result, calls) = run(0b11111, vk::Result::ERROR_MEMORY_MAP_FAILED);
+    let (result, calls) = run(&card(), 0b11111, vk::Result::ERROR_MEMORY_MAP_FAILED);
     assert_eq!(result, Ok(2));
     assert_eq!(calls, [Allocate(4), Map(4), Free(4), Allocate(2), Map(2), Bind(2), Destroy, Free(2)]);
 }
@@ -130,6 +133,15 @@ fn retry_failed_map_before_binding_the_upload_buffer() {
 #[test]
 fn never_retry_lost_device_or_use_masked_types() {
     let lost = vk::Result::ERROR_DEVICE_LOST;
-    assert_eq!(run(0b11111, lost), (Err(lost), vec![Allocate(4), Map(4), Free(4), Destroy]));
-    assert_eq!(run(0b01011, lost), (Ok(3), vec![Allocate(3), Map(3), Bind(3), Destroy, Free(3)]));
+    assert_eq!(run(&card(), 0b11111, lost), (Err(lost), vec![Allocate(4), Map(4), Free(4), Destroy]));
+    assert_eq!(run(&card(), 0b01011, lost), (Ok(3), vec![Allocate(3), Map(3), Bind(3), Destroy, Free(3)]));
+}
+
+#[test]
+fn reuse_a_working_shared_type_only_when_compatible() {
+    let card = card();
+    let fail = vk::Result::ERROR_MEMORY_MAP_FAILED;
+    assert_eq!(run(&card, 0b11111, fail).0, Ok(2));
+    assert_eq!(run(&card, 0b11111, fail), (Ok(2), vec![Allocate(2), Map(2), Bind(2), Destroy, Free(2)]));
+    assert_eq!(run(&card, 0b01011, fail), (Ok(3), vec![Allocate(3), Map(3), Bind(3), Destroy, Free(3)]));
 }

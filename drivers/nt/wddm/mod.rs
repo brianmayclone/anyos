@@ -46,6 +46,8 @@ mod errorlog;
 mod facts;
 mod ground;
 pub(super) mod guards;
+#[cfg(feature = "display-head-test")]
+mod headstate;
 mod identity;
 pub(super) mod keys;
 #[allow(dead_code)] // for programs, #3105
@@ -93,6 +95,8 @@ pub(super) fn current_process_id() -> u32 {
 mod trial;
 #[cfg(feature = "display-endurance-test")]
 mod steady;
+#[cfg(feature = "display-stages-test")]
+mod stages;
 #[cfg(feature = "display-engine-guest-test")]
 mod trial_engine;
 mod post;
@@ -106,6 +110,7 @@ mod vidpn;
 #[allow(dead_code)] // for programs, #3105
 mod work;
 
+pub(super) use ground::tell_call;
 pub(super) use adapter::{active_display, beat, control, done, gone, leave, leave_all, leaving, reset_of, routine_of};
 pub(super) use port::{find, forget as unregister};
 pub(super) use trial::{again, allows, forget, looks, may_start, pending, take, testing, traces, verified};

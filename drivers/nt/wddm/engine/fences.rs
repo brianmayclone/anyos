@@ -58,6 +58,17 @@ impl<G: Ground> Engine<G> {
             self.end_watches(id);
         }
     }
+    /// All of a program whose addresses the card has forgotten already
+    pub(super) fn end_seen(&mut self, program: u32) {
+        let own: Vec<u32> = self.fences.iter().filter(|(_, f)| f.owner == program).map(|(&id, _)| id).collect();
+        for id in own {
+            if let Some(fence) = self.fences.remove(&id) {
+                let _ = self.scheduler.signal(id, number(&fence.page).load(Ordering::Acquire));
+                self.end_watches(id);
+            }
+            self.scheduler.remove_fence(id);
+        }
+    }
     /// The highest value of all, which says that the card has lost its work
     pub(super) fn end_fences(&mut self) {
         for &id in self.fences.keys() {

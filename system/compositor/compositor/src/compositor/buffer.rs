@@ -34,6 +34,20 @@ impl BackBuffer {
         }
     }
 
+    /// A delayed worker may invalidate the whole frame. Keep the last
+    /// published canvas untouched until every region is complete.
+    pub(super) fn stage(&mut self) -> bool {
+        if self.direct() {
+            let mut pixels = Vec::new();
+            if pixels.try_reserve_exact(self.len()).is_err() {
+                return false;
+            }
+            pixels.extend_from_slice(self);
+            *self = Self::Owned(pixels);
+        }
+        true
+    }
+
     pub(crate) fn direct(&self) -> bool {
         matches!(self, Self::Scanout { .. })
     }
@@ -57,4 +71,17 @@ impl DerefMut for BackBuffer {
             Self::Scanout { ptr, len } => unsafe { core::slice::from_raw_parts_mut(*ptr, *len) },
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn staged_frame_stays_private_until_flush() {
+    let mut visible = [11, 12, 13, 14];
+    let mut buffer = BackBuffer::Scanout { ptr: visible.as_mut_ptr(), len: visible.len() };
+    assert!(buffer.stage());
+    assert_eq!(&*buffer, &visible);
+    buffer[2] = 40;
+    assert!(buffer.stage());
+    assert_eq!(visible[2], 13);
+    assert_eq!(buffer[2], 40);
 }

@@ -39,10 +39,17 @@ display-first-processor-test = []
 # A virtual card shows the picture of the firmware, as real ones do, because anyOS does
 # not use its own driver for it. Only for virtual machines.
 display-firmware-picture-test = []
+# A driver hears nothing of the picture of the firmware and sets up the output itself.
+display-own-output-test = []
 # Leave threads of a stopped driver in their loops, as if nothing could end them.
 display-held-test = []
+# Every few seconds the log tells what the display part of an NVIDIA card does. Only reads.
+display-head-test = []
 # The card sleeps before its driver stops, to find out what a driver waits for
 display-sleep-test = []
+# Test pictures in two sizes, with and without turns, before the desktop, for somebody who
+# watches the monitor. Never in a release.
+display-stages-test = []
 # A graphics card with 3D draws without a pause after its self test. Never in a release.
 display-endurance-test = []
 # Send the log to the serial port without a limit, also beside programs. Only to find

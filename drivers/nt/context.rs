@@ -773,6 +773,7 @@ fn offer(frame: &mut InterruptFrame, address: u64, helper: bool) -> bool {
     true
 }
 extern "C" fn crashed() -> ! {
+    super::wddm::tell_call();
     abandon("exception in driver code")
 }
 

@@ -896,7 +896,7 @@ impl Desktop {
     /// Use for the initial boot compose and any non-render-thread callers.
     /// The render thread uses `compose_deferred()` to avoid holding the lock during submission.
     pub fn compose(&mut self) -> bool {
-        let had_damage = self.compose_deferred();
+        let had_damage = self.compose_deferred().unwrap_or(false);
         // Flush GPU commands that compose_deferred() left queued (sfence was already issued).
         // This covers all cursor modes and ensures commands reach the GPU before returning.
         self.compositor.flush_gpu();
@@ -915,7 +915,8 @@ impl Desktop {
     /// This pattern prevents `ipc::gpu_command()` from ever blocking while the lock
     /// is held, which would cause the management thread to spin (busy-wait) and
     /// stall all input + IPC processing for the duration of the GPU round-trip.
-    pub fn compose_deferred(&mut self) -> bool {
+    /// None means retry after pacing, without publishing an unfinished frame.
+    pub fn compose_deferred(&mut self) -> Option<bool> {
         // If a drag-image is active, damage its previous position before
         // compose so layers re-composite the underlying pixels (otherwise
         // ghost trails remain when the cursor moves).
@@ -956,7 +957,8 @@ impl Desktop {
                 }
             }
         }
-        let had_damage = self.compositor.compose();
+        let can_hold = self.session && !self.locked() && self.approval.is_none();
+        let frame = self.compositor.compose_primary(can_hold);
 
         // The other screens have their own changes. Do not make them wait
         // for one on the primary, which `had_damage` speaks of.
@@ -964,6 +966,8 @@ impl Desktop {
         for i in self.fullscreen_hidden.drain(..) {
             self.compositor.layers[i].visible = true;
         }
+
+        let had_damage = frame?;
 
         // Now blend the drag image at the current cursor position on top
         // of the freshly composited layers and flush that rect.
@@ -1021,7 +1025,7 @@ impl Desktop {
             }
         }
 
-        had_damage
+        Some(had_damage)
     }
 
     // ── Accessors ──────────────────────────────────────────────────────

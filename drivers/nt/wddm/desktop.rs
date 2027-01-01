@@ -271,6 +271,8 @@ pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<O
     let natural = ((natural >> 32) as u32, natural as u32);
     let fits = natural.0 as usize * natural.1 as usize * 4;
     let wanted = if (1..=MOST).contains(&fits) { natural } else { size };
+    #[cfg(feature = "display-stages-test")]
+    super::stages::run(adapter, output, wanted)?;
     let mut screen = Output::start(adapter, 0, output, wanted)?;
     screen.take_turns(adapter);
     if (screen.width, screen.height) != size {

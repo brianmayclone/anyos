@@ -198,7 +198,9 @@ impl Desktop {
         }
         let policy = power::Policy::current();
         let column = !battery as usize;
-        if !self.power.dark && due(policy.display_off[column], idle) {
+        // Somebody watches the showcase without touching anything.
+        let watched = cfg!(feature = "desktop-proof");
+        if !watched && !self.power.dark && due(policy.display_off[column], idle) {
             self.power.dark = power::display_rest(true);
         }
         // Only computers with a battery rest by themselves. Others may serve

@@ -320,6 +320,11 @@ impl<G: Ground> Engine<G> {
     }
 
     pub(super) fn take_back(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
+        self.take_all_back(program, &[(at, bytes)])
+    }
+
+    /// The same for many places, with one piece of work for the card
+    fn take_all_back(&mut self, program: u32, places: &[(u64, u64)]) -> Result<()> {
         if self.off {
             return Err(Error::Off);
         }
@@ -328,30 +333,79 @@ impl<G: Ground> Engine<G> {
         if p.lost {
             return Err(Error::Lost);
         }
-        let old = p.space.free(at, bytes)?;
+        let mut old = Vec::new();
+        for (i, &(at, bytes)) in places.iter().enumerate() {
+            match p.space.free(at, bytes) {
+                Ok(ranges) => old.extend(ranges),
+                Err(why) if i == 0 => return Err(why.into()),
+                // The card still knows those before it.
+                Err(_) => return Err(self.reset(&[])),
+            }
+        }
         // First the pages, then the tables that nobody needs any more.
         let mut list = Vec::new();
         let mut result = Ok(());
-        for range in &old {
-            if matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero { .. } | What::Nothing { protection: 1.. }) {
-                let gone = Range { what: What::Reserved, ..*range };
-                result = result.and_then(|_| paging::view(&mut list, &self.books, Some(program), &gone, None));
-            }
+        old.retain(|range| {
+            matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero { .. } | What::Nothing { protection: 1.. })
+        });
+        // Neighbours go together.
+        old.sort_unstable_by_key(|range| range.start);
+        old.iter_mut().for_each(|range| range.what = What::Reserved);
+        old.dedup_by(|next, range| {
+            let joins = range.start + range.size == next.start;
+            range.size += if joins { next.size } else { 0 };
+            joins
+        });
+        for gone in &old {
+            result = result.and_then(|_| paging::view(&mut list, &self.books, Some(program), gone, None));
         }
-        let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
-        let (low, high) = p.space.gap(at).ok_or(INVALID)?;
-        let (updates, tables) = p.tables.drop_empty(low, high)?;
-        let below = paging::pointers(&self.books.programs[&program].tables, &updates, Some(program), &self.books);
-        let done = match (result, below) {
-            (Ok(()), Ok(below)) => {
-                list.extend(below);
-                self.run(&list, &[])
-            }
-            _ => Err(self.reset(&[])),
+        let mut tables = Vec::new();
+        for &(at, _) in places {
+            let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
+            let (low, high) = p.space.gap(at).ok_or(INVALID)?;
+            let (updates, empty) = p.tables.drop_empty(low, high)?;
+            tables.extend(empty);
+            let below = paging::pointers(&self.books.programs[&program].tables, &updates, Some(program), &self.books);
+            result = result.and(below.map(|below| list.extend(below)));
+        }
+        // The card forgets all of it at the end, before anybody gets the memory.
+        let bounds = |(low, high): (u64, u64), o: &paging::Operation| match *o {
+            paging::Operation::Flush { start, end, .. } => (low.min(start), high.max(end)),
+            _ => (low, high),
+        };
+        let (start, end) = list.iter().fold((u64::MAX, 0), bounds);
+        list.retain(|o| !matches!(o, paging::Operation::Flush { .. }));
+        if start < end {
+            list.push(paging::Operation::Flush { space: Some(program), start, end });
+        }
+        let done = match result {
+            Ok(()) => self.run(&list, &[]),
+            Err(_) => Err(self.reset(&[])),
         };
         // The card has forgotten them now, or was reset.
         tables.into_iter().for_each(|(place, bytes)| self.give(place, bytes));
         done
+    }
+
+    /// A program ends, and its contexts are gone. Each fence and each allocation would
+    /// need work of the card of its own, and everybody else waits behind that.
+    pub(super) fn end_views(&mut self, program: u32) {
+        self.quiet(program);
+        let Some(p) = self.books.programs.get(&program) else { return };
+        let theirs = self.books.allocations.iter().filter(|(_, a)| a.owner == program && !a.inner);
+        let mut places: Vec<(u64, u64)> = theirs.flat_map(|(&id, _)| p.space.uses(id).map(|r| (r.start, r.size))).collect();
+        places.extend(self.fences.values().filter(|f| f.owner == program).map(|f| (f.at, PAGE)));
+        if places.is_empty() {
+            return;
+        }
+        let gone = self.take_all_back(program, &places);
+        if gone.is_ok() {
+            self.end_seen(program);
+        } else if !self.off && !self.unseen(&gone) {
+            // Their places are in no book any more, so only a reset makes the card forget them.
+            let _ = self.reset(&[]);
+        }
+        // After an error each goes its own way, from a card that was reset or is off.
     }
 
     /// Brings it to the card. With NoSpace the program has to give something up.
