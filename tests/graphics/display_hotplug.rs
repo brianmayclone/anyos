@@ -44,6 +44,8 @@ impl Change {
 thread_local! {
  static DB:RefCell<Registry>=RefCell::default();
  static PORTS:RefCell<Vec<display::Info>>=RefCell::default();
+ static LEGACY:Cell<bool>=Cell::new(false);
+ static UNPLUG_ON_CONNECT:Cell<bool>=Cell::new(false);
  static CLOCK:Cell<u32>=Cell::new(1);
  static APPLIED:RefCell<Vec<Change>>=RefCell::default();
 }
@@ -84,6 +86,9 @@ struct ConfClient;
 impl ConfClient {
     fn connect(name: &str) -> Result<Self, ()> {
         assert_eq!(name, "displayd");
+        if UNPLUG_ON_CONNECT.replace(false) {
+            PORTS.with(|v| v.borrow_mut()[0].edid_hash = 0);
+        }
         Ok(Self)
     }
     fn set_all(&mut self, _: RegistryScope, updates: &[(String, ConfValue)]) -> Result<(), ()> {
@@ -92,13 +97,13 @@ impl ConfClient {
     }
 }
 fn activate_current_setup() {
-    panic!("unexpected legacy activation")
+    assert!(LEGACY.get())
 }
 fn set_active_setup_name(_: &str) -> bool {
     false
 }
 fn apply_layout(c: &Change, _: Option<&Change>) -> u32 {
-    assert!(c.projected);
+    assert_eq!(c.projected, !LEGACY.get());
     APPLIED.with(|v| v.borrow_mut().push(c.clone()));
     0
 }
@@ -127,7 +132,7 @@ mod display {
             self.primary
         }
         pub fn original_edid_hash(&self) -> u64 {
-            if self.is_connected() {
+            if self.is_connected() && !super::LEGACY.get() {
                 super::EDID
             } else {
                 0
@@ -423,4 +428,30 @@ fn legacy_request_can_save_survivor_before_probe() {
     let r = handle_request(&[CMD_SET_OUTPUT_CONFIG, 7, 1, 0, 0], &mut active);
     assert_eq!(r[1], 0);
     shown(b, 150);
+}
+
+fn change_during_confirmation(legacy: bool) {
+    LEGACY.set(legacy);
+    let mut keys = output::SettingsKeys::new();
+    let b = plug(&mut keys, true);
+    let mut active = Active::default();
+    active.activate(false);
+    let width = output_key(&edid_hex(b), "mode_w");
+    let mut trial = edit(b, 150);
+    trial.fields.push((width.clone(), Int(1280)));
+    let (rc, token) = active.preview(global(EDID), vec![(EDID, edit(EDID, 200)), (b, trial)]);
+    assert_eq!(rc, 0);
+    PORTS.with(|v| v.borrow_mut()[1].current_w = 1280);
+    UNPLUG_ON_CONNECT.set(true);
+    assert_ne!(active.finish(token, true), 0);
+    APPLIED.with(|v| assert_eq!(v.borrow().last().unwrap().get(&width), Some(&Int(1920))));
+    assert!(registry().keys().all(|k| k.ends_with("active_setup")));
+}
+#[test]
+fn unplug_while_connecting_to_registry() {
+    change_during_confirmation(false);
+}
+#[test]
+fn synthetic_output_restores_previous_scanout() {
+    change_during_confirmation(true);
 }

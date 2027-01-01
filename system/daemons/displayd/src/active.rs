@@ -95,12 +95,30 @@ impl Active {
         if !self.retry && self.ports == ports {
             return None;
         }
+        Some(self.switch(ports))
+    }
+
+    fn switch(&mut self, ports: Vec<Port>) -> u32 {
         self.load(ports, true);
-        Some(if self.ports.is_empty() && !self.retry {
-            0
-        } else {
-            self.apply()
-        })
+        if self.ports.is_empty() && !self.retry {
+            return 0;
+        }
+        let status = self.apply();
+        // Legacy reads must fall through to the registry after rollback.
+        if self.profiles.is_none() {
+            self.values = Change::default();
+        }
+        status
+    }
+
+    fn rollback(&mut self, restore: Change) -> u32 {
+        let ports = connected().0;
+        if ports == self.ports {
+            return apply_layout(&restore, None);
+        }
+        self.restoring = true;
+        self.values = restore;
+        self.switch(ports)
     }
 
     fn load(&mut self, ports: Vec<Port>, hotplug: bool) {
@@ -110,14 +128,29 @@ impl Active {
             self.restoring = true;
             self.values = trial.restore;
         }
-        self.ports = ports;
+        let old_ports = core::mem::replace(&mut self.ports, ports);
         if !self.ports.iter().any(|&(_, _, raw)| raw != 0) {
             self.retry = false;
-            self.restoring = false;
             self.profiles = None;
             self.index_conflict = false;
-            self.values = Change::default();
+            let old = core::mem::take(&mut self.values);
             super::activate_current_setup();
+            if self.restoring {
+                for port in &self.ports {
+                    if !old_ports.contains(port) {
+                        continue;
+                    }
+                    for field in ["mode_w", "mode_h", "mode_refresh_mhz"] {
+                        let key = crate::keys::output_key(&edid_hex(port.1), field);
+                        if !self.values.read_i64(&key).is_some_and(|n| n > 0) {
+                            if let Some(value) = old.get(&key) {
+                                self.values.fields.push((key, value.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            self.restoring = false;
             return;
         }
         let next = Profiles::new(self.ports.clone());
@@ -234,8 +267,8 @@ impl Active {
             return status;
         }
         let status = self.save(proposed, fields);
-        if status != 0 && self.refresh().is_none() {
-            apply_layout(&restore, None);
+        if status != 0 {
+            self.rollback(restore);
         }
         status
     }
@@ -352,8 +385,8 @@ impl Active {
         } else {
             1
         };
-        if result != 0 && self.refresh().is_none() {
-            let status = apply_layout(&p.restore, None);
+        if result != 0 {
+            let status = self.rollback(p.restore);
             if !keep {
                 return status;
             }
