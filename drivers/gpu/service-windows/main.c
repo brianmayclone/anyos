@@ -232,7 +232,7 @@ static bool open_icd(const char *path, bool early)
 extern unsigned anyos_video_select(const char *name, size_t len);
 extern int anyos_video_clip(PFN_vkGetInstanceProcAddr get, unsigned selector, unsigned vendor, unsigned device);
 
-extern int anyos_d3d11_idr(unsigned selector, unsigned vendor, unsigned device);
+extern int anyos_d3d11_idr(unsigned selector, unsigned vendor, unsigned device, unsigned seek);
 
 static int video_d3d11(const char *args)
 {
@@ -244,8 +244,10 @@ static int video_d3d11(const char *args)
       puts("D3D11 invalid arguments");
       return 1;
    }
-   unsigned selector = anyos_video_select(args, (size_t)(space - args));
-   return anyos_d3d11_idr(selector, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16));
+   size_t length = (size_t)(space - args);
+   unsigned seek = length > 5 && !strncmp(space - 5, "-seek", 5);
+   unsigned selector = anyos_video_select(args, length - (seek ? 5 : 0));
+   return anyos_d3d11_idr(selector, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16), seek);
 }
 
 static bool absolute_file(const char *path, const char *suffix)

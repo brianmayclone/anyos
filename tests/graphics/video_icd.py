@@ -287,14 +287,18 @@ def check_guest(guest, output, exe):
     for name in ("og8", "og10"):
         marker = f"ICD model {name} D3D11 frames=13 order=matched short=aborted decoded=0"
         check(marker.encode() in model, f"Missing HEVC sequence transfer for {name}")
-    for name in ("avc", "hevc", "main10", "avcp", "og8", "og10"):
+        seek = f"ICD model {name} CRA frames=5 skipped=3 eos=drained decoded=0"
+        check(seek.encode() in model, f"Missing CRA and end-of-stream check for {name}")
+    for name in ("avc", "hevc", "main10", "avcp", "og8", "og10", "og8-seek", "og10-seek"):
         negative = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
         (output / f"d3d11-{name}.log").write_bytes(negative)
         check(b"D3D11 FAIL decoded=0" in negative and b"decoded=1" not in negative
               and b"VIDEO11 no unique hardware adapter" in negative,
               f"D3D11 {name} did not reject standard VGA")
-    wrong = guest.command(command + "/video-d3d11 og8x 1414:008c", expected_status=1)
-    check(b"D3D11 invalid fixture" in wrong, "D3D11 accepted an unknown clip selector")
+    for name in ("og8x", "avcp-seek", "og10-seek-seek"):
+        wrong = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
+        check(b"D3D11 invalid fixture" in wrong and b"VIDEO11" not in wrong,
+              f"D3D11 accepted invalid selector {name}")
     bad = guest.command(command + "/video-d3d11 avc 1414:008c extra", expected_status=1)
     check(b"D3D11 invalid arguments" in bad, "D3D11 accepted trailing arguments")
     bad = guest.command(command + "/video og8 1234:5678 bad.json", expected_status=1)

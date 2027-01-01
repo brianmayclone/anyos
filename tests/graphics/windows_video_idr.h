@@ -4,7 +4,10 @@
 #include "windows_video_readback.h"
 
 DLL void Sleep(U);
-enum { AVC_FRAMES=19, AVC_BUFFERS=4, HEVC_FRAMES=13, HEVC_BUFFERS=3, NV12_FRAME=128*96*3/2 };
+enum {
+    AVC_FRAMES=19, AVC_BUFFERS=4, HEVC_FRAMES=13, HEVC_CRA_FRAMES=5,
+    HEVC_BUFFERS=3, NV12_FRAME=128*96*3/2
+};
 typedef struct {
     U profile,vendor,device;
     const Payload *input;
@@ -21,13 +24,17 @@ static U read_le32(const unsigned char *p) {
 // Validate the entire sequence before selecting an adapter. RefPicList holds
 // surface numbers, while the two short-term sets index that list. Pictures
 // retained for a later frame need not appear in either active set.
-static int hevc_layers(const Payload *input,U *layers) {
+static int hevc_layers(const Payload *input,U frames,U *layers) {
     U count=0,available=0,poc[MAX_VIDEO_LAYERS];
-    if (!input || !layers) return 0;
-    for (U i=0;i<HEVC_FRAMES;i++,input+=HEVC_BUFFERS) {
+    if (!input || !layers || (frames!=HEVC_FRAMES && frames!=HEVC_CRA_FRAMES)) return 0;
+    for (U i=0;i<frames;i++,input+=HEVC_BUFFERS) {
         const unsigned char *p=input->data;
         if (input->type || !p || input->size!=232) return 0;
-        if (!i) count=1u+p[7];
+        if (!i) {
+            // Both starts have an empty DPB. CRA lacks the IDR flag.
+            if (p[30]!=(frames==HEVC_CRA_FRAMES ? 5 : 7)) return 0;
+            count=1u+p[7];
+        }
         if (count>MAX_VIDEO_LAYERS || count!=1u+p[7] || p[6]>=count) return 0;
         U next=1u<<p[6];
         for (U j=0;j<15;j++) {
@@ -112,7 +119,7 @@ static inline int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Ob
     }
     for (U i=0;i<r->frames;i++) {
         const Payload *parts=r->input+i*r->buffers;
-        U layer=r->frames==HEVC_FRAMES ? parts[0].data[6] : i%layers;
+        U layer=r->profile && r->frames>1 ? parts[0].data[6] : i%layers;
         if (layer>=layers) goto done;
         if (!submit_picture(vc,decoder,views[layer],parts,r->buffers)) {
             VALUE("picture submission failed at",i);

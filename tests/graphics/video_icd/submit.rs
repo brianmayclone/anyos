@@ -206,14 +206,18 @@ fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32) -> Result
 /// One explicit D3D11 test per diagnostic process. The model path never
 /// invokes this entry point.
 #[no_mangle]
-pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32) -> i32 {
+pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek: u32) -> i32 {
     let selected = selector.checked_sub(1).and_then(|i| CLIPS.get(i as usize));
-    let Some(clip) = selected else {
+    let Some(clip) =
+        selected.filter(|c| seek == 0 || (seek == 1 && matches!(c.kind, Input::Hevc(..))))
+    else {
         print("D3D11 invalid fixture\nD3D11 FAIL decoded=0\n");
         return 1;
     };
     let result = match clip.kind {
-        Input::Hevc(order, planes) => hevc::run(clip, order, planes, Some((vendor, device))),
+        Input::Hevc(order, planes) => {
+            hevc::run(clip, order, planes, seek == 1, Some((vendor, device)))
+        }
         Input::AvcChain(reference) => test_chain(clip, reference, vendor, device),
         Input::Idr { .. } => test(clip, vendor, device),
     };
@@ -221,7 +225,16 @@ pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32) -> i3
         print(&format!("D3D11 error={}\nD3D11 FAIL decoded=0\n", reason));
         return 1;
     }
-    if matches!(clip.kind, Input::Hevc(..)) {
+    if seek == 1 {
+        print(&format!(
+            "D3D11 PROOF {}-seek {:04x}:{:04x} frames={} matched={} decoded=1\n",
+            clip.name,
+            vendor,
+            device,
+            hevc::TAIL,
+            hevc::TAIL * hevc::FRAME_SAMPLES
+        ));
+    } else if matches!(clip.kind, Input::Hevc(..)) {
         print(&format!(
             "D3D11 PROOF {} {:04x}:{:04x} frames={} matched={} decoded=1\n",
             clip.name,

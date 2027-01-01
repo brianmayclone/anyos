@@ -241,7 +241,12 @@ unsafe fn run(
                 ));
             }
             if let Input::Hevc(order, planes) = clip.kind {
-                submit::hevc::run(clip, order, planes, None)?;
+                submit::hevc::run(clip, order, planes, false, None)?;
+                submit::hevc::run(clip, order, planes, true, None)?;
+                print(&format!(
+                    "ICD model {} CRA frames=5 skipped=3 eos=drained decoded=0\n",
+                    clip.name
+                ));
                 print(&format!(
                     "ICD model {} D3D11 frames=13 order=matched short=aborted decoded=0\n",
                     clip.name

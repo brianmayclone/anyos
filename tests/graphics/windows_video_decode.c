@@ -109,12 +109,16 @@ int anyos_d3d11_test(U profile,U vendor,U device,const Payload *input,U count,
                      const unsigned char *reference,U size) {
     if (profile>=3 || !vendor || !device || !reference || !input) return 0;
     U buffers=profile ? HEVC_BUFFERS : AVC_BUFFERS;
-    U frames=count==buffers ? 1 : (profile ? HEVC_FRAMES : AVC_FRAMES);
+    U frames=1;
+    if (count!=buffers) {
+        if (!profile) frames=AVC_FRAMES;
+        else frames=count==HEVC_CRA_FRAMES*HEVC_BUFFERS ? HEVC_CRA_FRAMES : HEVC_FRAMES;
+    }
     U frame_size=(frames==1 ? 17766u : NV12_FRAME)*(profile==2 ? 2u : 1u);
     if (count!=frames*buffers || size!=frames*frame_size) return 0;
     for (U i=0;i<frames;i++) if (!valid_picture(input+i*buffers,buffers)) return 0;
     U layers=frames==1 ? 1 : 2;
-    if (frames==HEVC_FRAMES && !hevc_layers(input,&layers)) return 0;
+    if (profile && frames>1 && !hevc_layers(input,frames,&layers)) return 0;
     Request request={profile,vendor,device,input,buffers,frames,layers,reference,frame_size,0};
 #else
 static int run(void) {

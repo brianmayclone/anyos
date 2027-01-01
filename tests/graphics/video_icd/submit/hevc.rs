@@ -8,12 +8,15 @@ use libvideo_gpu::{
 };
 
 pub(super) const FRAMES: usize = 13;
-pub(super) const SAMPLES: usize = FRAMES * 128 * 96 * 3 / 2;
+pub(super) const TAIL: usize = 5;
+pub(super) const FRAME_SAMPLES: usize = 128 * 96 * 3 / 2;
+pub(super) const SAMPLES: usize = FRAMES * FRAME_SAMPLES;
 
 pub(crate) fn run(
     clip: &Clip,
     order: &[u8],
     planes: &[u8],
+    seek: bool,
     adapter: Option<(u32, u32)>,
 ) -> Result<()> {
     let (profile, depth) = match clip.profile {
@@ -44,6 +47,25 @@ pub(crate) fn run(
     // FFmpeg produced planar pictures in display order and interleaved
     // pictures in decode order. Validate the mapping before any driver call.
     let mut comparison = FrameComparison::new(&layout, order, clip.planar)?;
+    for frame in planes.chunks_exact(layout.len()) {
+        comparison.compare(frame)?;
+    }
+    comparison.finish()?;
+
+    // ffprobe locates the CRA at the start of the final five display
+    // positions. Decode from that packet with an empty DPB and discard
+    // leading RASLs. Keep original packet tags for the order check.
+    let expected = if seek { &order[FRAMES - TAIL..] } else { order };
+    let start = usize::from(expected[0]);
+    if start != (if seek { FRAMES - TAIL - 3 } else { 0 }) {
+        return Err("invalid HEVC entry point");
+    }
+    let mut selected = Vec::new();
+    if seek {
+        selected
+            .try_reserve_exact(TAIL * layout.len())
+            .map_err(|_| "HEVC seek references")?;
+    }
     let mut stream = HevcStream::new(&config)?;
     let mut planner = HevcOrder::new(&params);
     let mut display = Vec::new();
@@ -58,11 +80,39 @@ pub(crate) fn run(
         .iter()
         .zip(planes.chunks_exact(layout.len()))
         .enumerate()
+        .skip(start)
     {
+        let mut final_sample = Vec::new();
+        let last = seek && i + 1 == FRAMES;
+        let sample = if last {
+            // Append length-prefixed EOS and EOB, neither belongs in DXVA.
+            final_sample
+                .try_reserve_exact(sample.len() + 12)
+                .map_err(|_| "HEVC tail allocation")?;
+            final_sample.extend_from_slice(sample);
+            final_sample.extend_from_slice(&[0, 0, 0, 2, 72, 1, 0, 0, 0, 2, 74, 1]);
+            final_sample.as_slice()
+        } else {
+            *sample
+        };
         let unit = stream.push(sample, 1)?;
+        if (seek && i == start && unit.nal_type != 21)
+            || unit.suppress_rasl == expected.contains(&(i as u8))
+        {
+            return Err("HEVC random access disagrees with display order");
+        }
         let plan = planner.plan(&unit, i as u64, |tag| display.push(tag as u8))?;
-        let picture = plan.dxva_picture(&params, i as u32 + 1)?;
+        if unit.suppress_rasl {
+            if plan.dxva_picture(&params, 1).is_ok() {
+                return Err("unexpected RASL job");
+            }
+            continue;
+        }
+        let picture = plan.dxva_picture(&params, frames.len() as u32 + 1)?;
         let packet = DxvaPacket::from_mp4(clip.profile, sample, config.length_size)?;
+        if last && !(packet.end_of_sequence && packet.end_of_stream) {
+            return Err("missing HEVC end markers");
+        }
         if adapter.is_none() {
             // Derive the short-slice transfer from the independently framed
             // four-byte Annex B packet. This fixture has one slice per AU.
@@ -85,19 +135,32 @@ pub(crate) fn run(
                 (6, &packet.bytes, &data),
             ])?;
         }
-        comparison.compare(reference)?;
+        if seek {
+            selected.extend_from_slice(reference);
+        }
         frames.push((picture, packet));
     }
-    planner.finish(|tag| display.push(tag as u8));
-    if display != order || comparison.finish()? != FRAMES {
+    if seek {
+        // EOS must have drained the planner without an explicit finish.
+        if !matches!(
+            stream.push(samples[start], 1),
+            Err("HEVC stream already ended")
+        ) {
+            return Err("HEVC stream continued past EOB");
+        }
+    } else {
+        planner.finish(|tag| display.push(tag as u8));
+    }
+    if display != expected || frames.len() != expected.len() {
         return Err("unexpected HEVC display order");
     }
     let Some((vendor, device)) = adapter else {
         return Ok(());
     };
+    let planes = if seek { selected.as_slice() } else { planes };
     let mut payloads = Vec::new();
     payloads
-        .try_reserve_exact(FRAMES * 3)
+        .try_reserve_exact(frames.len() * 3)
         .map_err(|_| "HEVC payload allocation")?;
     for (picture, packet) in &frames {
         payloads.extend(buffers([

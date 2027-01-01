@@ -281,6 +281,7 @@ static int hevc_reference_model(void) {
         unsigned char *p=pictures[i];
         p[6]=layer[i];
         p[7]=3;
+        p[30]=i ? 0 : 7;
         p[120]=(unsigned char)i;
         for (U j=124;j<139;j++) p[j]=0xff;
         for (U j=200;j<224;j++) p[j]=0xff;
@@ -293,12 +294,41 @@ static int hevc_reference_model(void) {
         input[3*i].size=232;
         input[3*i].data=p;
     }
-    if (!hevc_layers(input,&count) || count!=4) return 0;
+    if (!hevc_layers(input,13,&count) || count!=4) return 0;
+    if (hevc_layers(input,5,&count) || hevc_layers(input,12,&count) ||
+        hevc_layers(input,0,&count)) return 0;
+    pictures[0][30]=5;
+    if (hevc_layers(input,13,&count) || hevc_layers(input,4,&count) ||
+        hevc_layers(input,6,&count)) return 0;
+    pictures[0][30]=7;
+
+    // Seek to POC 8. The previous POC 7 must not be visible in a new run,
+    // even if its surface and POC matched in the continuous sequence.
+    const Payload *seek=input+8*HEVC_BUFFERS;
+    unsigned char *cra=pictures[8];
+    cra[30]=5;
+    if (hevc_layers(seek,5,&count)) return 0;
+    cra[200]=0xff;
+    if (hevc_layers(seek,5,&count)) return 0; // inactive but stale
+    cra[124]=0xff;
+    cra[140]=0;
+    if (!hevc_layers(seek,5,&count) || count!=4) return 0;
+    cra[208]=0;
+    if (hevc_layers(seek,5,&count)) return 0; // no reference for this set
+    cra[208]=0xff;
+    cra[30]=7;
+    if (hevc_layers(seek,5,&count)) return 0;
+    cra[30]=0;
+    if (hevc_layers(seek,5,&count)) return 0;
+    cra[124]=layer[7];
+    cra[140]=7;
+    cra[200]=0;
+
     // Keep POC 0 inactive in the second picture, then use it from index 1.
     pictures[1][200]=0xff;
     pictures[2][125]=0;
     pictures[2][201]=1;
-    if (!hevc_layers(input,&count) || count!=4) return 0;
+    if (!hevc_layers(input,13,&count) || count!=4) return 0;
     pictures[1][200]=0;
     pictures[2][125]=pictures[2][201]=0xff;
     // Change one field at a time: unknown layer, stale POC after reuse,
@@ -311,17 +341,17 @@ static int hevc_reference_model(void) {
         unsigned char *value=&pictures[bad[i][0]][bad[i][1]];
         unsigned char saved=*value;
         *value=bad[i][2];
-        if (hevc_layers(input,&count)) {
+        if (hevc_layers(input,13,&count)) {
             VALUE("HEVC invalid layer case accepted",i);
             return 0;
         }
         *value=saved;
     }
     input[36].size=231;
-    if (hevc_layers(input,&count)) return 0;
+    if (hevc_layers(input,13,&count)) return 0;
     input[36].size=232;
     input[36].type=5;
-    return !hevc_layers(input,&count);
+    return !hevc_layers(input,13,&count);
 }
 
 static int readback_model(void) {
