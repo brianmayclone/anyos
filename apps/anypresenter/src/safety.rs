@@ -35,7 +35,12 @@ fn folder() -> Option<String> {
 fn own() -> Option<(String, String)> {
     let (folder, name) = (folder()?, &mut app().safety.name);
     while name.is_empty() {
+        // Without a sign another window would take the copy for a forgotten one.
+        // The next tick tries again.
         let sign = ipc::shm_create(SIGN);
+        if sign == 0 {
+            return None;
+        }
         let mut random = [0u8; 8];
         sys::random(&mut random);
         let fresh = format!("{}-{}-{:016x}", process::getpid(), sign, u64::from_le_bytes(random));
@@ -103,8 +108,15 @@ fn in_use(name: &str) -> bool {
     let mut parts = name.split('-');
     let (owner, sign) = (parts.next().and_then(|p| p.parse().ok()), parts.next().and_then(|p| p.parse().ok()));
     let (Some(owner), Some(sign)) = (owner, sign) else { return false };
-    let alive = owner == process::getpid() && name == app().safety.name || ipc::shm_map_transfer(sign, owner, SIGN) != 0;
-    ipc::shm_unmap(sign);
+    if owner == process::getpid() && name == app().safety.name {
+        return true;
+    }
+    // The number may belong to something else by now, even to a surface of this window.
+    // So only what was mapped here is released.
+    let alive = ipc::shm_map_transfer(sign, owner, SIGN) != 0;
+    if alive {
+        ipc::shm_unmap(sign);
+    }
     alive
 }
 
