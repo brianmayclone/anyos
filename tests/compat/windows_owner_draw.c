@@ -31,6 +31,8 @@ API(U) GetLastError(void);
 #ifdef _M_X64
 API(H) GetClassLongPtrW(H, int);
 API(H) SetClassLongPtrA(H, int, H);
+API(U) GetWindowLongW(H, int);
+API(U) SetWindowLongW(H, int, U);
 #else
 #define GetClassLongPtrW GetClassLongA
 #define SetClassLongPtrA SetClassLongW
@@ -230,7 +232,22 @@ void mainCRTStartup(void) {
         ExitProcess(10);
     ShowWindow(root, 5);
     buttons[0] = CreateWindowExW(0, L"BUTTON", L"Small", 0x5003000b, 302, 12, 16, 16, root, 42, module, NULL);
+#ifdef _M_X64
+    // A flat pushbutton acquires BS_OWNERDRAW after dialog creation.
+    const U flat = 0x50018300, owner = flat | 0xb;
+    buttons[1] = CreateWindowExW(0, L"Button", L"Custom", flat, 24, 54, 75, 12, root, 43, module, NULL);
+    if (!buttons[1] || !ShowWindow(buttons[1], 0)) ExitProcess(78);
+    U hidden = GetWindowLongW(buttons[1], -16);
+    if (hidden != (flat & ~0x10000000u) ||
+        SetWindowLongW(buttons[1], -16, hidden | 11) != hidden ||
+        GetWindowLongW(buttons[1], -16) != (hidden | 11) || ShowWindow(buttons[1], 5))
+        ExitProcess(79);
+    if (SetWindowLongW(buttons[1], -16, owner) != owner ||
+        GetWindowLongW(buttons[1], -16) != owner)
+        ExitProcess(80);
+#else
     buttons[1] = CreateWindowExW(0, L"Button", L"Custom", 0x5000000b, 24, 54, 75, 12, root, 43, module, NULL);
+#endif
     uint16_t title[12];
     if (!buttons[0] || !buttons[1] || !MoveWindow(buttons[1], 24, 54, 280, 72, 1)
         || GetWindowTextW(buttons[0], title, 12) != 5 || title[0] != 'S')

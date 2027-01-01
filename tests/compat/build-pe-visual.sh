@@ -35,7 +35,7 @@ if [[ -n ${2:-} ]]; then
             import_flags=(-m i386 -k)
         else
             machine=x64
-            class_fields=(GetClassLongPtrW SetClassLongPtrA)
+            class_fields=(GetClassLongPtrW SetClassLongPtrA GetWindowLongW SetWindowLongW)
             import_flags=(-m i386:x86-64)
         fi
         imports kernel32 GetLastError@0 ExitProcess@4 GetModuleHandleW@4 GetStdHandle@4 WriteFile@20 Sleep@4
