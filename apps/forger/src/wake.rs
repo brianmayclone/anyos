@@ -11,6 +11,8 @@ use crate::state::GameState;
 
 /// Nothing farther away stirs the water.
 const NEAR: f32 = 12.0;
+/// Rings of rain around the eye in a second.
+const RINGS: f32 = 70.0;
 
 /// Where everything was in the last picture, and whether it was in the water.
 #[derive(Default)]
@@ -70,9 +72,9 @@ pub fn show(s: &mut GameState, others: &[Shown], now: u32) {
                 }
                 let hard = vel[1].abs();
                 if wet != *was && hard > 1.0 {
-                    waves.drop(foot[0], foot[2], wide * 0.8, hard.min(12.0) * 0.5);
+                    waves.drop(foot[0], foot[2], wide.max(0.4), hard.min(12.0) * 1.3);
                     if vel[1] < -2.0 {
-                        splashes.push(([foot[0], waves.level + 0.05, foot[2]], (hard * wide * 2.0) as usize, hard.min(9.0) * 0.3));
+                        splashes.push(([foot[0], waves.level + 0.05, foot[2]], (hard * wide * 4.0) as usize, hard.min(9.0) * 0.38));
                     }
                 }
             }
@@ -84,13 +86,15 @@ pub fn show(s: &mut GameState, others: &[Shown], now: u32) {
     let falls = s.settings.weather && matches!(s.sim.weather.kind, crate::weather::Kind::Rain | crate::weather::Kind::Storm) && s.sim.weather.snow < 0.3;
     if falls {
         let random = &mut s.wake_luck;
-        for _ in 0..3 {
+        // As many a second however fast the pictures come.
+        let many = RINGS * dt;
+        for _ in 0..floor(many) + (random.unit() < many - floor(many) as f32) as i32 {
             let at = [0, 2].map(|k| eye[k] + random.around(7.0));
             waves.drop(at[0], at[1], 0.17, 0.25 + random.unit() * 0.3);
         }
     }
     waves.step(dt);
     for (at, amount, force) in splashes {
-        s.renderer.spray.burst(at, amount.min(10), force, &mut s.renderer.smoke);
+        s.renderer.spray.burst(at, amount.min(18), force, &mut s.renderer.smoke);
     }
 }
