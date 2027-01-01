@@ -74,6 +74,12 @@ impl Creature {
                     if !fence_below && !relief::blocks(world, gx, gy, gz) {
                         continue;
                     }
+                    // Legs bend, so spiders squeeze through a gap of one block.
+                    let (mx, mz) = (floor(x), floor(z));
+                    let gap = |middle: [i32; 2], other: [i32; 2]| !relief::blocks(world, middle[0], gy, middle[1]) && relief::blocks(world, other[0], gy, other[1]);
+                    if self.species == Species::Spider && (gx != mx && gap([mx, gz], [2 * mx - gx, gz]) || gz != mz && gap([gx, mz], [gx, 2 * mz - gz])) {
+                        continue;
+                    }
                     // Rails stop at the edge of an open gate. Allow the same
                     // squeeze as fits() there, without shortening the reach
                     // of the head at a closed gate or at a solid wall.
