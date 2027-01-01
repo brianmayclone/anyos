@@ -23,6 +23,11 @@ final class Settings extends ContentProvider {
         values.put("global/airplane_mode_on", "0");
         values.put("global/adb_enabled", "0");
         values.put("global/development_settings_enabled", "0");
+        // The clock follows the network, the time zone is chosen by the user.
+        values.put("global/auto_time", "1");
+        values.put("global/auto_time_zone", "0");
+        for (String scale : new String[] {"window_animation_scale", "transition_animation_scale", "animator_duration_scale"})
+            values.put("global/" + scale, "1.0");
         values.put("system/font_scale", "1.0");
         values.put("system/accelerometer_rotation", "0");
         values.put("system/screen_brightness", "255");
