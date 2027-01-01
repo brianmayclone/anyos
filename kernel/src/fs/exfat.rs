@@ -23,6 +23,7 @@ mod order;
 mod overwrite;
 mod rename;
 mod rename_note;
+mod seen;
 mod rename_store;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) mod rename_note_test;
@@ -569,6 +570,7 @@ pub struct ExFatFs {
     /// Entries of removed names that wait for the medium, in this order.
     rests: alloc::collections::VecDeque<dir_part::Rest>,
     notes: rename_note::Notes,
+    seen: seen::Seen,
     /// Folders without an entry on the medium, with the pass that brings it.
     new_dirs: BTreeMap<u32, u64>,
     /// Clusters of folders that the medium does not know yet.
@@ -997,6 +999,7 @@ impl ExFatFs {
             freed: Default::default(),
             rests: Default::default(),
             notes: Default::default(),
+            seen: Default::default(),
             new_dirs: BTreeMap::new(),
             growing: Default::default(),
         };
@@ -3697,8 +3700,9 @@ impl ExFatFs {
             return Err(FsError::IoError);
         }
         // A new file is usually where the last entry was added.
-        let hint = match self.dir_insert_hint(parent_cluster) {
-            Some(hint) if self.dir_cluster_chain(parent_cluster)?.contains(&hint) => Some(hint),
+        let hint = match (self.seen_at(parent_cluster, name), self.dir_insert_hint(parent_cluster)) {
+            (Some(seen), _) => Some(seen),
+            (None, Some(hint)) if self.dir_cluster_chain(parent_cluster)?.contains(&hint) => Some(hint),
             _ => None,
         };
         let mut at_hint = hint.is_some();
@@ -3743,6 +3747,7 @@ impl ExFatFs {
                 let written = self.write_dir_part(&part);
                 self.changed(&[parent_cluster], written)?;
                 self.metadata_dirty = true;
+                self.saw(parent_cluster, name, cur);
                 self.dir_cache_insert(
                     parent_cluster,
                     name,

@@ -9,11 +9,7 @@ impl ExFatFs {
         name: &str,
         new_size: u64,
     ) -> Result<(), FsError> {
-        let raw = self.read_dir_raw(parent_cluster)?;
-        let found = self
-            .find_entry_in_buf(&raw, name)
-            .ok_or(FsError::NotFound)?
-            .plain()?;
+        let found = self.place(parent_cluster, name)?.found.plain()?;
         if found.attributes & ATTR_DIRECTORY != 0 {
             return Err(FsError::IsADirectory);
         }

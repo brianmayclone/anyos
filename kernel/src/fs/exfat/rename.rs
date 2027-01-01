@@ -103,10 +103,17 @@ impl ExFatFsDriver {
 
 impl ExFatFs {
     pub(super) fn place(&self, dir: u32, name: &str) -> Result<Place, FsError> {
+        if let Some(seen) = self.seen_at(dir, name) {
+            let part = self.read_dir_part(seen)?;
+            if let Some(found) = self.find_entry_in_buf(&part.data, name) {
+                return Ok(Place { part, found });
+            }
+        }
         let mut cur = dir;
         loop {
             let part = self.read_dir_part(cur)?;
             if let Some(found) = self.find_entry_in_buf(&part.data, name) {
+                self.saw(dir, name, cur);
                 return Ok(Place { part, found });
             }
             cur = self.next_cluster(cur).ok_or(FsError::NotFound)?;
