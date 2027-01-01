@@ -695,17 +695,18 @@ The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
 | The same, Windows programs | The same card | Vulkan, OpenGL and Direct3D 11 draw a scene with every point right, about 320, 210 and 360 pictures per second |
 | The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 150 pictures per second |
 | The same, Mac programs | The same card | Metal draws and computes, see [MXE](mxe/README.md#metal) |
-| The same, with a monitor | The same card | A test picture in 1280x800 was seen on the monitor. The desktop in 1920x1080 ran for 30 minutes by the log, with Windows programs in turn on it, but **the monitor stayed black** when somebody looked in a later run |
+| The same, with a monitor | The same card | A test picture in 1280x800 was seen on the monitor. **The desktop in 1920x1080 was seen on the monitor**, with Windows programs for Vulkan, OpenGL, Direct3D 11 and Direct3D 12 in turn on it, as long as the picture of the firmware was not on the card. With that picture on the card, as in every real computer, **the monitor stays black** so far |
 
 These runs are from 2027-01-01, with the physical card (10de:2b85) handed to a virtual
 machine. Only the last row had a monitor at the card. Still open on this card:
 
-- The monitor is lit but black with the desktop, although the memory of the card holds the right picture. The cause is
-  being looked for. What the log reads back is that memory and not what the monitor shows.
+- If the firmware has started a picture on the card, the driver takes over its output, and the monitor is lit but black.
+  Without such a picture the driver sets up an output itself, and the desktop is visible. What the log reads back is the
+  memory of the card and not what the monitor shows. `display-head-test` logs which output is in use.
 - The driver does not stop in time while a monitor is connected. The computer restarts all the same.
 - In the 30 minutes the processor still drew the desktop. In a later run the card drew it itself, with the
   glass effect, as a picture read from the card shows. That has not run for long yet, and the first pictures took 14 to 103 ms.
-- The test program for Direct3D 12 finds no device on the card.
+- The test program for Direct3D 12 found no device in the earlier runs. In the run with the visible desktop it drew.
 - In the 30 minutes two programs were ended, because their addresses could not be changed.
 - In three earlier runs the card drew wrong points, hung or did not answer at the start.
 

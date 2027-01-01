@@ -33,6 +33,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a manufacturer's Windows driver, the desktop takes the resolution that fits the monitor, and new pictures appear in step with it. (#3105)
 - Windows and Linux programs whose window is slightly larger than the screen are shown as full screen, without the menu bar and the Dock. (#3105)
 - With a manufacturer's Windows driver, a program is no longer ended when it gives back memory that its graphics card was still about to use. (#3105)
+- With a manufacturer's Windows driver, the desktop no longer waits up to a second when a program ends. If the card is late for a moment, the last picture stays instead of a half-drawn one. (#3105, #3129)
 - Programs are offered ray tracing only if the graphics driver really provides it. Before, Direct3D 12 programs could find no graphics card because of it. (#3105)
 
 ### anyPage

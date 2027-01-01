@@ -41,7 +41,7 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
 | [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. Linux programs and Direct3D 11 of 32-bit Windows programs use it by default, the others do not yet |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
-| Graphics service in anyOS with the Windows driver of the card's maker | real cards | Windows, Linux and Mac programs draw on a GeForce RTX 5090. It also draws the desktop with the glass effect, but a monitor at the card stays black so far. Those of AMD and Intel do not draw on a real card yet |
+| Graphics service in anyOS with the Windows driver of the card's maker | real cards | Windows, Linux and Mac programs draw on a GeForce RTX 5090. It also draws the desktop with the glass effect, which was seen on a monitor at the card. If the firmware has started its picture on the card, the monitor stays black so far. Those of AMD and Intel do not draw on a real card yet |
 | NVIDIA, open driver | real cards | The [module](gpu-initialisierung.md#nvidia) has no interface for 3D |
 
 The graphics service uses the same command format as the host renderer, so
