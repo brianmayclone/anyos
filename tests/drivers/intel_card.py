@@ -2,17 +2,22 @@
 """Intel 9260 as a PCI card for QEMU, up to the loading of its firmware.
 
 Registers as the Linux driver iwlwifi describes them: clock and owner, the two
-windows to inner registers and memory, the loading channel, MSI-X causes. The
-firmware does not answer yet. See pci_card.py.
+windows to inner registers and memory, the loading channel, MSI-X causes. Once
+all parts are loaded, the firmware reports that it runs. It does not answer
+commands yet. See pci_card.py.
 """
+import struct
+
 from pci_card import Card, config_space
 
 INT, FH_INT, RESET, CONTROL, REVISION, RADIO = 0x008, 0x010, 0x020, 0x024, 0x028, 0x09c
 RADIO_ON = 1 << 27  # in CONTROL: the switch on the computer does not hold the radio off
 MEM_READ, MEM_WRITE, MEM_WDATA, MEM_RDATA = 0x40c, 0x410, 0x418, 0x41c
 INNER_WRITE, INNER_READ, INNER_WDATA, INNER_RDATA = 0x444, 0x448, 0x44c, 0x450
-LOAD_LOW, LOAD_HIGH, LOAD_TO, LOAD_START = 0x1948, 0x194c, 0x19c8, 0x1e20
-FH_CAUSES, FH_MASK, HW_CAUSES, HW_MASK, VECTORS = 0x2800, 0x2804, 0x2808, 0x280c, 0x2890
+LOAD_LOW, LOAD_HIGH, LOAD_TO, LOAD_START, LOAD_STATE = 0x1948, 0x194c, 0x19c8, 0x1e20, 0x1af0
+# Receive queue 0 among the inner registers: free buffers, used buffers, count of used ones
+FREE, USED, COUNT = 0x8000, 0x8100, 0x8200
+FH_CAUSES, FH_MASK, HW_CAUSES, HW_MASK, QUEUES, VECTORS = 0x2800, 0x2804, 0x2808, 0x280c, 0x2880, 0x2890
 
 
 class Intel9260(Card):
@@ -21,11 +26,12 @@ class Intel9260(Card):
         config = config_space(0x8086, 0x2526, (0x8086, 0x0014), 0x29, bars,
                               power=0xc8, msi=0xd0, express=0x40, msix=(0x80, 16, 0x2000, 0x3000))
         super().__init__(config, bars, trace, vectors=16)
+        self.reports = 0
         self.reset()
 
     def reset(self):
         super().reset()
-        self.inner, self.sram, self.loaded, self.parts = {}, {}, 0, 0
+        self.inner, self.sram, self.loaded, self.parts, self.received = {}, {}, 0, 0, 0
         self.put(REVISION, 0x321)
         self.put(RADIO, 0x105100)
         self.put(CONTROL, RADIO_ON)
@@ -59,6 +65,8 @@ class Intel9260(Card):
             place = self.reg(MEM_WRITE)
             self.sram[place] = value
             self.put(MEM_WRITE, place + 4)
+        elif at == LOAD_STATE and value == 0xffffffff:
+            self.runs()
         elif at == LOAD_START and value >> 31:
             high = self.reg(LOAD_HIGH)
             length = high & 0xfffff
@@ -69,6 +77,30 @@ class Intel9260(Card):
             self.log(f"LOAD {length} bytes to {self.reg(LOAD_TO):06x}")
             self.put(at, value & 0x7fffffff)
             self.cause(FH_CAUSES, 0, FH_INT, 1 << 0, 1 << 27)  # the channel for firmware
+
+    def runs(self):
+        """The first report: the version of the firmware and where its tables are."""
+        initial = 9 if self.reports == 0 else 0
+        self.reports += 1
+        main = struct.pack("<2I4BI8I", 0, 46, initial, 0, 0, 0, 0, *(0x800000 + 0x1000 * i for i in range(8)))
+        self.report(1, 0, struct.pack("<2H", 0xcafe, 0) + main + struct.pack("<4I", 0, 46, 0x80a000, 0x80b000))
+        self.put(HW_CAUSES, self.reg(HW_CAUSES) | 1)
+        self.put(INT, self.reg(INT) | 1)
+        self.interrupt(self.memory[0][VECTORS + 0x10] & 0x3f)
+
+    def report(self, number, group, body, sequence=0x8000):
+        """A message of the firmware into the next free buffer of receive queue 0."""
+        def table(place):
+            return self.inner.get(place, 0) | self.inner.get(place + 4, 0) << 32
+        at = self.received % 512
+        entry = struct.unpack("<Q", self.dma_read(table(FREE) + 8 * at, 8))[0]
+        self.dma_write(entry & ~0xfff, struct.pack("<IBBH", 4 + len(body), number, group, sequence) + body)
+        self.dma_write(table(USED) + 4 * at, struct.pack("<I", entry & 0xfff))
+        self.received += 1
+        self.dma_write(table(COUNT), struct.pack("<H", self.received & 0xfff))
+        self.log(f"REPORT {group:02x}:{number:02x}, {len(body)} bytes to {entry:#x}")
+        self.put(FH_CAUSES, self.reg(FH_CAUSES) | 1)
+        self.interrupt(self.memory[0][QUEUES] & 0x3f)
 
     def cause(self, causes, number, legacy, bit, summary):
         """An event in both ways of reporting it: MSI-X causes and the old registers."""

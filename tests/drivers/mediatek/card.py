@@ -81,6 +81,10 @@ class MediaTek(Card):
         if legacy and number == 0x10:  # the lock for the patch
             self.event(1, sequence, 32, bytes((2 if p[64] == 1 else 3,)) + bytes(7))
             return
+        if legacy and number == 3 and not self.started:  # a register, asked from the code in ROM
+            address = struct.unpack_from("<I", p, 68)[0]
+            self.event(2, sequence, 32, struct.pack("<II", address, 0))
+            return
         body = bytes(128) if legacy else bytes((number,)) + bytes(127)
         scan = False
         if legacy and number == 2:
