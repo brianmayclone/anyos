@@ -11,6 +11,7 @@ pub mod config;
 mod images;
 mod input;
 pub mod packet;
+pub mod sequence;
 mod session;
 
 #[cfg(test)]

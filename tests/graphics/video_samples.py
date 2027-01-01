@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Generate short MP4s and return their configuration records and first sync samples."""
+"""Generate short MP4s and return guest files and ffprobe reference geometry."""
 import json
 import subprocess
 
@@ -29,6 +29,9 @@ def reference_slices(sample, avc):
 
 def samples(work):
     files = []
+    geometry = {}
+    # Force cropping on both axes for the AVC and HEVC encoders.
+    frame_size = "126x94"
     for name, profile, pixels in (("avc", "High", "yuv420p"),
                                   ("hevc", "Main", "yuv420p"),
                                   ("main10", "Main 10", "yuv420p10le")):
@@ -41,14 +44,15 @@ def samples(work):
         clip = work / f"{name}.mp4"
         subprocess.run([
             "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
-            "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=5", "-frames:v", "3",
+            "-f", "lavfi", "-i", f"testsrc2=size={frame_size}:rate=5", "-frames:v", "3",
             "-c:v", "lib" + encoder, "-threads", "1", "-pix_fmt", pixels,
             "-profile:v", profile.lower().replace(" ", ""), "-tag:v", tag,
             f"-{encoder}-params", params, clip,
         ], check=True)
         data = json.loads(subprocess.check_output([
             "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_data",
-            "-show_entries", "stream=profile,codec_tag_string,extradata,extradata_size:packet=pos,size,flags",
+            "-show_entries", "stream=profile,codec_tag_string,width,height,pix_fmt,"
+            "extradata,extradata_size:packet=pos,size,flags",
             "-of", "json", clip,
         ]))
         stream = data["streams"][0]
@@ -56,20 +60,25 @@ def samples(work):
         if (stream["profile"] != profile or stream["codec_tag_string"] != tag
                 or "K" not in packet["flags"]):
             raise ValueError(f"Unexpected MP4 profile, tag or first packet in {clip.name}")
+        visible = f"{stream['width']}x{stream['height']}"
+        if visible != frame_size or stream["pix_fmt"] != pixels:
+            raise ValueError(f"Unexpected image in {clip.name}: {visible} {stream['pix_fmt']}")
+        depth = {"yuv420p": 8, "yuv420p10le": 10}[stream["pix_fmt"]]
+        geometry[name] = (visible, depth)
         # ffprobe prints a hex offset, 16 bytes grouped in pairs, then ASCII.
         cfg = bytes.fromhex("".join(line[10:49] for line in stream["extradata"].splitlines() if line))
         if (len(cfg) != stream["extradata_size"] or cfg[0] != 1
                 or (cfg[4 if avc else 21] & 3) != 3):
             raise ValueError(f"Unexpected configuration record in {clip.name}")
-        size = int(packet["size"])
+        packet_size = int(packet["size"])
         with clip.open("rb") as source:
             source.seek(int(packet["pos"]))
-            sample = source.read(size)
-        if len(sample) != size:
+            sample = source.read(packet_size)
+        if len(sample) != packet_size:
             raise ValueError(f"Truncated first sample in {clip.name}")
         expected = reference_slices(sample, avc)
         for suffix, payload in (("cfg", cfg), ("nal", sample), ("idr", expected)):
             path = work / f"{name}.{suffix}"
             path.write_bytes(payload)
             files.append((path, "/System/bin/" + path.name))
-    return files
+    return files, geometry

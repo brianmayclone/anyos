@@ -191,9 +191,11 @@ Die Eingabeprobe liest die Konfigurationsdaten aus `avcC` und `hvcC`
 nach der Trennung der MP4-Spuren. Sie ermittelt das angegebene Profil
 und die Breite der Längenfelder und hält die originalen SPS- und
 PPS-Einheiten sowie bei HEVC die VPS-Einheiten vor. Sie prüft dabei den
-Aufbau des Konfigurationsblocks und die NAL-Köpfe. Für die spätere
-Vulkan-Sitzung müssen die Inhalte der Parametersätze noch ausgewertet
-und mit dem angegebenen Profil abgeglichen werden.
+Aufbau des Konfigurationsblocks und die NAL-Köpfe. Aus dem Anfang eines
+Sequenzparametersatzes liest `Config::sequence` die Kennung, die codierte
+Größe, den sichtbaren Ausschnitt und die Farbtiefe. Sie prüft dabei das
+angegebene Profil und die 4:2:0-Farbunterabtastung. AVC mit Zeilensprung
+wird abgelehnt. Die vollständigen Vulkan-Sitzungsparameter fehlen noch.
 
 Die Probe verarbeitet ein bereits aus MP4 entnommenes Paket mit
 NAL-Längenfeldern von einem, zwei oder vier Byte. Sie schreibt die
@@ -205,6 +207,10 @@ bis zu 4096 NAL-Einheiten enthalten. Die Probe prüft Längen und NAL-Köpfe.
 Endmarkierungen der Sequenz und des Stroms (AVC 10/11 und HEVC 36/37)
 werden nach der Kopfprüfung übersprungen. Dadurch bleiben die Slices
 des letzten Bilds erhalten. Markierungen allein liefern kein Bild.
+Die Probe merkt sich noch keine Sequenzgrenzen. Für die spätere
+Bildausgabe muss ein HEVC-Sequenzende (Typ 36) dem Aufrufer gemeldet
+werden. Folgt ein CRA-Bild, beginnt damit eine neue Folge. Die zugehörigen
+RASL-Bilder dürfen dann nicht angezeigt werden (`NoRaslOutputFlag = 1`).
 Die Probe interpretiert keine Slice-Syntax. Sie lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
 
@@ -264,6 +270,8 @@ ungültige Ausrichtungen und Fehler beim Abbilden und Synchronisieren.
 Acht Tests prüfen die Paketaufbereitung und ihre Grenzen. Sieben weitere
 Tests prüfen die Konfigurationsblöcke einschließlich abgeschnittener
 Felder, mehrerer Parametersätze und der Übergabe an die Paketaufbereitung.
+Sechs Tests prüfen die Sequenzparameter, darunter ungültige Farbtiefen,
+Beschnitt an allen vier Seiten und HEVC-Unterebenen.
 Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
 
 Die Standard-VGA-VM auf Basis `5647ae911dbe` bestätigte in allen drei
@@ -271,14 +279,16 @@ Profilen für je zwei synthetische Slices die Positionen, Bytefolge und
 Nullauffüllung auf 96 Byte. Beide Endmarkierungen ließen diese Slices
 unverändert. Der Gast lehnte abgeschnittene Pakete ab.
 Bei den drei erzeugten MP4-Dateien stimmte der erste IDR-Slice jeweils
-byteweise mit der Hostreferenz überein. Die gemessenen Größen hängen vom
-Encoder ab.
+byteweise mit der Hostreferenz überein. Alle drei Sequenzen codierten
+128 × 96 Pixel mit einem sichtbaren Ausschnitt von 126 × 94 Pixeln ab
+Position (0, 0). Sichtbare Größe und Farbtiefe stimmten mit `ffprobe`
+überein. Die gemessenen Paketgrößen hängen vom Encoder ab.
 
-| Profil | IDR mit Startcode | Auf 96 Byte ausgerichteter Bereich |
-| --- | ---: | ---: |
-| AVC High | 2350 Byte | 2400 Byte |
-| HEVC Main | 1914 Byte | 1920 Byte |
-| HEVC Main10 | 1889 Byte | 1920 Byte |
+| Profil | Farbtiefe | IDR mit Startcode | Auf 96 Byte ausgerichteter Bereich |
+| --- | ---: | ---: | ---: |
+| AVC High | 8 Bit | 2193 Byte | 2208 Byte |
+| HEVC Main | 8 Bit | 1719 Byte | 1728 Byte |
+| HEVC Main10 | 10 Bit | 1703 Byte | 1728 Byte |
 
 Der Vulkan-Lader meldete Vulkan 1.4.305 auf dem CPU-Gerät `10005:0001`. DXGI kennzeichnete den einzigen
 Adapter als Software- oder Remoteadapter. Beide Proben lehnten die Geräte

@@ -29,8 +29,9 @@ def run(args, work):
     windows = work / "video11.exe"
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"
+    files, geometry = samples(work)
     overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
-                         *samples(work)])
+                         *files])
     args.output.mkdir(parents=True, exist_ok=True)
     with boot(args, disk, fresh=True, cpus=2) as guest:
         inventory = guest.command("videodecode --samples")
@@ -42,6 +43,10 @@ def run(args, work):
           "Guest did not verify AVC and HEVC packet layout")
     check(b"VIDEO MP4 samples passed profiles=3" in inventory,
           "Guest did not verify generated AVC High, HEVC Main and Main 10 samples")
+    for name, (visible, depth) in geometry.items():
+        marker = f"VIDEO SPS {name} visible={visible} depth={depth}".encode("ascii")
+        check(any(line.endswith(marker) for line in inventory.splitlines()),
+              f"Guest SPS differs from ffprobe, expected {marker!r}")
     check(b"VIDEO inventory complete" in inventory, "Native inventory did not finish")
     check(b"VIDEO unavailable" not in inventory and
           b"VIDEO skipped not an integrated or discrete GPU" in inventory,

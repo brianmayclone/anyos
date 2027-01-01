@@ -59,6 +59,18 @@ fn sample(name: &str, expected: Profile) -> Result<(), &'static str> {
     {
         return Err("wrong profile or parameter sets");
     }
+    if config.sps.len() != 1 {
+        return Err("expected one sequence per fixture");
+    }
+    let seq = config.sequence(0)?;
+    println!(
+        "VIDEO SPS {} id={} coded={}x{} left={} top={}",
+        name, seq.id, seq.coded_width, seq.coded_height, seq.left, seq.top
+    );
+    println!(
+        "VIDEO SPS {} visible={}x{} depth={}",
+        name, seq.width, seq.height, seq.bit_depth
+    );
     let reference = fs::read_to_vec(&format!("/System/bin/{name}.idr"))
         .map_err(|_| "missing reference slices")?;
     let packet = config.packet(&sample, 96)?;
