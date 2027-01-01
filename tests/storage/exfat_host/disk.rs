@@ -3,7 +3,7 @@
 //! drive. After a loss of power the medium has everything up to the last flush
 //! of the drive, and any of the sectors that were sent to it since then.
 use crate::fs::blockcache::{self as cache, order::{self, When}, MAX_DISKS};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 pub type Sector = [u8; 512];
@@ -20,6 +20,8 @@ pub struct Disk {
     sent: Vec<(u32, Sector)>,
     /// Waits in the sector cache. True for entries of folders
     dirty: BTreeMap<u32, (Sector, bool)>,
+    /// Those of them that go together with entries
+    with_late: BTreeSet<u32>,
     random: u64,
     /// Images after a loss of power, each with the number of finished steps
     pub cuts: Vec<(usize, Vec<u8>)>,
@@ -30,6 +32,8 @@ pub struct Disk {
     pub written: usize,
     /// Sectors in a row are one of them
     pub requests: usize,
+    /// The cache never sends anything because it is full.
+    pub roomy: bool,
     /// Writes fail from now on
     pub broken: bool,
 }
@@ -146,9 +150,10 @@ pub fn write(id: u8, lba: u32, count: u32, data: &[u8], when: When) -> bool {
     for (i, data) in data[..count as usize * 512].chunks_exact(512).enumerate() {
         let late = late || disk.dirty.get(&(lba + i as u32)).is_some_and(|(_, late)| *late);
         disk.dirty.insert(lba + i as u32, (data.try_into().unwrap(), late));
+        if when == When::WithLate { disk.with_late.insert(lba + i as u32); } else { disk.with_late.remove(&(lba + i as u32)); }
     }
     // A full cache sends data early, but never entries.
-    if disk.below(8) == 0 {
+    if !disk.roomy && disk.below(8) == 0 {
         let early = disk.dirty.iter().filter(|(_, (_, late))| !late).map(|(&lba, _)| lba).nth(0);
         if let Some((lba, (data, _))) = early.and_then(|lba| disk.dirty.remove_entry(&lba)) {
             disk.send(lba, data, false);
@@ -165,6 +170,16 @@ pub fn write_direct(id: u8, lba: u32, count: u32, data: &[u8]) -> bool {
         disk.dirty.remove(&(lba + i as u32));
         disk.send(lba + i as u32, data.try_into().unwrap(), false)
     })
+}
+
+/// What closing a file writes at once: everything but entries and what goes with them
+pub fn early(id: u8) {
+    let mut slot = disk(id);
+    let disk = slot.as_mut().unwrap();
+    let all = std::mem::take(&mut disk.dirty);
+    for (lba, (data, late)) in all {
+        if late || disk.with_late.contains(&lba) { disk.dirty.insert(lba, (data, late)); } else { disk.send(lba, data, false); }
+    }
 }
 
 /// A pass of the writeback. False if the disk fails.

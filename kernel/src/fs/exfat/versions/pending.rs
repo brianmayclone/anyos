@@ -1,12 +1,13 @@
-//! Records of chains that change from a file to the store. Each is written as
-//! data, so it is on the medium before the entry of the file changes. After a
-//! loss of power it tells what the chain belongs to.
+//! Records of chains that change from a file to the store. Each is on the
+//! medium before the entry of the file changes, and goes there together with
+//! others. After a loss of power it tells what the chain belongs to.
 //!
 //! A record lies within one sector, which a disk stores completely or not at
 //! all. It is cleared when the medium has the entry of the version, or before
 //! the clusters can be used for something else. The first place tells which
 //! numbers of histories are not in use yet.
 use super::{index::Version, *};
+use crate::fs::blockcache::order as passes;
 
 pub(super) const NAME: &str = "pending";
 pub(super) const BYTES: usize = 128 * 1024;
@@ -163,6 +164,11 @@ impl ExFatFs {
         let mut copy = [0; 512];
         copy.copy_from_slice(&records.image[sector * 512..][..512]);
         copy[at % 512..][..RECORD].copy_from_slice(data);
+        #[cfg(target_arch = "x86_64")]
+        if !crate::drivers::storage::write_entries_on_disk(self.device_id as u8, lba, 1, &copy, passes::When::WithLate) {
+            return Err(FsError::IoError);
+        }
+        #[cfg(target_arch = "aarch64")]
         self.write_sectors(lba, 1, &copy)?;
         // After an error the place stays in use.
         if let Some(records) = self.versions.records.as_mut() {

@@ -131,6 +131,8 @@ struct CacheEntry {
     dirty: bool,
     /// Refers to other things on the disk, see `order`.
     late: bool,
+    /// Goes before those, but not without them.
+    with_late: bool,
 }
 
 /// Global block cache with hash-accelerated LRU.
@@ -174,6 +176,7 @@ impl BlockCache {
                 tick: 0,
                 dirty: false,
                 late: false,
+                with_late: false,
             });
         }
         self.hash_table = vec![EMPTY; HASH_SIZE];
@@ -408,6 +411,7 @@ impl BlockCache {
                 self.data[index][..n].copy_from_slice(&data[..n]);
                 slot.dirty = dirty;
                 slot.late = false;
+                slot.with_late = false;
             }
             self.tick = self.tick.wrapping_add(1);
             slot.tick = self.tick;
@@ -448,6 +452,7 @@ impl BlockCache {
         self.set_slot_key(victim, key);
         self.slots[victim].dirty = dirty;
         self.slots[victim].late = false;
+        self.slots[victim].with_late = false;
         self.tick = self.tick.wrapping_add(1);
         self.slots[victim].tick = self.tick;
 
@@ -955,6 +960,7 @@ pub(crate) fn write_back_as(disk_id: u8, lba: u32, count: u32, data: &[u8], when
     {
         let mut cache = BLOCK_CACHE.lock();
         let late = order::is_late(disk_id, when);
+        let with_late = when == order::When::WithLate;
         for i in 0..count {
             let offset = i as usize * 512;
             if offset + 512 <= data.len() {
@@ -962,10 +968,11 @@ pub(crate) fn write_back_as(disk_id: u8, lba: u32, count: u32, data: &[u8], when
                 {
                     evicted.push(ev);
                 }
-                if late {
+                if late || with_late {
                     if let Some(idx) = cache.find_hash_index(BlockCache::make_key(disk_id, lba + i)) {
                         let slot = cache.hash_table[idx] as usize;
-                        cache.slots[slot].late = true;
+                        cache.slots[slot].late = late;
+                        cache.slots[slot].with_late = with_late;
                     }
                 }
                 accepted += 1;
@@ -1160,7 +1167,7 @@ fn flush_pass(disk_id: u8, early: bool) -> (u32, bool) {
             cache.quarantine_slot(i, "writeback-snapshot");
             let entry = &cache.slots[i];
             if entry.dirty && cache.slot_key_valid(i) && (entry.key >> 32) == disk_id as u64 {
-                if early && entry.late {
+                if early && (entry.late || entry.with_late) {
                     left += 1;
                     continue;
                 }
