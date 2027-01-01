@@ -295,6 +295,7 @@ impl Gl {
                     .image_offset(vk::Offset3D { x: part.x as i32, y: (part.y + below) as i32, z: 0 })
                     .image_extent(vk::Extent3D { width: part.w, height: (count as u32 * part.side).min(part.h - below), depth: 1 });
                 unsafe { self.card.device.cmd_copy_buffer_to_image(list, piece.buffer, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[copy]) };
+                self.turns[self.turn].copies += 1;
             }
         }
         let list = self.list_for(index)?;
