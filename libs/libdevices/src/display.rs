@@ -130,6 +130,35 @@ fn order(at: [u8; 3], device: &Hardware, sum: &[u8; 32], kind: &str) -> Result<(
     fs::unlink(REQUEST);
     Err(failed())
 }
+/// Give the kernel the order and start the driver. None if the order cannot be
+/// stored. All cards share the file of the order, so when two start at the same
+/// time one can lose its own. The kernel finds no order for the card then and has
+/// done nothing, so that one tries again.
+fn start_ordered(at: [u8; 3], device: &Hardware, sum: &[u8; 32]) -> Option<i32> {
+    const NO_ORDER: i32 = -19;
+    let mut result = None;
+    for turn in 0..10 {
+        if turn > 0 {
+            // Not in step with the other card
+            process::sleep(150 + 40 * u32::from(at[1] % 8));
+        }
+        if order(at, device, sum, " live").is_err() {
+            continue;
+        }
+        let answer = sys::start_windows_driver(at);
+        result = Some(answer);
+        if answer != NO_ORDER {
+            break;
+        }
+    }
+    // An order that is still there is the one of another card, except after an error.
+    let mine = format!("{} live\n", line(at, device, sum).trim_end());
+    if fs::read_to_vec(REQUEST).is_ok_and(|text| text == mine.as_bytes()) {
+        fs::unlink(REQUEST);
+        fs::sync();
+    }
+    result
+}
 /// What became of a driver that was to start now
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Live {
@@ -255,18 +284,17 @@ pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
         cards::restore(at, &before);
         return Live::Failed;
     }
-    if order(at, device, &sum, " live").is_err() {
+    let Some(result) = start_ordered(at, device, &sum) else {
         cards::restore(at, &before);
         return Live::Failed;
-    }
-    let mut end = match sys::start_windows_driver(at) {
+    };
+    let mut end = match result {
         0 => Live::Active,
         // The order did not reach the card, or it cannot be used there.
         -38 | -19 => Live::Kept,
         -95 => Live::Restart,
         _ => Live::Failed,
     };
-    let _ = cancel(id);
     if end == Live::Active {
         end = started(at);
     }
