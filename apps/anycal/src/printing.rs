@@ -1,7 +1,7 @@
 //! Printing and PDF files of the shown sheet.
 use crate::{app, board::Cells, fonts::{self, Fonts}, ui};
 use alloc::{collections::BTreeMap, vec::Vec};
-use libpdfwrite::{layout, Command, Path, Segment, Writer};
+use libpdfwrite::{layout, Command, Path, Picture, Segment, Writer};
 use libsheetview::{pages::{for_paper, Pages, FINE}, Face, Op};
 use ui::PrintOptions;
 
@@ -65,8 +65,15 @@ impl Pen {
         if let Some(known) = self.letters.get(&(font, letter)) {
             return *known;
         }
+        if let Some(c) = libfont_client::coloured(font, letter, false) {
+            let picture = Picture { width: c.width, height: c.height, pixels: c.pixels.into(), stencil: false };
+            let width = libfont_client::measure_fine(font, 100, letter.encode_utf8(&mut [0; 4])).0;
+            let found = (width as f64 / 25600.0, Some(self.writer.stamp(&picture, c.area)));
+            self.letters.insert((font, letter), found);
+            return found;
+        }
         // Letters that a font lacks come from one that has most of them
-        let found = [font, fonts::DEJAVU].into_iter().find_map(|f| libfont_client::outline(f, letter)).map(|o| {
+        let found = [font, fonts::DEJAVU, fonts::EAST].into_iter().find_map(|f| libfont_client::outline(f, letter)).map(|o| {
             let scale = 1.0 / o.units_per_em.max(1) as f64;
             let path = layout::truetype(&o.points, scale);
             (o.advance as f64 * scale, (!path.is_empty()).then(|| self.writer.shape(&path, false)))

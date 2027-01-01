@@ -22,11 +22,11 @@ const EDGE: usize = 2400;
 
 struct Pdf<'a> {
     writer: Writer,
-    shapes: BTreeMap<(u32, char), Option<usize>>,
+    shapes: BTreeMap<(u32, char, bool), Option<usize>>,
     height: f64,
     document: &'a Document,
     pictures: &'a mut Pictures,
-    others: [u32; 3],
+    others: [u32; 4],
     colour: Option<u32>,
 }
 
@@ -39,7 +39,7 @@ pub fn pdf(title: &str, document: &Document, layout: &Layout, range: Range<usize
         height: 0.,
         document,
         pictures,
-        others: [system.regular, system.symbols, system.mono],
+        others: [system.regular, system.symbols, system.mono, system.east],
         colour: None,
     };
     let pages = layout.pages.get(range)?;
@@ -72,15 +72,21 @@ impl Pdf<'_> {
         self.writer.draw(&Command::Fill { path, even_odd: false });
     }
 
-    /// The outline of a letter, kept once for the whole file.
-    fn shape(&mut self, font: u32, letter: char) -> Option<usize> {
-        if let Some(known) = self.shapes.get(&(font, letter)) {
+    /// The outline or the picture of a letter, kept once for the whole file.
+    fn shape(&mut self, font: u32, letter: char, emoji: bool) -> Option<usize> {
+        if let Some(known) = self.shapes.get(&(font, letter, emoji)) {
             return *known;
+        }
+        if let Some(c) = libfont_client::coloured(font, letter, emoji) {
+            let picture = Picture { width: c.width, height: c.height, pixels: c.pixels.into(), stencil: false };
+            let shape = Some(self.writer.stamp(&picture, c.area));
+            self.shapes.insert((font, letter, emoji), shape);
+            return shape;
         }
         let fonts = core::iter::once(font).chain(self.others);
         let outline = fonts.into_iter().find_map(|f| libfont_client::outline(f, letter).filter(|o| !o.points.is_empty()));
         let shape = outline.map(|o| self.writer.shape(&truetype(&o.points, 1. / o.units_per_em.max(1) as f64), false));
-        self.shapes.insert((font, letter), shape);
+        self.shapes.insert((font, letter, emoji), shape);
         shape
     }
 }
@@ -93,8 +99,14 @@ impl Paper for Pdf<'_> {
         let y = self.height - points(run.baseline);
         let letters: Vec<(char, f64)> = run.text.chars().zip(run.places).map(|(c, place)| (c, points(run.x + place))).collect();
         self.writer.words(Fonts::font(run.face), &letters, points(run.x + run.width), y, size);
-        for (letter, place) in run.text.chars().zip(run.places).filter(|(c, _)| !c.is_whitespace()) {
-            let Some(shape) = self.shape(Fonts::font(run.face), letter) else { continue };
+        let mut next = run.text.chars().skip(1);
+        for (letter, place) in run.text.chars().zip(run.places) {
+            // The selector behind a sign asks for the emoji.
+            let emoji = next.next() == Some('\u{fe0f}');
+            if letter.is_whitespace() || matches!(letter, '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}') {
+                continue;
+            }
+            let Some(shape) = self.shape(Fonts::font(run.face), letter, emoji) else { continue };
             self.colour(colour);
             let x = points(run.x + place);
             self.writer.place(shape, [size, 0., lean, size, x, y]);
