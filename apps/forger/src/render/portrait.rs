@@ -36,6 +36,8 @@ impl Movers {
         let pout = round * 4.0;
         let jaw = 9.0 * open;
         let expression = mood.clamp(-1.0, 1.0);
+        let smile = expression.max(0.0);
+        let concern = (-expression).max(0.0);
         let damp = wet.clamp(0.0, 1.0);
         let gust = wind.clamp(0.0, 1.0) * (1.0 - 0.78 * damp);
         let sway = |phase: f32| gust * (4.0 + 3.0 * sin_cos(seconds * 3.7 + phase).0 + 1.5 * sin_cos(seconds * 6.1 - phase).0);
@@ -113,7 +115,7 @@ impl Movers {
             (1.0 - t.abs() / if t < 0.0 { 0.065 } else { 0.115 }).max(0.0)
         };
         let closed = blink(2.4).max(blink(6.7)).max(blink(7.04));
-        let aperture = (1.0 - closed) * (1.0 - 0.19 * expression.max(0.0));
+        let aperture = (1.0 - closed) * (1.0 - 0.29 * smile + 0.12 * concern);
         for s in [-1.0, 1.0] {
             self.model_bead(&face, [s * 80.0, 152.0, 2.0], [15.0, 32.0, 19.0], SKIN);
             self.model_bead(&face, [s * 12.0, 133.0, -98.0], [8.0, 7.0, 12.0], SKIN);
@@ -122,7 +124,7 @@ impl Movers {
                 self.model_bead(&face, [s * 92.0, 155.0, -2.0], [3.4, 17.0, 9.0], EAR);
             }
             let x = s * 33.0;
-            let y = 169.0;
+            let y = 169.0 + 1.6 * smile;
             if aperture > 0.09 {
                 let px = x + gaze[0].clamp(-1.0, 1.0) * 6.0;
                 let py = y + gaze[1].clamp(-1.0, 1.0) * aperture * 2.0;
@@ -155,20 +157,20 @@ impl Movers {
             self.model_tube(
                 &strand,
                 &[
-                    ([s * 13.0, 188.0 - expression * 5.0, -94.0], 3.6, 4.1),
-                    ([s * 33.0, 190.0, -88.0], 4.3, 5.0),
-                    ([s * 57.0, 182.0, -65.0], 1.3, 1.6),
+                    ([s * 13.0, 188.0 + 9.0 * concern - 2.0 * smile, -94.0], 3.6, 4.1),
+                    ([s * 33.0, 190.0 + 4.0 * smile + 2.0 * concern, -88.0], 4.3, 5.0),
+                    ([s * 57.0, 182.0 + 4.0 * expression, -65.0], 1.3, 1.6),
                 ],
                 HAIR,
                 0.04,
             );
             let lip = 106.0 - jaw * 0.52;
-            let corner = [s * (width + expression * 3.0), 105.0 + expression * 6.0 - jaw * 0.22, -96.0 - pout];
+            let corner = [s * (width + expression * 5.0), 105.0 + 10.0 * smile - 8.0 * concern - jaw * 0.22, -96.0 - pout];
             self.model_tube(
                 &strand,
                 &[
                     ([0.0, lip, -101.5 - pout], 1.5, 1.0 + open * 5.1),
-                    ([s * width * 0.55, lip + expression, -100.0 - pout], 1.6, 1.0 + open * 4.1),
+                    ([s * width * 0.55, lip + 2.6 * expression, -100.0 - pout], 1.6, 1.0 + open * 4.1),
                     (corner, 1.0, 0.9),
                 ],
                 MOUTH,

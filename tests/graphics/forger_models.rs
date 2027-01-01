@@ -198,6 +198,91 @@ mod render {
     }
 
     #[test]
+    fn resting_stance_and_torso_lean() {
+        let mut m = Movers::default();
+        m.eye = [0.0, 1.5, -4.0];
+        for sides in [5, 8, 12] {
+            let on = Stand { pos: [0.0; 3], turn: Turn::NONE, size: 1.0, hurt: false, sides };
+            for degrees in [-40.0f32, 0.0, 40.0] {
+                let plane = |_: f32, z: f32| z * degrees.to_radians().tan();
+                let ground = Ground::sample(&on, &plane);
+                m.vertices.clear();
+                m.grains.clear();
+                m.tailor(&on, 1.0, 0.0, 0.0, 0.0, [0.0; 2], 0.0, 0.0, &ground);
+                let mut soles = [(f32::INFINITY, f32::NEG_INFINITY); 2];
+                let mut shirt = None;
+                for (i, g) in m.grains.list.chunks_exact(living::GRAIN).enumerate() {
+                    if g[4..7] == [0.14, 0.09, 0.06] {
+                        let x = m.vertices[i * 10];
+                        let (lo, hi) = &mut soles[(x > 0.0) as usize];
+                        *lo = lo.min(x);
+                        *hi = hi.max(x);
+                    } else if g[4..7] == [0.31, 0.49, 0.36] && shirt.is_none() {
+                        shirt = Some(i);
+                    }
+                }
+                let [left, right] = soles.map(|(lo, hi)| (lo + hi) * 0.5);
+                // Skin::tube begins each pair of triangles with one point on
+                // the lower ring. Average a whole ring without counting the
+                // seam twice. The first shirt tube is the torso, before sleeves.
+                let first = shirt.expect("no shirt");
+                let centre = |ring: usize| {
+                    let mut z = 0.0;
+                    for k in 0..sides {
+                        let corner = first + (ring * sides + k) * 6;
+                        let tone = corner * living::GRAIN + 4;
+                        assert_eq!(m.grains.list[tone..tone + 3], [0.31, 0.49, 0.36]);
+                        z += m.vertices[corner * 10 + 2];
+                    }
+                    z / sides as f32
+                };
+                let lean = centre(8) - centre(0); // chest at 1.35 m, hip at 0.825 m
+                let width = right - left;
+                println!("rest sides={sides} grade={degrees} degrees stance={width:.5} lean={lean:.5}");
+                assert!(width >= 0.28, "stance {width}");
+                if degrees == 0.0 {
+                    assert!(lean.abs() < 0.01, "level lean {lean}");
+                } else {
+                    // Forward is -Z. Uphill moves the chest forward, downhill back.
+                    assert!(lean * degrees.signum() >= 0.18, "{degrees} degrees, lean {lean}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mane_tapers_and_catchlights_follow_the_view() {
+        let on = Stand { pos: [0.0; 3], turn: Turn::NONE, size: 1.0, hurt: false, sides: 12 };
+        let mut m = Movers::default();
+        let rings = [0.0, 0.135, 0.27, 0.405, 0.54].map(|y| ([0.0, y, 0.0], 0.12, 0.12));
+        m.mane(&on, &rings, 0.0);
+        let ring = |i: usize| {
+            let g = m.grains.list.chunks_exact(living::GRAIN).find(|g| g[7] == rings[i].0[1]).unwrap();
+            (g[3], g[4])
+        };
+        let (a, b, c) = (ring(0), ring(1), ring(2));
+        assert!(a.0 < b.0 && b.0 < c.0 && a.1 > b.1 && b.1 > c.1);
+        assert_eq!(a, ring(4));
+        let ground = Ground::sample(&on, &|_, _| 0.0);
+        let mut glints = |x| {
+            m.eye = [x, 1.5, -2.0];
+            m.vertices.clear();
+            m.grains.clear();
+            m.stag(&on, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, &ground);
+            let mut range = [f32::INFINITY, f32::NEG_INFINITY];
+            for (p, g) in m.vertices.chunks_exact(10).zip(m.grains.list.chunks_exact(living::GRAIN)) {
+                if g[4..7] == [0.96, 0.92, 0.85] {
+                    range[0] = range[0].min(p[0]);
+                    range[1] = range[1].max(p[0]);
+                }
+            }
+            assert!(range[0] < -0.07 && range[1] > 0.07);
+            range
+        };
+        assert_ne!(glints(-1.5), glints(1.5));
+    }
+
+    #[test]
     fn lips_round_and_spread_without_moving_the_jaw() {
         let on = Stand { pos: [0.0; 3], turn: Turn::NONE, size: 1.0, hurt: false, sides: 12 };
         let draw = |mouth| {

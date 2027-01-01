@@ -43,7 +43,7 @@ impl Movers {
         let bob = walking * wave(2.0 * beat) * 0.015;
         let breath = wave(seconds * 2.25) * 0.006;
         let dry = 1.0 - wet;
-        let coat = dry * 0.026;
+        let coat = dry * 0.012;
         let sway = wind.clamp(-1.0, 1.0) * (0.7 + 0.3 * wave(seconds * 4.2)) * dry;
         let shoulder = 1.0 + bob - 0.07 * graze;
         let hip = 1.0 - bob;
@@ -160,7 +160,7 @@ impl Movers {
             poll[1] += g * local(&grass, [0.0; 3])[1];
         }
         let mid = [roll, (shoulder + poll[1]) * 0.5 + 0.056, (poll[2] - 0.426) * 0.5];
-        self.model_tube(
+        self.mane(
             on,
             &[
                 ([roll, shoulder, -0.33], 0.137, 0.188),
@@ -169,20 +169,19 @@ impl Movers {
                 (add(poll, [0.0, -0.074 + 0.162 * g, 0.066]), 0.074, 0.092),
                 (poll, 0.068, 0.063),
             ],
-            MANE,
             coat,
         );
         if near {
             // Short locks along the throat flatten in the rain.
-            for i in -3..=3 {
-                let x = i as f32 * 0.023;
+            for i in -4..=4 {
+                let x = i as f32 * 0.017;
                 let at = add(mid, [x, -0.060, -0.068 + x.abs() * 0.48]);
                 self.model_tube(
                     on,
                     &[
-                        (at, 0.024, 0.026),
-                        (add(at, [0.008 * sway, -0.061, -0.012]), 0.021, 0.024),
-                        (add(at, [0.037 * sway, -0.11 - 0.041 * dry, 0.013]), 0.003, 0.004),
+                        (at, 0.018, 0.020),
+                        (add(at, [0.008 * sway, -0.061, -0.012]), 0.014, 0.017),
+                        (add(at, [0.037 * sway, -0.09 - 0.034 * dry - 0.013 * wave(i as f32 * 2.4), 0.013]), 0.003, 0.004),
                     ],
                     MANE,
                     coat,
@@ -229,9 +228,20 @@ impl Movers {
             );
             let eye = head(s * 0.073, 0.023, -0.086);
             let blink = (1.0 - (wave(seconds * 1.67) - 0.997).max(0.0) * 300.0).max(0.1);
-            self.model_bead(on, eye, [0.014, 0.013 * blink, 0.019], PUPIL);
-            if near && blink > 0.6 {
-                self.model_bead(on, add(eye, [s * 0.012, 0.004, -0.004]), [0.003; 3], WHITE);
+            if near {
+                self.model_bead(on, eye, [0.014, 0.014 * blink, 0.021], AMBER);
+                self.model_bead(on, add(eye, [s * 0.007, 0.0, -0.002]), [0.009, 0.008 * blink, 0.016], PUPIL);
+                if blink > 0.6 {
+                    // A catchlight on the curved cornea moves with the viewer.
+                    let view = sub(self.eye, add(on.pos, on.turn.apply(scale(eye, on.size))));
+                    let view = crate::math::normalize(view);
+                    let axis = on.turn.0.map(|axis| dot(view, axis));
+                    let normal = crate::math::normalize([s + axis[0] * 0.4, 0.45 + axis[1] * 0.35, -0.26 + axis[2] * 0.5]);
+                    let glint = add(eye, [normal[0] * 0.016, normal[1] * 0.012 * blink, normal[2] * 0.019]);
+                    self.model_bead(on, glint, [0.003, 0.003 * blink, 0.0038], WHITE);
+                }
+            } else {
+                self.model_bead(on, eye, [0.014, 0.013 * blink, 0.019], PUPIL);
             }
             // Swept beams, brow tine and the fork of the crown.
             self.model_tube(

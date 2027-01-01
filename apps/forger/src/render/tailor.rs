@@ -26,7 +26,7 @@ fn ankle(stride: f32, side: f32, walk: f32) -> V3 {
         let t = (p - 0.5) * 2.0;
         (0.11 * sin_cos(t * core::f32::consts::PI).0, 0.3 - 0.6 * t * t * (3.0 - 2.0 * t))
     };
-    [side * 0.105, 0.092 + h * walk, z * walk + side * 0.035 * (1.0 - walk)]
+    [side * (0.15 - 0.045 * walk), 0.092 + h * walk, z * walk + side * 0.035 * (1.0 - walk)]
 }
 
 impl Movers {
@@ -126,8 +126,12 @@ impl Movers {
             self.boot(on, [hip_x, 0.85 + rise, 0.0], foot, &sole, height);
         }
         // Positive Z is behind the walker, so a negative grade is uphill.
-        let lean = (ground.grade[1] * 0.24).clamp(-0.15, 0.15);
-        let chest = |y: f32| [shift, y + rise, (y - 0.85) * lean];
+        // Pivot at the hips without stretching the spine. Let the shoulders
+        // take a little over half the incline, capped at about 22 degrees.
+        let grade = ground.grade[1];
+        let lean = (0.57 * grade / sqrt(1.0 + grade * grade)).clamp(-0.38, 0.38);
+        let upright = sqrt(1.0 - lean * lean);
+        let chest = |y: f32| [shift, 0.85 + rise + (y - 0.85) * upright, (y - 0.85) * lean];
         let collar = (chest(1.424), 0.105, 0.088);
         let chest_depth = 0.127 + 0.006 * breath;
         self.model_tube(
