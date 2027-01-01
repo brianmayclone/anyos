@@ -468,10 +468,9 @@ impl Terminals {
     }
 
     fn paste(&mut self) {
-        let mut buf = alloc::vec![0u8; 64 * 1024];
-        let length = ui::clipboard_get(&mut buf) as usize;
         if let Some(item) = self.items.get_mut(self.active) {
-            let text = String::from_utf8_lossy(&buf[..length.min(buf.len())]).replace("\r\n", "\n").replace('\n', "\r");
+            let (buf, _) = anyos_std::ui::clipboard::read_text(ui::clipboard_get_marked);
+            let text = String::from_utf8_lossy(&buf).replace("\r\n", "\n").replace('\n', "\r");
             item.send(&item.buf.paste(&text));
         }
     }
