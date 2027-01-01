@@ -28,6 +28,7 @@ mod picture;
 mod pointer;
 mod printing;
 mod question;
+mod rules;
 mod status;
 mod tabs;
 mod writing;

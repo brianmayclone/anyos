@@ -35,6 +35,7 @@ pub const HIDE_ROWS: u32 = 38;
 pub const HIDE_COLUMNS: u32 = 39;
 pub const SHOW_HIDDEN: u32 = 40;
 pub const CLEAR_LOOKS: u32 = 41;
+pub const RULES: u32 = 42;
 pub const SORT_UP: u32 = 50;
 pub const SORT_DOWN: u32 = 51;
 pub const INSPECTOR: u32 = 60;
@@ -115,6 +116,7 @@ pub fn build() -> MenuBarBuilder {
         .item(MERGE, t("Merge Cells"), 0)
         .item(SPLIT, t("Split Cells"), 0)
         .separator()
+        .item(RULES, t("Colors by Value..."), 0)
         .item(CLEAR_LOOKS, t("Clear formatting"), 0)
         .end_menu()
         .menu(t("View"))

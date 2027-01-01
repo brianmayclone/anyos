@@ -1,5 +1,5 @@
 //! What the menus, buttons and keys do.
-use crate::{app, board, changed, charts, clip, files, filters, finding, menu::*, moved, printing, question, tabs, ui, writing};
+use crate::{app, board, changed, charts, clip, files, filters, finding, menu::*, moved, printing, question, rules, tabs, ui, writing};
 use anyos_std::i18n::t;
 use libsheet::{edit::Clear, formula::Words, place::{COLUMNS, ROWS}, style::Underline, Area, At, Style, Value};
 use libsheetview::Selection;
@@ -37,6 +37,7 @@ pub fn run(id: u32) {
         DELETE_COLUMNS if !area.whole_rows() => refused(a.doc.delete_columns(sheet, area.first.column, area.columns()).is_err()),
         _ if (CHART..CHART + charts::KINDS.len() as u32).contains(&id) => return charts::add(charts::KINDS[(id - CHART) as usize].0),
         FILTER => return filters::toggle(),
+        RULES => return rules::open(),
         PRINT => return printing::print(),
         FIND => return finding::open(),
         GRID => a.doc.change_sheet(sheet, area, &mut |s| s.grid = !s.grid),
