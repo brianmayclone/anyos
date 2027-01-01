@@ -17,7 +17,15 @@ impl Desktop {
     /// as the manual "send to monitor" button path so a window from
     /// a 4K secondary that got unplugged still fits on the primary.
     pub(crate) fn refresh_outputs_and_reflow(&mut self) {
+        let before: alloc::vec::Vec<u32> = self.compositor.outputs.iter().map(|o| o.id).collect();
         let vanished = self.compositor.refresh_outputs();
+        if !self.compositor.outputs.iter().map(|o| o.id).eq(before) {
+            // Every title bar offers the other displays as buttons.
+            let ids: alloc::vec::Vec<u32> = self.windows.iter().map(|w| w.id).collect();
+            for id in ids {
+                self.render_window(id);
+            }
+        }
         if vanished.is_empty() {
             return;
         }
