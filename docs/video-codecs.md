@@ -447,6 +447,16 @@ Ausgabe folgt die Zielebene der Rekonstruktion, bei getrennter Ausgabe
 bleibt sie null. Der Gast prüft beide Varianten für jedes Bild mit
 simulierten Vulkan-Handles. Er sendet keine AVC-Bildfolge an die Karte.
 
+Für DXVA verwendet `DxvaAvcChain` dieselben Regeln zur Bildfolge.
+Die beiden Ausgabeplätze wechseln nach jedem angenommenen Bild. Der
+erste Referenzeintrag nennt den vorigen Platz, seine Bildnummer und
+beide POC-Werte. Die Rückmeldenummer zählt auch beim Umlauf weiter.
+Der WXE-Diagnosedienst prüft unter `/video-check` alle vier Puffer der
+19 Bilder gegen die Hostreferenz im simulierten D3D11-Kontext. Vor
+Bildnummer 15 versucht er zuerst Nummer 0 und prüft nach der Ablehnung
+erneut Nummer 15. Nach einem echten Übergabefehler muss der Aufrufer
+die Kette verwerfen. Der D3D11-Kartenaufruf bleibt auf Einzelbilder begrenzt.
+
 `AvcRecorder` und `HevcRecorder` verwenden dieselbe Aufzeichnung für
 Speicherbarrieren, Statusabfrage und Bildkopie. Der AVC-Pfad prüft vor
 jedem P-Bild Platz, Bildnummer und beide POC-Werte des Vorgängers.
