@@ -25,7 +25,7 @@ The results below distinguish the two paths.
 | 42 | Media Player Classic Home Cinema 2.8.7 | [Setup](https://github.com/brianmayclone/anyos/issues/2391) previously raised C06D007F after choosing English. On 5ba6077909d8 the PE32 setup for the x64 edition reached the license page. Stopped on the license page without clicking Next. Tested the ZIP separately. | Yes | Requested playback of a silent 320 × 180 AVI (60 uncompressed frames at 5 fps). After Play the video area still showed the same logo in three captures. | The controls open and close. WXE reported the DirectShow FilterGraph class as unregistered. |
 | 44 | HandBrakeCLI 1.12.0 | Portable ZIP | Console | Converted a short video with sound to MKV with x264. | The graphical edition is untested. |
 | 46 | DB Browser for SQLite 3.13.1 | Portable ZIP | Yes | Created a database with one table through the save dialog. SQLite on the host read it. | Three warnings at the start, letters cut off at the bottom. |
-| – | Inkscape 1.4.4 | The EXE installer completed with exit 0 on a longer run. The first run ended during extraction. | CLI and [portable editor](#inkscape-144-portable-editor) verified | Used `select-all` and `transform-translate:40,0` on an SVG with one rectangle. Saved a new SVG. A new process reopened the file with `--query-all` and reported `90,70,110,60` instead of `50,70,110,60`. The PNG in Image Viewer contained 6,600 blue pixels. | In the earlier test the installed editor read the SVG, warned about surface size and GetDC, then exited with 0xC0000005. The 7z build showed the welcome pages, then a blank new document and std::bad_alloc (exit 3). |
+| – | Inkscape 1.4.4 | The EXE installer completed with exit 0 on a longer run. The first run ended during extraction. | CLI, [portable editor](#inkscape-144-portable-editor) and [installed editor](#inkscape-144-installed-editor) verified | Used `select-all` and `transform-translate:40,0` on an SVG with one rectangle. Saved a new SVG. A new process reopened the file with `--query-all` and reported `90,70,110,60` instead of `50,70,110,60`. The PNG in Image Viewer contained 6,600 blue pixels. | In the earlier test the installed editor read the SVG, warned about surface size and GetDC, then exited with 0xC0000005. The 7z build showed the welcome pages, then a blank new document and std::bad_alloc (exit 3). |
 | – | Notepad3 7.26.602.1 | Portable ZIP | Yes | Opened, changed and saved a text file. | Black background behind some pictures of the tool bar, empty status bar. |
 | – | Audacity 4.0.2 | 64-bit 7z archive, unpacked with 7-Zip for Windows | Yes | Went through the welcome pages without an account, created a tone of 30 seconds, saved the project through the save dialog and exported a WAV file: 440 Hz at the chosen level. A second guest opened the project and played it. The recorded sound had no gaps. Closed with exit 0 both times. | Menus stand in a white rectangle instead of a soft shadow. Recording, effects, MP3 and the online account are untested. |
 | – | Krita 6.0.5 | 64-bit ZIP archive, unpacked with 7-Zip for Windows | Yes | Painted on a new picture, saved it as KRA and PNG and opened it again. | Animation, plug-ins and a pen are untested. |
@@ -51,9 +51,24 @@ capture about 14 seconds after the click still showed a dark interior.
 The next capture 18 seconds later showed the white page and toolbars.
 Alt+F4 closed the editor with status 0. The terminal showed GTK and GDK
 assertions and a widget allocation warning (width −1, height 137).
-The earlier `std::bad_alloc` did not recur in this run. The [installed
-EXE crash](https://github.com/brianmayclone/anyos/issues/2505) remains
-open for a separate retest.
+The earlier `std::bad_alloc` did not recur in this run.
+
+### Inkscape 1.4.4 installed editor
+
+On the same clean base, the official x64 EXE installer initially failed
+to create its plug-in directory (exit 2). With WXE built from
+`e3d8270898`, the same installer reached **Completing Inkscape Setup**
+using the defaults. The guest stopped with that page still open, so this
+run has no installer exit code.
+
+After a cold boot on each of two overlays, the editor in
+`C:\Program Files\Inkscape\bin` opened the rectangle SVG, moved the
+rectangle, saved it and reopened it in a second process. Ctrl+N opened
+a blank document. All four editor processes exited with status 0.
+The final run's 1,085-byte SVG matched the portable result byte for byte.
+The [earlier crash](https://github.com/brianmayclone/anyos/issues/2505)
+did not recur. These offline root tests do not identify which change
+affected the original failure.
 
 ## Additional applications and games
 
