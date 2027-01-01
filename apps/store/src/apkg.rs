@@ -434,7 +434,6 @@ pub fn discover(
         }
         let windows = prop("wxe_link=").and_then(|_| prop("id=")).map(String::from);
         let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
-        let version = prop("version=").unwrap_or("");
         let package = crate::native::owner(installed, &path).or_else(|| {
             crate::native::shipped(prop("id="), &path).filter(|id| !installed.iter().any(|p| p.name == *id))
         });
@@ -447,6 +446,14 @@ pub fn discover(
             pkg.present = true;
             continue;
         }
+        let launcher = windows
+            .as_deref()
+            .is_some_and(|id| libopen::launcher::windows_launcher(id, &text));
+        let version = libopen::launcher::launcher_version(
+            launcher,
+            &text,
+            prop("version=").unwrap_or("").into(),
+        );
         let category = prop("category=")
             .unwrap_or("Utilities")
             .to_ascii_lowercase();
@@ -459,7 +466,7 @@ pub fn discover(
         };
         entries.push(PackageInfo {
             name: name.into(),
-            version: version.into(),
+            version,
             category: kind.into(),
             description: description.into(),
             pkg_type: "anyOS".into(),

@@ -4237,6 +4237,7 @@ dependencies = [
  "liblxecore",
  "libmsstore",
  "libmxecore",
+ "libopen",
  "libstoreterms",
  "libtls",
  "libzip_client",
