@@ -10,7 +10,7 @@ fn simple(cmd: &DrawCmd, page: &mut Page) -> bool {
     }
     match &cmd.kind {
         DrawKind::Rect { color } => color >> 24 == 255,
-        DrawKind::Text { color, font_id, font_size, scale_x_percent: 100, letter_spacing: 0, synthesis, text } => {
+        DrawKind::Text { color, font_id, font_size, scale_x_percent: 100, letter_spacing: 0, synthesis, text, visual: None } => {
             // Single-character outlines cannot reproduce shaping or joined
             // glyphs. Bound prefix measurements and keep such runs intact.
             color >> 24 == 255 && !synthesis.bold && !synthesis.italic

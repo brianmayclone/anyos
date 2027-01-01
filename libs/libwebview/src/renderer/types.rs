@@ -192,6 +192,7 @@ pub(super) enum DrawKind {
         letter_spacing: i32,
         synthesis: crate::FontSynthesis,
         text: String,
+        visual: Option<alloc::boxed::Box<super::bidi::Visual>>,
     },
     /// Blit an image (looked up from ImageCache by src URL at rasterize time).
     Image {

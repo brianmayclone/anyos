@@ -2000,6 +2000,9 @@ dependencies = [
  "rsa",
  "sha1",
  "sha2 0.11.3",
+ "unicode-bidi",
+ "unicode-bidi-mirroring",
+ "unicode-segmentation",
 ]
 
 [[package]]

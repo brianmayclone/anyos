@@ -17,6 +17,7 @@ use crate::style::{
     BackgroundClipVal, BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, TextDeco,
 };
 
+mod bidi;
 mod cache;
 mod display_list;
 mod drawing;

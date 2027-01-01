@@ -113,7 +113,8 @@ impl DisplayList {
 
     /// Selected byte range of a text command, if any.
     fn selected_range(cmd: &DrawCmd, sel: &TextSelection) -> Option<(usize, usize)> {
-        let DrawKind::Text { text, .. } = &cmd.kind else { return None };
+        let DrawKind::Text { text: logical, visual, .. } = &cmd.kind else { return None };
+        let text = super::bidi::shown(logical, visual.as_deref());
         if cmd.rotation.is_some() || text.is_empty() || cmd.src_h <= 0 {
             return None;
         }
@@ -135,7 +136,8 @@ impl DisplayList {
     ) {
         let Some(sel) = self.selection.as_ref() else { return };
         let Some((s, e)) = Self::selected_range(cmd, sel) else { return };
-        let DrawKind::Text { text, .. } = &cmd.kind else { return };
+        let DrawKind::Text { text: logical, visual, .. } = &cmd.kind else { return };
+        let text = super::bidi::shown(logical, visual.as_deref());
         let x0 = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, s);
         let x1 = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, e);
         // Intersect with the command clip (already in tile coordinates).
@@ -156,10 +158,14 @@ impl DisplayList {
         let mut runs: Vec<(i32, i32, i32, String)> = Vec::new();
         for cmd in &self.cmds {
             let Some((s, e)) = Self::selected_range(cmd, sel) else { continue };
-            let DrawKind::Text { text, .. } = &cmd.kind else { continue };
+            let DrawKind::Text { text: logical, visual, .. } = &cmd.kind else { continue };
+            let text = super::bidi::shown(logical, visual.as_deref());
             let left = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, s);
             let right = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, e);
-            runs.push((cmd.src_y, left, right, String::from(&text[s..e])));
+            let selected = visual.as_ref().map_or_else(
+                || String::from(&text[s..e]), |v| v.copy(logical, s, e),
+            );
+            runs.push((cmd.src_y, left, right, selected));
         }
         runs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut out = String::new();
@@ -214,7 +220,8 @@ impl DisplayList {
     /// Selection covering the word under the point.
     pub(crate) fn word_selection_at(&self, x: i32, y: i32) -> Option<TextSelection> {
         let cmd = self.run_at(x, y)?;
-        let DrawKind::Text { text, .. } = &cmd.kind else { return None };
+        let DrawKind::Text { text: logical, visual, .. } = &cmd.kind else { return None };
+        let text = super::bidi::shown(logical, visual.as_deref());
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
         let off = Self::run_offset_at(cmd, text, x - cmd.src_x);
         let before: Vec<(usize, char)> = text[..off].char_indices().collect();
