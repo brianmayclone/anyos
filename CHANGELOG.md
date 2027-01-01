@@ -48,6 +48,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Settings
 
+- The pictures of the light and dark design and the accent colours can be chosen with the keyboard, also in the first setup. The uptime on the overview reads like "2 h 5 min". (#3068)
 - The arrows on the Software Update page have smooth edges while they turn. (#3071)
 
 ### Surf

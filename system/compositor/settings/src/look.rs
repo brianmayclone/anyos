@@ -52,13 +52,21 @@ pub fn picture(page: &ui::View, (x, y): (i32, i32), wide: u32, ground: u32, valu
     caption.set_text_align(ui::TEXT_ALIGN_CENTER);
     caption.set_text_color(if chosen { tc.text } else { tc.text_secondary });
     page.add(&caption);
-    let hit = ui::Label::new("");
-    hit.set_position(x, y);
-    hit.set_size(size.0, size.1 + 40);
-    hit.on_click(move |_| {
+    let choose = move || {
         if ui::theme::is_light() != value {
             pick(value);
         }
-    });
+    };
+    let hit = ui::Label::new("");
+    hit.set_position(x, y);
+    hit.set_size(size.0, size.1 + 14);
+    hit.on_click(move |_| choose());
     page.add(&hit);
+    // The name is a button, so the keyboard reaches the choice.
+    let name = ui::IconButton::new("");
+    name.set_flat_style(true);
+    name.set_position(x, y + 14 + size.1 as i32);
+    name.set_size(size.0, 28);
+    name.on_click(move |_| choose());
+    page.add(&name);
 }

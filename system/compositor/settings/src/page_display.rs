@@ -453,7 +453,9 @@ fn build_accent_row(card: &ui::Card) {
             swatch.add(&disc(24, 2, ui::theme::colors().card_bg));
         }
         swatch.add(&disc(20, 4, swatch_color));
-        let hit = ui::Label::new("");
+        // A button, so the keyboard reaches it
+        let hit = ui::IconButton::new("");
+        hit.set_flat_style(true);
         hit.set_size(28, 28);
         swatch.add(&hit);
 
