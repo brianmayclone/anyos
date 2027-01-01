@@ -79,6 +79,8 @@ impl Window {
 pub enum Act {
     /// Only keeps the click from reaching the island.
     Nothing,
+    /// Take hold of the plan of all research, to pull it.
+    Slide,
     Group(usize),
     /// Change the machine or one of its four parts.
     Part(usize, i8),

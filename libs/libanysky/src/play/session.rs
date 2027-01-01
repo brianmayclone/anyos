@@ -93,6 +93,10 @@ pub struct Session {
 
     // What the windows show.
     pub page: usize,
+    /// What of the plan of all research is at the upper left, and whether the
+    /// mouse holds it.
+    pub plan_at: [f32; 2],
+    pub(super) slides: bool,
     pub place: Site,
     pub ship: Option<u16>,
     /// The ship whose name is written.
@@ -166,7 +170,7 @@ impl Session {
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, tongue: Tongue::German,
-            page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
+            page: 0, plan_at: [0.0; 2], slides: false, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, heard_for: (None, false), rolled: true,
         }
     }
@@ -302,6 +306,9 @@ impl Session {
                 if self.title {
                     return;
                 }
+                if self.slides {
+                    return self.slide([-d[0], -d[1]]);
+                }
                 if self.held.contains(&Button::Right) || self.held.contains(&Button::Middle) {
                     self.cam.goal.1 -= d[0] * 0.006;
                     self.cam.goal.2 += d[1] * 0.005;
@@ -332,12 +339,14 @@ impl Session {
                     self.back();
                 }
                 if button == Button::Left {
+                    self.slides = false;
                     if self.tool.is_none() && self.pulled.is_some() && self.turned < 6.0 {
                         self.choose();
                     }
                     self.pulled = None;
                 }
             }
+            Input::Wheel(d) if self.window == Some(Window::Research) => self.roll(if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { -1.0 } else { 1.0 }),
             Input::Wheel(d) if self.scrolls() => self.scroll(if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { -2 } else { 2 }),
             Input::Wheel(d) if !self.title => self.cam.goal.3 *= if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { 0.87 } else { 1.15 },
             Input::Wheel(_) => {}

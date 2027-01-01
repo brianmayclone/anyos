@@ -47,6 +47,12 @@ impl Area {
     pub fn inner(&self, d: f32) -> Area {
         Area::new(self.x + d, self.y + d, self.w - 2.0 * d, self.h - 2.0 * d)
     }
+    /// What lies in both.
+    pub fn shared(&self, b: Area) -> Option<Area> {
+        let (x, y) = (self.x.max(b.x), self.y.max(b.y));
+        let (w, h) = ((self.x + self.w).min(b.x + b.w) - x, (self.y + self.h).min(b.y + b.h) - y);
+        (w > 0.0 && h > 0.0).then_some(Area { x, y, w, h })
+    }
 }
 
 impl Plates {
@@ -72,6 +78,43 @@ impl Plates {
     /// Let everything since this place in the list fade, 1 leaves it as it is.
     pub fn dim(&mut self, since: usize, much: f32) {
         self.v[since..].chunks_exact_mut(FLAT).for_each(|c| c[FLAT - 1] *= much);
+    }
+    /// Cut off what reaches out of this area, of everything since this place in
+    /// the list.
+    pub fn clip(&mut self, since: usize, a: Area) {
+        let x = [a.x, a.x + a.w].map(|x| x / self.size[0] * 2.0 - 1.0);
+        let y = [a.y + a.h, a.y].map(|y| 1.0 - y / self.size[1] * 2.0);
+        // Which number of a corner, its limit, and on which side it may be.
+        let borders = [(0, x[0], 1.0), (0, x[1], -1.0), (1, y[0], 1.0), (1, y[1], -1.0)];
+        let old = self.v.split_off(since);
+        let (mut shape, mut cut): (Vec<[f32; FLAT]>, Vec<[f32; FLAT]>) = (Vec::new(), Vec::new());
+        for three in old.chunks_exact(3 * FLAT) {
+            shape.clear();
+            shape.extend(three.chunks_exact(FLAT).map(|c| core::array::from_fn::<f32, FLAT, _>(|i| c[i])));
+            for (i, limit, side) in borders {
+                let depth = |c: &[f32; FLAT]| (c[i] - limit) * side;
+                if shape.iter().all(|c| depth(c) >= 0.0) {
+                    continue;
+                }
+                cut.clear();
+                for n in 0..shape.len() {
+                    let (a, b) = (shape[n], shape[(n + 1) % shape.len()]);
+                    let (da, db) = (depth(&a), depth(&b));
+                    if da >= 0.0 {
+                        cut.push(a);
+                    }
+                    if (da >= 0.0) != (db >= 0.0) {
+                        cut.push(core::array::from_fn(|i| mix(a[i], b[i], da / (da - db))));
+                    }
+                }
+                core::mem::swap(&mut shape, &mut cut);
+            }
+            for n in 2..shape.len() {
+                for c in [shape[0], shape[n - 1], shape[n]] {
+                    self.v.extend_from_slice(&c);
+                }
+            }
+        }
     }
     pub fn fill(&mut self, a: Area, c: Color) {
         self.sheet(0, a, WHITE, c, c);

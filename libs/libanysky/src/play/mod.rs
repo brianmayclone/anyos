@@ -10,6 +10,7 @@ pub mod plants;
 pub mod session;
 pub mod settings;
 pub mod shelf;
+mod study;
 mod title;
 mod voyage;
 
