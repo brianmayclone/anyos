@@ -1,8 +1,9 @@
-//! One copy of each Win64 DLL for all processes. The image lies in memory as
+//! One copy of each Win64 DLL and program for all processes. The image lies in memory as
 //! it appears to a program and is relocated once. Processes map its frames
 //! copy-on-write at the same address, so only pages they change, such as
 //! import tables and data, take memory of their own. Large sections that
-//! nobody writes stay in the file until a process touches them.
+//! nobody writes stay in the file until a process touches them. A program
+//! keeps the address that it asks for.
 use super::*;
 use super::image::{read_exact, File};
 use super::gaps::Gaps;
@@ -120,6 +121,8 @@ impl Drop for Shared {
 
 struct Entry {
     path: String,
+    /// Loaded as a program. LoadLibrary on one gets an image of its own.
+    program: bool,
     len: u64,
     time: u32,
     // None while one process reads the file.
@@ -207,21 +210,21 @@ fn section_gap(gaps: &Gaps, section: &PeSection) -> Option<(u32, u32)> {
     gaps.within(section.virtual_address, end.checked_next_multiple_of(PAGE_SIZE as u32)?)
 }
 
-fn load(file: &File, len: u64, system: bool) -> Option<Shared> {
-    load_parts(file, len, system, true).or_else(|| load_parts(file, len, system, false))
+fn load(file: &File, len: u64, fixed: bool, program: bool) -> Option<Shared> {
+    load_parts(file, len, fixed, program, true).or_else(|| load_parts(file, len, fixed, program, false))
 }
 
-fn load_parts(file: &File, len: u64, system: bool, gaps: bool) -> Option<Shared> {
+fn load_parts(file: &File, len: u64, fixed: bool, program: bool, gaps: bool) -> Option<Shared> {
     let mut head = Vec::new();
     let prefix = len.min(64 << 10) as usize;
     head.try_reserve_exact(prefix).ok()?;
     head.resize(prefix, 0);
     read_exact(file, 0, &mut head).ok()?;
     let mut info = inspect_pe_headers(&head, len, false, false).ok()?;
-    if !info.is_dll || info.image_base % PAGE_SIZE != 0 || info.size_of_headers as usize > prefix {
+    if info.is_dll == program || info.image_base % PAGE_SIZE != 0 || info.size_of_headers as usize > prefix {
         return None;
     }
-    let moves = info.dynamic_base && !system && info.reloc_rva != 0 && info.reloc_size != 0;
+    let moves = info.dynamic_base && !fixed && info.reloc_rva != 0 && info.reloc_size != 0;
     if !moves && info.image_base < PROGRAM_LOAD_ADDR {
         return None; // The private path moves it.
     }
@@ -320,6 +323,16 @@ fn load_parts(file: &File, len: u64, system: bool, gaps: bool) -> Option<Shared>
 /// The shared copy of a DLL, or None if it has to be loaded privately. The
 /// caller has checked the access to the file.
 pub(super) fn open(path: &str) -> Result<Option<Opened>, &'static str> {
+    open_as(path, false)
+}
+
+/// The same for a program that needs no runtime to start it.
+pub(super) fn open_program(path: &str) -> Option<Opened> {
+    let opened = open_as(path, true).ok()??;
+    (!managed::needs_shim(opened.image.bytes(), &opened.image.info)).then_some(opened)
+}
+
+fn open_as(path: &str, program: bool) -> Result<Option<Opened>, &'static str> {
     let file = File(vfs::open(path, FileFlags::READ_ONLY).map_err(|error| match error {
         vfs::FsError::NotFound => "wxe: imported DLL missing",
         _ => "wxe: cannot open DLL",
@@ -328,7 +341,7 @@ pub(super) fn open(path: &str) -> Result<Option<Opened>, &'static str> {
     loop {
         let mut retired = Vec::new();
         let mut cache = CACHE.lock();
-        let found = cache.iter().position(|e| e.path == path && e.len == len && e.time == time);
+        let found = cache.iter().position(|e| e.path == path && e.program == program && e.len == len && e.time == time);
         match found.map(|i| cache[i].image.clone()) {
             Some(Some(image)) if image.held.load(Ordering::Acquire) != 0 => {
                 // Most recently used entries are at the end.
@@ -359,7 +372,7 @@ pub(super) fn open(path: &str) -> Result<Option<Opened>, &'static str> {
         if cache.try_reserve(1).is_err() {
             return Ok(None);
         }
-        cache.push(Entry { path: path.into(), len, time, image: None });
+        cache.push(Entry { path: path.into(), program, len, time, image: None });
         // Older versions of the file, and unused images over the budget.
         let mut room = physical::total_frames() / 8;
         let mut i = cache.len();
@@ -367,7 +380,7 @@ pub(super) fn open(path: &str) -> Result<Option<Opened>, &'static str> {
             i -= 1;
             let Some(image) = cache[i].image.as_ref() else { continue };
             let unused = Arc::strong_count(image) == 1 && !image.mapped();
-            if cache[i].path == path || (unused && room < image.pages) {
+            if (cache[i].path == path && cache[i].program == program) || (unused && room < image.pages) {
                 retired.push(cache.remove(i));
             } else if unused {
                 room -= image.pages;
@@ -375,9 +388,9 @@ pub(super) fn open(path: &str) -> Result<Option<Opened>, &'static str> {
         }
         drop(cache);
         drop(retired);
-        let image = load(&file, len, path.starts_with(WXE_SYSTEM32)).map(Arc::new);
+        let image = load(&file, len, program || path.starts_with(WXE_SYSTEM32), program).map(Arc::new);
         let mut cache = CACHE.lock();
-        let slot = cache.iter().position(|e| e.path == path && e.len == len && e.time == time && e.image.is_none());
+        let slot = cache.iter().position(|e| e.path == path && e.program == program && e.len == len && e.time == time && e.image.is_none());
         let mut old = None;
         if let Some(i) = slot {
             if image.is_some() { cache[i].image = image.clone(); } else { old = Some(cache.remove(i)); }
@@ -390,10 +403,13 @@ pub(super) fn open(path: &str) -> Result<Option<Opened>, &'static str> {
 
 /// This file has new content.
 pub(crate) fn forget(path: &str) {
-    let mut cache = CACHE.lock();
-    let old = cache.iter().position(|e| e.path == path && e.image.is_some()).map(|i| cache.remove(i));
-    drop(cache);
-    drop(old);
+    for program in [false, true] {
+        let mut cache = CACHE.lock();
+        let old = cache.iter().position(|e| e.path == path && e.program == program && e.image.is_some())
+            .map(|i| cache.remove(i));
+        drop(cache);
+        drop(old);
+    }
 }
 
 /// Give the memory of one unused image back. Called by the allocator, so

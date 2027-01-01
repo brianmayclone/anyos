@@ -226,20 +226,29 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
 
-    let mut data = image::program(path)?;
-    let mut info = inspect_pe_inner(&data, true, true)?;
+    let approved = account.and_then(|account| account.approved);
+    // Somebody has agreed to the bytes of the file, not to those in memory.
+    let mut shared = if approved.is_none() { shared::open_program(path) } else { None };
+    let mut data = Vec::new();
+    let mut info = match &shared {
+        Some(program) => program.image.info(),
+        None => {
+            data = image::program(path)?;
+            inspect_pe_inner(&data, true, true)?
+        }
+    };
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
     }
 
-    approval::check(account.as_ref(), &data, &info, path, environment.as_deref())?;
-    let approved = account.and_then(|account| account.approved);
+    let bytes = shared.as_ref().map_or(&data[..], |program| program.image.bytes());
+    approval::check(account.as_ref(), bytes, &info, path, environment.as_deref())?;
 
     // An IL-only program has no native 64-bit code of its own. As in Windows
     // it becomes the main image, and the thread starts in the shim of the
     // installed .NET Framework. Never dispatch a mixed-mode assembly or a
     // 32BITREQUIRED image through this path.
-    let mut managed = managed::needs_shim(&data, &info);
+    let mut managed = shared.is_none() && managed::needs_shim(&data, &info);
     if managed {
         if managed::installed() {
             managed::as_main_image(&mut info);
@@ -297,7 +306,22 @@ pub(crate) fn load_and_run_with_args_x86_64(
     } else if info.i386 {
         pe32::load(data, pd_phys, info, path, line, environment, place)
     } else {
-        load_pe_image_into_pd(&data, pd_phys, &info, path, name, line, environment, managed, place)
+        let pages = shared.as_ref().and_then(|program| program.map(pd_phys).ok());
+        let own = if shared.is_some() && pages.is_none() {
+            // Its address or the memory is taken, so it gets a copy as before.
+            shared = None;
+            image::program(path).and_then(|file| {
+                data = file;
+                info = inspect_pe_inner(&data, false, false)?;
+                approval::check(account.as_ref(), &data, &info, path, environment.as_deref())
+            })
+        } else {
+            Ok(())
+        };
+        let bytes = shared.as_ref().map_or(&data[..], |program| program.image.bytes());
+        own.and_then(|()| {
+            load_pe_image_into_pd(bytes, pages, pd_phys, &info, path, name, line, environment, managed, place)
+        })
     };
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
@@ -478,9 +502,27 @@ pub(crate) fn load_and_run_with_args_x86_64(
     Ok(tid)
 }
 
+/// All pages of the program for this process alone, with their contents.
 #[cfg(target_arch = "x86_64")]
+fn map_own_image(data: &[u8], pd: PhysAddr, info: &PeImageInfo, start: u64, pages: u64) -> Result<u32, &'static str> {
+    reserve_image(pd, start, pages)?;
+    let flags = PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag();
+    let mapped = virtual_mem::map_pages_range_in_pd(pd, VirtAddr::new(start), pages, flags, true)?;
+    let header = data.len().min(info.size_of_headers as usize);
+    if header > 0 {
+        copy_to_user_pd(pd, info.image_base, &data[..header]);
+    }
+    for i in 0..info.section_count as usize {
+        copy_section_to_user(data, pd, info.image_base, &parse_section(data, info.sections_offset + i * 40)?)?;
+    }
+    Ok(mapped)
+}
+
+#[cfg(target_arch = "x86_64")]
+/// `mapped` is the number of pages of a shared image that is there already.
 fn load_pe_image_into_pd(
     data: &[u8],
+    mapped: Option<u32>,
     pd_phys: PhysAddr,
     info: &PeImageInfo,
     path: &str,
@@ -497,14 +539,10 @@ fn load_pe_image_into_pd(
         .ok_or("wxe: image size overflow")?;
     let image_pages = align_up(image_size, PAGE_SIZE) / PAGE_SIZE;
 
-    reserve_image(pd_phys, image_start, image_pages)?;
-    let image_mapped = virtual_mem::map_pages_range_in_pd(
-        pd_phys,
-        VirtAddr::new(image_start),
-        image_pages,
-        PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
-        true,
-    )?;
+    let image_mapped = match mapped {
+        Some(pages) => pages,
+        None => map_own_image(data, pd_phys, info, image_start, image_pages)?,
+    };
 
     let stack_aslr_offset = random_page_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE;
     let aslr_stack_top = USER_STACK_TOP - stack_aslr_offset;
@@ -519,16 +557,6 @@ fn load_pe_image_into_pd(
     protect_stack_guard(pd_phys, stack_bottom)?;
 
     let tramp_mapped = install_sigreturn_trampoline(pd_phys)?;
-
-    let header_len = core::cmp::min(info.size_of_headers as usize, data.len());
-    if header_len > 0 {
-        copy_to_user_pd(pd_phys, info.image_base, &data[..header_len]);
-    }
-
-    for idx in 0..info.section_count as usize {
-        let section = parse_section(data, info.sections_offset + idx * 40)?;
-        copy_section_to_user(data, pd_phys, info.image_base, &section)?;
-    }
 
     let stub_pages = install_import_stub_page(pd_phys)?;
 
@@ -610,16 +638,7 @@ fn load_pe_image_into_pd(
         protect_pe_image(pd_phys, &module.data, &module.info)?;
     }
     protect_mapped_page_range(pd_phys, WXE_IMPORT_STUB_ADDR, 1, PAGE_USER)?;
-    protect_mapped_page_range(
-        pd_phys,
-        image_start,
-        image_pages,
-        PAGE_USER | virtual_mem::page_nx_flag(),
-    )?;
-    for idx in 0..info.section_count as usize {
-        let section = parse_section(data, info.sections_offset + idx * 40)?;
-        protect_section(pd_phys, info.image_base, &section, &info.gaps)?;
-    }
+    protect_pe_image(pd_phys, data, info)?;
 
     let brk = image_start
         .checked_add(image_pages * PAGE_SIZE)
