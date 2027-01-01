@@ -196,6 +196,8 @@ fn writeback_entry(
         Ok(global_id) => global_id,
         // Removed, renamed or closed to this program since it was mapped. That
         // is no error as long as nothing has to be written.
+        // Known limit: what MS_ASYNC wrote to a renamed file just before may
+        // not be on the disk yet, and this does not say so.
         Err(FsError::NotFound | FsError::PermissionDenied) if dirty_pages.is_empty() => return left,
         Err(_) => return Err(EIO),
     };
