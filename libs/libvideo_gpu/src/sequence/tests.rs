@@ -87,12 +87,23 @@ fn profile_tier(b: &mut Bits, idc: u32) {
 }
 
 fn hevc_prefix(idc: u32, chroma: u32, depth: u32, width: u32, sublayers: bool) -> Bits {
+    hevc_prefix_level(idc, chroma, depth, width, sublayers, 93)
+}
+
+fn hevc_prefix_level(
+    idc: u32,
+    chroma: u32,
+    depth: u32,
+    width: u32,
+    sublayers: bool,
+    level: u32,
+) -> Bits {
     let mut b = Bits::default();
     b.put(0, 4); // VPS id
     b.put(if sublayers { 2 } else { 0 }, 3);
     b.put(1, 1); // temporal nesting
     profile_tier(&mut b, idc);
-    b.put(93, 8);
+    b.put(level, 8);
     if sublayers {
         b.put(0b1001, 4); // profile only in layer 0, level only in layer 1
         b.put(0, 12); // six reserved pairs
@@ -638,4 +649,111 @@ fn avc_pair_binds_vui_after_move() {
         assert_eq!(sps.flags.vui_parameters_present_flag(), 1);
         assert!(core::ptr::eq(sps.pSequenceParameterSetVui, vui));
     });
+}
+
+fn hevc_ordering(b: &mut Bits) {
+    b.put(0, 1); // one sublayer
+    b.ue(3); // four DPB slots
+    b.ue(2); // reorder
+    b.ue(0); // no latency limit
+}
+
+fn hevc_sets(profile: Profile) -> [Vec<u8>; 3] {
+    let (idc, depth) = match profile {
+        HevcMain => (1, 0),
+        HevcMain10 => (2, 2),
+        AvcHigh => panic!("expected HEVC"),
+    };
+    let mut v = Bits::default();
+    v.put(0, 4); // VPS 0
+    v.put(3, 2); // base layer internal and available
+    v.put(0, 9); // one layer, one sublayer
+    v.put(1, 1); // temporal nesting
+    v.put(0xffff, 16);
+    profile_tier(&mut v, idc);
+    v.put(30, 8); // level 1.0
+    hevc_ordering(&mut v);
+    v.put(0, 6);
+    v.ue(0); // no further layer sets
+    v.put(1, 3); // no timing, no extension, stop
+
+    let mut s = hevc_prefix_level(idc, 1, depth, 128, false, 30);
+    hevc_ordering(&mut s);
+    for value in [0, 3, 0, 3, 0, 0] {
+        s.ue(value); // coding blocks 8..64, transforms 4..32, hierarchy depths
+    }
+    s.put(0b0110, 4); // AMP and SAO, no scaling lists or PCM
+    s.ue(0); // no short-term reference sets
+    s.put(0b001001, 6); // no long-term refs or MVP, smoothing, no VUI/extensions, stop
+
+    let mut p = Bits::default();
+    p.ue(9); // PPS
+    p.ue(5); // SPS
+    p.put(0, 7); // independent slices, no extra header bits, sign hiding or CABAC init
+    p.ue(0);
+    p.ue(0); // default L0 and L1 counts
+    p.ue(0); // signed initial QP delta
+    p.put(0, 3); // no constrained intra, transform skip or CU QP delta
+    p.ue(0);
+    p.ue(0); // signed chroma offsets
+    p.put(0, 10); // no optional prediction, tiles, filters, scaling or list modification
+    p.ue(0); // log2_parallel_merge_level_minus2
+    p.put(1, 3); // no extensions, stop
+    [v.nal(&[0x40, 1]), s.nal(&[0x42, 1]), p.nal(&[0x44, 1])]
+}
+
+fn hevc_records(profile: Profile, sets: &[Vec<u8>; 3]) -> super::Result<super::HevcParameters> {
+    let config = Config {
+        profile,
+        length_size: 4,
+        vps: vec![&sets[0]],
+        sps: vec![&sets[1]],
+        pps: vec![&sets[2]],
+    };
+    config
+        .idr(&sample(&[&hevc_slice(19, true, 9)]), 128)?
+        .hevc_parameters()
+}
+
+pub(crate) fn hevc_parameters(profile: Profile) -> super::HevcParameters {
+    hevc_records(profile, &hevc_sets(profile)).unwrap()
+}
+
+#[test]
+fn hevc_records_require_complete_parameter_sets_and_final_stop_bits() {
+    for profile in [HevcMain, HevcMain10] {
+        let sets = hevc_sets(profile);
+        let params = hevc_records(profile, &sets).unwrap();
+        assert_eq!(
+            (params.sequence().width, params.sequence().height),
+            (126, 94)
+        );
+        assert_eq!(params.dpb().max_dec_pic_buffering_minus1[0], 3);
+        assert!(params.vui().is_none());
+        for index in 0..3 {
+            let mut bad = sets.clone();
+            bad[index].push(0);
+            assert!(hevc_records(profile, &bad).is_err());
+            bad[index].pop();
+            while bad[index].pop().is_some() {
+                assert!(
+                    hevc_records(profile, &bad).is_err(),
+                    "set {index}, {} bytes",
+                    bad[index].len()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hevc_records_reject_unlinked_vps_and_incompatible_profile_or_tier() {
+    let mut sets = hevc_sets(HevcMain);
+    sets[0][2] |= 1 << 4; // VPS 1, SPS still points to VPS 0
+    assert!(hevc_records(HevcMain, &sets).is_err());
+    sets[0] = hevc_sets(HevcMain10)[0].clone();
+    assert!(hevc_records(HevcMain, &sets).is_err());
+    sets = hevc_sets(HevcMain);
+    sets[0][6] |= 1 << 5; // VPS high tier, SPS main tier
+    assert!(hevc_records(HevcMain, &sets).is_err());
 }

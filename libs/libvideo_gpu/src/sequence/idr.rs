@@ -97,7 +97,7 @@ impl<'a> Config<'a> {
                     .strip_prefix(&[66, 1])
                     .ok_or("invalid HEVC SPS header")?;
                 // Up to six optional sublayer profile/level pairs.
-                super::hevc_header(&mut Bits::prefix(payload, 96)?)?.2
+                super::hevc::header(&mut Bits::prefix(payload, 96)?)?.2
             };
             if id == sps_id && sequence.replace((nal, index)).is_some() {
                 return Err("ambiguous SPS");

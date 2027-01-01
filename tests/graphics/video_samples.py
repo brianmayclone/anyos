@@ -5,7 +5,7 @@ import re
 import subprocess
 
 
-def reference_avc_headers(clip):
+def header_reader(clip):
     """Read the encoded PPS and SPS values independently of the guest parser."""
     trace = subprocess.run([
         "ffmpeg", "-nostdin", "-nostats", "-v", "info", "-i", clip,
@@ -15,11 +15,27 @@ def reference_avc_headers(clip):
 
     def value(field):
         # Match the entire field name so the two signed chroma offsets stay distinct.
-        matches = set(re.findall(rf"\b{field}\s+[01]+\s*=\s*(-?\d+)\s*$", trace, re.MULTILINE))
+        matches = set(re.findall(rf"\b{re.escape(field)}\s+[01]+\s*=\s*(-?\d+)\s*$", trace, re.MULTILINE))
         if len(matches) != 1:
             raise ValueError(f"Expected a single {field} value in {clip.name}, got {matches}")
         return int(matches.pop())
 
+    return value
+
+
+def reference_hevc_headers(clip):
+    value = header_reader(clip)
+    return tuple(map(value, (
+        "general_profile_idc", "bit_depth_luma_minus8",
+        "sps_max_dec_pic_buffering_minus1[0]", "sps_max_num_reorder_pics[0]",
+        "log2_max_pic_order_cnt_lsb_minus4", "log2_min_luma_coding_block_size_minus3",
+        "log2_diff_max_min_luma_coding_block_size", "vui_num_units_in_tick",
+        "vui_time_scale", "init_qp_minus26", "weighted_pred_flag",
+    )))
+
+
+def reference_avc_headers(clip):
+    value = header_reader(clip)
     pps = tuple(map(value, ("entropy_coding_mode_flag", "transform_8x8_mode_flag",
                             "pic_init_qp_minus26", "chroma_qp_index_offset",
                             "second_chroma_qp_index_offset")))

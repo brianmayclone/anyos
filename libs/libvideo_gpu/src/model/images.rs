@@ -118,6 +118,7 @@ pub(super) fn layers(id: u64) -> u32 {
     if id == 7 {
         STATE.with(|s| match s.borrow().0 {
             Case::AvcUpdate | Case::AvcUpdateFailure => 5,
+            Case::HevcUpdate { .. } => 4,
             _ => 2,
         })
     } else {

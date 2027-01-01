@@ -38,6 +38,7 @@ enum Case {
     SizeAlignment,
     AvcUpdate,
     AvcUpdateFailure,
+    HevcUpdate { profile: crate::Profile, fail: bool },
     Sequence(crate::Profile),
     BelowMin,
     AboveMax,
@@ -156,10 +157,12 @@ unsafe extern "system" fn queues(
 
 fn expected_extent() -> vk::Extent2D {
     STATE.with(|s| match s.borrow().0 {
-        Case::AvcUpdate | Case::AvcUpdateFailure | Case::Sequence(_) => vk::Extent2D {
-            width: 128,
-            height: 96,
-        },
+        Case::AvcUpdate | Case::AvcUpdateFailure | Case::HevcUpdate { .. } | Case::Sequence(_) => {
+            vk::Extent2D {
+                width: 128,
+                height: 96,
+            }
+        }
         _ => vk::Extent2D {
             width: 1920,
             height: 1088,
@@ -174,8 +177,15 @@ fn matches_profile(case: Case, p: &vk::VideoProfileInfoKHR) -> bool {
         Case::AvcUpdate | Case::AvcUpdateFailure | Case::Sequence(AvcHigh) => {
             (Codec::DECODE_H264, Bits::TYPE_8)
         }
-        Case::Sequence(HevcMain) => (Codec::DECODE_H265, Bits::TYPE_8),
-        Case::Sequence(HevcMain10) => (Codec::DECODE_H265, Bits::TYPE_10),
+        Case::HevcUpdate {
+            profile: HevcMain, ..
+        }
+        | Case::Sequence(HevcMain) => (Codec::DECODE_H265, Bits::TYPE_8),
+        Case::HevcUpdate {
+            profile: HevcMain10,
+            ..
+        }
+        | Case::Sequence(HevcMain10) => (Codec::DECODE_H265, Bits::TYPE_10),
         _ => return true,
     };
     p.video_codec_operation == codec && p.luma_bit_depth == depth && p.chroma_bit_depth == depth
@@ -672,13 +682,46 @@ fn avc_update_precedes_images_and_releases_parameters_on_failure() {
         })
         .unwrap();
         assert_eq!(reports, 1);
-        let events = STATE.with(|s| s.borrow().1.clone());
-        // Exactly one update (+) after creation (<), before any images (H).
-        let expected = if case == Case::AvcUpdate {
-            "IDSRRABL<+HMTVYJZKfkyjvhm>sbadi"
-        } else {
-            "IDSRRABL<+>sbadi"
-        };
-        assert_eq!(resource_events(&events), expected, "{case:?} {events}");
+        check_update_events(case, case == Case::AvcUpdate);
+    }
+}
+
+fn check_update_events(case: Case, success: bool) {
+    let events = STATE.with(|s| s.borrow().1.clone());
+    // Exactly one update (+) after creation (<), before any images (H).
+    let expected = if success {
+        "IDSRRABL<+HMTVYJZKfkyjvhm>sbadi"
+    } else {
+        "IDSRRABL<+>sbadi"
+    };
+    assert_eq!(resource_events(&events), expected, "{case:?} {events}");
+}
+
+#[test]
+fn hevc_update_links_all_three_records_before_images() {
+    let entry = unsafe {
+        ash::Entry::from_static_fn(ash::StaticFn {
+            get_instance_proc_addr: proc,
+        })
+    };
+    for profile in [crate::Profile::HevcMain, crate::Profile::HevcMain10] {
+        let parameters = crate::sequence::tests::hevc_parameters(profile);
+        for fail in [false, true] {
+            let case = Case::HevcUpdate { profile, fail };
+            STATE.with(|s| *s.borrow_mut() = (case, String::new()));
+            let mut reports = 0;
+            super::inspect_hevc(&entry, &parameters, |_, reported, result| {
+                reports += 1;
+                assert_eq!(reported, profile);
+                if fail {
+                    assert_eq!(result, Err("vkUpdateVideoSessionParametersKHR failed"));
+                } else {
+                    assert_eq!(result, Ok(1));
+                }
+            })
+            .unwrap();
+            assert_eq!(reports, 1);
+            check_update_events(case, !fail);
+        }
     }
 }

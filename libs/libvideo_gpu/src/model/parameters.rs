@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Empty session parameter storage for the codec used to create the session.
+//! Session parameter storage and updates for AVC and HEVC.
 use super::{event, std, Alloc, Case};
 use ash::vk::{self, Handle};
 use core::cell::Cell;
@@ -110,23 +110,105 @@ unsafe fn valid_avc_update(info: &vk::VideoSessionParametersUpdateInfoKHR) -> bo
         && sps.pSequenceParameterSetVui.is_null()
 }
 
+unsafe fn valid_hevc_update(
+    info: &vk::VideoSessionParametersUpdateInfoKHR,
+    profile: crate::Profile,
+) -> bool {
+    if info.s_type != vk::StructureType::VIDEO_SESSION_PARAMETERS_UPDATE_INFO_KHR
+        || info.update_sequence_count != 1
+        || info.p_next.is_null()
+        || (*info.p_next.cast::<vk::BaseInStructure>()).s_type
+            != vk::StructureType::VIDEO_DECODE_H265_SESSION_PARAMETERS_ADD_INFO_KHR
+    {
+        return false;
+    }
+    let add = &*info
+        .p_next
+        .cast::<vk::VideoDecodeH265SessionParametersAddInfoKHR>();
+    if !add.p_next.is_null()
+        || add.std_vps_count != 1
+        || add.std_sps_count != 1
+        || add.std_pps_count != 1
+        || add.p_std_vp_ss.is_null()
+        || add.p_std_sp_ss.is_null()
+        || add.p_std_pp_ss.is_null()
+    {
+        return false;
+    }
+    let vps = &*add.p_std_vp_ss;
+    let sps = &*add.p_std_sp_ss;
+    let pps = &*add.p_std_pp_ss;
+    let (idc, depth) = match profile {
+        crate::Profile::HevcMain => (1, 0),
+        crate::Profile::HevcMain10 => (2, 2),
+        _ => return false,
+    };
+    // These records must remain live while the driver consumes the update.
+    for ptr in [vps.pProfileTierLevel, sps.pProfileTierLevel] {
+        let Some(tier) = ptr.as_ref() else {
+            return false;
+        };
+        if tier.general_profile_idc != idc
+            || tier.general_level_idc
+                != vk::native::StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_1_0
+        {
+            return false;
+        }
+    }
+    for ptr in [vps.pDecPicBufMgr, sps.pDecPicBufMgr] {
+        let Some(dpb) = ptr.as_ref() else {
+            return false;
+        };
+        if dpb.max_dec_pic_buffering_minus1[0] != 3 {
+            return false;
+        }
+    }
+    vps.vps_video_parameter_set_id == 0
+        && sps.sps_video_parameter_set_id == 0
+        && sps.sps_seq_parameter_set_id == 5
+        && pps.sps_video_parameter_set_id == 0
+        && pps.pps_seq_parameter_set_id == 5
+        && pps.pps_pic_parameter_set_id == 9
+        && sps.bit_depth_luma_minus8 == depth
+        && sps.bit_depth_chroma_minus8 == depth
+        && sps.pic_width_in_luma_samples == 128
+        && sps.pic_height_in_luma_samples == 96
+        && sps.conf_win_right_offset == 1
+        && sps.conf_win_bottom_offset == 1
+        && sps.pSequenceParameterSetVui.is_null()
+}
+
 pub(super) unsafe extern "system" fn update(
     device: vk::Device,
     parameters: vk::VideoSessionParametersKHR,
     info: *const vk::VideoSessionParametersUpdateInfoKHR,
 ) -> vk::Result {
-    if device.as_raw() != 3
-        || parameters.as_raw() != 30
-        || CODEC.with(Cell::get) != vk::VideoCodecOperationFlagsKHR::DECODE_H264.as_raw()
-        || info.is_null()
-        || !valid_avc_update(&*info)
-    {
+    let case = event('+');
+    let codec = CODEC.with(Cell::get);
+    let valid = device.as_raw() == 3
+        && parameters.as_raw() == 30
+        && !info.is_null()
+        && match case {
+            Case::AvcUpdate | Case::AvcUpdateFailure => {
+                codec == vk::VideoCodecOperationFlagsKHR::DECODE_H264.as_raw()
+                    && valid_avc_update(&*info)
+            }
+            Case::HevcUpdate { profile, .. } => {
+                codec == vk::VideoCodecOperationFlagsKHR::DECODE_H265.as_raw()
+                    && valid_hevc_update(&*info, profile)
+            }
+            _ => false,
+        };
+    if !valid {
         event('!');
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     }
-    match event('+') {
-        Case::AvcUpdate => vk::Result::SUCCESS,
-        Case::AvcUpdateFailure => vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
-        _ => vk::Result::ERROR_INITIALIZATION_FAILED,
+    if matches!(
+        case,
+        Case::AvcUpdateFailure | Case::HevcUpdate { fail: true, .. }
+    ) {
+        vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
+    } else {
+        vk::Result::SUCCESS
     }
 }

@@ -7,7 +7,7 @@ anyos_std::entry!(main);
 use libvideo_gpu::{
     config::Config,
     packet::Packet,
-    sequence::{AvcParameters, Sequence},
+    sequence::{AvcParameters, HevcParameters, Sequence},
     Adapter, Profile,
 };
 
@@ -51,6 +51,7 @@ fn sample(
     name: &str,
     expected: Profile,
     avc: &mut Option<AvcParameters>,
+    hevc: &mut Vec<HevcParameters>,
 ) -> Result<Sequence, &'static str> {
     let record =
         fs::read_to_vec(&format!("/System/bin/{name}.cfg")).map_err(|_| "missing configuration")?;
@@ -90,6 +91,20 @@ fn sample(
             );
         });
         *avc = Some(pair);
+    } else {
+        let triple = idr.hevc_parameters()?;
+        let vui = triple.vui().ok_or("missing HEVC sample VUI")?;
+        triple.with_records(|_, sps, pps| {
+            println!(
+                "VIDEO HEVC {} profile={} depth={} buffer={} reorder={} poc={} min={} diff={} tick={} scale={} qp={} weighted={}",
+                name, triple.tier().general_profile_idc, sps.bit_depth_luma_minus8,
+                triple.dpb().max_dec_pic_buffering_minus1[0], triple.dpb().max_num_reorder_pics[0],
+                sps.log2_max_pic_order_cnt_lsb_minus4, sps.log2_min_luma_coding_block_size_minus3,
+                sps.log2_diff_max_min_luma_coding_block_size, vui.vui_num_units_in_tick,
+                vui.vui_time_scale, pps.init_qp_minus26, pps.flags.weighted_pred_flag()
+            );
+        });
+        hevc.push(triple);
     }
     println!(
         "VIDEO IDR {} pps={} sps={} vps={:?}",
@@ -150,6 +165,7 @@ fn sample(
 fn main() {
     let mut sequences = Vec::new();
     let mut avc = None;
+    let mut hevc = Vec::new();
     let mut args = [0; process::ARGS_MAX];
     if process::args(&mut args).trim() == "--samples" {
         for (name, profile) in [
@@ -157,7 +173,7 @@ fn main() {
             ("hevc", Profile::HevcMain),
             ("main10", Profile::HevcMain10),
         ] {
-            match sample(name, profile, &mut avc) {
+            match sample(name, profile, &mut avc, &mut hevc) {
                 Ok(seq) => sequences.push(seq),
                 Err(reason) => {
                     println!("VIDEO MP4 {} failed {}", name, reason);
@@ -195,20 +211,21 @@ fn main() {
                 created = true;
                 println!(
                     "VIDEO session=created memory=ready parameters={} images=ready upload=ready queue={} decoded=0",
-                    if profile == Profile::AvcHigh && avc.is_some() { "avc-sps-pps" } else { "empty" },queue
+                    match (avc.is_some(), profile) {
+                        (false, _) => "empty",
+                        (true, Profile::AvcHigh) => "avc-sps-pps",
+                        (true, _) => "hevc-vps-sps-pps",
+                    }, queue
                 );
             }
             Err(reason) => println!("VIDEO skipped {}", reason),
         }
     };
     let result = if let Some(pair) = &avc {
-        let hevc: Vec<_> = sequences
-            .iter()
-            .copied()
-            .filter(|seq| seq.profile != Profile::AvcHigh)
-            .collect();
-        libvideo_gpu::probe_avc(pair, &mut report)
-            .and_then(|_| libvideo_gpu::probe_sequences(&hevc, report))
+        libvideo_gpu::probe_avc(pair, &mut report).and_then(|_| {
+            hevc.iter()
+                .try_for_each(|triple| libvideo_gpu::probe_hevc(triple, &mut report))
+        })
     } else {
         libvideo_gpu::probe(report)
     };

@@ -72,29 +72,44 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Call once on a freshly created AVC session with exclusive host access.
-    pub(super) unsafe fn update_avc(
-        &self,
-        parameters: &crate::sequence::AvcParameters,
-    ) -> Result<()> {
+    /// Call once on a freshly created session with exclusive host access.
+    pub(super) unsafe fn update(&self, parameters: super::Parameters<'_>) -> Result<()> {
+        use core::slice::from_ref;
         let handle = self
             .parameters
             .ok_or("missing video session parameters handle")?;
-        parameters.with_records(|sps, pps| {
-            let mut add = vk::VideoDecodeH264SessionParametersAddInfoKHR::default()
-                .std_sp_ss(core::slice::from_ref(sps))
-                .std_pp_ss(core::slice::from_ref(pps));
-            let update = vk::VideoSessionParametersUpdateInfoKHR::default()
-                .update_sequence_count(1)
-                .push_next(&mut add);
+        let send = |update: &vk::VideoSessionParametersUpdateInfoKHR<'_>| {
             (self.api.fp().update_video_session_parameters_khr)(
                 self.device.handle(),
                 handle,
-                &update,
+                update,
             )
             .result()
             .map_err(|_| "vkUpdateVideoSessionParametersKHR failed")
-        })
+        };
+        match parameters {
+            super::Parameters::Avc(pair) => pair.with_records(|sps, pps| {
+                let mut add = vk::VideoDecodeH264SessionParametersAddInfoKHR::default()
+                    .std_sp_ss(from_ref(sps))
+                    .std_pp_ss(from_ref(pps));
+                send(
+                    &vk::VideoSessionParametersUpdateInfoKHR::default()
+                        .update_sequence_count(1)
+                        .push_next(&mut add),
+                )
+            }),
+            super::Parameters::Hevc(triple) => triple.with_records(|vps, sps, pps| {
+                let mut add = vk::VideoDecodeH265SessionParametersAddInfoKHR::default()
+                    .std_vp_ss(from_ref(vps))
+                    .std_sp_ss(from_ref(sps))
+                    .std_pp_ss(from_ref(pps));
+                send(
+                    &vk::VideoSessionParametersUpdateInfoKHR::default()
+                        .update_sequence_count(1)
+                        .push_next(&mut add),
+                )
+            }),
+        }
     }
 
     unsafe fn bind(&mut self, memory: &vk::PhysicalDeviceMemoryProperties) -> Result<()> {

@@ -8,6 +8,10 @@ mod avc_pps;
 mod avc_sps;
 mod avc_vui;
 pub use avc_sps::AvcParameters;
+mod hevc;
+mod hevc_pps;
+mod hevc_vui;
+pub use hevc::HevcParameters;
 mod idr;
 pub use idr::Idr;
 
@@ -172,85 +176,7 @@ fn parse(profile: Profile, nal: &[u8]) -> Result<Sequence> {
             if !nal.starts_with(&[66, 1]) {
                 return Err("invalid HEVC SPS header");
             }
-            hevc(Bits::rbsp(&nal[2..])?, profile)
+            hevc::prefix(&mut Bits::rbsp(&nal[2..])?, profile).map(|p| p.sequence)
         }
     }
-}
-
-fn hevc_header(b: &mut Bits) -> Result<(u32, u32, u32, usize)> {
-    let vps_id = b.take(4)?;
-    let layers = b.take(3)? as usize;
-    let nested = b.take(1)?;
-    if layers > 6 || (layers == 0 && nested == 0) {
-        return Err("invalid HEVC sublayers");
-    }
-    let general = b.take(8)?;
-    // profile_tier_level: compatibility flags, constraint flags and level.
-    b.take(32)?;
-    b.take(32)?;
-    b.take(16)?;
-    b.take(8)?;
-    if layers != 0 {
-        let mut flags = [0; 6];
-        for flag in &mut flags[..layers] {
-            *flag = b.take(2)?;
-        }
-        if b.take(2 * (8 - layers))? != 0 {
-            return Err("invalid HEVC reserved bits");
-        }
-        for flag in &flags[..layers] {
-            if flag & 2 != 0 {
-                b.take(8)?;
-                b.take(32)?;
-                b.take(32)?;
-                b.take(16)?;
-            }
-            if flag & 1 != 0 {
-                b.take(8)?;
-            }
-        }
-    }
-    Ok((vps_id, general, b.ue(15)?, layers))
-}
-
-fn hevc(mut b: Bits, profile: Profile) -> Result<Sequence> {
-    let (vps_id, general, id, layers) = hevc_header(&mut b)?;
-    let ten = profile == Profile::HevcMain10;
-    if general & 0xc0 != 0 || general & 31 != if ten { 2 } else { 1 } {
-        return Err("wrong HEVC profile");
-    }
-    if b.ue(3)? != 1 {
-        return Err("expected HEVC 4:2:0");
-    }
-    let width = b.ue(65535)?;
-    let height = b.ue(65535)?;
-    let cropped = b.take(1)? != 0;
-    let mut seq = b.geometry(id, width, height, profile, cropped)?;
-    seq.vps_id = Some(vps_id);
-    if b.ue(8)? + 8 != seq.bit_depth || b.ue(8)? + 8 != seq.bit_depth {
-        return Err("wrong HEVC bit depth");
-    }
-    b.ue(12)?; // log2_max_pic_order_cnt_lsb_minus4
-               // When the ordering info is shared, only the highest sublayer is encoded.
-    let first = if b.take(1)? == 0 { layers } else { 0 };
-    let mut previous = (0, 0);
-    for _ in first..=layers {
-        let buffering_minus_one = b.ue(15)?;
-        let reorder = b.ue(buffering_minus_one)?;
-        if buffering_minus_one < previous.0 || reorder < previous.1 {
-            return Err("decreasing HEVC sublayer limits");
-        }
-        previous = (buffering_minus_one, reorder);
-        b.ue(u32::MAX - 1)?; // sps_max_latency_increase_plus1
-    }
-    let min_log2 = 3 + b.ue(3)?;
-    let ctb_log2 = min_log2 + b.ue(3)?;
-    if !(4..=6).contains(&ctb_log2) {
-        return Err("invalid HEVC coding tree block size");
-    }
-    seq.min_block_size = 1 << min_log2;
-    if (width | height) & (seq.min_block_size - 1) != 0 {
-        return Err("unaligned HEVC coded extent");
-    }
-    Ok(seq)
 }

@@ -186,15 +186,16 @@ Nach der Speicherbindung legt die Probe ein leeres Parameterobjekt für
 oder [HEVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH265SessionParametersCreateInfoKHR.html)
 an. Es bietet Platz für je einen SPS und PPS sowie bei HEVC für einen VPS.
 `parameters=empty` bedeutet, dass die Probe das Objekt anlegen konnte.
-Bei HEVC bleibt das Objekt leer. Im AVC-Dateitest aktualisiert die
-Probe es mit dem ausgewählten SPS/PPS-Paar vor der Bildzuweisung.
-Nur bei erfolgreicher Einrichtung meldet sie `parameters=avc-sps-pps`. Scheitert die Erstellung, legt die Probe keine
-Bilder an. Fehlt der Aufruf zur Freigabe, öffnet sie keine Sitzung.
+Im Dateitest aktualisiert die Probe das Objekt vor der Bildzuweisung.
+Nur bei erfolgreicher Einrichtung meldet sie `parameters=avc-sps-pps`
+oder `parameters=hevc-vps-sps-pps`. Scheitert die Erstellung oder
+die Aktualisierung, legt die Probe keine Bilder an. Fehlt der Aufruf zur Freigabe, öffnet sie keine Sitzung.
 
 Die Vulkan-Probe prüft außerdem, ob die Bildgröße und die Zahl der
 Ebenen zulässig sind. Für AVC reserviert sie zusätzlich zu den aktiven
 Referenzbildern aus dem SPS eine Ebene zum Rekonstruieren des nächsten
-Bildes. Ohne Parametersätze prüft sie zwei Ebenen. Jede Ebene kann zugleich das
+Bildes. Für HEVC bestimmt die Puffergrenze der Sequenz die Anzahl
+der Ebenen, mindestens zwei. Ohne Parametersätze prüft sie zwei Ebenen. Jede Ebene kann zugleich das
 Ausgabebild sein, falls der Treiber diese Kombination einschließlich
 Kopieren zum Auslesen unterstützt. Andernfalls prüft die Probe ein
 separates Ausgabebild. Sie reserviert für jedes Bild eigenen Speicher,
@@ -212,7 +213,7 @@ Größe, den sichtbaren Ausschnitt und die Farbtiefe. Sie prüft dabei das
 angegebene Profil und die 4:2:0-Farbunterabtastung. AVC mit Zeilensprung
 wird abgelehnt. Bei HEVC liest die Probe die Puffergrenzen der zeitlichen
 Unterebenen und die Blockgrößen. Breite und Höhe vor dem Beschnitt müssen
-Vielfache der kleinsten Luma-Blockgröße sein. Die vollständigen HEVC-Sitzungsparameter fehlen noch.
+Vielfache der kleinsten Luma-Blockgröße sein.
 
 Die Probe verarbeitet ein bereits aus MP4 entnommenes Paket mit
 NAL-Längenfeldern von einem, zwei oder vier Byte. Sie schreibt die
@@ -245,6 +246,18 @@ und ohne HRD. Die Probe prüft den Level gegen die Vulkan-Grenze und
 übergibt beide Datensätze mit dem ersten Aufruf von
 `vkUpdateVideoSessionParametersKHR`. Das Modell prüft die Kennungen,
 die fünf Ebenen bei vier Referenzen und den Abbruch bei einem Updatefehler.
+
+Für HEVC Main und Main10 liest `Idr::hevc_parameters` die drei verknüpften
+Parametersätze bis zu ihren Abschlussbits. VPS und SPS müssen Profil,
+Tier und Level gemeinsam haben. Die Probe prüft die Puffergrenzen und den
+Level der Karte und übergibt VPS, SPS und PPS zusammen in einem Update.
+Die Verweise auf Profil, Puffergrenzen und optionale VUI-Daten setzt sie
+erst für die Dauer des Aufrufs. Das Modell prüft beide Farbtiefen und
+die Freigabe nach einem fehlgeschlagenen Update.
+
+Die Übergabe unterstützt eine Bildschicht und eine zeitliche Ebene.
+HRD, Kacheln, Skalierungslisten, PCM, Referenzbildsätze im SPS,
+Halbbildfolgen und Parametersatzerweiterungen lehnt die Probe ab.
 Die Probe sendet weiterhin keinen Dekodierauftrag.
 Die Probe lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
@@ -280,6 +293,9 @@ CABAC, 8×8-Transformation, den anfänglichen QP-Offset und beide Chroma-Offsets
 mit der Ausgabe des FFmpeg-Filters `trace_headers` auf dem Host.
 Für den SPS vergleicht es zusätzlich zehn Felder zu Level, Referenzen,
 Bildnummer, Reihenfolge, Beschnitt, Timing und Puffergrenzen.
+Bei HEVC Main und Main10 prüft der Test je elf Felder zu Profil,
+Farbtiefe, Puffergrenzen, Bildreihenfolge, Blockgrößen, Timing,
+Quantisierung und gewichteter Vorhersage.
 Der Gast vergleicht die aufbereiteten IDR-Slices byteweise mit
 den vom Host extrahierten Slices. Dieser Vergleich erfasst die komprimierten
 Daten vor dem Decodieren. Die Testdateien liegen nur im temporären Verzeichnis und

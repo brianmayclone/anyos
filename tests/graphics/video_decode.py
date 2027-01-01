@@ -15,7 +15,7 @@ from common_base import ROOT, overlay
 from guest_probe import build_probe
 from linux_gui import boot
 from run import check, guest_diagnostics
-from video_samples import reference_avc_headers, samples
+from video_samples import reference_avc_headers, reference_hevc_headers, samples
 
 
 def run(args, work):
@@ -37,6 +37,11 @@ def run(args, work):
     pps_line = "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}".format(*pps)
     sps_line = ("VIDEO AVC SPS level={} refs={} frame={} poc={} right={} bottom={} "
                 "tick={} scale={} reorder={} buffer={}").format(*sps)
+    hevc_lines = [
+        ("VIDEO HEVC {} profile={} depth={} buffer={} reorder={} poc={} min={} diff={} "
+         "tick={} scale={} qp={} weighted={}").format(name, *reference_hevc_headers(work / f"{name}.mp4"))
+        for name in ("hevc", "main10")
+    ]
     overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
                          *files])
     args.output.mkdir(parents=True, exist_ok=True)
@@ -54,6 +59,9 @@ def run(args, work):
           f"Guest AVC PPS differs from FFmpeg trace_headers, expected {pps_line!r}")
     check(any(line.endswith(sps_line.encode("ascii")) for line in inventory.splitlines()),
           f"Guest AVC SPS differs from FFmpeg trace_headers, expected {sps_line!r}")
+    for expected in hevc_lines:
+        check(any(line.endswith(expected.encode("ascii")) for line in inventory.splitlines()),
+              f"Guest HEVC headers differ from FFmpeg trace_headers, expected {expected!r}")
     for name, (visible, depth) in geometry.items():
         marker = f"VIDEO SPS {name} visible={visible} depth={depth}".encode("ascii")
         check(any(line.endswith(marker) for line in inventory.splitlines()),

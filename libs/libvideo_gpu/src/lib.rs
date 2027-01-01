@@ -137,7 +137,40 @@ pub fn inspect_avc(
     inspect_requests(
         entry,
         core::iter::once((Profile::AvcHigh, extent)),
-        Some(parameters),
+        Some(Parameters::Avc(parameters)),
+        report,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Parameters<'a> {
+    Avc(&'a sequence::AvcParameters),
+    Hevc(&'a sequence::HevcParameters),
+}
+
+#[cfg(target_os = "none")]
+pub fn probe_hevc(
+    parameters: &sequence::HevcParameters,
+    report: impl FnMut(Adapter, Profile, Result<u32>),
+) -> Result<()> {
+    inspect_hevc(&loader()?, parameters, report)
+}
+
+/// Load one linked VPS/SPS/PPS triple. No picture is submitted.
+pub fn inspect_hevc(
+    entry: &ash::Entry,
+    parameters: &sequence::HevcParameters,
+    report: impl FnMut(Adapter, Profile, Result<u32>),
+) -> Result<()> {
+    let seq = parameters.sequence();
+    let extent = vk::Extent2D {
+        width: seq.coded_width,
+        height: seq.coded_height,
+    };
+    inspect_requests(
+        entry,
+        core::iter::once((seq.profile, extent)),
+        Some(Parameters::Hevc(parameters)),
         report,
     )
 }
@@ -145,7 +178,7 @@ pub fn inspect_avc(
 fn inspect_requests(
     entry: &ash::Entry,
     requests: impl Iterator<Item = (Profile, vk::Extent2D)> + Clone,
-    parameters: Option<&sequence::AvcParameters>,
+    parameters: Option<Parameters<'_>>,
     mut report: impl FnMut(Adapter, Profile, Result<u32>),
 ) -> Result<()> {
     let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
@@ -201,7 +234,7 @@ unsafe fn check(
     api: u32,
     codec: Profile,
     extent: vk::Extent2D,
-    parameters: Option<&sequence::AvcParameters>,
+    parameters: Option<Parameters<'_>>,
 ) -> Result<u32> {
     if api < vk::API_VERSION_1_1 {
         return Err("Vulkan 1.1 required");
@@ -309,9 +342,15 @@ unsafe fn check(
     (queries.fp().get_physical_device_video_capabilities_khr)(card, &profile, &mut caps)
         .result()
         .map_err(|_| "unsupported video profile")?;
-    let active = parameters.map_or(1, |pair| {
-        pair.with_records(|sps, _| u32::from(sps.max_num_ref_frames).max(1))
-    });
+    let active = match parameters {
+        Some(Parameters::Avc(pair)) => {
+            pair.with_records(|sps, _| u32::from(sps.max_num_ref_frames).max(1))
+        }
+        Some(Parameters::Hevc(triple)) => {
+            u32::from(triple.dpb().max_dec_pic_buffering_minus1[0]).max(1)
+        }
+        None => 1,
+    };
     // A reference picture may still be needed while the next is reconstructed.
     let slots = active + 1;
     if extent.width == 0
@@ -338,10 +377,18 @@ unsafe fn check(
     let packet =
         packet::Packet::from_mp4(codec, sample, 1, caps.min_bitstream_buffer_size_alignment)?;
     let header = caps.std_header_version;
-    if let Some(pair) = parameters {
-        if pair.with_records(|sps, _| sps.level_idc) > avc_caps.max_level_idc {
-            return Err("unsupported AVC level");
+    match parameters {
+        Some(Parameters::Avc(pair))
+            if pair.with_records(|sps, _| sps.level_idc) > avc_caps.max_level_idc =>
+        {
+            return Err("unsupported AVC level")
         }
+        Some(Parameters::Hevc(triple))
+            if triple.tier().general_level_idc > hevc_caps.max_level_idc =>
+        {
+            return Err("unsupported HEVC level")
+        }
+        _ => {}
     }
 
     use vk::{ImageUsageFlags as Usage, VideoDecodeCapabilityFlagsKHR as Mode};
@@ -424,7 +471,7 @@ unsafe fn session(
     info: &vk::VideoSessionCreateInfoKHR<'_>,
     pictures: &images::Plan<'_>,
     packet: &packet::Packet,
-    parameters: Option<&sequence::AvcParameters>,
+    parameters: Option<Parameters<'_>>,
 ) -> Result<()> {
     let queues = [vk::DeviceQueueCreateInfo::default()
         .queue_family_index(family)
@@ -483,8 +530,8 @@ unsafe fn session(
             pictures.profile.video_codec_operation,
         )
         .and_then(|session| {
-            if let Some(pair) = parameters {
-                session.update_avc(pair)?;
+            if let Some(records) = parameters {
+                session.update(records)?;
             }
             let memory = instance.get_physical_device_memory_properties(card);
             let _images = pictures.allocate(&device, &memory)?;
