@@ -57,6 +57,14 @@ use alloc::string::String;
 
 use crate::state::GameState;
 
+/// Points of the picture for a canvas of this size. Where it stays on the
+/// graphics card it has those of the screen, and the canvas lies above.
+pub fn picture(canvas: [u32; 2]) -> [u32; 2] {
+    let real = points();
+    let fine = libgl_client::picture_stays() && cfg!(not(target_family = "wasm")) && real[0] >= canvas[0] && real[1] >= canvas[1];
+    if fine { real } else { canvas }
+}
+
 /// Seconds to say that a new mode of the screen can be seen.
 pub const DOUBT: u32 = 15;
 /// Pictures per second at most, 0 follows the screen.
@@ -136,6 +144,10 @@ pub fn change(s: &GameState, old: &crate::settings::GameSettings) -> bool {
 pub fn turned(s: &mut GameState) {
     let now = shape();
     if screens().is_empty() || now == s.settings.window.shape {
+        return;
+    }
+    // Not before somebody has said that it can be seen.
+    if s.menu.doubts() {
         return;
     }
     // Without the mode or the screen that was chosen it is borderless, and the

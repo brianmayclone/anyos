@@ -203,6 +203,8 @@ pub struct Renderer {
     /// What the player chose, and the part of the window that is drawn now.
     wish: Smoothing,
     detail: size::Detail,
+    /// The size that menus are laid out for.
+    pub canvas: [u32; 2],
     part: size::Part,
     /// What only a strong card shows, `None` elsewhere.
     close_shadow: Option<close_shadow::Pass>,
@@ -659,7 +661,7 @@ impl Renderer {
 
     /// The size of the land that is chosen by itself for a window.
     pub fn drawn(&self, window: [u32; 2]) -> [u32; 2] {
-        let part = size::Detail::Auto.part(window, self.strain.map_or(0, |s| s.step));
+        let part = size::Detail::Auto.part(window, self.canvas, self.strain.map_or(0, |s| s.step));
         size::scaled(window, self.suits(self.wish).at(part, false).1)
     }
 
@@ -671,7 +673,7 @@ impl Renderer {
             self.smoothing = suits;
             return;
         }
-        let part = self.detail.part(window, self.strain.map_or(0, |s| s.step));
+        let part = self.detail.part(window, self.canvas, self.strain.map_or(0, |s| s.step));
         let (way, part) = suits.at(part, self.detail != size::Detail::Auto);
         if (way, part) != (self.smoothing, self.part) {
             let [w, h] = size::scaled(window, part);

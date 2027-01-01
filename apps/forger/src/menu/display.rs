@@ -23,6 +23,14 @@ fn modes(all: &[Mode]) -> Vec<Mode> {
 pub(super) fn draw(v: &mut View, s: &GameState, c: &mut GameSettings, [x, w]: [i32; 2], mut next: impl FnMut() -> i32) -> bool {
     let mut changed = false;
     let all = screens();
+    // A browser only knows its page or all of the screen, and answers later.
+    if cfg!(target_family = "wasm") && !crate::touch::on() {
+        let was = crate::display::shape() == Shape::Full;
+        let mut full = was;
+        if v.switch(x, next(), w, t("Full screen"), &mut full) && full != was {
+            let _ = crate::display::wear(if full { Shape::Full } else { Shape::Window }, None, None);
+        }
+    }
     if let Some(first) = all.first() {
         let names: Vec<_> = Wish::SHAPES.iter().map(|s| String::from(t(s.2))).collect();
         let mut at = Wish::SHAPES.iter().position(|s| s.1 == c.window.shape).unwrap_or(0);
@@ -63,7 +71,7 @@ pub(super) fn draw(v: &mut View, s: &GameState, c: &mut GameSettings, [x, w]: [i
             .zip(Detail::KEYS)
             .map(|(d, key)| match d {
                 Detail::Auto => format!("{} ({})", t("Auto"), size(s.renderer.drawn(window))),
-                _ => format!("{} % ({})", key, size(scaled(window, d.part(window, 0)))),
+                _ => format!("{} % ({})", key, size(scaled(window, d.part(window, window, 0)))),
             })
             .collect();
         let mut at = Detail::ALL.iter().position(|d| *d == c.detail).unwrap_or(0);

@@ -124,6 +124,11 @@ impl Menu {
         self.pasted = text;
     }
 
+    /// Whether a new mode of the screen still has to be confirmed.
+    pub fn doubts(&self) -> bool {
+        self.doubt_since.is_some()
+    }
+
     pub fn click(&mut self) {
         self.clicked = true;
     }
