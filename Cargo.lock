@@ -10,17 +10,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "acargo"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "anyrc",
- "dynlink",
- "libhttp_client",
- "libzip_client",
-]
-
-[[package]]
 name = "accounts"
 version = "0.1.0"
 dependencies = [
@@ -332,21 +321,6 @@ dependencies = [
  "anyos_std",
  "libanypkg",
  "libanyui_client",
-]
-
-[[package]]
-name = "anyrc"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
-]
-
-[[package]]
-name = "anyrc-cli"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "anyrc",
 ]
 
 [[package]]

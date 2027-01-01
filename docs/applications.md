@@ -81,7 +81,7 @@ or **F5** to run the selected target. Check **Output** for the result.
 
 | Workspace | Tool selection |
 |---|---|
-| Native anyOS folder | Native tools, including ccargo for Cargo projects |
+| Native anyOS folder | Native tools. Cargo projects need Rust from LXE |
 | LXE folder | Cargo and rustc, CMake and Make, GCC or G++, Node.js and npm |
 | WXE `.csproj`, `.sln` or `.slnx` | .NET SDK for builds. Select a `.csproj` to run a project. |
 

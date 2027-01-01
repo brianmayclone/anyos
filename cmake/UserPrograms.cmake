@@ -67,8 +67,7 @@ add_custom_command(
 )
 
 set(ANYOS_SELFHOST_ROOT "${SYSROOT_DIR}/Libraries/system/src/anyos")
-file(GLOB_RECURSE ANYOS_SELFHOST_ANYRC_SRCS CONFIGURE_DEPENDS
-  "${CMAKE_SOURCE_DIR}/libs/anyrc/*"
+file(GLOB_RECURSE ANYOS_SELFHOST_SRCS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libwifi/*"
   "${CMAKE_SOURCE_DIR}/drivers/network/wifi/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/*"
@@ -85,14 +84,11 @@ file(GLOB_RECURSE ANYOS_SELFHOST_ANYRC_SRCS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libcorevm_client/*"
   "${CMAKE_SOURCE_DIR}/libs/libhttp_client/*"
   "${CMAKE_SOURCE_DIR}/libs/libzip_client/*"
-  "${CMAKE_SOURCE_DIR}/bin/acargo/*"
-  "${CMAKE_SOURCE_DIR}/bin/anyrc/*"
 )
 
 add_custom_command(
   OUTPUT ${ANYOS_SELFHOST_ROOT}/.stamp
   COMMAND ${CMAKE_COMMAND} -E make_directory ${ANYOS_SELFHOST_ROOT}
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${ANYOS_SELFHOST_ROOT}/bin
   COMMAND ${CMAKE_COMMAND} -E make_directory ${ANYOS_SELFHOST_ROOT}/libs
   COMMAND ${CMAKE_COMMAND} -E make_directory ${ANYOS_SELFHOST_ROOT}/docs
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -104,10 +100,6 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_SOURCE_DIR}/VERSION
     ${ANYOS_SELFHOST_ROOT}/VERSION
-  COMMAND ${CMAKE_COMMAND}
-    -DSRC=${CMAKE_SOURCE_DIR}/libs/anyrc
-    -DDST=${ANYOS_SELFHOST_ROOT}/libs/anyrc
-    -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libwifi
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/libwifi
@@ -168,18 +160,7 @@ add_custom_command(
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libzip_client
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/libzip_client
     -P ${FILTERED_COPY_SCRIPT}
-  COMMAND ${CMAKE_COMMAND}
-    -DSRC=${CMAKE_SOURCE_DIR}/bin/acargo
-    -DDST=${ANYOS_SELFHOST_ROOT}/bin/acargo
-    -P ${FILTERED_COPY_SCRIPT}
-  COMMAND ${CMAKE_COMMAND}
-    -DSRC=${CMAKE_SOURCE_DIR}/bin/anyrc
-    -DDST=${ANYOS_SELFHOST_ROOT}/bin/anyrc
-    -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND} -E rm -rf
-    ${ANYOS_SELFHOST_ROOT}/bin/acargo/target
-    ${ANYOS_SELFHOST_ROOT}/bin/anyrc/target
-    ${ANYOS_SELFHOST_ROOT}/libs/anyrc/target
     ${ANYOS_SELFHOST_ROOT}/libs/stdlib/target
     ${ANYOS_SELFHOST_ROOT}/libs/libstd/target
     ${ANYOS_SELFHOST_ROOT}/libs/libheap/target
@@ -192,8 +173,8 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/Cargo.toml
     ${CMAKE_SOURCE_DIR}/Cargo.lock
     ${CMAKE_SOURCE_DIR}/VERSION
-    ${ANYOS_SELFHOST_ANYRC_SRCS}
-  COMMENT "Installing Rust self-hosting sources to sysroot"
+    ${ANYOS_SELFHOST_SRCS}
+  COMMENT "Installing the library sources for Rust programs to sysroot"
 )
 set(SELFHOST_SYSROOT_DEPS ${ANYOS_SELFHOST_ROOT}/.stamp)
 set(ISO_SYSROOT_DEPS ${ANYOS_SELFHOST_ROOT}/.stamp)
@@ -204,7 +185,6 @@ file(GLOB_RECURSE ANYOS_SOURCE_MIRROR_DEPS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/Cargo.lock"
   "${CMAKE_SOURCE_DIR}/bin/*/build.rs"
   "${CMAKE_SOURCE_DIR}/bin/*/src/*"
-  "${CMAKE_SOURCE_DIR}/libs/anyrc/*"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/*"
   "${CMAKE_SOURCE_DIR}/drivers/network/wifi/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/*"
@@ -243,10 +223,6 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/bin
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/bin
-    -P ${FILTERED_COPY_SCRIPT}
-  COMMAND ${CMAKE_COMMAND}
-    -DSRC=${CMAKE_SOURCE_DIR}/libs/anyrc
-    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/anyrc
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libwifi
@@ -317,9 +293,6 @@ add_custom_command(
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libzip_client
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND} -E rm -rf
-    ${ANYOS_SOURCE_MIRROR_ROOT}/bin/acargo/target
-    ${ANYOS_SOURCE_MIRROR_ROOT}/bin/anyrc/target
-    ${ANYOS_SOURCE_MIRROR_ROOT}/libs/anyrc/target
     ${ANYOS_SOURCE_MIRROR_ROOT}/libs/stdlib/target
     ${ANYOS_SOURCE_MIRROR_ROOT}/libs/libstd/target
     ${ANYOS_SOURCE_MIRROR_ROOT}/libs/libheap/target
@@ -1199,45 +1172,7 @@ add_rust_user_program(ntp)
 add_rust_user_program(ntpd)
 add_rust_user_program(neofetch)
 add_rust_user_program(nvi)
-add_rust_user_program(crust)
-add_rust_user_program(ccargo)
 add_rust_user_program(git)
-
-add_custom_command(
-  OUTPUT ${SYSROOT_DIR}/System/bin/cargo
-  COMMAND ${CMAKE_COMMAND} -E remove -f ${SYSROOT_DIR}/System/bin/cargo
-  COMMAND ${CMAKE_COMMAND} -E create_symlink ccargo ${SYSROOT_DIR}/System/bin/cargo
-  DEPENDS ${SYSROOT_DIR}/System/bin/ccargo
-  COMMENT "Linking cargo -> ccargo"
-)
-list(APPEND RUST_USER_BINS ${SYSROOT_DIR}/System/bin/cargo)
-
-add_custom_command(
-  OUTPUT ${SYSROOT_DIR}/System/bin/rustc
-  COMMAND ${CMAKE_COMMAND} -E remove -f ${SYSROOT_DIR}/System/bin/rustc
-  COMMAND ${CMAKE_COMMAND} -E create_symlink crust ${SYSROOT_DIR}/System/bin/rustc
-  DEPENDS ${SYSROOT_DIR}/System/bin/crust
-  COMMENT "Linking rustc -> crust"
-)
-list(APPEND RUST_USER_BINS ${SYSROOT_DIR}/System/bin/rustc)
-
-add_custom_command(
-  OUTPUT ${SYSROOT_DIR}/System/bin/anyrc
-  COMMAND ${CMAKE_COMMAND} -E remove -f ${SYSROOT_DIR}/System/bin/anyrc
-  COMMAND ${CMAKE_COMMAND} -E create_symlink crust ${SYSROOT_DIR}/System/bin/anyrc
-  DEPENDS ${SYSROOT_DIR}/System/bin/crust
-  COMMENT "Linking anyrc -> crust"
-)
-list(APPEND RUST_USER_BINS ${SYSROOT_DIR}/System/bin/anyrc)
-
-add_custom_command(
-  OUTPUT ${SYSROOT_DIR}/System/bin/acargo
-  COMMAND ${CMAKE_COMMAND} -E remove -f ${SYSROOT_DIR}/System/bin/acargo
-  COMMAND ${CMAKE_COMMAND} -E create_symlink ccargo ${SYSROOT_DIR}/System/bin/acargo
-  DEPENDS ${SYSROOT_DIR}/System/bin/ccargo
-  COMMENT "Linking acargo -> ccargo"
-)
-list(APPEND RUST_USER_BINS ${SYSROOT_DIR}/System/bin/acargo)
 
 add_custom_command(
   OUTPUT ${SYSROOT_DIR}/System/bin/agit
@@ -1305,11 +1240,19 @@ list(APPEND RUST_USER_BINS ${SYSROOT_DIR}/System/sbin/fsck.exfat)
 
 add_rust_sbin_program(fsck)
 
-# Build folders from before still hold the tools of the removed CoreFS.
+# Build folders from before still hold the tools of the removed CoreFS and of
+# the removed Rust compiler.
 file(GLOB _old_tools "${SYSROOT_DIR}/System/sbin/*corefs*")
-if(_old_tools)
-  file(REMOVE ${_old_tools})
-endif()
+foreach(_tool crust ccargo anyrc acargo rustc cargo)
+  list(APPEND _old_tools "${SYSROOT_DIR}/System/bin/${_tool}")
+endforeach()
+file(REMOVE ${_old_tools})
+file(REMOVE_RECURSE
+  "${ANYOS_SELFHOST_ROOT}/bin"
+  "${ANYOS_SELFHOST_ROOT}/libs/anyrc"
+  "${ANYOS_SOURCE_MIRROR_ROOT}/bin/anyrc"
+  "${ANYOS_SOURCE_MIRROR_ROOT}/bin/acargo"
+  "${ANYOS_SOURCE_MIRROR_ROOT}/libs/anyrc")
 
 # ============================================================
 # System programs (/System/)

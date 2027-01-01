@@ -331,8 +331,6 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 ### Developer and container tools
 
-For the native anyOS Rust compiler, see the [acargo test with itoa 1.0.19](crustc/crust-ccargo-api.md#itoa-1019-on-anyos) and [primitive method checks](crustc/crust-ccargo-api.md#primitive-method-checks-on-anyos).
-
 The native anyOS `node` 0.1.0 was tested with Express 5.3.0 in an anyOS 0.5.7397 x86-64 VM.
 Before [#2485](https://github.com/brianmayclone/anyos/issues/2485), npm installed Express but
 `require("express")` returned an object that could not be called. With the updated runtime,

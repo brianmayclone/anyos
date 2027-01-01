@@ -1,6 +1,5 @@
 target/
 build/
-build-anyrc/
 buildsystem/build/
 third_party/codec-corpus/
 third_party/libjpeg-reference/

@@ -11,7 +11,7 @@ directories. The first path is HTML. Subsequent paths are CSS in load order.
 export RUSTUP_TOOLCHAIN=nightly-2026-06-11
 export RUST_MIN_STACK=16777216
 export SURF_LAYOUT_FIXTURE="$PWD/build/capture/index.html:$PWD/build/capture/site.css"
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" \
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" \
   --features host --release --locked -j1 --lib captured_document_relayout \
   -- --ignored --nocapture --test-threads=1
 ```

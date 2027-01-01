@@ -82,7 +82,7 @@ exclude = [
   # UEFI bootloader uses x86_64-unknown-uefi target, built separately
   "bootloader/uefi",
   # 32-bit C placeholder dirs (bin/git, bin/make, bin/ssh, bin/sshd, bin/scp)
-  # were removed; Rust replacements live elsewhere (git, ccargo).
+  # were removed; Rust replacements live elsewhere (git).
   # Old target/ directories can survive a pull that removes these crates.
   # Keep the bin/* and apps/* globs from treating them as workspace members.
   "apps/aslconsole",

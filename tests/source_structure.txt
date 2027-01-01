@@ -161,13 +161,6 @@ size 4100 kernel/src/syscall/windows/mod.rs
 size 1800 kernel/src/task/loader.rs
 size 2600 kernel/src/task/loader/windows.rs
 size 4000 kernel/src/task/scheduler/mod.rs
-size 3700 libs/anyrc/src/codegen/emit.rs
-size 2900 libs/anyrc/src/driver.rs
-size 2900 libs/anyrc/src/macros.rs
-size 3800 libs/anyrc/src/mir_build.rs
-size 3800 libs/anyrc/src/parser.rs
-size 2200 libs/anyrc/src/resolve.rs
-size 3000 libs/anyrc/src/typeck.rs
 size 1600 libs/libanyui/src/control.rs
 size 2500 libs/libanyui/src/controls/data_grid.rs
 size 2700 libs/libanyui/src/controls/text_editor.rs

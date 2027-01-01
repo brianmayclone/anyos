@@ -22,7 +22,7 @@ STEP = 100
 CODE = {".rs", ".c", ".h", ".cpp", ".hpp", ".asm", ".S", ".inc", ".m", ".py", ".sh", ".cmake"}
 # Tables and generated files are long because of what they hold.
 DATA = re.compile(r"tables?\.(rs|h|c|inc)$|generated|\.lock\.|_font\.rs$")
-TEST = re.compile(r"(^|/)(tests?|kunit|[a-z0-9_-]*hosttests|anyrc_tests)/|(^|/|_)tests?\.(rs|c|py)$")
+TEST = re.compile(r"(^|/)(tests?|kunit|[a-z0-9_-]*hosttests)/|(^|/|_)tests?\.(rs|c|py)$")
 RULE = 'See "Where does new code go?" in docs/architecture.md.'
 
 
