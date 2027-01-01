@@ -1384,7 +1384,7 @@ OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": ag
 
 def run(args, work):
     anyelf = args.base.resolve(strict=True) / "buildsystem/anyelf"
-    built = programs(work, anyelf, PROGRAMS)
+    built = {name: None for name in PROGRAMS} if args.installed else programs(work, anyelf, PROGRAMS)
     tool = start_program(work, anyelf)
     subprocess.run(["bash", REPO / "tests/drivers/nt/build.sh", work / "own"], check=True)
     apart = work / "apart"  # endless.exe has the same source and name
@@ -1453,6 +1453,11 @@ def run(args, work):
     inf = next(p.name for p in package if p.suffix == ".inf")
     if args.anyui:
         files.append((args.anyui, "/Libraries/libanyui.so"))
+    if args.installed:
+        # Everything that is a part of the system stays as the image has it.
+        files = [(source, target) for source, target in files
+                 if source is not None and target.startswith(("/System/gfx/", "/System/bin/")) and target != "/System/bin/wxe"]
+        print("   only these programs are new:", *sorted(t for _, t in files if t.startswith("/System/bin/")), flush=True)
     for case in args.cases:
         cards, letter = CASES[case]
         machine = Machine(args, work, files, case, cards)
@@ -1478,6 +1483,7 @@ if __name__ == "__main__":
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--kernel", type=Path, required=True)
     cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
+    cli.add_argument("--installed", action="store_true", help="test the system of the image as it is, for example that of a release")
     cli.add_argument("--compositor", default="/System/compositor/compositor", help="its place in the image")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("cases", nargs="*", default=[c for c in CASES if c not in ("held", "pointer", "guarded", "shared", "gone", "taken", "dark", "hybrid")], metavar="CASE", help=", ".join(CASES))
