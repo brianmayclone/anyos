@@ -56,13 +56,11 @@ struct Capture {
 impl Capture {
     fn opens(&mut self, tid: u32) {
         if !self.openers.contains(&tid) {
-            // With more than that, the next program that opens the device of
-            // the oldest one switches it off.
-            let at = self.openers.iter().position(|t| *t == 0).unwrap_or_else(|| {
-                self.openers.rotate_left(1);
-                self.openers.len() - 1
-            });
-            self.openers[at] = tid;
+            // The oldest one is in front. If there is no free place, it is
+            // forgotten, and the next program that opens its device switches it off.
+            let free = self.openers.iter().position(|t| *t == 0).unwrap_or(0);
+            self.openers[free..].rotate_left(1);
+            self.openers[7] = tid;
         }
     }
 
@@ -590,7 +588,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(n.is_none() && !current(ID, owner), "a device that fails ends the grant");
     let mut all = Capture { session: 0, broker: None, next_id: 0, requests: [None, None, None, None], openers: [0; 8] };
     [5, 6, 5].into_iter().for_each(|tid| all.opens(tid));
-    ctx.expect_true(all.openers.starts_with(&[5, 6, 0]), "a second program does not hide the first that opened a device");
+    ctx.expect_true(all.openers.ends_with(&[0, 5, 6]), "a second program does not hide the first that opened a device");
     all.opener_ended(5);
     ctx.expect_true(!all.openers.contains(&5) && all.openers.contains(&6), "an ended one is forgotten, the other is not");
     (10..18).for_each(|tid| all.opens(tid));
