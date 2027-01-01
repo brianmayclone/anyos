@@ -1047,12 +1047,12 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 <a id="driver-gpu-windows-nvidia-pci"></a>
 ### NVIDIA Windows display driver
 
-Import inventory and synchronous PCI forwarding against a host fixture. For 10DE:2B85, nv_dispi.inf in 621.47 lists the device without a subsystem restriction and nvae.inf in 617.68 requires SUBSYS_A7611025. Version 621.47 runs unmodified on a physical RTX 5090 (10DE:2B85) given to a VM: start, clean stop, and 3D for Windows programs (Vulkan, OpenGL, Direct3D 11) and Linux programs (Vulkan, OpenGL). Three later runs failed, the cause is open. Not checked: Direct3D 12, a monitor at the card, other NVIDIA cards. 617.68 was only inventoried. Registry enumeration returns the current package and driver-created values. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading.
+Import inventory and synchronous PCI forwarding against a host fixture. For 10DE:2B85, nv_dispi.inf in 621.47 lists the device without a subsystem restriction and nvae.inf in 617.68 requires SUBSYS_A7611025. Version 621.47 runs unmodified on a physical RTX 5090 (10DE:2B85) given to a VM: start, clean stop, and 3D for Windows programs (Vulkan, OpenGL, Direct3D 11) and Linux programs (Vulkan, OpenGL). Three later runs failed, the cause is open. On the RTX 5090 (subsystem 1458:4199), x86_64 and ARM64 macOS Metal probes each verified four pixels and 32 compute results through nvoglv64.dll. The driver stop timed out in this run (#3105). Not checked: Direct3D 12, a monitor at the card, other NVIDIA cards. 617.68 was only inventoried. Registry enumeration returns the current package and driver-created values. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading.
 
 - **Models** `nvlddmkm.sys 32.0.16.2147`, `nvlddmkm.sys 32.0.16.1768`
 - **License** Depends on the driver
 - **Source** [drivers/nt/wddm/forward.rs](../drivers/nt/wddm/forward.rs)
-- **Evidence** [tests/drivers/nt/wddm_forward.rs](../tests/drivers/nt/wddm_forward.rs), [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/wddm_keys.rs](../tests/drivers/nt/wddm_keys.rs), [tests/drivers/nt/etw.rs](../tests/drivers/nt/etw.rs), [tests/drivers/nt/wddm_unload.rs](../tests/drivers/nt/wddm_unload.rs)
+- **Evidence** [tests/drivers/nt/wddm_forward.rs](../tests/drivers/nt/wddm_forward.rs), [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/wddm_keys.rs](../tests/drivers/nt/wddm_keys.rs), [tests/drivers/nt/etw.rs](../tests/drivers/nt/etw.rs), [tests/compat/mxe_graphics_card.py](../tests/compat/mxe_graphics_card.py), [tests/mxe/metal.m](../tests/mxe/metal.m), [tests/drivers/nt/wddm_unload.rs](../tests/drivers/nt/wddm_unload.rs)
 
 <a id="driver-gpu-vmware"></a>
 ### VMware SVGA II
