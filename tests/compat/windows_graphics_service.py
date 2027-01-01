@@ -53,6 +53,7 @@ def main():
     parser.add_argument("--android-venus", type=Path, help="replace vulkan.venus.so in the Android test overlay")
     parser.add_argument("--as-card", type=Path, metavar="DLL",
                         help="windows_vulkan_as_card.c: --driver claims to be a card, so 64-bit Direct3D takes it as well")
+    parser.add_argument("--wxe", type=Path, help="WXE with graphics worker support for an older image")
     parser.add_argument("--kernel", type=Path, help="instead of the one in the image")
     parser.add_argument("--broken", action="store_true", help="a driver that does not load: the processor has to step in")
     parser.add_argument("--show", action="store_true", help="open a window for the guest")
@@ -61,6 +62,8 @@ def main():
     args = parser.parse_args()
     if args.as_card and args.broken:
         parser.error("--as-card and --broken select different drivers")
+    if args.android and not (args.as_card or args.broken):
+        parser.error("--android requires --as-card or --broken")
     if args.android_venus and not args.android:
         parser.error("--android-venus needs --android")
     if not (args.native and args.linux) and (not args.android or args.native or args.linux or
@@ -88,8 +91,10 @@ def main():
             (args.service, "/System/bin/graphics-service.exe"),
             (broken if args.broken else args.driver, FOLDER + "driver.dll"),
             (about, FOLDER + "driver.json"),
-            (running, "/System/Drivers/nt.running"),
+            (running, "/System/Drivers/nt.model"),
         ]
+        if args.wxe:
+            files.append((args.wxe, "/System/bin/wxe"))
         if args.native:
             files += [(args.native, "/System/bin/probe-native"), (args.linux, "/System/bin/probe-linux")]
         if args.as_card:
@@ -115,6 +120,9 @@ def main():
         socket = str(work / "q")
         with boot(args, guest_disk, fresh=True, qmp=socket) as guest:
             guest.command("wxe setup", expected_status=0)
+            # Boot refreshes nt.running from real cards. Install the fixture only afterwards.
+            guest.command("cp /System/Drivers/nt.model /System/Drivers/nt.running", expected_status=0)
+            guest.command("chmod 600 /System/Drivers/nt.running", expected_status=0)
             results = []
             probes = (
                 ("native", "/System/bin/probe-native 20"),
@@ -152,11 +160,13 @@ def main():
                 output = guest.wait(rb"AXE_WINDOW_CLOSED -?\d+\s", 120)
                 (args.output / "android.log").write_bytes(output)
                 renderer, device = axe_graphics.verify(output, broken=args.broken, spawned=workers(guest) - before)
-                print("PASS Android GLES on", renderer, "and Vulkan on", device)
     log = (args.output / "verify.log").read_bytes()
     check(b"Graphics service: starts with the Windows driver" in log, "the service for Windows was not started")
     check((b"the Windows driver does not work" in log) == args.broken, "wrong service in use")
     check(args.broken or b"graphics service: no worker" in log, "a program of somebody else became a worker")
+    if args.android:
+        axe_graphics.verify_startup(log, broken=args.broken)
+        print("PASS Android GLES on", renderer, "and Vulkan on", device)
     for name, output in results:
         (args.output / f"{name.replace(' ', '-')}.log").write_bytes(output)
         check(b"PROBE PASS" in output, f"{name}: no correct picture")

@@ -1,7 +1,7 @@
 """Recorded message shapes for the Android graphics probe, with no guest."""
 import unittest
 
-from axe_graphics import verify
+from axe_graphics import verify, verify_startup
 
 
 def log(driver=b"venus", device=b"Virtio-GPU Venus (llvmpipe)"):
@@ -13,11 +13,32 @@ def log(driver=b"venus", device=b"Virtio-GPU Venus (llvmpipe)"):
 
 
 class AndroidGraphics(unittest.TestCase):
+    def test_failed_driver_not_missing_worker(self):
+        started = b"Graphics service: starts with the Windows driver C:\\anyos-test\\driver.json\n"
+        failed = b"graphics service: cannot load the driver (126)\n"
+        fallback = b"the Windows driver does not work"
+        verify_startup(started + failed + fallback, broken=True)
+        with self.assertRaises(RuntimeError):
+            verify_startup(started.replace(b"driver.json", b"other.json"), broken=False)
+        for bad in (started + fallback, started + failed, started + fallback + failed,
+                    failed + started + fallback, b"no export WxeGraphicsWorker\n" + started + failed + fallback):
+            with self.assertRaises(RuntimeError):
+                verify_startup(bad, broken=True)
+
     def test_service(self):
         verify(log(), broken=False, spawned=2)
 
+    def test_angle_sanitizes_device_name(self):
+        raw = log(device=b"Virtio-GPU Venus (llvmpipe (LLVM 19.1.7, 256 bits))")
+        cleaned = raw.replace(b"19.1.7,", b"19.1.7", 1)
+        verify(cleaned, broken=False, spawned=2)
+        for bad in (cleaned.replace(b"19.1.7", b"18.1.7", 1), cleaned.replace(b"type 2", b"type 4")):
+            with self.assertRaises(RuntimeError):
+                verify(bad, broken=False, spawned=2)
+
     def test_local(self):
-        verify(log(b"lavapipe", b"llvmpipe"), broken=True, spawned=0)
+        raw = log(b"lavapipe", b"llvmpipe (LLVM 19.1.7, 256 bits)")
+        verify(raw.replace(b"19.1.7,", b"19.1.7", 1), broken=True, spawned=0)
 
     def test_device_and_rounds(self):
         for bad in (log(b"lavapipe", b"unrelated"), log(b"lavapipe", b"llvmpipe").replace(b"type 4", b"type 2")):

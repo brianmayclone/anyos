@@ -699,6 +699,8 @@ python3 tests/compat/windows_graphics_service.py --disk "$IMAGE" --kernel "$KERN
 
 Use a clean UEFI image with AXE and WXE, the graphics service executable,
 the software Vulkan DLL and the shim built from `tests/compat/windows_vulkan_as_card.c`.
+If the base predates the graphics worker, also pass `--wxe "$WXE"` from the
+matching kernel build. An absent worker export invalidates both tests.
 The guest unpacks Android by playing Orbit. It replaces Orbit and, optionally,
 `vulkan.venus.so` in the disposable overlay. Omit `--android-venus` to test
 the driver shipped with the image. Repeat in a fresh output directory with
