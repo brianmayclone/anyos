@@ -182,7 +182,6 @@ size 2500 libs/libanyui/src/controls/data_grid.rs
 size 2700 libs/libanyui/src/controls/text_editor.rs
 size 1600 libs/libanyui/src/dialogs.rs
 size 2500 libs/libanyui_client/src/anyos_rest.rs
-size 1600 libs/libfont/src/font_manager.rs
 size 2100 libs/libgl/src/lib.rs
 size 1800 libs/libgl/src/thread_pool.rs
 size 2500 libs/libimage/src/webp/codec/vp8.rs
