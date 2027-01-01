@@ -59,6 +59,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Kernel
 
+- On exFAT volumes with room for rename records, anyOS finishes interrupted renames at mount so deleting one name cannot damage the other file. (#2445)
+
 - A download that begins right after waking up waits for the network address. Before, it could hang for good. (#2713)
 - After waking up or plugging in a cable, the network address is there sooner if the router or switch needs a moment. (#2713)
 - The kernel's log no longer holds up programs while it goes out to a serial port. Much of it could stop the desktop for almost half a second, in virtual machines above all. (#3169)

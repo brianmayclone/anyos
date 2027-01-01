@@ -22,6 +22,10 @@ mod growth;
 mod order;
 mod overwrite;
 mod rename;
+mod rename_note;
+mod rename_store;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod rename_note_test;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) mod rename_test;
 mod runs;
@@ -561,6 +565,7 @@ pub struct ExFatFs {
     freed: alloc::collections::VecDeque<order::Freed>,
     /// Entries of removed names that wait for the medium, in this order.
     rests: alloc::collections::VecDeque<dir_part::Rest>,
+    notes: rename_note::Notes,
     /// Folders without an entry on the medium, with the pass that brings it.
     new_dirs: BTreeMap<u32, u64>,
     /// Clusters of folders that the medium does not know yet.
@@ -987,6 +992,7 @@ impl ExFatFs {
             bitmap_span: 0..0,
             freed: Default::default(),
             rests: Default::default(),
+            notes: Default::default(),
             new_dirs: BTreeMap::new(),
             growing: Default::default(),
         };
@@ -998,6 +1004,9 @@ impl ExFatFs {
         // Initialize bitmap dirty tracking now that bitmap is loaded
         let bm_sectors = (fs.bitmap.len() + 511) / 512;
         fs.bitmap_dirty = vec![0u8; (bm_sectors + 7) / 8];
+        // First, because this can complete the entry of a file.
+        // A failed repair may still leave two owners of the same chain.
+        fs.open_notes(fat_offset + fat_length * number_of_fats as u32)?;
         if let Err(e) = fs.recover_links() {
             // The files stay readable. Counts are checked again next time.
             crate::serial_println!("exFAT: check of linked files failed: {:?}", e);

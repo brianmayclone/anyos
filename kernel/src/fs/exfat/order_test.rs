@@ -134,7 +134,7 @@ fn round(seed: u64) -> Result<(), String> {
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let fail = |e: FsError| format!("{e:?}");
     format();
-    MEDIUM.lock().stored[(32 + 16) * 512..].fill(OLD);
+    MEDIUM.lock().stored[(super::links_test::HEAP as usize + 16) * 512..].fill(OLD);
     if seed % 2 == 0 { leave_old_chains(); }
     let mut fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
     let (mut dirs, mut files, mut next) = (vec![fs.root_cluster], Vec::new(), 0);
