@@ -242,7 +242,7 @@ pub fn handle_request(evt: &[u32; 5], active: &mut Active) -> [u32; 5] {
                 anyos_std::Vec::with_capacity(n);
             owned.extend_from_slice(entries);
             ipc::shm_unmap(shm_id);
-            let r = display::set_layout(&owned);
+            let r = active.layout_result(display::set_layout(&owned));
             [EVT_LAYOUT_PUSHED, r, n as u32, 0, 0]
         }
         _ => [0, 0, 0, 0, 0],

@@ -484,3 +484,31 @@ fn unplug_while_connecting_to_registry() {
 fn synthetic_output_restores_previous_scanout() {
     change_during_confirmation(true);
 }
+
+#[test]
+fn retry_after_rejected_cancel_uses_the_pre_trial_mode() {
+    use protocol::*;
+    let (mut active, _, b) = remove_a();
+    let before = registry();
+    let width = output_key(&edid_hex(b), "mode_w");
+    let mut trial = edit(b, 150);
+    trial.fields.push((width.clone(), Int(1280)));
+    let (status, token) = active.preview(global(b), vec![(b, trial)]);
+    assert_eq!(status, 0);
+    PORTS.with(|v| v.borrow_mut()[1].current_w = 1280);
+    REJECT_NEXT_LAYOUT.set(true);
+    assert_eq!(
+        handle_request(&[CMD_CANCEL, 7, token, 0, 0], &mut active)[1],
+        1
+    );
+    let reapply = [CMD_REAPPLY_LAYOUT, 7, 0, 0, 0];
+    REJECT_NEXT_LAYOUT.set(true);
+    assert_eq!(handle_request(&reapply, &mut active)[1], 1);
+    assert_eq!(handle_request(&reapply, &mut active)[1], 0);
+    APPLIED.with(|v| assert_eq!(v.borrow().last().unwrap().get(&width), Some(&Int(1920))));
+    shown(b, 100);
+    assert_eq!(registry(), before);
+    // A successful retry must not pin the mode for future layout changes.
+    assert_eq!(handle_request(&reapply, &mut active)[1], 0);
+    APPLIED.with(|v| assert_eq!(v.borrow().last().unwrap().get(&width), None));
+}

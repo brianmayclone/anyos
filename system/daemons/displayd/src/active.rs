@@ -21,6 +21,7 @@ struct Preview {
 pub(crate) struct Active {
     ports: Vec<Port>,
     preview: Option<Preview>,
+    failed_restore: Option<Change>,
     serial: u32,
     restoring: bool,
     profiles: Option<Profiles>,
@@ -114,7 +115,10 @@ impl Active {
     fn rollback(&mut self, restore: Change) -> u32 {
         let ports = connected().0;
         if ports == self.ports {
-            return apply_layout(&restore, None);
+            // Unsaved mode fields default to the current scanout, which is
+            // still the trial if the kernel refuses this rollback.
+            self.failed_restore = Some(restore);
+            return self.apply();
         }
         self.restoring = true;
         self.values = restore;
@@ -122,11 +126,16 @@ impl Active {
     }
 
     fn load(&mut self, ports: Vec<Port>, hotplug: bool) {
-        if let Some(trial) = self.preview.take() {
+        let restore = self
+            .preview
+            .take()
+            .map(|trial| trial.restore)
+            .or_else(|| self.failed_restore.take());
+        if let Some(restore) = restore {
             // Keep the pre-trial scanout as a fallback for surviving ports,
             // including when a registry error delays the next activation.
             self.restoring = true;
-            self.values = trial.restore;
+            self.values = restore;
         }
         let old_ports = core::mem::replace(&mut self.ports, ports);
         if !self.ports.iter().any(|&(_, _, raw)| raw != 0) {
@@ -208,11 +217,20 @@ impl Active {
         };
     }
 
-    pub fn apply(&self) -> u32 {
+    pub fn apply(&mut self) -> u32 {
         if self.retry {
             return u32::MAX;
         }
-        apply_layout(&self.values, None)
+        let status = apply_layout(self.failed_restore.as_ref().unwrap_or(&self.values), None);
+        self.layout_result(status)
+    }
+
+    /// Any successful replacement supersedes the pending rollback.
+    pub fn layout_result(&mut self, status: u32) -> u32 {
+        if status == 0 {
+            self.failed_restore = None;
+        }
+        status
     }
 
     pub fn includes(&self, key: u64) -> bool {
@@ -247,7 +265,7 @@ impl Active {
             return 1;
         }
         let Some(profile) = &self.profiles else {
-            return change.apply_and_save(output);
+            return self.layout_result(change.apply_and_save(output));
         };
         let Some(fields) =
             profile.edit(output, &change.fields, primary.filter(|_| self.first_save))
@@ -268,7 +286,8 @@ impl Active {
         }
         let status = self.save(proposed, fields);
         if status != 0 {
-            self.rollback(restore);
+            let original = self.failed_restore.take().unwrap_or(restore);
+            self.rollback(original);
         }
         status
     }
@@ -287,6 +306,7 @@ impl Active {
         if client.set_all(RegistryScope::System, &updates).is_err() {
             return u32::MAX;
         }
+        self.failed_restore = None;
         self.first_save = false;
         if self.profiles.is_some() {
             self.values = proposed;
@@ -353,6 +373,7 @@ impl Active {
         if status != 0 {
             return (status, 0);
         }
+        let restore = self.failed_restore.take().unwrap_or(restore);
         let start = super::now_ms();
         self.serial = if self.serial == 0 {
             start.max(1)
