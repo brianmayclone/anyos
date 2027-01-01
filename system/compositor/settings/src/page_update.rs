@@ -267,6 +267,20 @@ fn summary(q: &Queue, offered: usize) -> (String, String) {
 fn kind(class: [u8; 3]) -> model::Class {
     if class[0] == 0xe0 { model::usb(class) } else { model::pci(class) }
 }
+/// What a single device is. The names of the classes stand for all of a kind.
+fn one(class: model::Class) -> &'static str {
+    use model::Class::*;
+    t(match class {
+        Graphics => "Graphics card",
+        Network => "Network adapter",
+        Bluetooth => "Bluetooth adapter",
+        Audio => "Audio device",
+        Camera => "Camera",
+        Printer => "Printer",
+        Input => "Input device",
+        _ => return i18n::either(class.label(false), class.label(true)),
+    })
+}
 /// Icon, name and details of an item. The texts come last because they fill
 /// what the caller leaves.
 /// The words of a device name without the number that vendors put behind it
@@ -290,8 +304,7 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
             format!("{}: {}  ·  {}", t("Files to update"), plan.files, bytes(plan.download)),
         ),
         Kind::Driver(d) => {
-            let class = kind(d.class);
-            let class = i18n::either(class.label(false), class.label(true));
+            let class = one(kind(d.class));
             let details = match (&d.old, &d.new) {
                 _ if simple => item.name.as_ref().map_or(String::new(), |_| class.into()),
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
