@@ -115,3 +115,51 @@ fn rejects_truncated_headers_and_out_of_range_qp_or_cabac() {
     assert!(parse_p(&[0x41, 0xc9, 0x20, 0x90], &s, &p).is_err()); // CABAC 3
     assert!(parse_p(P, &s, &p).is_err()); // CABAC 0 without QP delta
 }
+
+#[test]
+fn rejects_missing_or_aliased_coding_slots_before_recording() {
+    use super::{reference, AvcFrame, Picture};
+    use crate::{packet::Packet, Profile};
+    use ash::vk::{self, Handle};
+
+    // StdVideo picture contains only integers and flags.
+    let mut picture: Picture = unsafe { core::mem::zeroed() };
+    picture.flags.set_is_reference(1);
+    let mut frame = AvcFrame {
+        extent: vk::Extent2D {
+            width: 128,
+            height: 96,
+        },
+        packet: Packet::from_mp4(Profile::AvcHigh, &[3, 0x41, 0xc9, 0x22], 1, 96).unwrap(),
+        picture,
+        setup: 1,
+        previous: Some((0, reference(&picture))),
+    };
+    let check = |frame: &AvcFrame, layers| {
+        frame.with_coding_scope(
+            vk::VideoSessionKHR::from_raw(1),
+            vk::VideoSessionParametersKHR::from_raw(2),
+            vk::Buffer::from_raw(3),
+            vk::ImageView::from_raw(4),
+            vk::ImageView::from_raw(4),
+            layers,
+            |begin, info| {
+                (
+                    begin.reference_slot_count,
+                    info.reference_slot_count,
+                    info.dst_picture_resource.base_array_layer,
+                )
+            },
+        )
+    };
+    assert_eq!(check(&frame, 2), Ok((2, 1, 1)));
+    assert!(check(&frame, 1).is_err());
+    frame.setup = 0;
+    assert!(check(&frame, 2).is_err());
+    frame.previous = None;
+    assert!(check(&frame, 2).is_err());
+    frame.picture.flags.set_IdrPicFlag(1);
+    assert_eq!(check(&frame, 2), Ok((1, 0, 0)));
+    frame.packet.offsets.push(4);
+    assert!(check(&frame, 2).is_err());
+}

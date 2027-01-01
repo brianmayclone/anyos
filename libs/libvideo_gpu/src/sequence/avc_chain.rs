@@ -9,10 +9,12 @@ use ash::vk::native::{
     StdVideoH264SequenceParameterSet as Sps,
 };
 
+mod command;
 #[cfg(test)]
 mod tests;
 
 pub struct AvcFrame {
+    extent: ash::vk::Extent2D,
     pub packet: Packet,
     pub picture: Picture,
     pub setup: u8,
@@ -104,6 +106,10 @@ impl AvcChain {
         Ok((
             chain,
             AvcFrame {
+                extent: ash::vk::Extent2D {
+                    width: idr.sequence.coded_width,
+                    height: idr.sequence.coded_height,
+                },
                 packet: idr.packet,
                 picture,
                 setup: 0,
@@ -146,6 +152,10 @@ impl AvcChain {
         self.last = picture;
         self.ended = packet.end_of_sequence || packet.end_of_stream;
         Ok(AvcFrame {
+            extent: ash::vk::Extent2D {
+                width: self.parameters.sequence.coded_width,
+                height: self.parameters.sequence.coded_height,
+            },
             packet,
             picture,
             setup: self.slot,

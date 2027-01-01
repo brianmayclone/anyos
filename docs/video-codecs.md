@@ -439,8 +439,13 @@ vorige Zustand erhalten. Ein neues IDR beginnt eine neue Kette.
 Der Gast vergleicht die Bildnummern, die beiden POC-Werte und die
 wechselnden Referenzplätze für 19 x264-Bilder. Beim Übergang von 15
 auf 0 läuft der POC von 30 auf 32 weiter. FFmpeg prüft die Header und
-ffprobe die Anzeigereihenfolge. Der Test erzeugt Vulkan-Bildparameter
-und sendet keine AVC-Bildfolge an die Karte.
+ffprobe die Anzeigereihenfolge. `AvcFrame::with_coding_scope` stellt
+die Beschreibungen für Beginn und Dekodierung innerhalb eines Rückrufs
+bereit. Die neue Rekonstruktion beginnt ohne Platzzuordnung. Beim P-Bild
+bleibt das vorige Bild im jeweils anderen Platz aktiv. Bei gemeinsamer
+Ausgabe folgt die Zielebene der Rekonstruktion, bei getrennter Ausgabe
+bleibt sie null. Der Gast prüft beide Varianten für jedes Bild mit
+simulierten Vulkan-Handles. Er sendet keine AVC-Bildfolge an die Karte.
 
 ### HEVC-Clipprüfung für Main und Main10
 
