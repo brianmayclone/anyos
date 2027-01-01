@@ -15,9 +15,11 @@ typedef struct {
     u32 extra;
 } Derived;
 static Derived derived_class(uintptr_t cls, int wide, uintptr_t module, u32 style) {
+    enum { TOOLTIPS = CONTROL_NAMES - 1 }; // the only control that is no child
     Derived d = {.base = -1};
-    if (style & 0x40000000 && control_index(cls, wide) < 0)
+    if (control_index(cls, wide) < 0)
         d.base = wxe_derived_class(cls, wide, module, &d.name, &d.proc, &d.extra);
+    if (!(style & 0x40000000) && d.base != TOOLTIPS) d.base = -1;
     return d;
 }
 

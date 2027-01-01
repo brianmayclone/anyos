@@ -58,7 +58,7 @@ API H C GetWindowLongW(H, int);
     if (!(x)) ExitProcess(__LINE__ * 10 + (kind))
 static int kind;
 static Proc base[2];
-static int create, nc, gone, ncgone, sized, placed, own;
+static int depth, create, nc, gone, ncgone, sized, placed, own;
 static H seen;
 static H C mine(H h, U m, H w, H l) {
     if (m == 0x81) nc++;
@@ -72,7 +72,10 @@ static H C mine(H h, U m, H w, H l) {
         return w + l;
     }
     seen = h;
-    return CallWindowProcW(base[0], h, m, w, l);
+    K(++depth < 20);
+    H result = CallWindowProcW(base[0], h, m, w, l);
+    --depth;
+    return result;
 }
 static H C minea(H h, U m, H w, H l) { return CallWindowProcA(base[1], h, m, w, l); }
 static Proc before;
@@ -183,5 +186,25 @@ void mainCRTStartup(void) {
         K(DestroyWindow(par));
         K(gone == 2 && ncgone == 2 && !IsWindow(h) && !IsWindow(ha));
     }
+#ifdef _WIN64 // GetClassInfo of PE32 does not know them yet, #3202
+    // Windows Forms derives its tooltips, which are owned popups and no children.
+    kind = 5;
+    H top = CreateWindowExW(0, L"Par", L"", 0x80000000, 0, 0, 300, 300, 0, 0, me, 0);
+    WC tip = {0};
+    K(top && GetClassInfoW(0, L"tooltips_class32", &tip) && tip.proc);
+    base[0] = tip.proc;
+    tip.proc = mine;
+    tip.inst = me;
+    tip.name = L"TT";
+    K(RegisterClassW(&tip));
+    for (int i = 0; i < 2; ++i) {
+        create = nc = depth = 0;
+        H h = CreateWindowExW(8, L"TT", 0, 0x80000003, 0, 0, 0, 0, top, 0, me, 0);
+        K(h && nc >= 1 && create == 1);
+        SendMessageW(h, 0x418, 0, 300); // TTM_SETMAXTIPWIDTH
+        K(!depth && !SendMessageW(h, 0x40d, 0, 0)); // TTM_GETTOOLCOUNT
+        K(DestroyWindow(h) && !IsWindow(h));
+    }
+#endif
     ExitProcess(0);
 }

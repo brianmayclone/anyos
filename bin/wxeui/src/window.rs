@@ -344,7 +344,9 @@ pub fn run(args: &str) {
         edge(x) | (edge(y) << 32)
     };
     if surface.move_pending.load(Ordering::Acquire) == 0 {
-        surface.window_position.store(project(native_position), Ordering::Release);
+        // Until the first move this is the place of the content, not of the frame.
+        let title = if flags & ui::WIN_FLAG_BORDERLESS == 0 { 28 * desktop_scale as i32 / 100 } else { 0 };
+        surface.window_position.store(project((native_position.0, native_position.1 - title)), Ordering::Release);
     }
     let resized = Rc::new(core::cell::Cell::new(false));
     let grown = core::cell::Cell::new(false);
