@@ -161,11 +161,10 @@ impl Document {
         if first < *frozen {
             *frozen = if by > 0 { *frozen + count } else { *frozen - count.min(*frozen - first) };
         }
-        for chart in &mut s.charts {
-            for corner in [&mut chart.first, &mut chart.last] {
-                let line = if rows { &mut corner.at.row } else { &mut corner.at.column };
-                *line = there(*line).unwrap_or(first).min(limit - 1);
-            }
+        let places = s.charts.iter_mut().map(|c| [&mut c.first, &mut c.last]).chain(s.pictures.iter_mut().map(|p| [&mut p.first, &mut p.last]));
+        for corner in places.flatten() {
+            let line = if rows { &mut corner.at.row } else { &mut corner.at.column };
+            *line = there(*line).unwrap_or(first).min(limit - 1);
         }
         self.follow(&step, &|_, _| false);
         self.book.link_all();

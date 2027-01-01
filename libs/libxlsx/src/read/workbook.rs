@@ -51,7 +51,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     if styles.simplified {
         losses.push(Loss { key: "style", sheet: None });
     }
-    let mut common = Common { package: &package, strings, styles, losses, cells: 0, copies: Copies::default(), no_results: false };
+    let mut common = Common { package: &package, strings, styles, losses, cells: 0, copies: Copies::default(), no_results: false, files: Default::default() };
 
     // All sheets first: formulas can only name those that exist.
     let mut sheets = Vec::new();

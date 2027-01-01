@@ -11,7 +11,7 @@ mod tag;
 mod workbook;
 
 pub(crate) use strings::unescape;
-pub(crate) use chart::Anchor;
+pub(crate) use chart::{Anchor, Files};
 pub use colour::INDEXED;
 pub use sheet::{column_width, parts};
 pub use workbook::{read, Read};
@@ -34,10 +34,10 @@ pub(crate) const NAMES: &[(&str, &str)] = &[
 ];
 
 /// The drawing of a sheet as it was in the file.
-pub(crate) fn anchors(package: &Package, part: &str, book: &libsheet::Workbook, sheet: libsheet::SheetId) -> Result<Vec<chart::Anchor>, Error> {
+pub(crate) fn anchors(package: &Package, part: &str, book: &libsheet::Workbook, sheet: libsheet::SheetId, files: Option<&mut Files>) -> Result<Vec<chart::Anchor>, Error> {
     let main = package.related("", "officeDocument")?.ok_or(Error::Missing)?;
     let palette = colour::Palette::read(package, package.related(&main, "theme")?.as_deref())?;
-    chart::anchors(package, part, book, sheet, &palette)
+    chart::anchors(package, part, book, sheet, &palette, files)
 }
 
 /// The looks of conditional formats, see [`styles::looks`].

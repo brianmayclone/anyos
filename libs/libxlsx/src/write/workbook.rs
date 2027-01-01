@@ -77,6 +77,7 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     let mut losses = losses(book, kind);
     let (mut used, mut strings, mut looks) = (Used::new(), Strings::default(), Looks::of(package)?);
     let mut sheets = Vec::new();
+    let mut media = Vec::new();
     for (place, one) in book.sheets().iter().enumerate() {
         // A chart on a sheet of its own goes back as it was, unless somebody wrote on it.
         if let Some(id) = kept::find(&one.kept, FOREIGN).filter(|_| one.used().is_none()).and_then(|part| links.old().iter().find(|l| l.target == part)).map(|l| l.id.clone()) {
@@ -86,7 +87,7 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
             }
         }
         let name = format!("xl/worksheets/sheet{}.xml", place + 1);
-        let mut common = Common { book, package, to: &mut to, used: &mut used, strings: &mut strings, looks: &mut looks, losses: &mut losses };
+        let mut common = Common { book, package, to: &mut to, used: &mut used, strings: &mut strings, looks: &mut looks, losses: &mut losses, media: &mut media };
         let bytes = sheet::write(one, &name, place == book.active, &mut common)?;
         to.add(&name, &format!("{SPREADSHEET}.worksheet+xml"), bytes);
         sheets.push(to.relate(PART, "worksheet", &name));

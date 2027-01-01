@@ -1,7 +1,7 @@
 //! One sheet.
 use super::{bit, comments, condition, drawing, extras, kept::{self, Links, Used}, number, strings::{escape, flag, Strings}, styles::Looks, LINKS, MAIN};
 use crate::{own, read, PIVOT};
-use alloc::{collections::BTreeMap, format, string::{String, ToString}, vec::Vec};
+use alloc::{collections::BTreeMap, format, string::{String, ToString}, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader, Writer}, Builder, Error, Package};
 use libsheet::{formula::{Body, File}, place::COLUMNS, sheet::{Column, Row}, At, Cell, Formula, Grammar, Loss, Sheet, Value, Workbook};
 
@@ -16,6 +16,8 @@ pub struct Common<'a> {
     pub strings: &'a mut Strings,
     pub looks: &'a mut Looks,
     pub losses: &'a mut Vec<Loss>,
+    /// Files of new pictures and their parts
+    pub media: &'a mut Vec<(Arc<[u8]>, String)>,
 }
 
 impl Common<'_> {

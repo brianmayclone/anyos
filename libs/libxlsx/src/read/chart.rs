@@ -1,21 +1,33 @@
 //! Drawings of a sheet and the charts in them.
 use super::{colour::Palette, tag::finite, text, NAMES};
 use crate::FORMAT;
-use alloc::{format, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader, Tag}, Error, Package, Relationship};
-use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::read_or_keep, place::{COLUMNS, ROWS}, sheet::Kept, style::Colour, At, Formula, Grammar, SheetId, Workbook};
+use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::read_or_keep, picture::Picture, place::{COLUMNS, ROWS}, sheet::Kept, style::Colour, At, Formula, Grammar, SheetId, Workbook};
 
 /// One thing in a drawing: where it is and what it shows, as XML.
 pub struct Anchor {
     pub xml: String,
     /// If it is a chart that the workbook knows, with the id of its link
     pub chart: Option<(Chart, String)>,
+    pub picture: Option<Picture>,
+}
+
+/// What an anchor holds.
+enum Thing {
+    Chart(Chart, String),
+    Picture(Picture),
+    Unknown,
 }
 
 const MOST: usize = 10_000;
 
+/// The files of pictures by the name of their part. Many pictures can show the same one.
+pub type Files = BTreeMap<String, Arc<[u8]>>;
+
 /// Everything in the drawing `part` of a sheet.
-pub fn anchors(package: &Package, part: &str, book: &Workbook, sheet: SheetId, palette: &Palette) -> Result<Vec<Anchor>, Error> {
+/// The files of the pictures come from `files` or go there. Without it they stay empty.
+pub fn anchors(package: &Package, part: &str, book: &Workbook, sheet: SheetId, palette: &Palette, mut files: Option<&mut Files>) -> Result<Vec<Anchor>, Error> {
     let xml = text(package, part)?;
     let links = package.relationships(part)?;
     let mut reader = Reader::new(&xml, NAMES);
@@ -31,13 +43,17 @@ pub fn anchors(package: &Package, part: &str, book: &Workbook, sheet: SheetId, p
         let xml = reader.capture()?;
         let from = Place { package, links: &links, book, sheet, palette };
         // A damaged chart is kept like a picture.
-        let mut chart = from.anchor(&xml).unwrap_or(None);
-        if let Some((chart, _)) = &mut chart {
-            if let Some(kept) = &mut chart.kept {
-                kept.name = format!("{part}#{}", anchors.len());
-            }
+        let (mut chart, mut picture) = (None, None);
+        match from.anchor(&xml, files.as_deref_mut()).unwrap_or(Thing::Unknown) {
+            Thing::Chart(found, link) => chart = Some((found, link)),
+            Thing::Picture(found) => picture = Some(found),
+            Thing::Unknown => {}
         }
-        anchors.push(Anchor { xml, chart });
+        let name = || format!("{part}#{}", anchors.len());
+        if let Some(kept) = chart.as_mut().and_then(|c| c.0.kept.as_mut()).or(picture.as_mut().and_then(|p| p.kept.as_mut())) {
+            kept.name = name();
+        }
+        anchors.push(Anchor { xml, chart, picture });
     }
     Ok(anchors)
 }
@@ -73,12 +89,12 @@ fn on(tag: &Tag) -> bool {
 }
 
 impl Place<'_> {
-    fn anchor(&self, xml: &str) -> Result<Option<(Chart, String)>, Error> {
+    fn anchor(&self, xml: &str, files: Option<&mut Files>) -> Result<Thing, Error> {
         let mut reader = Reader::new(xml, NAMES);
-        let Event::Start(tag) = reader.next()? else { return Ok(None) };
-        let ("xdr", kind @ ("twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor")) = tag.key() else { return Ok(None) };
+        let Event::Start(tag) = reader.next()? else { return Ok(Thing::Unknown) };
+        let ("xdr", kind @ ("twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor")) = tag.key() else { return Ok(Thing::Unknown) };
         let (mut first, mut last, mut size) = (Corner::default(), None, (0, 0));
-        let (mut name, mut link) = (String::new(), None);
+        let (mut name, mut link, mut image) = (String::new(), None, None);
         children(&mut reader, &mut |tag, reader| {
             match tag.key().1 {
                 "from" => first = corner(reader)?,
@@ -96,16 +112,34 @@ impl Place<'_> {
                         }
                     }
                 }
+                "pic" => image = picture(reader)?,
                 _ => {}
             }
             Ok(())
         })?;
         let last = if kind == "twoCellAnchor" { last.unwrap_or(first) } else { self.moved(first, size) };
-        let Some(id) = link else { return Ok(None) };
-        let Some(part) = self.links.iter().find(|link| link.id == id && !link.external) else { return Ok(None) };
-        let Some(mut chart) = self.chart(&text(self.package, &part.target)?)? else { return Ok(None) };
+        let target = |id: &str| self.links.iter().find(|link| link.id == id && !link.external).map(|link| link.target.as_str()).filter(|part| self.package.has(part));
+        if let Some(Image { name, link, crop, more }) = image {
+            let Some(part) = target(&link) else { return Ok(Thing::Unknown) };
+            let data = match files {
+                None => Arc::default(),
+                Some(files) => match files.get(part) {
+                    Some(known) => known.clone(),
+                    None => {
+                        let data: Arc<[u8]> = self.package.read(part)?.into();
+                        files.insert(part.into(), data.clone());
+                        data
+                    }
+                },
+            };
+            let kept = Some(Kept { format: FORMAT, name: String::new(), data: if more { Arc::from([1]) } else { Arc::default() } });
+            return Ok(Thing::Picture(Picture { name, first, last, crop, data, kept }));
+        }
+        let Some(id) = link else { return Ok(Thing::Unknown) };
+        let Some(part) = target(&id) else { return Ok(Thing::Unknown) };
+        let Some(mut chart) = self.chart(&text(self.package, part)?)? else { return Ok(Thing::Unknown) };
         (chart.name, chart.first, chart.last) = (name, first, last);
-        Ok(Some((chart, id)))
+        Ok(Thing::Chart(chart, id))
     }
 
     /// The place that is so far to the right and below.
@@ -383,6 +417,49 @@ fn labels(reader: &mut Reader, found: &mut Found) -> Result<(), Error> {
 
 fn length(tag: &Tag, name: &str) -> u32 {
     tag.attr("", name).and_then(|n| n.trim().parse::<i64>().ok()).unwrap_or(0).clamp(0, 1 << 30) as u32
+}
+
+struct Image {
+    name: String,
+    link: String,
+    crop: [u32; 4],
+    /// It is turned, has a frame, a link or the like
+    more: bool,
+}
+
+/// What is inside of `xdr:pic`. `None` if it is hidden or not in this file.
+fn picture(reader: &mut Reader) -> Result<Option<Image>, Error> {
+    let mut image = Image { name: String::new(), link: String::new(), crop: [0; 4], more: false };
+    let (mut hidden, mut line) = (false, false);
+    let inside = reader.depth();
+    while reader.depth() >= inside {
+        let Event::Start(tag) = reader.next()? else { continue };
+        match tag.key() {
+            ("xdr", "cNvPr") => {
+                image.name = tag.attr("", "name").unwrap_or("").into();
+                hidden = matches!(tag.attr("", "hidden"), Some("1" | "true"));
+                image.more |= tag.attr("", "descr").is_some_and(|text| !text.is_empty());
+            }
+            ("a", "blip") => image.link = tag.attr("r", "embed").unwrap_or("").into(),
+            ("a", "srcRect") => image.crop = ["l", "t", "r", "b"].map(|side| {
+                let text = tag.attr("", side).unwrap_or("0").trim();
+                // The strict variant writes percent
+                let part = text.strip_suffix('%').map_or_else(|| text.parse::<f64>().unwrap_or(0.0), |p| p.parse::<f64>().unwrap_or(0.0) * 1000.0);
+                part.clamp(0.0, 100_000.0) as u32
+            }),
+            ("a", "xfrm") => image.more |= ["rot", "flipH", "flipV"].iter().any(|name| !matches!(tag.attr("", name), None | Some("0" | "false"))),
+            ("a", "hlinkClick" | "effectLst" | "alphaModFix" | "lum" | "grayscl" | "duotone") => image.more = true,
+            ("a", "ln") => line = true,
+            // Without a line there is an `a:ln` as well, with `a:noFill`
+            ("a", "solidFill" | "gradFill") if line => image.more = true,
+            ("a", "prstGeom") => image.more |= tag.attr("", "prst") != Some("rect"),
+            _ => {}
+        }
+    }
+    if image.crop[0] + image.crop[2] >= 100_000 || image.crop[1] + image.crop[3] >= 100_000 {
+        image.crop = [0; 4];
+    }
+    Ok(Some(image).filter(|image| !hidden && !image.link.is_empty()))
 }
 
 fn corner(reader: &mut Reader) -> Result<Corner, Error> {
