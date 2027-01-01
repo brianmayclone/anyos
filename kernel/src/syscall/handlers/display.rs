@@ -2356,7 +2356,11 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
     // Build entries in a kernel-side Vec, then copy out via the
     // mapping-validated helper.
     let result = crate::drivers::gpu::with_gpu(|g| {
-        let total = g.display_count().min(buf_count) as u32;
+        // A short user buffer must not make other outputs look disconnected.
+        use crate::drivers::gpu::MAX_OUTPUTS;
+        let total = g.display_count().min(MAX_OUTPUTS as u32);
+        let mut connected = [(0, 0); MAX_OUTPUTS];
+        let mut count = 0;
         let mut entries: alloc::vec::Vec<DisplayInfoFfi> =
             alloc::vec![DisplayInfoFfi::default(); total as usize];
         for i in 0..total {
@@ -2386,16 +2390,16 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
             e.physical_mm = (info.physical_mm.0 as u32) | ((info.physical_mm.1 as u32) << 16);
             // A virtual connector can lack EDID entirely. Give it a stable
             // key across mode changes so displayd can persist its settings.
-            e.edid_hash = if info.edid_hash == 0 && info.connected {
-                let key = crate::drivers::gpu::output::edid_hash(g.name().as_bytes());
-                (key & !0xff) | 0x80 | i as u64
-            } else {
-                info.edid_hash
-            };
+            // Leave disconnected entries at zero so rollback cannot address a live twin.
             if info.connected {
-                e.edid_hash = crate::drivers::gpu::output::settings_key(e.edid_hash, info.id, |key| {
-                    entries[..i as usize].iter().any(|old| old.connected != 0 && old.edid_hash == key)
-                });
+                let hash = if info.edid_hash == 0 {
+                    let key = crate::drivers::gpu::output::edid_hash(g.name().as_bytes());
+                    (key & !0xff) | 0x80 | i as u64
+                } else {
+                    info.edid_hash
+                };
+                connected[count] = (info.id, hash);
+                count += 1;
             }
             e.manufacturer = u32::from_le_bytes(info.manufacturer);
             if let Some(target) = info.mirror_of {
@@ -2406,6 +2410,11 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
             }
             entries[i as usize] = e;
         }
+        let keys = crate::drivers::gpu::settings_keys(&connected[..count]);
+        for (entry, key) in entries.iter_mut().filter(|e| e.connected != 0).zip(keys) {
+            entry.edid_hash = key;
+        }
+        entries.truncate(buf_count as usize);
         entries
     });
     let entries = match result {
