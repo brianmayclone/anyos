@@ -57,7 +57,7 @@ typedef struct {
     uintptr_t carrier, carrying, behind;
     const u16 *class_name; // of a control drawn by the desktop
     uintptr_t front;       // the program's procedure before such a control, see derived64.h
-    int front_ended;
+    int front_ended, base_painted; // see paint_front
     int drawn; // see sibling_layer.h
 } Window64;
 static Window64 bindings[WINDOWS];

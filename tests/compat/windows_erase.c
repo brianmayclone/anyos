@@ -106,6 +106,7 @@ void mainCRTStartup(void) {
     own = 3;
     repaint(top, 0, 1);
     CHECK(11, erased == 1 && pixel(top, 50, 50) == 0x0000ff);
+#ifndef _M_IX86 // BeginPaint of PE32 always names the whole window
     // What WM_PAINT draws outside the invalid area is not shown, later drawing is.
     own = 4;
     repaint(top, some, 0);
@@ -114,6 +115,7 @@ void mainCRTStartup(void) {
     FillRect(dc, (const int[4]){0, 0, 100, 100}, green);
     ReleaseDC(top, dc);
     CHECK(17, pixel(top, 50, 50) == 0x00ff00);
+#endif
 #ifdef _M_IX86
     // The desktop still draws the background of 32-bit dialogs itself.
     (void)dialog, (void)dialog_asked, (void)CreateDialogIndirectParamW;

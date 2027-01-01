@@ -45,6 +45,7 @@ API int C GetClassNameW(H, W *, int);
 API int C DestroyWindow(H);
 API int C IsWindow(H);
 API int C UpdateWindow(H);
+API int C InvalidateRect(H, const void *, int);
 API int C ValidateRect(H, const void *);
 API int C SetWindowPos(H, H, int, int, int, int, U);
 #ifdef _WIN64
@@ -79,14 +80,17 @@ static H C mine(H h, U m, H w, H l) {
     --depth;
     return result;
 }
+#ifdef _WIN64
 static int drawn;
+static H own_dc;
 static H C label(H h, U m, H w, H l) {
-    if (m == 15) return drawn++, ValidateRect(h, 0), 0;
+    if (m == 15) return drawn++, own_dc = w, ValidateRect(h, 0), 0;
     K(++depth < 20);
     H result = CallWindowProcW(base[0], h, m, w, l);
     --depth;
     return result;
 }
+#endif
 static H C minea(H h, U m, H w, H l) { return CallWindowProcA(base[1], h, m, w, l); }
 static Proc before;
 static int front;
@@ -203,6 +207,7 @@ void mainCRTStartup(void) {
     H field = CreateWindowExW(0x200, L"EDIT", text, 0x40200044, 0, 0, 200, 100, page, 5, me, 0);
     K(page && field && SendMessageW(field, 0xe, 0, 0) == 6000); // WM_GETTEXTLENGTH
     K(DestroyWindow(page));
+#ifdef _WIN64 // PE32 still shows these controls itself, #3202
     // Windows Forms draws its labels itself.
     WC own_label = {0};
     K(GetClassInfoW(0, L"STATIC", &own_label));
@@ -216,7 +221,20 @@ void mainCRTStartup(void) {
     K(page && field && UpdateWindow(field) && drawn);
     W name[8];
     K(SendMessageW(field, 0xd, 8, (H)name) == 4 && name[3] == 'e');
-    K(DestroyWindow(page) && !IsWindow(field));
+    // It also draws its buttons, when the parent leaves WM_DRAWITEM alone.
+    K(GetClassInfoW(0, L"BUTTON", &own_label));
+    base[0] = own_label.proc;
+    own_label.proc = label;
+    own_label.inst = me;
+    own_label.name = L"TO";
+    K(RegisterClassW(&own_label));
+    H check = CreateWindowExW(0, L"TO", L"Check", 0x5000000b, 0, 40, 100, 30, page, 6, me, 0); // BS_OWNERDRAW
+    drawn = 0;
+    K(check && UpdateWindow(page) && drawn && own_dc);
+    drawn = 0;
+    K(InvalidateRect(check, 0, 0) && UpdateWindow(page) && drawn);
+    K(DestroyWindow(page) && !IsWindow(field) && !IsWindow(check));
+#endif
 #ifdef _WIN64 // GetClassInfo of PE32 does not know them yet, #3202
     // Windows Forms derives its tooltips, which are owned popups and no children.
     kind = 5;

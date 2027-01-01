@@ -95,7 +95,8 @@ void mainCRTStartup(void) {
     if (SendMessageW(tabs, 0x133e, 0, (H)&item))
         ExitProcess(3);
     item.text = L"Zwei";
-    if (SendMessageW(tabs, 0x133e, 1, (H)&item) != 1 || SendMessageW(tabs, 0x1304, 0, 0) != 2)
+    // Windows Forms names a place behind the end, which means the end.
+    if (SendMessageW(tabs, 0x133e, 2, (H)&item) != 1 || SendMessageW(tabs, 0x1304, 0, 0) != 2)
         ExitProcess(4);
     if (SendMessageW(tabs, 0x130c, 1, 0) || SendMessageW(tabs, 0x130b, 0, 0) != 1)
         ExitProcess(5);
@@ -107,6 +108,11 @@ void mainCRTStartup(void) {
         SendMessageW(tabs, 0x130a, 2, (H)first) || SendMessageW(tabs, 0x130a, 0, 0) ||
         SendMessageW(tabs, 0x130b, 0, 0) != 1)
         ExitProcess(12);
+    int page[4] = {0, 0, 300, 200};
+    SendMessageW(tabs, 0x1328, 0, (H)page); // TCM_ADJUSTRECT
+    if (page[0] <= 0 || page[1] < first[3] || page[2] >= 300 || page[3] >= 200) ExitProcess(13);
+    SendMessageW(tabs, 0x1328, 1, (H)page);
+    if (page[0] || page[1] || page[2] != 300 || page[3] != 200) ExitProcess(14);
     W text[5] = {0};
     item = (Item){.mask = 9, .text = text, .capacity = 5};
     if (!SendMessageW(tabs, 0x133c, 1, (H)&item) || text[0] != 'Z' ||

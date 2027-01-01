@@ -24,7 +24,7 @@ DISPATCH_IMPORT unsigned short __stdcall RegisterClassExW(const HookClass *);
 uintptr_t __stdcall CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, uintptr_t, uintptr_t, uintptr_t, void *);
 int __stdcall DestroyWindow(uintptr_t);
 uintptr_t __stdcall DefWindowProcW(uintptr_t, u32, uintptr_t, uintptr_t);
-enum { ENABLE_HOOK = 0x20, TEMPLATES = 0xc0, EXPLORER = 0x80000, POPUP = (int)0x80000000,
+enum { ENABLE_HOOK = 0x20, TEMPLATES = 0xc0, EXPLORER = 0x80000, CHILD = 0x40000000, POPUP = (int)0x80000000,
        INIT_DIALOG = 0x110, NOTIFY = 0x4e, DESTROY = 2 };
 #define CDN_INITDONE ((u32)-601)
 #define CDN_FILEOK ((u32)-606)
@@ -43,10 +43,10 @@ void wxe_file_hook_start(FileHook *f, void *request, u32 flags, FileHookProc pro
         const HookClass c = {.size = sizeof c, .proc = (void *)DefWindowProcW, .window_extra = 32, .name = name};
         RegisterClassExW(&c);
     }
-    // Hidden popups of no size. The procedure takes the owner of its window
-    // for the dialog, and may move or end that one.
+    // A hidden popup of no size with a child. The procedure takes the parent
+    // of its window for the dialog, and may move or end that one.
     f->dialog = CreateWindowExW(0, name, NULL, (u32)POPUP, 0, 0, 0, 0, owner, 0, 0, NULL);
-    f->window = f->dialog ? CreateWindowExW(0, name, NULL, (u32)POPUP, 0, 0, 0, 0, f->dialog, 0, 0, NULL) : 0;
+    f->window = f->dialog ? CreateWindowExW(0, name, NULL, CHILD, 0, 0, 0, 0, f->dialog, 0, 0, NULL) : 0;
     if (!f->window) return;
     f->proc(f->window, INIT_DIALOG, 0, (uintptr_t)request);
     notify(f, CDN_INITDONE);

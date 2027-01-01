@@ -13,6 +13,7 @@ uintptr_t SelectObject(uintptr_t, uintptr_t);
 int DeleteDC(uintptr_t);
 int DeleteObject(uintptr_t);
 u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
+static int paint_front(uintptr_t, uintptr_t);
 
 // Keep drawing in the requesting PE. Only a completed button bitmap crosses
 // the native control boundary. The owner may destroy or replace controls.
@@ -40,7 +41,7 @@ static void draw_buttons(uintptr_t parent, u32 serial) {
                 if (state & 4) item.state |= 1;
                 if (state & 8) item.state |= 16;
                 if (!IsWindowEnabled(item.hwnd)) item.state |= 4;
-                int handled = call_bound(parent, serial, 0x2b, item.id, (uintptr_t)&item) != 0;
+                int handled = call_bound(parent, serial, 0x2b, item.id, (uintptr_t)&item) != 0 || paint_front(item.hwnd, item.dc);
                 enter();
                 int alive = b->serial == generation;
                 leave();

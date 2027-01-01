@@ -67,7 +67,6 @@ typedef struct {
     Point window_org, viewport_org, position;
     u32 align;
     Rect clip; // in device pixels
-    Rect paint_area; // while painting
     ClipHole hole; // in the clip
     int clipped, rop, fill_mode;
     u32 *local_pixels;
@@ -165,14 +164,7 @@ static Rect overlap(Rect a, Rect b) {
 // The part of a surface that a DC may change.
 static Rect dc_bounds(const Context *d, int w, int h) {
     Rect r = {0, 0, w, h};
-    if (d->painting) r = overlap(r, d->paint_area);
     return d->clipped ? overlap(r, d->clip) : r;
-}
-
-// Whether the DC may change all of a frame, which can then be passed on whole.
-static int takes_all(const Context *d, int w, int h) {
-    const Rect r = dc_bounds(d, w, h);
-    return !d->clipped && !r.left && !r.top && r.right == w && r.bottom == h;
 }
 
 static int origin(u32 dc, int viewport, int set, int x, int y, Point *out) {
@@ -1023,10 +1015,6 @@ u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
     Paint p = {0};
     if (!wxe_call(0x11d, window, U(p.rect), 0, 0) || !(p.dc = GetDC(window)))
         return 0;
-    // The rest of the window keeps its content, whatever the program draws.
-    Rect area = {p.rect[0], p.rect[1], p.rect[2], p.rect[3]};
-    if (area.left >= area.right || area.top >= area.bottom) area = (Rect){0, 0, 0x7fffffff, 0x7fffffff};
-    context(p.dc)->paint_area = area;
     context(p.dc)->painting = 1;
     *ps = p;
     ps->erase = send_erase(window, p.dc, (Rect){p.rect[0], p.rect[1], p.rect[2], p.rect[3]});
@@ -1597,7 +1585,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         return 0;
     }
     if (depth == 32 && down && !x && !y && !sx && !sy && w == sw && h == sh && w == columns &&
-        !d->local_pixels && !d->bitmap && takes_all(d, w, h) && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
+        !d->local_pixels && !d->bitmap && !d->clipped && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
         send_frame(d->surface, w, h, (const u32 *)bits)) {
         keep_frame(dc, d->surface, (const u32 *)bits, w, h);
         wxe_window_drawn(d->owner);

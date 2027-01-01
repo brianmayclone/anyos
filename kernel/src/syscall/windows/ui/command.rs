@@ -232,6 +232,17 @@ pub(super) fn command(s: WindowState, surface: &Surface, nr: u32, regs: &Syscall
                 let [x, y, w, h, ..] = surface.command.args();
                 Some(copy_rect(c, x, y, w, h))
             }
+            // The area for a page below the tabs, or with b the other way round.
+            TCM_ADJUSTRECT if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
+                const EDGE: i32 = 2;
+                let side = |at: u64| read_user_u32(c.checked_add(at * 4)?).map(|v| v as i32);
+                let (left, top, right, bottom) = (side(0)?, side(1)?, side(2)?, side(3)?);
+                let tabs = if send(SEND_W, &[TCM_GETITEMRECT, 0], "")? == 0 { 0 } else { surface.command.args()[3] as i32 };
+                let sign = if b == 0 { 1 } else { -1 };
+                let (x, y) = (left.wrapping_add(sign * EDGE), top.wrapping_add(sign * (tabs + EDGE)));
+                let (w, h) = (right.wrapping_sub(sign * EDGE).wrapping_sub(x), bottom.wrapping_sub(sign * EDGE).wrapping_sub(y));
+                Some(copy_rect(c, x as u32, y as u32, w as u32, h as u32))
+            }
             TCM_GETROWCOUNT | TCM_GETITEMCOUNT | TCM_DELETEITEM | TCM_DELETEALLITEMS | TCM_GETCURSEL
             | TCM_SETCURSEL if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
                 let value = send(SEND_W, &[a as u32, b as u32], "")?;
