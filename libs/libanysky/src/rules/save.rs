@@ -27,7 +27,8 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 10;
+pub const VERSION: u16 = 11;
+const INFRASTRUCTURE: u16 = 11;
 const PRE_SEASONS: u16 = 9;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
@@ -136,7 +137,15 @@ fn write_isle(o: &mut Out, w: &World) {
             Top::Rail => 10,
             Top::Crossing => if f.paved { 13 } else { 11 },
         };
-        o.0.push(ground | top << 2 | f.above << 6);
+        let lines = (f.above & (island::CABLE | island::PIPE)) << 6;
+        let extra = f.above & (island::BURIED | island::PYLON);
+        if extra == 0 {
+            o.0.push(ground | top << 2 | lines);
+        } else {
+            // Top code 14 carries one extra byte on fields with new infrastructure.
+            o.0.push(ground | 14 << 2 | lines);
+            o.0.push(top | extra << 2);
+        }
         if (2..10).contains(&top) {
             o.good(f.item.map(|t| (t.good, u16::from(t.stuck) | u16::from(t.from) << 1)));
             o.num(f.item.map_or(0, |t| t.since));
@@ -166,6 +175,11 @@ fn write_isle(o: &mut Out, w: &World) {
             o.good(c.load);
             o.num(c.since);
             o.num(c.until);
+            o.num(c.route.len() as u64);
+            for &field in &c.route {
+                o.num(u64::from(field));
+            }
+            o.num(c.waiting.map_or(0, |k| 1 + k as u64));
         }
         o.num(u64::from(b.charge));
         o.num(u64::from(b.paused));
@@ -335,7 +349,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         read_made(&mut i, &mut w)?;
         read_orders(&mut i, &mut w)?;
         read_study(&mut i, &mut w)?;
-        read_fields(&mut i, &mut w)?;
+        read_fields(&mut i, &mut w, version)?;
         read_buildings(&mut i, &mut w, version)?;
         read_calendar(&mut i, &mut w, true)?;
         read_trains(&mut i, &mut w, version == FIRST)?;
@@ -363,7 +377,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             }
             read_stock(&mut i, &mut w)?;
             read_orders(&mut i, &mut w)?;
-            read_fields(&mut i, &mut w)?;
+            read_fields(&mut i, &mut w, version)?;
             read_buildings(&mut i, &mut w, version)?;
             read_trains(&mut i, &mut w, false)?;
             w.rules.clear();
@@ -495,11 +509,22 @@ fn read_study(i: &mut In, w: &mut World) -> Option<()> {
     Some(())
 }
 
-fn read_fields(i: &mut In, w: &mut World) -> Option<()> {
+fn read_fields(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     for f in w.fields.iter_mut() {
         let (&b, rest) = i.0.split_first()?;
         i.0 = rest;
-        let top = b >> 2 & 15;
+        let mut top = b >> 2 & 15;
+        let mut above = b >> 6;
+        if top == 14 && version >= INFRASTRUCTURE {
+            let (&extra, rest) = i.0.split_first()?;
+            i.0 = rest;
+            top = extra & 15;
+            match extra >> 4 {
+                1 if top == 0 && above == island::CABLE && b & 3 != 3 => above |= island::PYLON,
+                2 if matches!(top, 1 | 11 | 12 | 13) && above & island::PIPE != 0 => above |= island::BURIED,
+                _ => return None,
+            }
+        }
         *f = island::Field {
             ground: [Ground::Sky, Ground::Rock, Ground::Deck, Ground::Water][(b & 3) as usize],
             top: match top {
@@ -511,7 +536,7 @@ fn read_fields(i: &mut In, w: &mut World) -> Option<()> {
                 11 | 13 => Top::Crossing,
                 _ => return None,
             },
-            above: b >> 6,
+            above,
             paved: top >= 12,
             ..island::Field::default()
         };
@@ -560,7 +585,16 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             let trip = [Trip::Idle, Trip::Out, Trip::Back][i.upto(2)? as usize];
             let (other, load) = (i.small(65535)?, i.load()?);
             let (since, until) = (i.upto(w.now)?, i.upto(LATEST)?);
-            b.carts.push(Cart { trip, other, load, since, until });
+            let mut cart = Cart { trip, other, load, since, until, ..Cart::default() };
+            if version >= INFRASTRUCTURE {
+                let fields = w.fields.len() as u64;
+                let length = i.upto(i.0.len() as u64)?;
+                for _ in 0..length {
+                    cart.route.push(i.small(fields - 1)?);
+                }
+                cart.waiting = (i.upto(length)? as usize).checked_sub(1);
+            }
+            b.carts.push(cart);
         }
         if version > SINGLE {
             b.charge = i.upto(super::energy::store(b.kind).map_or(0, |s| u64::from(s.0)))? as u32;

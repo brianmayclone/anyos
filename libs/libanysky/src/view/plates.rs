@@ -284,7 +284,7 @@ pub fn icons() -> Vec<u8> {
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
-    for tool in 0..8 {
+    for tool in 0..10 {
         add(&tool_shape(tool));
     }
     page
@@ -295,13 +295,18 @@ fn tool_shape(tool: usize) -> Shape {
     let mut shape = Shape::new(Detail::BEST);
     let s = &mut shape;
     match tool {
-        0 => {
+        0 | 8 => {
             s.paint([0.20, 0.18, 0.17, 0.0]).block([0.0; 3], [1.0, 0.06, 1.0]);
             for i in 0..9 {
                 let k = 0.40 + unit(hash(i)) * 0.15;
                 s.paint([k, k * 0.95, k * 0.9, 0.0]).block([(i % 3) as f32 * 0.32 - 0.32, 0.06, (i / 3) as f32 * 0.32 - 0.32], [0.28, 0.05, 0.28]);
             }
+            if tool == 8 {
+                s.paint(COPPER).tube([-0.60, -0.11, 0.0], [0.60, -0.11, 0.0], 0.14, 0.14, 12);
+                s.paint(BRASS).post([0.0, 0.08, 0.0], 0.05, 0.22, 10);
+            }
         }
+        9 => super::ground::pylons::tower(s),
         1 | 2 => {
             s.paint([0.10, 0.09, 0.09, 0.15]).block([0.0; 3], [1.2, 0.12, 0.5]);
             s.paint(BRASS).block([0.0, 0.0, -0.28], [1.2, 0.17, 0.07]).block([0.0, 0.0, 0.28], [1.2, 0.17, 0.07]);

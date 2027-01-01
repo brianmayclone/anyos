@@ -14,6 +14,8 @@ const HELP: u16 = MOBILE - 1;
 const START: u64 = 1_200_000;
 const MINUTE: u64 = 60_000;
 pub const PRICE: i64 = 120;
+const PATCH_TIME: u64 = 2 * MINUTE;
+const BREAK: u8 = 20;
 
 pub(super) fn line_id(i: usize, power: bool) -> u16 {
     i as u16 + if power { 2 * AREA } else { AREA }
@@ -34,6 +36,13 @@ impl Default for Wear {
 }
 
 impl Wear {
+    fn restore(&mut self, now: u64, health: u8) {
+        self.health = health;
+        self.partial = 0;
+        self.waiting = now;
+        if self.running.is_some() { self.running = Some(now); }
+    }
+
     fn harm(&mut self, damage: u8, now: u64) {
         if self.health > 50 && self.health.saturating_sub(damage) <= 50 {
             self.waiting = now;
@@ -41,11 +50,14 @@ impl Wear {
         self.health = self.health.saturating_sub(damage);
     }
 
-    fn accrue(&mut self, now: u64, duration: u64) {
-        let Some(last) = self.running.replace(now) else { return };
+    /// Return true on the first sample with heavy damage.
+    fn accrue(&mut self, now: u64, duration: u64) -> bool {
+        let Some(last) = self.running.replace(now) else { return false };
+        let old = self.health;
         let elapsed = now.saturating_sub(last) + u64::from(self.partial);
         self.partial = (elapsed % duration) as u32;
         self.harm((elapsed / duration).min(100) as u8, now);
+        old > BREAK && self.health <= BREAK
     }
 }
 
@@ -80,6 +92,19 @@ pub fn output(health: u8) -> i32 {
 }
 
 impl World {
+    /// The anchor names the one opening in each damaged underground section.
+    pub fn road_closed(&self, x: i32, y: i32) -> bool {
+        self.field(x, y).above & island::BURIED != 0
+            && self.condition(line_id(index(x, y), false)) <= BREAK
+    }
+
+    pub(crate) fn roadworks(&self) -> impl Iterator<Item = [i32; 2]> + '_ {
+        self.maintenance.wear.range(AREA..2 * AREA).filter_map(|(&n, state)| {
+            let i = usize::from(n - AREA);
+            (state.health <= BREAK && self.fields[i].above & island::BURIED != 0).then(|| place(i))
+        })
+    }
+
     pub fn condition(&self, n: u16) -> u8 {
         self.maintenance.wear.get(&n).map_or(100, |h| h.health)
     }
@@ -116,13 +141,19 @@ impl World {
     pub(super) fn maintenance_minute(&mut self) {
         if !self.wears() { return; }
         let mut changes = false;
+        let mut blocked = false;
         for (&id, wear) in &mut self.maintenance.wear {
             let old = output(wear.health);
-            if wear.running.is_some() {
-                wear.accrue(self.now, if (AREA..2 * AREA).contains(&id) { 2 * MINUTE } else { MINUTE });
-            }
+            if wear.running.is_none() { continue; }
+            let pipe = (AREA..2 * AREA).contains(&id);
+            let broken = wear.accrue(self.now, if pipe { 2 * MINUTE } else { MINUTE });
             changes |= old != output(wear.health);
+            if broken && pipe && self.fields[usize::from(id - AREA)].above & island::BURIED != 0 {
+                wear.waiting = self.now;
+                blocked = true;
+            }
         }
+        if blocked { self.refresh_traffic(); }
         if changes {
             self.share_energy();
         }
@@ -133,6 +164,9 @@ impl World {
     pub(super) fn section_anchor(&self, start: usize, line: u8, regions: &mut [usize]) -> usize {
         if regions[start] != usize::MAX { return regions[start]; }
         let [x, y] = place(start);
+        // A riser joins the steam net, but maintenance on an overhead pipe
+        // must never close a road further down the line.
+        let depth = if line == island::PIPE { island::BURIED } else { 0 };
         let mut stack = vec![start];
         regions[start] = start;
         while let Some(i) = stack.pop() {
@@ -141,7 +175,8 @@ impl World {
                 let (nx, ny) = (a + dx, b + dy);
                 if !island::inside(nx, ny) || nx / 8 != x / 8 || ny / 8 != y / 8 { continue; }
                 let k = index(nx, ny);
-                if regions[k] == usize::MAX && self.fields[k].above & line != 0 {
+                if regions[k] == usize::MAX && self.fields[k].above & line != 0
+                    && self.fields[k].above & depth == self.fields[start].above & depth {
                     regions[k] = start;
                     stack.push(k);
                 }
@@ -166,7 +201,8 @@ impl World {
         let mut value = 0;
         for (mask, power) in [(island::PIPE, false), (island::CABLE, true)] {
             if field.above & mask != 0 {
-                value += 2 * i64::from(self.condition(line_id(index(x,y),power))) / 100;
+                let refund = if power && field.above & island::PYLON != 0 { 8 } else { 2 };
+                value += refund * i64::from(self.condition(line_id(index(x, y), power))) / 100;
             }
         }
         value
@@ -235,12 +271,16 @@ impl World {
                 state.running = runs.then_some(now);
             }
         }
+        let mut blocked = false;
         for net in self.nets.iter().filter(|net| !net.power) {
             let pressure = net.supply > 0;
             for &n in &net.sections {
                 let state = self.maintenance.wear.entry(n).or_default();
                 if state.running.is_some() != pressure {
-                    state.accrue(now, 2 * MINUTE);
+                    if state.accrue(now, 2 * MINUTE) && self.fields[usize::from(n - AREA)].above & island::BURIED != 0 {
+                        state.waiting = now;
+                        blocked = true;
+                    }
                     state.running = pressure.then_some(now);
                 }
             }
@@ -259,6 +299,7 @@ impl World {
                 }
             }
         }
+        if blocked { self.refresh_traffic(); }
         self.dispatch_shops();
     }
 
@@ -287,6 +328,7 @@ impl World {
 
     pub fn repair_label(&self, n: u16) -> &'static str {
         if n >= 2 * AREA { "Stromkabel" }
+        else if n >= AREA && self.fields[usize::from(n - AREA)].above & island::BURIED != 0 { "Dampfrohr im Boden" }
         else if n >= AREA { "Dampfrohr" }
         else { self.building(n).map_or("Anlage", |b| b.kind.spec().name) }
     }
@@ -331,7 +373,15 @@ impl World {
     }
 
     pub fn repair_status(&self, n: u16) -> Option<(&'static str, u64, u16)> {
-        let j = self.maintenance.jobs.iter().find(|j| j.crew == n || j.target == n)?;
+        let job = self.maintenance.jobs.iter().find(|j| j.crew == n || j.target == n);
+        if job.is_none() && (AREA..2 * AREA).contains(&n) {
+            let [x, y] = self.repair_position(n);
+            if self.road_closed(x, y) {
+                let until = self.maintenance.wear[&n].waiting.saturating_add(PATCH_TIME);
+                return Some(("Baustelle", until.saturating_sub(self.now).div_ceil(1000), n));
+            }
+        }
+        let j = job?;
         let (text, until) = if self.now < j.arrival {
             ("Unterwegs", j.arrival)
         } else if self.now < j.finish {
@@ -438,7 +488,7 @@ impl World {
         let mut queue = VecDeque::new();
         let mut previous = vec![None; self.fields.len()];
         for ([x, y], _) in b.around() {
-            if self.field(x, y).top.road() {
+            if self.field(x, y).top.road() && !self.road_closed(x, y) {
                 let k = index(x, y);
                 queue.push_back(k);
                 previous[k] = Some(k);
@@ -468,7 +518,7 @@ impl World {
                 let (a, b) = (x + dx, y + dy);
                 if !island::inside(a, b) { continue; }
                 let i = index(a, b);
-                if previous[i].is_none() && self.fields[i].top.road() {
+                if previous[i].is_none() && self.fields[i].top.road() && !self.road_closed(a, b) {
                     previous[i] = Some(k);
                     queue.push_back(i);
                 }
@@ -503,7 +553,7 @@ impl World {
             self.stock[Good::Tool as usize] -= 1;
             if let Some(good) = extra { self.stock[good as usize] -= 1; }
         }
-        let duration = if crew == HELP { 120_000 } else if extra.is_some() { 45_000 } else { 20_000 };
+        let duration = if crew == HELP { PATCH_TIME } else if extra.is_some() { 45_000 } else { 20_000 };
         let arrival = self.now + travel;
         let finish = arrival + duration;
         let back = if crew < AREA { finish + travel } else { finish };
@@ -512,20 +562,29 @@ impl World {
     }
 
     fn complete_repairs(&mut self) {
-        if self.maintenance.jobs.is_empty() { return; }
-        let mut jobs = core::mem::take(&mut self.maintenance.jobs);
-        for job in &mut jobs {
+        // Even without a workshop or spare steel, a temporary patch must
+        // reopen a cut-off street. A dispatched crew finishes its own job.
+        let mut reopened = false;
+        for (&id, state) in self.maintenance.wear.range_mut(AREA..2 * AREA) {
+            if state.health <= BREAK && self.fields[usize::from(id - AREA)].above & island::BURIED != 0
+                && self.now.saturating_sub(state.waiting) >= PATCH_TIME
+                && !self.maintenance.jobs.iter().any(|j| j.target == id) {
+                state.restore(self.now, 40);
+                reopened = true;
+            }
+        }
+        let jobs = &mut self.maintenance.jobs;
+        for job in &mut *jobs {
             if job.target == MOBILE || job.finish > self.now { continue; }
             if let Some(state) = self.maintenance.wear.get_mut(&job.target) {
-                state.health = if job.crew == HELP { 40 } else { 100 };
-                state.partial = 0;
-                state.waiting = self.now;
-                if state.running.is_some() { state.running = Some(self.now); }
+                reopened |= (AREA..2 * AREA).contains(&job.target) && state.health <= BREAK
+                    && self.fields[usize::from(job.target - AREA)].above & island::BURIED != 0;
+                state.restore(self.now, if job.crew == HELP { 40 } else { 100 });
             }
             job.target = MOBILE;
         }
         jobs.retain(|j| j.back > self.now);
-        self.maintenance.jobs = jobs;
+        if reopened { self.refresh_traffic(); }
     }
 }
 

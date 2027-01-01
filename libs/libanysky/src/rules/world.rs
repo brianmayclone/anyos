@@ -339,10 +339,10 @@ impl World {
     pub(super) fn lay_out(&mut self) {
         self.changed = self.changed.wrapping_add(1);
         self.share_fields();
-        self.find_ways();
         self.find_lines();
         self.find_nets();
         self.maintenance_lines();
+        self.find_ways();
         self.count_hands();
         self.share_energy();
         for n in 0..self.buildings.len() as u16 {

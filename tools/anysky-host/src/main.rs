@@ -215,6 +215,8 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "tool" => {
                 let tool = match word(1) {
                     "Road" => Tool::Road,
+                    "SteamRoad" => Tool::SteamRoad,
+                    "Pylon" => Tool::Pylon,
                     "Belt" => Tool::Belt,
                     "Splitter" => Tool::Splitter,
                     "Pipe" => Tool::Pipe,

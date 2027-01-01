@@ -7,9 +7,12 @@ use alloc::vec::Vec;
 use super::shape::*;
 use super::skin::*;
 use crate::math::*;
-use crate::rules::island::{Ground, Top, CABLE, PIPE, SIDE};
+use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, SIDE};
 use crate::rules::sites::Site;
 use crate::rules::World;
+
+pub(crate) mod pylons;
+pub use pylons::MAST_HEIGHT;
 
 pub const BELT_HEIGHT: f32 = 0.2;
 pub const PIPE_HEIGHT: f32 = 0.62;
@@ -392,6 +395,51 @@ fn joins(world: &World, x: i32, y: i32, line: u8) -> bool {
         })
 }
 
+/// A flush brass inspection cover and copper strips trace the buried pipe.
+/// A break exposes the pipe between two striped trestles and red lamps.
+fn steam_road(s: &mut Shape, world: &World, x: i32, y: i32) {
+    let closed = world.road_closed(x, y);
+    let crossing = world.field(x, y).top.rail();
+    let c = [x as f32 + 0.5, 0.0, y as f32 + 0.5];
+    s.within(moved(c), |s| {
+        for side in 0..4 {
+            let [a, b] = World::neighbour(x, y, side);
+            if !joins(world, a, b, PIPE) { continue; }
+            let [dx, dz] = World::neighbour(0, 0, side).map(|d| d as f32);
+            s.paint(COPPER).block([0.25 * dx, 0.034, 0.25 * dz],
+                [0.055 + dx.abs() * 0.45, 0.006, 0.055 + dz.abs() * 0.45]);
+        }
+        if !closed {
+            s.paint(BRASS).post([0.0, 0.035, 0.0], 0.012, 0.14, 8);
+            s.paint(IRON).post([0.0, 0.047, 0.0], 0.006, 0.10, 8);
+            for z in [-0.05, 0.0, 0.05] {
+                s.paint(BRASS).block([0.0, 0.053, z], [0.12, 0.006, 0.015]);
+            }
+            return;
+        }
+        if !crossing {
+            s.paint(COAL).block([0.0, 0.04, 0.0], [0.56, 0.02, 0.56]);
+            for d in [-1.0, 1.0] {
+                s.paint(COPPER).tube([0.26 * d, 0.11, 0.0], [0.08 * d, 0.11, 0.0], 0.08, 0.08, 8);
+                s.paint(BRASS).tube([0.12 * d, 0.11, 0.0], [0.08 * d, 0.11, 0.0], 0.10, 0.10, 8);
+            }
+        }
+        for z in [-0.40, 0.40] {
+            for x in [-0.36, 0.36] {
+                s.paint(DARK_WOOD).block([x, 0.03, z], [0.075, 0.42, 0.075]);
+                s.paint(BRASS).post([x, 0.45, z], 0.05, 0.065, 6);
+                s.paint([1.0, 0.08, 0.02, 1.9]).ball([x, 0.52, z], [0.065; 3], 6);
+            }
+            if crossing { continue; }
+            s.paint([0.97, 0.61, 0.04, 0.25]).block([0.0, 0.23, z], [0.90, 0.16, 0.06]);
+            for k in -2..=2 {
+                let x = k as f32 * 0.18;
+                s.paint(COAL).block([x, 0.23, z], [0.08, 0.165, 0.065]);
+            }
+        }
+    });
+}
+
 /// Roads, belts, pipes and cables of one tile.
 pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
     let mut shape = Shape::new(how);
@@ -445,6 +493,9 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
                         s.block([cx + a * 0.47 + b.abs() * along, 0.0, cz + b * 0.47 + a.abs() * along], [0.055 + b.abs() * 0.27, 0.045, 0.055 + a.abs() * 0.27]);
                     }
                 }
+                if f.above & BURIED != 0 {
+                    steam_road(s, world, x, y);
+                }
                 if hash2(x, y, 77) % 9 == 0 && f.above == 0 {
                     let open = (0..4).find(|&n| { let [a, b] = World::neighbour(x, y, n); let g = world.field(a, b); g.top == Top::Free && g.building == 0 && g.ground != Ground::Sky });
                     if let Some(n) = open {
@@ -474,8 +525,11 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
         if f.top.rail() {
             super::rail::field(s, world, x, y);
         }
+        if f.above & PYLON != 0 {
+            pylons::field(s, world, x, y);
+        }
         for (line, h) in [(PIPE, PIPE_HEIGHT), (CABLE, CABLE_HEIGHT)] {
-            if f.above & line == 0 {
+            if f.above & line == 0 || (line == PIPE && f.above & BURIED != 0) {
                 continue;
             }
             let pipe = line == PIPE;
@@ -489,6 +543,10 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
                 let [a, b] = World::neighbour(0, 0, side as u8);
                 let to = [c[0] + a as f32 * 0.5, h - if pipe { 0.0 } else { 0.06 }, c[2] + b as f32 * 0.5];
                 if pipe {
+                    if world.field(x + a, y + b).above & BURIED != 0 {
+                        s.paint(COPPER).post([to[0], 0.0, to[2]], h, 0.075, 8);
+                        s.paint(BRASS).post([to[0], 0.06, to[2]], 0.08, 0.105, 8);
+                    }
                     s.paint(COPPER).tube(c, to, 0.075, 0.075, 8);
                     s.paint(BRASS).tube([to[0] - a as f32 * 0.05, h, to[2] - b as f32 * 0.05], to, 0.1, 0.1, 8);
                 } else {
@@ -504,6 +562,8 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
                     s.paint(IRON).block([cx - 0.46, 0.0, cz - 0.46], [0.05, h - 0.08, 0.05]).block([cx + 0.46, 0.0, cz + 0.46], [0.05, h - 0.08, 0.05]);
                     s.tube([cx - 0.46, h - 0.1, cz - 0.46], [cx + 0.46, h - 0.1, cz + 0.46], 0.02, 0.02, 4);
                 }
+            } else if f.above & PYLON != 0 {
+                s.paint(COPPER).tube(c, [cx, h, cz], 0.03, 0.03, 5);
             } else if !straight || (x + y) % 3 == 0 {
                 s.paint(DARK_WOOD).post([c[0], 0.0, c[2]], h - 0.05, 0.03, 5);
                 s.paint(PLASTER).ball([c[0], h, c[2]], [0.045, 0.06, 0.045], 6);

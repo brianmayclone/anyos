@@ -70,6 +70,15 @@ pub struct Hand {
 }
 
 impl Hand {
+    /// A bypass changes the step numbers of stops beyond it.
+    pub(super) fn divert(&mut self, bus: u16, shift: usize, old_len: usize, changes: &[works::Change]) {
+        if let Some(stops) = self.trip.as_mut().filter(|_| self.bus == bus) {
+            for stop in stops {
+                stop.step = works::moved_step((stop.step + old_len - shift) % old_len, changes);
+            }
+        }
+    }
+
     pub fn who(&self) -> Who {
         Who::Walker(self.house, HIRED + u32::from(self.acre) * 4 + self.n)
     }
@@ -233,7 +242,7 @@ impl Street {
         let Some(way) = route(world, &flood(world, to.field, FAR - 1), from.field) else { return false };
         let h = &self.hands[i];
         let path = Path::commute(world, &from.line, &way, &to.line, PERSON);
-        self.ids = if self.ids >= CROWD - 1 { 1 } else { self.ids + 1 };
+        self.ids = if self.ids >= WORKS - 1 { 1 } else { self.ids + 1 };
         let mut m = Mover::new(h.who(), self.ids, PERSON);
         m.pace = 0.44 + 0.06 * unit(h.look);
         m.tool = h.tool();
@@ -455,7 +464,7 @@ impl Street {
                         }
                     }
                     State::Ride { .. } if rest > 0.8 => {
-                        self.ids = if self.ids >= CROWD - 1 { 1 } else { self.ids + 1 };
+                        self.ids = if self.ids >= WORKS - 1 { 1 } else { self.ids + 1 };
                         let mut m = Mover::new(who, self.ids, PERSON);
                         (m.at, m.turn, m.tool) = ([trip[1].door[0], 0.024, trip[1].door[1]], trip[1].turn(), self.hands[i].tool());
                         self.movers.push(m);

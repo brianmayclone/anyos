@@ -5,10 +5,13 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::island::{index, inside, place, CABLE, PIPE};
+use super::island::{index, inside, place, CABLE, PIPE, PYLON, SIDE};
 use super::kinds::Kind;
 use super::research::Topic;
 use super::world::{Building, World};
+
+/// Maximum straight-line distance between two high-voltage towers, in fields.
+pub const SPAN: i32 = 15;
 
 pub const BOILER: i32 = 100;
 /// What an electric boiler makes of its 100 kW.
@@ -47,6 +50,33 @@ pub fn store(kind: Kind) -> Option<(u32, i32)> {
 const BEAT: i32 = 5;
 
 impl World {
+    /// Overhead wires leaving a mast, also used for the building preview.
+    /// Skip a wire when a third mast offers two strictly shorter spans. Each
+    /// skipped span thus still has a path, even after taking out other wires.
+    pub fn spans(&self, x: i32, y: i32) -> impl Iterator<Item = [i32; 2]> {
+        let mut near = Vec::new();
+        for b in y.saturating_sub(SPAN).max(0)..=y.saturating_add(SPAN).min(SIDE - 1) {
+            for a in x.saturating_sub(SPAN).max(0)..=x.saturating_add(SPAN).min(SIDE - 1) {
+                if self.fields[index(a, b)].above & PYLON == 0 { continue; }
+                let d = (x - a) * (x - a) + (y - b) * (y - b);
+                if d > 0 && d <= SPAN * SPAN {
+                    near.push((d, [a, b]));
+                }
+            }
+        }
+        near.sort_unstable_by_key(|&(d, _)| d);
+        (0..near.len()).filter_map(move |i| {
+            let (d, [a, b]) = near[i];
+            for &(dist, [u, v]) in &near[..i] {
+                if dist == d { break; }
+                if (a - u) * (a - u) + (b - v) * (b - v) < d {
+                    return None;
+                }
+            }
+            Some([a, b])
+        })
+    }
+
     pub(super) fn find_nets(&mut self) {
         self.nets.clear();
         for power in [false, true] {
@@ -65,6 +95,15 @@ impl World {
                 while let Some(i) = open.pop() {
                     net.lines += 1;
                     let [x, y] = place(i);
+                    if power && self.fields[i].above & PYLON != 0 {
+                        for [a, b] in self.spans(x, y) {
+                            let k = index(a, b);
+                            if !seen[k] {
+                                seen[k] = true;
+                                open.push(k);
+                            }
+                        }
+                    }
                     let section = self.section_anchor(i, line, &mut regions);
                     let old = sections.entry(section).or_insert(i);
                     if self.prefer_anchor(i, *old, power) { *old = i; }

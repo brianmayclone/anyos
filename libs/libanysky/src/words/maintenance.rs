@@ -1,6 +1,6 @@
 //! Service desk, parts and repairs.
 
-pub static WORDS: [(&str, &str); 40] = [
+pub static WORDS: [(&str, &str); 42] = [
     ("1 Werkzeug und 1 {} für 45 s Arbeit", "1 tool and 1 {} for 45 s of work"),
     ("4 Buntmetall, 2 Werkzeuge · Signaltechnik", "4 alloy, 2 tools - Signals"),
     ("Ab 50 %. Zwei Werkzeuge bleiben für Notfälle.", "At 50 %. Keep two tools for emergencies."),
@@ -8,9 +8,11 @@ pub static WORDS: [(&str, &str); 40] = [
     ("Alle Aufträge", "All jobs"),
     ("Anlage", "Plant"),
     ("Automatisch unter 40 % Zustand.", "Automatic below 40 % health."),
+    ("Baustelle", "Roadworks"),
     ("Behelf · 2 min auf 40 %", "Patch - 2 min to 40 %"),
     ("Bis 50 % ist Wartung möglich. Unter 40 % sinkt die Leistung.", "Service at 50 % or below. Output drops below 40 %."),
     ("Dampfrohr", "Steam pipe"),
+    ("Dampfrohr im Boden", "Buried steam pipe"),
     ("Die Kolonne wartet auf einen Auftrag.", "The crew is waiting for a job."),
     ("Eine Werkstatt braucht eine Straße zum Lager und zum Ziel.", "A workshop needs a road to the depot and to its target."),
     ("Elektrodienst für Windräder und Kabel bereit", "Electrical service for wind wheels and cables ready"),

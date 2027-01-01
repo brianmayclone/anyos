@@ -12,6 +12,8 @@ In anySky, the brass lamp, steam fountain and clock column reach homes up to eig
 
 The 1 January 2027 local [anySky update](roadmaps/anysky.md#lokal-spielbar-seit-1-januar-2027) adds seasons, crop rotation, repairs, telescope controls and the island newspaper. Host checks cover simulation, save migration and the panels at 800 × 600. The game built separately for x86-64 anyOS. The 800 × 600 host test also exercises the 3D newspaper reader, its independent camera, crank, reverse drag, lens, and disabled links during a plate change. This revision has not been run in a guest.
 
+The local anySky infrastructure tests cover power across a 15-field span, a disconnected span just beyond that limit, and underground pipe failures on occupied roads. Host traffic tests exercise diversions, queues, repair and reloading outstanding deliveries. The x86-64 anyOS executable builds, and the Linux renderer shows mast beacons, marked wires and road barriers.
+
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |

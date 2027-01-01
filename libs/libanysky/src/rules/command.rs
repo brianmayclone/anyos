@@ -2,7 +2,7 @@
 
 use super::cards::Card;
 use super::goods::Good;
-use super::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE};
+use super::island::{index, inside, place, Ground, Top, BURIED, CABLE, PIECE, PIPE, PYLON};
 use super::kinds::Kind;
 use super::lotse::{Mode, Rule, RULES};
 use super::memory::Order;
@@ -22,6 +22,8 @@ pub enum Command {
     Build { kind: Kind, x: i32, y: i32, turn: u8 },
     BuildPlan { plan: u8, x: i32, y: i32, turn: u8 },
     Road { x: i32, y: i32 },
+    SteamRoad { x: i32, y: i32 },
+    Pylon { x: i32, y: i32 },
     Belt { x: i32, y: i32, to: u8 },
     Splitter { x: i32, y: i32, to: u8 },
     Pipe { x: i32, y: i32 },
@@ -157,6 +159,20 @@ impl World {
             }
             Command::BuildPlan { plan, x, y, turn } => self.build_plan(plan, x, y, turn)?,
             Command::Road { x, y } => self.lay(x, y, Top::Road, 1, &[], None)?,
+            Command::SteamRoad { x, y } => {
+                let price = self.steam_road_price(x, y)?;
+                self.pay(price, &[])?;
+                let field = &mut self.fields[index(x, y)];
+                field.top = if field.top.rail() { Top::Crossing } else { Top::Road };
+                field.above |= PIPE | BURIED;
+                self.lay_out();
+            }
+            Command::Pylon { x, y } => {
+                let price = self.pylon_price(x, y)?;
+                self.pay(price, &[])?;
+                self.fields[index(x, y)].above |= PYLON | CABLE;
+                self.lay_out();
+            }
             Command::Belt { x, y, to } => self.lay(x, y, Top::Belt(to % 4), 2, &[], Some(Topic::Belts))?,
             Command::Splitter { x, y, to } => self.lay(x, y, Top::Splitter(to % 4), 10, &[], Some(Topic::Belts))?,
             Command::Rail { x, y } => self.lay(x, y, Top::Rail, 3, &[(Good::Steel, 1)], Some(Topic::Rails))?,
@@ -230,10 +246,32 @@ impl World {
         if f.ground == Ground::Sky {
             return Err(Refused::Sky);
         }
-        if f.building > 0 || f.top != Top::Free {
+        if f.building > 0 || f.top != Top::Free || f.above & PYLON != 0 {
             return Err(Refused::Taken);
         }
         Ok(())
+    }
+
+    /// Existing roads, crossings and pipes can be reused. Only missing parts cost money.
+    pub fn steam_road_price(&self, x: i32, y: i32) -> Result<i64, Refused> {
+        let f = self.field(x, y);
+        if f.ground == Ground::Sky { return Err(Refused::Sky); }
+        if f.building != 0 || f.above & (PYLON | BURIED) != 0 ||
+            !matches!(f.top, Top::Free | Top::Road | Top::Rail | Top::Crossing) {
+            return Err(Refused::Taken);
+        }
+        Ok(i64::from(!f.top.road()) + 2 * i64::from(f.above & PIPE == 0))
+    }
+
+    pub fn pylon_price(&self, x: i32, y: i32) -> Result<i64, Refused> {
+        if !self.knows(Topic::Wind) && !self.knows(Topic::Turbines) {
+            return Err(Refused::Unknown);
+        }
+        self.free(x, y)?;
+        let f = self.field(x, y);
+        if f.ground == Ground::Water { return Err(Refused::Wet); }
+        if f.above & PIPE != 0 { return Err(Refused::Taken); }
+        Ok(if f.above & CABLE != 0 { 6 } else { 8 })
     }
 
     /// Whether this may stand here, leaving the price aside.
@@ -322,7 +360,7 @@ impl World {
         if f.ground == Ground::Sky {
             return Err(Refused::Sky);
         }
-        if f.building > 0 || f.above & line != 0 {
+        if f.building > 0 || f.above & (line | PYLON) != 0 {
             return Err(Refused::Taken);
         }
         self.pay(2, &[])?;

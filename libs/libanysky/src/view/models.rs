@@ -14,7 +14,7 @@ use super::shade::{Area, Shade, Stand};
 use super::shape::{Detail, Shape, FLOATS};
 use super::{buildings, skin};
 use crate::math::*;
-use crate::rules::island::{Ground, Top, SIDE};
+use crate::rules::island::{Ground, Top, PYLON, SIDE};
 use crate::rules::{Kind, World};
 
 /// How large a pixel is at least, for each grade.
@@ -89,6 +89,8 @@ impl Model {
 struct Tile {
     land: Model,
     lines: Model,
+    /// The usual tile box misses the top of a tower and lines crossing into another tile.
+    overhead: bool,
     /// What throws shadows on it, and how far.
     casts: [(Shape, Option<Area>); 2],
 }
@@ -189,8 +191,15 @@ impl Models {
         for (i, t) in self.tiles.iter_mut().enumerate() {
             let at = [i as i32 % (SIDE / TILE), i as i32 / (SIDE / TILE)];
             let (x, z) = (at[0] as f32 * tile, at[1] as f32 * tile);
-            let Some(dot) = by.dot_box([x - 0.5, -land.deepest, z - 0.5], [x + tile + 0.5, 1.4, z + tile + 0.5]) else { continue };
+            let ground_dot = by.dot_box([x - 0.5, -land.deepest, z - 0.5], [x + tile + 0.5, 1.4, z + tile + 0.5]);
             for (model, lines) in [(&mut t.land, false), (&mut t.lines, true)] {
+                let dot = if lines && t.overhead {
+                    let reach = crate::rules::energy::SPAN as f32;
+                    by.dot_box([x - reach, 0.0, z - reach], [x + tile + reach, ground::MAST_HEIGHT, z + tile + reach])
+                } else {
+                    ground_dot
+                };
+                let Some(dot) = dot else { continue };
                 let mesh = model.get(gl, grade(dot), &mut self.haste, |g| {
                     let how = Models::detail(simple, g);
                     if lines { ground::lines(world, at, how) } else { ground::island(world, land, at, how) }
@@ -233,9 +242,10 @@ impl Models {
             let at = [i % (SIDE / TILE), i / (SIDE / TILE)];
             if self.tiles.len() <= i as usize {
                 let none = || Shape { thrift: 1.0, ..Shape::new(casts) };
-                self.tiles.push(Tile { land: Model { state: 1, ..Model::default() }, lines: Model { state: 1, ..Model::default() }, casts: [(none(), None), (none(), None)] });
+                self.tiles.push(Tile { land: Model { state: 1, ..Model::default() }, lines: Model { state: 1, ..Model::default() }, overhead: false, casts: [(none(), None), (none(), None)] });
             }
             let tile = &mut self.tiles[i as usize];
+            tile.overhead = false;
             // One field around it counts too, there lines and kerbs join.
             let (mut below, mut above) = (hash(rock) | 2, 2u32);
             for y in at[1] * TILE - 1..=(at[1] + 1) * TILE {
@@ -249,7 +259,14 @@ impl Models {
                     }
                     let top = match f.top { Top::Free => 0, Top::Road => 1, Top::Rail => 2, Top::Crossing => 3, Top::Belt(n) => 4 + u32::from(n), Top::Splitter(n) => 8 + u32::from(n) };
                     let kind = f.building.checked_sub(1).and_then(|n| world.building(n)).map_or(0, |b| b.kind as u32 + 1 + u32::from(b.level) * 64 + u32::from(b.turn) * 512);
-                    above = hash(above ^ (top | kind << 4 | u32::from(f.above) << 16 | (f.ground as u32) << 24 | u32::from(f.paved) << 28));
+                    above = hash(above ^ (top | kind << 4 | u32::from(f.above) << 16 | (f.ground as u32) << 24 | u32::from(f.paved) << 28 | u32::from(world.road_closed(x, y)) << 29));
+                    if inside && f.above & PYLON != 0 {
+                        tile.overhead = true;
+                        // The other end may be far outside this tile.
+                        for [a, b] in world.spans(x, y) {
+                            above = hash2(a, b, above);
+                        }
+                    }
                 }
             }
             if tile.land.state != below {

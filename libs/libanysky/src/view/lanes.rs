@@ -34,7 +34,7 @@ pub struct Spot {
     pub turn: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Path {
     pub spots: Vec<Spot>,
     cells: Vec<u16>,
@@ -376,6 +376,57 @@ impl Path {
             Spot { at: [points[i as usize][0], 0.024, points[i as usize][1]], turn }
         }).collect();
         Path { spots, stop: at, round, ..Path::default() }
+    }
+
+    /// Join an open road to the existing right lane at both ends. If the
+    /// detour goes back the way we came, round a hairpin onto the other lane.
+    pub(super) fn bypass(&self, world: &World, way: &[[i32; 2]], start: usize, b: Spot, body: Body) -> Option<Vec<Spot>> {
+        let (mut line, stop) = lane(world, way, DRIVE, [0.0; 2]);
+        line.truncate(stop + 1);
+        let a = self.spots[start];
+        let join = |s: Spot, p: &mut [f32; 2], sign: f32| {
+            let d = [cos(s.turn) * sign, -sin(s.turn) * sign];
+            let pos = [s.at[0], s.at[2]];
+            let q = [p[0] - pos[0], p[1] - pos[1]];
+            let back = q[0] * d[0] + q[1] * d[1];
+            let across = q[0] * d[1] - q[1] * d[0];
+            let mut link = alloc::vec![pos];
+            if across.abs() > 0.26 {
+                // Turn in the space already free at the barrier.
+                let other = [pos[0] + d[1] * across, pos[1] - d[0] * across];
+                if back > 0.0 {
+                    *p = other;
+                } else {
+                    link.push(other);
+                }
+            }
+            link
+        };
+        let mut points = join(a, &mut line[0], 1.0);
+        let tail = join(b, &mut line[stop], -1.0);
+        points.extend_from_slice(&line);
+        points.extend(tail.into_iter().rev());
+        points.dedup_by(|a, b| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 0.01);
+        let mut path = Path::along(&points, 0.28, 0, false);
+        let last = path.len().checked_sub(1)?;
+        path.spots[0] = a;
+        path.spots[last] = b;
+        let mut cells = Vec::new();
+        for spot in &path.spots {
+            cells.clear();
+            cover(world, spot, body, &mut cells);
+            if cells.iter().any(|c| { let [x, y] = field_of(*c); world.road_closed(x, y) }) {
+                return None;
+            }
+        }
+        Some(path.spots)
+    }
+
+    pub(super) fn remeasure(&mut self, world: &World, body: Body) {
+        self.measure(world, body, None);
+        if !self.round && self.gate.is_none() {
+            self.hurry();
+        }
     }
 
     /// Find the cells below every step. Nobody waits between `busy`.

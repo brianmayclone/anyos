@@ -51,7 +51,7 @@ impl World {
         }
         self.stock[good as usize] -= n;
         let far = self.site.far(self.site_of(to)) * PACE * if self.storm > 0 { 2 } else { 1 };
-        Some(Cart { trip: Trip::Out, other: ISLE + u16::from(to), load: Some((good, n as u16)), since: self.now, until: self.now + LOADING + far })
+        Some(Cart { trip: Trip::Out, other: ISLE + u16::from(to), load: Some((good, n as u16)), since: self.now, until: self.now + LOADING + far, ..Cart::default() })
     }
     /// It is there. What finds no room flies back.
     pub(super) fn leapt(&mut self, cart: &mut Cart) {

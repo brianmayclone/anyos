@@ -20,7 +20,7 @@ use super::street::Street;
 use super::traffic::TRUCK;
 use super::{actors, bodies, buildings, bus, heart, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
-use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
+use crate::rules::island::{place, Top, BURIED, CABLE, PIPE, SIDE};
 use crate::rules::sites::Site;
 use crate::rules::world::Building;
 use crate::rules::{belts, goals, weather, Kind, World};
@@ -414,6 +414,14 @@ impl Painter {
                 }
             }
         }
+        if !signs {
+            for [x, y] in world.roadworks() {
+                let at = [x as f32 + 0.5, 0.16, y as f32 + 0.5];
+                if by.dot(at, 1.0).is_some() {
+                    smoke.puffs(face, at, t + (x + y) as f32 * 0.37, false, 0.62, steam);
+                }
+            }
+        }
         self.goods_on_belts(world, &by, &mut s, &mut signals, face, signs);
         if signs {
             self.currents(world, &mut signals, face, t);
@@ -704,7 +712,9 @@ impl Painter {
                 }
                 let [x, y] = place(i);
                 let near = (0..4).find_map(|side| { let [a, b] = World::neighbour(x, y, side); let n = world.field(a, b).building.checked_sub(1)?; world.net_of(n, line == CABLE) });
-                let live = near.is_none_or(|n| n.supply > 0);
+                let buried = line == PIPE && f.above & BURIED != 0;
+                let h = if buried { 0.12 } else { h };
+                let live = !(buried && world.road_closed(x, y)) && near.is_none_or(|n| n.supply > 0);
                 let k = fract(t * 1.4 - (x + y) as f32 * 0.17);
                 let c = if !live { [1.0, 0.25, 0.12, 0.7] } else if line == PIPE { [0.85, 1.0, 0.80, 1.0 - k] } else { [0.35, 0.9, 1.0, 1.0 - k] };
                 signals.sign(face, [x as f32 + 0.5, h, y as f32 + 0.5], 0.3, hash2(x, y, 5), c);

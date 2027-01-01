@@ -48,6 +48,10 @@ impl Top {
 
 pub const PIPE: u8 = 1;
 pub const CABLE: u8 = 2;
+/// A cable terminal with overhead spans to nearby pylons.
+pub const PYLON: u8 = 4;
+/// A steam pipe laid below the road surface.
+pub const BURIED: u8 = 8;
 
 /// Something on a belt: what, since when, and whether it waits at the end.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,7 +67,7 @@ pub struct Item {
 pub struct Field {
     pub ground: Ground,
     pub top: Top,
-    /// Pipes and cables run above roads and belts.
+    /// Utilities on this field, including mast and underground pipe markers.
     pub above: u8,
     /// Number of the building plus one.
     pub building: u16,

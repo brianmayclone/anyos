@@ -1,6 +1,6 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 469] = [
+pub static WORDS: [(&str, &str); 473] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 7", "1 to 7"),
@@ -62,6 +62,7 @@ pub static WORDS: [(&str, &str); 469] = [
     ("Dampf, Räder, Wind und Glocken", "Steam, wheels, wind and bells"),
     ("Dampfhafen", "Steam Harbour"),
     ("Dampfrohr", "Steam pipe"),
+    ("Dampfstraße", "Steam road"),
     ("Dann", "Then"),
     ("Darstellung", "Picture"),
     ("Das Dateifenster ist schon offen", "The window for files is open already"),
@@ -168,6 +169,7 @@ pub static WORDS: [(&str, &str); 469] = [
     ("Himmel", "Sky"),
     ("Hinfliegen", "Go there"),
     ("Hinfliegen: {}", "Go there: {}"),
+    ("Hochspannungsmast", "High-voltage pylon"),
     ("Hohe Esse", "High Forge"),
     ("Hängt an vier Seilen unter dem Schiff", "Hangs from four ropes below the ship"),
     ("Häuser in {} Feldern: {}", "Houses within {} tiles: {}"),
@@ -302,6 +304,7 @@ pub static WORDS: [(&str, &str); 469] = [
     ("Steht still: {}", "Standing still: {}"),
     ("Stern", "Star"),
     ("Straße", "Road"),
+    ("Straße mit unterirdischem Dampfrohr. Bei einem Rohrbruch wird das Feld gesperrt. Bis zu 3 Kronen je Feld.", "A road with a buried steam pipe. The field closes when the pipe bursts. Up to 3 crowns per field."),
     ("Strom", "Power"),
     ("Stromkabel", "Power cable"),
     ("Stunde", "hour"),
@@ -327,6 +330,7 @@ pub static WORDS: [(&str, &str); 469] = [
     ("Unterwegs nach {}, {}", "On its way to {}, {}"),
     ("Unzufrieden", "Discontent"),
     ("Verbindet Kessel und Maschinen, auch über Straßen hinweg. 2 Kronen je Feld.", "Connects boilers and machines, also across roads. 2 crowns per field."),
+    ("Verbindet Masten über bis zu 15 Felder Luftlinie. Warnlichter kennzeichnen die Masten und lange Spannweiten. 8 Kronen je Mast.", "Connects pylons up to 15 fields apart in a straight line. Warning lights mark the towers and long spans. 8 crowns per pylon."),
     ("Verbindet Stromquellen und Verbraucher. 2 Kronen je Feld.", "Connects sources of power and those who use it. 2 crowns per field."),
     ("Vergrößert die Insel um 4 × 4 Felder. 20 Kronen und 4 Stahl.", "Makes the island larger by 4 × 4 fields. 20 crowns and 4 steel."),
     ("Verkaufen über", "Sell above"),

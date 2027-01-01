@@ -12,6 +12,8 @@ pub enum Tool {
     Build(Kind),
     Plan(u8, Kind),
     Road,
+    SteamRoad,
+    Pylon,
     Belt,
     Splitter,
     Pipe,
@@ -169,11 +171,11 @@ use Tool::*;
 pub const WORKSHOP: usize = 2;
 
 pub static GROUPS: [Group; 7] = [
-    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
+    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, SteamRoad, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
     Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Pump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Feierabend", icon: GOODS + Kind::Tavern as usize, tools: &[Build(Kind::Tavern), Build(Kind::Bath), Build(Kind::Makerspace), Build(Kind::Cinema), Build(Kind::Observatory), Build(Kind::BrassLamp), Build(Kind::SteamFountain), Build(Kind::ClockColumn), Build(Kind::AviatorStatue), Build(Kind::AutomatonStatue)] },
     Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith), Build(Kind::RepairShop)] },
-    Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable] },
+    Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable, Pylon] },
     Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage), Build(Kind::Puncher), Build(Kind::Reader), Build(Kind::SmallReader)] },
     Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },
 ];
@@ -181,11 +183,13 @@ pub static GROUPS: [Group; 7] = [
 impl Tool {
     /// Laid by pulling the mouse over the ground.
     pub fn pulls(self) -> bool {
-        !matches!(self, Build(_) | Plan(..) | Splitter | Unload(..))
+        !matches!(self, Build(_) | Plan(..) | Splitter | Pylon | Unload(..))
     }
     pub fn icon(self) -> usize {
         match self {
             Build(k) | Plan(_, k) | Unload(_, k) => GOODS + k as usize,
+            SteamRoad => TOOL_ICONS + 8,
+            Pylon => TOOL_ICONS + 9,
             Road => TOOL_ICONS,
             Belt => TOOL_ICONS + 1,
             Splitter => TOOL_ICONS + 2,
@@ -199,6 +203,8 @@ impl Tool {
     pub fn name(self) -> &'static str {
         match self {
             Build(k) | Plan(_, k) | Unload(_, k) => k.spec().name,
+            SteamRoad => "Dampfstraße",
+            Pylon => "Hochspannungsmast",
             Road => "Straße",
             Belt => "Förderband",
             Splitter => "Verteiler",
@@ -213,6 +219,8 @@ impl Tool {
         match self {
             Build(k) | Plan(_, k) => k.spec().text,
             Unload(..) => "Das Kranschiff setzt es ab, wo du klickst. Es kostet nichts.",
+            SteamRoad => "Straße mit unterirdischem Dampfrohr. Bei einem Rohrbruch wird das Feld gesperrt. Bis zu 3 Kronen je Feld.",
+            Pylon => "Verbindet Masten über bis zu 15 Felder Luftlinie. Warnlichter kennzeichnen die Masten und lange Spannweiten. 8 Kronen je Mast.",
             Road => "Karren und Bewohner brauchen Straßen. 1 Krone je Feld.",
             Belt => "60 Waren pro Minute. In Laufrichtung ziehen. 2 Kronen je Feld.",
             Splitter => "Gibt reihum nach links, geradeaus und rechts. 10 Kronen.",
@@ -227,7 +235,7 @@ impl Tool {
         match self {
             Build(k) | Plan(_, k) => k.spec().needs,
             Belt | Splitter => Some(Topic::Belts),
-            Cable => Some(Topic::Wind),
+            Cable | Pylon => Some(Topic::Wind),
             Rail => Some(Topic::Rails),
             _ => None,
         }
@@ -235,7 +243,7 @@ impl Tool {
     /// Why it is of no use for now: what must be found out first, or where it belongs.
     pub fn closed(self, world: &World) -> Option<Closed> {
         // Turbines need cables as much as wind wheels do.
-        let known = self.topic().is_none_or(|t| world.knows(t)) || (self == Cable && world.knows(Topic::Turbines));
+        let known = self.topic().is_none_or(|t| world.knows(t)) || (matches!(self, Cable | Pylon) && world.knows(Topic::Turbines));
         if !known {
             return self.topic().map(Closed::Unknown);
         }
