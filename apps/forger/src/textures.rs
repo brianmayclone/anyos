@@ -15,6 +15,8 @@ pub mod leaves;
 pub mod sprays;
 #[path = "textures/fine.rs"]
 mod fine;
+#[path = "textures/stuff.rs"]
+mod stuff;
 #[path = "textures/caverns.rs"]
 mod caverns;
 #[path = "textures/store.rs"]
@@ -679,6 +681,16 @@ pub fn fine_tiles() -> impl Iterator<Item = ([usize; 2], [Vec<u8>; 2])> {
 }
 
 /// A material in any size: colours and slopes.
+/// Heights of a material, see `fine::DEEP`.
+pub fn heights(id: block::Id, size: usize) -> Vec<f32> {
+    fine::heights(tile_at(id as usize), size)
+}
+
+/// Height, roughness, open air and metal of a layer.
+pub fn stuff(id: usize, size: usize) -> Vec<u8> {
+    stuff::picture(tile_at(id), size)
+}
+
 pub fn layer(id: usize, size: usize) -> [Vec<u8>; 2] {
     fine::layer(tile_at(id), size, softness(tile_at(id)))
 }

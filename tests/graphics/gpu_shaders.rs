@@ -97,6 +97,8 @@ mod rich;
 mod fsr;
 #[path = "../../apps/forger/src/render/traced_shader.rs"]
 mod traced;
+#[path = "../../apps/forger/src/render/material.rs"]
+mod material;
 
 /// Drivers refuse a second variable of the same name, the compiler of anyOS
 /// does not notice.
@@ -173,6 +175,9 @@ fn rich_programs_translate_and_fit_one_submission() {
     assert!(sky.contains(rich::SKY_LINEAR));
     assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains("float glitter"));
     let [layered_vs, layered_fs] = rich::layered();
+    // So has what the materials are like, which only layers have.
+    let full = material::rich(&rich::furnished(&layered_fs)).expect("the shader of the land has changed");
+    assert!(full.contains("uniform sampler2DArray uStuff;") && !full.contains("DEPTH") && traced::shader(&full).is_some());
     // What a hall needs has its place in both, and goes with traced light.
     for fs in [rich::FS_TERRAIN, &layered_fs[..]] {
         let full = rich::furnished(fs);

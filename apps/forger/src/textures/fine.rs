@@ -606,9 +606,8 @@ fn close(id: block::Id) -> [f32; 2] {
     }
 }
 
-/// Colours and slopes of one tile, with the share of its broad patches in the
-/// last channel of the colours.
-pub fn layer(id: block::Id, size: usize, soft: u8) -> [Vec<u8>; 2] {
+/// A tile as the layers have it, with its finest grain.
+fn grained(id: block::Id, size: usize) -> Vec<Point> {
     let mut tile = tile(id, size);
     let [light, high] = close(id);
     if light > 0.0 && size > 256 {
@@ -621,6 +620,17 @@ pub fn layer(id: block::Id, size: usize, soft: u8) -> [Vec<u8>; 2] {
             *height += (grain * 0.6 + crumb * 0.9) * high;
         }
     }
+    tile
+}
+
+pub fn heights(id: block::Id, size: usize) -> Vec<f32> {
+    grained(id, size).into_iter().map(|p| p.1).collect()
+}
+
+/// Colours and slopes of one tile, with the share of its broad patches in the
+/// last channel of the colours.
+pub fn layer(id: block::Id, size: usize, soft: u8) -> [Vec<u8>; 2] {
+    let tile = grained(id, size);
     let mut out = [Vec::with_capacity(size * size * 4), Vec::with_capacity(size * size * 4)];
     let steep = size as f32 / 256.0 * 0.32;
     let height = |x: usize, y: usize| tile[y % size * size + x % size].1;

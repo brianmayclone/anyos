@@ -207,6 +207,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
 - Without a card for 3D, torches, lamps, candles, camp fires and lava light up what is around them. Caves there are no longer almost black. (#2303)
+- With a strong card for 3D, materials have depth: joints and stones lie deep or stand out, throw small shadows, and each shines in its own way. (#2303)
 - Torches have a round stick, a head of cloth and a living flame. (#2303)
 - Ice, gravel, sand, clay and fallen stones in caves are as rounded as the rock around them. (#2303)
 - Below the surface of a lake in a cave it is dark, and no sun plays on the rock any more. (#2303)

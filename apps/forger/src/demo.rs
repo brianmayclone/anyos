@@ -76,6 +76,7 @@ pub mod glasshouse;
 pub mod guests;
 #[cfg(feature = "scenes")]
 pub mod hands;
+pub mod samples;
 pub mod treesnow;
 #[cfg(feature = "scenes")]
 pub mod home;

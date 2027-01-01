@@ -400,6 +400,11 @@ impl Renderer {
         gl::active_texture(gl::GL_TEXTURE0 + 1);
         gl::bind_texture(self.kind_of_tiles(), self.normal_tex);
         gl::uniform1i(self.u_normal_map, 1);
+        if self.layered {
+            gl::active_texture(gl::GL_TEXTURE0 + super::material::UNIT);
+            gl::bind_texture(gl::GL_TEXTURE_2D_ARRAY, self.stuff_tex);
+            gl::uniform1i(gl::get_uniform_location(self.block_program, "uStuff"), super::material::UNIT as i32);
+        }
         gl::active_texture(gl::GL_TEXTURE0 + 2);
         gl::bind_texture(gl::GL_TEXTURE_2D, self.clouds);
         gl::uniform1i(self.u_variation, 2);

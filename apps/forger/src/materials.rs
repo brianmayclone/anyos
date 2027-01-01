@@ -49,7 +49,7 @@ struct Shelf {
 // The file belongs to the thread while the shelf is empty, then to the game.
 unsafe impl Sync for Shelf {}
 
-static SHELVES: [Shelf; 4] = [const { Shelf { state: AtomicU8::new(EMPTY), file: UnsafeCell::new(Vec::new()) } }; 4];
+static SHELVES: [Shelf; LARGE + store::KINDS] = [const { Shelf { state: AtomicU8::new(EMPTY), file: UnsafeCell::new(Vec::new()) } }; LARGE + store::KINDS];
 
 fn put(i: usize, file: Vec<u8>) {
     let shelf = &SHELVES[i];
@@ -97,7 +97,7 @@ impl Pictures {
             return Self::Painted;
         }
         let whole = store::LAYERS.map(|name| (name, store::layers_bytes(0)));
-        for (name, bytes) in whole.into_iter().chain([(store::COARSE, 2 * store::layers_bytes(store::COARSE_LEVEL))]) {
+        for (name, bytes) in whole.into_iter().chain([(store::COARSE, store::KINDS * store::layers_bytes(store::COARSE_LEVEL))]) {
             if !fits(name, bytes) {
                 missing(name);
                 return Self::Painted;
@@ -139,7 +139,7 @@ fn read_layers() {
     read_small();
     let mut coarse = file(store::COARSE);
     // The game waits for this one, better grey than never.
-    coarse.resize(store::HEAD + 2 * store::layers_bytes(store::COARSE_LEVEL), 0);
+    coarse.resize(store::HEAD + store::KINDS * store::layers_bytes(store::COARSE_LEVEL), 0);
     put(COARSE, coarse);
     for (i, name) in store::LAYERS.into_iter().enumerate() {
         let file = file(name);
@@ -192,15 +192,16 @@ impl Reader {
         store::small(&self.wait(SMALL, idle)).unwrap_or_else(textures::generate_atlas)
     }
 
-    /// Hands over colours and slopes of the coarse tiles for graphics cards.
+    /// Hands over all kinds of the coarse tiles for graphics cards.
     pub fn coarse(&self, idle: impl FnMut(), mut show: impl FnMut(usize, &[u8])) {
         let file = self.wait(COARSE, idle);
-        file[store::HEAD..].chunks_exact((file.len() - store::HEAD) / 2).enumerate().for_each(|(i, picture)| show(i, picture));
+        let kinds = if self.pictures == Pictures::Layers { store::KINDS } else { 2 };
+        file[store::HEAD..].chunks_exact((file.len() - store::HEAD) / kinds).enumerate().for_each(|(i, picture)| show(i, picture));
     }
 
-    /// The next finished large picture: 0 are the colours, 1 the slopes.
+    /// The next finished large picture and its kind, see `store::LAYERS`.
     pub fn next(&mut self) -> Option<(usize, Vec<u8>)> {
-        (0..2).find_map(|i| Some((i, take(LARGE + i)?)))
+        (0..store::KINDS).find_map(|i| Some((i, take(LARGE + i)?)))
     }
 
     /// Nothing comes any more.

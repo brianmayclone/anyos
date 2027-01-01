@@ -25,6 +25,8 @@ mod program;
 mod start;
 #[path = "render/sun.rs"]
 mod sun;
+#[path = "render/material.rs"]
+mod material;
 #[path = "render/tiles.rs"]
 mod tiles;
 #[path = "render/water.rs"]
@@ -225,6 +227,8 @@ pub struct Renderer {
     terrain_tex: u32,
     branches: Option<foliage::Branches>,
     normal_tex: u32,
+    /// What the materials are like, zero where nobody asks.
+    stuff_tex: u32,
     pub sky_vbo: u32,
     // Block shader uniform/attrib locations
     pub u_mvp: i32,

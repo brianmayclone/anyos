@@ -27,6 +27,7 @@ impl Renderer {
         if post.is_some() {
             let [vs, fs] = if layered { gpu_shaders::layered() } else { [gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN].map(String::from) };
             let fs = if cfg!(target_os = "none") { fs } else { gpu_shaders::furnished(&fs) };
+            let fs = if layered && !cfg!(target_os = "none") { super::material::rich(&fs).unwrap_or(fs) } else { fs };
             if traced::available() {
                 if let Some(fs) = traced::shader(&fs) {
                     block_program = compile_program(&vs, &fs);
@@ -72,11 +73,12 @@ impl Renderer {
         let atlas_tex = texture(atlas_w, atlas_h, &atlas.color, gl::GL_LINEAR);
         let mut terrain_tex = atlas_tex;
         let normal_tex;
+        let mut stuff_tex = 0;
         if rich {
             let [w, h] = crate::textures::store::COARSE_SIZE;
-            let mut pair = [0; 2];
-            reader.coarse(crate::splash::rest, |i, pixels| pair[i] = if layered { layers::coarse(i, pixels) } else { tiles(w, h, pixels, 3) });
-            [terrain_tex, normal_tex] = pair;
+            let mut all = [0; crate::textures::store::KINDS];
+            reader.coarse(crate::splash::rest, |i, pixels| all[i] = if layered { layers::coarse(i, pixels) } else { tiles(w, h, pixels, 3) });
+            [terrain_tex, normal_tex, stuff_tex] = all;
         } else {
             normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
         }
@@ -186,6 +188,7 @@ impl Renderer {
             terrain_tex,
             branches,
             normal_tex,
+            stuff_tex,
             sky_vbo,
             u_mvp,
             u_fog_color,
