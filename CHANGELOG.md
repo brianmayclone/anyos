@@ -8,10 +8,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - After a visit to the rescue account, the sign-in screen remembers the last personal account on computers with several users. (#3134)
 
-### Desktop
-
-- What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, what follows is dropped until you pause for 0.6 seconds, so that the rest of a word does not end up in another window. (#3184)
-
 ### Displays
 
 - Two displays of the same model keep their own settings when one of them is unplugged and connected again. Display settings that you try out are saved only after "Keep". "Revert", the end of the countdown or a power failure leave the saved settings as they were. (#3122)
