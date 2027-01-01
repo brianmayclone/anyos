@@ -8,7 +8,7 @@ impl Draw<'_> {
         let w = &self.s.world;
         let labs = w.everyone().filter(|b| b.kind == Kind::Lab).count();
         let a = self.window(760.0, 424.0, "Forschung", if labs == 0 { "Dafür brauchst du ein Labor." } else { "" });
-        const PAGE: usize = 12;
+        use crate::rules::research::PAGE;
         let page = self.pages(a, TOPICS.len().div_ceil(PAGE));
         let status = match w.studying {
             Some((t, _, until)) => say!("{}: noch {}", TOPICS[t as usize].name, clock(until.saturating_sub(w.now))),

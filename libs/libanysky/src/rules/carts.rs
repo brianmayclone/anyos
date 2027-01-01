@@ -10,7 +10,7 @@ use super::island::{index, inside, place};
 use super::kinds::{holds, wants, Kind};
 use super::relay::ISLE;
 use super::research::Topic;
-use super::space::Mission;
+use super::drones::spec;
 use super::time::Event;
 use super::world::World;
 
@@ -39,6 +39,9 @@ pub enum Trip {
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Cart {
+    /// Zero on road vehicles. A paid refit is installed at the next landing.
+    pub drone_level: u8,
+    pub refit: bool,
     pub trip: Trip,
     pub other: u16,
     pub load: Option<(Good, u16)>,
@@ -57,13 +60,13 @@ impl World {
 
     /// How far drones fly from their tower.
     pub fn range(&self) -> i32 {
-        RANGE + if self.flew(Mission::Satellite) { 5 } else { 0 }
+        self.drone_range(self.drone_level())
     }
     /// What lies around a tower, and the straight way there.
-    fn find_flights(&mut self, n: u16) {
+    pub(super) fn find_flights(&mut self, n: u16) {
         let Some(t) = self.building(n) else { return };
         let [cx, cy] = [t.x, t.y];
-        let far = self.range();
+        let far = self.drone_range(self.tower_level(n));
         let mut reach: Vec<(u16, u16, Vec<[i32; 2]>)> = Vec::new();
         for (k, b) in self.all().filter(|(_, b)| !matches!(b.kind, Kind::Drones | Kind::Depot)) {
             let [w, h] = b.size();
@@ -78,7 +81,7 @@ impl World {
             b.reach = reach;
             while b.carts.len() < SWARM {
                 fresh.push(b.carts.len() as u8);
-                b.carts.push(Cart::default());
+                b.carts.push(Cart { drone_level: 1, ..Cart::default() });
             }
         }
         for c in fresh {
@@ -366,7 +369,15 @@ impl World {
                 if let Some((good, load)) = cart.load.take() {
                     self.stock[good as usize] += i32::from(load);
                 }
-                cart = self.next_trip(n).unwrap_or(Cart { since: self.now, until: self.now + 1000, ..Cart::default() });
+                let level = cart.drone_level + u8::from(cart.refit);
+                if cart.refit {
+                    // The active slot was taken out above. Make its new radius
+                    // visible when finding customers for this very departure.
+                    self.building_mut(n).unwrap().carts[c as usize].drone_level = level;
+                    self.find_flights(n);
+                }
+                cart = self.next_trip(n, level).unwrap_or(Cart { since: self.now, until: self.now + 1000, ..Cart::default() });
+                cart.drone_level = level;
             }
         }
         if let Some(slot) = self.building_mut(n).and_then(|b| b.carts.get_mut(c as usize)) {
@@ -380,7 +391,7 @@ impl World {
     }
 
     fn drop_off(&mut self, cart: &mut Cart, drone: bool) {
-        let (size, room) = (if drone { CLAW } else { self.cart_size() }, self.room());
+        let (size, room) = (if drone { spec(cart.drone_level).capacity } else { self.cart_size() }, self.room());
         let stock = self.stock;
         let Some(r) = self.recipe(cart.other) else { return };
         let Some(b) = self.building_mut(cart.other) else { return };
@@ -405,18 +416,20 @@ impl World {
     }
 
     /// The most urgent of all errands, if there is one.
-    fn next_trip(&mut self, n: u16) -> Option<Cart> {
+    fn next_trip(&mut self, n: u16, level: u8) -> Option<Cart> {
         let depot = self.building(n)?;
         let drones = depot.kind == Kind::Drones;
         if drones && !self.flies(n) {
             return None;
         }
         if let Some(order) = depot.relay {
-            return self.next_leap(order);
+            return self.next_leap(order, level);
         }
-        let (size, room) = (if drones { CLAW } else { self.cart_size() }, self.room());
+        let (size, room) = (if drones { spec(level).capacity } else { self.cart_size() }, self.room());
         let mut best: Option<(i32, u16, u16, Option<(Good, u16)>)> = None;
+        let radius = self.drone_range(level);
         for (other, far, _) in &depot.reach {
+            if drones && i32::from(*far) > radius { continue; }
             let Some(b) = self.building(*other) else { continue };
             let Some(r) = self.recipe(*other) else { continue };
             // Others that are already on their way there.
@@ -445,7 +458,7 @@ impl World {
         let (_, other, far, load) = best?;
         let route = if drones { Vec::new() } else { self.route_to(n, other)? };
         let way = if drones {
-            u64::from(far) * GLIDE * if self.storm > 0 { 2 } else { 1 }
+            u64::from(far) * spec(level).glide * if self.storm > 0 { 2 } else { 1 }
         } else {
             self.drive_time(&route)
         };
@@ -456,6 +469,6 @@ impl World {
             let b = self.building_mut(other)?;
             b.coming[i] += count;
         }
-        Some(Cart { trip: Trip::Out, other, load, since: self.now, until: self.now + LOADING + way, route, waiting })
+        Some(Cart { drone_level: level, refit: false, trip: Trip::Out, other, load, since: self.now, until: self.now + LOADING + way, route, waiting })
     }
 }

@@ -27,7 +27,8 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
+const DRONE_MODELS: u16 = 13;
 const VOLTAGES: u16 = 12;
 const INFRASTRUCTURE: u16 = 11;
 const PRE_SEASONS: u16 = 9;
@@ -187,6 +188,10 @@ fn write_isle(o: &mut Out, w: &World) {
                 o.num(u64::from(field));
             }
             o.num(c.waiting.map_or(0, |k| 1 + k as u64));
+            if b.kind == Kind::Drones {
+                o.num(u64::from(c.drone_level));
+                o.num(u64::from(c.refit));
+            }
         }
         o.num(u64::from(b.charge));
         o.num(u64::from(b.paused));
@@ -297,6 +302,9 @@ pub fn write(w: &mut World) -> Vec<u8> {
             o.num(u64::from(k.attachment));
             o.num(u64::from(k.service_mode));
             o.num(u64::from(k.electric));
+            if k.kind == Kind::Drones {
+                for level in k.drone_levels { o.num(u64::from(level)); }
+            }
         }
     }
     [w.soundings, w.ideas, w.sparks, w.memories].iter().for_each(|n| o.num(u64::from(*n)));
@@ -341,6 +349,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
+    if version < DRONE_MODELS { i.1[3] = i.1[3].min(33); }
     if version < VOLTAGES { i.1[3] = i.1[3].min(30); }
     w.known = i.upto((1 << i.1[3]) - 1)?;
     if version > PRE_SEASONS {
@@ -613,6 +622,15 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
                 }
                 cart.waiting = (i.upto(length)? as usize).checked_sub(1);
             }
+            if b.kind == Kind::Drones {
+                cart.drone_level = 1;
+                if version >= DRONE_MODELS {
+                    cart.drone_level = i.upto(4)? as u8;
+                    cart.refit = i.upto(1)? != 0;
+                    if cart.drone_level == 0 || cart.drone_level + u8::from(cart.refit) > w.drone_level().max(1)
+                        || (cart.refit && cart.trip == Trip::Idle) { return None; }
+                }
+            }
             b.carts.push(cart);
         }
         if version > SINGLE {
@@ -753,7 +771,14 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
                 let (attachment, service_mode, electric) = if version > PRE_SEASONS {
                     (i.upto(3)? as u8, i.upto(2)? as u8, i.upto(1)? == 1)
                 } else { (0, 0, false) };
-                s.kit = Some(Kit { kind, level, plan, attachment, service_mode, electric, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
+                let mut drone_levels = [1; 4];
+                if version >= DRONE_MODELS && kind == Kind::Drones {
+                    for level in &mut drone_levels {
+                        *level = i.upto(u64::from(w.drone_level().max(1)))? as u8;
+                        if *level == 0 { return None; }
+                    }
+                }
+                s.kit = Some(Kit { kind, level, plan, drone_levels, attachment, service_mode, electric, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
             }
         }
         if s.ends[0] == s.ends[1] || s.until < s.since || s.load.iter().map(|n| u32::from(*n)).sum::<u32>() > u32::from(s.space()) {

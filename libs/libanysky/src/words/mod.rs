@@ -4,6 +4,7 @@
 
 mod seasons;
 mod crops;
+mod drones;
 mod maintenance;
 mod observatory;
 mod paper;
@@ -32,7 +33,7 @@ pub fn tongue() -> Tongue {
 }
 
 /// German and English, in the order of the German texts.
-pub static LISTS: [&[(&str, &str)]; 7] = [&rules::WORDS, &play::WORDS, &paper::WORDS, &seasons::WORDS, &crops::WORDS, &maintenance::WORDS, &observatory::WORDS];
+pub static LISTS: [&[(&str, &str)]; 8] = [&rules::WORDS, &play::WORDS, &paper::WORDS, &seasons::WORDS, &crops::WORDS, &maintenance::WORDS, &observatory::WORDS, &drones::WORDS];
 
 /// The English words for a German text, if somebody wrote them down.
 pub fn english(text: &str) -> Option<&'static str> {

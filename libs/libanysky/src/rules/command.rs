@@ -36,6 +36,7 @@ pub enum Command {
     Clear { x: i32, y: i32 },
     Switch { building: u16 },
     Upgrade { building: u16 },
+    UpgradeDrone { building: u16, slot: u8 },
     Study(Topic),
     Trade { good: Good, order: trade::Order },
     Rail { x: i32, y: i32 },
@@ -194,6 +195,7 @@ impl World {
                 b.paused = 0;
                 self.lay_out();
             }
+            Command::UpgradeDrone { building, slot } => self.upgrade_drone(building, slot)?,
             Command::Upgrade { building } => self.upgrade(building)?,
             Command::Study(topic) => self.start_research(topic)?,
             Command::Found(site) => self.found_isle(site)?,

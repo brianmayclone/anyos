@@ -753,12 +753,38 @@ So lässt sich jeder erloschene Kessel wieder anheizen.
 **Energie rechnet mit:** Die Tabelle nennt nur Waren. Kessel, Turbinen und Leitungen kommen dazu,
 bei der Kernkette also auch die Frage, was im Sturm weiterlaufen soll.
 
-**Transport:** Bänder tragen 60 Waren pro Minute, aber nur auf der Insel. Drohnen fliegen auch
-zwischen Inseln, tragen 4 Waren und schaffen bei 100 m Abstand etwa 8 pro Minute. Luftschiffe
+**Transport.** Bänder tragen 60 Waren pro Minute, aber nur auf der Insel. Drohnen fliegen auch
+zwischen Inseln und tragen je nach [Ausbaustufe](#drohnen-im-drohnenturm) 4 bis 10 Waren. Luftschiffe
 übernehmen große Mengen: Ein Frachter schafft bei 500 m Abstand etwa 75 pro Minute (10 m/s, zweimal
 30 s Laden). Ein Zug mit 4 Wagen zu 50 Waren schafft auf einem Rundkurs von 400 m
 etwa 170 pro Minute (8 m/s, 20 s Laden), braucht aber Platz für Gleise. Dampfkarren beliefern die Häuser über Wege. Wie viele Häuser ein
 Lager versorgt, hängt vom Weg ab, wie bei den Marktplätzen in Anno.
+
+#### Drohnen im Drohnenturm
+
+Nach den Signaltechnikern schaltet das Labor die Drohnentürme frei. Jeder neue Turm
+erhält vier Drohnen der Stufe I. Die drei Folgeforschungen auf Seite 3 schalten
+Baupläne für alle Inseln frei. Unter **Drohnenturm → Drohnen ausbauen** wählt man
+das einzelne Fluggerät. Der Knopf **Zur Forschung** führt zum fehlenden Bauplan.
+
+| Stufe | Waren | Flugzeit je Feld | Radius | Inselflug | Kosten je Umbau |
+|---|---:|---:|---:|---:|---|
+| I · Basis | 4 | 110 ms | 9 Felder | 4.800 m | im Turm enthalten |
+| II · Lastgreifer | 6 | 100 ms | 10 Felder | 5.400 m | 180 Kronen, 4 Getriebe, 6 Messing |
+| III · Doppelrotor | 8 | 85 ms | 12 Felder | 6.300 m | 360 Kronen, 4 Röhren, 4 Werkzeug |
+| IV · Fluglotse | 10 | 70 ms | 14 Felder | 7.500 m | 650 Kronen, 2 Radios, 6 Buntmetall |
+
+Die Werte gelten bei ruhigem Wetter ohne Satellit. Der Satellit bringt jeder Stufe
+weitere 5 Felder und 2.700 m. Bei schwachem Sturm verdoppelt sich die Flugzeit.
+Ab mittlerem Sturm startet keine Drohne. Bei einer festen Inselroute bleiben Drohnen
+mit zu wenig Reichweite am Boden. Auf der eigenen Insel können sie weiterhin kurze
+Wege übernehmen, wenn der Turm auf lokale Versorgung eingestellt ist.
+
+Ein Umbau am Boden wirkt sofort. Im Flug bezahlt man den Auftrag beim Vormerken.
+Die Drohne kehrt mit ihrer bisherigen Ladung und Flugzeit zurück und startet danach
+mit der neuen Stufe. Spielstände ab Version 13 speichern Stufe und Auftrag je Drohne.
+Ältere Flotten beginnen auf Stufe I. Das Kranschiff übernimmt die Ausrüstung beim Umzug.
+
 
 ## Technik
 

@@ -17,6 +17,10 @@ impl Session {
         self.heard(act);
         match act {
             Act::Nothing => {}
+            Act::DroneResearch(topic) => {
+                self.open_window(Window::Research);
+                self.page = topic as usize / crate::rules::research::PAGE;
+            }
             Act::Crop(building, action) => { self.run(Command::Crop { building, action }); }
             Act::Repair(building, action) => { self.run(Command::Repair { building, action }); }
             Act::Group(n) => self.group = if self.group == Some(n) { None } else { Some(n) },

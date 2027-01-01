@@ -269,11 +269,13 @@ fn a_ship_keeps_its_name_and_colours() {
 }
 
 #[test]
-fn the_crane_preserves_paid_service_and_tractor_equipment() {
-    for kind in [Kind::TractorYard, Kind::RepairShop] {
+fn the_crane_preserves_paid_equipment() {
+    for kind in [Kind::TractorYard, Kind::RepairShop, Kind::Drones] {
         let mut w = two();
         let n = build(&mut w, kind, 36, 40);
-        if kind == Kind::RepairShop {
+        if kind == Kind::Drones {
+            w.run(Command::UpgradeDrone { building: n, slot: 2 }).unwrap();
+        } else if kind == Kind::RepairShop {
             w.run(Command::Repair { building: n, action: 4 }).unwrap();
             w.run(Command::Repair { building: n, action: 3 }).unwrap();
         } else {
@@ -292,7 +294,10 @@ fn the_crane_preserves_paid_service_and_tractor_equipment() {
             .find(|(x, y)| w.can_build(kind, *x, *y, 0).is_ok()).unwrap();
         w.run(Command::SetDown { ship: 0, x, y, turn: 0 }).unwrap();
         let n = w.field(x, y).building - 1;
-        if kind == Kind::RepairShop {
+        if kind == Kind::Drones {
+            let levels: Vec<_> = w.building(n).unwrap().carts.iter().map(|c| c.drone_level).collect();
+            assert_eq!(levels, [1, 1, 2, 1]);
+        } else if kind == Kind::RepairShop {
             assert!(w.electric_service(n));
             assert_eq!(w.repair_mode(n), 1);
         } else {

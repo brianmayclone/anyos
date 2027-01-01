@@ -334,7 +334,7 @@ fn full(size: [f32; 2]) -> Table {
         w.design(&format!("Messingwerk {i}"), Default::default()).unwrap();
     }
     for class in [Class::Freighter, Class::Crane, Class::Scout, Class::Liner, Class::Crane, Class::Courier, Class::Ferry] {
-        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { attachment: 0, service_mode: 0, electric: false, kind: Kind::TractorYard, level: 1, people: 28, plan: None });
+        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { drone_levels: [1; 4], attachment: 0, service_mode: 0, electric: false, kind: Kind::TractorYard, level: 1, people: 28, plan: None });
         let name = String::from("Wilhelmine von Sturmbö");
         w.ships.push(Some(Ship { class, paint: 7, crest: 1, name, kit, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; libanysky::rules::goods::COUNT], cargo: [1; libanysky::rules::goods::COUNT], level: 0, trips: 0 }));
     }
@@ -422,6 +422,36 @@ fn the_island_tools_and_their_controls_fit_on_the_smallest_screen() {
         }
         t.press(Act::Close);
     }
+}
+
+#[test]
+fn the_tower_opens_the_right_research_page_and_upgrades_one_slot() {
+    use libanysky::rules::{research::Topic, Command};
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    let w = &mut t.s.world;
+    w.anywhere = true;
+    w.stock = [150; libanysky::rules::goods::COUNT];
+    w.run(Command::Build { kind: Kind::Drones, x: 32, y: 24, turn: 0 }).unwrap();
+    let n = w.field(32, 24).building - 1;
+    let known = w.known;
+    w.known &= !(1 << Topic::DroneLift as u32);
+    t.s.chosen = Some(n);
+    t.frame();
+    t.press(Act::Open(Window::Drones(n)));
+    t.press(Act::DroneResearch(Topic::DroneLift));
+    assert_eq!(t.s.window, Some(Window::Research));
+    assert_eq!(t.s.page, 2);
+    assert!(t.s.spots.iter().any(|s| s.1 == Act::Do(Command::Study(Topic::DroneLift))));
+    t.press(Act::Close);
+    t.s.world.known = known;
+    t.s.chosen = Some(n);
+    t.frame();
+    t.press(Act::Open(Window::Drones(n)));
+    all_inside(&t, size, "drone upgrades");
+    t.press(Act::Do(Command::UpgradeDrone { building: n, slot: 1 }));
+    let levels: Vec<_> = t.s.world.building(n).unwrap().carts.iter().map(|c| c.drone_level).collect();
+    assert_eq!(levels, [1, 2, 1, 1]);
 }
 
 #[test]
