@@ -154,7 +154,12 @@ fn buttons(win: &ui::Window, height: u32, texts: [&str; 2]) -> [ui::Button; 2] {
 }
 
 /// How cells with the rule look, in a small field.
-fn sample(canvas: &ui::Canvas, when: &When, look: &Look) {
+fn sample(canvas: &ui::Canvas, (width, height): (u32, u32), when: &When, look: &Look) {
+    // As fine as the display, so that the digits are not enlarged
+    let scale = ui::theme::get_scale_factor().max(100);
+    let fine = |points: u32| points * scale / 100;
+    canvas.set_size(width, height);
+    canvas.set_pixel_size(fine(width), fine(height));
     let (tc, w, h) = (ui::theme::colors(), canvas.get_stride(), canvas.get_height());
     let opaque = |c: u32| 0xFF00_0000 | c;
     canvas.clear(look.fill.map_or(tc.editor_bg, |c| opaque(c.rgb)));
@@ -165,14 +170,14 @@ fn sample(canvas: &ui::Canvas, when: &When, look: &Look) {
                 canvas.fill_rect((n as u32 * part) as i32, 0, part + 1, h, opaque(colour.rgb));
             }
         }
-        When::Bar { colour, .. } => canvas.fill_rect(0, 3, w * 2 / 3, h - 6, opaque(colour.rgb)),
+        When::Bar { colour, .. } => canvas.fill_rect(0, fine(3) as i32, w * 2 / 3, h - 2 * fine(3), opaque(colour.rgb)),
         _ => {
             let bold = look.bold.unwrap_or(false) as u16;
             // As the cells show it: black on a bright filling
             let bright = look.fill.is_some_and(|c| libsheetview::frame::brightness(c.rgb) > 140);
             let usual = if bright { 0xFF1A_1A1A } else { tc.text };
-            let (width, _) = ui::measure_text("123", bold, 13);
-            canvas.draw_text((w.saturating_sub(width) / 2) as i32, h as i32 / 2 - 8, look.colour.map_or(usual, |c| opaque(c.rgb)), bold as u32, 13, "123");
+            let (width, _) = ui::measure_text("123", bold, fine(13) as u16);
+            canvas.draw_text((w.saturating_sub(width) / 2) as i32, h as i32 / 2 - fine(8) as i32, look.colour.map_or(usual, |c| opaque(c.rgb)), bold as u32, fine(13) as u16, "123");
         }
     }
 }
@@ -201,8 +206,7 @@ fn list() {
         let y = place as i32 * ROW;
         let canvas = ui::Canvas::new(48, 30);
         canvas.set_position(0, y + 7);
-        canvas.set_size(48, 30);
-        sample(&canvas, &rule.when, &rule.look);
+        sample(&canvas, (48, 30), &rule.when, &rule.look);
         rows.add(&canvas);
         label(&describe(&rule.when), 13, tc.text, [60, y + 4, INNER as i32 - 152], &rows);
         label(&names(&rule.areas), 12, tc.text_secondary, [60, y + 24, INNER as i32 - 152], &rows);
@@ -259,9 +263,8 @@ impl Choice {
             rings.push(ring);
             let canvas = ui::Canvas::new(56, 30);
             canvas.set_position(x + 2, y + 2);
-            canvas.set_size(56, 30);
             canvas.set_interactive(true);
-            sample(&canvas, when, look);
+            sample(&canvas, (56, 30), when, look);
             to.add(&canvas);
             fields.push(canvas);
         }

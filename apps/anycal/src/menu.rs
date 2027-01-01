@@ -58,6 +58,12 @@ fn keys(combination: &str) -> String {
     combination.split('+').map(t).collect::<Vec<_>>().join("+")
 }
 
+/// In other languages the kinds are short, such as "Lines", which says too little here.
+fn chart(kind: &str) -> String {
+    let name = t(kind);
+    if name == kind { name.into() } else { alloc::format!("{}: {name}", t("Chart")) }
+}
+
 pub fn build() -> MenuBarBuilder {
     let bar = MenuBarBuilder::new()
         .menu(t("File"))
@@ -105,7 +111,7 @@ pub fn build() -> MenuBarBuilder {
         .item(ADD_SHEET, t("New Sheet"), 0)
         .end_menu()
         .menu(t("Insert"));
-    let bar = charts::KINDS.iter().enumerate().fold(bar, |bar, (n, kind)| bar.item(CHART + n as u32, t(kind.1), 0));
+    let bar = charts::KINDS.iter().enumerate().fold(bar, |bar, (n, kind)| bar.item(CHART + n as u32, &chart(kind.1), 0));
     bar.separator()
         .item(PICTURE, t("Picture…"), 0)
         .end_menu()
