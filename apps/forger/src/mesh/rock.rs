@@ -17,8 +17,12 @@ const WIDE: usize = CHUNK_X + 1;
 const WORN: f32 = 0.85;
 /// No wall is quite flat: this far to every side.
 const ROUGH: f32 = 0.16;
-/// Nobody gets closer to a wall, so eyes never get behind it.
+/// How far a corner goes into the rock, and how far into the air: an eye comes
+/// as close as 0.3 to a wall and 0.18 to a ceiling, and nothing nearer to it
+/// than `post::NEAR` is drawn.
 const MOST: f32 = 0.28;
+const OUT: f32 = 0.12;
+const DOWN: f32 = 0.03;
 /// The land above is drawn by `ground`, this much below it caves begin.
 const COVER: i32 = 3;
 
@@ -60,6 +64,12 @@ fn bend(full: u8) -> Bend {
     }
     let out = if dot(out, out) > 0.01 { normalize(out) } else { [0.0; 3] };
     (scale(sum, WORN / f32::max(many, 1.0)), out)
+}
+
+/// A way along an axis within its limits. `out` is where the air is.
+fn kept(axis: usize, out: f32, way: f32) -> f32 {
+    let free = |sign: f32| if out * sign < -0.2 { MOST } else if axis == 1 && sign < 0.0 { DOWN } else { OUT };
+    way.clamp(-free(-1.0), free(1.0))
 }
 
 /// What four cells of one height are.
@@ -112,7 +122,7 @@ impl Rock {
                 // Level floors stay, somebody walks on them.
                 if way != [0.0; 3] || out[1] < 0.9 {
                     let own = hash(x, y, z);
-                    way = core::array::from_fn(|k| (way[k] + (unit(own, k as u32 * 8) - 0.5) * 2.0 * ROUGH).clamp(-MOST, MOST));
+                    way = core::array::from_fn(|k| kept(k, out[k], way[k] + (unit(own, k as u32 * 8) - 0.5) * 2.0 * ROUGH));
                 }
                 if low.small || upper.small {
                     way[1] = 0.0;
@@ -187,8 +197,6 @@ fn rock_bends_by_what_lies_around() {
     let (out, nook) = (bend(0b0000_0001), bend(0b1111_1110));
     assert!(out.0 == nook.0 && out.0.iter().all(|v| (*v + WORN / 3.0).abs() < 1e-5));
     assert!(dot(out.1, nook.1) < -0.99);
-    // Never as far as somebody keeps away from a wall.
-    assert!((0..=255).all(|i| bend(i).0.iter().all(|v| v.abs() < MOST + 0.01)));
 }
 
 #[test]
@@ -268,4 +276,66 @@ fn rock_beside_a_tunnel_stays_hewn() {
             assert!(rock.as_ref().and_then(|r| r.corner(at)).is_none(), "{at:?}");
         }
     }
+}
+
+#[test]
+fn no_eye_gets_behind_worn_rock() {
+    let mut world = World::with_land(42, 9);
+    world.ensure_chunks_around(8, 8, 3);
+    // Of a player: half the width, the height, and the eyes.
+    let (half, tall, eyes) = (0.3, 1.8, 1.62);
+    let (mut places, mut close) = (0, f32::MAX);
+    for (cx, cz) in (0..25).map(|i| (i % 5 - 2, i / 5 - 2)) {
+        let mesh = super::build_chunk_mesh(&world, cx, cz);
+        let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * N];
+        let mut near: alloc::collections::BTreeMap<[i32; 3], Vec<[V3; 3]>> = Default::default();
+        let high = world.chunks.get(&(cx, cz)).unwrap().max_y + 1;
+        let Some(rock) = Rock::new(&world, &Cells::new(&world, cx, cz, high), cx, cz, high) else { continue };
+        let fine = |p: V3| p.map(|v| floor(v * 1000.0 + 0.5));
+        let ends: alloc::collections::BTreeSet<[i32; 3]> = (0..rock.corners.len()).filter(|i| rock.corners[*i] > 0).map(|i| {
+            let at = [cx * 16 + (i % WIDE) as i32, (i / WIDE / WIDE) as i32, cz * 16 + (i / WIDE % WIDE) as i32];
+            fine(add(at.map(|v| v as f32), rock.corner(at).unwrap().0))
+        }).collect();
+        // Only worn rock, not what hangs from it.
+        for t in solid.chunks_exact(3 * N).filter(|t| t[3] < 0.0 && t[9] == 0.0) {
+            let p: [V3; 3] = core::array::from_fn(|i| [t[i * N], t[i * N + 1], t[i * N + 2]]);
+            if !p.iter().any(|p| ends.contains(&fine(*p))) {
+                continue;
+            }
+            near.entry(core::array::from_fn(|k| floor((p[0][k] + p[1][k] + p[2][k]) / 3.0))).or_default().push(p);
+        }
+        let free = |at: V3| {
+            let (low, high) = ([at[0] - half + 0.001, at[1] + 0.001, at[2] - half + 0.001].map(floor), [at[0] + half - 0.001, at[1] + tall - 0.001, at[2] + half - 0.001].map(floor));
+            (low[0]..=high[0]).all(|x| (low[1]..=high[1]).all(|y| (low[2]..=high[2]).all(|z| world.get_block(x, y, z) == block::AIR)))
+        };
+        for (x, y, z) in (1..15).flat_map(|x| (12..50).flat_map(move |y| (1..15).map(move |z| (cx * 16 + x, y, cz * 16 + z)))) {
+            if world.get_block(x, y, z) != block::AIR || !(0..27).any(|i| near.contains_key(&[x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1])) {
+                continue;
+            }
+            // Against each wall and in each nook, on the floor and at the ceiling.
+            for (a, b, c) in (0..18).map(|i| ([half, 0.5, 1.0 - half][i % 3], [half, 0.5, 1.0 - half][i / 3 % 3], [0.0, 2.0 - tall][i / 9])) {
+                let foot = [x as f32 + a, y as f32 - 1.0 + c, z as f32 + b];
+                if !free(foot) {
+                    continue;
+                }
+                places += 1;
+                let eye = add(foot, [0.0, eyes, 0.0]);
+                let middle = [x, y, z].map(|v| v as f32 + 0.5);
+                for t in (0..27).filter_map(|i| near.get(&[x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1])).flatten() {
+                    // On a ray to the middle of the cell or close to the eye.
+                    let n = normalize(cross(sub(t[1], t[0]), sub(t[2], t[0])));
+                    let on = |p: V3| (0..3).all(|i| dot(cross(sub(t[(i + 1) % 3], t[i]), sub(p, t[i])), n) >= -1e-4);
+                    let (from, to) = (dot(sub(eye, t[0]), n), dot(sub(middle, t[0]), n));
+                    if from * to < 0.0 {
+                        let hit = add(eye, scale(sub(middle, eye), from / (from - to)));
+                        assert!(!on(hit), "behind {t:?} at {eye:?}");
+                    }
+                    if on(sub(eye, scale(n, from))) {
+                        close = close.min(from.abs());
+                    }
+                }
+            }
+        }
+    }
+    assert!(places > 1000 && close > 0.12, "{places} places, {close}");
 }
