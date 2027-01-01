@@ -157,6 +157,8 @@ pub fn deep_colours(picture: &str) -> String {
         .replace("uniform float uClock;", "uniform float uClock;\nuniform float uDeep;")
         .replace("* 0.35 + texture2D(uWide, vUv).rgb * 0.45;", "* (0.35 - 0.08 * uDeep) + texture2D(uWide, vUv).rgb * (0.45 - 0.25 * uDeep);")
         .replace("    float grey = dot(color, vec3(0.299, 0.587, 0.114));", "    color = mix(color, color * color * (3.0 - 2.0 * color), 0.55 * uDeep);
+    // Painted green is louder than any meadow.
+    color += vec3(0.24, -0.20, 0.06) * max(color.g - max(color.r, color.b), 0.0) * uDeep;
     float grey = dot(color, vec3(0.299, 0.587, 0.114));")
 }
 

@@ -126,7 +126,7 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     let hot = splendour::hot_air(rich::FS_PICTURE);
     assert!(hot.contains("uniform vec2 uHot;") && hot.contains("look += vec2(sin"));
     let deep = splendour::deep_colours(&hot);
-    assert_eq!(deep.matches("uDeep").count(), 4);
+    assert_eq!(deep.matches("uDeep").count(), 5);
 }
 
 /// Drivers refuse a second variable of the same name, the compiler of anyOS
