@@ -38,7 +38,8 @@ impl<'a> Links<'a> {
         let new = if link.external {
             to.relate_external(&self.part, &link.uri, &link.target)
         } else {
-            if !package.has(&link.target) || !used.insert(link.target.clone()) {
+            // A picture leads nowhere else, so sheets may share it as they did before.
+            if !package.has(&link.target) || !used.insert(link.target.clone()) && link.kind != "image" {
                 return Ok(None);
             }
             to.keep(package, &link.target)?;

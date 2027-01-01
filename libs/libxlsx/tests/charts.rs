@@ -193,3 +193,51 @@ fn damaged(bytes: &[u8], mut seed: u32) {
         }
     }
 }
+
+/// The same picture file on two sheets, as Excel writes a logo. New charts beside it may not
+/// take it away from one of them.
+#[test]
+fn a_shared_picture_stays_on_both_sheets() {
+    let mut book = charts();
+    let id = book.sheets()[0].id();
+    let other = book.add_sheet("Zwei").unwrap();
+    let all = core::mem::take(&mut book.sheet_mut(id).unwrap().charts);
+    let (bytes, _) = write(&book, File::Xlsx).unwrap();
+    let old = libopc::Package::open(bytes, &libopc::Limits::default()).unwrap();
+    let mut to = libopc::Builder::opc();
+    to.relate("", "officeDocument", &old.related("", "officeDocument").unwrap().unwrap());
+    for name in old.names().filter(|name| !name.ends_with(".rels") && *name != "[Content_Types].xml" && !name.ends_with('/')) {
+        let mut bytes = old.read(name).unwrap();
+        let number = name.strip_prefix("xl/worksheets/sheet").and_then(|n| n.strip_suffix(".xml"));
+        for link in old.relationships(name).unwrap() {
+            assert_eq!(to.relate(name, &link.kind, &link.target), link.id);
+        }
+        if let Some(number) = number {
+            let drawing = format!("xl/drawings/drawing{number}.xml");
+            let link = to.relate(name, "drawing", &drawing);
+            let xml = String::from_utf8(bytes).unwrap();
+            bytes = xml.replace("</worksheet>", &format!("<drawing xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"{link}\"/></worksheet>")).into_bytes();
+            let image = to.relate(&drawing, "image", "xl/media/image1.png");
+            to.add(&drawing, "application/vnd.openxmlformats-officedocument.drawing+xml", LOGO.replace("LINK", &image).into_bytes());
+        }
+        to.add(name, old.content_type(name).unwrap(), bytes);
+    }
+    to.add("xl/media/image1.png", "image/png", b"\x89PNG logo".to_vec());
+    let mut book = read(&to.finish().unwrap()).unwrap().book;
+    for id in [id, other] {
+        book.sheet_mut(id).unwrap().charts.push(all[0].clone());
+    }
+    let (bytes, losses) = write(&book, File::Xlsx).unwrap();
+    assert_eq!(losses, []);
+    let new = libopc::Package::open(bytes, &libopc::Limits::default()).unwrap();
+    let drawings: Vec<_> = new.names().filter(|name| name.contains("drawing") && !name.contains("rels")).collect();
+    assert_eq!(drawings.len(), 2);
+    for name in drawings {
+        let links = new.relationships(name).unwrap();
+        let image = links.iter().find(|link| link.kind == "image").unwrap();
+        assert_eq!(new.read(&image.target).unwrap(), b"\x89PNG logo");
+        assert!(String::from_utf8(new.read(name).unwrap()).unwrap().contains(&format!("r:embed=\"{}\"", image.id)));
+    }
+}
+
+const LOGO: &str = r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="LINK"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>"#;
