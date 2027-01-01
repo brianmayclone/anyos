@@ -241,6 +241,15 @@ simulierten Tastendrücke in Surf und anschließendes Kopieren und Einfügen
 in Firefox ESR ergaben die vollständige Adresse. Einfluss des Eingabehelfers
 offen. Bei einem dritten Versuch nach dem Download kam die vollständige Adresse an [#2925](https://github.com/brianmayclone/anyos/issues/2925).
 
+Die [separate Eingabeprobe](../tests/compat/firefox_address.py) auf
+`5647ae911dbe` mit Firefox ESR 140.12.0esr und UID 1000 ergab offline
+in zwei Läufen je dreimal dieselben 38 Bytes. Bei 50 ms Haltedauer betrug die Pause einmal
+70 ms pro Zeichen und einmal 70 ms pro beteiligter Taste. Beim dritten
+Durchgang mit 70 ms pro Zeichen entstanden zusätzlich Bildschirmbilder
+nach dem vierten und achten Sendebefehl. Die Probe vergleicht den in
+Notepad gespeicherten Text nach dem Abschalten. Die gleichzeitigen
+Arbeiten in Finder und Store fehlen in diesem Versuch.
+
 Beim parallelen Schreiben dauerte es vom Start des Activity Monitor bis
 zum ersten Fenster rund 31 Sekunden. Im Gast wurden 4,3 von 5,9 GiB RAM
 belegt. Die IO-Wartezeit des Hosts war gleichzeitig hoch. Aus diesem
