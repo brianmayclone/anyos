@@ -166,7 +166,10 @@ typedef struct {
 typedef struct {
     WxeAddress64 pc, ret, frame, stack, store;
     Function *function;
+    U64 parameters[4];
+    U32 far, walking; // Virtual: set by the first call
 } WxeFrame64;
+_Static_assert(offsetof(WxeFrame64, walking) == 124, "STACKFRAME64");
 
 EXPORT int StackWalk64(U32 machine, U64 process, U64 thread, WxeFrame64 *frame,
                        Context *ctx, void *read, void *table, void *module, void *translate) {
@@ -185,6 +188,16 @@ EXPORT int StackWalk64(U32 machine, U64 process, U64 thread, WxeFrame64 *frame,
     next.reg[5] = frame->frame.offset;
     Image image;
     Landing land;
+    // The first call describes the frame it was given. Each further one goes
+    // to its caller.
+    if (!frame->walking) {
+        frame->walking = 1;
+        frame->function = SymFunctionTableAccess64(process, next.rip);
+        frame->ret.mode = 3;
+        frame->ret.offset = unwind_image(next.rip, &image) &&
+            unwind(&image, next.rip, frame->function, &next, &land, NULL) ? next.rip : 0;
+        return 1;
+    }
     if (!unwind_image(next.rip, &image) ||
         !unwind(&image, next.rip, lookup(&image, next.rip), &next, &land, NULL) ||
         !next.rip || next.reg[4] <= frame->stack.offset)

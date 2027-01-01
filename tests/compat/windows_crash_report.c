@@ -2,7 +2,7 @@
 // What a crash reporter does with dbghelp.dll: a dump, names and the frames of
 // the stack. Beside a dbghelp.dll of Microsoft it also tests the functions of
 // kernel32.dll and msvcrt.dll that one needs. Status 0 is success.
-// Our own dbghelp.dll gives 9: no dump and no frames in 64 bit yet, see #3123.
+// Our own dbghelp.dll gives 1: it writes no dump in 64 bit yet, see #3123.
 // Built by build-pe-crash-report.sh.
 typedef unsigned U; typedef unsigned short W; typedef unsigned long long Q; typedef void *P;
 #define API __declspec(dllimport)
