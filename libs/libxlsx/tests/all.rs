@@ -134,6 +134,7 @@ fn full() -> Workbook {
     sheet.selected = area("C5:D6");
     book.sheet_mut(hidden).unwrap().hidden = true;
     book.from_1904 = true;
+    book.as_shown = true;
     book.repeats = Some(libsheet::workbook::Repeats { most: 50, change: 0.0001 });
     book.active = 1;
     book.loaded(false);
@@ -164,7 +165,7 @@ fn same(one: &Workbook, other: &Workbook) {
         assert_eq!(a.len(), b.len());
     }
     assert_eq!(format!("{:?}", one.names), format!("{:?}", other.names));
-    assert_eq!(one.repeats, other.repeats);
+    assert_eq!((one.repeats, one.as_shown), (other.repeats, other.as_shown));
     assert_eq!((one.from_1904, one.active), (other.from_1904, other.active));
 }
 

@@ -103,6 +103,7 @@ fn outline(xml: &str, book: &mut Workbook, losses: &mut Losses) -> Result<Vec<Sh
         match tag.key() {
             ("office", "document-content" | "body" | "spreadsheet") => {}
             ("table", "calculation-settings") => {
+                book.as_shown = tag.attr("table", "precision-as-shown") == Some("true");
                 let outside = reader.depth() - 1;
                 while reader.depth() > outside {
                     if let Event::Start(tag) = reader.next()? {

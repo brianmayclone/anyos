@@ -35,6 +35,12 @@ impl State {
 }
 
 impl Cell {
+    /// Leaves only the digits that its format shows.
+    pub(crate) fn round(&mut self, styles: &crate::style::Styles) {
+        if let Value::Number(number) = &mut self.value {
+            *number = libnumfmt::as_shown(*number, &styles.get(self.style).format);
+        }
+    }
     /// The result comes from the file or from before the last changes, because this program
     /// cannot calculate the formula.
     pub fn is_old(&self) -> bool {

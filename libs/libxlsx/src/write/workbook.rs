@@ -170,6 +170,9 @@ fn outline(book: &Workbook, sheets: &[String], caches: &[(u32, String)], macros:
     names(&mut out, book);
     out.start("calcPr");
     out.attr("calcId", "191029");
+    if book.as_shown {
+        out.attr("fullPrecision", "0");
+    }
     if let Some(repeats) = book.repeats {
         out.attr("iterate", "1");
         out.attr("iterateCount", &repeats.most.to_string());

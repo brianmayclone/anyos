@@ -77,6 +77,8 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
             _ if !begun => return Err(Error::NotAWorkbook),
             0x0A => break,
             0x2F => return Err(Error::Encrypted),
+            // 1 is the usual full precision
+            0x0E => book.as_shown = data.u16()? == 0,
             0x22 => book.from_1904 = data.u16()? == 1,
             0x3D => {
                 data.skip(10)?;

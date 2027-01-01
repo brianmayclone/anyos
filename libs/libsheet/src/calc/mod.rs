@@ -188,6 +188,19 @@ impl Workbook {
         }
     }
 
+    /// Numbers that were typed lose the digits that nobody sees, if the workbook wants that.
+    pub(crate) fn round_typed(&mut self) {
+        if !self.as_shown {
+            return;
+        }
+        for sheet in &mut self.sheets {
+            let typed: Vec<At> = sheet.cells(Area::all()).filter(|c| c.1.formula.is_none() && matches!(c.1.value, Value::Number(_))).map(|c| c.0).collect();
+            for at in typed {
+                sheet.cell_mut(at).round(&self.styles);
+            }
+        }
+    }
+
     /// Whether a cell has a result that the steps of another program could have given.
     fn has_result(&self, place: Place) -> bool {
         self.sheet(place.0).is_some_and(|s| !matches!(s.value(place.1), Value::Empty | Value::Error(Error::Circle)))
@@ -209,7 +222,8 @@ impl Workbook {
 
     /// Returns how many cells are right now.
     fn store(&mut self, place: Place, result: Arg) -> usize {
-        let Some(sheet) = self.sheet_mut(place.0) else { return 0 };
+        let (styles, as_shown) = (&self.styles, self.as_shown);
+        let Some(sheet) = self.sheets.iter_mut().find(|s| s.id() == place.0) else { return 0 };
         let Some(cell) = sheet.existing(place.1) else { return 0 };
         let area = cell.formula.as_ref().and_then(|f| f.array).unwrap_or(Area::cell(place.1));
         // An empty cell that a formula shows is a zero
@@ -223,6 +237,9 @@ impl Workbook {
             };
             let cell = sheet.cell_mut(at);
             cell.value = shown(value);
+            if as_shown {
+                cell.round(styles);
+            }
             done += cell.state.is_due() as usize;
             cell.state = State::Right;
         }

@@ -95,6 +95,9 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     for (name, value) in [("case-sensitive", "false"), ("automatic-find-labels", "false"), ("use-regular-expressions", "false"), ("use-wildcards", "true")] {
         body.attr(&format!("table:{name}"), value);
     }
+    if book.as_shown {
+        body.attr("table:precision-as-shown", "true");
+    }
     if book.from_1904 {
         body.empty("table:null-date", &[("table:date-value", "1904-01-01")]);
     }

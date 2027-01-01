@@ -82,6 +82,10 @@ changes. anyCal does not repeat them: they keep their last result, with the same
 change. Saving keeps the setting, and Excel calculates an XLSX file again when it opens it. In all
 other workbooks such a formula shows `#REF!`.
 
+A workbook can ask to calculate with the numbers as they are shown. Then anyCal rounds results and
+typed numbers to the digits of their format, also when the format changes. Dates and numbers
+without a fixed count of digits are not rounded.
+
 ## Not there yet
 
 - Pivot tables with filters, groups of dates, calculated fields or another order cannot be changed.

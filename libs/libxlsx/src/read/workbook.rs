@@ -113,10 +113,13 @@ fn outline(xml: &str, book: &mut Workbook) -> Result<(Vec<Entry>, Vec<Defined>),
                     book.kept.push(keep(own::CODE_NAME, name));
                 }
             }
-            ("x", "calcPr") if flag(&tag, "iterate", false) => {
-                let usual = Repeats::default();
-                let change = finite(&tag, "iterateDelta").filter(|c| *c >= 0.0).unwrap_or(usual.change);
-                book.repeats = Some(Repeats { most: number(&tag, "iterateCount").unwrap_or(usual.most), change });
+            ("x", "calcPr") => {
+                book.as_shown = !flag(&tag, "fullPrecision", true);
+                if flag(&tag, "iterate", false) {
+                    let usual = Repeats::default();
+                    let change = finite(&tag, "iterateDelta").filter(|c| *c >= 0.0).unwrap_or(usual.change);
+                    book.repeats = Some(Repeats { most: number(&tag, "iterateCount").unwrap_or(usual.most), change });
+                }
             }
             ("x", "workbookView") if sheets.is_empty() => book.active = number(&tag, "activeTab").unwrap_or(0),
             ("x", "workbookProtection") => {
