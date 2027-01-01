@@ -826,7 +826,7 @@ pub(super) fn linux_job_status(event: u32) -> u32 {
     if event == crate::task::scheduler::LINUX_CONTINUED { event } else { event << 8 | 0x7f }
 }
 
-/// waitid(P_ALL/P_PID/P_PGID, WEXITED). WNOWAIT observes an exit while leaving
+/// waitid(P_ALL/P_PID/P_PGID/P_PIDFD, WEXITED). WNOWAIT observes an exit while leaving
 /// both the status and SIGCHLD available to a subsequent reaper.
 pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) -> u64 {
     use crate::task::scheduler::{self, LinuxChildStatus};
@@ -844,9 +844,17 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
         return linux_err(EFAULT);
     }
     use scheduler::LinuxChildren;
+    let mut fd_nonblock = false;
     let target = match (kind, id as i32) {
         (0, _) => Some(LinuxChildren::Any),
         (1, id @ 1..) => LinuxChildren::from_pid(id),
+        (3, fd @ 0..) => match event::pidfd_wait(fd as u32) {
+            Ok((child, nonblock)) => {
+                fd_nonblock = nonblock;
+                Some(child)
+            }
+            Err(errno) => return linux_err(errno),
+        },
         (2, 0) => LinuxChildren::from_pid(0),
         (2, id @ 1..) => scheduler::linux_group_native(id as u32).map(LinuxChildren::Group),
         _ => return linux_err(EINVAL),
@@ -858,9 +866,11 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
     let mut info = [0u8; 128];
     let mut used = (0, 0);
     let changes = scheduler::LinuxChanges::from_options(opts, opts & WEXITED != 0);
-    let (reason, pid, uid, value) = match scheduler::linux_wait_child(target, changes, opts & WNOHANG != 0, keep) {
+    let nohang = opts & WNOHANG != 0;
+    let (reason, pid, uid, value) = match scheduler::linux_wait_child(target, changes, nohang || fd_nonblock, keep) {
         LinuxChildStatus::Missing => return linux_err(ECHILD),
         LinuxChildStatus::Interrupted => return linux_err(ERESTARTSYS),
+        LinuxChildStatus::Running if !nohang => return linux_err(EAGAIN),
         LinuxChildStatus::Running => (0, 0, 0, 0),
         LinuxChildStatus::Exited { pid, uid, code, ticks } => {
             used = ticks;

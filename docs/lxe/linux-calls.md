@@ -58,8 +58,11 @@ LXE currently treats a clone sharing memory without `CLONE_THREAD` or
 `poll` and `epoll` report readability once the process exits and a hangup
 after its status is consumed. They use the existing periodic readiness
 check. Observing an exit leaves the status available for `waitpid`.
-See `tests/compat/linux_pidfd_open.c`. Creating a descriptor through
-`clone3` and waiting with `waitid(P_PIDFD)` are still unsupported.
+`waitid(P_PIDFD)` selects a child by its stable process or thread identity.
+With `PIDFD_NONBLOCK`, a live child without a reportable event yields
+`EAGAIN` unless the caller requested `WNOHANG`. See
+`tests/compat/linux_pidfd_open.c` and `tests/compat/linux_pidwait.c`.
+Creating a descriptor through `clone3` remains unsupported.
 
 ## Opening files
 

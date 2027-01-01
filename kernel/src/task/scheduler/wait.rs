@@ -249,6 +249,7 @@ pub(crate) enum LinuxChildren {
     Any,
     Process(u32),
     Group(u32),
+    PidFd(super::pidfd::Target),
 }
 
 impl LinuxChildren {
@@ -291,6 +292,7 @@ pub(crate) fn linux_wait_child(
                 let t = &sched.threads[i];
                 let wanted = match target {
                     LinuxChildren::Any => true,
+                    LinuxChildren::PidFd(handle) => handle.matches_child(t),
                     LinuxChildren::Process(tid) => tid == t.tid,
                     LinuxChildren::Group(pgid) => pgid == t.linux_job.pgid,
                 };
@@ -307,6 +309,14 @@ pub(crate) fn linux_wait_child(
                 }
                 if t.state == ThreadState::Terminated {
                     let Some(code) = t.exit_code.filter(|_| changes.exited) else { continue };
+                    // A leader can exit while a worker is still running.
+                    // Keep the status until the process pidfd becomes readable.
+                    if let LinuxChildren::PidFd(handle) = target {
+                        if matches!(handle.observe(sched), super::pidfd::State::Live) {
+                            found = true;
+                            continue;
+                        }
+                    }
                     let pid = t.tid;
                     let uid = sched.threads[me]
                         .linux_identity

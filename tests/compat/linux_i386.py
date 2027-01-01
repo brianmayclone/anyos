@@ -19,7 +19,8 @@ def prepare(root, opt, glibc):
                    check=True)
     for bits in (32, 64):
         for source, prefix in (("ppoll", "pp"), ("ifconf", "if"), ("splice", "sp"),
-                               ("beneath", "bn"), ("ioprio", "iop"), ("ip_options", "ipo")):
+                               ("beneath", "bn"), ("ioprio", "iop"), ("pidwait", "pw"),
+                               ("ip_options", "ipo")):
             subprocess.run(["cc", f"-m{bits}", "-O2", "-ffreestanding", "-fno-stack-protector",
                             "-fno-pie", "-no-pie", "-fomit-frame-pointer", "-mstackrealign",
                             "-nostdlib", "-static", HERE / f"linux_{source}.c", "-o", opt / f"{prefix}{bits}"],
@@ -115,6 +116,10 @@ def main():
             check(b"LXE_IOPRIO_OK" in guest.command(f"lxe run --user /opt/iop{bits}"),
                   f"{bits}-bit I/O priority query failed")
         print("PASS default process I/O priority, missing PID and invalid selector")
+        for bits in (32, 64):
+            check(b"LXE_PIDWAIT_OK" in guest.command(f"lxe run --user /opt/pw{bits}"),
+                  f"{bits}-bit waitid via process descriptors failed")
+        print("PASS pidfd waits, child selection, nonblocking status and reaping")
         if args.glibc:
             for program in ("dup32", "dup64"):
                 check(b"LXE_DUP_OK" in guest.command("lxe run --user /opt/" + program),

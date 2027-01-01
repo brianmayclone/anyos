@@ -3,6 +3,7 @@
 use super::{priority::translate_pid, Scheduler, SCHEDULER};
 use crate::task::thread::{Thread, ThreadState};
 
+#[derive(Clone, Copy)]
 pub(crate) struct Target {
     tid: u32,
     serial: u64,
@@ -59,12 +60,22 @@ fn has_status(t: &Thread) -> bool {
 }
 
 impl Target {
+    /// Compare under the scheduler lock on every wait, including after wakeup.
+    /// A process survives exec by a worker, an individual thread does not.
+    pub(super) fn matches_child(&self, t: &Thread) -> bool {
+        if self.thread_only {
+            t.task_serial == self.serial
+        } else {
+            t.process_serial == self.serial
+        }
+    }
+
     pub(crate) fn state(&self) -> State {
         let guard = SCHEDULER.lock();
         guard.as_ref().map_or(State::Reaped, |s| self.observe(s))
     }
 
-    fn observe(&self, sched: &Scheduler) -> State {
+    pub(super) fn observe(&self, sched: &Scheduler) -> State {
         let task = sched.find_idx(self.tid).map(|i| &sched.threads[i]);
         if self.thread_only {
             return match task.filter(|t| t.task_serial == self.serial) {
@@ -158,6 +169,9 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         "recycled TID",
     );
 
+    ctx.expect_true(!process.matches_child(&sched.threads[a]), "wait rejects reused PID");
+    ctx.expect_true(!thread.matches_child(&sched.threads[a]), "wait rejects reused TID");
+
     // Independent process: a live worker execs while the old leader retires.
     let mut old = make(ThreadState::Blocked, 0, 0);
     let group = Target {
@@ -176,6 +190,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     let active = sched.threads.len();
     sched.threads.push(replacement);
     sched.threads[active].pd_shared = false;
+    ctx.expect_true(group.matches_child(&sched.threads[active]), "wait follows exec");
     ctx.expect_true(matches!(group.observe(&sched), State::Live), "worker exec");
     sched.threads[active].state.set(ThreadState::Terminated);
     sched.threads[active].exit_code = Some(0);

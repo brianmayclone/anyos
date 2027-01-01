@@ -128,7 +128,7 @@ program ends by `SIGSEGV`.
 LXE currently coalesces repeated pending instances of signal 32 in each
 queue. Delivery of signals 33 through 64 remains unsupported.
 
-`waitid` accepts `P_PID` or `P_ALL` with `WEXITED`. A monitoring thread
+`waitid` accepts `P_PID`, `P_PGID`, `P_PIDFD` or `P_ALL` with `WEXITED`. A monitoring thread
 can inspect a sibling thread's child with `WNOWAIT` and leave the status
 for a later `waitpid` or `waitid`. With `WNOHANG`, a live child yields
 a zeroed result. The guest regression checks both cases and verifies
