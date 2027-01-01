@@ -63,6 +63,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Saving a PDF file appends your changes, so the rest of the file stays as it was. anyPage warns before you change a signed file. (#3093)
 - A double click on DOCX, DOC, ODT, RTF, Pages and PDF files opens anyPage. Settings can choose another program. (#3108)
 
+### anyPresenter
+
+- anyPresenter is new: a program that makes and shows presentations, with six templates, text, shapes, pictures, notes and guides that line things up. The show fills the display and follows keys and mouse. (#3215)
+- It opens and saves PPTX files. What a file would lose is named before saving. Slides can be printed and saved as PDF. After a crash, it offers the changes that were not saved yet. (#3215)
+
 ### Colors
 
 - Color fields and the window with colors can be used with the keyboard: Tab, arrow keys, Space and Enter. (#3094)

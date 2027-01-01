@@ -1,0 +1,25 @@
+[package]
+name = "anypresenter"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib", features = ["mmap_heap"] }
+dynlink = { path = "../../libs/dynlink" }
+libanyui_client = { path = "../../libs/libanyui_client" }
+libdocument = { path = "../../libs/libdocument" }
+libinspector = { path = "../../libs/libinspector" }
+libpages = { path = "../../libs/libpages" }
+libpdfraster = { path = "../../libs/libpdfraster" }
+libpdfwrite = { path = "../../libs/libpdfwrite" }
+libpptx = { path = "../../libs/libpptx" }
+libprint = { path = "../../libs/libprint" }
+libslides = { path = "../../libs/libslides" }
+libtypeset = { path = "../../libs/libtypeset", features = ["decode", "slides"] }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

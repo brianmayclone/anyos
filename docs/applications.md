@@ -14,7 +14,7 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 |---|---|
 | **System** | Installer, Keyboard, Runner, Settings, Updater, App Store, FTP Settings, VNC Settings |
 | **Utilities** | Activity Monitor, Calculator, Clipboard Manager, Clock, Font Viewer, Icon Browser, Notifications, Web Manager |
-| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), [anyCal](anycal.md), Notepad, [anyPage](anypage.md), Diff, Markdown Viewer |
+| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), [anyCal](anycal.md), Notepad, [anyPage](anypage.md), [anyPresenter](anypresenter.md), Diff, Markdown Viewer |
 | **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
 | **Development** | anyOS Studio, anyUI Demo, GL Demo |
@@ -673,6 +673,11 @@ Renders Markdown files with:
 - File open dialog
 
 ---
+
+### anyPresenter
+
+Makes and shows presentations. PPTX files open with a double click. Features, keys of the
+show and limits: [anyPresenter](anypresenter.md).
 
 ### anyCal
 **Tables with formulas and charts**

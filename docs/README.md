@@ -18,6 +18,7 @@
 | Open a Windows executable | [WXE](wxe/README.md) · [Office setup status](wxe/office.md) |
 | Check notebook hardware | [Built-in keyboard and touchpad](notebook-hardware.md#installer-input) · [Graphics and hybrid systems](notebook-hardware.md#graphics-on-multi-gpu-systems) · [GPU diagnostics in German](gpu-initialisierung.md) |
 | Start a guest OS | [AVM control center](avm-control-center.md) · [Boot profiles and hardware](avm.md) · [Guest app tests](avm/everyday-apps.md) |
+| Make and show presentations, open PPTX files | [anyPresenter](anypresenter.md) |
 | Calculate with tables, open XLSX and ODS files | [anyCal](anycal.md) · [Spreadsheet files](spreadsheet-formats.md) |
 | Search for files, its index and who sees what | [Search for files](searchd-api.md) |
 | Run a task from Quick Search | [Local tasks and anyMail](runner-tasks.md) · [System MCP tools and app registration](mcp-registry.md) |
@@ -93,7 +94,7 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md) · [Recording](capture.md)
 - [CPU scheduling and power profiles](scheduler-power-management.md)
 - [Folders and documents](project-structure.md) · [Program templates and common patterns](app-templates.md) · [Terminal features](terminal-features.md) · [Rendering tests on the host](surf-host.md)
-- Plans: [Surf performance](roadmaps/surf-performance.md) · [Raspberry Pi](roadmaps/raspberry-pi.md) · [AnyStream](roadmaps/anystream.md) · [anySky](roadmaps/anysky.md) · [anyPage](roadmaps/anypage.md) · [CoreVM archive](roadmaps/corevm-archive.md) · [anyCal](roadmaps/anycal.md)
+- Plans: [Surf performance](roadmaps/surf-performance.md) · [Raspberry Pi](roadmaps/raspberry-pi.md) · [AnyStream](roadmaps/anystream.md) · [anySky](roadmaps/anysky.md) · [anyPage](roadmaps/anypage.md) · [anyPresenter](roadmaps/anypresenter.md) · [CoreVM archive](roadmaps/corevm-archive.md) · [anyCal](roadmaps/anycal.md)
 - [anyui](libanyui/anyui-api.md) · [Surf and WebView](surf.md) · [JavaScript execution](../libs/libjs/EXECUTION.md)
 
 ## Contributing

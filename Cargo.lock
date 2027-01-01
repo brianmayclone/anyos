@@ -325,6 +325,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "anypresenter"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libdocument",
+ "libinspector",
+ "libpages",
+ "libpdfraster",
+ "libpdfwrite",
+ "libpptx",
+ "libprint",
+ "libslides",
+ "libtypeset",
+]
+
+[[package]]
 name = "anysky"
 version = "0.1.0"
 dependencies = [
