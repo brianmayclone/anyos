@@ -2,10 +2,10 @@
 
 [Prüfreihe #2863](https://github.com/brianmayclone/anyos/issues/2863) · [Downloads im Finder #2412](https://github.com/brianmayclone/anyos/issues/2412) · [Kompatibilitätsübersicht](../app-compatibility.md#windows-apps)
 
-## Stand am 30.12.2026
+## Stand am 01.01.2027
 
-200 Produkte ausgewählt. Einzelversuche für 18 Produkte (R001–017 und R021),
-davon 16 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
+200 Produkte ausgewählt. Einzelversuche für 19 Produkte (R001–017, R021 und R038),
+davon 17 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
 40 zusätzlichen Firefox-Prüfungen sind offen. Die [gemeinsame Alltagsreihe](../everyday-80.md)
 zählt getrennt und verwendet eine einzige fortlaufende Installation.
 
@@ -32,6 +32,22 @@ zählt getrennt und verwendet eine einzige fortlaufende Installation.
 | R016 | admin | Surf | Foxit PDF Reader | nein | ? | ? | ? | ? | Nach Cookie-Ablehnung und erneut nach Zurück erscheint statt der Downloadseite eine leere Facebook-Seite [#2887](https://github.com/brianmayclone/anyos/issues/2887). |
 | R017 | admin | Surf | CutePDF Writer 4.0, PE32 EXE | ja | nein | ? | ? | ? | CuteWriter.exe, 7813952 Bytes. ShellExecuteEx verweigert Zugriff mit Code 5 [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 | R021 | admin | Surf | VS Code User x64 1.151.1 | ja | ? | ? | ? | ? | 261851472 Bytes. Lizenzdialog zeigt RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). |
+| R038 | admin | Surf | gVim 9.2.1600 x64, PE32-Setup | ja | ? | ? | ? | ? | 0.7.10701, im Finder geöffnet. Englisch gewählt, am Lizenzdialog abgebrochen. ZIP separat geprüft. |
+
+R038, [offizielle Ausgabe 9.2.1600](https://github.com/vim/vim-win32-installer/releases/tag/v9.2.1600).
+Surf hat die beiden Dateien über die direkten Projektlinks geladen. Nach dem Herunterfahren
+stimmten beide SHA-256-Werte mit den Angaben im Release überein.
+
+- `gvim_9.2.1600_x64.exe`, 12496901 Bytes, `bfa73edca70b375719b1d716b02568c262cf7f56e02d467a4a0a70e2de64940f`
+- `gvim_9.2.1600_x64.zip`, 21819165 Bytes, `0e478f35349cf40d55eda9f5e44722aab89af6dc65b99ec796ed343ab8337bd9`
+
+**Portable Ausgabe** im selben Konto mit 7-Zip 26.07 x64 aus dem Finder entpackt.
+Beide Starts von `vim/vim92/gvim.exe` zeigten nur zwei Zeilen
+([#3131](https://github.com/brianmayclone/anyos/issues/3131)).
+Nach dem Maximieren zwei Zeilen in Dokumente gespeichert, gVim beendet,
+erneut geöffnet, die zweite Zeile ergänzt und die Datei neu geladen.
+Beide Prozesse endeten mit Status 0. Alle 35 Bytes einschließlich beider
+CRLF-Zeilenenden stimmten auf der ausgeschalteten Platte.
 
 R003, `Firefox Setup 162.0.2.exe`, 97498784 Bytes, Finder 92,9 MB.
 [Mozilla-Sollwert](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA256SUMS)

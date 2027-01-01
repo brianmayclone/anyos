@@ -6,7 +6,7 @@ The [mixed desktop run](everyday-80.md) keeps one personal installation across a
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**750 app and platform combinations** · 241 Linux · 122 Windows · 335 Android · 52 macOS
+**751 app and platform combinations** · 241 Linux · 123 Windows · 335 Android · 52 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -504,6 +504,7 @@ In separate fresh anyOS 0.6.8685 VMs, German x64 Office [installed from local me
 | [Geany 2.1](wxe/everyday-apps.md) (setup, x64) | Windows · WXE | ✓ | ✓ | Installed without questions (`/S`), with its program group and an icon on the desktop. Typed text, copied and pasted it, saved, closed and reopened a file with colors and the list of symbols. Italic text is shown upright. |
 | [Git for Windows 2.56.1](https://github.com/brianmayclone/anyos/issues/2408) | Windows · WXE | ? | ✓ | The unmodified `git.exe` created a repository, committed, compared, showed the history and checked it. The setup and remote repositories were not tested. |
 | [Godot 4.8](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Selected a Label in the 2D scene and read its text in the Inspector. Missing icons, a blank alignment menu and shader errors remain. Saving is unverified. A 3D project with light and shadow runs with Direct3D 12 in a window and in full screen, at 12 to 15 FPS on the processor of a busy computer. |
+| [gVim 9.2.1600 x64](wxe/popular-programs.md) | Windows · WXE | ? | ✓ | On 0.7.10701 the installer was cancelled at the license page. The portable ZIP opened with only two rows ([#3131](https://github.com/brianmayclone/anyos/issues/3131)). After maximizing, saved two lines, reopened after restart, edited and reloaded. All 35 bytes matched. |
 | [gVim 9.2.1563](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved, edited and reloaded a text file. Menu and toolbar remain incomplete. |
 | [HandBrakeCLI 1.12.0](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | The console program converted a short video with sound to MKV with x264 and reported no error. The new file was not played. |
 | [iBomber Defense](https://github.com/brianmayclone/anyos/issues/2833) | Windows · WXE | ✓ | ✓ | Installed by Steam. Tested offline on a test version of the next release (30 December 2026): full screen, menus with music, and the first mission of the campaign with a gun placed by dragging. Earlier versions put the wrong OpenAL library into place, and Steam says "Missing game executable". There, run the setup program of OpenAL again after the update. |
