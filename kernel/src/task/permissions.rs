@@ -18,28 +18,26 @@ fn perm_path(uid: u16, app_id: &str) -> String {
 /// Ensure the directory `/System/users/perm/{uid}/` exists, creating
 /// intermediate directories as needed.
 ///
-/// Each level is created explicitly and errors are swallowed only for
-/// AlreadyExists — a missing parent (e.g. a read-only / not-yet-mounted
-/// `/System`) is logged so the downstream `write_stored_perms` NotFound
-/// failure has an obvious breadcrumb instead of failing silently.
+/// An ordinary account may not create anything in `/System`, also not a folder
+/// that is there already, so only a missing folder is created. A failure, such
+/// as with a read-only `/System`, is logged, as the file cannot be written then.
 fn ensure_perm_dir(uid: u16) {
-    for dir in ["/System/users", "/System/users/perm"] {
+    let own = format!("/System/users/perm/{}", uid);
+    for dir in ["/System/users", "/System/users/perm", &own] {
+        if is_folder(dir) {
+            continue;
+        }
         match vfs::mkdir(dir) {
-            Ok(_) => {}
-            Err(crate::fs::vfs::FsError::AlreadyExists) => {}
+            Ok(_) | Err(vfs::FsError::AlreadyExists) => {}
             Err(e) => {
                 crate::serial_println!("PERM: ensure_perm_dir: mkdir('{}') failed: {:?}", dir, e);
             }
         }
     }
-    let dir = format!("/System/users/perm/{}", uid);
-    match vfs::mkdir(&dir) {
-        Ok(_) => {}
-        Err(crate::fs::vfs::FsError::AlreadyExists) => {}
-        Err(e) => {
-            crate::serial_println!("PERM: ensure_perm_dir: mkdir('{}') failed: {:?}", dir, e);
-        }
-    }
+}
+
+fn is_folder(path: &str) -> bool {
+    vfs::stat(path).is_ok_and(|s| s.file_type == crate::fs::file::FileType::Directory)
 }
 
 /// Whether a bundle lies in a folder of the system. Bundles elsewhere, such as
