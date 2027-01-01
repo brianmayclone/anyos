@@ -34,6 +34,9 @@ struct Terrain {
     traced: Option<f32>,
 }
 
+/// GL_ZERO, which the library does not name.
+const NOTHING: u32 = 0;
+
 impl Renderer {
     pub fn render(
         &mut self,
@@ -489,6 +492,15 @@ impl Renderer {
             gl::GL_ONE_MINUS_SRC_ALPHA,
         );
         gl::enable(gl::GL_BLEND);
+        let waves = self.lift_water(eye);
+        if waves > 0 {
+            self.draw_triangles(self.sheet_vbo, 0, waves);
+            // The same places once more without a colour, as near as the calm
+            // surface, so that the coarse water does not show there.
+            gl::blend_func(NOTHING, gl::GL_ONE);
+            self.draw_triangles(self.sheet_vbo, waves, waves);
+            gl::blend_func_separate(gl::GL_SRC_ALPHA, gl::GL_ONE_MINUS_SRC_ALPHA, gl::GL_ONE, gl::GL_ONE_MINUS_SRC_ALPHA);
+        }
         self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
         if self.pools.count > 0 {
             self.draw_triangles(self.pools.vbo, 0, self.pools.count);
@@ -499,6 +511,9 @@ impl Renderer {
             shore.begin(&shore::Scene { mvp, eye, light, fog, now: frame.now, clouds: self.clouds, rise: self.rise, swell }, &self.lamps);
             gl::depth_func(gl::GL_LEQUAL);
             self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
+            if waves > 0 {
+                self.draw_triangles(self.sheet_vbo, waves, waves);
+            }
             gl::depth_func(gl::GL_LESS);
         }
         if let Some(sheet) = self.ice.as_ref().filter(|_| self.frost > 0.0) {
@@ -526,6 +541,26 @@ impl Renderer {
             gl::depth_func(gl::GL_LESS);
         }
         gl::disable(gl::GL_BLEND);
+    }
+
+    /// Small pieces of water around the eye with their waves. The number of
+    /// corners, as many that cover the coarse water follow.
+    fn lift_water(&mut self, eye: [f32; 3]) -> i32 {
+        if self.under || self.frost > 0.0 || !self.waves.awake() {
+            return 0;
+        }
+        let (from, side) = (self.waves.from, super::waves::BLOCKS);
+        let near = |key: &(i32, i32)| [(key.0, from[0]), (key.1, from[1])].iter().all(|(c, from)| c * 16 < from + side && c * 16 + 16 > *from);
+        let water = self.chunk_vbos.iter().filter(|(key, _)| near(key)).map(|(_, c)| &c.water[..]);
+        self.sheet.build(&self.waves, water, eye);
+        if self.sheet.count > 0 {
+            if self.sheet_vbo == 0 {
+                gl::gen_buffers(1, core::slice::from_mut(&mut self.sheet_vbo));
+            }
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.sheet_vbo);
+            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.sheet.vertices, gl::GL_STATIC_DRAW);
+        }
+        self.sheet.count as i32
     }
 
     fn draw_glass(&mut self, frame: &Frame, mvp: &Mat4) {

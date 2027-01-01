@@ -38,6 +38,7 @@ mod net;
 mod lines;
 mod session;
 mod splash;
+mod wake;
 mod menu;
 #[cfg_attr(not(feature = "scenes"), allow(dead_code))]
 mod demo;

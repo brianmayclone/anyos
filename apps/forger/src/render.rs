@@ -27,6 +27,10 @@ mod start;
 mod sun;
 #[path = "render/material.rs"]
 mod material;
+#[path = "render/waves.rs"]
+pub mod waves;
+#[path = "render/sheet.rs"]
+mod sheet;
 #[path = "render/tiles.rs"]
 mod tiles;
 #[path = "render/water.rs"]
@@ -162,6 +166,8 @@ struct ChunkBuffer {
     vbo: u32,
     ranges: crate::mesh::Ranges,
     torches: Vec<[f32; 3]>,
+    /// The surface of its water, which waves cut into small pieces.
+    water: Vec<f32>,
     bytes: usize,
 }
 
@@ -286,6 +292,11 @@ pub struct Renderer {
     pub under: bool,
     /// Height of that surface, and the part of the sky that shines in.
     above: [f32; 2],
+    /// The water around the eye gives way.
+    pub waves: waves::Waves,
+    waves_changed: bool,
+    sheet: sheet::Sheet,
+    sheet_vbo: u32,
     dived: u32,
     /// The eye is in lava.
     pub molten: bool,
@@ -469,9 +480,13 @@ impl Renderer {
         gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &mesh.vertices, gl::GL_STATIC_DRAW);
         self.traced.chunk(vbo, &mesh.vertices, &mesh.ranges);
 
+        let (first, count) = mesh.ranges.all(crate::mesh::Kind::Water);
+        let water = mesh.vertices[first as usize * crate::mesh::FLOATS_PER_VERTEX..(first + count) as usize * crate::mesh::FLOATS_PER_VERTEX].to_vec();
+        self.waves_changed = true;
         self.chunk_vbos.insert(
             key,
             ChunkBuffer {
+                water,
                 vbo,
                 ranges: mesh.ranges,
                 torches: mesh.torches,
@@ -515,6 +530,21 @@ impl Renderer {
     /// Whether waves lift the water. Without a graphics card it stays level.
     pub fn shows_waves(&self) -> bool {
         self.post.is_some()
+    }
+
+    /// Let the field of waves follow the eye. False where no water is near.
+    pub fn stir(&mut self, world: &World, eye: [f32; 3]) -> bool {
+        // The nearest surface below the eye, or the one it has just left.
+        let [x, y, z] = crate::math::cell(eye);
+        let top = |x: i32, z: i32| (y - 5..=y + 1).rev().find_map(|y| world.water_top(x, y, z));
+        let near = (0..25).map(|i| [(i % 5 - 2) * 2, (i / 5 - 2) * 2]).filter_map(|[a, b]| Some((a * a + b * b, top(x + a, z + b)?)));
+        let Some((_, level)) = near.min_by_key(|n| n.0) else { return false };
+        // The swell of the sea and high water move it a little all the time.
+        let level = if (level - self.waves.level).abs() < 0.45 { self.waves.level } else { crate::math::floor(level + 0.5) as f32 };
+        let changed = core::mem::take(&mut self.waves_changed);
+        let below = crate::math::floor(level - 0.5);
+        self.waves.follow(eye, level, changed, |x, z| world.get_block(x, below, z) == crate::block::WATER && world.get_block(x, below + 1, z) != crate::block::WATER);
+        true
     }
 
     /// What is above an eye below water, see `World::daylight_below`.

@@ -140,6 +140,6 @@ impl Field {
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, ids[0]);
         gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &vertices, gl::GL_STATIC_DRAW);
         traced.chunk(ids[0], &vertices, &ranges);
-        self.buffers.insert(key, ChunkBuffer { vbo: ids[0], ranges, torches: Vec::new(), bytes: vertices.len() * 4 });
+        self.buffers.insert(key, ChunkBuffer { vbo: ids[0], ranges, torches: Vec::new(), water: Vec::new(), bytes: vertices.len() * 4 });
     }
 }

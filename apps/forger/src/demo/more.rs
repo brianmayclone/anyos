@@ -79,6 +79,9 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     if has(opts, "--volcano") {
         s.demo = Some(demo::volcano::volcano(s));
     }
+    if has(opts, "--wade") {
+        s.demo = Some(demo::wade::wade(s));
+    }
     // --samples=0 to 3: materials from in front, along, from above and close.
     if let Some(view) = value(opts, "--samples=") {
         s.demo = Some(demo::samples::samples(s, view.parse().unwrap_or(0)));

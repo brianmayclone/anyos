@@ -290,6 +290,7 @@ use swell::swell;
 pub const VS_WATER: &str = concat!("attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
+attribute vec3 aNormal;
 uniform mat4 uMVP;
 uniform float uRise;
 uniform vec3 uEye;
@@ -324,7 +325,8 @@ void main() {
     float calm = (0.72 + 0.28 * sin(vWave.x * 0.05 + vWave.y * 0.1)) * clamp(1.25 - gl_Position.w * 0.016, 0.3, 1.0);
     vWave += vec3(push.x + bend, push.y - bend * 1.3, 0.0);
     // Wind makes the small waves steep, too.
-    vTilt = vec3(-tilt.x, -tilt.y, (1.0 + 2.4 * uSwell.w) * calm);
+    // Level water has nothing here, waves of `render/waves.rs` how they lie.
+    vTilt = vec3(aNormal.x - tilt.x, aNormal.z - tilt.y, (1.0 + 2.4 * uSwell.w) * calm);
     // Its thin edge is clear.
     float own = aLight < 0.0 ? min(aLight + uRise * (1.0 - lost) * 2.7, 0.06) : aLight;
     vDepth = own - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;

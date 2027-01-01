@@ -102,6 +102,8 @@ pub struct GameState {
     pub night: crate::rest::Night,
     /// Last look at the rockets of a feast.
     pub feast: u32,
+    pub wakes: crate::wake::Wakes,
+    pub wake_luck: crate::math::Random,
     /// When somebody last looked at the calendar.
     pub almanac: u32,
     pub terminal: crate::terminal::Terminal,
@@ -251,6 +253,8 @@ impl GameState {
             abed: None,
             night: Default::default(),
             feast: 0,
+            wakes: Default::default(),
+            wake_luck: crate::math::Random(7),
             almanac: 0,
             terminal: Default::default(),
             tome: None,

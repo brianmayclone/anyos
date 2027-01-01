@@ -447,6 +447,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     crate::eruption::show(s, wind);
     show_feast(s, [x, y, z], wind, now);
     show_breath(s, &others, now);
+    crate::wake::show(s, &others, now);
 }
 
 /// Rockets over the village while the end of the story is told.
