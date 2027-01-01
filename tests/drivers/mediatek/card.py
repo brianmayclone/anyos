@@ -80,7 +80,7 @@ class MediaTek(Card):
         self.commands.append((bool(legacy), number))
         self.log(f"COMMAND {'' if legacy else 'unified '}{number:02x} sequence {sequence}, {len(p)} bytes: {p[32:96].hex()}")
         if legacy and number == 0x10:  # the lock for the patch
-            self.event(1, sequence, 32, bytes((2 if p[64] == 1 else 3,)) + bytes(7))
+            self.event(4, sequence, 32, bytes((2 if p[64] == 1 else 3,)) + bytes(7))
             return
         if legacy and number == 3 and not self.started:  # a register, asked from the code in ROM
             address = struct.unpack_from("<I", p, 68)[0]

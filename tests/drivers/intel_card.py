@@ -3,8 +3,8 @@
 
 Registers as the Linux driver iwlwifi describes them: clock and owner, the two
 windows to inner registers and memory, the loading channel, MSI-X causes. Once
-all parts are loaded, the firmware reports that it runs. It does not answer
-commands yet. See pci_card.py.
+all parts are loaded, the firmware reports that it runs and confirms commands,
+without a radio behind them. See pci_card.py.
 """
 import struct
 
@@ -15,6 +15,7 @@ RADIO_ON = 1 << 27  # in CONTROL: the switch on the computer does not hold the r
 MEM_READ, MEM_WRITE, MEM_WDATA, MEM_RDATA = 0x40c, 0x410, 0x418, 0x41c
 INNER_WRITE, INNER_READ, INNER_WDATA, INNER_RDATA = 0x444, 0x448, 0x44c, 0x450
 LOAD_LOW, LOAD_HIGH, LOAD_TO, LOAD_START, LOAD_STATE = 0x1948, 0x194c, 0x19c8, 0x1e20, 0x1af0
+RING, SENT = 0x19d0, 0x460  # where the commands are, and up to which one
 # Receive queue 0 among the inner registers: free buffers, used buffers, count of used ones
 FREE, USED, COUNT = 0x8000, 0x8100, 0x8200
 FH_CAUSES, FH_MASK, HW_CAUSES, HW_MASK, QUEUES, VECTORS = 0x2800, 0x2804, 0x2808, 0x280c, 0x2880, 0x2890
@@ -31,7 +32,7 @@ class Intel9260(Card):
 
     def reset(self):
         super().reset()
-        self.inner, self.sram, self.loaded, self.parts, self.received = {}, {}, 0, 0, 0
+        self.inner, self.sram, self.loaded, self.parts, self.received, self.done = {}, {}, 0, 0, 0, 0
         self.put(REVISION, 0x321)
         self.put(RADIO, 0x105100)
         self.put(CONTROL, RADIO_ON)
@@ -67,6 +68,10 @@ class Intel9260(Card):
             self.put(MEM_WRITE, place + 4)
         elif at == LOAD_STATE and value == 0xffffffff:
             self.runs()
+        elif at == SENT and value >> 8 == 0:
+            while self.reports and self.done != value:
+                self.command(self.done)
+                self.done = (self.done + 1) % 256
         elif at == LOAD_START and value >> 31:
             high = self.reg(LOAD_HIGH)
             length = high & 0xfffff
@@ -82,11 +87,23 @@ class Intel9260(Card):
         """The first report: the version of the firmware and where its tables are."""
         initial = 9 if self.reports == 0 else 0
         self.reports += 1
-        main = struct.pack("<2I4BI8I", 0, 46, initial, 0, 0, 0, 0, *(0x800000 + 0x1000 * i for i in range(8)))
-        self.report(1, 0, struct.pack("<2H", 0xcafe, 0) + main + struct.pack("<4I", 0, 46, 0x80a000, 0x80b000))
+        main = struct.pack("<2I4BI8I", 0, 46, initial, 0, 0, 0, 0, 0x46f3e4, *(0x800000 + 0x1000 * i for i in range(1, 8)))
+        self.report(1, 0, struct.pack("<2H", 0xcafe, 0) + main + struct.pack("<4I", 0, 46, 0x8800c4, 0x80b000))
         self.put(HW_CAUSES, self.reg(HW_CAUSES) | 1)
         self.put(INT, self.reg(INT) | 1)
         self.interrupt(self.memory[0][VECTORS + 0x10] & 0x3f)
+
+    def command(self, index):
+        """One entry of the queue: up to 20 pieces of memory, a short or a long header in front."""
+        entry = self.dma_read((self.reg(RING) << 8) + 128 * index, 128)
+        data = b""
+        for i in range(min(entry[3] & 0x1f, 20)):
+            low, high = struct.unpack_from("<IH", entry, 4 + 6 * i)
+            data += self.dma_read(low | (high & 15) << 32, high >> 4)
+        number, group, sequence = struct.unpack_from("<BBH", data)
+        body = data[8 if group else 4:]
+        self.log(f"COMMAND {group:02x}:{number:02x} sequence {sequence:04x}, {len(body)} bytes: {body[:48].hex()}")
+        self.report(number, group, bytes(8), sequence)
 
     def report(self, number, group, body, sequence=0x8000):
         """A message of the firmware into the next free buffer of receive queue 0."""
