@@ -317,7 +317,8 @@ impl ShellState {
         };
 
         // Parse redirects
-        let (expanded_line, input_redir) = shell::parse_input_redirect(&expanded_line, &self.cwd);
+        let (expanded_line, background) = shell::split_background(&expanded_line);
+        let (expanded_line, input_redir) = shell::parse_input_redirect(expanded_line, &self.cwd);
         let (line, mut redirect) = shell::parse_redirects(&expanded_line, &self.cwd);
         if let Err(path) = shell::open_redirect(&mut redirect) {
             out.write_line(&anyos_std::i18n::tf("Cannot open {}", &[&path]));
@@ -340,7 +341,7 @@ impl ShellState {
         let cmd = parts.next().unwrap_or("");
 
         // POSIX expansions. Once for the whole line, as `$(command)` runs here.
-        let (cmd_line, background) = shell::split_background(&line);
+        let cmd_line = line.as_str();
         let words = shell::expand_line(cmd_line, &self.cwd);
         let expanded_args_buf = words.get(1..).unwrap_or_default().join(" ");
         let args = expanded_args_buf.as_str();

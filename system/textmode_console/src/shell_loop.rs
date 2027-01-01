@@ -133,6 +133,7 @@ fn execute_line(
         return ExecResult::Continue(last_status);
     }
 
+    let (line_trimmed, background) = shell::split_background(line_trimmed);
     if let Some(status) = libshellcommon::test_command::run(line_trimmed, cwd, &mut |message| println(message)) {
         return ExecResult::Continue(status);
     }
@@ -151,13 +152,6 @@ fn execute_line(
 
     if let Some((key, val)) = shell::assignment(cmd_line) {
         env::set(&key, &val);
-        return ExecResult::Continue(0);
-    }
-
-    // ── Background suffix (&) ─────────────────────────────────────────────
-    let (cmd_line, background) = shell::split_background(cmd_line);
-    let cmd_line = cmd_line.trim();
-    if cmd_line.is_empty() {
         return ExecResult::Continue(0);
     }
 

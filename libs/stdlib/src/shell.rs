@@ -32,11 +32,11 @@ mod resolve;
 mod substitution;
 
 pub use crate::shell_line::{
-    split_logical_operators, split_pipe_segments, tokenize, unquoted, InputRedirect, LogicalOp,
+    split_background, split_logical_operators, split_pipe_segments, tokenize, unquoted, InputRedirect, LogicalOp,
     Redirect,
 };
 pub use expand::{assignment, expand_args, expand_command, expand_tilde, expand_vars, home_folder};
-pub use line::{expand_line, split_background};
+pub use line::expand_line;
 pub use glob::{glob_match, has_glob_chars};
 #[cfg(not(feature = "host"))]
 pub use pipeline::{

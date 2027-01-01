@@ -112,7 +112,7 @@ fn split(input: &str, mark: bool) -> Vec<String> {
     tokens
 }
 
-/// Per byte: whether it is outside of quotes and inserted commands and not
+/// Per byte: whether it is outside of quotes and expansions and not
 /// after a backslash. Only there an operator or a space has its meaning.
 pub fn unquoted(line: &str) -> Vec<bool> {
     let bytes = line.as_bytes();
@@ -125,7 +125,7 @@ pub fn unquoted(line: &str) -> Vec<bool> {
                 i += 2;
                 continue;
             }
-            if let Some(end) = inserted_command_end(bytes, i) {
+            if let Some(end) = expansion_end(bytes, i) {
                 i = end;
                 continue;
             }
@@ -142,10 +142,14 @@ pub fn unquoted(line: &str) -> Vec<bool> {
     plain
 }
 
-/// The end of `$(command)` or `` `command` `` that begins at `at`.
-fn inserted_command_end(bytes: &[u8], at: usize) -> Option<usize> {
+/// The end of `${parameter}`, `$(command)` or `` `command` `` that begins at `at`.
+fn expansion_end(bytes: &[u8], at: usize) -> Option<usize> {
     if bytes[at] == b'`' {
         return bytes[at + 1..].iter().position(|&c| c == b'`').map(|len| at + len + 2);
+    }
+    // Match the closing brace used by expand_inserted for a default word.
+    if bytes[at] == b'$' && bytes.get(at + 1) == Some(&b'{') {
+        return bytes[at + 2..].iter().position(|&c| c == b'}').map(|len| at + len + 3);
     }
     if bytes[at] != b'$' || bytes.get(at + 1) != Some(&b'(') {
         return None;

@@ -45,6 +45,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Terminal
 
 - A command works in the folder that its prompt shows. With several tabs or panes, or after a restart, it could work in another one. (#3133)
+- In `sleep 5 & echo ready`, Terminal starts the timer in the background and prints `ready` immediately. A final `&` starts the second program in the background too. (#3140)
 - `open https://...` opens the page in the browser that you chose. (#3099)
 
 ### Device Manager

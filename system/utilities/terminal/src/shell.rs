@@ -251,7 +251,8 @@ impl Shell {
         };
 
         // Parse input redirect (< file) first, then output redirects
-        let (expanded_line, input_redir) = parse_input_redirect(&expanded_line, &self.cwd);
+        let (expanded_line, background) = anyos_std::shell::split_background(&expanded_line);
+        let (expanded_line, input_redir) = parse_input_redirect(expanded_line, &self.cwd);
 
         // Parse output redirects
         let (line, mut redirect) = parse_redirects(&expanded_line, &self.cwd);
@@ -293,8 +294,7 @@ impl Shell {
 
         let mut parts = line.splitn(2, ' ');
         let cmd = parts.next().unwrap_or("");
-        // Commands of the shell itself end at once, also with "&" behind them.
-        let (cmd_line, background) = anyos_std::shell::split_background(&line);
+        let cmd_line = line.as_str();
 
         // POSIX-style expansions: tilde (~) and glob (*, ?, [...]). Once for
         // the whole line, as `$(command)` runs here.

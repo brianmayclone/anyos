@@ -185,7 +185,9 @@ fn foreground(
     status
 }
 
-fn command(state: &mut ShellState, line: &str) -> u32 {
+fn command(state: &mut ShellState, raw_line: &str) -> u32 {
+    // Builtins run here. The interpreter needs the original job marker for external commands.
+    let (line, _) = shell::split_background(raw_line);
     if line.is_empty() || line.starts_with('#') {
         return 0;
     }
@@ -219,7 +221,7 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
     }
     state
         .pending_chain
-        .push((interpreter::LogicalOp::None, String::from(line)));
+        .push((interpreter::LogicalOp::None, String::from(raw_line)));
     let actions = state.resume_pending_chain(&mut Output(true), &mut terminal::Screen);
     let mut status = 0;
     for action in actions {

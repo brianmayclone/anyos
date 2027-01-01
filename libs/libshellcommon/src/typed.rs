@@ -17,6 +17,7 @@ pub fn keep_blocks_whole(mut chain: Vec<(LogicalOp, String)>) -> Vec<(LogicalOp,
             LogicalOp::None => "",
             LogicalOp::And => "&&",
             LogicalOp::Or => "||",
+            LogicalOp::Semicolon if anyos_std::shell::split_background(&chain[first + i - 1].1).1 => " ",
             LogicalOp::Semicolon => ";",
         });
         text.push_str(part);
