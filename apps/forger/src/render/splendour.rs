@@ -150,8 +150,8 @@ pub fn small_shadows(occlusion: &str) -> String {
 pub fn hot_air(picture: &str) -> String {
     let tremble = "    vec2 look = vUv + swing * min(bend, 0.25) * 0.022;
     float remote = uLens.x / (uLens.y - behind);
-    float hot = uHot.x * clamp((remote - 14.0) * 0.02, 0.0, 1.0) * clamp(1.0 - abs(vUv.y - uHot.y) * 3.2, 0.0, 1.0);
-    look += vec2(sin(vUv.y * 210.0 + uClock * 6.0) + sin(vUv.y * 330.0 - uClock * 9.0 + vUv.x * 35.0), 0.7 * sin(vUv.x * 90.0 + vUv.y * 260.0 + uClock * 8.0)) * 0.0011 * hot;";
+    float hot = uHot.x * clamp((remote - 12.0) * 0.035, 0.0, 1.0) * clamp(1.0 - abs(vUv.y - uHot.y) * 3.2, 0.0, 1.0);
+    look += vec2(sin(vUv.y * 210.0 + uClock * 6.0) + sin(vUv.y * 330.0 - uClock * 9.0 + vUv.x * 35.0), 1.7 * sin(vUv.x * 90.0 + vUv.y * 60.0 + uClock * 8.0)) * 0.0018 * hot;";
     picture
         .replace("uniform float uClock;", "uniform float uClock;\nuniform vec2 uHot;")
         .replace("    vec2 look = vUv + swing * min(bend, 0.25) * 0.022;", tremble)
