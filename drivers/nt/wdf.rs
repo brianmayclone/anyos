@@ -66,6 +66,7 @@ pub(super) struct State {
     resources: u64,
     pub(super) cx: cx::State,
     pub(super) wdi: super::wdinic::State,
+    pub(super) native: super::native::State,
     pub(super) usb: wdfusb::State,
     pub(super) wdm: super::wdm::State,
     pub(super) spb: super::spb::State,
@@ -101,7 +102,7 @@ pub(super) fn host() -> &'static Host {
 }
 pub(super) fn quarantine(domain: &Domain) {
     let host = HOSTS.lock().iter().copied().find(|h| core::ptr::eq(h.domain, domain));
-    if let Some(h) = host.filter(|h| h.state().cx.is_wifi() || h.state().wdi.present()) {
+    if let Some(h) = host.filter(|h| h.state().cx.is_wifi() || h.state().wdi.present() || h.state().native.present()) {
         wdi::detach(h);
     }
 }
