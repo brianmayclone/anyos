@@ -78,6 +78,22 @@ mit dem Release 0.6.9436 überein. Für R011 stimmt die Datei mit dem
 `7z2607.exe`, 1363342 Bytes, SHA-256
 `7c6d5ef34280b52054b140a7879556bb355e409ca78614f5f93069b2bfe73506`.
 
+**Separater Nachtest zu R011, 7-Zip 26.07 x86 (EXE)** auf einem frischen
+persönlichen Konto unter 0.7.10701. Surf lud `7z2607.exe` von der
+Herstellerseite. Im Finder gestartet und unter `Program Files (x86)`
+installiert. Beim Start über das Appmenü wurden Internet und Audio für
+den File Manager ausgeschaltet.
+
+In Downloads packte „Add“ die Installationsdatei als `7z2607.7z`
+(1 346 598 Bytes). „Test“ meldete keine Fehler. „Extract“ schrieb die
+Datei in den Unterordner `7z2607`. „CRC SHA → SHA-256“ zeigte dort die
+oben angegebene Prüfsumme der x86-Ausgabe. Setup, File Manager und die
+drei Hilfsprozesse liefen als PE32 und endeten mit Status 0. Nach dem
+Herunterfahren waren Original, entpackte Datei und der mit libarchive
+gelesene einzige Archiveintrag bytegleich (je 1 363 342 Bytes).
+Die ursprünglichen Wertungen für R011 bleiben erhalten. Die MSI-Ausgabe
+und das Entfernen wurden in diesem Lauf nicht geprüft.
+
 **Separater Nachtest zu R003** mit lokalem WXE aus `466a1804ef`.
 Im Vergleichslauf zu [#2866](https://github.com/brianmayclone/anyos/issues/2866)
 öffnete sich das innere Setup bis zur Zusammenfassung. Die Installation
