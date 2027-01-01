@@ -77,18 +77,14 @@ fn create(volume: &str, size: &str) -> Result<(), String> {
     if fs::mkdir(&folder) != 0 {
         return Err(format!("cannot write to {}/", volume));
     }
+    if fs::chmod_unix(&folder, 0o700) != 0 || !is_empty(&folder) {
+        fs::unlink(&folder);
+        return Err("cannot protect the new file".into());
+    }
     let part = format!("{}/{}", folder, NAME);
-    let result = if fs::chmod_unix(&folder, 0o700) != 0 || !is_empty(&folder) {
-        Err("cannot protect the new file".into())
-    } else {
-        fill(&part, size)
-    };
-    // The name may have been taken in the meantime. rename would replace it.
-    let result = result.and_then(|_| {
-        if exists(&path) || fs::rename(&part, &path) != 0 {
-            return Err(format!("cannot create {}", path));
-        }
-        Ok(())
+    let result = fill(&part, size).and_then(|_| {
+        // Only the filesystem can check and claim the name in one operation.
+        fs::rename_new(&part, &path).map_err(|_| format!("cannot create {}", path))
     });
     if result.is_err() {
         fs::unlink(&part);
