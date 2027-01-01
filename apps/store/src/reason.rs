@@ -51,14 +51,18 @@ fn diagnostics(log: &str) -> impl Iterator<Item = &str> {
 }
 
 /// LXE tries wget first and libhttp last. Status 0 means that no server ever
-/// answered. AXE has no catalog yet if none could be loaded.
+/// answered. AXE may report individual source failures before the summary.
 fn offline(log: &str, reason: &str) -> bool {
-    matches!(reason, "Android HTTPS download failed" | "Refresh the app catalog first")
+    reason == "Android HTTPS download failed"
+        || (reason == REFRESH && log.lines().any(|line| {
+            line.starts_with("axe: ") && line.trim_end().ends_with(": Android HTTPS download failed")
+        }))
         || log.lines().any(|line| {
             line.starts_with("[ERROR]") && line.contains("libhttp failed with status 0")
         })
 }
 
+const REFRESH: &str = "Refresh the app catalog first";
 const INCOMPLETE: &str = "Linux package setup is incomplete. See Details and try installing again in the Store.";
 
 pub fn of(log: &str) -> Option<String> {
@@ -89,6 +93,7 @@ const NOT_OURS: &str = "The app is not installed, or the Store did not install i
 /// The tools name themselves in their messages. The user knows the systems.
 fn plain(reason: &str) -> String {
     let known = match reason {
+        "Package absent from signed index" => REFRESH,
         "Another AXE transaction is running" => "Another Android installation is running.",
         "The app is not installed, or LXE did not install it." => NOT_OURS,
         _ if reason.ends_with(" is not an application installed by MXE") => NOT_OURS,
@@ -157,7 +162,20 @@ fn a_missing_network_is_named() {
          ERROR: The installation failed.\n");
     assert_eq!(of(&setup(0)).as_deref(), Some(OFFLINE));
     assert_eq!(of(&setup(404)).as_deref(), Some(INCOMPLETE));
-    assert_eq!(of("axe: Refresh the app catalog first\n").as_deref(), Some(OFFLINE));
+    assert_eq!(of("axe: Android HTTPS download failed\n").as_deref(), Some(OFFLINE));
+}
+
+#[test]
+fn android_catalog_errors_keep_the_refresh_action() {
+    let refresh = "Refresh the app catalog first";
+    for message in [refresh, "Package absent from signed index"] {
+        let log = std::format!("axe: {message}\naxe exited with code 1\n");
+        assert_eq!(of(&log).as_deref(), Some(refresh));
+    }
+    let log = "axe: F-Droid: Android HTTPS download failed\naxe: Refresh the app catalog first\n";
+    assert_eq!(of(log).as_deref(), Some(OFFLINE));
+    let invalid = "The catalog does not match its signature";
+    assert_eq!(of(&std::format!("axe: {invalid}")).as_deref(), Some(invalid));
 }
 
 #[test]
