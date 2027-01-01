@@ -115,6 +115,8 @@ cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_
 build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
 python3 tests/compat/test_serial_exit.py
+python3 tests/compat/test_command_spawn.py
+python3 tests/compat/test_command_history.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libaxe -p libuserdirs -p libusermove --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
