@@ -86,10 +86,18 @@ pub(super) fn touch(at: Place) {
         drop(former);
     }
 }
+/// A driver has left the screen dark.
+static DARK: AtomicBool = AtomicBool::new(false);
+/// Whether the power button turns the computer off by itself, because nobody sees the menu
+/// that it opens
+pub(crate) fn button_turns_off() -> bool {
+    DARK.load(Ordering::Acquire)
+}
 /// Whether the screen is dark because of a driver. `libdevices` finds this at the next start
 /// and leaves the driver off, also if somebody has switched the computer off in order.
 pub(in crate::drivers::nt) fn note_dark(dark: bool) {
     use crate::fs::{file::FileFlags, vfs};
+    DARK.store(dark, Ordering::Release);
     if !dark {
         let _ = vfs::delete(FAILED);
     } else if let Ok(fd) = vfs::open(FAILED, FileFlags::CREATE_WRITE) {

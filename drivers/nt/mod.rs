@@ -43,7 +43,7 @@ mod trace;
 mod unwind;
 pub(crate) mod usb;
 mod wddm;
-pub(crate) use wddm::display;
+pub(crate) use wddm::{desktop::button_turns_off, display};
 mod wdf;
 mod wdfio;
 mod wdfusb;

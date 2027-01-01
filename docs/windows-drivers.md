@@ -430,7 +430,7 @@ and anyOS goes back to its standard display.
 - If no picture comes within 30 seconds, six in a virtual machine, or the driver stops or hangs later,
   the driver of anyOS gets the card back and the desktop moves again. A message
   says so. If that driver shows nothing either, the screen stays dark and
-  anyOS goes on: the power button shuts it down as usual. The computer never
+  anyOS goes on: the power button turns it off without a menu. The computer never
   restarts by itself. The driver is noted as failed on the disk.
 - A card that shows the picture of the firmware goes over in the same way, with 30
   seconds for the first picture. That picture stays as long as the driver has not
