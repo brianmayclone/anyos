@@ -264,3 +264,50 @@ fn paused_seek_keeps_preroll_hidden_across_pending() {
     assert_eq!(p.tick_poll(925, |_| panic!()), Ok(Present));
     assert_eq!(p.pts, Some(120));
 }
+
+#[test]
+fn paused_seek_to_zero_supersedes_pending_preroll() {
+    use core::task::Poll::*;
+    let mut p = Playback::new(25_000, 200);
+    let mut pixels = ["initial"; 2];
+    assert_eq!(p.tick(0, |_| Ok(Some(540))), Ok(Present));
+    p.set_playing(5, false);
+    p.seek(95);
+    let mut preroll = [Ready(Some(620)), Pending].into_iter();
+    assert_eq!(
+        p.tick_poll(20, |slot| {
+            let frame = preroll.next().unwrap();
+            if frame.is_ready() {
+                pixels[slot] = "preroll";
+            }
+            Ok(frame)
+        }),
+        Ok(Wait)
+    );
+    assert_eq!(preroll.len(), 0);
+    assert!(!p.visible());
+    assert_eq!(
+        (p.position, p.pts, pixels[p.front]),
+        (95, Some(80), "preroll")
+    );
+
+    p.seek(0);
+    assert!(!p.visible());
+    assert_eq!(p.tick_poll(500, |_| Ok(Pending)), Ok(Wait));
+    assert!(!p.visible() && !p.playing);
+    assert_eq!((p.position, p.pts, p.displayed, p.dropped), (0, None, 1, 0));
+    assert_eq!(
+        p.tick_poll(800, |slot| {
+            pixels[slot] = "restart";
+            Ok(Ready(Some(540)))
+        }),
+        Ok(Present)
+    );
+    assert!(p.visible() && !p.playing);
+    assert_eq!(
+        (p.position, p.pts, pixels[p.front]),
+        (0, Some(0), "restart")
+    );
+    assert_eq!(p.tick_poll(1000, |_| panic!()), Ok(Wait));
+    assert_eq!((p.position, p.displayed, p.dropped), (0, 2, 0));
+}

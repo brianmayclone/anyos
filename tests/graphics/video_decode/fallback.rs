@@ -45,9 +45,9 @@ enum Source {
 }
 
 impl Source {
-    fn open(self, bytes: &Arc<Vec<u8>>) -> Result<Decoder> {
+    fn open(self, clip: &str, bytes: &Arc<Vec<u8>>) -> Result<Decoder> {
         match self {
-            Self::File => Decoder::open(fs::File::open(CLIP).map_err(|_| "file open")?),
+            Self::File => Decoder::open(fs::File::open(clip).map_err(|_| "file open")?),
             Self::Bytes => Decoder::from_bytes(bytes.clone()),
             Self::Prefix => Decoder::from_prefix(bytes.clone(), bytes.len()),
             Self::Streaming => Decoder::from_prefix(bytes.clone(), 0),
@@ -72,7 +72,7 @@ fn check(
     pixels: &mut [u32],
 ) -> Result<()> {
     (model.mode)(mode);
-    let mut decoder = source.open(bytes)?;
+    let mut decoder = source.open(CLIP, bytes)?;
     if source == Source::Streaming {
         // All bytes are present, but the length was unknown at open time.
         // Only FFmpeg may touch this input, even after the caller signals EOF.
@@ -148,6 +148,7 @@ fn check(
 fn long_gop(model: &Model, pixels: &mut [u32]) -> Result<()> {
     const TOTAL: usize = 300;
     const SWITCH: usize = 280;
+    let mut head = [(0u64, 0u64); 20];
     let mut tail = [(0u64, 0u64); TOTAL - SWITCH];
     for mode in [0, 8] {
         (model.mode)(mode);
@@ -182,6 +183,9 @@ fn long_gop(model: &Model, pixels: &mut [u32]) -> Result<()> {
                 println!("VIDEO long GOP mode={} frame={} pts={}", mode, frame, pts);
                 return Err("long GOP timestamp");
             }
+            if mode == 0 && frame < head.len() {
+                head[frame] = (pts, fingerprint(pixels));
+            }
             if frame >= SWITCH {
                 let actual = (pts, fingerprint(pixels));
                 if mode == 0 {
@@ -208,6 +212,90 @@ fn long_gop(model: &Model, pixels: &mut [u32]) -> Result<()> {
             println!("VIDEO long GOP pending={} matched={}", pending, tail.len());
         }
     }
+    // Interrupt recovery after FFmpeg has already decoded one batch. A seek
+    // must discard the previous anchor and must not reopen the failed provider.
+    (model.mode)(8);
+    let file = fs::File::open("/v2").map_err(|_| "replay seek file")?;
+    let mut decoder = Decoder::open(file).ok_or("replay seek open")?;
+    for frame in 0..SWITCH {
+        let expected = (frame as u64 * 1000 + 30) / 60;
+        if decoder.poll_frame(pixels) != Ok(Poll::Ready(Some(expected))) {
+            return Err("replay seek model timeline");
+        }
+    }
+    // First yield follows provider loss, second follows partial replay.
+    for _ in 0..2 {
+        if decoder.poll_frame(pixels) != Ok(Poll::Pending) {
+            return Err("replay seek expected pending");
+        }
+    }
+    if !decoder.seek_ms(0) {
+        return Err("replay seek failed");
+    }
+    for (pts, hash) in head {
+        pixels.fill(0);
+        if decoder.poll_frame(pixels) != Ok(Poll::Ready(Some(pts))) || fingerprint(pixels) != hash {
+            return Err("stale frame after replay seek");
+        }
+    }
+    drop(decoder);
+    if (model.counts)() != 1 + (SWITCH as u32 + 1) * 100 + 10_000 {
+        return Err("replay seek provider calls");
+    }
+    println!("VIDEO replay seek matched={}", head.len());
+    Ok(())
+}
+
+fn small_hevc(model: &Model, pixels: &mut [u32]) -> Result<()> {
+    let bytes = Arc::new(fs::read_to_vec("/v3").map_err(|_| "read small HEVC")?);
+    let pixels = &mut pixels[..128 * 96];
+    let mut reference = [(0u64, 0u64); FRAMES];
+    for source in [Source::Streaming, Source::File, Source::Bytes] {
+        (model.mode)(0);
+        let mut decoder = source.open("/v3", &bytes)?;
+        if source == Source::Streaming {
+            decoder.finish_prefix();
+        }
+        // The streaming provider reports no duration when opened without a length.
+        let duration = if source == Source::Streaming { 0 } else { 1000 };
+        if (
+            decoder.width(),
+            decoder.height(),
+            decoder.fps_milli(),
+            decoder.duration_ms(),
+        ) != (128, 96, 25_000, duration)
+        {
+            return Err("small HEVC metadata");
+        }
+        for (frame, expected) in reference.iter_mut().enumerate() {
+            pixels.fill(0);
+            let pts = decoder
+                .next_frame(pixels)
+                .map_err(|_| "small HEVC decode")?
+                .ok_or("early small HEVC EOF")?;
+            let actual = (pts, fingerprint(pixels));
+            if source == Source::Streaming {
+                if pts != frame as u64 * 40 {
+                    return Err("small HEVC reference timestamp");
+                }
+                *expected = actual;
+            } else if *expected != actual {
+                println!(
+                    "VIDEO small HEVC source={:?} frame={} pts={}",
+                    source, frame, pts
+                );
+                return Err("small HEVC frame mismatch");
+            }
+        }
+        if decoder.next_frame(pixels) != Ok(None) {
+            return Err("small HEVC expected EOF");
+        }
+        drop(decoder);
+        if (model.counts)() != u32::from(source != Source::Streaming) {
+            return Err("small HEVC provider calls");
+        }
+    }
+    println!("VIDEO small HEVC matched=25");
     Ok(())
 }
 
@@ -230,6 +318,7 @@ fn run() -> Result<()> {
             }
         }
     }
+    small_hevc(&model, &mut pixels)?;
     long_gop(&model, &mut pixels)
 }
 

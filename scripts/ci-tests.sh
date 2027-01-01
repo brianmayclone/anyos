@@ -85,6 +85,7 @@ python3 tests/drivers/nt/test_card_stop.py
 python3 tests/drivers/nt/test_card_end.py
 python3 tests/drivers/nt/test_card_show.py
 python3 tests/drivers/nt/test_vfct.py
+python3 tests/drivers/test_amd_interrupts.py
 python3 tests/drivers/nt/test_card_over.py
 python3 tests/drivers/nt/test_prepared_disk.py
 python3 tests/drivers/nt/test_card_model.py
@@ -99,6 +100,9 @@ rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-che
 # In this order: the model of the card keeps what the test with two programs leaves, and the
 # larger one then finds a lost card.
 build/ci-tests/wddm_driver --test-threads=1
+python3 tests/drivers/nt/pci_reset.py
+rustc --edition 2021 -Awarnings --test tests/drivers/nt/firmware_boot.rs -o build/ci-tests/firmware_boot
+build/ci-tests/firmware_boot
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
 TOUCHPAD_AML=build/ci-tests/touchpad.aml build/ci-tests/i2c_hid
 rustc --edition 2021 --test -O tests/drivers/i2c_sleep.rs -o build/ci-tests/i2c_sleep

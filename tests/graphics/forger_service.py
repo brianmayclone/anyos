@@ -38,7 +38,7 @@ from run import check
 FOLDER = "/System/var/wxe/drive_c/anyos-test/"
 FPS = re.compile(rb"\[forger/fps\][^\r\n]*? fps=(\d+) hw=(\d) game=1 size=(\d+x\d+) worst=(\d+)")
 BROKEN = re.compile(rb"EXCEPTION:|Thread Crash Report|PANIC|\[vulkan\] no device[^\r\n]*|\[vulkan\] [^\r\n]* failed: [^\r\n]*|"
-                    rb"GPU \w+ failed, using software|Graphics service: ended, Vulkan is unavailable")
+                    rb"GPU \w+ failed, using software|Graphics service: ended")
 # A view that stands still: the sun barely moves, and it is a clear day.
 OPTIONS = "--showcase --fps-log --seed=164 --hour=11 --day=86400 --season=1 --weather=0 --size=800x600"
 

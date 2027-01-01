@@ -374,3 +374,35 @@ the first run reported 240 complete Vulkan frames and 0 CPU frames after
 the switch. The saved frame included the terminal, pointer and glass Dock.
 This is a routing check. Physical GPU performance and complete monitor output
 need a separate hardware run.
+
+### Cost of a damaged region (#3105)
+
+Build both the compositor and the Vulkan driver with the optional
+`desktop-proof` feature. Run a 1920×1080 desktop with a windowed Vulkan
+client, keeping the driver, workload and host load comparable. Record at
+least two full 30-second samples after startup. Check the composition
+counters for CPU frames and the log for late jobs and fallback.
+
+* `DESKTOP_TIME with_surface` counts whole frames. In `DESKTOP_STEPS`,
+  `COMPOSE_MS` includes the worker round trip and copying back into the
+  desktop. `PUBLISH_MS` covers command submission and frame notification,
+  excluding client acknowledgements and actual monitor scanout.
+* Inside `WORK_MS`, `APPLY_MS` includes texture updates, `RESIZE_MS` covers
+  surface size selection and `DRAW_MS` includes synchronous readback.
+  `FILTER_MS` measures blur and glass jobs including their own readbacks.
+* `VULKAN_READBACK` covers all successful reads by one driver instance.
+  A read copies the current target extent, which can be a small region.
+  `targets` counts new color/depth pairs, `allocations` counts readback
+  buffers and `chunks` counts staging blocks. None measures physical heap
+  residency. Fence waits include service delays. `renew_wait_ms` is a
+  separate wait on reuse and may overlap preparation. The driver and
+  compositor start their samples independently. Do not sum their times.
+
+The 2D driver first reuses a fitting active pair, with render area,
+scissor, viewport and readback limited to the requested rectangle.
+The optional `drv_resize_2d_v1` entry retains at most eight inactive
+color/depth pairs totaling up to 16 MiB in image spans. The active pair,
+deferred destruction and free space in memory pools are outside that limit.
+Reusing a pair clears its attachments and preserves layout tracking.
+Older modules still use `drv_resize`. The host Vulkan tests cover alternating
+sizes, eviction and a readback followed by finish over three turns.

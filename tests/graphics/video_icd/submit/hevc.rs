@@ -9,7 +9,7 @@ use libvideo_gpu::{
 
 pub(super) const FRAMES: usize = 13;
 pub(super) const TAIL: usize = 5;
-pub(super) const FRAME_SAMPLES: usize = 128 * 96 * 3 / 2;
+pub(super) const FRAME_SAMPLES: usize = 320 * 192 * 3 / 2;
 
 pub(crate) fn run(
     clip: &Clip,
@@ -35,8 +35,10 @@ pub(crate) fn run(
     let params = config.idr(samples[0], 1)?.hevc_parameters()?;
     let seq = params.sequence();
     let layout = Layout::new(&seq)?;
-    if (seq.coded_width, seq.coded_height) != (128, 96)
-        || (seq.left, seq.top, seq.width, seq.height) != (0, 0, 128, 96)
+    let extent = (seq.coded_width, seq.coded_height);
+    if !(extent == (320, 192) || (adapter.is_none() && extent == (128, 96)))
+        || (seq.left, seq.top) != (0, 0)
+        || (seq.width, seq.height) != extent
         || seq.bit_depth != depth
         || planes.len() != FRAMES * layout.len()
     {

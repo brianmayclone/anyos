@@ -74,7 +74,29 @@ pub fn exit(code: u32) -> ! {
 }
 
 pub fn print(text: &str) {
-    let mut bytes = text.as_bytes();
+    write_stdout(text.as_bytes());
+}
+
+// Keep the marker and reason together even when kernel diagnostics share
+// the serial console. Reporting an allocation failure must not need the heap.
+pub fn icd_failure(reason: &str) {
+    const PREFIX: &[u8] = b"ICD FAIL ";
+    let mut line = [0u8; 256];
+    let end = PREFIX.len() + reason.len();
+    if end >= line.len() {
+        // Preserve the full text if a future error exceeds the stack buffer.
+        print("ICD FAIL ");
+        print(reason);
+        print("\n");
+        return;
+    }
+    line[..PREFIX.len()].copy_from_slice(PREFIX);
+    line[PREFIX.len()..end].copy_from_slice(reason.as_bytes());
+    line[end] = b'\n';
+    write_stdout(&line[..=end]);
+}
+
+fn write_stdout(mut bytes: &[u8]) {
     let stdout = unsafe { GetStdHandle(-11i32 as u32) };
     while !bytes.is_empty() {
         let n = bytes.len().min(u32::MAX as usize) as u32;

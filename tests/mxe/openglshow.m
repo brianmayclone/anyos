@@ -1,5 +1,5 @@
 // OpenGL as a program with moving pictures uses it: a wheel of triangles turns
-// in a window. Says who draws, how fast, and whether each picture was right.
+// in a window. Says who draws, how fast, and whether every 16th picture was right.
 //   openglshow [SECONDS]
 #import <AppKit/AppKit.h>
 #include <math.h>
@@ -47,6 +47,11 @@ static BOOL draw(NSOpenGLContext *c, unsigned n, double at) {
     glVertex2f(.8f * cosf(b), .8f * sinf(b));
   }
   glEnd();
+  // Reading waits for the card, and programs do not do that in each picture.
+  if (n % 16) {
+    [c flushBuffer];
+    return !glGetError();
+  }
   glReadPixels(1, 1, 1, 1, 0x1908, 0x1401, corner);
   glReadPixels(view[2] / 2, view[3] / 2, 1, 1, 0x1908, 0x1401, middle);
   [c flushBuffer];

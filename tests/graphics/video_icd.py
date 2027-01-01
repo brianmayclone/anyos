@@ -204,7 +204,7 @@ def hevc_picture_reference(clip):
 def build(work, fixtures):
     from video_hevc_large import generate
     work.mkdir()
-    generate(fixtures)
+    generate(fixtures, picture_reference=hevc_picture_reference)
     (fixtures / "avcp.dxchain").write_bytes(avc_chain_reference(fixtures / "avcp.mp4"))
     for name in ("hevc", "main10"):
         (fixtures / f"{name}.picture").write_bytes(hevc_picture_reference(fixtures / f"{name}.mp4"))
@@ -220,6 +220,7 @@ def build(work, fixtures):
         tight = b"".join(planes[y*128*step:(y*128+126)*step]
                          for y in (*range(94), *range(96, 96+47)))
         (fixtures / f"{name}.tight").write_bytes(tight)
+    for name in ("avc", "hevc", "main10", "still8", "still10"):
         data, controls = dxva_reference((fixtures / f"{name}.idr").read_bytes())
         (fixtures / f"{name}.dxva").write_bytes(data)
         (fixtures / f"{name}.short").write_bytes(controls)
@@ -298,6 +299,9 @@ def check_guest(guest, output, exe):
           "Missing AVC replay and end marker checks")
     check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
+    for name in ("hevc", "main10", "og8", "og10"):
+        check(f"ICD model {name} D3D11 320x192 samples=92160 decoded=0".encode() in model,
+              f"Missing large D3D11 verification for {name}")
     for name in ("og8", "og10"):
         marker = f"ICD model {name} D3D11 frames=13 order=matched short=aborted decoded=0"
         check(marker.encode() in model, f"Missing HEVC sequence transfer for {name}")
@@ -325,9 +329,16 @@ def check_guest(guest, output, exe):
     unknown = guest.command(command + "/video avcx 1234:5678 bad.json", expected_status=1)
     check(b"VIDEO invalid profile" in unknown and b"PROOF" not in unknown,
           "Unknown profile reached the manifest loader")
+    for name in ("og8", "og10", "hd8"):
+        check(f"ICD model {name} HEVC rps=matched frames=13 decoded=0".encode() in model,
+              f"Missing FFmpeg reference set comparison for {name}")
+        marker = f"ICD model {name} Vulkan HEVC commands=26 distinct=13 coincide=13 decoded=0".encode()
+        check(model.count(marker) == 1, f"Expected exactly one Vulkan HEVC command check for {name}")
     for name in ("hevc", "main10", "og8", "og10", "hd8"):
         check(f"ICD model {name} large validated decoded=0".encode() in model,
               f"Missing large HEVC model verification for {name}")
+    check(b"ICD model avc NV12 visible=17766 padding=zero decoded=0" in model,
+          "Missing AVC NV12 export and margin check")
     check(b"ICD model dxva-avc parameters=matched decoded=0" in model,
           "Missing AVC DXVA to Vulkan parameter verification")
     for name in ("avc", "og10", "avcp", "hd8", "dxva-avc"):

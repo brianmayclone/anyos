@@ -11,7 +11,6 @@ use libvideo_gpu::{
 };
 use windows::print;
 mod model;
-mod submit;
 mod windows;
 
 type Result<T> = core::result::Result<T, &'static str>;
@@ -50,7 +49,7 @@ enum Input {
     AvcChain(&'static [u8]),
     DxvaAvc,
     CardIdr,
-    CardGop(&'static [u8], usize, usize),
+    CardGop(&'static [u8], usize, usize, &'static [u8]),
 }
 
 #[derive(Clone, Copy)]
@@ -68,6 +67,8 @@ macro_rules! fixture {
         include_bytes!(concat!(env!("VIDEO_FIXTURES"), "/", $name, $suffix))
     };
 }
+mod rps;
+mod submit;
 macro_rules! clip {
     ($name:literal, $profile:expr, $input:literal, $reference:literal, $kind:expr) => {
         Clip {
@@ -117,8 +118,27 @@ const CLIPS: [Clip; 6] = [
     ),
 ];
 
-// Keep the small crop and DXVA fixtures for the COM model. The Vulkan
-// diagnostic uses larger HEVC inputs under the same command-line names.
+// Preserve the small cropped fixtures in CLIPS for the COM model only.
+// Both hardware paths use the same larger HEVC samples.
+const D3D11_HEVC: [Clip; 4] = [
+    Clip {
+        name: "hevc",
+        ..clip!("still8", Profile::HevcMain, idr)
+    },
+    Clip {
+        name: "main10",
+        ..clip!("still10", Profile::HevcMain10, idr)
+    },
+    Clip {
+        name: "og8",
+        ..clip!("large8", Profile::HevcMain, gop)
+    },
+    Clip {
+        name: "og10",
+        ..clip!("large10", Profile::HevcMain10, gop)
+    },
+];
+
 const CARD: [Clip; 8] = [
     Clip {
         name: "og8",
@@ -127,7 +147,12 @@ const CARD: [Clip; 8] = [
             Profile::HevcMain,
             ".gop",
             ".planar",
-            Input::CardGop(fixture!("large8", ".order"), 320, 192)
+            Input::CardGop(
+                fixture!("large8", ".order"),
+                320,
+                192,
+                fixture!("large8", ".rps")
+            )
         )
     },
     Clip {
@@ -137,7 +162,12 @@ const CARD: [Clip; 8] = [
             Profile::HevcMain10,
             ".gop",
             ".planar",
-            Input::CardGop(fixture!("large10", ".order"), 320, 192)
+            Input::CardGop(
+                fixture!("large10", ".order"),
+                320,
+                192,
+                fixture!("large10", ".rps")
+            )
         )
     },
     CLIPS[2],
@@ -161,7 +191,12 @@ const CARD: [Clip; 8] = [
         Profile::HevcMain,
         ".gop",
         ".planar",
-        Input::CardGop(fixture!("hd8", ".order"), 1920, 1080)
+        Input::CardGop(
+            fixture!("hd8", ".order"),
+            1920,
+            1080,
+            fixture!("hd8", ".rps")
+        )
     ),
     Clip {
         name: "dxva-avc",
@@ -290,6 +325,51 @@ impl Clip {
     }
 }
 
+fn model_nv12(sequence: libvideo_gpu::sequence::Sequence) -> Result<alloc::vec::Vec<u8>> {
+    let layout = libvideo_gpu::readback::Layout::new(&sequence)?;
+    let mut nv12 = alloc::vec![0xcc; layout.len()];
+    layout
+        .copy_nv12(fixture!("avc", ".planes"), &mut nv12)
+        .map_err(|_| "NV12 export failed")?;
+    if layout.compare(&nv12, fixture!("avc", ".yuv")) != Ok(17766)
+        || nv12.chunks_exact(128).enumerate().any(|(y, row)| {
+            let visible = if y < 94 || (96..143).contains(&y) {
+                126
+            } else {
+                0
+            };
+            row[visible..].iter().any(|&v| v != 0)
+        })
+    {
+        return Err("NV12 crop or padding mismatch");
+    }
+    Ok(nv12)
+}
+
+/// Send only the embedded model image after checking all visible samples.
+/// # Safety
+/// The diagnostic parent supplies a writable, exclusively mapped output of
+/// exactly size bytes. No address in the parent is used by this process.
+#[no_mangle]
+pub unsafe extern "C" fn anyos_video_nv12_model(pixels: *mut u8, size: usize) -> i32 {
+    if pixels.is_null() || size != 128 * 96 * 3 / 2 {
+        return 1;
+    }
+    let frame = Config::avcc(fixture!("avc", ".cfg"))
+        .and_then(|cfg| cfg.idr(fixture!("avc", ".nal"), 1))
+        .and_then(|idr| model_nv12(idr.sequence));
+    let Ok(data) = frame else {
+        return 1;
+    };
+    if data.len() != size {
+        return 1;
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(data.as_ptr(), pixels, size);
+    }
+    0
+}
+
 unsafe fn run(
     get: Option<ash::vk::PFN_vkGetInstanceProcAddr>,
     selector: u32,
@@ -312,6 +392,17 @@ unsafe fn run(
             .iter()
             .filter(|c| matches!(c.kind, Input::CardIdr | Input::CardGop(..)))
         {
+            if let Input::CardGop(_, _, _, trace) = clip.kind {
+                rps::check(clip, trace)?;
+                print(&format!(
+                    "ICD model {} Vulkan HEVC commands=26 distinct=13 coincide=13 decoded=0\n",
+                    clip.name
+                ));
+                print(&format!(
+                    "ICD model {} HEVC rps=matched frames=13 decoded=0\n",
+                    clip.name
+                ));
+            }
             match unsafe { clip.verify(&model::entry(), 0, 0) } {
                 Err("no matching hardware adapter") => print(&format!(
                     "ICD model {} large validated decoded=0\n",
@@ -320,6 +411,21 @@ unsafe fn run(
                 Err(reason) => return Err(reason),
                 Ok(_) => return Err("unexpected model decode"),
             }
+        }
+        for clip in &D3D11_HEVC {
+            match clip.kind {
+                Input::Hevc(order, planes) => {
+                    for mode in 0..=2 {
+                        submit::hevc::run(clip, order, planes, mode, None)?;
+                    }
+                }
+                Input::Idr { .. } => submit::test(clip, None)?,
+                _ => return Err("invalid HEVC model fixture"),
+            }
+            print(&format!(
+                "ICD model {} D3D11 320x192 samples=92160 decoded=0\n",
+                clip.name
+            ));
         }
         for clip in &CLIPS {
             if let Input::Idr {
@@ -351,9 +457,11 @@ unsafe fn run(
                     clip.name
                 ));
                 if clip.profile == Profile::AvcHigh {
-                    let picture = Config::avcc(clip.config)?
-                        .idr(clip.input, 1)?
-                        .dxva_avc_picture(0, 1)?;
+                    let config = Config::avcc(clip.config)?;
+                    let idr = config.idr(clip.input, 1)?;
+                    model_nv12(idr.sequence)?;
+                    print("ICD model avc NV12 visible=17766 padding=zero decoded=0\n");
+                    let picture = idr.dxva_avc_picture(0, 1)?;
                     if &picture.parameters != fixture!("avc", ".picture") {
                         return Err("DXVA AVC picture differs from FFmpeg reference");
                     }
@@ -450,7 +558,7 @@ unsafe fn run(
         .ok_or("invalid clip")?;
     let (frames, samples) = match clip.kind {
         Input::CardIdr => (1, 320 * 192 * 3 / 2),
-        Input::CardGop(_, w, h) => (13, 13 * w * h * 3 / 2),
+        Input::CardGop(_, w, h, _) => (13, 13 * w * h * 3 / 2),
         Input::Idr { .. } | Input::DxvaAvc => (1, 126 * 94 * 3 / 2),
         Input::Hevc(..) => (13, 13 * 128 * 96 * 3 / 2),
         Input::AvcChain(_) => (19, 19 * 128 * 96 * 3 / 2),
@@ -471,7 +579,7 @@ unsafe fn run(
         0
     };
     let proof = unsafe { clip.verify(&entry, vendor, device)? };
-    if let Input::CardGop(_, width, height) = clip.kind {
+    if let Input::CardGop(_, width, height, _) = clip.kind {
         let elapsed = windows::counter()?
             .checked_sub(start)
             .ok_or("clock reversed")?;
@@ -504,9 +612,7 @@ pub unsafe extern "C" fn anyos_video_clip(
     device: u32,
 ) -> i32 {
     if let Err(reason) = unsafe { run(get, selector, vendor, device) } {
-        print("ICD FAIL ");
-        print(reason);
-        print("\n");
+        windows::icd_failure(reason);
         return 1;
     }
     0

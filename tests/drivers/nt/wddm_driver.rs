@@ -1591,6 +1591,27 @@ fn no_window_left(test: &mut Test, id: u32, (card, to, physical): (u32, u64, u64
     assert!(test.engine.place(card).is_some());
     test.engine.remove_allocation(id, both).unwrap();
     test.engine.remove_allocation(id, only).unwrap();
+    // The aperture is full, but only of what the program has given up.
+    let both = test.create(id, 2, 3 | 1 << 16).unwrap();
+    test.engine.want(id, both).unwrap();
+    assert_eq!(test.engine.place(both).unwrap().segment, test.card());
+    let mut others = Vec::new();
+    loop {
+        let other = test.create(id, 1, 2).unwrap();
+        if test.engine.want(id, other).is_err() {
+            test.engine.remove_allocation(id, other).unwrap();
+            break;
+        }
+        others.push(other);
+    }
+    unsafe { gpusim_no_window = 1 };
+    assert!(test.engine.lock(id, both).is_err(), "others still want all of it");
+    assert_eq!(test.engine.place(both).unwrap().segment, test.card(), "it stays where it was");
+    test.engine.retire(id, &others).unwrap();
+    assert!(matches!(test.engine.lock(id, both), Ok(Seen::Pages(_))), "what was given up makes room");
+    unsafe { gpusim_no_window = 0 };
+    test.engine.unlock(id, both).unwrap();
+    test.engine.remove_allocation(id, both).unwrap();
 }
 
 fn locked_memory(test: &mut Test) {

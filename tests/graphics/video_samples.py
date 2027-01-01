@@ -229,32 +229,44 @@ def reference_pocs(clip, order):
     if len(slices) != len(order):
         raise ValueError(f"Expected one slice per packet in {clip.name}")
     result = bytearray()
+    rps = bytearray()
     seen = set()
     for index, header in enumerate(slices):
-        fields = {key: int(value) for key, value in re.findall(
-            r"\b([a-z0-9_]+(?:\[\d+\])?)\s+[01]+\s*=\s*(\d+)\s*$", header, re.MULTILINE)}
+        entries = re.findall(
+            r"\b([a-z0-9_]+(?:\[\d+\])?)\s+([01]+)\s*=\s*(\d+)\s*$", header, re.MULTILINE)
+        fields = {key: int(value) for key, _, value in entries}
+        lengths = {key: len(bits) for key, bits, _ in entries}
         refs = []
-        if fields["nal_unit_type"] in (19, 20):
+        kind = fields["nal_unit_type"]
+        set_bits = 0
+        if kind in (19, 20):
             poc = 0
         else:
             poc = fields["slice_pic_order_cnt_lsb"]
             if fields["short_term_ref_pic_set_sps_flag"]:
                 raise ValueError(f"Expected slice-local references in {clip.name}")
+            # Count the actual syntax bits reported by FFmpeg, excluding the
+            # preceding SPS selector and including unused pictures.
+            set_bits = lengths["num_negative_pics"] + lengths["num_positive_pics"]
             # Each group starts at the current POC. Even unused entries
             # contribute to the cumulative offset of subsequent pictures.
             for group, sign, count in (("s0", -1, fields["num_negative_pics"]),
                                        ("s1", 1, fields["num_positive_pics"])):
                 ref = poc
                 for i in range(count):
-                    ref += sign * (fields[f"delta_poc_{group}_minus1[{i}]"] + 1)
-                    if fields[f"used_by_curr_pic_{group}_flag[{i}]"]:
+                    delta = f"delta_poc_{group}_minus1[{i}]"
+                    used = f"used_by_curr_pic_{group}_flag[{i}]"
+                    set_bits += lengths[delta] + lengths[used]
+                    ref += sign * (fields[delta] + 1)
+                    if fields[used]:
                         refs.append(ref)
         # These fixtures have consecutive POCs from zero without wrap.
         if poc != order.index(index) or not seen.issuperset(refs):
             raise ValueError(f"Unexpected POC or references in {clip.name} packet {index}")
         seen.add(poc)
         result.extend(struct.pack(f"<iB{len(refs)}i", poc, len(refs), *refs))
-    return result
+        rps.extend(struct.pack(f"<HBBi{len(refs)}i", set_bits, kind, len(refs), poc, *refs))
+    return result, rps
 
 
 def raw_frames(clip, fmt, count, frame_bytes):
@@ -340,7 +352,7 @@ def open_gop(work, *, cases=(("og8", "Main", "yuv420p", 128, 96),
         if seek != index - cra_index - suppressed or seek != 5 or index - suppressed != 10:
             raise ValueError(f"Unexpected CRA presentation order in {clip.name}")
         print(f"{name} open GOP packets={index} suppressed={suppressed} seek={seek}", flush=True)
-        refs = reference_pocs(clip, order)
+        refs, rps = reference_pocs(clip, order)
         # Decode the entire clip in presentation order. The packet preceding
         # a CRA need not correspond to the last displayed frame before it.
         frame_bytes = width * height * 3 // 2 * (2 if pixels == "yuv420p10le" else 1)
@@ -350,7 +362,7 @@ def open_gop(work, *, cases=(("og8", "Main", "yuv420p", 128, 96),
         planar = b"".join(visible[display] for display, _ in selected)
         if len(planar) != 13 * frame_bytes:
             raise ValueError(f"Unexpected comparison fixture length in {clip.name}")
-        outputs = [("cfg", cfg), ("gop", gop), ("order", order), ("planar", planar)]
+        outputs = [("cfg", cfg), ("gop", gop), ("order", order), ("planar", planar), ("rps", rps)]
         if not planar_only:
             converted = raw_frames(clip, "p010le" if pixels == "yuv420p10le" else "nv12",
                                    len(frames), frame_bytes)

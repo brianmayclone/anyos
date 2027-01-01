@@ -43,8 +43,10 @@ STOPPED = b"NT display: stopped with 0x0"
 CUT_OFF = b"NT display: the driver did not stop its card, it is cut off"
 SILENT = b"NT display: stopped, the driver does not answer"
 DRAWS = b"NT display: the card draws, proven"
+SEEN = b"graphics: somebody has seen the picture"
+UNSEEN = b"graphics: no picture was confirmed"
 VIOGPU, AMD = "1af4:1050 1100:1af4 01", "1002:5046 1100:1af4 00"
-PROGRAMS = ("driverctl", "svc", "compositor", "devicemanager", "notifyd", "wxe")
+PROGRAMS = ("init", "driverctl", "svc", "compositor", "devicemanager", "notifyd", "wxe", "settings")
 DESKTOP = ["-vga", "none", "-device", "virtio-vga,xres=1024,yres=768,addr=8"]
 SECOND = ["-vga", "std", "-device", "virtio-gpu-pci,addr=8"]
 
@@ -71,6 +73,20 @@ class Asked(Guest):
             except TimeoutError as why:
                 last = why
         raise last
+
+
+class Unsigned(Guest):
+    """Nobody signs in."""
+
+    def login(self, *_, boot_keys=("v",), **__):
+        self.wait(rb"\[UEFI\] Framebuffer:")
+        time.sleep(1)
+        for key in boot_keys:
+            self.key(key)
+        self.wait_login_ready()
+
+    def open_terminal(self):
+        pass
 
 
 class Machine:
@@ -110,10 +126,10 @@ class Machine:
         print(f"   {self.name}: record durable: {bool(said)}, {asked} flushes at the disk", flush=True)
         return said and asked
 
-    def start(self, fresh=False, cpus=2):
+    def start(self, fresh=False, cpus=2, sign_in=True):
         os.environ["ANYOS_VM_PREVIEW_LABEL"] = f"AMD-Intel/{self.name}"
         os.environ.pop("GUEST_SCREEN", None)
-        linux_gui.Guest = Asked if "std" in self.cards else Guest
+        linux_gui.Guest = Unsigned if not sign_in else Asked if "std" in self.cards else Guest
         boot = argparse.Namespace(output=self.output, qemu="qemu-system-x86_64", ovmf=self.args.ovmf,
                                   host_gpu=None, persistent_overlay=True, adjust_qemu=self.qemu)
         return linux_gui.boot(boot, self.disk, fresh=fresh, cpus=cpus)
@@ -153,6 +169,83 @@ class Machine:
         print(f"PASS {self.name}: two starts with the former display and without another try", flush=True)
 
 
+def question(machine, guest, name):
+    """The window that asks whether somebody can see the picture"""
+    machine.until(b"settings: asks for the picture of a new graphics driver", 60)
+    time.sleep(3)
+    guest.screenshot(name)
+
+
+def confirm(machine, guest):
+    question(machine, guest, "question")
+    # No button has the keys at first. Return alone must not confirm anything.
+    guest.key("ret")
+    time.sleep(1)
+    linux_gui.check(machine.count(SEEN) == 0, "Return confirmed a picture that nobody looked at")
+    guest.key("tab")
+    guest.key("ret")
+    machine.until(SEEN, 10)
+
+
+def unanswered(machine, guest):
+    # -no-reboot: QEMU ends when the computer restarts.
+    guest.process.wait(60)
+    linux_gui.check(machine.count(UNSEEN) == 1, "the restart had another reason")
+
+
+def sight(machine, inf):
+    """The driver shows the desktop, and nobody says so: one restart with the former display,
+    and a message with the way back. At the sign-in screen the question waits until somebody
+    is there. Later somebody confirms the picture, and the question never comes again."""
+    with machine.start(fresh=True) as guest:
+        guest.enter(f"driverctl package-install 00:08.0 /System/gfx/good/{inf}")
+        machine.until(ON, 120)
+        question(machine, guest, "question")
+        unanswered(machine, guest)
+        print("PASS sight: no answer, one restart", flush=True)
+    with machine.start() as guest:
+        machine.until(b"notifyd: show notification", 30)
+        guest.screenshot("message")
+        linux_gui.check(machine.count(LOADED) == 0, "another try after the restart")
+        linux_gui.check(b" failed" in b"\n".join(machine.record(guest)), "the driver was not given up")
+        guest.command("sync", 20)
+        # Its window takes the keyboard.
+        guest.enter("/Applications/Settings.app/Settings --display &")
+        time.sleep(8)
+        guest.screenshot("settings")
+    with machine.start() as guest:
+        linux_gui.check(machine.count(LOADED) == 0, "another try at a later start")
+        # As if it was never tried
+        guest.command(f"rm {RECORDS}/00-08-0", 20, expected_status=0)
+        guest.command("sync", 20)
+    with machine.start(sign_in=False) as guest:
+        machine.until(ON, 60)
+        question(machine, guest, "sign-in")
+        time.sleep(40)
+        linux_gui.check(guest.process.poll() is None and machine.count(UNSEEN) == 0, "a restart although nobody is there")
+        print("PASS sight: it waits for somebody", flush=True)
+        guest.key("shift")
+        time.sleep(3)
+        guest.screenshot("somebody")
+        unanswered(machine, guest)
+        print("PASS sight: then it counts", flush=True)
+    with machine.start() as guest:
+        linux_gui.check(machine.count(LOADED) == 0, "another try after the second restart")
+        guest.enter("driverctl graphics-use on 00:08.0")
+        machine.until(ON, 90)
+        confirm(machine, guest)
+        time.sleep(40)
+        linux_gui.check(b" works" in b"\n".join(machine.record(guest)), "not passed after the yes")
+        guest.command("sync", 20)
+        print("PASS sight: somebody has seen it", flush=True)
+    with machine.start() as guest:
+        machine.until(ON, 60)
+        time.sleep(35)
+        linux_gui.check(machine.count(b"settings: asks for the picture") == 0, "asked again")
+        linux_gui.check(guest.process.poll() is None, "a restart after the yes")
+        guest.screenshot("no-question")
+
+
 def desktop(machine, inf, moment):
     """The signed driver of the virtual card that shows the desktop"""
     with machine.start(fresh=True) as guest:
@@ -161,6 +254,7 @@ def desktop(machine, inf, moment):
         if moment == "marker":
             linux_gui.check(machine.flushed(), "the record was not flushed before the start")
         elif moment == "works":
+            confirm(machine, guest)
             time.sleep(40)
             text = b"\n".join(machine.record(guest))
             linux_gui.check(b" works" in text, f"not passed: {text!r}")
@@ -1194,7 +1288,7 @@ def dark(machine):
 # Case: cards, what happens
 CASES = {
     "found": (SECOND, None), "taken": (DESKTOP, None), "slow": (DESKTOP, None),
-    "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
+    "sight": (DESKTOP, None), "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "reset": (SECOND, "r"),
     "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
     "runs": (SECOND, "g"), "again": (SECOND, None), "busy": (SECOND, None),
@@ -1246,7 +1340,7 @@ def run(args, work):
     other_live = work / "order9-live"
     other_live.write_text(other.read_text().rstrip() + " live\n")
     (work / "quick").mkdir()
-    files = [(flat, "/System/kernel.bin"), (built["driverctl"], "/System/bin/driverctl"),
+    files = [(flat, "/System/kernel.bin"), (built["init"], "/System/init"), (built["driverctl"], "/System/bin/driverctl"),
              (built["svc"], "/System/bin/svc"), (built["notifyd"], "/System/notifyd"),
              (built["wxe"], "/System/bin/wxe"), (tool, "/System/bin/live_start"),
              (windows_display_work.build(work, 64, "-DENDLESS"), "/System/bin/endless.exe"),
@@ -1259,6 +1353,8 @@ def run(args, work):
              *((windows_display_work.order(work, bits, name), f"/System/bin/{name}{bits}.exe")
                for name in ("order", "ranges", "events", "opened") for bits in (64, 32)),
              (built["compositor"], args.compositor),
+             (built["settings"], "/Applications/Settings.app/Settings"),
+             *((p, f"/System/translations/{p.name}") for p in sorted((REPO / "sysroot/System/translations").glob("*.json"))),
              (built["devicemanager"], "/Applications/Device Manager.app/Device Manager"),
              (order, "/System/gfx/order"), (live, "/System/gfx/order-live"), (first, "/System/gfx/order-first"), (second, "/System/gfx/order-second"), (other, "/System/gfx/order9"), (other_live, "/System/gfx/order9-live"),
              (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
@@ -1277,7 +1373,9 @@ def run(args, work):
         machine = Machine(args, work, files, case, cards)
         machine.cuts = bool(letter) or case not in OTHERS or "cut" in OTHERS[case].__code__.co_names
         try:
-            if letter:
+            if case == "sight":
+                sight(machine, inf)
+            elif letter:
                 beside(machine, letter)
             elif case in OTHERS:
                 OTHERS[case](machine)

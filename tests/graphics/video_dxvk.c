@@ -30,6 +30,10 @@ static int rejected(ID3D11VideoDevice *video, ID3D11Resource *resource,
 }
 
 #include "video_dxvk_submit.h"
+#include "video_dxvk_surface.h"
+#ifdef VIDEO_TRANSFER
+#include "video_dxvk_transfer.h"
+#endif
 
 int main(void) {
     ID3D11Device *device = NULL, *owner = NULL;
@@ -67,6 +71,12 @@ int main(void) {
     EXPECT(ID3D11VideoDevice_CreateVideoDecoderOutputView(video, source, &desc, NULL), S_OK);
     EXPECT(ID3D11VideoDevice_CreateVideoDecoderOutputView(video, source, &desc, &view), S_OK);
     REQUIRE(view);
+    REQUIRE(!surface_probe(device, view));
+    puts("VIDEO DXVK NV12 layers=2 pitch=160 PASS decoded=0");
+#ifdef VIDEO_TRANSFER
+    REQUIRE(!transfer_probe(device, view));
+    puts("VIDEO DXVK service NV12 bytes=18432 layer=1 PASS decoded=0");
+#endif
     ID3D11VideoDecoderOutputView_GetDesc(view, &got);
     REQUIRE(IsEqualGUID(&got.DecodeProfile, &h264_vld_nofgt) &&
             got.ViewDimension == desc.ViewDimension && got.Texture2D.ArraySlice == 1);

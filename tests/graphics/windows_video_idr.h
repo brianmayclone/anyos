@@ -7,7 +7,9 @@ DLL void Sleep(U);
 enum {
     AVC_FRAMES=19, AVC_REPLAY_FRAMES=2*AVC_FRAMES, AVC_BUFFERS=4,
     HEVC_FRAMES=13, HEVC_CRA_FRAMES=5,
-    HEVC_RESTART_FRAMES=HEVC_FRAMES+HEVC_CRA_FRAMES, HEVC_BUFFERS=3, NV12_FRAME=128*96*3/2
+    HEVC_RESTART_FRAMES=HEVC_FRAMES+HEVC_CRA_FRAMES, HEVC_BUFFERS=3,
+    HEVC_WIDTH=320, HEVC_HEIGHT=192, HEVC_SAMPLES=HEVC_WIDTH*HEVC_HEIGHT*3/2,
+    AVC_WIDTH=128, AVC_HEIGHT=96, AVC_VISIBLE_WIDTH=126, AVC_VISIBLE_HEIGHT=94
 };
 typedef struct {
     U profile,vendor,device;
@@ -26,18 +28,36 @@ static U read_le16(const unsigned char *p) {
     return p[0] | (U)p[1]<<8;
 }
 
+// DXVA stores the coded extent in minimum coding blocks. These HEVC
+// fixtures have no crop, and the two depth fields must match NV12 or P010.
+static inline int hevc_layout(const Payload *picture,U profile) {
+    const unsigned char *p=picture->data;
+    if (!p || picture->size!=232 || p[8]>3 || p[9]>3-p[8]) return 0;
+    U block=8u<<p[8],depth=profile==2 ? 2 : 0;
+    return read_le16(p)*block==HEVC_WIDTH && read_le16(p+2)*block==HEVC_HEIGHT &&
+           (read_le16(p+4)&0x1ff)==(1u | (depth<<3) | (depth<<6));
+}
+
 // The IDR restarts frame_num and field order counts, but the same decoder
 // keeps alternating surfaces and advancing feedback across both passes.
-static inline int avc_replay(const Payload *input,U frames) {
-    if (!input || frames!=AVC_REPLAY_FRAMES) return 0;
+static inline int avc_chain(const Payload *input,U frames) {
+    if (!input || (frames!=1 && frames!=AVC_FRAMES && frames!=AVC_REPLAY_FRAMES)) return 0;
     for (U i=0;i<frames;i++,input+=AVC_BUFFERS) {
         const unsigned char *p=input->data;
         if (input->type || !p || input->size!=1040) return 0;
+        // Match the coded NV12 texture, before applying the IDR crop.
+        if (read_le16(p)!=AVC_WIDTH/16-1 || read_le16(p+2)!=AVC_HEIGHT/16-1 ||
+            (p[6]&0x7f)!=0x50 || (p[7]&0x18)!=0x18 || p[8] || p[9]) return 0;
+        // The isolated IDR carries its POC explicitly. Both chain fixtures
+        // derive POC from the four-bit frame number and use one reference.
+        if (frames==1) {
+            if (!p[5] || p[5]>16 || p[216]>12 || p[217] || p[218]>12) return 0;
+        } else if (p[5]!=1 || p[216] || p[217]!=2 || p[218]) return 0;
         U local=i%AVC_FRAMES;
-        if (p[4]!=i%2 || p[5]!=1 || !(p[6]&64) || (p[7]>>7)!=(local==0) ||
+        if (p[4]!=i%2 || (p[7]>>7)!=(local==0) ||
             read_le32(p+12)!=i+1 || read_le32(p+32)!=2*local || read_le32(p+36)!=2*local ||
             read_le32(p+208)!=(local ? 3u : 0u) || read_le16(p+212) ||
-            read_le16(p+214)!=local%16 || p[216] || p[217]!=2) return 0;
+            read_le16(p+214)!=local%16) return 0;
         for (U j=0;j<16;j++) {
             int previous=local && !j;
             U poc=previous ? 2*(local-1) : 0;
@@ -54,12 +74,15 @@ static inline int avc_replay(const Payload *input,U frames) {
 // retained for a later frame need not appear in either active set.
 static int hevc_layers(const Payload *input,U frames,U *layers) {
     U count=0,available=0,poc[MAX_VIDEO_LAYERS];
-    if (!input || !layers || (frames!=HEVC_FRAMES && frames!=HEVC_CRA_FRAMES &&
+    if (!input || !layers || (frames!=1 && frames!=HEVC_FRAMES && frames!=HEVC_CRA_FRAMES &&
         frames!=HEVC_RESTART_FRAMES)) return 0;
     for (U i=0;i<frames;i++,input+=HEVC_BUFFERS) {
         const unsigned char *p=input->data;
         if (input->type || !p || input->size!=232) return 0;
-        if (frames==HEVC_RESTART_FRAMES && read_le32(p+228)!=i+1) return 0;
+        // Only submitted pictures consume feedback IDs. The replay CRA stays
+        // in this session, while a standalone CRA starts with feedback 1.
+        if (read_le32(p+228)!=i+1) return 0;
+        if (frames==1 && (p[6] || read_le32(p+120))) return 0;
         if (!i) count=1u+p[7];
         if (!i || i==HEVC_FRAMES) {
             // Restart with an empty logical DPB but keep the decoder, its
@@ -87,7 +110,8 @@ static int hevc_layers(const Payload *input,U frames,U *layers) {
         poc[p[6]]=read_le32(p+120);
         available=next;
     }
-    *layers=count;
+    // A standalone IDR only writes layer zero, regardless of SPS capacity.
+    *layers=frames==1 ? 1 : count;
     return 1;
 }
 
@@ -135,7 +159,11 @@ static inline void report_submission(SubmitResult result) {
 
 static inline int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Obj *vc,const Request *r) {
     const Codec *codec=&codecs[r->profile];
-    Desc desc={codec->id,128,96,codec->format};
+    Desc desc={codec->id,r->profile ? HEVC_WIDTH : AVC_WIDTH,
+               r->profile ? HEVC_HEIGHT : AVC_HEIGHT,codec->format};
+    int cropped=!r->profile && r->frames==1;
+    U width=cropped ? AVC_VISIBLE_WIDTH : desc.width;
+    U height=cropped ? AVC_VISIBLE_HEIGHT : desc.height;
     int supported=0;
     int hr=FN(video_device,13,const Guid *,U,int *)(video_device,&desc.profile,desc.format,&supported);
     if (hr) { VALUE("CheckVideoDecoderFormat failed hr",hr); return 0; }
@@ -174,7 +202,7 @@ static inline int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Ob
         return 0;
     }
     U layers=r->layers;
-    Texture texture={128,96,1,layers,desc.format,1,0,0,0x200,0,0};
+    Texture texture={desc.width,desc.height,1,layers,desc.format,1,0,0,0x200,0,0};
     int ok=0;
     hr=FN(device,5,const Texture *,const void *,Obj **)(device,&texture,0,&surface);
     if (hr || !surface) {
@@ -206,7 +234,7 @@ static inline int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Ob
         }
         // Confirm this frame before reusing a surface or submitting its successor.
         if (!check_layer(device,immediate,surface,&desc,r->reference+i*r->frame_size,
-                         r->frame_size,r->frames==1 ? 126 : 128,r->frames==1 ? 94 : 96,Sleep,layers,layer)) {
+                         r->frame_size,width,height,Sleep,layers,layer)) {
             VALUE("picture readback incomplete or mismatched at",i);
             goto done;
         }

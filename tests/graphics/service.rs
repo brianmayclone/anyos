@@ -1,7 +1,8 @@
 //! The kernel's broker between programs and the workers of the graphics
 //! service, with threads as processes: who gets which job, who may answer, and
 //! what happens when a worker or the service is lost.
-//! rustc --edition 2021 --test tests/graphics/service.rs -o /tmp/service-test
+//! rustc --edition 2021 --crate-type rlib --crate-name libgpu_abi libs/libgpu_abi/src/lib.rs --out-dir /tmp
+//! rustc --edition 2021 --test --extern libgpu_abi=/tmp/liblibgpu_abi.rlib tests/graphics/service.rs -o /tmp/service-test
 extern crate alloc;
 use std::{cell::Cell, sync::mpsc, thread, time::Duration};
 
@@ -16,8 +17,20 @@ mod service_start;
 mod routing;
 
 mod adapters {
-    pub fn preferred() -> Option<crate::routing::choice::Card> { None }
+    use crate::routing::choice::Card;
+    pub fn owner() -> u64 { crate::SPACE.get() }
+    pub fn is_desktop() -> bool { owner() == crate::DESKTOP }
+    pub fn screen() -> Option<Card> { Some(crate::INTEL) }
 }
+mod wishes {
+    use crate::routing::choice::Wish;
+    /// Program 101 should save power.
+    pub fn of(space: u64) -> Wish { if space == 101 { Wish::Saving } else { Wish::Performance } }
+}
+const INTEL: routing::choice::Card = routing::choice::Card { bdf: 0x0010, vendor: 0x8086, device: 0x191b };
+const DESKTOP: u64 = 90;
+/// The service for the processor, which most tests use
+fn open() -> Option<u32> { service::open(None) }
 mod syscall {
     pub mod windows {
         pub fn is_or_was_started_by(_: u32) -> bool { false }
@@ -58,7 +71,7 @@ mod fs {
     pub mod vfs {
         pub mod tmpfs { pub fn native_path(_: &str) -> bool { true } }
         pub fn get_permissions(_: &str) -> Result<(u16, u16, u16), ()> { Ok((0, 0, 0)) }
-        pub fn read_file_to_vec(_: &str) -> Result<Vec<u8>, ()> { Ok(b"vulkan=slow.json\nvulkan=next.json".to_vec()) }
+        pub fn read_file_to_vec(_: &str) -> Result<Vec<u8>, ()> { Ok(crate::LIST.lock().unwrap().as_bytes().to_vec()) }
         pub mod shm {
             pub struct Anonymous;
             /// One page that stays, like a program's mapping of it.
@@ -110,8 +123,8 @@ mod sync {
 }
 mod task {
     pub mod loader {
-        pub fn load_and_run_windows_with_args(_: &str, _: &str, driver: &str) -> Result<u32, &'static str> {
-            Ok(if driver == "slow.json" { 76 } else { 77 })
+        pub fn load_windows_suspended(_: &str, _: &str, driver: &str) -> Result<u32, &'static str> {
+            Ok(match driver { "slow.json" => 76, "intel.json" => 78, "nvidia.json" => 79, _ => 77 })
         }
         pub fn load_and_run_linux_with_args(_: &str, _: &str, _: &str) -> Result<u32, &'static str> {
             Err("no processor service in this model")
@@ -121,6 +134,15 @@ mod task {
         pub struct Pd(u64);
         impl Pd { pub fn as_u64(&self) -> u64 { self.0 } }
         pub fn current_thread_page_directory() -> Option<Pd> { Some(Pd(crate::SPACE.get())) }
+        pub mod frost {
+            pub enum Scope { Thread(u32) }
+            /// The service runs from here on.
+            pub fn suspend(Scope::Thread(tid): Scope, on: bool) -> Option<u32> {
+                assert!(!on && crate::service_start::is_ours(tid), "{tid} runs without a card of its own");
+                crate::RESUMED.lock().unwrap().push(tid);
+                Some(1)
+            }
+        }
         pub fn current_tid() -> u32 { crate::SPACE.get() as u32 }
         /// Only this or the end of its time wakes a thread, as in anyOS.
         pub fn wake_thread(tid: u32) { crate::SLEEPING.lock().unwrap().retain(|&(t, _)| t != tid); }
@@ -138,11 +160,16 @@ mod task {
         pub fn sleep_until(tick: u32) { crate::NOW.set(Some(tick)); }
         pub fn thread_page_directory(_: u32) -> Option<Pd> { Some(Pd(crate::BOSS)) }
         pub fn try_waitpid(tid: u32) -> u32 {
+            if matches!(tid, 78 | 79) {
+                let ended = crate::STOP_ALL.load(std::sync::atomic::Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                return if ended { 0 } else { u32::MAX - 1 };
+            }
             let now = crate::arch::hal::timer_current_ticks();
-            if tid == 77 && now >= 59_990 {
-                // Register one watchdog tick before the second deadline. Simulate
+            if tid == 77 && now >= 29_990 {
+                // Register one watchdog tick before its deadline. Simulate
                 // exit after crossing it, before the broker receives release().
-                if now >= 60_500 { return 0; }
+                if now >= 30_500 { return 0; }
                 crate::as_process(crate::BOSS, || crate::service::register([7; 256], Some(tid)));
             }
             if crate::STOP.get().is_some_and(|s| s.0 == tid) || now > 125_000 {
@@ -179,8 +206,12 @@ mod task {
 }
 
 const BOSS: u64 = 1;
+/// What the driver manager has written about the cards
+static LIST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// Processes that the broker has ended, in this order.
 static KILLED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// Services whose first thread runs.
+static RESUMED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 static EVENTS: std::sync::Mutex<Vec<(u32, [u32; 5])>> = std::sync::Mutex::new(Vec::new());
 
 /// Threads that sleep in the broker, and until when.
@@ -231,24 +262,95 @@ fn startup_deadline_and_only_workers_of_the_registered_service() {
     assert!(!as_process(10, || service::join(Some(77))), "a Windows program for the service of Linux");
     service::release(BOSS);
     assert_eq!(service::in_use(None), None);
-    assert_eq!(service::card_generation(), 0);
+    *LIST.lock().unwrap() = "card=01:00.0 10de:1436\nvulkan=slow.json\ncard=02:00.0 10de:1436\nvulkan=next.json".into();
+    assert_eq!(service_start::generation(), 0);
     // Let the caller exhaust its own 15 s first, then run the queued
     // watchdog with its own clock, starting at zero.
     NOW.set(Some(0));
-    assert!(!service_start::ready());
+    assert_eq!(service_start::ready(), None);
     assert_eq!(NOW.get(), Some(15_000));
     NOW.set(Some(0));
     WATCH.take().unwrap()();
-    NOW.set(None);
     assert_eq!(STOP.take(), Some((76, BOSS, 1, 30_000)));
+    // The next program gets the other card.
+    NOW.set(Some(0));
+    assert_eq!(service_start::ready(), None);
+    NOW.set(Some(0));
+    WATCH.take().unwrap()();
+    NOW.set(None);
     assert_eq!(service::in_use(Some(76)), None);
     assert_eq!(service::in_use(Some(77)), Some(false));
-    assert_ne!(service::card_generation(), 0);
+    assert_ne!(service::card_generation(Some(77)), 0);
     assert!(!service::retire(77, Some(BOSS), true), "registration won the race");
     assert!(!as_process(10, || service::join(None)), "a Linux program for the service of Windows");
     assert!(!as_process(10, || service::join(Some(78))), "started by somebody else");
     assert!(as_process(10, || service::join(Some(77))));
+    service::release(BOSS);
 }
+
+#[test]
+fn the_desktop_and_a_program_on_two_cards() {
+    let _turn = turn();
+    *LIST.lock().unwrap() = "card=00:02.0 8086:191b\nvulkan=intel.json\ncard=01:00.0 10de:1436\nvulkan=nvidia.json".into();
+    // Both services start at the first question, each in its own thread, and run until
+    // the test ends them. They register like the real ones.
+    let run = |tid: u32, space: u64| {
+        let watch = WATCH.take().expect("somebody starts it");
+        let thread = process(0, move || { NOW.set(None); watch() });
+        let since = std::time::Instant::now();
+        while !RESUMED.lock().unwrap().contains(&tid) {
+            assert!(since.elapsed() < Duration::from_secs(20), "{tid} is the wrong card");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(as_process(space, || service::register([tid as u8; 256], Some(tid))));
+        thread
+    };
+    let first = |space: u64| { NOW.set(Some(0)); let r = as_process(space, service_start::ready); NOW.set(None); assert_eq!(r, None); };
+    first(DESKTOP);
+    let intel = run(78, 2);
+    first(100);
+    let nvidia = run(79, 3);
+    let of = |space| as_process(space, service_start::ready);
+    assert_eq!((of(DESKTOP), of(100), of(101)), (Some(Some(78)), Some(Some(79)), Some(Some(78))));
+    assert!(WATCH.take().is_none(), "one service for each card");
+    assert_eq!(service::caps(of(100).unwrap()), Some([79; 256]));
+    let number = |space| as_process(space, service_start::generation);
+    assert!(number(100) != 0 && number(101) != 0 && number(100) != number(101) && number(101) == number(DESKTOP));
+
+    // Each gets a worker of its own card, and none of the other one.
+    let work = |space: u64, boss: u32| {
+        assert!(as_process(space, || service::join(Some(boss))));
+        process(space, || while let Some(job) = service::next() { service::answer(id(&job), true, None); })
+    };
+    let (a, b) = (work(20, 78), work(21, 79));
+    assert!(!as_process(20, || service::join(Some(79))), "one worker, one card");
+    for part in [2, 3, 20, 21] {
+        assert_eq!(as_process(part, || service::open(Some(79))), None, "{part} draws for others");
+    }
+    let desk = as_process(DESKTOP, || service::open(service_start::told().unwrap())).unwrap();
+    let game = as_process(100, || service::open(service_start::told().unwrap())).unwrap();
+    assert_eq!((service::in_use(Some(78)), service::in_use(Some(79))), (Some(true), Some(true)));
+    assert!(as_process(DESKTOP, || service::control(desk, &[190])) && as_process(100, || service::control(game, &[190])));
+    assert!(!as_process(100, || service::control(desk, &[190])) && !as_process(100, || service::close(desk)));
+
+    // The driver of the faster card crashes: the desktop goes on, and the game loses its instance.
+    service::release(3);
+    assert!(!as_process(100, || service::control(game, &[190])));
+    assert!(as_process(DESKTOP, || service::control(desk, &[190])));
+    assert_eq!(service::in_use(Some(79)), None);
+    assert_eq!(*KILLED.lock().unwrap(), [21]);
+    b.join().unwrap();
+    service::release(DESKTOP);
+    assert_eq!(service::in_use(Some(78)), Some(false));
+    service::release(2);
+    a.join().unwrap();
+    STOP_ALL.store(true, std::sync::atomic::Ordering::Relaxed);
+    intel.join().unwrap();
+    nvidia.join().unwrap();
+    for space in [100, 101] { service::release(space); }
+}
+/// The processes of the services have ended.
+static STOP_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The tests share one broker, so they take turns, each with a new service.
 fn turn() -> std::sync::MutexGuard<'static, ()> {
@@ -286,8 +388,8 @@ fn every_program_has_a_worker_of_its_own() {
     let _turn = turn();
     let (one, seen_one) = worker(10);
     let (two, seen_two) = worker(11);
-    let a = as_process(100, service::open).unwrap();
-    let b = as_process(101, service::open).unwrap();
+    let a = as_process(100, open).unwrap();
+    let b = as_process(101, open).unwrap();
     assert!(a & MARK != 0 && a != b);
     for _ in 0..50 {
         assert!(as_process(100, || service::control(a, &[190])));
@@ -317,7 +419,7 @@ fn every_program_has_a_worker_of_its_own() {
 fn nobody_else_can_answer() {
     let _turn = turn();
     assert!(as_process(10, || service::join(None)) && as_process(11, || service::join(None)));
-    let opened = process(100, service::open);
+    let opened = process(100, open);
     let job = as_process(10, service::next).unwrap();
     // A spare worker, a program and the service itself all fail.
     for other in [11, 100, BOSS, 55] {
@@ -344,7 +446,7 @@ fn nobody_else_can_answer() {
 fn a_silent_worker_is_ended() {
     let _turn = turn();
     assert!(as_process(10, || service::join(None)));
-    let opened = process(100, service::open);
+    let opened = process(100, open);
     let job = as_process(10, service::next).unwrap();
     assert!(as_process(10, || service::answer(id(&job), true, None)));
     let instance = opened.join().unwrap().unwrap();
@@ -367,12 +469,12 @@ fn a_silent_worker_is_ended() {
 fn a_lost_worker_only_hits_its_program() {
     let _turn = turn();
     assert!(as_process(10, || service::join(None)));
-    let opened = process(100, service::open);
+    let opened = process(100, open);
     let job = as_process(10, service::next).unwrap();
     assert!(as_process(10, || service::answer(id(&job), true, None)));
     let a = opened.join().unwrap().unwrap();
     let (other, _seen) = worker(11);
-    let b = as_process(101, service::open).unwrap();
+    let b = as_process(101, open).unwrap();
 
     let waits = process(100, move || service::control(a, &[190]));
     let job = as_process(10, service::next).unwrap();
@@ -386,7 +488,7 @@ fn a_lost_worker_only_hits_its_program() {
 
     // The next worker does not inherit the instance, but takes a new one.
     let (next, seen) = worker(12);
-    let c = as_process(100, service::open).unwrap();
+    let c = as_process(100, open).unwrap();
     assert_eq!(seen.recv().unwrap(), (Op::Open as u32, c));
     service::release(100);
     service::release(101);
@@ -398,7 +500,7 @@ fn a_lost_worker_only_hits_its_program() {
 fn limits_and_a_lost_service() {
     let _turn = turn();
     // Nobody takes the job: the program gets an answer after its patience.
-    assert!(patience_ends(100, service::open).is_none());
+    assert!(patience_ends(100, open).is_none());
     assert!(!as_process(BOSS, || service::join(None)), "the service does not work itself");
     for space in 10..14 {
         assert!(as_process(space, || service::join(None)));
@@ -411,7 +513,7 @@ fn limits_and_a_lost_service() {
     until_it_waits(10);
     service::release(BOSS);
     assert!(waits.join().unwrap().is_none());
-    assert!(service::caps().is_none());
+    assert!(service::caps(None).is_none());
     assert!(!as_process(11, service::is_worker));
     assert_eq!(*KILLED.lock().unwrap(), [10, 11, 12, 13]);
 }
@@ -420,7 +522,7 @@ fn limits_and_a_lost_service() {
 fn memory_goes_back_at_once() {
     let _turn = turn();
     let (thread, seen) = worker(10);
-    let a = as_process(100, service::open).unwrap();
+    let a = as_process(100, open).unwrap();
     let new = |bytes| as_process(100, || service::memory(a, bytes, 0, None)).map(|(_, id)| id);
     let pieces: Vec<u32> = (0..4096).map(|_| new(8192).unwrap()).collect();
     assert!(new(4096).is_none(), "the limit");
@@ -448,8 +550,8 @@ fn a_program_can_choose_numbers() {
     let _turn = turn();
     let (first, _a) = worker(10);
     let (second, _b) = worker(11);
-    let a = as_process(100, service::open).unwrap();
-    let b = as_process(101, service::open).unwrap();
+    let a = as_process(100, open).unwrap();
+    let b = as_process(101, open).unwrap();
     let new = |space, instance, n| {
         as_process(space, || service::memory(instance, 4096, 0, std::num::NonZeroU32::new(n))).map(|(_, id)| id)
     };
@@ -476,7 +578,7 @@ fn a_program_can_choose_numbers() {
 /// Opens an instance for 100 whose worker 10 the test plays itself, with a board.
 fn watched(channel: u32) -> (u32, impl Fn(usize) -> u64) {
     assert!(as_process(10, || service::join(None)));
-    let opened = process(100, service::open);
+    let opened = process(100, open);
     let job = as_process(10, service::next).unwrap();
     assert!(as_process(10, || service::answer(id(&job), true, None)));
     let instance = opened.join().unwrap().unwrap();
@@ -583,7 +685,7 @@ fn a_program_without_an_instance_takes_no_place() {
     // Far more programs than there are places, and all of them go on running.
     for space in 1000..1200 {
         let (thread, _seen) = worker(space);
-        let instance = as_process(space + 1000, service::open).expect("a place");
+        let instance = as_process(space + 1000, open).expect("a place");
         assert_eq!(service::in_use(None), Some(true));
         assert!(as_process(space + 1000, || service::close(instance)));
         assert_eq!(service::in_use(None), Some(false));
@@ -591,12 +693,12 @@ fn a_program_without_an_instance_takes_no_place() {
     }
     // The same without a worker, when opening fails.
     for space in 3000..3100 {
-        assert!(patience_ends(space, service::open).is_none());
+        assert!(patience_ends(space, open).is_none());
     }
     assert_eq!(service::in_use(None), Some(false));
     // Memory outlasts its instance, so the program keeps its place until then.
     let (thread, _seen) = worker(10);
-    let a = as_process(100, service::open).unwrap();
+    let a = as_process(100, open).unwrap();
     let (_, id) = as_process(100, || service::memory(a, 4096, 0, None)).unwrap();
     as_process(100, || service::placed(a, id, 4096));
     assert!(as_process(100, || service::close(a)));
@@ -615,7 +717,7 @@ fn a_user_leaves_room_for_others() {
         next += 1;
         let (thread, _) = worker(next);
         USER.set(user);
-        let instance = as_process(space, service::open);
+        let instance = as_process(space, open);
         USER.set(1000);
         if instance.is_none() {
             service::release(next); // nobody took this worker
@@ -692,15 +794,15 @@ fn a_full_queue_keeps_the_order_of_fences() {
 #[test]
 fn a_program_can_open_many_instances() {
     let _turn = turn();
-    let (mut threads, mut open) = (Vec::new(), Vec::new());
+    let (mut threads, mut opened) = (Vec::new(), Vec::new());
     for space in 10..42 {
         threads.push(worker(space).0);
-        open.push(as_process(100, service::open).unwrap());
+        opened.push(as_process(100, crate::open).unwrap());
     }
     let (more, _seen) = worker(42);
-    assert!(as_process(100, service::open).is_none(), "the limit");
-    assert!(as_process(100, || service::close(open[0])));
-    assert!(as_process(100, service::open).is_some());
+    assert!(as_process(100, open).is_none(), "the limit");
+    assert!(as_process(100, || service::close(opened[0])));
+    assert!(as_process(100, open).is_some());
     service::release(100);
     assert_eq!(KILLED.lock().unwrap().len(), 33);
     threads.into_iter().chain([more]).for_each(|t| t.join().unwrap());

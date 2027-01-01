@@ -15,10 +15,16 @@ import time
 COMMAND = "live_start stop /System/gfx/order-live"
 STOPPED = b"NT display: stopped with "
 CUT_OFF = b"NT display: the driver did not stop its card, it is cut off"
-# After the end of the run, so that the usual stop comes first. With the 40 s of the
+# The guest restarts: how its kernel begins and ends with the cards
+LEAVES = re.compile(rb"\[(\d+)\] NT display: \d+ cards stop before the computer does")
+AT_REST = re.compile(rb"\[(\d+)\] NT display: all cards are at rest")
+TOO_LATE = b"NT display: a card did not stop in time"
+# The kernel gives the driver 4 s for that, and a reset of the card needs less than one.
+SWITCHED_OFF = 9_000
+# After the end of the run, so that the usual stop comes first. With the 12 s of the
 # kernel it is still within PATIENCE.
 LATER = 20
-# The kernel cuts a driver off after 40 s, and under load later.
+# The kernel cuts a driver off after 12 s, and under load later.
 PATIENCE = 90
 # The window of a program that has just ended has the keyboard for a moment longer, and
 # then the first letters are lost. So the command is typed up to three times.
@@ -103,3 +109,48 @@ def stop(guest, turn, *, patience=PATIENCE, clock=time.monotonic, sleep=time.sle
     how = [f"the command gave {ended[1].decode() or 0}" if ended else "the command did not end",
            "cut off" if CUT_OFF in text else "no word from the driver" if text.count(STOPPED) < turn else "with an error"]
     return False, f"NOT STOPPED by its driver in {took:.1f} s: " + ", ".join(how + [wrong] * bool(wrong))
+
+
+def replaced(guest, drawn, stay, times=1, *, patience=PATIENCE, clock=time.monotonic, sleep=time.sleep):
+    """What a user does who installs another driver, and switches the computer off later. The
+    driver stops its card, or the kernel cuts it off and resets the card. Either way the
+    next one has to draw right pictures in the same running system, and the card has to be
+    at rest soon when the guest restarts. `times`: how often it is replaced. Returns what
+    happened."""
+    def until(seen, seconds):
+        late = clock() + seconds
+        while clock() < late and guest.process.poll() is None:
+            if seen(guest.log.read_bytes()):
+                return True
+            sleep(.2)
+        return bool(seen(guest.log.read_bytes()))
+
+    said = []
+    if not until(lambda text: text.count(drawn) >= 1, patience):
+        return ["REPLACE FAIL: no right pictures at the first start"]
+    for turn in range(1, times + 1):
+        sleep(stay)
+        cuts, stops = (guest.log.read_bytes().count(sign) for sign in (CUT_OFF, STOPPED + b"0x0"))
+        how = stop(guest, turn, patience=patience, clock=clock, sleep=sleep)[1]
+        text = guest.log.read_bytes()
+        cut = text.count(CUT_OFF) > cuts
+        if not cut and text.count(STOPPED + b"0x0") == stops:
+            return said + [f"REPLACE FAIL: {how}"]
+        end = "the driver did not stop its card and was cut off" if cut else "the driver stopped its card"
+        guest.command(COMMAND.replace(" stop ", " "), patience, expected_status=0)
+        if not until(lambda text: text.count(drawn) > turn, patience):
+            return said + [f"REPLACE {turn}: {end}", "REPLACE FAIL: no right pictures after that, the card is NOT STOPPED"]
+        said.append(f"REPLACE {turn}: {end}, the next one drew right pictures in the same running system")
+    sleep(stay)
+    before = guest.log.stat().st_size
+    guest.key(TERMINAL)
+    sleep(.5)
+    guest.enter("reboot")
+    until(lambda text: AT_REST.search(text, before) or TOO_LATE in text[before:], patience)
+    new = guest.log.read_bytes()[before:]
+    begun, rest = LEAVES.search(new), AT_REST.search(new)
+    if not begun or not rest:
+        return said + ["REPLACE FAIL: NOT STOPPED before the restart"]
+    took = int(rest[1]) - int(begun[1])
+    how = f"the card was at rest {took} ms after the restart was asked for" + (", cut off" if CUT_OFF in new else "")
+    return said + [f"REPLACE {how}", "REPLACE PASS" if took <= SWITCHED_OFF else "REPLACE FAIL: too slow"]

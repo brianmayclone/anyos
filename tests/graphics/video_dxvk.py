@@ -53,7 +53,7 @@ opt-level="s"
     return work / "target" / target / "release/libdxva_import.a"
 
 
-def fixture(output):
+def fixture(output, transfer):
     from video_icd import avc_picture_reference, dxva_reference
     from video_samples import samples
     with tempfile.TemporaryDirectory(dir=output) as temp:
@@ -63,6 +63,27 @@ def fixture(output):
         data, controls = dxva_reference((path / "avc.idr").read_bytes())
         arrays = {"picture": picture, "matrix": bytes([16]) * 224,
                   "short": controls, "bytes": data}
+        if transfer:
+            import video_icd
+            from video_samples import avc_chain, open_gop
+            avc_chain(path)
+            open_gop(path)
+            service = video_icd.build(path / "service", path)
+            shutil.copyfile(service, output / "graphics-video.exe")
+            # Independent reference from planar FFmpeg output, including
+            # zero margins at the coded stride used by the receiver.
+            planar = (path / "avc.yuv").read_bytes()
+            area = 126 * 94
+            check(len(planar) == area * 3 // 2, "Unexpected AVC model size")
+            nv12 = bytearray(128 * 144)
+            for y in range(94):
+                nv12[y*128:y*128+126] = planar[y*126:(y+1)*126]
+            for plane in range(2):
+                start = area + plane * (area // 4)
+                for y in range(47):
+                    pos = (96 + y) * 128 + plane
+                    nv12[pos:pos+126:2] = planar[start+y*63:start+(y+1)*63]
+            arrays["nv12"] = nv12
         (output / "dxva_fixture.h").write_text("".join(
             "static const unsigned char avc_" + name + "[] = {" +
             ",".join(map(str, buf)) + "};\n" for name, buf in arrays.items()))
@@ -150,19 +171,28 @@ def run(args):
     with (work / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         dll = provider(work, output)
-    fixture(output)
+    fixture(output, args.transfer)
     probe = output / "vdxvk.exe"
-    subprocess.run([PREFIX + "gcc-posix", "-O2", "-I", output, HERE / "video_dxvk.c", "-o", probe,
+    flags = ["-DVIDEO_TRANSFER"] if args.transfer else []
+    subprocess.run([PREFIX + "gcc-posix", *flags, "-O2", "-I", output, HERE / "video_dxvk.c",
+                    MESA / "dxvk-video-upload.c", "-o", probe,
                     "-ld3d11", "-ldxgi", "-luuid", "-static"], check=True)
     evidence = {"base": manifest["commit"], "image": manifest["sha256"]}
     for path in (dll, probe, MESA / "dxvk-video.patch", MESA / "dxvk-video-submit.patch",
-                 MESA / "dxvk-video-decoder.h", output / "dxva_fixture.h"):
+                 MESA / "dxvk-video-decoder.h", MESA / "dxvk-video-upload.c",
+                 HERE / "video_dxvk_surface.h", output / "dxva_fixture.h"):
         evidence[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    extra = []
+    if args.transfer:
+        service = output / "graphics-video.exe"
+        extra.append((service, "/System/bin/graphics-video.exe"))
+        for path in (service, HERE / "video_dxvk_transfer.h"):
+            evidence[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
     (output / "inputs.json").write_text(json.dumps(evidence, indent=2) + "\n")
 
     with tempfile.TemporaryDirectory(dir=output) as temp:
         disk = Path(temp) / "video.qcow2"
-        common_base.overlay(base, disk, [(dll, "/System/share/wxe/d3d11.dll"),
+        common_base.overlay(base, disk, [*extra, (dll, "/System/share/wxe/d3d11.dll"),
                                          (probe, "/System/bin/vdxvk.exe")])
         with linux_gui.boot(args, disk, fresh=True, cpus=2) as guest:
             setup = guest.command("wxe setup", expected_status=0)
@@ -173,10 +203,17 @@ def run(args):
         check(not errors, f"Guest diagnostics {errors!r}")
     marker = b"VIDEO DXVK output view PASS decoded=0"
     check(marker in result and b"decoded=1" not in result, "Missing DXVK output view proof")
+    surface = b"VIDEO DXVK NV12 layers=2 pitch=160 PASS decoded=0"
+    check(result.count(surface) == 1, "Missing NV12 array readback proof")
+    print(surface.decode(), flush=True)
     check(result.count(b"VIDEO DXVK AVC import accepted decoded=0") == 2
           and result.count(b"VIDEO DXVK AVC import rejected decoded=0") == 1
           and b"VIDEO DXVK AVC buffers PASS decoded=0" in result,
           "Missing AVC import, rejection or recovery")
+    if args.transfer:
+        transferred = b"VIDEO DXVK service NV12 bytes=18432 layer=1 PASS decoded=0"
+        check(result.count(transferred) == 1, "Missing graphics service NV12 transfer")
+        print(transferred.decode(), flush=True)
     print(marker.decode(), flush=True)
     print("VIDEO DXVK AVC buffers PASS accepted=2 rejected=1 decoded=0", flush=True)
 
@@ -185,6 +222,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--base", type=Path, default=common_base.ROOT / "current")
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--transfer", action="store_true", help="Check shared NV12 from the diagnostic service")
     cli.add_argument("--qemu", default="qemu-system-x86_64")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     run(cli.parse_args())

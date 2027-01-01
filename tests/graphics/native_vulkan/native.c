@@ -135,6 +135,7 @@ int main(int argc, char **argv) {
   get = find("/Libraries/libvulkan.so", "vkGetInstanceProcAddr");
   if (!get) fail("/Libraries/libvulkan.so does not open", 0);
   printf("PROBE library open after %.0f ms\n", now() - from);
-  char *arguments[] = {"probe", "200", "50", "200", 0};
+  /* A number in the command line is how often it draws. */
+  char *arguments[] = {"probe", argc > 1 && atoi(argv[1]) > 0 ? argv[1] : "200", "50", "200", 0};
   finish(probe(4, arguments));
 }

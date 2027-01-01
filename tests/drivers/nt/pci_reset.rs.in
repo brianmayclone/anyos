@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+// Compiled by pci_reset.py with the PCI device, probe and reset functions.
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct Config {
+    fault: &'static str,
+    command: u32,
+    detached: bool,
+    marks: u32,
+    writes: u32,
+    resets: u32,
+    elapsed: u32,
+}
+
+thread_local! {
+    static REG: RefCell<Config> = RefCell::new(Config::default());
+}
+
+/// Only the reset that is not strict wakes a function. The strict one refuses it.
+fn awake(_: &PciDevice, _: impl Fn(u32)) -> bool {
+    panic!("the strict reset woke the function")
+}
+
+fn pci_config_read16(b: u8, d: u8, f: u8, offset: u8) -> u16 {
+    config_access(b, d, f, offset, 2, None).unwrap() as u16
+}
+fn pci_config_read8(b: u8, d: u8, f: u8, offset: u8) -> u8 {
+    config_access(b, d, f, offset, 1, None).unwrap() as u8
+}
+fn pci_config_read32(b: u8, d: u8, f: u8, offset: u8) -> u32 {
+    config_access(b, d, f, offset, 4, None).unwrap()
+}
+
+// A display function with power management, PCI Express and Advanced Features.
+// The other two reset mechanisms must stay untouched even when FLR fails.
+fn config_access(b: u8, d: u8, f: u8, o: u8, w: u8, v: Option<u32>) -> Option<u32> {
+    assert_eq!((b, d, f), (0, 8, 0), "touched another BDF");
+    REG.with_borrow_mut(|r| {
+        if let Some(v) = v {
+            assert!(r.detached, "write before marker");
+            assert_ne!(o, 0x44, "write to PMCSR");
+            assert_ne!(o, 0x94, "alternate reset");
+            if r.resets > 0 {
+                assert!(
+                    !matches!(r.fault, "lost" | "replaced"),
+                    "restored registers to absent or replaced device"
+                );
+            }
+            r.writes += 1;
+            if o == 4 && r.fault != "stuck" && !(r.resets > 0 && r.fault == "cmd_restore") {
+                r.command = v;
+            }
+            if o == 0x68 && v & 0x8000 != 0 {
+                assert_eq!(r.command & 7, 0);
+                r.resets += 1;
+            }
+            return Some(0);
+        }
+        if r.fault == "missing" || (r.fault == "lost" && r.resets > 0) {
+            return Some(u32::MAX >> (32 - u32::from(w) * 8));
+        }
+        let device = if r.fault == "replaced" && r.resets > 0 {
+            0x2b86
+        } else {
+            0x2b85
+        };
+        Some(match o {
+            0 if w == 4 => (device << 16) | 0x10de,
+            0 => 0x10de,
+            2 => device,
+            0x0b => 3,
+            4 if r.fault == "bad_cmd" => 0xffff,
+            4 => r.command,
+            6 => 0x10,
+            0x34 => 0x40,
+            0x40 => 0x6001,
+            0x44 => {
+                if r.fault == "d3" {
+                    3
+                } else {
+                    0
+                }
+            }
+            0x60 => {
+                if r.fault == "absent" {
+                    0x9002
+                } else {
+                    0x9010
+                }
+            }
+            0x64 => match r.fault {
+                "no_flr" => 0,
+                "bad_caps" => u32::MAX,
+                _ => 1 << 28,
+            },
+            0x68 if r.fault == "invalid" || (r.fault == "late_invalid" && r.detached) => 0xffff,
+            0x6a if r.fault == "pending" || (r.fault == "late_pending" && r.detached) => 0x20,
+            0x90 => 0x13,
+            0x93 => 2,
+            0x10 if r.fault == "bar" && r.resets > 0 => 8,
+            _ => 0,
+        })
+    })
+}
+fn run(fault: &'static str, expected: Option<bool>, resets: u32) {
+    REG.with_borrow_mut(|r| {
+        *r = Config {
+            command: 7,
+            ..Default::default()
+        }
+    });
+    let p = probe_function(0, 8, 0).unwrap();
+    REG.with_borrow_mut(|r| r.fault = fault);
+    let got = reset_function(
+        &p,
+        |ms| REG.with_borrow_mut(|r| r.elapsed += ms),
+        || {
+            REG.with_borrow_mut(|r| {
+                r.marks += 1;
+                assert_eq!(r.marks, 1);
+                r.detached = fault != "refused";
+                r.detached
+            })
+        },
+    );
+    assert_eq!(got, expected);
+    if got == Some(true) {
+        assert!(revalidate(&p).is_some_and(|q| q.bars == p.bars));
+    }
+    REG.with_borrow(|r| {
+        assert_eq!(r.resets, resets);
+        if expected.is_none() {
+            assert_eq!(r.writes, 0);
+            assert!(!r.detached);
+            assert_eq!(r.marks, u32::from(fault == "refused"));
+        } else {
+            assert!(r.detached);
+        }
+        if expected == Some(true) {
+            assert_eq!(r.command & 6, 2);
+            assert!(r.elapsed >= 100);
+        }
+        if fault == "lost" {
+            assert!(r.elapsed <= 1100);
+        }
+        if fault == "late_pending" {
+            assert!(r.elapsed <= 100);
+        }
+    });
+}
+macro_rules! check {
+    ($name:ident,$ok:expr,$n:expr) => {
+        #[test]
+        fn $name() {
+            run(stringify!($name), $ok, $n)
+        }
+    };
+}
+check!(d3, None, 0);
+check!(no_flr, None, 0);
+check!(absent, None, 0);
+check!(bad_caps, None, 0);
+check!(bad_cmd, None, 0);
+check!(missing, None, 0);
+check!(refused, None, 0);
+check!(stuck, Some(false), 0);
+check!(invalid, None, 0);
+check!(late_invalid, Some(false), 0);
+check!(pending, None, 0);
+check!(late_pending, Some(false), 0);
+check!(success, Some(true), 1);
+check!(bar, Some(false), 1);
+check!(cmd_restore, Some(false), 1);
+check!(lost, Some(false), 1);
+check!(replaced, Some(false), 1);

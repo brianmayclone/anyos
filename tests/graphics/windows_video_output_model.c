@@ -261,6 +261,15 @@ static int hevc_payload_model(void) {
     unsigned char controls[10]={0,0,0,0,128};
     Payload parts[]={{0,picture,sizeof(picture)},{5,controls,10},{6,stream,sizeof(stream)}};
     if (!valid_picture(parts,3)) return 0;
+    // 40 by 24 minimum blocks of eight pixels, Main followed by Main10.
+    picture[0]=40; picture[2]=24; picture[4]=1; picture[9]=3;
+    if (!hevc_layout(parts,1) || hevc_layout(parts,2)) return 0;
+    picture[4]=1|(2<<3)|(2<<6);
+    if (!hevc_layout(parts,2) || hevc_layout(parts,1)) return 0;
+    picture[0]=16; picture[2]=12;
+    if (hevc_layout(parts,2)) return 0;
+    picture[0]=40; picture[2]=24; picture[8]=255;
+    if (hevc_layout(parts,2)) return 0;
     for (U i=0;i<sizeof(controls);i++) {
         controls[i]^=1;
         if (valid_picture(parts,3)) return 0;
@@ -278,6 +287,7 @@ static int avc_replay_model(void) {
     for (U i=0;i<38;i++) {
         unsigned char *p=pictures[i];
         U n=i%19;
+        p[0]=7; p[2]=5; // 8 by 6 coded macroblocks
         p[4]=(unsigned char)(i%2);
         p[5]=1;
         p[6]=0x50;
@@ -297,7 +307,35 @@ static int avc_replay_model(void) {
         input[i*AVC_BUFFERS].size=1040;
         input[i*AVC_BUFFERS].data=p;
     }
-    if (!avc_replay(input,38) || avc_replay(input,37)) return 0;
+    // A standalone IDR uses POC type zero and may have wider number fields.
+    unsigned char *single=pictures[0];
+    single[217]=0;
+    if (!avc_chain(input,1)) return 0;
+    single[5]=16;
+    single[6]=0xd0;
+    single[216]=single[218]=12;
+    if (!avc_chain(input,1)) return 0;
+    static const unsigned char invalid_idr[][2]={
+        {0,6},{1,1},{2,4},{3,1},{4,1},{5,0},{5,17},{6,0xd1},{6,0xe0},{6,0x90},
+        {7,0xb0},{7,0xa8},{7,0x38},{8,2},{9,2},{12,0},{15,1},{16,0},
+        {32,1},{208,3},{214,1},{216,13},{217,1},{217,2},{218,13}
+    };
+    for (U i=0;i<sizeof(invalid_idr)/sizeof(*invalid_idr);i++) {
+        unsigned char *field=&single[invalid_idr[i][0]];
+        unsigned char saved=*field;
+        *field=invalid_idr[i][1];
+        if (avc_chain(input,1)) {
+            VALUE("AVC invalid standalone IDR accepted",i);
+            return 0;
+        }
+        *field=saved;
+    }
+    single[5]=1;
+    single[6]=0x50;
+    single[216]=single[218]=0;
+    single[217]=2;
+    if (!avc_chain(input,19) || !avc_chain(input,38) || avc_chain(input,18) ||
+        avc_chain(input,20) || avc_chain(input,37)) return 0;
 
     // Replay the exact last reference from the first run on the new IDR.
     unsigned char *idr=pictures[19];
@@ -305,12 +343,16 @@ static int avc_replay_model(void) {
     idr[40]=idr[44]=36;
     idr[176]=2;
     idr[208]=3;
-    if (avc_replay(input,38)) return 0;
+    if (avc_chain(input,38)) return 0;
     idr[16]=0xff;
     idr[40]=idr[44]=idr[176]=idr[208]=0;
 
     // Individual failures must not hide behind another inconsistent field.
     static const unsigned char bad[][3]={
+        {18,0,8},{18,1,1},{18,2,6},{18,3,1},{18,6,0x51},{18,7,0x30},{18,8,2},{18,9,2},
+        {37,0,6},{37,2,4},{37,6,0x60},{37,7,0x28},{37,8,1},{37,9,1},
+        // FrameNum wraps at picture 16, POC and feedback keep increasing.
+        {1,16,1},{18,12,18},{18,4,1},{16,214,16},{16,176,0},{16,32,0},{17,176,16},
         {19,12,1},{37,15,1},{19,4,0},{19,7,0x38},{19,16,0},{19,31,0},
         {19,40,36},{19,176,2},{19,208,3},{20,16,0},{20,44,36},{20,212,1},
         {35,214,16},{35,176,0},{35,32,0},{36,36,2},{37,167,1},{37,207,1}
@@ -319,13 +361,13 @@ static int avc_replay_model(void) {
         unsigned char *field=&pictures[bad[i][0]][bad[i][1]];
         unsigned char saved=*field;
         *field=bad[i][2];
-        if (avc_replay(input,38)) {
+        if ((bad[i][0]<19 && avc_chain(input,19)) || avc_chain(input,38)) {
             VALUE("AVC invalid replay case accepted",i);
             return 0;
         }
         *field=saved;
     }
-    return avc_replay(input,38);
+    return avc_chain(input,19) && avc_chain(input,38);
 }
 
 // Feed the layer validator packed picture descriptors only. A compact
@@ -353,6 +395,21 @@ static int hevc_reference_model(void) {
         input[HEVC_BUFFERS*i].type=0;
         input[HEVC_BUFFERS*i].size=232;
         input[HEVC_BUFFERS*i].data=p;
+    }
+    // A standalone IDR only needs surface zero despite the SPS DPB limit.
+    if (!hevc_layers(input,1,&count) || count!=1) return 0;
+    static const unsigned char invalid_idr[][2]={
+        {6,1},{30,5},{120,1},{123,1},{124,1},{200,0},{228,0},{228,2},{231,1}
+    };
+    for (U i=0;i<sizeof(invalid_idr)/sizeof(*invalid_idr);i++) {
+        unsigned char *field=&pictures[0][invalid_idr[i][0]];
+        unsigned char saved=*field;
+        *field=invalid_idr[i][1];
+        if (hevc_layers(input,1,&count)) {
+            VALUE("HEVC invalid standalone IDR accepted",i);
+            return 0;
+        }
+        *field=saved;
     }
     if (!hevc_layers(input,13,&count) || count!=4) return 0;
     if (hevc_layers(input,5,&count) || hevc_layers(input,12,&count) ||
@@ -384,12 +441,20 @@ static int hevc_reference_model(void) {
     pictures[17][231]=1;
     if (hevc_layers(input,18,&count)) return 0;
     pictures[17][231]=0;
+    const Payload *seek=input+13*HEVC_BUFFERS;
+    // A standalone seek must reject the replay's continued feedback 14..18.
+    if (hevc_layers(seek,5,&count)) return 0;
     for (U i=13;i<18;i++) pictures[i][228]=(unsigned char)(i-12);
     if (hevc_layers(input,18,&count)) return 0;
 
     // Feedback 1..5 is valid only for a standalone CRA run.
-    const Payload *seek=input+13*HEVC_BUFFERS;
     if (!hevc_layers(seek,5,&count) || count!=4) return 0;
+    pictures[15][228]=2;
+    if (hevc_layers(seek,5,&count)) return 0;
+    pictures[15][228]=3;
+    pictures[17][231]=1;
+    if (hevc_layers(seek,5,&count)) return 0;
+    pictures[17][231]=0;
     cra[124]=layer[7];
     cra[140]=7;
     if (hevc_layers(seek,5,&count)) return 0;
@@ -413,6 +478,7 @@ static int hevc_reference_model(void) {
     // Change one field at a time: unknown layer, stale POC after reuse,
     // inconsistent array extent, bad reconstruction or reference-set index.
     static const unsigned char bad[][3]={
+        {0,228,0},{6,228,6},{12,228,14},{12,231,1},
         {1,124,2},{5,140,0},{5,143,1},{12,7,2},{12,6,4},{12,124,4},
         {2,200,3},{2,208,1},{2,208,0},{2,216,0},{1,125,0},{1,6,0}
     };

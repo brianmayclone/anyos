@@ -18,6 +18,8 @@ TILED = 0x501  # a copy of a part, between lines and blocks
 BLOCKS = (9, 10, 11, 25, 26, 27)  # the forms with blocks of 64 KiB: S, D and R, also with _X
 PART = 0x401  # the same between lines and lines
 ON = 0x20001  # the ring for interrupts, and that they are sent
+REARM = 0x200000  # IH_RB_CNTL: one message, and the next after the driver has read
+BELL_ON = 1 << 28
 INCLUDE = os.environ.get("AMD_INCLUDE") or \
     Path(__file__).resolve().parents[2] / "build/amdgpu/drm-kmod/drivers/gpu/drm/amd/include"
 
@@ -150,6 +152,7 @@ class Copies:
     """Needs the registers `v`, the memory `memory` and `ram` of the computer, and `irq`"""
     engine = None
     sent = 0
+    told = False  # a message is out, and the driver has not read since
 
     def add_engine(self):
         if (Path(INCLUDE) / "sienna_cichlid_ip_offset.h").exists():
@@ -172,12 +175,15 @@ class Copies:
 
     def copy_written(self, at, value):
         """After a register has been written"""
+        if at in (self.n.at["IH_RB_RPTR"], self.n.at["IH_RB_CNTL"]):
+            self.read_on()
         if self.engine:
             self.engine.restart(at, value)
             if at in self.engine.starts:
                 self.engine.run()
 
     def copy_bell(self, at, value):
+        self.read_bell(at, value)
         if self.engine:
             self.engine.ring_bell(at, value)
 
@@ -201,5 +207,26 @@ class Copies:
             return
         self.v[self.n.at["IH_RB_WPTR"]] = after
         self.sent += 1
+        self.message_out()
+
+    def message_out(self):
+        """With IH_RB_CNTL.RPTR_REARM the next message comes only once the driver has read, and then
+        at once if it has left something. It takes what it saw first, and counts on that."""
+        control = self.named("IH_RB_CNTL")
+        left = self.named("IH_RB_RPTR") != self.named("IH_RB_WPTR")
+        if control & ON != ON or not left or control & REARM and self.told:
+            return
+        self.told = True
         if self.irq is not None:
             os.write(self.irq, struct.pack("<Q", 1))
+
+    def read_bell(self, at, value):
+        """The driver says how far it has read the ring for interrupts"""
+        bell = self.named("IH_DOORBELL_RPTR")
+        if bell & BELL_ON and at == (bell & 0x03FFFFFF) * 4:
+            self.v[self.n.at["IH_RB_RPTR"]] = value & 0xFFFFFFFF
+            self.read_on()
+
+    def read_on(self):
+        self.told = False
+        self.message_out()

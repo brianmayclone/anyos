@@ -127,7 +127,11 @@ for old, new in ((b"NVIDIA", b"AMD"), (b"NVIDIA", b"NVIDIA llvmpipe"), (b"zink",
                  (b"Venus", b"x"), (b"submit: worker=8", b"submit: worker=7"), (b"vendor.dll", b"notvendor.dll"),
                  (b"failures=0", b"failures=01"), (b"pictures=708", b"pictures=1"), (b"88.5", b"0.0")):
     assert gl(wheel.replace(old, new)), old
+assert not gl(wheel.replace(b'5090))"', b'5090))[1108703] lxe exit: tid=7')), "a line of the kernel in between"
 assert gl(metal) and gl(wheel + b'MXE_GL name="llvmpipe"\n')
+# The kernel writes its own line into the name, and the quote comes on the next one.
+cut = wheel.replace(b'))"\n', b'))[1108703] lxe exit: tid=202693 parent=0 code=0\n"\n')
+assert cut != wheel and not gl(cut) and gl(cut.replace(b"NVIDIA GeForce RTX 5090", b"llvmpipe (LLVM 19)"))
 # One picture of the desktop that the processor drew is one too many.
 assert len(card.GAVE_UP.findall(b"a\ncompositor: GPU fallback late 190 ms\r\ncompositor: GPU draw failed\nb\n")) == 2
 linux = lambda said, log=service: card.drawn_by_card(said, log, "lxe gui x", args, set())

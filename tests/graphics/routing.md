@@ -8,9 +8,11 @@ keeps its card until it ends.
 1. A card without 3D, one that no longer answers and one whose driver crashed get no work. If no
    card is left, the processor draws.
 2. The desktop stays on the card with the screen if that card has 3D.
-3. The card that the user chose under Settings > Display > Advanced > Graphics draws for programs.
-   If it is gone, the next rule applies until it is back. The choice belongs to the user account.
-4. A separate card comes before one of a virtual machine or of unknown kind, and that before the
+3. The card that the user chose in Settings draws for programs. If it is gone, the next rule applies
+   until it is back. The choice belongs to the user account, and a single program can have its own.
+4. To save power, the graphics inside the processor come first. This is also the automatic choice while
+   the computer runs from its battery.
+5. Otherwise a separate card comes before one of a virtual machine or of unknown kind, and that before the
    graphics inside the processor. Between equal cards the one with the screen draws, because its
    pictures need no copy.
 
@@ -19,9 +21,8 @@ screen and programs on the other card go on. A crash in the driver of the card w
 ends all hardware graphics, and the processor draws. Programs that were using a lost card get errors
 from it. They do not move.
 
-The choice knows the renderers in the kernel, today those of virtual machines. Intel's, AMD's and
-NVIDIA's cards have no 3D for programs of anyOS yet, see [the list](../../docs/gpu-generations.md).
-On such a notebook there is nothing to choose, and Settings does not show it.
+Cards with the Windows driver of their maker follow the same rules, each with a
+[service of its own](../../docs/graphics-api.md). Two real cards at once have not run yet.
 
 Use a fresh private overlay on the current UEFI baseline with the matching kernel and
 `gpuinfo` binary. The control queries are process-local. A probe does not bind the
@@ -34,7 +35,8 @@ choosing an unbound PCI function must fail.
 the host. The KUnit case `two_graphics_cards` covers what QEMU cannot: two cards with 3D, one that
 stops and one that crashes.
 
-Run `rustc --edition 2021 --test tests/graphics/routing.rs -o build/routing-test && build/routing-test`
+Run `rustc --edition 2021 --crate-type rlib --crate-name libgpu_abi libs/libgpu_abi/src/lib.rs --out-dir build` and
+`rustc --edition 2021 --test --extern libgpu_abi=build/liblibgpu_abi.rlib tests/graphics/routing.rs -o build/routing-test && build/routing-test`
 for PCI addressing, the choice of the card in both orders, a missing or failed one, explicit pinning
 and independent retirement.
 

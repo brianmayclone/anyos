@@ -472,7 +472,8 @@ def drawn_by_card(text, whole, line, args, known):
         return told if " FAIL " in told else ""
     if line.startswith("mxe run /Users/Shared/openglshow-"):
         # A local OpenGL context can draw the entire test correctly on the CPU.
-        device = re.search(rb'MXE_GL name="zink [^"\r\n]*Venus \(([^"\r\n]+)\)"', text)
+        # A line of the kernel may begin in the middle of this one.
+        device = re.search(rb'MXE_GL name="zink [^"\r\n]*Venus \(([^"\r\n]+?)(?:\)"|\)?\[\d+\] )', text)
         maker = MAKERS.get((args.expect or "").split(":")[0].lower())
         if not device or text.count(b"MXE_GL name=") != 1:
             return "OpenGL did not select Zink on Venus"
@@ -884,6 +885,8 @@ def main():
     cli.add_argument("--vulkan-driver", type=Path, metavar="DLL", help="the Vulkan driver of the package")
     cli.add_argument("--beside", type=Path, action="append", default=[], metavar="DLL", help="what it needs in its folder")
     cli.add_argument("--restarts", type=int, metavar="N", help="stop the driver and start it again N times, 0 only stops it")
+    cli.add_argument("--replace", type=int, default=0, metavar="N",
+                     help="N times stop the driver, also by force, and start it again in the running system, then restart the guest")
     cli.add_argument("--work", action="store_true",
                      help="with --restarts: the kernel has display-endurance-test, and the card has to work all the time")
     cli.add_argument("--intel-panel", action="store_true",
@@ -938,6 +941,8 @@ def main():
     cli.add_argument("--dry", action="store_true", help="show the QEMU arguments for the card and stop")
     args = cli.parse_args()
     programs = bool(args.vulkan or args.linux_programs or args.macos_programs)
+    if args.replace and (not args.live_start or args.restarts is not None or args.desktop or args.look or programs):
+        cli.error("--replace needs --live-start and goes only with --monitor and --stay")
     if programs and not (args.vulkan_driver and args.disk) or args.vulkan and args.service and not args.native:
         cli.error("graphics programs need --vulkan-driver and --disk, --service needs --native")
     if args.macos_programs and (args.linux_programs or args.vulkan or not args.service or args.photo_at_end):
@@ -1040,7 +1045,7 @@ def main():
     files += [(Path(name), path) for name, path in (f.split("=", 1) for f in args.file)]
     if args.live_start:
         Guest.programs = True
-        if args.restarts is not None:
+        if args.restarts is not None or args.replace:
             Guest.ends = WITHOUT_STOP
         live = work / "order-live"
         live.write_text(card_panel.live_order(order.read_text(), args.intel_panel))
@@ -1103,9 +1108,11 @@ def main():
             command = [sys.executable, display.REPO / "tests/drivers" / program, *more,
                        "--socket", args.socket, "--trace", work / "model.trace", "--picture", work / "model.png"]
             model = card_model.start(command, work / "model.log")
-        with linux_gui.boot(boot, disk, fresh=bool(args.vulkan or args.desktop or args.restarts is not None)) as guest:
+        with linux_gui.boot(boot, disk, fresh=bool(args.vulkan or args.desktop or args.replace or args.restarts is not None)) as guest:
             if args.desktop:
                 said, end = desktop(guest, args, end), 0
+            elif args.replace:
+                said, end = card_stop.replaced(guest, DRAWN, args.stay, args.replace), 0
             elif programs or args.restarts is not None:
                 # Programs leave time for the driver to stop its card.
                 try:
@@ -1121,7 +1128,7 @@ def main():
                     time.sleep(3)
                     break
                 time.sleep(1)
-            if not args.desktop:
+            if not args.desktop and not args.replace:
                 guest.screenshot("desktop")
     except Exception as e:
         failed = e
@@ -1151,7 +1158,7 @@ def main():
     for line in text.splitlines():
         if b"NT d" in line:
             print("  ", line.decode(errors="replace"))
-    if args.monitor:
+    if args.monitor and not args.replace:
         verdict = card_panel.monitor_result(text, args.restarts, args.intel_panel)
         # A late line in the final serial log can invalidate the earlier verdict.
         if "FAIL" in verdict and said[-1:] == ["RESTART PASS"]:
@@ -1164,7 +1171,7 @@ def main():
             print("end:", sign.decode())
     if programs and not args.desktop and card_stop.too_late(text, asked):
         said.append("PROBE FAIL: it passed only after the card was taken away")
-    report = programs or args.desktop or args.restarts is not None or args.monitor
+    report = programs or args.desktop or args.restarts is not None or args.replace or args.monitor
     if report:
         print(*(said or ["PROBE has said nothing"]), sep="\n")
     if failed:

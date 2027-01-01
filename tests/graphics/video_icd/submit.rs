@@ -65,9 +65,9 @@ pub(super) fn check<const N: usize>(parts: [(u32, &[u8], &[u8]); N]) -> Result<(
     Ok(())
 }
 
-const SAMPLES: usize = 126 * 94 * 3 / 2;
+const AVC_SAMPLES: usize = 126 * 94 * 3 / 2;
 
-fn test(clip: &Clip, vendor: u32, device: u32) -> Result<()> {
+pub(super) fn test(clip: &Clip, adapter: Option<(u32, u32)>) -> Result<()> {
     let Input::Idr {
         tight,
         bytes,
@@ -87,10 +87,16 @@ fn test(clip: &Clip, vendor: u32, device: u32) -> Result<()> {
     let idr = config.idr(clip.input, 1)?;
     let seq = &idr.sequence;
     let depth = if profile == 2 { 10 } else { 8 };
-    if (seq.coded_width, seq.coded_height) != (128, 96)
-        || (seq.left, seq.top, seq.width, seq.height) != (0, 0, 126, 94)
+    let (coded, visible, samples) = if profile == 0 {
+        ((128, 96), (126, 94), AVC_SAMPLES)
+    } else {
+        ((320, 192), (320, 192), hevc::FRAME_SAMPLES)
+    };
+    if (seq.coded_width, seq.coded_height) != coded
+        || (seq.left, seq.top) != (0, 0)
+        || (seq.width, seq.height) != visible
         || seq.bit_depth != depth
-        || tight.len() != SAMPLES * if depth == 10 { 2 } else { 1 }
+        || tight.len() != samples * if depth == 10 { 2 } else { 1 }
     {
         return Err("unexpected D3D11 output layout");
     }
@@ -99,6 +105,24 @@ fn test(clip: &Clip, vendor: u32, device: u32) -> Result<()> {
     if packet.bytes.as_slice() != bytes || packet.controls.as_slice() != controls {
         return Err("unexpected DXVA packets");
     }
+    if profile != 0
+        && libvideo_gpu::readback::Layout::new(seq)?.compare(tight, clip.planar) != Ok(samples)
+    {
+        return Err("HEVC IDR reference mismatch");
+    }
+    let Some((vendor, device)) = adapter else {
+        let picture = idr.dxva_hevc_picture(0, 1)?;
+        let expected = match clip.profile {
+            Profile::HevcMain => fixture!("still8", ".picture"),
+            Profile::HevcMain10 => fixture!("still10", ".picture"),
+            _ => return Err("unexpected model profile"),
+        };
+        return check([
+            (0, &picture, expected),
+            (5, &packet.controls, controls),
+            (6, &packet.bytes, bytes),
+        ]);
+    };
     let submit = |parts: &[Payload<'_>]| {
         // SAFETY: all payloads and the tightly packed NV12/P010 reference
         // remain readable until the synchronous decoder and comparison return.
@@ -262,7 +286,14 @@ pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek:
     let selected = selector
         .checked_sub(1)
         .and_then(|i| crate::CARD.get(i as usize))
-        .and_then(|card| CLIPS.iter().find(|c| c.name == card.name));
+        .and_then(|card| {
+            let inputs = if card.profile == Profile::AvcHigh {
+                &CLIPS[..]
+            } else {
+                &crate::D3D11_HEVC[..]
+            };
+            inputs.iter().find(|c| c.name == card.name)
+        });
     let Some(clip) = selected.filter(|c| {
         seek == 0
             || (seek <= 2 && matches!(c.kind, Input::Hevc(..)))
@@ -274,7 +305,7 @@ pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek:
     let result = match clip.kind {
         Input::Hevc(order, planes) => hevc::run(clip, order, planes, seek, Some((vendor, device))),
         Input::AvcChain(reference) => test_chain(clip, reference, vendor, device, seek == 2),
-        Input::Idr { .. } => test(clip, vendor, device),
+        Input::Idr { .. } => test(clip, Some((vendor, device))),
         Input::DxvaAvc | Input::CardIdr | Input::CardGop(..) => Err("Vulkan fixture"),
     };
     if let Err(reason) = result {
@@ -310,7 +341,14 @@ pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek:
     } else {
         print(&format!(
             "D3D11 PROOF {} {:04x}:{:04x} matched={} decoded=1\n",
-            clip.name, vendor, device, SAMPLES
+            clip.name,
+            vendor,
+            device,
+            if clip.profile == Profile::AvcHigh {
+                AVC_SAMPLES
+            } else {
+                hevc::FRAME_SAMPLES
+            }
         ));
     }
     0

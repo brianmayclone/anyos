@@ -43,11 +43,14 @@ def run(args, work):
         ui = args.anyui.resolve(strict=True)
         print("Overlay libanyui.so SHA256", hashlib.sha256(ui.read_bytes()).hexdigest(), flush=True)
         files.append((ui, "/Libraries/libanyui.so"))
-    for index, codec in enumerate(("libx264", "libx265")):
+    # /v2 is the long AVC recovery case below. /v3 is smaller than the
+    # observed 144x144 HEVC minimum on the hardware probe.
+    clips = ((0, "libx264", 320, 240), (1, "libx265", 320, 240), (3, "libx265", 128, 96))
+    for index, codec, width, height in clips:
         clip = work / f"{index}.mp4"
-        extra = ["-x265-params", "pools=2:log-level=error", "-tag:v", "hvc1"] if index else []
+        extra = ["-x265-params", "pools=2:log-level=error", "-tag:v", "hvc1"] if codec == "libx265" else []
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-                        "testsrc2=size=320x240:rate=25", "-frames:v", "25", "-threads", "2",
+                        f"testsrc2=size={width}x{height}:rate=25", "-frames:v", "25", "-threads", "2",
                         "-c:v", codec, "-bf", "2", "-g", "24", *extra,
                         "-movflags", "+faststart", clip], check=True)
         files.append((clip, f"/v{index}"))
@@ -70,11 +73,14 @@ def run(args, work):
         replay = re.search(rb"VIDEO long GOP pending=(\d+) matched=20", result)
         check(replay and int(replay[1]) >= 18, "Missing incremental long GOP recovery")
         print(replay[0].decode(), flush=True)
-        for index in range(2):
+        check(b"VIDEO replay seek matched=20" in result, "Seek failed during partial recovery")
+        check(b"VIDEO small HEVC matched=25" in result, "Missing small HEVC fallback comparison")
+        for index, _, width, height in clips:
             result = guest.command(f"vtest --bench /v{index}")
             (args.output / f"player{index}.log").write_bytes(result)
             match = re.search(rb"VIDEO_OK frames=(\d+) dropped=(\d+) elapsed_ms=\d+ decoded=25 "
-                              rb"width=320 height=240 fps_milli=25000 duration_ms=1000 last_pts_ms=960 ", result)
+                              + f"width={width} height={height} ".encode()
+                              + rb"fps_milli=25000 duration_ms=1000 last_pts_ms=960 ", result)
             check(match and int(match[1]) > 0 and int(match[1]) + int(match[2]) == 25
                   and b"VIDEO_ERROR" not in result, f"Player failed for v{index}")
             print(match[0].decode(), flush=True)
