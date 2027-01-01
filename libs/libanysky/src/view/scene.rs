@@ -14,6 +14,7 @@ use super::parts::Parts;
 use super::plates::{self, Plates, FLAT};
 use super::shaders::*;
 use super::shape::{Detail, Paint, Shape, THRIFT};
+use super::sign::{self, Sign};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
@@ -134,6 +135,9 @@ pub struct Painter {
     smoke: Option<u32>,
     front: Option<u32>,
     back: Option<u32>,
+    /// The name of the game before everything, where and at which time.
+    pub sign_at: Option<(plates::Area, f32)>,
+    sign: Sign,
     /// Who drives and walks on the roads.
     pub(super) street: Street,
     pub letters: Letters,
@@ -187,7 +191,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
-            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, front: None, back: None, street: Street::default(), letters, simple: false,
+            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), letters, simple: false,
         }
     }
 
@@ -499,6 +503,17 @@ impl Painter {
         }
         if !self.simple {
             self.corners(gl);
+        }
+        if let Some((area, clock)) = self.sign_at {
+            let by = sign::Tools {
+                solid: if self.simple { self.plain } else { self.solid },
+                puff: self.puff,
+                dots: self.dots,
+                puffs_page: self.puffs_page,
+                plate_page: self.plate_page,
+                shade_page: self.shade_page.unwrap_or(self.signs_page),
+            };
+            self.sign.draw(gl, &by, &mut self.models, self.simple, area, cam.size, clock);
         }
         self.front(gl, front);
     }

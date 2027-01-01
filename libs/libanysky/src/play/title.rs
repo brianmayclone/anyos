@@ -17,7 +17,7 @@ pub fn look(cam: &mut Camera, clock: f32) {
     let turn = 0.55 + clock * 0.022;
     // Past the town at its right side, where the buttons do not cover it.
     let past = [-7.0 * cos(turn), 7.0 * sin(turn)];
-    cam.goal = ([32.0 + past[0], 1.0, 32.0 + past[1]], turn, 0.46 + 0.10 * sin(clock * 0.05), 40.0 + 6.0 * sin(clock * 0.037));
+    cam.goal = ([32.0 + past[0], 6.5, 32.0 + past[1]], turn, 0.46 + 0.10 * sin(clock * 0.05), 40.0 + 6.0 * sin(clock * 0.037));
     (cam.at, cam.turn, cam.tilt, cam.far) = cam.goal;
 }
 

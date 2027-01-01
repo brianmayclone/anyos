@@ -242,7 +242,8 @@ impl Plates {
     }
     /// A spot of light without a border.
     fn soft(&mut self, a: Area, c: Color) {
-        self.sheet(0, a, DOT, c, c);
+        // `sheet` counts from the page of letters, half as wide as the whole one.
+        self.sheet(0, a, DOT.map(|v| v * 2.0), c, c);
     }
 }
 

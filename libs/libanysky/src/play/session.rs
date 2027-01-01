@@ -652,6 +652,8 @@ impl Session {
         }
         self.painter.passage = self.voyage.as_ref().map(|v| v.passage(&self.world, self.clock));
         self.spots = spots;
+        let shown = self.title && self.window.is_none() && !self.bare;
+        self.painter.sign_at = super::panels::sign_place(self.cam.size, self.scale).filter(|_| shown).map(|a| (a, self.clock));
         self.painter.draw(gl, &self.world, &self.cam, dt * speed, 1.0 - self.fade, self.chosen, &marked, ghost.as_ref(), &plates);
     }
 }
