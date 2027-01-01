@@ -38,6 +38,10 @@ pub(crate) fn connect_start_for_stream(
     } else {
         crate::net::ipv4::source(stack, remote_ip)
     };
+    // The answers would no longer fit once the adapter gets its address.
+    if local_ip == Ipv4Addr::ZERO {
+        return u32::MAX;
+    }
     let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();
     let user = crate::task::scheduler::current_thread_uid();
@@ -265,9 +269,29 @@ fn drop_slot_if_ours(stack: &namespace::NetworkNamespace, socket_id: u32, local_
     }
 }
 
+/// After waking up or plugging in a cable, the address comes a few seconds
+/// after the link. Without a link there is nothing to wait for.
+fn wait_for_address(stack: &namespace::NetworkNamespace, remote_ip: Ipv4Addr, timeout_ticks: u32) {
+    const SECONDS: u32 = 5;
+    let start = crate::arch::hal::timer_current_ticks();
+    let most = timeout_ticks.min(SECONDS * crate::arch::hal::timer_frequency_hz() as u32);
+    while stack.id() == 0
+        && remote_ip.0[0] != 127
+        && crate::net::ipv4::source(stack, remote_ip) == Ipv4Addr::ZERO
+        && crate::net::changes::sample_link().is_some_and(|l| l.enabled && l.carrier)
+    {
+        let now = crate::arch::hal::timer_current_ticks();
+        if age(now, start) >= most {
+            return;
+        }
+        crate::task::scheduler::sleep_until(now.wrapping_add(10));
+    }
+}
+
 /// Active open: connect to a remote host. Returns socket ID or u32::MAX on error.
 pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32 {
     let stack = &*namespace::current();
+    wait_for_address(stack, remote_ip, timeout_ticks);
     let socket_id = connect_start(remote_ip, remote_port);
     if socket_id == u32::MAX {
         return u32::MAX;

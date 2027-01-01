@@ -50,6 +50,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Kernel
 
+- A download that begins right after waking up waits for the network address. Before, it could hang for good. (#2713)
 - The kernel's log no longer holds up programs while it goes out to a serial port. Much of it could stop the desktop for almost half a second, in virtual machines above all. (#3169)
 - A program that asks for the current folder with too little room gets an error instead of the beginning of the path, which could name another folder. `pwd`, `tar`, `ftp` and others now have room for the longest folder (#2441).
 
