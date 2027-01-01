@@ -13,6 +13,7 @@ from pci_card import Card, config_space  # noqa: E402
 
 STATUS, MASK, EVENTS, FRAMES = 0xd4200, 0xd4204, 0xd4500, 0xd4520
 DOWNLOAD, COMMANDS = 16, 17
+VERSION, RADIO = (0xf1000, 0x20020100), 0xe2600
 OWNER, RESETS, STATE = 0xe0010, (0x40140, 0xf0140), 0xe00f0
 ADDRESS = bytes((0x02, 0x11, 0x22, 0x33, 0x44, 0x55))
 
@@ -28,6 +29,7 @@ class MediaTek(Card):
         super().reset()
         self.started, self.loaded, self.waiting, self.commands, self.raised = False, 0, [], [], False
         self.put(0x40200, self.chip)  # 0x70010200 through the window for other addresses
+        self.put(VERSION[0], VERSION[1])  # the maker's drivers wait for it after waking the radio part
         self.put(OWNER, 4)
 
     def written(self, bar, at, size, old):
@@ -38,6 +40,8 @@ class MediaTek(Card):
         elif at == OWNER:
             value = self.reg(at)
             self.put(at, 4 if value & 1 else 0 if value & 2 else old)
+        elif at == RADIO:
+            self.put(RESETS[1], 0 if self.reg(at) & 1 else 1 << 4 | 1)
         elif at in RESETS and self.reg(at) & 1:
             self.put(at, self.reg(at) | 1 << 4)
 

@@ -21,20 +21,23 @@ CONFIG, REGIONS = 7, 9
 REPLY, NO_REPLY, ERROR = 1, 0x10, 0x20
 
 
-def config_space(vendor, device, subsystem, revision, bars, kind=0x028000, size=4096):
-    """`bars`: index -> (size, flags of the low bits). With power management,
-    MSI with 64 bit addresses and PCI Express."""
+def config_space(vendor, device, subsystem, revision, bars, kind=0x028000, size=4096,
+                 power=0x40, msi=0x50, express=0x70, msix=None):
+    """`bars`: index -> (size, flags of the low bits). `msix`: (place, vectors,
+    table, pending) with both tables in BAR 0."""
     c = bytearray(size)
     struct.pack_into("<HHHHBBH", c, 0, vendor, device, 0, 0x10, revision, kind & 0xff, kind >> 8)
     for index, (_, flags) in bars.items():
         struct.pack_into("<I", c, 0x10 + 4 * index, flags)
     struct.pack_into("<HH", c, 0x2c, *subsystem)
-    c[0x34], c[0x3d] = 0x40, 1
-    c[0x40:0x48] = struct.pack("<BBHHH", 1, 0x50, 0x0003, 0x0008, 0)
-    c[0x50:0x54] = struct.pack("<BBH", 5, 0x70, 1 << 7)
-    c[0x70:0x72] = bytes((0x10, 0))
-    struct.pack_into("<HIHHI", c, 0x72, 2, 0x8001, 0x2810, 0, 0x00045c12)
-    struct.pack_into("<H", c, 0x70 + 0x12, 0x1012)
+    c[0x34], c[0x3d] = power, 1
+    struct.pack_into("<BBHHH", c, power, 1, msi, 0x0003, 0x0008, 0)
+    struct.pack_into("<BBH", c, msi, 5, express, 1 << 7)
+    struct.pack_into("<BBHIHHI", c, express, 0x10, msix[0] if msix else 0, 2, 0x8001, 0x2810, 0, 0x00045c12)
+    struct.pack_into("<H", c, express + 0x12, 0x1012)
+    if msix:
+        place, vectors, table, pending = msix
+        struct.pack_into("<BBHII", c, place, 0x11, 0, vectors - 1, table, pending)
     return c
 
 
@@ -42,8 +45,8 @@ class Card:
     """Registers that keep what is written. A model overrides `written`,
     `reading` and `step`."""
 
-    def __init__(self, config, bars, trace=None):
-        self.config, self.bars = config, bars
+    def __init__(self, config, bars, trace=None, vectors=0):
+        self.config, self.bars, self.vectors = config, bars, vectors
         self.memory = {index: bytearray(size) for index, (size, _) in bars.items()}
         self.maps, self.events = [], {}
         self.interrupts = 0
@@ -93,11 +96,15 @@ class Card:
         memory, at = self._place(address, len(data))
         memory[at:at + len(data)] = data
 
-    def interrupt(self):
-        for index in (1, 0):
+    def interrupt(self, vector=0):
+        """MSI-X if the guest uses it, then MSI, then the line."""
+        for index in (2, 1, 0):
             if self.events.get(index):
-                self.interrupts += 1
-                os.write(self.events[index][0], struct.pack("<Q", 1))
+                fd = self.events[index].get(vector if index == 2 else 0)
+                self.log(f"INTERRUPT kind {index} vector {vector}{'' if fd else ' without a receiver'}")
+                if fd:
+                    self.interrupts += 1
+                    os.write(fd, struct.pack("<Q", 1))
                 return
 
 
@@ -185,14 +192,18 @@ class Server:
             return struct.pack("<IIIIQQ", 32, 3 if size else 0, index, 0, size, 0)
         if command == INTERRUPTS:
             index = struct.unpack_from("<I", body, 8)[0]
-            return struct.pack("<IIII", 16, 1 | (6 if index == 0 else 0), index, 1 if index < 2 else 0)
+            return struct.pack("<IIII", 16, 1 | (6 if index == 0 else 0), index,
+                               card.vectors if index == 2 else 1 if index < 2 else 0)
         if command == SET_INTERRUPTS:
-            _, flags, index, _, count = struct.unpack_from("<IIIII", body)
-            if flags & 4 and flags & 32:
-                given, fds[:] = fds[:count], fds[count:]
-                card.events[index] = given
-            elif flags & 1 and flags & 32 and not count:
-                card.events.pop(index, None)
+            _, flags, index, start, count = struct.unpack_from("<IIIII", body)
+            held = card.events.setdefault(index, {})
+            if flags & 32:
+                for vector in range(start, start + count) if count else list(held):
+                    if vector in held:
+                        os.close(held.pop(vector))
+                    if flags & 4 and fds:
+                        held[vector] = fds.pop(0)
+                card.log(f"interrupts of kind {index}: vectors {sorted(held)}")
             return b""
         if command in (READ, WRITE):
             at, region, size = struct.unpack_from("<QII", body)

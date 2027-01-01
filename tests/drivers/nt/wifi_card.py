@@ -22,33 +22,11 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1] / "compat"), str(HERE.parent), str(HERE.parent / "mediatek")]
 from card import MediaTek  # noqa: E402
 from common_base import DISK, overlay  # noqa: E402
+from intel_card import Intel9260  # noqa: E402
 from overlay_files import inject_esp_kernel  # noqa: E402
-from pci_card import Card, Server, config_space  # noqa: E402
+from pci_card import Server  # noqa: E402
 
 MEMORY = 3072
-
-
-class Intel9260(Card):
-    """Only what comes before the firmware: clock, owner and identity."""
-
-    def __init__(self, trace=None):
-        bars = {0: (1 << 14, 0x4)}
-        super().__init__(config_space(0x8086, 0x2526, (0x8086, 0x0014), 0x29, bars), bars, trace)
-        self.reset()
-
-    def reset(self):
-        super().reset()
-        self.put(0x028, 0x321)
-        self.put(0x09c, 0x105100)
-
-    def written(self, bar, at, size, old):
-        if at == 0x024:
-            value = self.reg(at)
-            self.put(at, value | 1 if value & 0xc else value & ~1)
-        elif at == 0x020 and self.reg(at) & 0x200:
-            self.put(at, self.reg(at) | 0x100)
-        elif at in (0x008, 0x010):
-            self.put(at, old & ~self.reg(at))
 
 
 CARDS = {"mt7921": (lambda t: MediaTek(0x7961, t), "14C3:7961"),
@@ -62,6 +40,7 @@ def main():
     cli.add_argument("--card", choices=CARDS, required=True)
     cli.add_argument("--package", type=Path, required=True)
     cli.add_argument("--image", required=True)
+    cli.add_argument("--files", default="*.bin", help="what the driver loads from its folder")
     cli.add_argument("--base", type=Path, required=True)
     cli.add_argument("--kernel", type=Path, required=True)
     cli.add_argument("--output", type=Path, required=True)
@@ -75,7 +54,7 @@ def main():
     (work / "driver.conf").write_text(
         f"service={args.card}\nimage={args.image}\nclass=ndis\nreplace=yes\ntrace={args.trace}\nmatch={ids}\n")
     folder = f"/System/Drivers/nt/{args.card}/"
-    wanted = [args.package / args.image, *sorted(args.package.glob("*.bin"))]
+    wanted = [args.package / args.image, *sorted(args.package.glob(args.files))]
     flat, disk, log = work / "kernel.bin", work / "vm.qcow2", work / "guest.log"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     disk.unlink(missing_ok=True)
@@ -111,8 +90,10 @@ def main():
         if NOTED.search(line):
             print("  ", line.decode(errors="replace")[:220])
     print(f"guest ran to the end: {ran}, interrupts of the card: {card.interrupts}, model error: {server.failure}")
-    if hasattr(card, "loaded"):
+    if hasattr(card, "commands"):
         print(f"firmware loaded: {card.loaded} bytes, started: {card.started}, commands: {len(card.commands)}")
+    elif hasattr(card, "loaded"):
+        print(f"firmware loaded: {card.loaded} bytes in {card.parts} parts")
 
 
 if __name__ == "__main__":
