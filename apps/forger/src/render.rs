@@ -62,8 +62,9 @@ mod tint;
 mod gpu_shaders;
 #[path = "render/blown.rs"]
 pub mod blown;
-#[path = "render/splendour.rs"]
+#[path = "render/natural.rs"]
 pub mod natural;
+#[path = "render/splendour.rs"]
 pub mod splendour;
 #[path = "render/basin.rs"]
 mod basin;
