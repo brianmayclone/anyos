@@ -41,7 +41,7 @@ const MOST: u64 = 256 << 20;
 pub(super) fn call(op: u32, a: u64, b: u64, c: u64) -> u64 {
     match op {
         REGISTER => (register(a, b) == Some(true)) as u64,
-        JOIN => (is_system() && super::creator().is_some_and(|by| service::join(Some(by)))) as u64,
+        JOIN => (is_system() && super::process_identity::creator().is_some_and(|by| service::join(Some(by)))) as u64,
         _ if !service::is_worker() => 0,
         NEXT => next(a, b) as u64,
         ANSWER => answer(a, b, c) as u64,
