@@ -1723,3 +1723,28 @@ Two local servers play a service and a sign-in site, the web server of
 anyOS plays the program that waits at `http://localhost/`. Scripts make all
 forms. The test compares every request with its form data and checks that
 the service sees its cookie again.
+
+## Arabic joining and bidirectional inline text (#2409)
+
+Build the [host renderer](../../docs/surf-host.md) and use the Python
+environment for the browser fixtures, including Pillow. From the repository
+root, run the following command with a new output directory.
+
+```bash
+python3 tests/browser/host_writing_systems.py \
+    tools/surf-host/target/x86_64-unknown-linux-gnu/release/surf-host \
+    --output build/writing-systems
+```
+
+The check loads only two local files. It compares normal Arabic input with
+explicit presentation forms, including lam-alef and a zero-width non-joiner.
+Three Hebrew rows check styled fragments, number order and the visual
+positions of links. A Latin row provides a control. The guest tests
+[Arabic joining](guest_arabic.py) and [inline direction](guest_bidi_fragments.py)
+use the same pixel checks. The latter also clicks the links and checks the
+logical DOM order after each click without enabling console logging.
+
+The Arabic check covers words within a single run at normal letter spacing.
+It does not cover joining across markup, gradient text or caret positions
+inside ligatures. The fragment check covers adjacent runs on one line that
+can be reordered without splitting a run.
