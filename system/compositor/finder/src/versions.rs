@@ -19,7 +19,46 @@ fn date(time: u64) -> String {
     i18n::date_time(&anyos_std::timezone::local(time as i64))
 }
 
-pub fn show(path: &str) {
+pub(super) fn file_size_text(bytes: u64) -> String {
+    if bytes >= 1024 {
+        i18n::tf("{} ({} bytes)", &[&fmt_size(bytes), &bytes])
+    } else {
+        i18n::tf("{} bytes", &[&bytes])
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Properties {
+    pub open: Rc<Cell<bool>>,
+    pub size: ui::Label,
+    pub modified: ui::Label,
+    pub mode: Option<ui::Label>,
+}
+
+impl Properties {
+    fn refresh(&self, path: &str) {
+        if !self.open.get() {
+            return;
+        }
+        let mut stat = [0; 7];
+        if fs::stat(path, &mut stat) != 0 || stat[0] != 0 || stat[2] & 1 != 0 {
+            self.size.set_text("--");
+            self.modified.set_text("--");
+            if let Some(mode) = &self.mode {
+                mode.set_text("--");
+            }
+            return;
+        }
+        self.size
+            .set_text(&file_size_text(fs::full_size(path, stat[1])));
+        self.modified.set_text(&super::fmt_date(stat[6]));
+        if let Some(mode) = &self.mode {
+            mode.set_text(&super::fmt_mode(stat[5], false));
+        }
+    }
+}
+
+pub(super) fn show(path: &str, fields: &Properties) {
     let rows = match versions::list(path) {
         Ok(rows) if rows.is_empty() => {
             ui::MessageBox::show(
@@ -87,6 +126,7 @@ pub fn show(path: &str) {
         let rows = rows.clone();
         let active = active.clone();
         let pending = pending.clone();
+        let fields = fields.clone();
         button.on_click(move |_| {
             if pending.get() {
                 return;
@@ -128,6 +168,7 @@ pub fn show(path: &str) {
                 let line = format!("versions {action} {} {id}", quoted(&path));
                 let active = active.clone();
                 let pending = pending.clone();
+                let restore = (i == 2).then(|| (fields.clone(), path.clone()));
                 ui::MessageBox::question(
                     &win,
                     i18n::t("Versions"),
@@ -146,8 +187,15 @@ pub fn show(path: &str) {
                         }
                         let alive = active.clone();
                         let running = pending.clone();
+                        let restore = restore.clone();
                         pending.set(start(line.clone(), failure, move |status| {
                             running.set(false);
+                            // The version list and its parent close independently.
+                            if status == 0 {
+                                if let Some((fields, path)) = &restore {
+                                    fields.refresh(path);
+                                }
+                            }
                             if !alive.get() {
                                 return;
                             }

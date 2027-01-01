@@ -9,7 +9,8 @@ a single valid ID kept the other version. A stopped-disk check confirmed the res
 and the occupied destination. [Copy failures](../tests/file_versions.rs) and
 [preview page boundaries](../tests/version_page.rs) also have host tests.
 Finder opened both text pages and hex view. After confirmation it restored all 8,230 bytes
-and offered the prior 16 bytes as a version. Properties still showed the old size (#3210).
+and offered the prior 16 bytes as a version. The open Properties window refreshed from
+16 bytes to 8,230 bytes after restore (#3210).
 This run does not cover permissions across accounts or system update snapshots.
 
 **Native video playback ([#3124](https://github.com/brianmayclone/anyos/issues/3124))** · On standard VGA with the [model provider](video-codecs.md) declining playback, Video Player showed all 25 frames of each AVC and HEVC clip through FFmpeg. The final timestamp was 960 ms. The shared decoder tests cover Surf’s input path. Browser playback and GPU acceleration remain unverified in this run. These checks are separate from the app totals.
