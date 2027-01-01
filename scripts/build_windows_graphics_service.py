@@ -51,6 +51,35 @@ def trace_submits(source):
       trace_submit((const void *)vk->{function});
    }}""")
     queue.write_text(code)
+    # Each request for memory, with the time it takes and why it fails.
+    memory = source / "src/venus/vkr_device_memory.c"
+    code = memory.read_text()
+    start = "vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,"
+    if code.count(start) != 1:
+        raise RuntimeError("expected a single vkAllocateMemory")
+    code = code.replace("static void\n" + start, "static void\n" + start.replace("vkr_dispatch_", "untraced_"))
+    end = "static void\nvkr_dispatch_vkFreeMemory("
+    if code.count(end) != 1:
+        raise RuntimeError("expected a single vkFreeMemory")
+    code = code.replace(end, """static void
+vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch, struct vn_command_vkAllocateMemory *args)
+{
+   extern unsigned long long trace_clock(void);
+   extern void trace_memory(unsigned long long, unsigned long long, unsigned, unsigned, int);
+   const VkMemoryAllocateInfo *info = args->pAllocateInfo;
+   const unsigned long long size = info->allocationSize, begun = trace_clock();
+   const unsigned type = info->memoryTypeIndex;
+   unsigned kinds = 0;
+   for (const VkBaseInStructure *p = info->pNext; p; p = p->pNext)
+      kinds |= p->sType == VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO ? 1
+             : p->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_RESOURCE_INFO_MESA ? 2
+             : p->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO ? 4 : 8;
+   untraced_vkAllocateMemory(dispatch, args);
+   trace_memory(begun, size, type, kinds, args->ret);
+}
+
+""" + end)
+    memory.write_text(code)
 
 
 def program(cc, jobs, work, out, trace=None, *, video_probe=None, local_source=None):

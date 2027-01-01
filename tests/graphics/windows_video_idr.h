@@ -113,48 +113,94 @@ static inline int valid_picture(const Payload *parts,U count) {
     return offset==stream->size;
 }
 
+static inline void report_submission(SubmitResult result) {
+    switch (result.stage) {
+        case SUB_BEGIN: VALUE("DecoderBeginFrame hr",result.hr); break;
+        case SUB_GET: VALUE("GetDecoderBuffer hr",result.hr); break;
+        case SUB_NULL: LOG("GetDecoderBuffer returned null"); break;
+        case SUB_SHORT: LOG("decoder buffer too small"); break;
+        case SUB_RELEASE: break; // reported below, including cleanup failures
+        case SUB_SUBMIT: VALUE("SubmitDecoderBuffers hr",result.hr); break;
+        case SUB_END: break; // reported below, including cleanup failures
+        default: LOG("invalid picture submission"); break;
+    }
+    if (result.required) {
+        VALUE("buffer type",result.type);
+        VALUE("required bytes",result.required);
+        if (result.stage!=SUB_GET) VALUE("available bytes",result.capacity);
+    }
+    if (result.release_hr) VALUE("ReleaseDecoderBuffer hr",result.release_hr);
+    if (result.end_hr) VALUE("DecoderEndFrame hr",result.end_hr);
+}
+
 static inline int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Obj *vc,const Request *r) {
     const Codec *codec=&codecs[r->profile];
     Desc desc={codec->id,128,96,codec->format};
     int supported=0;
-    if (FN(video_device,13,const Guid *,U,int *)(video_device,&desc.profile,desc.format,&supported)
-        || !supported) { LOG("decoder format unavailable"); return 0; }
+    int hr=FN(video_device,13,const Guid *,U,int *)(video_device,&desc.profile,desc.format,&supported);
+    if (hr) { VALUE("CheckVideoDecoderFormat failed hr",hr); return 0; }
+    if (!supported) { LOG("decoder format unsupported"); return 0; }
     U n=0;
-    if (FN(video_device,14,const Desc *,U *)(video_device,&desc,&n) || n>256) return 0;
+    hr=FN(video_device,14,const Desc *,U *)(video_device,&desc,&n);
+    if (hr) { VALUE("GetVideoDecoderConfigCount failed hr",hr); return 0; }
+    if (!n) { LOG("no decoder configurations"); return 0; }
+    if (n>256) { VALUE("decoder config limit exceeded",n); return 0; }
     Obj *decoder=0,*surface=0,*views[MAX_VIDEO_LAYERS];
     U created=0;
+    const char *failure=0;
+    int last_hr=0;
     for (U i=0;i<n;i++) {
         Config config;
-        if (FN(video_device,15,const Desc *,U,Config *)(video_device,&desc,i,&config) ||
-            config.raw!=codec->preferred_raw || !equal(&config.bitstream_encryption,&no_encrypt))
+        hr=FN(video_device,15,const Desc *,U,Config *)(video_device,&desc,i,&config);
+        if (hr) {
+            failure="GetVideoDecoderConfig failed hr";
+            last_hr=hr;
+            continue;
+        }
+        if (config.raw!=codec->preferred_raw || !equal(&config.bitstream_encryption,&no_encrypt))
             continue;
         Obj *candidate=0;
-        if (!FN(video_device,3,const Desc *,const Config *,Obj **)(video_device,&desc,&config,&candidate)
-            && candidate) {
+        hr=FN(video_device,3,const Desc *,const Config *,Obj **)(video_device,&desc,&config,&candidate);
+        if (!hr && candidate) {
             decoder=candidate;
             break;
         }
+        failure=hr ? "CreateVideoDecoder failed hr" : "CreateVideoDecoder returned null hr";
+        last_hr=hr;
     }
-    if (!decoder) { LOG("no clear short-slice decoder"); return 0; }
+    if (!decoder) {
+        if (failure) VALUE(failure,last_hr);
+        else LOG("no clear short-slice decoder configuration");
+        return 0;
+    }
     U layers=r->layers;
     Texture texture={128,96,1,layers,desc.format,1,0,0,0x200,0,0};
     int ok=0;
-    if (FN(device,5,const Texture *,const void *,Obj **)(device,&texture,0,&surface) || !surface)
+    hr=FN(device,5,const Texture *,const void *,Obj **)(device,&texture,0,&surface);
+    if (hr || !surface) {
+        VALUE(hr ? "CreateTexture2D failed hr" : "CreateTexture2D returned null hr",hr);
         goto done;
+    }
     // Create in index order before BeginFrame so DXVA surface numbers
     // correspond to these views for the full lifetime of the decoder.
     for (U i=0;i<layers;i++) {
         Output output={desc.profile,1,i};
         views[i]=0;
-        if (FN(video_device,7,Obj *,const Output *,Obj **)(video_device,surface,&output,&views[i])
-            || !views[i]) goto done;
+        hr=FN(video_device,7,Obj *,const Output *,Obj **)(video_device,surface,&output,&views[i]);
+        if (hr || !views[i]) {
+            VALUE(hr ? "CreateVideoDecoderOutputView failed hr" :
+                       "CreateVideoDecoderOutputView returned null hr",hr);
+            goto done;
+        }
         created++;
     }
     for (U i=0;i<r->frames;i++) {
         const Payload *parts=r->input+i*r->buffers;
         U layer=r->profile && r->frames>1 ? parts[0].data[6] : i%layers;
         if (layer>=layers) goto done;
-        if (!submit_picture(vc,decoder,views[layer],parts,r->buffers)) {
+        SubmitResult result=submit_picture(vc,decoder,views[layer],parts,r->buffers);
+        if (result.stage!=SUB_OK) {
+            report_submission(result);
             VALUE("picture submission failed at",i);
             goto done;
         }

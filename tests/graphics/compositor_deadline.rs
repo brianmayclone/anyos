@@ -205,6 +205,17 @@ mod compositor {
         use super::super::*;
         pub struct GraphicsProgram;
         impl GraphicsProgram {
+            pub fn blur(
+                _: &mut [Option<Self>; 5],
+                _: &mut Device2d,
+                pixels: &mut [u32],
+                _: u32,
+                _: u32,
+                _: u32,
+            ) -> bool {
+                pixels.fill(23);
+                true
+            }
             pub fn probe(_: &mut Device2d) -> Option<Self> {
                 delay(300);
                 PROBES.fetch_add(1, SeqCst);
@@ -294,6 +305,8 @@ fn desktop_keeps_moving_and_discards_late_pixels() {
         let mut out = [0; 2];
         assert!(d.render(&strip, &vertices, &mut out));
         assert_eq!(out, [7; 2]);
+        assert!(d.blur(&mut out, 2, 1, 8));
+        assert_eq!(out, [23; 2]);
         let patch = Update2d {
             width: 2,
             height: 1,

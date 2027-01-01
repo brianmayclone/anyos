@@ -371,19 +371,19 @@ class Guest:
         if not standard_user:
             self.open_terminal()
 
-    def open_terminal(self):
+    def open_terminal(self, attempts=8):
         # Runner scans the installed applications before creating its input
         # field. On a busy guest that takes seconds. Wait for the first frame
         # and tolerate interleaved kernel output on the shared serial port.
         # The desktop misses the key while it sets up its very first session.
         field = rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b"
-        for attempt in range(8):
+        for attempt in range(attempts):
             self.key("alt-r")
             try:
                 self.wait(field, 15)
                 break
             except TimeoutError:
-                if attempt == 7:
+                if attempt == attempts - 1:
                     raise
         time.sleep(.2)
         # The field can appear before it has the keyboard. Type again then.

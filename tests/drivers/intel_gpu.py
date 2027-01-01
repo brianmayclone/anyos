@@ -31,6 +31,7 @@ import zlib
 
 from desktop_frame import compare
 from intel_guc import GuC
+from intel_panel import backlight_enabled, edp_pipe
 from intel_commands import ENGINES, Engine, Fault
 from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, RESET, SET_IRQS, VERSION, WRITE, answer
 from test_board import board
@@ -160,6 +161,21 @@ class Registers:
                         0x7027C: 891 << 16, 0x70240: 1 << 31 | 60}  # the plane has the whole display buffer
         self.started[PIPES[0]], self.frames[PIPES[0]] = time.monotonic(), 0
 
+    def firmware_panel(self, joined):
+        """Connect the existing firmware plane to the internal display."""
+        # Gen9 i915_reg.h: eDP input A, DP SST, 8 bpc, four lanes on DDI A.
+        # Leave the separate transcoder A off. Do not write a surface here:
+        # the firmware image must never count as a guest flip.
+        enable, lanes = 1 << 31, (4 - 1) << 1
+        self.write(0x6F400, enable | 2 << 24 | lanes)
+        self.write(0x64000, enable | lanes | 0x11)
+        self.write(0xC7204, 7)  # panel power, reset and backlight enable
+        self.write(0xC8250, enable)
+        # Synthetic PWM period, same 40% level as a restored panel.
+        self.write(0xC8254, 1000 << 16 | 400 if joined else 1000)
+        if not joined:
+            self.write(0xC8258, 400)
+
     def light(self, values, joined):
         """The screen is on, as a firmware leaves it: what the driver itself had
         set up in an earlier run, without its pointer and interrupts."""
@@ -288,12 +304,18 @@ class Registers:
             v[at] = value & ~(1 << 30) | (value >> 31) << 30
             pipe = at - 8
             if at == 0x7F008:  # built-in display, fed by any pipe
-                pipe = {5: PIPES[1], 6: PIPES[2]}.get(v.get(0x6F400, 0) >> 12 & 7, PIPES[0])
+                pipe = edp_pipe(v.get(0x6F400, 0), PIPES)
+                if pipe is None:
+                    return
             if value >> 31 and pipe not in self.started:
                 self.started[pipe], self.frames[pipe] = time.monotonic(), 0
             elif not value >> 31:
                 self.latched.pop(pipe, None)
-                self.dark += self.started.pop(pipe, None) is not None
+                if self.started.pop(pipe, None) is not None:
+                    # A queued surface did not reach a frame before shutdown.
+                    # Only a new request can complete on the next start.
+                    self.flips.discard(pipe)
+                    self.dark += 1
         elif at in (p + 0x1AC for p in PIPES):
             return  # the live surface changes only at a frame boundary
         elif at in (p + 0x19C for p in PIPES):
@@ -391,6 +413,8 @@ class Graphics:
         if self.firmware is None:
             return
         self.registers.firmware(self.firmware)
+        if self.panel and self.lit is None:
+            self.registers.firmware_panel(self.joined)
         self.registers.values |= self.as_found
         if self.stolen is None:
             self.stolen = mmap.mmap(self.shared[2], 4 * MIB)
@@ -694,18 +718,19 @@ def main():
             json.dump(device.registers.values, f)
     if device.lit:
         print(f"screen: switched off {device.registers.dark} times")
+    v = device.registers.values
+    most, level = brightness(v, device.joined)
     if device.lit and args.panel:
-        off = [name for name, at, bit in (("pipe", 0x7F008, 31), ("port", 0x64000, 31), ("panel", 0xC7204, 0),
-                                          ("backlight", 0xC8250, 31))
-               if not device.registers.values.get(at, 0) >> bit & 1]
+        off = [name for name, at, bit in (("pipe", 0x7F008, 31), ("port", 0x64000, 31), ("panel", 0xC7204, 0))
+               if not v.get(at, 0) >> bit & 1]
+        if not (backlight_enabled(v) and most and level):
+            off.append("backlight")
         print(f"built-in display: {', '.join(off) + ' off' if off else 'on'}")
     if device.reserved:
         print(f"window: {device.through} accesses, {device.lost} without memory")
     if device.resets:
         print(f"lost its state {device.resets} times")
-    v = device.registers.values
-    most, level = brightness(v, device.joined)
-    if v.get(0xC8250, 0) >> 31 and most:
+    if most and (backlight_enabled(v) if args.panel else v.get(0xC8250, 0) >> 31):
         print(f"backlight: {100 * level / most:.0f}%")
     elif args.panel:
         print("backlight: off")

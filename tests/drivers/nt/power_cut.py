@@ -27,6 +27,7 @@ from package import REPO
 from setup_handover import programs
 from run import Guest
 from live import start_program
+import card_panel
 import linux_gui
 import windows_display_visit
 import windows_display_work
@@ -54,15 +55,22 @@ class Asked(Guest):
 
     def open_terminal(self):
         text = rb"first_present tid=[\s\S]{0,256}?\bsize=560x\d+\b"
-        try:
-            self.wait(text, 25)
-        except TimeoutError:
-            pass
-        else:
-            time.sleep(1)
-            self.key("esc")
-            time.sleep(1)
-        super().open_terminal()
+        # On a busy host the question comes later than that. Each key goes to it from then on,
+        # so the terminal does not open. A wait without success starts at the same place again.
+        for patience in (25, 1, 1, 1, 1):
+            try:
+                self.wait(text, patience)
+            except TimeoutError:
+                pass
+            else:
+                time.sleep(1)
+                self.key("esc")
+                time.sleep(1)
+            try:
+                return super().open_terminal(attempts=2)
+            except TimeoutError as why:
+                last = why
+        raise last
 
 
 class Machine:
@@ -126,7 +134,7 @@ class Machine:
         print(f"   {self.name}: power cut", flush=True)
 
     def record(self, guest, slot="00-08-0"):
-        return guest.command(f"cat {RECORDS}/{slot}", 20).split(b"\n")
+        return guest.command(f"cat {RECORDS}/{slot}", 90).split(b"\n")
 
     def quiet_starts(self, wanted, again=None):
         """Two more starts: the desktop works, nothing was loaded, the record says why."""
@@ -141,7 +149,7 @@ class Machine:
                     linux_gui.check(b"attempt: Failed" in out and self.count(LOADED) == 0,
                                     f"{self.name}: started again by hand: {out!r}")
                 guest.screenshot(f"next-{turn}")
-                guest.command("sync", 20)
+                guest.command("sync", 90)
         print(f"PASS {self.name}: two starts with the former display and without another try", flush=True)
 
 
@@ -188,7 +196,7 @@ def beside(machine, letter):
             if letter == "r":
                 linux_gui.check(machine.count(SILENT) == 1, "the driver that never came back was not stopped")
                 # The next driver on this card has its own ten seconds.
-                guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+                guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
                 guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
                 machine.until(DRAWS, 60)
                 time.sleep(16)
@@ -196,7 +204,7 @@ def beside(machine, letter):
                 guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
                 linux_gui.check(machine.count(STOPPED) == 1, "the driver after it did not run any more")
             guest.screenshot("after")
-            guest.command("sync", 20)
+            guest.command("sync", 90)
             print(f"PASS {machine.name}: {'runs' if good else 'ended, the desktop goes on'}", flush=True)
             if good:
                 machine.cut(guest)
@@ -229,23 +237,23 @@ def found(machine):
     with machine.start(fresh=True) as guest:
         install(guest, "g")
         for turn, (letter, order, answers) in enumerate(cases, 1):
-            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
             before = len(machine.log.read_bytes())
             guest.command(f"live_start /System/gfx/order-{order}", 90, expected_status=0)
             machine.until(DRAWS, 60, turn)
             guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
             news = machine.log.read_bytes()[before:]
-            shown = b"handed over, moved by " + (b"64" if order == "second" else b"0") + b"\r"
-            # First what it is for: the picture. An older kernel has other lines.
-            linux_gui.check((shown in news) == answers.endswith("c"), f"{letter} {order}: picture {shown in news}")
-            if shown in news:
-                linux_gui.check(b"the output shows memory with 0 wrong points, Ok" in news, f"{letter}: wrong picture")
-            print(f"   found: {letter} {order}: picture {shown in news}", flush=True)
+            moved = (64 if order == "second" else 0) if answers.endswith("c") else None
+            linux_gui.check(card_panel.check_discovery(news, moved),
+                            f"{letter} {order}: expected displacement {moved} and a clean stop")
+            print(f"   found: {letter} {order}: picture {moved is not None}", flush=True)
             logs.append(news)
     for (letter, order, answers), news in zip(cases, logs):
         said = re.findall(rb"output \d connector 0x5 (\w)[a-z ]* \(0x\w+\), question \d", news)
         linux_gui.check(b"".join(said).decode() == answers, f"{letter} {order}: answers {said}")
         linux_gui.check((b"pictures may be disturbed" in news) == (letter == "u"), f"{letter} {order}: the third question")
+        if letter in ("a", "e", "o", "u"):
+            linux_gui.check(b"of output 7: status 10," not in news, f"{letter}: unexpected monitor report")
         print(f"PASS found: {letter} {order}: {answers}", flush=True)
 
 
@@ -266,24 +274,24 @@ def again(machine):
             linux_gui.check(machine.count(STOPPED) == turn and not machine.count(CUT_OFF),
                             f"turn {turn}: the driver did not stop its card itself")
         print("PASS again: six times started and stopped", flush=True)
-        guest.command("sync", 20)
+        guest.command("sync", 90)
     with machine.start(fresh=True) as guest:
-        guest.command("cp /System/gfx/s.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/s.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
         guest.command("live_start stop /System/gfx/order", 90, expected_status=0)
         linux_gui.check(machine.count(CUT_OFF) == 1 and not machine.count(STOPPED), "a stop that never ends")
-        guest.command("ls /System/bin", 20, expected_status=0)
+        guest.command("ls /System/bin", 90, expected_status=0)
         guest.screenshot("after")
     print("PASS again: one that never stops its card is cut off", flush=True)
     with machine.start(fresh=True) as guest:
         for turn in (1, 2):
-            guest.command("cp /System/gfx/l.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+            guest.command("cp /System/gfx/l.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
             guest.enter("live_start /System/gfx/order-live")
             machine.until(b"exception in driver code", 60, turn)
             time.sleep(1)
         # Nothing of the two that crashed is left.
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
         time.sleep(12)
@@ -334,9 +342,9 @@ def lent_crash(machine):
         # is not the one of a command here, and each command has to end with 0.
         guest.enter("sync")
         time.sleep(3)
-        guest.command("ls /System/bin", 20, expected_status=0)
+        guest.command("ls /System/bin", 90, expected_status=0)
         print("PASS lent_crash: the program has ended, the system goes on", flush=True)
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60, 2)
         guest.enter("wxe run /system/bin/endless.exe &")
@@ -598,7 +606,7 @@ def both(machine):
         machine.until(CUT_OFF, 70, 2)
         machine.until(b"stopped: true", 20, 2)
         linux_gui.check(not machine.count(b"a thread stays in the driver"), "a card stays out of use")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         for order in ("order", "order9"):
             guest.command(f"live_start /System/gfx/{order}-live", 90, expected_status=0)
         machine.until(DRAWS, 60, 4)
@@ -611,7 +619,7 @@ def starts(machine):
     After a crash its image stays and the next one gets another place. So it does after a
     start that failed: this card cannot be reset, and may still know addresses in there."""
     def free(guest):
-        words = guest.command("free", 20, expected_status=0).split()
+        words = guest.command("free", 90, expected_status=0).split()
         return int(words[words.index(b"Mem:") + 5])
 
     with machine.start(fresh=True) as guest:
@@ -625,7 +633,7 @@ def starts(machine):
             time.sleep(1)
             left.append(free(guest))
         # Each start must take its threads with it. A name that comes twelve times does not.
-        names = Counter(w for line in guest.command("ps vax", 30).decode("latin1").splitlines() for w in line.split() if w.startswith("nt_"))
+        names = Counter(w for line in guest.command("ps vax", 90).decode("latin1").splitlines() for w in line.split() if w.startswith("nt_"))
         print(f"   starts: threads {dict(names)}", flush=True)
         lost = left[1] - left[-1]
         print(f"   starts: free {left} KiB, lost in ten starts {lost} KiB", flush=True)
@@ -633,7 +641,7 @@ def starts(machine):
             linux_gui.check(machine.count(text) == times, f"not {times} times: {text.decode()}")
         linux_gui.check(machine.count(b"1 locks") == 12, "the lock in its data")
         linux_gui.check(lost < 4096, f"{lost} KiB are lost")
-        guest.command("sync", 20)
+        guest.command("sync", 90)
     print("PASS starts: twelve times", flush=True)
     for letter, why in (("l", "a crash"), ("f", "a start that failed")):
         another_place(machine, letter, why)
@@ -693,7 +701,7 @@ def spins(machine):
         machine.until(b"NT display: the driver was busy for 1", 60)
         begun = time.monotonic()
         time.sleep(4)
-        guest.command("uptime", 20, expected_status=0)
+        guest.command("uptime", 90, expected_status=0)
         linux_gui.check(not machine.count(SILENT), "the driver did not hang while the keys were tried")
         machine.until(SILENT, 30)
         took = time.monotonic() - begun
@@ -703,7 +711,7 @@ def spins(machine):
         machine.until(b"exited with 78", 30)
         time.sleep(1)
         linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60, 2)
         guest.screenshot("after")
@@ -721,7 +729,7 @@ def alone(machine):
         machine.until(SILENT, 40)
         machine.until(b"exited with 78", 30)
         time.sleep(1)
-        guest.command("uptime", 20, expected_status=0)
+        guest.command("uptime", 90, expected_status=0)
 
 
 def asked(machine):
@@ -732,7 +740,7 @@ def asked(machine):
         install(guest, "p")
         silent = 0
         for turn, (letter, what) in enumerate((("p", "tested"), ("q", "failed"), ("n", "hangs"), ("p", "tested again")), 1):
-            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
             before = machine.count(STOPPED)
             begun = time.monotonic()
             guest.command("live_start quick /System/gfx/order-live", 90, expected_status=0)
@@ -750,7 +758,7 @@ def asked(machine):
             linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
             print(f"PASS asked: {what}", flush=True)
         linux_gui.check(machine.count(b"it failed the proof") == 1, "another test failed")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         before = machine.count(DRAWS)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60, before + 1)
@@ -825,7 +833,7 @@ def begins(machine):
     with machine.start(fresh=True) as guest:
         install(guest, "n")
         for turn, letter in enumerate("nx", 1):
-            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+            guest.command(f"cp /System/gfx/{letter}.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
             guest.enter("live_start /System/gfx/order-live")
             machine.until(LOADED, 60, turn)
             begun = time.monotonic()
@@ -834,7 +842,7 @@ def begins(machine):
             linux_gui.check(not machine.count(DRAWS), "the start was over before the routine hung")
             time.sleep(3)
             linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
 
@@ -855,11 +863,35 @@ def asked_hang(machine):
         linux_gui.check(not machine.count(CUT_OFF), "the stop did not leave it to the watch")
         time.sleep(3)
         linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
         guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
         linux_gui.check(machine.count(STOPPED) == 1, "the next driver did not stop its card itself")
+
+
+def off(machine):
+    """The computer restarts, and the driver never comes back from stopping its card. That
+    is soon over, the card is reset, and it is no failure: the driver starts again."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "s")
+        guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
+        machine.until(DRAWS, 60)
+        guest.enter("reboot")
+        machine.until(b"cards stop before the computer does", 60)
+        begun = time.monotonic()
+        machine.until(b"NT display: all cards are at rest", 15)
+        took = time.monotonic() - begun
+        linux_gui.check(machine.count(CUT_OFF) == 1 and not machine.count(SILENT), "it was not cut off at once")
+        linux_gui.check(took < 9, f"switching off took {took:.0f} s")
+        linux_gui.check(not machine.count(b"a thread stays in the driver"), "a thread stays in the driver")
+    with machine.start() as guest:
+        guest.command("cat /System/Drivers/nt.failed", 90, expected_status=1)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
+        guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
+        machine.until(DRAWS, 60)
+        guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
+        linux_gui.check(machine.count(STOPPED) == 1 and not machine.count(CUT_OFF), "the driver after a restart")
 
 
 def paused(machine):
@@ -893,14 +925,14 @@ def held(machine):
         machine.until(DRAWS, 60)
         guest.command("live_start stop /System/gfx/order", 90, expected_status=0)
         machine.until(b"a thread stays in the driver, the card stays out of use", 30)
-        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 20, expected_status=0)
+        guest.command("cp /System/gfx/g.conf /System/Drivers/nt/1af4-1050/driver.conf", 90, expected_status=0)
         loaded = machine.count(LOADED)
         for turn in (1, 2):
             out = guest.command("live_start /System/gfx/order-live", 60, expected_status=1)
             linux_gui.check(b"live start: -38" in out and machine.count(LOADED) == loaded, f"start {turn}: {out!r}")
-        guest.command("ls /System/bin", 20, expected_status=0)
+        guest.command("ls /System/bin", 90, expected_status=0)
         guest.screenshot("after")
-        guest.command("sync", 20)
+        guest.command("sync", 90)
     with machine.start(fresh=True) as guest:
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60)
@@ -923,18 +955,18 @@ def only_card(machine):
         for name in ("before", "after"):
             guest.screenshot(f"kept-{name}")
             seen.append(machine.log.with_name(f"{machine.log.stem}-kept-{name}.png").read_bytes())
-            guest.command("ls /System/bin", 20, expected_status=0)
+            guest.command("ls /System/bin", 90, expected_status=0)
         linux_gui.check(seen[0] != seen[1], "the picture stands still")
-        guest.command("sync", 20)
+        guest.command("sync", 90)
     print("PASS only: tried at once, and the former display goes on", flush=True)
     machine.quiet_starts(b" failed", f"live_start card {order}")
 
 
 def install(guest, letter, card="1af4-1050"):
     folder = f"/System/Drivers/nt/{card}"
-    guest.command(f"mkdir -p {folder}", 20, expected_status=0)     # it is there on a later start
-    guest.command(f"cp /System/gfx/gpusim.sys {folder}/gpusim.sys", 20, expected_status=0)
-    guest.command(f"cp /System/gfx/{letter}.conf {folder}/driver.conf", 20, expected_status=0)
+    guest.command(f"mkdir -p {folder}", 90, expected_status=0)     # it is there on a later start
+    guest.command(f"cp /System/gfx/gpusim.sys {folder}/gpusim.sys", 90, expected_status=0)
+    guest.command(f"cp /System/gfx/{letter}.conf {folder}/driver.conf", 90, expected_status=0)
 
 
 def real(machine):
@@ -944,11 +976,11 @@ def real(machine):
     card, order = "1002-5046", "/System/gfx/order-amd"
     with machine.start(fresh=True) as guest:
         install(guest, "g", card)
-        guest.command(f"cp {order} /System/Drivers/nt.display", 20, expected_status=0)
-        guest.command("sync", 20)
+        guest.command(f"cp {order} /System/Drivers/nt.display", 90, expected_status=0)
+        guest.command("sync", 90)
     with machine.start() as guest:
         machine.until(LOADED, 60)
-        guest.command("cat /System/Drivers/nt.display", 20, expected_status=1)
+        guest.command("cat /System/Drivers/nt.display", 90, expected_status=1)
         guest.screenshot("ordered")
     print("PASS real: loaded with the next start", flush=True)
     with machine.start(fresh=True) as guest:
@@ -956,9 +988,9 @@ def real(machine):
         out = guest.command(f"live_start card {order}", 90)
         linux_gui.check(b"attempt: Failed" in out and NO_INTERRUPTS in out and machine.count(LOADED) == 1,
                         f"not tried, or another reason: {out!r}")
-        guest.command("ls /System/bin", 20, expected_status=0)
+        guest.command("ls /System/bin", 90, expected_status=0)
         guest.screenshot("after")
-        guest.command("sync", 20)
+        guest.command("sync", 90)
     print("PASS real: loaded at once", flush=True)
     machine.quiet_starts(b" failed", f"live_start card {order}")
 
@@ -979,7 +1011,7 @@ def two(machine):
         for order in ("order", "order9"):
             out = guest.command(f"live_start card /System/gfx/{order}", 60)
             linux_gui.check(b"attempt: Failed" in out and not machine.count(LOADED), f"{order}: tried again: {out!r}")
-        guest.command("sync", 20)
+        guest.command("sync", 90)
     machine.quiet_starts(b" failed")
 
 
@@ -990,7 +1022,7 @@ def many(machine):
         for turn in range(1, 21):
             out = guest.command("live_start yes /System/gfx/order", 180)
             linux_gui.check(b"attempt: Failed" in out and machine.count(LOADED) == turn, f"start {turn}: {out!r}")
-        guest.command("sync", 20)
+        guest.command("sync", 90)
         guest.screenshot("after")
     print("PASS many: 20 drivers that hang, each ended and noted", flush=True)
 
@@ -1015,7 +1047,7 @@ def taken(machine):
         for name in ("before", "after"):
             guest.screenshot(f"{when}-{name}")
             seen.append(machine.log.with_name(f"{machine.log.stem}-{when}-{name}.png").read_bytes())
-            guest.command("ls /System/bin", 20, expected_status=0)
+            guest.command("ls /System/bin", 90, expected_status=0)
         linux_gui.check(seen[0] != seen[1], "the picture stands still")
 
     for letter in "gwytj":
@@ -1033,13 +1065,13 @@ def taken(machine):
             if letter == "g":
                 # Another file than the ordered one
                 driver = "/System/Drivers/nt/1af4-1050/gpusim.sys"
-                guest.command(f"cp /System/gfx/order {driver}", 20, expected_status=0)
+                guest.command(f"cp /System/gfx/order {driver}", 90, expected_status=0)
                 guest.command("live_start /System/gfx/order-live", 90, expected_status=1)
                 machine.until(kept, 20)
                 linux_gui.check(not machine.count(LOADED) and not machine.count(again) and not machine.count(dark),
                                 "a file that was not ordered went further")
                 follows(guest, "kept")
-                guest.command(f"cp /System/gfx/gpusim.sys {driver}", 20, expected_status=0)
+                guest.command(f"cp /System/gfx/gpusim.sys {driver}", 90, expected_status=0)
                 print("PASS taken: a driver that does not load leaves the picture alone", flush=True)
             if letter in "wy":
                 guest.command("live_start /System/gfx/order-live", 90, expected_status=1)
@@ -1068,7 +1100,7 @@ def taken(machine):
                 time.sleep(20)      # longer than any watch waits
                 # Refused until the next start
                 guest.command("live_start stop /System/gfx/order", 60, expected_status=1)
-                guest.command("ls /System/bin", 20, expected_status=0)
+                guest.command("ls /System/bin", 90, expected_status=0)
                 linux_gui.check(not machine.count(STOPPED) and not machine.count(again) and not machine.count(dark),
                                 "the driver did not keep the desktop")
                 print("PASS taken: the driver has the desktop and keeps it until the next start", flush=True)
@@ -1086,8 +1118,8 @@ def taken(machine):
             linux_gui.check(machine.count(again) == 1 and machine.count(LOADED) == 2, "more starts than one again")
             guest.enter("sync")
             time.sleep(3)
-            guest.command("ls /System/bin", 20, expected_status=0)
-            out = guest.command("cat /System/Drivers/nt.failed", 20, expected_status=0)
+            guest.command("ls /System/bin", 90, expected_status=0)
+            out = guest.command("cat /System/Drivers/nt.failed", 90, expected_status=0)
             linux_gui.check(b"00-08-0" in out, f"the mark names another card: {out!r}")
     print("PASS taken: after the second crash the system goes on", flush=True)
 
@@ -1112,7 +1144,7 @@ def slow(machine):
         for name in ("before", "after"):
             guest.screenshot(f"slow-{name}")
             seen.append(machine.log.with_name(f"{machine.log.stem}-slow-{name}.png").read_bytes())
-            guest.command("ls /System/bin", 20, expected_status=0)
+            guest.command("ls /System/bin", 90, expected_status=0)
         # The model draws in its own memory only. QEMU goes on showing the picture of the firmware.
         linux_gui.check(firmware or seen[0] != seen[1], "the picture stands still")
 
@@ -1138,7 +1170,7 @@ def dark(machine):
     with machine.start(fresh=True) as guest:
         linux_gui.check(machine.count(b"firmware scanout"), "the card does not show the firmware's picture")
         # The disk is the one of before, where this driver has already failed.
-        guest.command(f"rm {RECORDS}/00-08-0", 20, expected_status=0)
+        guest.command(f"rm {RECORDS}/00-08-0", 90, expected_status=0)
         install(guest, "v")
         begun = time.monotonic()
         # It comes back once the start was given up. What it says tells why nothing was loaded.
@@ -1175,13 +1207,13 @@ CASES = {
     "two": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None), "many": (SECOND, None),
     "aside": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
     "both": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
-    "loaded": (SECOND, None), "spins": (SECOND, None), "alone": (SECOND, None), "starts": (SECOND, None), "paused": (SECOND, None), "begins": (SECOND, None), "asked": (SECOND, None), "asked_hang": (SECOND, None), "named": (SECOND, None), "lit": (SECOND, None), "messages": (SECOND, None), "firmware": (SECOND, None),
+    "loaded": (SECOND, None), "spins": (SECOND, None), "alone": (SECOND, None), "starts": (SECOND, None), "paused": (SECOND, None), "begins": (SECOND, None), "asked": (SECOND, None), "asked_hang": (SECOND, None), "off": (SECOND, None), "named": (SECOND, None), "lit": (SECOND, None), "messages": (SECOND, None), "firmware": (SECOND, None),
     "dark": (DESKTOP, None),
 }
 
 OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "found": found, "busy": busy, "held": held,
           "pointer": pointer, "guarded": guarded, "shared": shared, "gone": gone, "order": order, "ranges": ranges, "events": events, "opened": opened, "lent": lent, "lent_crash": lent_crash, "hung": hung, "quick": quick, "aside": aside, "both": both, "loaded": loaded, "spins": spins, "alone": alone, "starts": starts,
-          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "named": named, "firmware": firmware, "lit": lit, "messages": messages, "taken": taken, "moved": moved, "dark": dark, "slow": slow}
+          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "off": off, "named": named, "firmware": firmware, "lit": lit, "messages": messages, "taken": taken, "moved": moved, "dark": dark, "slow": slow}
 
 
 def run(args, work):

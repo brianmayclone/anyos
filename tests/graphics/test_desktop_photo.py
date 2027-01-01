@@ -53,6 +53,14 @@ class Proof(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 prove_desktop(guest, 1, self.expected, (1920, 1080))
             guest.log.write_bytes(b"compositor: Vulkan 2D pixel test passed\r\n")
+            with self.assertRaisesRegex(RuntimeError, "Missing complete"):
+                prove_desktop(guest, 1, self.expected, (1920, 1080))
+            probe = guest.log.read_bytes()
+            good = b"DESKTOP_COMPOSE gpu=2 cpu=0\r\n"
+            guest.log.write_bytes(probe + b"DESKTOP_COMPOSE gpu=1 cpu=1\n" + good)
+            with self.assertRaisesRegex(RuntimeError, "CPU composition"):
+                prove_desktop(guest, 1, self.expected, (1920, 1080))
+            guest.log.write_bytes(probe + good)
             self.assertEqual(prove_desktop(guest, 1, self.expected, (1920, 1080)),
                              self.saved.strip().decode())
             with self.assertRaises(RuntimeError):

@@ -38,6 +38,16 @@ def request(guest, number, *, expected=None, glass=False):
     return match[0].decode()
 
 
+def check_composition(log):
+    """Check all published counters through the end of the supplied log."""
+    counts = re.findall(rb"(?m)^DESKTOP_COMPOSE gpu=(\d+) cpu=(\d+)\r?$", log)
+    if not counts or not int(counts[-1][0]):
+        raise RuntimeError("Missing complete GPU desktop frame")
+    if any(int(cpu) for _, cpu in counts):
+        raise RuntimeError("CPU composition after renderer switch")
+    return int(counts[-1][0])
+
+
 def prove_desktop(guest, number, expected, size):
     """Call after the pixel test on an unlocked desktop with visible glass."""
     if not expected or len(expected) != 2:
@@ -47,6 +57,7 @@ def prove_desktop(guest, number, expected, size):
                    for line in log):
             raise RuntimeError("Missing compositor Vulkan 2D pixel test")
     marker = request(guest, number, expected=expected, glass=True)
+    check_composition(guest.log.read_bytes())
     if f" {size[0]}x{size[1]} card=" not in marker:
         raise RuntimeError(f"Unexpected desktop size: {marker}")
     return marker

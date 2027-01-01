@@ -66,6 +66,7 @@ fn damaged_orders_start_nothing() {
     assert!(abi::order(&format!("{good} live first")).is_some_and(|o| o.live && o.first && !o.second && !o.trace));
     assert!(abi::order(&format!("{good} trace first")).is_some_and(|o| o.trace && o.first && !o.second && !o.look && !o.live));
     assert!(abi::order(&format!("{good} trace none")).is_some_and(|o| o.trace && o.none && !o.first && !o.second));
+    assert!(abi::order(&format!("{good} live none")).is_some_and(|o| o.live && o.none && !o.trace && !o.first && !o.second));
     assert!(abi::order(&good).is_some_and(|o| !o.none));
     for words in ["none live", "look none", "none first", "first live", "first second", "first first", "look first", "trace second", "live first second", "trace live", "second live", "second second", "live live", "live second second", "live second live", "live second look", "look second", "live other"] {
         assert!(abi::order(&format!("{good} {words}")).is_none(), "{words}");
