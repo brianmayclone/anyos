@@ -214,6 +214,31 @@ pub fn save<E>(path: &str, write: impl Fn(&str) -> core::result::Result<(), E>) 
 /// Puts a new file in the place of `target`. `None` if that is not possible
 /// here, then nothing has changed.
 fn replace<E>(target: &str, old: &Stat, write: impl Fn(&str) -> core::result::Result<(), E>) -> Option<core::result::Result<(), E>> {
+    match complete(target, old, write, |part| if fs::rename(part, target) == 0 { Ok(()) } else { Err(None) }) {
+        Some(Ok(())) => Some(Ok(())),
+        Some(Err(Some(error))) => Some(Err(error)),
+        Some(Err(None)) | None => None,
+    }
+}
+
+/// The same with another way to put the new file, whose path `put` gets, in
+/// the place of `target`. That one has no setuid bits then.
+pub(crate) fn replace_by<E>(
+    target: &str, write: impl Fn(&str) -> core::result::Result<(), E>, put: impl Fn(&str) -> core::result::Result<(), E>,
+) -> Option<core::result::Result<(), E>> {
+    let old = stat(target).filter(|old| kind_of(old) == Kind::File)?;
+    match complete(target, &old, write, |part| put(part).map_err(Some))? {
+        Err(None) => None,
+        Err(Some(error)) => Some(Err(error)),
+        Ok(()) => Some(Ok(())),
+    }
+}
+
+/// `Err(None)` if `target` cannot be replaced like this.
+fn complete<E>(
+    target: &str, old: &Stat, write: impl Fn(&str) -> core::result::Result<(), E>,
+    put: impl Fn(&str) -> core::result::Result<(), Option<E>>,
+) -> Option<core::result::Result<(), Option<E>>> {
     let part = (0..100)
         .map(|n| join(parent(target), &format!(".copy-{}-{}", process::getpid(), n)))
         .find(|part| part.len() <= PATH_MAX && kind(part).is_none())
@@ -222,15 +247,17 @@ fn replace<E>(target: &str, old: &Stat, write: impl Fn(&str) -> core::result::Re
             fs::close(created);
             created != u32::MAX
         })?;
-    let written = write(&part);
-    if written.is_ok() && same_owner(&part, old) {
-        fs::chmod(&part, old[5] as u16);
-        if fs::rename(&part, target) == 0 {
-            return Some(Ok(()));
+    let done = write(&part).map_err(Some).and_then(|()| {
+        if !same_owner(&part, old) {
+            return Err(None);
         }
+        fs::chmod(&part, old[5] as u16);
+        put(&part)
+    });
+    if done.is_err() {
+        fs::unlink(&part);
     }
-    fs::unlink(&part);
-    written.err().map(Err)
+    Some(done)
 }
 
 /// Gives a new file the owner of the one that it replaces.

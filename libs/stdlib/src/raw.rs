@@ -81,6 +81,7 @@ pub(crate) const SYS_READLINK: u32 = 97;
 pub(crate) const SYS_LSTAT: u32 = 98;
 pub(crate) const SYS_RENAME: u32 = 99;
 pub(crate) const SYS_RENAME_NEW: u32 = 747;
+pub(crate) const SYS_FILE_VERSIONS: u32 = 752;
 
 // System information
 pub(crate) const SYS_TIME: u32 = 30;
