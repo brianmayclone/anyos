@@ -3,7 +3,7 @@ use super::{cells::Table, chart, condition, extras, root, settings, styles::{sel
 use crate::names::VERSION;
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use libopc::{Builder, Error, Limits};
-use libsheet::{Area, Loss, Sheet, SheetId, Value, Workbook};
+use libsheet::{picture, Area, Loss, Sheet, SheetId, Value, Workbook};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -53,6 +53,10 @@ pub fn losses(book: &Workbook) -> Vec<Loss> {
         }
         // What only the original of a chart had
         if sheet.charts.iter().any(|chart| chart.kept.as_ref().is_some_and(|kept| !kept.data.is_empty())) {
+            losses.add("part", Some(sheet.id()));
+        }
+        // A picture that is cut needs its size in points there
+        if sheet.pictures.iter().any(|one| one.crop != [0; 4] || picture::kind(&one.data).is_none() || one.kept.as_ref().is_some_and(|kept| !kept.data.is_empty())) {
             losses.add("part", Some(sheet.id()));
         }
         if sheet.filter.as_ref().is_some_and(|filter| !extras::filter_fits(filter)) {
@@ -113,10 +117,20 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
         body.end();
     }
     let mut charts = 1;
+    let mut files: Vec<(Arc<[u8]>, &str, String)> = Vec::new();
     for (place, sheet) in book.sheets().iter().enumerate() {
-        let here: Vec<_> = sheet.charts.iter().enumerate().map(|(number, chart)| (chart.first.at, charts + number, chart)).collect();
+        let mut here: Vec<_> = sheet.charts.iter().enumerate().map(|(number, chart)| (chart.first.at, chart::Thing::Chart(chart, charts + number))).collect();
         charts += here.len();
-        Table { charts: &here, book, sheet, found: &mut found, looks: &mut looks, losses: &mut losses, validated: &validated[place], place }.write(&mut body);
+        for one in &sheet.pictures {
+            let Some((kind, ending)) = picture::kind(&one.data) else { continue };
+            // The same file only once
+            let file = files.iter().position(|(data, ..)| Arc::ptr_eq(data, &one.data)).unwrap_or_else(|| {
+                files.push((one.data.clone(), kind, format!("Pictures/{}.{ending}", files.len() + 1)));
+                files.len() - 1
+            });
+            here.push((one.first.at, chart::Thing::Picture(one, files[file].2.clone())));
+        }
+        Table { things: &here, book, sheet, found: &mut found, looks: &mut looks, losses: &mut losses, validated: &validated[place], place }.write(&mut body);
     }
     extras::names(&mut body, book, None);
     if book.sheets().iter().any(|sheet| sheet.filter.is_some()) {
@@ -137,7 +151,7 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     let cells: Vec<usize> = book.styles.all().map(|style| formats.place(style.format.clone())).collect();
     styles::formats(&mut content, &formats, 'N');
     styles::found(&mut content, &found);
-    if charts > 1 {
+    if charts > 1 || !files.is_empty() {
         content.raw("<style:style style:name=\"chart\" style:family=\"graphic\"><style:graphic-properties draw:stroke=\"none\" draw:fill=\"none\"/></style:style>");
     }
     for (place, sheet) in book.sheets().iter().enumerate() {
@@ -166,6 +180,9 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
         let folder = format!("Object {}/", number + 1);
         to.folder(&folder, "application/vnd.oasis.opendocument.chart");
         to.add(&format!("{folder}content.xml"), "text/xml", chart::write(chart, book));
+    }
+    for (data, kind, name) in files {
+        to.add(&name, kind, data.to_vec());
     }
     Ok((to.finish()?, losses.0))
 }

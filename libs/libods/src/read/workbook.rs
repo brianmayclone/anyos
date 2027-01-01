@@ -177,7 +177,15 @@ fn body(package: &Package, xml: &str, book: &mut Workbook, sheets: &[SheetId], s
             _ => reader.skip()?,
         }
     }
+    let mut files = BTreeMap::new();
     for (id, frame) in frames {
+        if let Some((picture, more)) = frame.picture(package, book, id, styles, &mut files) {
+            if more {
+                losses.add("part", Some(id));
+            }
+            book.sheet_mut(id).ok_or(Error::Damaged)?.pictures.push(picture);
+            continue;
+        }
         match frame.chart(package, book, id) {
             // Something that the workbook does not know is not in the chart either.
             Some((chart, more)) => {

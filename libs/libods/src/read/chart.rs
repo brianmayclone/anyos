@@ -1,14 +1,19 @@
-//! Charts. Each is a document of its own in the package.
-use super::{condition::address, units::{colour, emu}};
+//! Charts and pictures. Each chart is a document of its own in the package.
+use super::{condition::address, styles::Styles, units::{colour, emu}};
 use crate::{names::NAMES, number::Formats};
-use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{self, Event, Reader, Tag}, Error, Package};
-use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::Expr, place::{Point, COLUMNS, ROWS}, style::Colour, At, Formula, SheetId, Workbook};
+use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::Expr, picture::{self, Picture}, place::{Point, COLUMNS, ROWS}, style::Colour, At, Formula, SheetId, Workbook};
 
 /// Something that lies on the cells.
 pub struct Frame {
     /// The folder of the chart
     folder: String,
+    /// The files of the picture. The first one that is known counts.
+    images: Vec<String>,
+    /// Its graphic style
+    style: Option<String>,
+    turned: bool,
     name: String,
     /// Without a cell it is measured from the corner of the sheet.
     cell: Option<At>,
@@ -19,11 +24,14 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// `None` for what cannot be a chart.
+    /// `None` for what can be neither a chart nor a picture.
     pub fn read(tag: &Tag, reader: &mut Reader, cell: Option<At>) -> Result<Option<Frame>, Error> {
         let length = |space, name| tag.attr(space, name).and_then(emu).unwrap_or(0);
         let mut frame = Frame {
             folder: String::new(),
+            images: Vec::new(),
+            style: tag.attr("draw", "style-name").map(String::from),
+            turned: tag.attr("draw", "transform").is_some(),
             name: tag.attr("draw", "name").unwrap_or("").into(),
             cell,
             place: (length("svg", "x"), length("svg", "y")),
@@ -31,15 +39,51 @@ impl Frame {
             end: tag.attr("table", "end-cell-address").map(|end| (end.into(), length("table", "end-x"), length("table", "end-y"))),
         };
         let is_frame = tag.key() == ("draw", "frame");
+        let mut other = false;
         let outside = reader.depth() - 1;
         while reader.depth() > outside {
             let Event::Start(tag) = reader.next()? else { continue };
-            if let (("draw", "object"), Some(link)) = (tag.key(), tag.attr("xlink", "href")) {
-                frame.folder = link.trim_start_matches("./").trim_end_matches('/').into();
+            // Nothing is loaded from outside of the file.
+            let link = tag.attr("xlink", "href").map(|link| link.trim_start_matches("./").trim_end_matches('/'));
+            let Some(link) = link.filter(|link| !link.is_empty() && !link.contains(':') && !link.starts_with(['/', '.'])) else { continue };
+            match tag.key() {
+                ("draw", "object") => frame.folder = link.into(),
+                ("draw", "image") if frame.images.len() < 10 => frame.images.push(link.into()),
+                // Something else with a picture of it
+                ("draw", "object-ole" | "plugin" | "applet" | "floating-frame") => other = true,
+                _ => {}
             }
         }
-        // Nothing is loaded from outside of the file.
-        Ok(Some(frame).filter(|frame| is_frame && !frame.folder.is_empty() && !frame.folder.contains(':') && !frame.folder.starts_with(['/', '.'])))
+        Ok(Some(frame).filter(|frame| is_frame && !other && !(frame.folder.is_empty() && frame.images.is_empty())))
+    }
+
+    /// The picture, and whether it looks different in the file. Pictures of the same file share it.
+    pub fn picture(&self, package: &Package, book: &Workbook, sheet: SheetId, styles: &Styles, files: &mut BTreeMap<String, Arc<[u8]>>) -> Option<(Picture, bool)> {
+        if !self.folder.is_empty() {
+            return None;
+        }
+        let data = self.images.iter().find_map(|name| {
+            if let Some(known) = files.get(name) {
+                return Some(known.clone());
+            }
+            let data: Arc<[u8]> = package.read(name).ok()?.into();
+            picture::kind(&data)?;
+            files.insert(name.clone(), data.clone());
+            Some(data)
+        })?;
+        let (first, last) = self.corners(book, sheet);
+        let more = self.turned || self.style.as_ref().and_then(|name| styles.get("graphic", name)).is_some_and(|own| own.changed);
+        Some((Picture { name: self.name.clone(), first, last, crop: [0; 4], data, kept: None }, more))
+    }
+
+    fn corners(&self, book: &Workbook, sheet: SheetId) -> (Corner, Corner) {
+        let first = moved(book, sheet, self.cell.unwrap_or_default(), self.place);
+        let end = self.end.as_ref().and_then(|(end, right, down)| Some(Corner { at: address(book, sheet, end)?.1.first, right: *right, down: *down }));
+        let last = end.filter(|end| end.at.row >= first.at.row && end.at.column >= first.at.column).unwrap_or_else(|| {
+            let (right, down) = (first.right.saturating_add(self.size.0), first.down.saturating_add(self.size.1));
+            moved(book, sheet, first.at, (right, down))
+        });
+        (first, last)
     }
 
     /// The chart, and whether it has more than the workbook knows.
@@ -48,12 +92,7 @@ impl Frame {
         let xml = xml::decode(&bytes).ok()?;
         let (mut chart, more) = read(&xml, book, sheet).ok()??;
         chart.name = self.name.clone();
-        chart.first = moved(book, sheet, self.cell.unwrap_or_default(), self.place);
-        let end = self.end.as_ref().and_then(|(end, right, down)| Some(Corner { at: address(book, sheet, end)?.1.first, right: *right, down: *down }));
-        chart.last = end.filter(|end| end.at.row >= chart.first.at.row && end.at.column >= chart.first.at.column).unwrap_or_else(|| {
-            let (right, down) = (chart.first.right.saturating_add(self.size.0), chart.first.down.saturating_add(self.size.1));
-            moved(book, sheet, chart.first.at, (right, down))
-        });
+        (chart.first, chart.last) = self.corners(book, sheet);
         Some((chart, more))
     }
 }

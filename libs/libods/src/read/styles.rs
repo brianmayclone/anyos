@@ -8,6 +8,8 @@ use libsheet::{sheet::Look, style::{Across, Border, Borders, Colour, Down, Font,
 /// Only what one style says itself.
 #[derive(Clone, Default)]
 pub struct Own {
+    /// A picture is cut or mirrored
+    pub changed: bool,
     parent: Option<String>,
     format: Option<String>,
     font: Option<Arc<str>>,
@@ -120,6 +122,10 @@ impl Styles {
                 ("style", "table-row-properties") => {
                     own.length = tag.attr("style", "row-height").and_then(emu);
                     own.automatic = tag.attr("style", "use-optimal-row-height") == Some("true");
+                }
+                ("style", "graphic-properties") => {
+                    own.changed = tag.attr("fo", "clip").is_some_and(|clip| clip.contains(|c: char| matches!(c, '1'..='9')))
+                        || tag.attr("style", "mirror").is_some_and(|mirror| mirror != "none");
                 }
                 ("style", "table-properties") => {
                     own.hidden = tag.attr("table", "display") == Some("false");
