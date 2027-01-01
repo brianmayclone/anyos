@@ -292,8 +292,12 @@ fn status() {
         a.marked = Some(editor.selection().clone());
         let page = tf("Page {} / {}", &[&(now.1 + 1), &now.2]);
         let words = match a.words {
-            Some((_, all)) if !selected => tf("Words {}", &[&all]),
-            _ => tf("Selected words {}", &[&count(editor.text())]),
+            Some((_, 1)) if !selected => tf("{} word", &[&1]),
+            Some((_, all)) if !selected => tf("{} words", &[&all]),
+            _ => match count(editor.text()) {
+                1 => tf("{} word selected", &[&1]),
+                some => tf("{} words selected", &[&some]),
+            },
         };
         a.facts.set_text(&alloc::format!("{page}  ·  {words}"));
     }
