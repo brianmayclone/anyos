@@ -15,8 +15,11 @@ u32 __stdcall SetTextColor(uintptr_t, u32);
 u32 __stdcall SetTextAlign(uintptr_t, u32);
 int __stdcall GdipGetDC(Graphics *, uintptr_t *);
 int __stdcall GdipReleaseDC(Graphics *, uintptr_t);
+typedef struct Region Region;
+int __stdcall GdipSetEmpty(Region *);
+int __stdcall GdipCombineRegionRect(Region *, const RectF *, int);
 enum {
-    DT_CENTER = 1, DT_RIGHT = 2, DT_WORDBREAK = 0x10, DT_NOCLIP = 0x100, DT_CALCRECT = 0x400, DT_NOPREFIX = 0x800,
+    DT_CENTER = 1, DT_RIGHT = 2, DT_WORDBREAK = 0x10, DT_SINGLELINE = 0x20, DT_NOCLIP = 0x100, DT_CALCRECT = 0x400, DT_NOPREFIX = 0x800,
     DT_EDITCONTROL = 0x2000, DT_PATH_ELLIPSIS = 0x4000, DT_END_ELLIPSIS = 0x8000, DT_RTLREADING = 0x20000,
     DT_WORD_ELLIPSIS = 0x40000, DT_HIDEPREFIX = 0x100000,
     HOTKEY_SHOW = 1, HOTKEY_HIDE = 2, NO_CLIP = 0x4000, UNLIMITED = 8192, // as far as GDI lays out text
@@ -141,5 +144,90 @@ GdipDrawString(Graphics *g, const u16 *text, int n, const Font *font, const Rect
 #endif
     }
     DeleteObject(gdi);
+    return status;
+}
+
+// Lines as DrawText breaks them: at a line end of the text, after the last
+// space that fits, or inside a word that is wider than the area.
+static int wide(uintptr_t dc, const u16 *text, int n, const Layout *l) {
+    Layout one = *l;
+    int width, height;
+    one.width = UNLIMITED;
+    one.flags = (l->flags & (DT_NOPREFIX | DT_HIDEPREFIX)) | DT_SINGLELINE;
+    extent(dc, text, n, &one, &width, &height);
+    return width;
+}
+// The end of the line that starts at `from`. `next` is the start of the one after it.
+static int line_end(uintptr_t dc, const u16 *text, int from, int n, const Layout *l, int *next) {
+    int end = from;
+    while (end < n && text[end] != '\n' && text[end] != '\r') ++end;
+    *next = end;
+    if (*next < n && text[*next] == '\r') ++*next;
+    if (*next < n && text[*next] == '\n') ++*next;
+    if (!(l->flags & DT_WORDBREAK) || wide(dc, text + from, end - from, l) <= l->width) return end;
+    int low = 1, high = end - from; // characters that fit
+    while (low < high) {
+        const int middle = (low + high + 1) / 2;
+        if (wide(dc, text + from, middle, l) <= l->width) low = middle;
+        else high = middle - 1;
+    }
+    int stop = from + low;
+    if (text[stop] != ' ')
+        for (int i = stop; i > from; --i)
+            if (text[i - 1] == ' ') {
+                stop = i;
+                break;
+            }
+    *next = stop;
+    while (*next < end && text[*next] == ' ') ++*next;
+    return stop;
+}
+static int add_ranges(uintptr_t dc, const u16 *text, int n, const RectF *area, const StringFormat *f, const Layout *l,
+                      Region **regions) {
+    enum { UNION = 2 };
+    int line, unused, start = 0, next, status = OK;
+    extent(dc, L"x", 1, l, &unused, &line);
+    const float tall = area->h > 0 ? area->h : 0;
+    float y = place(area->y, tall, (float)l->text_height, f->line_align);
+    const float bottom = tall > 0 && !(f->flags & NO_CLIP) ? area->y + tall : 1e9f;
+    for (; start < n && y < bottom && !status; start = next, y += (float)line) {
+        const int end = line_end(dc, text, start, n, l, &next);
+        const int width = wide(dc, text + start, end - start, l);
+        const int room = l->width == UNLIMITED ? 0 : l->width;
+        const int lead = l->flags & DT_CENTER ? (room - width) / 2 : l->flags & DT_RIGHT ? room - width : 0;
+        // Without a limit the point is the start, the middle or the end.
+        const int margin = l->width != UNLIMITED || !(l->flags & (DT_CENTER | DT_RIGHT)) ? l->margin
+                         : l->flags & DT_RIGHT ? -l->margin : 0;
+        const float x = (float)(gdip_round(area->x) + margin + lead);
+        for (int i = 0; i < f->range_count && !status; ++i) {
+            CharacterRange r = f->ranges[i];
+            if (r.length < 0) r.first += r.length, r.length = -r.length;
+            const int from = r.first > start ? r.first : start;
+            const int to = r.length < end - r.first ? r.first + r.length : end;
+            if (from >= to) continue;
+            const int left = wide(dc, text + start, from - start, l), right = wide(dc, text + start, to - start, l);
+            const RectF box = {x + (float)left, y, (float)(right - left), (float)line};
+            status = GdipCombineRegionRect(regions[i], &box, UNION);
+        }
+    }
+    return status;
+}
+int WIN(GdipMeasureCharacterRanges, 32)
+GdipMeasureCharacterRanges(Graphics *g, const u16 *text, int n, const Font *font, const RectF *area,
+                           const StringFormat *format, int count, Region **regions) {
+    if (!g || !text || !font || !area || !format || !regions || count < format->range_count) return INVALID;
+    for (int i = 0; i < format->range_count; ++i)
+        if (GdipSetEmpty(regions[i])) return INVALID;
+    n = length_of(text, n);
+    uintptr_t dc = CreateCompatibleDC(0), gdi = dc ? gdip_gdi_font(font, g) : 0;
+    uintptr_t old = gdi ? SelectObject(dc, gdi) : 0;
+    int status = NO_MEMORY;
+    if (old) {
+        const Layout l = arrange(dc, text, n, font, area, format);
+        status = add_ranges(dc, text, n, area, format, &l, regions);
+        SelectObject(dc, old);
+    }
+    if (gdi) DeleteObject(gdi);
+    if (dc) DeleteDC(dc);
     return status;
 }

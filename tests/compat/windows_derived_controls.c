@@ -186,6 +186,13 @@ void mainCRTStartup(void) {
         K(DestroyWindow(par));
         K(gone == 2 && ncgone == 2 && !IsWindow(h) && !IsWindow(ha));
     }
+    // A field may start with a long text, such as the details of an error.
+    static unsigned short text[6001];
+    for (int i = 0; i < 6000; ++i) text[i] = i % 60 == 59 ? ' ' : 'a' + i % 26;
+    H page = CreateWindowExW(0, L"Par", L"", 0x80000000, 0, 0, 300, 300, 0, 0, me, 0);
+    H field = CreateWindowExW(0x200, L"EDIT", text, 0x40200044, 0, 0, 200, 100, page, 5, me, 0);
+    K(page && field && SendMessageW(field, 0xe, 0, 0) == 6000); // WM_GETTEXTLENGTH
+    K(DestroyWindow(page));
 #ifdef _WIN64 // GetClassInfo of PE32 does not know them yet, #3202
     // Windows Forms derives its tooltips, which are owned popups and no children.
     kind = 5;
