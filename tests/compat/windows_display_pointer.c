@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Private data with the address of memory of this program, for the driver of a card
 // (#3105). Only for tests/drivers/nt/gpusim.c, which reads and writes there as it is
-// asked to, and for a kernel with display-escape-test. The last letter of the command
+// asked to. The last letter of the command
 // line is the case. 80: the driver saw what it should. 81: the call failed, as it has to
 // with a bad address. With an exclamation mark the driver expects that. Otherwise the number of the failed check.
 typedef unsigned U;

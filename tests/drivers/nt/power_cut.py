@@ -510,8 +510,8 @@ def opened(machine):
 def lent(machine):
     """The card writes into memory of Windows programs, alone and as a resource, also after
     they have freed it or ended: windows_display_work.c"""
-    # 77 with the switch display-escape-test
-    order(machine, "work", (b"0", b"77"))
+    # 77: private data gets to the driver
+    order(machine, "work", (b"77",))
 
 
 def hung(machine):
@@ -568,8 +568,7 @@ def visitor(machine, guest, bits, letter, wanted, times=1):
 
 def pointer(machine):
     """Private data names memory of the program. The driver reads and writes there, and with
-    a bad address the call fails, the system goes on and the next driver works. Needs a
-    kernel with the feature display-escape-test."""
+    a bad address the call fails, the system goes on and the next driver works."""
     starts = 0
     with machine.start(fresh=True) as guest:
         install(guest, "g")
@@ -588,7 +587,7 @@ def pointer(machine):
 
 def guarded(machine):
     """A driver that expects wrong addresses handles them itself, with `__try` and
-    `__except`: the call fails, and the same driver goes on. Needs display-escape-test."""
+    `__except`: the call fails, and the same driver goes on."""
     with machine.start(fresh=True) as guest:
         install(guest, "g")
         guest.command("wxe setup", 120, expected_status=0)
@@ -658,8 +657,7 @@ def shared(machine):
 
 def gone(machine):
     """A program ends while the driver still has to read its memory. The driver gets what was
-    there, the next program sees nothing of it, and the memory comes back. Needs a
-    kernel with the feature display-escape-test."""
+    there, the next program sees nothing of it, and the memory comes back."""
     with machine.start(fresh=True) as guest:
         install(guest, "g")
         guest.command("wxe setup", 120, expected_status=0)

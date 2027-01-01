@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A program hands a driver private data that names memory of the program, and ends
 // while the driver has not read it yet (#3105). The driver is the model of
-// tests/drivers/nt/gpusim.c, in a kernel with display-escape-test. Its private data
+// tests/drivers/nt/gpusim.c, in any kernel since 0.7.12299. Its private data
 // is `Visit`: it waits, then reads the memory, answers with the sum of the bytes and
 // keeps that sum for the next one who asks.
 // With LEAVE: exit 79, in the middle of the call. Otherwise it has other contents at the same

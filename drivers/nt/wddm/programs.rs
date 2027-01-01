@@ -95,15 +95,7 @@ impl Adapters for Program<'_> {
         note(kind, data.len(), status, data);
         status
     }
-    // Off until a driver with 3D has run. It reaches deep into the driver.
-    #[cfg(not(feature = "display-escape-test"))]
-    fn escape(&self, escape: Escape, _: &mut [u8]) -> Status {
-        match self.card(escape.adapter) {
-            Ok(_) => NOT_SUPPORTED,
-            Err(status) => status,
-        }
-    }
-    #[cfg(feature = "display-escape-test")]
+    // The half of a driver in the program does not find its card without this.
     fn escape(&self, escape: Escape, data: &mut [u8]) -> Status {
         self.hand_over(&escape, data).map_or_else(|status| status, |_| SUCCESS)
     }

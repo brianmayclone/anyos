@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Private data from the half of a driver in the program to its half in the
-//! kernel. Only the driver knows what it means, so it is only for tests until
-//! drivers were tried with it, see the feature display-escape-test.
+//! kernel. Only the driver knows what it means. Whose card, device and context
+//! it is was checked before, and the driver gets a copy.
 use super::{Engine, Error, Function, Ground, Result, INVALID};
 use alloc::vec::Vec;
 

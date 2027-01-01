@@ -80,7 +80,6 @@ mod shares;
 mod sharing;
 mod sounds;
 mod survey;
-#[cfg_attr(not(feature = "display-escape-test"), allow(dead_code))] // see that feature
 pub(super) mod visit;
 mod tablelog;
 mod threads;
