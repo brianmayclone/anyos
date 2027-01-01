@@ -719,7 +719,7 @@ impl<'a> RegexParser<'a> {
         while let Some(ch) = self.peek() {
             if ch == ']' {
                 self.advance();
-                break;
+                return members;
             }
             if self.flags.unicode_sets {
                 if ch == '[' {
@@ -745,6 +745,7 @@ impl<'a> RegexParser<'a> {
             }
             self.parse_class_member(&mut members);
         }
+        self.invalid = Some("Unterminated character class");
         members
     }
 

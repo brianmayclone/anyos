@@ -65,3 +65,16 @@ fn a_hopeless_search_ends() {
     let text = "a".repeat(60);
     assert!(Regex::new("^(?:a+)+$", "").unwrap().exec(&(text + "b"), 0).is_none());
 }
+
+#[test]
+fn character_classes_need_a_closing_bracket_at_each_level() {
+    for flags in ["", "u", "v"] {
+        for pattern in ["[", "[^", "[abc", r"[\]"] {
+            assert!(Regex::new(pattern, flags).is_err(), "{pattern} / {flags}");
+        }
+        assert!(Regex::new("[]", flags).is_ok());
+        assert_eq!(find(r"[\]]", flags, "]"), "]");
+    }
+    assert!(Regex::new("[[a]", "v").is_err());
+    assert_eq!(find("[[a]]", "v", "a"), "a");
+}
