@@ -149,9 +149,12 @@ fn syscall_capability_allowed(syscall_num: u32) -> bool {
     if caps & required == required || current_command_may(syscall_num) {
         true
     } else {
+        let name = crate::task::scheduler::current_thread_name();
+        let name = name.split(|&b| b == 0).next().and_then(|n| core::str::from_utf8(n).ok()).unwrap_or("?");
         crate::serial_println!(
-            "DENIED: T{} syscall {}({}) requires cap {:#x}, has {:#x}",
+            "DENIED: T{} ({}) syscall {}({}) requires cap {:#x}, has {:#x}",
             crate::task::scheduler::current_tid(),
+            name,
             table::syscall_name(syscall_num),
             syscall_num,
             required,
