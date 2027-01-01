@@ -86,6 +86,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - LXE reads package names and architectures while finding the records in the Debian package list, reducing the time to prepare a package lookup (#3127).
 - Copy and paste up to 1 MiB of text between Linux programs and the desktop. Previously, copying more than 64 KiB left the old text on the clipboard. (#2254)
 - Linux programs can open a direct subdirectory beneath a directory they already have open, including after a rename. GNU tar uses this when extracting nested files. (#2435)
+- Mac programs can show a palette of 72 colours and the desktop colour picker together, with room for OK and Cancel (#3049).
 - VLC for macOS shows H.264 films correctly from the start. Before, the picture was grey and distorted for the first seconds (#3115).
 - The menus of VLC for macOS no longer end in an error while a film plays (#3116).
 - Visual Studio Code for macOS no longer loses its graphics process three times at every start. Metal functions can now read a picture with several samples for each pixel while they draw into it (#3052).

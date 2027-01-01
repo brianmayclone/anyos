@@ -151,7 +151,7 @@ NAMED(NSViewAnimationTargetKey, "NSViewAnimationTargetKey") NAMED(NSViewAnimatio
 @implementation NSHelpManager
 SHARED(sharedHelpManager, NSHelpManager) - (void)openHelpAnchor:(NSString *)a inBook:(NSString *)b { } - (void)findString:(NSString *)q inBook:(NSString *)b { }
 @end
-// One button of the desktop that opens its colour dialog.
+// The shared colour panel and individual colour wells.
 NAMED(NSColorPanelColorDidChangeNotification, "NSColorPanelColorDidChangeNotification")
 static NSColorPanel *the_panel;
 @interface MXEColour : NSControl
@@ -163,14 +163,68 @@ static NSColorPanel *the_panel;
 - (int)_part { return KIND_COLOR; } - (void)_show { control_set(self, SET_STATE, argb(_colour)); } - (NSSize)intrinsicContentSize { return NSMakeSize(44, 28); }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE) return; uint32_t c = (uint32_t)e->v[1]; [_colour autorelease]; _colour = [[NSColor colorWithSRGBRed:(c >> 16 & 255) / 255. green:(c >> 8 & 255) / 255. blue:(c & 255) / 255. alpha:1] retain]; [self _store]; [self sendAction:_action to:_target]; }
 @end
+@interface NSColorPanel (MXESelection)
+- (void)_took:(NSColor *)color;
+@end
+
+// Keep the full desktop picker below a grid of immediately selectable colours.
+enum { Columns = 12, Rows = 6, Step = 24 };
+static NSColor *swatch(int x, int y) {
+    if (y == Rows - 1) return [NSColor colorWithCalibratedWhite:x / (Columns - 1.) alpha:1];
+    CGFloat saturation[] = {1, 1, 1, .65, .35};
+    CGFloat brightness[] = {1, .72, .45, 1, 1};
+    return [NSColor colorWithCalibratedHue:(CGFloat)x / Columns saturation:saturation[y]
+                               brightness:brightness[y] alpha:1];
+}
+
+@interface MXESwatches : NSView
+@end
+@implementation MXESwatches
+- (void)drawRect:(NSRect)dirty {
+    for (int y = 0; y < Rows; ++y) {
+        for (int x = 0; x < Columns; ++x) {
+            NSRect tile = NSMakeRect(x * Step, y * Step, Step, Step);
+            if (!NSIntersectsRect(tile, dirty)) continue;
+            [swatch(x, y) setFill];
+            NSRectFill(NSInsetRect(tile, 1, 1));
+        }
+    }
+}
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (!(p.x >= 0 && p.x < Columns * Step && p.y >= 0 && p.y < Rows * Step)) return;
+    NSColor *color = swatch((int)(p.x / Step), (int)(p.y / Step));
+    if (the_panel.showsAlpha) color = [color colorWithAlphaComponent:the_panel.color.alphaComponent];
+    [the_panel _took:color];
+}
+@end
+
 @implementation MXEColour
 - (int)_part { return KIND_COLOR; } - (void)_show { control_set(self, SET_STATE, argb([the_panel color])); }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE) return; uint32_t c = (uint32_t)e->v[1]; [the_panel _took:[NSColor colorWithSRGBRed:(c >> 16 & 255) / 255. green:(c >> 8 & 255) / 255. blue:(c & 255) / 255. alpha:1]]; }
 @end
 @implementation NSColorPanel { NSColor *_colour; id _to; SEL _do; BOOL _alphaToo, _always; MXEColour *_well; }
-+ (NSColorPanel *)sharedColorPanel { if (!the_panel) { the_panel = [[self alloc] initWithContentRect:NSMakeRect(200, 300, 220, 60) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:YES]; [the_panel setReleasedWhenClosed:NO]; [the_panel setTitle:@"Colors"]; the_panel->_colour = [[NSColor whiteColor] retain]; the_panel->_well = [[[MXEColour alloc] initWithFrame:NSMakeRect(20, 14, 180, 32)] autorelease]; [[the_panel contentView] addSubview:the_panel->_well]; } return the_panel; } + (BOOL)sharedColorPanelExists { return the_panel != nil; }
++ (NSColorPanel *)sharedColorPanel {
+    if (!the_panel) {
+        // Toolkits may wrap the content view and reserve the bottom for buttons.
+        the_panel = [[self alloc] initWithContentRect:NSMakeRect(200, 300, 320, 256)
+            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:YES];
+        [the_panel setReleasedWhenClosed:NO];
+        [the_panel setTitle:@"Colors"];
+        the_panel->_colour = [[NSColor whiteColor] retain];
+        MXESwatches *grid = [[[MXESwatches alloc] initWithFrame:NSMakeRect(16, 96, Columns * Step, Rows * Step)] autorelease];
+        the_panel->_well = [[MXEColour alloc] initWithFrame:NSMakeRect(16, 52, Columns * Step, 32)];
+        for (NSView *view in @[grid, the_panel->_well]) {
+            view.autoresizingMask = NSViewMinYMargin | NSViewMinXMargin | NSViewMaxXMargin;
+            [the_panel.contentView addSubview:view];
+        }
+    }
+    return the_panel;
+}
+- (void)dealloc { [_well release]; [_colour release]; [super dealloc]; }
++ (BOOL)sharedColorPanelExists { return the_panel != nil; }
 - (NSColor *)color { return _colour; } - (void)setColor:(NSColor *)c { if (!c) return; [_colour autorelease]; _colour = [c copy]; [_well _show]; } VALUE(BOOL, showsAlpha, setShowsAlpha, _alphaToo) - (BOOL)continuous { return _always; } - (void)setContinuous:(BOOL)y { _always = y; } - (void)setTarget:(id)t { _to = t; } - (void)setAction:(SEL)a { _do = a; }
-- (void)_took:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; if (_do) [NSApp sendAction:_do to:_to from:self]; else [NSApp sendAction:@selector(changeColor:) to:nil from:self]; [[NSNotificationCenter defaultCenter] postNotificationName:NSColorPanelColorDidChangeNotification object:self]; }
+- (void)_took:(NSColor *)c { [self setColor:c]; if (_do) [NSApp sendAction:_do to:_to from:self]; else [NSApp sendAction:@selector(changeColor:) to:nil from:self]; [[NSNotificationCenter defaultCenter] postNotificationName:NSColorPanelColorDidChangeNotification object:self]; }
 @end
 @implementation NSLevelIndicatorCell { NSLevelIndicatorStyle _style; double _least, _most, _warn, _bad; NSInteger _ticks; }
 - (id)initWithLevelIndicatorStyle:(NSLevelIndicatorStyle)s { if ((self = [super init])) { _style = s; _most = 5; } return self; } - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _least = [c decodeDoubleForKey:@"NSMinValue"]; _most = [c containsValueForKey:@"NSMaxValue"] ? [c decodeDoubleForKey:@"NSMaxValue"] : 5; } return self; }
