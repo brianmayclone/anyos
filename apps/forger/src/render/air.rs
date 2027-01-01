@@ -40,7 +40,7 @@ impl Air {
     pub fn feel(&mut self, world: &World, x: f32, z: f32) {
         use crate::land::{region, Region};
         let here = (region(world.seed, x as i32, z as i32) == Region::Desert) as u8 as f32;
-        self.sand += (here - self.sand) * if self.low.is_none() { 1.0 } else { 0.01 };
+        self.sand += (here - self.sand) * if self.low.is_none() { 1.0 } else { 0.03 };
         let rounds = if self.low.is_none() { self.grounds.len() } else { 1 };
         for _ in 0..rounds {
             let i = self.next as i32;

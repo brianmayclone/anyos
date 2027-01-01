@@ -266,6 +266,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a strong card for 3D, trunks have real bark: deep furrows on oaks, scales on spruces, moss on the shady side and pale lichen. (#2303)
 - With a strong card for 3D, oaks and spruces have grown anew: trunks that fork into boughs, small leaves with the sky between them, hanging twigs of needles, and no two trees alike. (#2303)
 - With a strong card for 3D, fallen leaves and ferns cover the ground of woods, high grass stands in clumps on meadows, and colours are deeper, without a pale veil. The page "Effects" of the settings turns each off. (#2303)
+- People and animals follow the slope they stand on, with every foot on the ground. Before, they stood level on a hillside. (#2303)
 - Heads, wings and tails of animals no longer stick in walls. (#2303)
 - The dial of the radiation counter shows only while the counter is in the hand or measures something. (#2303)
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
