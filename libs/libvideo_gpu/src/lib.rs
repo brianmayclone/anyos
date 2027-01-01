@@ -12,7 +12,7 @@ use core::{ffi::CStr, ptr};
 pub mod config;
 mod decode;
 pub use decode::serial::{AvcRecorder, HevcRecorder, HevcResources, VideoResources};
-pub use decode::{verify_avc, verify_hevc_clip, verify_idr, HevcComparison, HevcQueue, Proof};
+pub use decode::{verify_avc, verify_hevc_clip, verify_idr, AvcQueue, HevcComparison, HevcQueue, Proof};
 #[cfg(target_os = "none")]
 pub use decode::{verify_native_avc, verify_native_hevc_clip, verify_native_idr};
 mod images;

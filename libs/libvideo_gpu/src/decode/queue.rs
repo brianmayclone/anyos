@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Serial submission for an isolated diagnostic with caller-owned resources.
 use super::{
-    serial::{HevcRecorder, HevcResources},
+    serial::{Plan, Recorder, VideoResources},
     submit_and_wait, Layout, Result,
 };
-use crate::sequence::HevcReferences;
+use crate::sequence::{AvcFrame, HevcReferences};
 use ash::vk;
 use core::cell::Cell;
 
@@ -39,16 +39,29 @@ pub(super) unsafe fn submit_checked(
     Ok(())
 }
 
+pub type AvcQueue = SerialQueue<AvcFrame>;
+pub type HevcQueue = SerialQueue<HevcReferences>;
+
 /// One sequence on a fixed queue. No driver resource is owned by this object.
-#[derive(Default)]
-pub struct HevcQueue {
-    recorder: HevcRecorder,
+pub struct SerialQueue<P: Plan> {
+    recorder: Recorder<P>,
     bound: Option<(vk::Device, vk::Queue)>,
     pending: Cell<bool>,
     stopped: bool,
 }
 
-impl HevcQueue {
+impl<P: Plan> Default for SerialQueue<P> {
+    fn default() -> Self {
+        Self {
+            recorder: Recorder::new(),
+            bound: None,
+            pending: Cell::new(false),
+            stopped: false,
+        }
+    }
+}
+
+impl<P: Plan> SerialQueue<P> {
     pub fn new() -> Self {
         Self::default()
     }
@@ -64,7 +77,7 @@ impl HevcQueue {
     ///
     /// # Safety
     /// Run in an isolated probe. Meet the resource requirements of
-    /// [HevcRecorder::record] with an initial-state primary command buffer
+    /// [Recorder::record] with an initial-state primary command buffer
     /// on the supplied externally synchronized queue. Flush input first.
     /// Invalidate noncoherent staging memory before reading it in consume.
     /// If pending() is true after an error, terminate without freeing any
@@ -75,13 +88,13 @@ impl HevcQueue {
         instance: &ash::Instance,
         queue: vk::Queue,
         cmd: vk::CommandBuffer,
-        resources: &HevcResources,
-        plan: &HevcReferences,
+        resources: &VideoResources,
+        plan: &P,
         layout: &Layout,
         consume: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         if self.stopped {
-            return Err("HEVC sequence stopped");
+            return Err(P::STOPPED);
         }
         // Never allow another command to observe speculative recorder state
         // after a failed submit, missing result, or unsuccessful readback.
@@ -91,7 +104,7 @@ impl HevcQueue {
             || cmd == vk::CommandBuffer::null()
             || self.bound.is_some_and(|prior| prior != binding)
         {
-            return Err("invalid or changed HEVC queue or command buffer");
+            return Err("invalid or changed video queue or command buffer");
         }
         device
             .begin_command_buffer(
@@ -111,7 +124,7 @@ impl HevcQueue {
             cmd,
             resources.query,
             &self.pending,
-            "decoder rejected HEVC picture",
+            P::REJECTED,
         )?;
         consume()?;
         self.bound = Some(binding);

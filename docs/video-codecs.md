@@ -455,6 +455,13 @@ Der Gast prüft das am Umlauf auf Bildnummer null und lehnt dasselbe P-Bild
 ohne Vorgänger ab. Nach einem Fehler beim Einreichen oder Abschließen
 muss der Aufrufer den Recorder verwerfen.
 
+`AvcQueue` und `HevcQueue` binden die Bildfolge an ein Gerät und eine
+Warteschlange. Im Gastmodell laufen die 19 AVC-Bilder mit beiden
+Ausgabearten durch lokale Vulkan-Funktionstabellen. Bei abgelaufener
+Fence-Frist bleibt der Auftrag offen und der Leseschritt entfällt.
+Scheitert das Lesen nach bestätigtem Abschluss, ist kein Auftrag mehr offen.
+In beiden Fällen bleibt die Folge für weitere Einreichungen gesperrt.
+
 ### HEVC-Clipprüfung für Main und Main10
 
 `videodecode --verify-og8 VENDOR:DEVICE` und

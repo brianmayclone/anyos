@@ -15,7 +15,7 @@ pub use clip::verify_native_hevc_clip;
 mod comparison;
 pub use comparison::HevcComparison;
 mod queue;
-pub use queue::HevcQueue;
+pub use queue::{AvcQueue, HevcQueue};
 mod record;
 pub(crate) mod serial;
 #[cfg(test)]

@@ -75,6 +75,8 @@ def run(args, work):
           "Guest did not verify AVC and HEVC packet layout")
     check(b"VIDEO AVC chain frames=19 wraps=1 decoded=0" in inventory,
           "Missing AVC reference chain and frame number wrap check")
+    check(b"VIDEO AVC queue frames=19 modes=2 decoded=0" in inventory,
+          "Missing AVC queue completion, timeout and readback failure checks")
     for name in ("og8", "og10"):
         marker = f"VIDEO GOP {name} continuous=0 seek=3 eos=3 decoded=0".encode("ascii")
         check(marker in inventory, f"Missing open GOP output check for {name}")

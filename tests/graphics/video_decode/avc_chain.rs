@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Cross-check the generated progressive AVC chain, including frame_num wrap.
+use crate::queue::AvcModel;
 use anyos_std::{fs, println};
 use libvideo_gpu::{
     config::Config,
@@ -32,7 +33,8 @@ pub fn check() -> Result<()> {
     }
     let layout = Layout::new(&config.sequence(0)?)?;
     let mut recorders = [AvcRecorder::new(), AvcRecorder::new()];
-    check_scopes(&mut recorders, &layout, &first, 0)?;
+    let mut queues = [AvcModel::new(), AvcModel::new()];
+    check_scopes(&mut recorders, &mut queues, &layout, &first, 0)?;
     let mut wraps = 0;
     for i in 1..19u16 {
         let sample = take(&mut input)?;
@@ -44,7 +46,7 @@ pub fn check() -> Result<()> {
             }
         }
         let frame = chain.push(sample, 96)?;
-        check_scopes(&mut recorders, &layout, &frame, i)?;
+        check_scopes(&mut recorders, &mut queues, &layout, &frame, i)?;
         let pic = frame.picture;
         let (slot, reference) = frame.previous.ok_or("missing AVC reference")?;
         if pic.frame_num != i % 16
@@ -65,6 +67,7 @@ pub fn check() -> Result<()> {
     if !input.is_empty() || wraps != 1 {
         return Err("wrong AVC sequence length or wrap count");
     }
+    println!("VIDEO AVC queue frames=19 modes=2 decoded=0");
     println!("VIDEO AVC chain frames=19 wraps={} decoded=0", wraps);
     Ok(())
 }
@@ -175,6 +178,7 @@ fn check_barriers(
 
 fn check_scopes(
     recorders: &mut [AvcRecorder; 2],
+    queues: &mut [AvcModel; 2],
     layout: &Layout,
     frame: &AvcFrame,
     i: u16,
@@ -184,7 +188,11 @@ fn check_scopes(
     let input = vk::Buffer::from_raw(3);
     let dpb = vk::ImageView::from_raw(4);
     let active = u32::from(i != 0);
-    for (recorder, output) in recorders.iter_mut().zip([dpb, vk::ImageView::from_raw(5)]) {
+    for ((recorder, queue), output) in recorders
+        .iter_mut()
+        .zip(queues)
+        .zip([dpb, vk::ImageView::from_raw(5)])
+    {
         let layer = if output == dpb { u32::from(i % 2) } else { 0 };
         let resources = VideoResources {
             query: vk::QueryPool::from_raw(6),
@@ -295,6 +303,7 @@ fn check_scopes(
                 Ok(())
             },
         )?;
+        queue.check(&resources, frame, layout, i)?;
     }
     Ok(())
 }

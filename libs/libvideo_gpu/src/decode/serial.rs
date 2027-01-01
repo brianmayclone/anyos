@@ -28,6 +28,8 @@ pub type AvcRecorder = Recorder<AvcFrame>;
 
 // The plan fixes the codec and history type for the lifetime of a recorder.
 pub trait Plan {
+    const STOPPED: &'static str;
+    const REJECTED: &'static str;
     type History: Default;
     fn advance(
         &self,
@@ -44,6 +46,8 @@ pub trait Plan {
 }
 
 impl Plan for HevcReferences {
+    const STOPPED: &'static str = "HEVC sequence stopped";
+    const REJECTED: &'static str = "decoder rejected HEVC picture";
     type History = [Option<i32>; 16];
     fn advance(
         &self,
@@ -100,6 +104,8 @@ pub struct AvcHistory {
 }
 
 impl Plan for AvcFrame {
+    const STOPPED: &'static str = "AVC sequence stopped";
+    const REJECTED: &'static str = "decoder rejected AVC picture";
     type History = AvcHistory;
     fn advance(
         &self,

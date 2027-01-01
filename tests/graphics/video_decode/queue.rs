@@ -6,9 +6,9 @@ use core::{
 };
 use libvideo_gpu::{
     readback::Layout,
-    sequence::HevcReferences,
+    sequence::{AvcFrame, HevcReferences},
     vk::{self, Handle},
-    Device, HevcQueue, HevcResources, Instance,
+    AvcQueue, Device, HevcQueue, HevcResources, Instance, VideoResources,
 };
 use vk::{CommandBuffer as Cmd, Result as Status};
 mod buffer;
@@ -174,6 +174,84 @@ impl Model {
             };
             if error != Err(expected) || !self.timeout.pending() || self.good.pending() {
                 return Err("unexpected HEVC mock queue state");
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct AvcModel {
+    good: AvcQueue,
+    timeout: AvcQueue,
+    rejected: AvcQueue,
+    consumed: u16,
+}
+
+impl AvcModel {
+    pub fn new() -> Self {
+        Self {
+            good: AvcQueue::new(),
+            timeout: AvcQueue::new(),
+            rejected: AvcQueue::new(),
+            consumed: 0,
+        }
+    }
+
+    pub fn check(
+        &mut self,
+        r: &VideoResources,
+        frame: &AvcFrame,
+        layout: &Layout,
+        index: u16,
+    ) -> Result<(), &'static str> {
+        // Only local stubs receive these handles. Device 2 times out on wait.
+        unsafe {
+            let instance = Instance::load_with(load, vk::Instance::from_raw(1));
+            let device = Device::load_with(load, vk::Device::from_raw(1));
+            let lost = Device::load_with(load, vk::Device::from_raw(2));
+            let queue = vk::Queue::from_raw(1);
+            let cmd = Cmd::from_raw(u64::from(index) + 1);
+            self.good
+                .execute(&device, &instance, queue, cmd, r, frame, layout, || {
+                    self.consumed += 1;
+                    Ok(())
+                })?;
+            if self.consumed != index + 1 || self.good.pending() {
+                return Err("wrong AVC mock consumption");
+            }
+
+            let mut read_after_timeout = false;
+            let timed_out =
+                self.timeout
+                    .execute(&lost, &instance, queue, cmd, r, frame, layout, || {
+                        read_after_timeout = true;
+                        Ok(())
+                    });
+            let expected = if index == 0 {
+                "decode completion unconfirmed, terminate probe"
+            } else {
+                "AVC sequence stopped"
+            };
+            if timed_out != Err(expected) || !self.timeout.pending() || read_after_timeout {
+                return Err("wrong AVC timeout state");
+            }
+
+            // Fail the first readback, then keep requesting subsequent frames.
+            // Unlike a timed-out submission this has already passed its fence.
+            let mut called = false;
+            let rejected =
+                self.rejected
+                    .execute(&device, &instance, queue, cmd, r, frame, layout, || {
+                        called = true;
+                        Err("mock AVC readback rejected")
+                    });
+            let expected = if index == 0 {
+                "mock AVC readback rejected"
+            } else {
+                "AVC sequence stopped"
+            };
+            if rejected != Err(expected) || self.rejected.pending() || called != (index == 0) {
+                return Err("wrong AVC readback rejection state");
             }
         }
         Ok(())
