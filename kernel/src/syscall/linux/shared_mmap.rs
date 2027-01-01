@@ -8,11 +8,16 @@
 //! writes modified pages back on msync(), munmap() and process exit.
 //!
 //! Modified pages are found via the hardware PTE dirty bit. The bits are
-//! cleared after the initial file fill and after each write-back, so every
-//! cycle only writes pages dirtied since the last one. After clearing bits
-//! on user-visible pages a full TLB shootdown is issued — a remote TLB
+//! cleared after the initial file fill and at the start of each write-back, so
+//! every cycle only writes pages dirtied since the last one. After clearing
+//! bits on user-visible pages a full TLB shootdown is issued — a remote TLB
 //! entry that still carries D=1 would otherwise allow writes that never
-//! re-set the PTE dirty bit.
+//! re-set the PTE dirty bit. Only then are the pages copied, so a store during
+//! the write-back is either in the copy or marks the page again.
+//!
+//! Other threads can unmap the pages meanwhile and map something else there.
+//! Every access to a page therefore asks the registry first whether it still
+//! belongs to the mapping, and never goes through the address itself.
 //!
 //! Fork shares resident frames and inherits the VMA backing metadata.
 //! Independently created file mappings still lack a unified page cache.
@@ -101,7 +106,7 @@ pub(super) fn mremap_update(old_addr: u64, new_addr: u64, new_len: u64) {
 pub fn writeback_on_exit(pd: PhysAddr) {
     if shared_files::any() {
         for entry in shared_files::snapshot(pd, 0, u64::MAX) {
-            let _ = writeback_entry(&entry, 0, u64::MAX, false);
+            let _ = writeback_entry(pd, &entry, 0, u64::MAX, false);
         }
     }
 }
@@ -118,7 +123,7 @@ fn writeback_range(addr: u64, len: u64, durable: bool) -> Result<(), i32> {
     let entries = shared_files::snapshot(pd, start, end);
     let mut first_err: Option<i32> = None;
     for entry in &entries {
-        if let Err(errno) = writeback_entry(entry, start, end, durable) {
+        if let Err(errno) = writeback_entry(pd, entry, start, end, durable) {
             first_err.get_or_insert(errno);
         }
     }
@@ -130,8 +135,10 @@ fn writeback_range(addr: u64, len: u64, durable: bool) -> Result<(), i32> {
 
 /// Write the dirty pages of `entry` that fall into [range_start, range_end)
 /// back to the file. Opens the file lazily — a mapping without dirty pages
-/// (e.g. read-only) costs only a PTE scan.
+/// (e.g. read-only) costs only a PTE scan. ENOMEM if a changed page was
+/// unmapped before it could be copied.
 fn writeback_entry(
+    pd: PhysAddr,
     entry: &SharedFileMapping,
     range_start: u64,
     range_end: u64,
@@ -154,6 +161,8 @@ fn writeback_entry(
         }
         page += PAGE_SIZE;
     }
+    // Another thread may be writing what has just been found unchanged.
+    let _writing = entry.writing();
     if dirty_pages.is_empty() {
         return Ok(());
     }
@@ -173,22 +182,21 @@ fn writeback_entry(
     #[cfg(not(target_arch = "x86_64"))]
     let on_disk = false;
     let global_id = crate::fs::vfs::open_mapped(&path, on_disk, flags).map_err(|_| EIO)?;
-    let result = write_dirty_pages(entry, &dirty_pages, global_id, durable);
+    let result = write_dirty_pages(pd, entry, dirty_pages, global_id);
+    let synced = if durable && result != Err(EIO) {
+        crate::fs::vfs::fdatasync(global_id).map_err(|_| EIO)
+    } else {
+        Ok(())
+    };
     let _ = crate::fs::vfs::close(global_id);
-
-    // The dirty bits were cleared on pages user space can still write to;
-    // make sure no other CPU keeps a stale D=1 translation (see module doc).
-    #[cfg(target_arch = "x86_64")]
-    virtual_mem::flush_user_translations();
-
-    result
+    synced.and(result)
 }
 
 fn write_dirty_pages(
+    pd: PhysAddr,
     entry: &SharedFileMapping,
-    dirty_pages: &[u64],
+    mut pages: Vec<u64>,
     global_id: u32,
-    durable: bool,
 ) -> Result<(), i32> {
     // POSIX: stores beyond the current end of file are not carried into the
     // file by msync. Clamp every page write to the file size.
@@ -196,33 +204,38 @@ fn write_dirty_pages(
         crate::fs::vfs::fstat(global_id).map_err(|_| EIO)?;
     let file_size = file_size as u64;
 
+    let mut gone = false;
+    pages.retain(|&page| {
+        let changed = entry.clean_page(pd, page);
+        gone |= changed.is_none();
+        changed == Some(true)
+    });
+    if !pages.is_empty() {
+        virtual_mem::flush_user_translations();
+    }
+
     let mut buf = [0u8; PAGE_SIZE as usize];
-    for &page in dirty_pages {
+    for (i, &page) in pages.iter().enumerate() {
         let file_off = entry.file_offset + (page - entry.addr);
         if file_off >= file_size {
-            let _ = virtual_mem::clear_pte_dirty(VirtAddr::new(page));
             continue;
         }
-        if file_off > i64::MAX as u64 {
-            continue; // off_t overflow — cannot be addressed
-        }
         let n = (file_size - file_off).min(PAGE_SIZE) as usize;
-        unsafe {
-            core::ptr::copy_nonoverlapping(page as *const u8, buf.as_mut_ptr(), n);
+        if !entry.copy_page(pd, page, &mut buf[..n]) {
+            gone = true;
+            continue;
         }
         let mut written = 0usize;
         while written < n {
             match crate::fs::vfs::write_back_at(global_id, file_off + written as u64, &buf[written..n]) {
-                Ok(0) => return Err(EIO),
-                Ok(w) => written += w,
-                Err(_) => return Err(EIO),
+                Ok(w) if w != 0 => written += w,
+                _ => {
+                    // The next write-back tries these again.
+                    pages[i..].iter().for_each(|&page| entry.mark_page(pd, page));
+                    return Err(EIO);
+                }
             }
         }
-        let _ = virtual_mem::clear_pte_dirty(VirtAddr::new(page));
     }
-
-    if durable {
-        crate::fs::vfs::fdatasync(global_id).map_err(|_| EIO)?;
-    }
-    Ok(())
+    if gone { Err(ENOMEM) } else { Ok(()) }
 }
