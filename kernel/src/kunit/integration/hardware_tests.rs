@@ -37,6 +37,16 @@ pub static SUITE: TestSuite = TestSuite {
             name: "threads_of_windows_drivers_have_their_own_object",
             run: crate::drivers::nt::test_thread_objects,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "waiting_output_leaves_the_processor_to_threads",
+            run: |ctx| {
+                ctx.expect_true(
+                    crate::drivers::serial::kunit_share(),
+                    "waiting output leaves the processor to a thread that computes",
+                );
+            },
+        },
         TestCase {
             name: "power_button_without_a_desktop",
             run: test_power_button_without_a_desktop,
