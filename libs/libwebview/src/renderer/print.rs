@@ -133,13 +133,18 @@ impl Shot<'_> {
     }
 
     fn words(&self, cmd: &DrawCmd, page: &mut Page) -> Option<()> {
-        let DrawKind::Text { font_id, font_size, text, visual, .. } = &cmd.kind else { return Some(()) };
+        let DrawKind::Text { font_id, font_size, scale_x_percent, letter_spacing, text, visual, .. } = &cmd.kind else { return Some(()) };
         let (baseline, band) = band(cmd)?;
         let measured = text.len() <= MEASURED;
-        let place = |at: usize| f64::from(cmd.src_x) + if measured {
-            f64::from(DisplayList::run_prefix_width(&cmd.kind, text, at))
-        } else {
+        // Whole pixels would tear words in small type apart.
+        let fine = *scale_x_percent == 100 && !crate::is_ahem_font_id(*font_id);
+        let place = |at: usize| f64::from(cmd.src_x) + if !measured {
             f64::from(cmd.src_w) * at as f64 / text.len() as f64
+        } else if fine {
+            let (advance, _) = libfont_client::measure_fine(*font_id, font_size.face(), &text[..at]);
+            f64::from(advance) / 256. + f64::from(crate::layout::letter_spacing_extent(*letter_spacing, &text[..at]))
+        } else {
+            f64::from(DisplayList::run_prefix_width(&cmd.kind, text, at))
         };
         let letters: Vec<(char, f64, f64)> = text.char_indices()
             .map(|(at, letter)| (letter, place(at), place(at + letter.len_utf8()))).collect();
