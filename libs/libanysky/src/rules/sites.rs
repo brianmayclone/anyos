@@ -140,10 +140,10 @@ impl Site {
 }
 
 /// Everything that belongs to one isle.
-#[derive(Default)]
 pub struct Isle {
     pub maintenance: super::maintenance::Maintenance,
     pub springs: super::springs::Springs,
+    pub waste: super::waste::Waste,
     pub site: Site,
     pub fields: Vec<Field>,
     pub land: Vec<u8>,
@@ -168,6 +168,19 @@ pub struct Isle {
     pub(super) bundles: super::delivery::Bundles,
 }
 
+impl Default for Isle {
+    fn default() -> Isle {
+        Isle {
+            maintenance: Default::default(), springs: Default::default(), waste: Default::default(), site: Default::default(),
+            fields: Default::default(), land: Default::default(), digs: Default::default(), links: Default::default(),
+            buildings: Default::default(), stock: [0; goods::COUNT], orders: [Order::default(); goods::COUNT], rules: Default::default(),
+            decks: Default::default(), trains: Default::default(), nets: Default::default(), lines: Default::default(),
+            parts: Default::default(), hands: Default::default(), kept: Default::default(), storm: Default::default(),
+            thinks: Default::default(), plea: Default::default(), feast: Default::default(), bundles: Default::default(),
+        }
+    }
+}
+
 impl World {
     fn exchange_isle(&mut self, k: u8) {
         let Some(i) = self.isles.get_mut(k as usize) else { return };
@@ -182,6 +195,7 @@ impl World {
         swap(&mut self.rules, &mut i.rules);
         swap(&mut self.maintenance, &mut i.maintenance);
         swap(&mut self.springs, &mut i.springs);
+        swap(&mut self.waste, &mut i.waste);
         swap(&mut self.decks, &mut i.decks);
         swap(&mut self.trains, &mut i.trains);
         swap(&mut self.nets, &mut i.nets);

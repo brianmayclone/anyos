@@ -5,7 +5,7 @@ use super::time::Event;
 use super::world::World;
 use super::{Kind, Refused};
 
-pub const COUNT: usize = 49;
+pub const COUNT: usize = 51;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -16,7 +16,7 @@ pub enum Topic {
     LowVoltage, MediumVoltage, HighVoltage,
     DroneLift, DroneRotor, DroneNav,
     Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim, Bucket, Wheel, Walking,
-    Dowsing, Wells,
+    Dowsing, Wells, Cleaning, WastePower,
 }
 
 pub struct Entry {
@@ -82,11 +82,13 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Schreitwerk", "Baggerhof IV mit großen Muldenkippern, bis 16 Stufen über dem Tal", 4200, &[(Core, 2), (Tube, 18)], 300, Some(Topic::Wheel)),
     entry("Wünschelrute", "Ein Rutengänger sucht Wasseradern", 500, &[(Brass, 12), (Gear, 4)], 90, Some(Topic::Hydraulics)),
     entry("Quellbohrung", "Balancierpumpen speisen neue Bäche, Äcker am Bach brauchen keine Karren für Wasser", 1400, &[(Gear, 16), (Tool, 10)], 150, Some(Topic::Dowsing)),
+    entry("Stadtreinigung", "Müllhöfe leeren die Tonnen. Aus Bioabfall wird Erde", 500, &[(Gear, 12), (Tool, 6)], 120, Some(Topic::Mechanics)),
+    entry("Müllverbrennung", "Ein Kraftwerk macht aus Restmüll Strom", 1200, &[(Brass, 20), (Tool, 10)], 180, Some(Topic::Cleaning)),
 ];
 
 pub fn topic(n: u8) -> Option<Topic> {
     use Topic::*;
-    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, LowVoltage, MediumVoltage, HighVoltage, DroneLift, DroneRotor, DroneNav, Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim, Bucket, Wheel, Walking, Dowsing, Wells].get(n as usize).copied()
+    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, LowVoltage, MediumVoltage, HighVoltage, DroneLift, DroneRotor, DroneNav, Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim, Bucket, Wheel, Walking, Dowsing, Wells, Cleaning, WastePower].get(n as usize).copied()
 }
 
 impl World {

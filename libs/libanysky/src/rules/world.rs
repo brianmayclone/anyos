@@ -161,6 +161,7 @@ pub struct World {
     pub observatory: super::observatory::Observatory,
     pub paper: super::paper::Paper,
     pub springs: super::springs::Springs,
+    pub waste: super::waste::Waste,
     /// Milliseconds since the island was settled.
     pub now: u64,
     pub crowns: i64,
@@ -240,7 +241,7 @@ impl World {
     fn on(seed: u32, fields: Vec<Field>, land: Vec<u8>, plain: bool) -> World {
         let mut w = World {
             season_origin: 0, farming: Default::default(), maintenance: Default::default(),
-            observatory: Default::default(), paper: Default::default(), springs: Default::default(),
+            observatory: Default::default(), paper: Default::default(), springs: Default::default(), waste: Default::default(),
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields, land, digs: Vec::new(), links: Vec::new(), plain, buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
@@ -429,6 +430,7 @@ impl World {
                 Event::Settle(n) => Site::from(n).into_iter().for_each(|s| self.settle(s)),
                 Event::Flight(n) => space::ALL.get(n as usize).into_iter().for_each(|m| self.landed(*m)),
                 Event::Dowsed => self.dowsed(),
+                Event::Van(n) => self.van(n),
                 Event::Think => self.think(),
             }
         }
@@ -499,7 +501,9 @@ impl World {
         if r.takes.iter().enumerate().any(|(i, t)| b.has[i] < t.1) || r.gives.iter().enumerate().any(|(i, t)| b.done[i] + t.1 > holds(b.kind, t.0)) {
             return;
         }
+        let sorts = b.kind == Kind::WasteYard;
         self.planted(n);
+        if sorts { self.sort_out(n); }
         let Some(b) = self.building_mut(n) else { return };
         for (i, t) in r.takes.iter().enumerate() {
             b.has[i] -= t.1;
@@ -565,7 +569,7 @@ impl World {
         if refresh { self.share_energy(); }
         self.push_out(n);
         self.begin(n);
-        if kind.fired() && self.building(n).is_some_and(|b| b.work.is_none()) {
+        if kind.feeds() && self.building(n).is_some_and(|b| b.work.is_none()) {
             self.share_energy();
         }
     }
@@ -599,7 +603,7 @@ impl World {
     /// Material has arrived.
     pub(super) fn supplied(&mut self, n: u16) {
         self.begin(n);
-        if self.building(n).is_some_and(|b| b.kind.fired()) {
+        if self.building(n).is_some_and(|b| b.kind.feeds()) {
             self.share_energy();
         }
     }

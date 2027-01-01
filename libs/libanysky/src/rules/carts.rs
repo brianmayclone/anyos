@@ -8,7 +8,7 @@ use core::cmp::Reverse;
 use super::people::NEEDS;
 use super::goods::Good;
 use super::island::{index, inside, place};
-use super::kinds::{holds, wants, Kind};
+use super::kinds::{holds, Kind};
 use super::land::Lie;
 use super::links::{between, Link};
 use super::relay::ISLE;
@@ -155,6 +155,7 @@ impl World {
                 self.at(self.now + 200 * u64::from(c), Event::Cart(n, c));
             }
         }
+        self.find_rounds();
     }
 
     pub(super) fn roads(&self, n: u16, clear: bool) -> Vec<(u16, u16, Vec<[i32; 2]>)> {

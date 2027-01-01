@@ -328,6 +328,13 @@ impl World {
                         if transmitted && output > 0 { generators.push((n, output)); }
                         continue;
                     }
+                    Kind::WastePlant if b.work.is_some() => {
+                        // As much as it burns.
+                        let output = super::waste::PLANT * level(b) / 1000 * self.efficiency(n) / 100;
+                        supply += output;
+                        if transmitted && output > 0 { generators.push((n, output)); }
+                        continue;
+                    }
                     _ => continue,
                 };
                 let gives = gives * level(b) / 1000;

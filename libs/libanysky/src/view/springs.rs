@@ -81,7 +81,7 @@ fn lean_of(angle: f32) -> f32 {
     atan2(pin[1], pin[0]) + atan2(sqrt((1.0 - open * open).max(0.0)), open)
 }
 
-pub(super) fn moving(s: &mut Shape, t: f32) {
+pub(super) fn moving(s: &mut Shape, t: f32, light: f32) {
     let angle = t * SPEED;
     let lean = lean_of(angle);
     let on = |far: f32| [PIVOT[0] + far * cos(lean), PIVOT[1] + far * sin(lean)];
@@ -126,6 +126,7 @@ pub(super) fn moving(s: &mut Shape, t: f32) {
     s.within(mul(&moved([CRANK[0], CRANK[1], 0.20]), &turned(2, angle)), |s| { s.paint(BRASS).gear(0.16, 0.05, 12); });
     s.within(mul(&moved([CRANK[0] - 0.24, CRANK[1], 0.20]), &turned(2, -angle * 2.0 + 0.26)), |s| { s.paint(BRASS).gear(0.085, 0.05, 6); });
     // Water jumps from the pipe with every lift.
+    if light <= 0.0 { return; }
     let lift = (-cos(angle)).max(0.0);
     s.paint([0.55, 0.68, 0.68, 0.3]).of(PLAIN).tube([0.56, 0.26, -0.58], [0.70 + 0.08 * lift, 0.17, -0.60], 0.035 + 0.02 * lift, 0.03, 7);
     for k in 0..3 {

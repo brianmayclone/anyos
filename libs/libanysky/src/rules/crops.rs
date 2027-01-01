@@ -15,6 +15,7 @@ const KITCHEN: &[Recipe] = &[
 ];
 const WEAVER: &[Recipe] = &[Recipe { ms: 8000, takes: &[(Flax, 2)], gives: &[(Cloth, 1)] }];
 const PHARMACY: &[Recipe] = &[Recipe { ms: 12000, takes: &[(Herb, 2), (Glass, 1)], gives: &[(Spray, 2)] }];
+const COMPOST: &[Recipe] = &[Recipe { ms: 16000, takes: &[(Organic, 2), (Water, 1)], gives: &[(Soil, 2)] }];
 const ACRE: &[Recipe] = &[
     Recipe { ms: 12000, takes: &[(Water, 2)], gives: &[(Potato, 3)] },
     Recipe { ms: 12000, takes: &[(Water, 1)], gives: &[(Bean, 2)] },
@@ -27,6 +28,7 @@ pub fn alternatives(kind: Kind) -> &'static [Recipe] {
         Kind::Kitchen => KITCHEN,
         Kind::Weaver => WEAVER,
         Kind::Pharmacy => PHARMACY,
+        Kind::Composter => COMPOST,
         _ => &[],
     }
 }
@@ -161,7 +163,7 @@ impl World {
         let kind = b.kind;
         if alternatives(kind).is_empty() { return kind.spec().recipe; }
         let p = self.plot(n);
-        let mode = if kind == Kind::Pharmacy && self.medicine_needed() { 0 } else { p.current };
+        let mode = if kind == Kind::Pharmacy && self.medicine_needed() { 0 } else if kind == Kind::Composter { self.composts(b, p.active) } else { p.current };
         if p.active != mode {
             if b.work.is_some() || b.done != [0; 3] || b.coming != [0; 3] { return None; }
             let has = b.has;
@@ -286,6 +288,8 @@ impl World {
                     self.begin(a);
                 }
             }
+            // It decides by itself.
+            Kind::Composter => return Err(Refused::Nothing),
             _ if action as usize <= alternatives(kind).len() && !alternatives(kind).is_empty() => {
                 self.plot_mut(n).current = action;
             }

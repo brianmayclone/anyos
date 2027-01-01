@@ -1,6 +1,7 @@
 //! The plate of the building that is chosen.
 
 use super::*;
+use crate::rules::waste::{EACH, HEAP, LOAD, PLANT};
 
 /// Jobs in the ground that are listed, the first of them.
 const JOBS: usize = 6;
@@ -129,6 +130,29 @@ impl Draw<'_> {
         }
         if b.kind == Kind::Acre && w.irrigated(n) {
             notes.push(String::from("Bewässert vom Bach"));
+        }
+        if b.kind == Kind::WasteYard {
+            let living: u32 = w.round_of(n).iter().filter_map(|h| w.building(*h)).map(|h| u32::from(h.people)).sum();
+            notes.push(say!("Einwohner im Gebiet: {}", living));
+            notes.push(say!("Ihr Müll: {} pro Minute", (living * 2 * EACH + 500) / 1000));
+            notes.push(match w.waste.vans.get(&n) {
+                Some(v) if v.to.is_some() => say!("Wagen auf Tour: {} von {}", v.load / 1000, LOAD / 1000),
+                Some(v) => say!("Wagen auf dem Rückweg: {} von {}", v.load / 1000, LOAD / 1000),
+                None => String::from("Der Wagen steht im Hof"),
+            });
+            notes.push(say!("Ungetrennt: {} von {}", w.waste.raw.get(&n).map_or(0, |n| n / 1000), HEAP / 1000));
+            if w.waste.over >= 1000 {
+                notes.push(say!("Über den Rand gekippt: {}", w.waste.over / 1000));
+            }
+        }
+        if b.kind == Kind::WastePlant {
+            notes.push(say!("Liefert {} von {} kW Strom", w.drafts(n)[1].as_ref().map_or(0, |d| d.kw), PLANT));
+        }
+        if w.waste.bins.contains_key(&n) {
+            notes.push(say!("Mülltonne: {} % voll", w.bin_fill(n) / 10));
+            if !w.collected(n) {
+                notes.push(String::from("Kein Müllwagen kommt hierher"));
+            }
         }
         if b.kind == Kind::Screw {
             notes.push(say!("Oberer See: {} Felder", b.pool));

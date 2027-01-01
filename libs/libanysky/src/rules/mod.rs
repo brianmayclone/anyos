@@ -47,6 +47,7 @@ pub mod springs;
 pub mod story;
 pub mod time;
 pub mod trade;
+pub mod waste;
 pub mod water;
 pub mod weather;
 pub mod world;

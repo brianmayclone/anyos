@@ -174,6 +174,7 @@ pub struct Painter {
     /// Who drives and walks on the roads.
     pub street: Street,
     fleet: diggers::Fleet,
+    vans: super::waste::Vans,
     pub letters: Letters,
     /// Fewer people, no smoke and plain light, for computers without a graphics card.
     pub(super) simple: bool,
@@ -247,7 +248,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
-            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, reader: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), fleet: Default::default(), letters, simple: false,
+            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, reader: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), fleet: Default::default(), vans: Default::default(), letters, simple: false,
         }
     }
 
@@ -501,6 +502,7 @@ impl Painter {
         self.ships(world, &by, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
         self.yards(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         springs::dowser(world, &by, &mut s, &mut below, signs);
+        self.vans.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
         self.fleet.step(world, dt);
         self.fleet.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
         links::moving(&mut s, world, t, |at| by.dot(at, 1.5));

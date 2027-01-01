@@ -236,6 +236,7 @@ impl World {
         if b.kind == Kind::Digger {
             self.recall_trucks(n);
         }
+        self.waste_remove(n, &b);
         self.buildings[n as usize] = None;
         // Its place may be used again, so its old events must go.
         let here = self.here;

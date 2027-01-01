@@ -30,6 +30,7 @@ pub const PLACES: [([u8; 2], usize); COUNT] = [
     ([2, 4], TOOL_ICONS + 8), ([3, 4], TOOL_ICONS + 22),
     ([4, 4], of(Digger)), ([5, 4], of(Digger)), ([6, 4], of(Digger)),
     ([4, 7], TOOL_ICONS + 24), ([5, 7], of(BeamPump)),
+    ([2, 14], of(WasteYard)), ([3, 14], of(WastePlant)),
 ];
 
 /// How large the whole plan is.

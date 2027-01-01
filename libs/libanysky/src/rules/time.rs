@@ -38,6 +38,8 @@ pub enum Event {
     Way(u16, u8),
     /// The dowser has walked the area.
     Dowsed,
+    /// The van of a waste yard is where it wanted to go.
+    Van(u16),
 }
 
 #[derive(Default)]

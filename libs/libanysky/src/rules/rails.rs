@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use super::goods::{self, Good};
 use super::island::{index, inside, place};
-use super::kinds::{wants, Kind};
+use super::kinds::Kind;
 use super::land::Lie;
 use super::people::NEEDS;
 use super::research::Topic;
