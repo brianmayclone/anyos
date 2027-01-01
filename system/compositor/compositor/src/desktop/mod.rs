@@ -25,6 +25,7 @@ mod resizing;
 mod snap_zones;
 mod snapping;
 mod transitions;
+mod typing;
 pub mod theme;
 pub mod volume_hud;
 pub(crate) mod wallpaper;
@@ -214,6 +215,9 @@ pub struct Desktop {
     lock: Option<lock::Lock>,
     /// Somebody is signed in.
     pub(crate) session: bool,
+    typing: typing::Typing,
+    /// Programs found to have ended by a key, for the next round of the check
+    ended_early: Vec<u32>,
     /// Frame ACK queue: (reply target, window_id) pairs to emit after compose.
     /// Populated during compose(), drained by render thread via evt_chan_emit_to.
     pub(crate) frame_ack_queue: Vec<(AppIpcTarget, u32)>,
@@ -403,6 +407,8 @@ impl Desktop {
             fullscreen_hidden: Vec::new(),
             fkey_slots: [0u32; 12],
             hidden_apps: Default::default(),
+            typing: Default::default(),
+            ended_early: Vec::new(),
             shortcut_overlay_visible: false,
             shortcut_overlay_layer: 0,
             shortcut_overlay_selection: -1,

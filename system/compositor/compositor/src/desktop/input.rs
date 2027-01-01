@@ -1249,6 +1249,9 @@ impl Desktop {
         if self.locked() {
             return self.locked_key(scancode, chr, mods, down);
         }
+        if down && !self.may_type(chr, mods) {
+            return;
+        }
         self.current_modifiers = mods;
         let key_code = encode_scancode(scancode);
         let ctrl = mods & 2 != 0;
@@ -1750,6 +1753,9 @@ impl Desktop {
             return;
         }
         if let Some(win_id) = self.focused_window {
+            if down {
+                self.typing.typed(win_id, chr, mods, anyos_std::sys::uptime_ms());
+            }
             self.push_event(win_id, event);
         }
     }
@@ -1916,9 +1922,13 @@ impl Desktop {
         // Reuse the hardware path — volume-key intercept is intentionally skipped
         // for injected events so vncd cannot mute/unmute the system.
         self.current_modifiers = mods;
+        if down && !self.locked() && !self.may_type(char_val, mods) { return; }
         if let Some(win_id) = self.focused_window {
             let key_code = encode_scancode(scancode);
             let evt_type = if down { EVENT_KEY_DOWN } else { EVENT_KEY_UP };
+            if down {
+                self.typing.typed(win_id, char_val, mods, anyos_std::sys::uptime_ms());
+            }
             self.push_event(win_id, [evt_type, key_code, char_val, mods, 0]);
         }
     }

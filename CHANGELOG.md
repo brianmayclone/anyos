@@ -11,6 +11,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Displays
 
 - Two displays of the same model keep their own settings when one of them is unplugged and connected again. Display settings that you try out are saved only after "Keep". "Revert", the end of the countdown or a power failure leave the saved settings as they were. (#3122)
+### Desktop
+
+- What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, the rest of that word is dropped, so that no part of a password reaches another window. (#3184)
 
 ### Graphics drivers
 

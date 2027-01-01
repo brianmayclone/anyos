@@ -196,6 +196,9 @@ impl Desktop {
             .filter(|w| w.owner_tid == tid)
             .map(|w| w.id)
             .collect();
+        if let Some(id) = self.focused_window.filter(|id| window_ids.contains(id)) {
+            self.typing.ended(id, anyos_std::sys::uptime_ms());
+        }
         for id in window_ids {
             self.destroy_window(id);
         }
@@ -214,6 +217,17 @@ impl Desktop {
         self.hidden_apps.show(tid);
     }
 
+    /// Before a key goes to the window in front. The kernel reports the end of a
+    /// program later than it ends, and until then its window would take the key.
+    pub(crate) fn may_type(&mut self, chr: u32, mods: u32) -> bool {
+        let front = self.focused_window.and_then(|id| self.windows.iter().find(|w| w.id == id));
+        if let Some(tid) = front.map(|w| w.owner_tid).filter(|&tid| tid != 0 && self.session && has_ended(tid)) {
+            self.on_process_exit(tid);
+            self.ended_early.push(tid);
+        }
+        self.typing.passes(chr, mods, anyos_std::sys::uptime_ms())
+    }
+
     /// Safety net for crashed apps: remove windows/subscriptions whose owner TID no longer exists.
     pub fn reap_exited_processes(&mut self) -> Vec<u32> {
         self.clipboard_replies.expire();
@@ -229,12 +243,9 @@ impl Desktop {
             }
         }
 
-        let mut exited_tids: Vec<u32> = Vec::new();
+        let mut exited_tids: Vec<u32> = core::mem::take(&mut self.ended_early);
         for tid in candidate_tids {
-            // try_waitpid reserves a live process's exit status and consumes
-            // a dead one's. Only the launcher should own that status.
-            let mut info = anyos_std::debug::ThreadInfoEx::default();
-            if !anyos_std::debug::thread_info_ex(tid, &mut info) || info.state == 3 {
+            if has_ended(tid) {
                 exited_tids.push(tid);
             }
         }
@@ -246,4 +257,11 @@ impl Desktop {
 
         exited_tids
     }
+}
+
+/// try_waitpid reserves a live process's exit status and consumes a dead one's.
+/// Only the launcher should own that status.
+fn has_ended(tid: u32) -> bool {
+    let mut info = anyos_std::debug::ThreadInfoEx::default();
+    !anyos_std::debug::thread_info_ex(tid, &mut info) || info.state == 3
 }
