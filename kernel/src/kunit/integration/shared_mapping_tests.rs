@@ -7,7 +7,7 @@ use crate::memory::{address::{PhysAddr, VirtAddr}, physical, virtual_mem, vma};
 use crate::syscall::linux::sync_shared_mapping;
 use crate::task::scheduler;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use fuse_proto::{Attr, Reply, ReplyPayload, Request};
 
 pub static SUITE: TestSuite = TestSuite {
@@ -25,7 +25,14 @@ const OPEN: i32 = -1;
 const PATIENCE: u32 = 2000;
 
 static SPACE: AtomicU64 = AtomicU64::new(0);
+/// Threads that still use the address space
+static INSIDE: AtomicU32 = AtomicU32::new(0);
 static ANSWERS: [AtomicI32; 2] = [const { AtomicI32::new(OPEN) }; 2];
+
+fn start(entry: extern "C" fn(), name: &str) {
+    INSIDE.fetch_add(1, Ordering::AcqRel);
+    scheduler::spawn(entry, 100, name);
+}
 
 fn sync(which: usize) {
     let pd = PhysAddr::new(SPACE.load(Ordering::Acquire));
@@ -35,6 +42,8 @@ fn sync(which: usize) {
     }
     let answer = sync_shared_mapping(pd).err().unwrap_or(0);
     ANSWERS[which].store(answer, Ordering::Release);
+    scheduler::set_kernel_thread_page_table(PhysAddr::new(virtual_mem::kernel_cr3()));
+    INSIDE.fetch_sub(1, Ordering::AcqRel);
     scheduler::exit_current(0);
 }
 
@@ -71,7 +80,7 @@ fn serve(session: &FuseSession) -> u32 {
                 writes += 1;
                 if writes == 1 {
                     // The page counts as unchanged now. Let the second thread look.
-                    scheduler::spawn(second, 100, "kunit-sync2");
+                    start(second, "kunit-sync2");
                     scheduler::sleep_until(now().wrapping_add(100));
                     ReplyPayload::Err { errno: EIO, message: None }
                 } else {
@@ -109,17 +118,25 @@ fn one_write_fails(ctx: &mut TestContext) {
     ctx.expect_true(crate::fs::vfs::mount_fuse(MOUNT, id).is_ok(), "file system mounted");
     SPACE.store(pd.as_u64(), Ordering::Release);
 
-    scheduler::spawn(first, 100, "kunit-sync1");
+    start(first, "kunit-sync1");
     let writes = serve(&session);
     ctx.expect_eq(ANSWERS[0].load(Ordering::Acquire), EIO, "the first thread reports the error");
     ctx.expect_eq(ANSWERS[1].load(Ordering::Acquire), 0, "the second one succeeds");
     ctx.expect_eq(writes, 2, "because it has written the page again");
 
+    // This also ends a call that still waits for an answer.
     session.close();
+    let now = crate::arch::hal::timer_current_ticks;
+    let since = now();
+    while INSIDE.load(Ordering::Acquire) != 0 && now().wrapping_sub(since) < PATIENCE {
+        scheduler::sleep_until(now().wrapping_add(1));
+    }
+    let left = INSIDE.load(Ordering::Acquire) == 0;
+    ctx.expect_true(left, "both threads have left the address space");
     let _ = crate::fs::vfs::umount_fs(MOUNT);
     fuse::unregister_session(id);
-    vma::destroy_process(pd);
-    // Both threads have left the address space once they are gone.
-    scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(200));
-    virtual_mem::destroy_user_page_directory(pd);
+    if left {
+        vma::destroy_process(pd);
+        virtual_mem::destroy_user_page_directory(pd);
+    }
 }
