@@ -1019,6 +1019,17 @@ A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmis
 
 ## Test environments
 
+**Launch sample [#2789](https://github.com/brianmayclone/anyos/issues/2789)** · On 0.6.10572 (`5647ae911dbe`, offline LXE snapshot, four vCPUs, 1024×768), Finder and Studio opened and closed twice. The Linux XCB probe reported `XCB_OK` twice and both Windows PE32 child-paint runs exited with status 0. These probes are separate from the app totals.
+
+| Program | First launch (ms) | Reopen (ms) |
+| --- | ---: | ---: |
+| Finder | 243 | 26 |
+| Studio | 144 | 105 |
+| Linux XCB probe | 539 | 90 |
+| Windows PE32 child-paint probe | 49 | 33 |
+
+Each interval starts when the host sends Return and ends when it receives the matching compositor `first_present` line over verbose serial output. The first Linux run included rebuilding the library cache. WXE setup ran before timing. This single sequence includes serial latency and cannot establish physical cache state, responsiveness or a speedup.
+
 The [desktop and game checks](https://github.com/brianmayclone/anyos/issues/1991) used private snapshots of x86-64 build `ed7c0327fb4e`. [Krita and Warzone](lxe/everyday-apps.md#larger-applications-and-games) ran as a standard Linux user. [OpenTTD and Godot](wxe/everyday-apps.md#additional-applications-and-games) used portable Windows builds. Godot needed the project directory as its working directory and used Vulkan through Venus.
 
 The [AirSim Windows captures](wxe/directx.md#airsim-blocks-on-win64-1990) used build `7d95e555d8aa` with private WXE builds. UE4 selected the NVIDIA GeForce RTX 5090 through Venus for both runs. The guest also exposed VirGL. Use the matching serial log to verify which adapter the engine selected and require all 1,500 frames before excluding the first 500.
