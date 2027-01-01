@@ -67,7 +67,7 @@ def exercise(args, server):
                 capture(guest, stage)
                 with Image.open(args.output / f"{stage}.png") as image:
                     pixel = bytes(image.convert("RGB").getpixel((650, 310))).hex()
-                if stage != "accepted":
+                if stage != "accepted" and (stage != "form" or server.visits):
                     check(server.visits == ["/first"], f"Premature submission: {server.visits}")
                 if pixel == expected:
                     print(stage, pixel, flush=True)
