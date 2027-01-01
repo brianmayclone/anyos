@@ -94,6 +94,9 @@ has not slept on any device yet. A Windows driver starts afresh after each
 sleep and takes new address space for its image. With less than a quarter of
 that left, the computer uses the lighter sleep until it restarts.
 
+`sleep_soak.py --nic MODEL --load` takes another network card of QEMU and goes to
+sleep in the middle of a transfer.
+
 A mounted USB disk prevents S3.
 A second graphics card that nobody drives does not, and neither do the other
 functions of that card, such as sound for its screens. In QEMU, an unknown

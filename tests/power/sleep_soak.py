@@ -8,6 +8,8 @@ a page after each time. Shows how long both ways take.
 the computer is still going to sleep: it has to wake up at once.
 --between KERNEL.elf wakes it at two exact places with GDB: while the firmware
 prepares, and right before the other processors stop.
+--nic MODEL takes another network card of QEMU. --load receives all the time, so
+the computer goes to sleep in the middle of it.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,11 +44,28 @@ PLACES = (
     ("anyos_sleep_prepare", b"it was woken while the firmware prepared"),
     ("s3::enter", b"it was woken at the last moment"),
 )
+# Its own name keeps it apart from the page in the log.
+LOAD = "/tmp/load -s -m 4 -o /dev/null http://10.0.2.2:{}/load\nsleep 1\n"
 loads = []
+# When the last part of the constant transfer went out
+flow = [0.0]
 
 
 class Page(BaseHTTPRequestHandler):
+    def stream(self):
+        self.send_response(200)
+        self.end_headers()
+        try:
+            while True:
+                self.wfile.write(bytes(1 << 16))
+                flow[0] = time.monotonic()
+                time.sleep(.01)
+        except OSError:
+            pass  # the guest sleeps, or its four seconds are over
+
     def do_GET(self):
+        if self.path == "/load":
+            return self.stream()
         body = b"anyos" * 400_000
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -128,6 +147,8 @@ def main():
     cli.add_argument("--light", action="store_true")
     cli.add_argument("--early", action="store_true")
     cli.add_argument("--between", type=Path)
+    cli.add_argument("--nic", default="virtio-net-pci")
+    cli.add_argument("--load", action="store_true")
     args = cli.parse_args()
     places, flag = symbols(args.between) if args.between else ([], None)
     with socket.socket() as free:
@@ -138,7 +159,11 @@ def main():
     args.output.mkdir(parents=True)
     web = ThreadingHTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=web.serve_forever, daemon=True).start()
-    args.adjust_qemu = lambda cmd: [*cmd, "-machine", "q35", "-global", f"ICH9-LPC.disable_s3={int(args.light)}", *debug]
+    def card(cmd):
+        check("user,model=virtio-net-pci" in cmd, "QEMU gets its network card in another way now")
+        return [f"user,model={args.nic}" if part == "user,model=virtio-net-pci" else part for part in cmd]
+
+    args.adjust_qemu = lambda cmd: [*card(cmd), "-machine", "q35", "-global", f"ICH9-LPC.disable_s3={int(args.light)}", *debug]
     with boot(args, args.image, online=True) as guest:
         guest.open_terminal()
         put(guest, "s", SOURCE)
@@ -152,14 +177,25 @@ def main():
         time.sleep(.5)
         guest.enter("cat " + " ".join(["/tmp/w"] * 20) + " > /tmp/writers")
         time.sleep(.5)
+        if args.load:
+            put(guest, "l", LOAD.format(web.server_port).encode())
+            guest.enter("cp /System/bin/curl /tmp/load")
+            time.sleep(1)
+            guest.enter("cat " + " ".join(["/tmp/l"] * 20) + " > /tmp/l20")
+            time.sleep(.5)
+            guest.enter("cat " + " ".join(["/tmp/l20"] * 20) + " > /tmp/l400")
+            time.sleep(.5)
+            guest.enter("sh /tmp/l400 &")
+            until("nothing is received", lambda: flow[0])
         guest.enter("sh /tmp/writers &")
         guest.enter("sh /tmp/all")
         waker = wake_at(port, places[0], flag) if places else None
         seen = lambda text: guest.log.read_bytes().count(text)
         suspended = lambda: b"suspended" in guest.send("info status")
-        down, up = [], []
+        down, up, busy = [], [], 0
         for n in range(1, args.rounds + 1):
             until(f"round {n}: does not go to sleep", lambda: seen(b"[sleep] going to sleep") >= n)
+            busy += time.monotonic() - flow[0] < 1
             awake = lambda: seen(b"[sleep] awake after") >= n
             if places:
                 kind = (n - 1) % len(PLACES)
@@ -202,6 +238,9 @@ def main():
         print(*wrong[:10], sep="\n")
         print(f"{len(excused)} counts of free space were disturbed", *excused, sep="\n")
         check(not wrong, f"{len(wrong)} messages about trouble")
+        if args.load:
+            print(f"{busy} of {args.rounds} times it went to sleep while it received")
+            check(2 * busy >= args.rounds, "it seldom received when it went to sleep")
         check(args.early or places or (b"devices stay on" in text) == args.light, "it was the other kind of sleep")
     print("PASS")
 
