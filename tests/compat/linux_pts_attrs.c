@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Check ownership and access on two private Unix98 terminals without
-// creating a session or running another process.
+// Check ownership and access on two private Unix98 terminals.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define CHECK(test) do { if (!(test)) { \
@@ -41,6 +42,21 @@ static int attributes(const struct terminal *t, uid_t uid, gid_t gid, mode_t mod
     CHECK(path.st_uid == uid && fd.st_uid == uid);
     CHECK(path.st_gid == gid && fd.st_gid == gid);
     CHECK((path.st_mode & 0777) == mode && (fd.st_mode & 0777) == mode);
+    return 0;
+}
+
+// Keep the master alive in the parent. The child has only the name,
+// no inherited handle for this terminal and no supplementary groups.
+static int other_user(const struct terminal *t) {
+    CHECK(!close(t->master) && !close(t->slave));
+    CHECK(!setgroups(0, NULL) && !setgid(1235) && !setuid(1235));
+    CHECK(geteuid() == 1235 && getegid() == 1235 && getgroups(0, NULL) == 0);
+    CHECK(chmod(t->path, 0666) == -1 && errno == EPERM);
+    CHECK(chown(t->path, geteuid(), getegid()) == -1 && errno == EPERM);
+    CHECK(access(t->path, W_OK) == -1 && errno == EACCES);
+    CHECK(open(t->path, O_WRONLY | O_NOCTTY) == -1 && errno == EACCES);
+    CHECK(open(t->path, O_RDONLY | O_NOCTTY) == -1 && errno == EACCES);
+    CHECK(open(t->path, FLAGS) == -1 && errno == EACCES);
     return 0;
 }
 
@@ -78,6 +94,13 @@ int main(void) {
     if (uid == 0) {
         CHECK(!chown(a.path, 0, 5));
         CHECK(!chmod(a.path, 0620) && !attributes(&a, 0, 5, 0620));
+        pid_t child = fork();
+        CHECK(child >= 0);
+        if (!child) _exit(other_user(&a));
+        int status;
+        CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+        CHECK(!attributes(&a, 0, 5, 0620));
+        puts("LXE_PTS_ATTRS_OTHER_DENIED");
     }
     CHECK(!finish(&a));
     CHECK(!attributes(&b, b.initial.st_uid, b.initial.st_gid, b.initial.st_mode & 0777));
