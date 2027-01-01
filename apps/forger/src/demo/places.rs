@@ -21,7 +21,7 @@ pub fn place(s: &mut GameState, kind: Place) -> Demo {
     let clouds = crate::textures::cloud_density();
     let size = crate::textures::CLOUD_SIZE;
     let dense = |x: i32, z: i32| {
-        let at = |v: f32| (v.rem_euclid(1.0) * size as f32) as usize % size;
+        let at = |v: f32| ((v - floor(v) as f32) * size as f32) as usize % size;
         clouds[(at(z as f32 * 0.0032) * size + at(x as f32 * 0.0024 + 0.25)) * 4]
     };
     let edge = |x: i32, z: i32| dense(x, z - 45) > 165 && dense(x, z - 5) < 105;
