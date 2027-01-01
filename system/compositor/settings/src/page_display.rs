@@ -3,6 +3,7 @@
 //! What people change often comes first: the design as pictures, the displays
 //! and the wallpaper. Everything else is folded away under "Advanced".
 
+use crate::keep_focus::{self, Choice};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -49,6 +50,7 @@ static ADVANCED: AtomicBool = AtomicBool::new(false);
 
 /// Build the Display settings panel. Returns the panel View ID.
 pub fn build(parent: &ui::ScrollView) -> u32 {
+    keep_focus::forget();
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
@@ -458,6 +460,7 @@ fn build_accent_row(card: &ui::Card) {
         hit.set_flat_style(true);
         hit.set_size(36, 36);
         swatch.add(&hit);
+        keep_focus::add(Choice::Accent, hit.id(), style.name == current_style);
 
         // Capture values for closure
         let da = style.dark_accent;

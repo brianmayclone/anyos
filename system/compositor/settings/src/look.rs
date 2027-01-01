@@ -2,6 +2,7 @@
 //!
 //! The setup and the Display page offer the same choice with them.
 
+use crate::keep_focus::{self, Choice};
 use anyos_std::i18n::t;
 use libanyui_client as ui;
 use ui::Widget;
@@ -69,4 +70,5 @@ pub fn picture(page: &ui::View, (x, y): (i32, i32), wide: u32, ground: u32, valu
     name.set_size(size.0, 28);
     name.on_click(move |_| choose());
     page.add(&name);
+    keep_focus::add(Choice::Design, name.id(), chosen);
 }

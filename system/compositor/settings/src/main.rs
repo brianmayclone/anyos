@@ -13,6 +13,7 @@ mod locator;
 mod gpo;
 mod graphics_driver;
 mod introduction;
+mod keep_focus;
 mod sysvol;
 mod layout;
 mod look;
@@ -611,6 +612,7 @@ pub(crate) fn invalidate_all_pages() {
     }
 
     // Destroy all cached pages and rebuild active
+    let focus = keep_focus::leave();
     let active = s.active_idx;
     for page in &mut s.pages {
         if page.panel_id != 0 {
@@ -619,4 +621,5 @@ pub(crate) fn invalidate_all_pages() {
         }
     }
     build_page(active);
+    keep_focus::come_back(focus);
 }
