@@ -24,6 +24,7 @@ pub struct Kit {
     pub people: u16,
     /// Tractor attachment or repair-shop mode and electrician training.
     pub attachment: u8,
+    pub drone_levels: [u8; 4],
     pub service_mode: u8,
     pub electric: bool,
 }
@@ -36,6 +37,11 @@ const WRECK: u32 = 3;
 const CALM: u64 = 15_000;
 const STORMY: u64 = 25_000;
 
+/// Packing recalls every aircraft, including any prepaid refit.
+fn paid_levels(b: &Building) -> [u8; 4] {
+    core::array::from_fn(|i| b.carts.get(i).map_or(1, |c| c.drone_level.max(1) + u8::from(c.refit)))
+}
+
 impl Kit {
     /// Everything that was paid for it.
     pub fn value(self, world: &World) -> (i64, Vec<(Good, u16)>) {
@@ -45,6 +51,21 @@ impl Kit {
         for (more, list, _) in (1..self.level).filter_map(upgrade) {
             crowns += more;
             goods.extend(list);
+        }
+        if self.kind == Kind::Drones {
+            for level in self.drone_levels {
+                for stage in 2..=level {
+                    let model = super::drones::spec(stage);
+                    crowns += model.crowns;
+                    for &(good, count) in model.goods {
+                        if let Some(item) = goods.iter_mut().find(|item| item.0 == good) {
+                            item.1 += count;
+                        } else {
+                            goods.push((good, count));
+                        }
+                    }
+                }
+            }
         }
         (crowns, goods)
     }
@@ -80,6 +101,7 @@ impl World {
             return Err(Refused::Rebuilding);
         }
         let kit = Kit { kind: b.kind, plan: b.plan, level: b.level, people: b.people,
+            drone_levels: paid_levels(b),
             attachment: if b.kind == Kind::TractorYard { self.crop_status(building).attachment } else { 0 },
             service_mode: self.repair_mode(building), electric: self.electric_service(building) };
         let tower = self.scope(building);
@@ -122,6 +144,12 @@ impl World {
         if kit.kind == Kind::RepairShop { self.restore_shop(n, kit.service_mode, kit.electric); }
         if kit.kind == Kind::TractorYard { self.restore_attachment(n, kit.attachment); }
         self.lay_out();
+        if kit.kind == Kind::Drones {
+            for (cart, level) in self.building_mut(n).unwrap().carts.iter_mut().zip(kit.drone_levels) {
+                cart.drone_level = level;
+            }
+            self.find_flights(n);
+        }
         Ok(())
     }
 
@@ -206,7 +234,7 @@ impl World {
         let b = self.building(n)?;
         // Work that is not done yet was paid for too.
         let level = b.level + u8::from(b.raise.is_some());
-        let (crowns, mut goods) = Kit { kind: b.kind, plan: b.plan, level, people: 0, attachment: 0, service_mode: 0, electric: false }.value(self);
+        let (crowns, mut goods) = Kit { kind: b.kind, plan: b.plan, level, people: 0, drone_levels: paid_levels(b), attachment: 0, service_mode: 0, electric: false }.value(self);
         let health = self.condition(n);
         for (_, count) in &mut goods {
             *count = (u32::from(*count) * u32::from(health) / 100) as u16;

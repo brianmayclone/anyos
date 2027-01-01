@@ -11,6 +11,7 @@ pub mod belts;
 pub mod bench;
 pub mod cards;
 pub mod carts;
+pub mod drones;
 pub mod command;
 pub mod earth;
 pub mod energy;

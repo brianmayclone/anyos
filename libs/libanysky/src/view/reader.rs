@@ -15,7 +15,7 @@ use super::reader_room::{self as room, Backdrop, Room, SUN};
 use super::reader_type::{self as case, Face, Grain, Sky, Type};
 use super::shape::*;
 use super::skin::SIZES;
-use super::{reader_desk, shaders::*};
+use super::{reader_desk, reader_works as works, shaders::*};
 use crate::math::*;
 use crate::rules::Kind;
 
@@ -205,7 +205,7 @@ pub(super) struct Machine {
     work: Option<Box<Work>>,
     /// See `FIRST`.
     meshes: Vec<Mesh>,
-    ways: Vec<(M4, Way)>,
+    ways: Vec<(M4, Way, bool)>,
     sun: M4,
     arm: Option<([f32; 3], Mesh)>,
     marks: Option<u32>,
@@ -268,20 +268,20 @@ impl Machine {
         body::leaf(&mut s);
         add(s, &body::sheet(), false);
         let mut s = empty();
-        body::well(&mut s);
-        add(s, &body::sheet(), false);
+        works::well(&mut s);
+        add(s, &body::sheet(), true);
         // The bench itself is too low to shade anything.
         let mut s = empty();
         reader_desk::boards(&mut s);
         add(s, &ONE, false);
         for m in drive::movers() {
             add(m.shape, &mul(&m.at, &m.way.pose(0.0, 0.0, 0.0)), true);
-            ways.push((m.at, m.way));
+            ways.push((m.at, m.way, m.inside));
         }
         // Only for the shadows they throw.
         let mut s = empty();
         for n in 0..CARDS {
-            s.within(drive::card_at(n as f32), |s| { s.block([0.0, -120.0, 0.0], [560.0, 120.0, 4.0]); });
+            s.within(drive::card_at(n as f32), |s| { s.block([0.0, -42.0, 0.0], [560.0, 42.0, 4.0]); });
         }
         bake.add(&s.v, &ONE, true);
         let mut wall = Vec::new();
@@ -345,15 +345,12 @@ impl Machine {
         for ((n, (s, first, solid)), pose) in work.shapes.iter_mut().enumerate().zip(poses) {
             if n == 1 {
                 // All plates are one mesh: each is dark where the next hides it.
-                let dark: Vec<f32> = s.v.chunks_exact(FLOATS).map(|v| (1.0 + v[1] / 52.0).clamp(0.08, 1.0)).collect();
+                let dark: Vec<f32> = s.v.chunks_exact(FLOATS).map(|v| (1.0 + v[1] / 46.0).clamp(0.08, 1.0)).collect();
                 finish(s, |i| [dark[i] * 0.9, dark[i]], self.simple, &pose);
             } else if n == 2 {
                 // Its back is seen only while it is up.
                 let back: Vec<bool> = s.v.chunks_exact(FLOATS).map(|v| v[5] < 0.5).collect();
-                finish(s, |i| if back[i] { [0.7, 0.5] } else { work.bake.light(*first + i) }, self.simple, &pose);
-            } else if n == 3 {
-                // It is seen only while the leaf that hid it is away.
-                finish(s, |_| [0.62, 0.35], self.simple, &pose);
+                finish(s, |i| if back[i] { [0.88, 0.6] } else { work.bake.light(*first + i) }, self.simple, &pose);
             } else {
                 finish(s, |i| work.bake.light(*first + i), self.simple, &pose);
             }
@@ -404,7 +401,8 @@ impl Machine {
         self.meshes[0].show(gl, program);
         self.meshes[4].show(gl, program);
         let press = sin(PI * r.turn.abs().min(1.0)).max(0.0);
-        for (mesh, (at, way)) in self.meshes[FIRST..].iter().zip(&self.ways) {
+        let open = r.elapsed < drive::STILL;
+        for (mesh, (at, way, _)) in self.meshes[FIRST..].iter().zip(&self.ways).filter(|(_, w)| open || !w.2) {
             r.camera(gl, program, &mul(at, &way.pose(r.turn, press, r.clock)));
             mesh.show(gl, program);
         }
@@ -427,7 +425,8 @@ impl Machine {
                 mesh.show(gl, program);
             }
         }
-        if r.elapsed < 0.7 {
+        // The box is seen from the side as well, what is in it only from here.
+        if open || !self.simple {
             r.camera(gl, program, &body::sheet());
             self.meshes[3].show(gl, program);
         }
@@ -463,6 +462,10 @@ impl Machine {
             r.camera(gl, program, &ONE);
             gl.bind(0, self.shade);
             self.meshes[0].glass(gl, program);
+            if open {
+                r.camera(gl, program, &body::sheet());
+                self.meshes[3].glass(gl, program);
+            }
         }
         self.air(gl, &r, puffs, press);
     }
@@ -497,7 +500,7 @@ impl Machine {
                 face(&mut v, p, [size, size * 1.25], luck * 6.0 + t * 1.3, [a + 0.01, b + 0.01, a + 0.49, b + 0.49], [0.86, 0.80, 0.70, fade]);
             }
         };
-        let burst = smooth(0.55, 0.9, r.turn.abs()) * (1.0 - smooth(0.55, 1.35, r.elapsed)) + press * 0.3;
+        let burst = smooth(0.7, 1.0, r.turn.abs()) * (1.0 - smooth(drive::SEAT, drive::SEAT + 0.9, r.elapsed)) + press * 0.3;
         plume(VENTS[0], 12, 150.0, 34.0, 0.16, 0.20);
         plume(VENTS[1], 12, 165.0, 36.0, 0.15, 0.24);
         plume(add(reader_desk::TEA, [0.0, 70.0, 0.0]), 12, 170.0, 30.0, 0.11, 0.17);
@@ -512,6 +515,10 @@ impl Machine {
         let p = add(add(tube, [0.0, 56.0, 0.0]), scale(out, 30.0));
         face(&mut v, p, [34.0, 62.0], 0.0, spot, [c[0], c[1], c[2], 0.55]);
         face(&mut v, p, [120.0, 130.0], 0.0, spot, [c[0], c[1], c[2], 0.20]);
+        let up = drive::lift(r.elapsed);
+        if up > 0.02 {
+            works::lights(r.turn, r.clock, |p, size, c, strong| face(&mut v, p, size, 0.0, spot, [c[0], c[1], c[2], strong * up.min(0.5) * 2.0]));
+        }
         let halo = (v.len() / 9) as i32;
         // Beams from the window, broad and very faint, and dust that shines in them.
         for i in 0..5 {

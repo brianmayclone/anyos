@@ -16,6 +16,8 @@ The local anySky infrastructure tests cover power across a 15-field span, a disc
 
 Local voltage tests cover research, staffing, interrupted repairs, 5/10/15-tile spans, both transformer types and losses during generation, charging and discharge. A version 11 town with a 15-tile direct connection was also checked through a version 12 save and reload.
 
+Host tests for [individual drone upgrades](roadmaps/anysky.md#drohnen-im-drohnenturm) cover unlocking designs, choosing a drone at 800 × 600, mixed local and inter-island fleets, restoring pending refits from version 13 saves and moving equipped towers by crane. Guest verification is pending.
+
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |

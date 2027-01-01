@@ -25,6 +25,7 @@ pub const PLACES: [([u8; 2], usize); COUNT] = [
     ([2, 9], of(Yard)), ([3, 8], of(RadioShop)), ([4, 9], of(Drones)), ([4, 7], of(Computer)), ([4, 10], Good::Medicine as usize), ([4, 8], of(Pad)),
     ([5, 8], Good::Suit as usize), ([5, 7], of(SynthHall)), ([6, 8], of(Fusion)), ([2, 11], of(Reader)), ([4, 11], of(SmallReader)),
     ([2, 12], TOOL_ICONS + 10), ([3, 12], TOOL_ICONS + 11), ([4, 12], TOOL_ICONS + 9),
+    ([5, 9], of(Drones)), ([6, 9], of(Drones)), ([7, 9], of(Drones)),
     ([2, 3], of(Digger)), ([3, 3], of(Miller)), ([3, 6], of(Dredger)), ([3, 2], TOOL_ICONS + 19), ([2, 2], TOOL_ICONS + 20), ([3, 1], Good::Gear as usize),
 ];
 

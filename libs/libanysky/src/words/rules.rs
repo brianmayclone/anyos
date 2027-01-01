@@ -1,7 +1,7 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 541] = [
+pub static WORDS: [(&str, &str); 547] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
     ("10 Felder und Umspannwerke für Signaltechniker", "10 fields and substations for signal technicians"),
     ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
@@ -11,7 +11,6 @@ pub static WORDS: [(&str, &str); 541] = [
     ("15 Felder und Umspannwerke für Orbitalisten", "15 fields and substations for orbitalists"),
     ("20 Orbitalisten bringen die Station in den Orbit.", "20 orbitalists bring the station into orbit."),
     ("30 Kristalle und alles, was wir können. Finde heraus, warum LOTSE verstummte.", "30 crystals and all that we can do. Find out why LOTSE fell silent."),
-    ("4 Drohnen tragen je 4 Waren im Umkreis von 9 Feldern, ohne Straßen. Bei Sturm landen sie.", "4 drones carry 4 goods each within 9 fields, without roads. They land in a storm."),
     ("40 kW Strom am Tag, nachts nichts.", "40 kW of power by day, nothing by night."),
     ("50 kW Strom, Tag und Nacht. Gehört an einen Bach, an Gefälle bringt es bis zu 125 kW.", "50 kW of power, day and night. Belongs at a stream, beside a fall it gives up to 125 kW."),
     ("96 Spalten: zwei Bedingungen je Karte", "96 columns: two conditions on each card"),
@@ -167,6 +166,9 @@ pub static WORDS: [(&str, &str); 541] = [
     ("Dritte Stufe und Radios", "Third level and radios"),
     ("Dritte Stunde: Die Masten singen. Ich drehe den Funk leiser.", "Third hour: the masts are singing. I turn the radio down."),
     ("Dritter Karren", "Third cart"),
+    ("Drohnen II - Lastgreifer", "Drones II - Cargo claw"),
+    ("Drohnen III - Doppelrotor", "Drones III - Twin rotors"),
+    ("Drohnen IV - Fluglotse", "Drones IV - Navigator"),
     ("Drohnen fliegen 5 Felder weiter, Stürme sind 10 Minuten vorher zu sehen.", "Drones fly 5 fields farther, storms are seen 10 minutes ahead."),
     ("Drohnenturm", "Drone tower"),
     ("Druckanzüge", "Pressure suits"),
@@ -472,10 +474,14 @@ pub static WORDS: [(&str, &str); 541] = [
     ("Tüfteln", "Tinkering"),
     ("Uhrensäule", "Clock column"),
     ("Um Mitternacht zähle ich keine Blitze mehr, nur noch Inseln.", "At midnight I count no more flashes, only islands."),
+    ("Umbau auf 10 Waren, 14 Felder und 70 ms pro Feld", "Refit to 10 goods, 14 tiles and 70 ms per tile"),
+    ("Umbau auf 6 Waren, 10 Felder und 100 ms pro Feld", "Refit to 6 goods, 10 tiles and 100 ms per tile"),
+    ("Umbau auf 8 Waren, 12 Felder und 85 ms pro Feld", "Refit to 8 goods, 12 tiles and 85 ms per tile"),
     ("Unter Strom", "Electrified"),
     ("Unter uns nur Wolken. Früher hielt LOTSE die Inseln in der Luft und sprach mit jedem von uns. Seit dem großen Sturm schweigt sie. Die Inseln fallen trotzdem nicht. Niemand weiß, warum.", "Nothing but clouds below us. Once LOTSE held the islands in the air and spoke with each of us. Since the great storm she has been silent. And yet the islands do not fall. Nobody knows why."),
     ("Unterhaltung", "Entertainment"),
     ("Viadukte über Täler, Bäche und Straßen", "Viaducts over valleys, streams and roads"),
+    ("Vier Drohnen starten mit je 4 Waren und 9 Feldern Reichweite. Nach der Forschung einzeln ausbauen.", "Four drones start with 4 goods each and a range of 9 tiles. Upgrade individually after research."),
     ("Vierte Stufe der Bewohner", "Fourth level of the residents"),
     ("Von hier oben sieht man es: Alle Inseln hängen an einem Netz aus Kraftlinien, und das Netz hat eine Mitte, in der niemand wohnt. Dorthin hat sie sich zurückgezogen.", "From up here it can be seen: all islands hang from a net of lines of force, and the net has a middle where nobody lives. That is where she withdrew to."),
     ("Von hier starten Raketen. Steht auf dem Startfeld.", "Rockets launch from here. Stands on the launch site."),

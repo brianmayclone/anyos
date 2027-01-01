@@ -219,3 +219,15 @@ fn a_game_with_masts_outlives_the_coming_of_hills() {
     assert!(w.stock == again.stock && same(&w, &again) && w.known == again.known);
     w.advance(600_000);
 }
+
+/// The same with drones that were refitted one by one.
+#[test]
+fn a_game_with_refitted_drones_outlives_the_coming_of_hills() {
+    let mut w = save::read(include_bytes!("saves/v13.save")).expect("version 13");
+    assert!(w.land.iter().all(|l| *l == BASE));
+    assert!(w.knows(Topic::DroneNav) && !w.knows(Topic::Earth) && !w.knows(Topic::Rack));
+    let levels = |w: &World| w.all().find(|(_, b)| b.kind == Kind::Drones).unwrap().1.carts.iter().map(|c| c.drone_level).collect::<Vec<_>>();
+    assert_eq!(levels(&w), [3, 2, 2, 1]);
+    assert_eq!(levels(&save::read(&save::write(&mut w)).expect("readable")), [3, 2, 2, 1]);
+    w.advance(600_000);
+}

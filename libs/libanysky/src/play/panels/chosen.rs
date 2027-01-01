@@ -26,6 +26,7 @@ impl Draw<'_> {
             + if b.kind.boils().is_some() { 3.0 } else { 0.0 };
         // A door to the window that belongs to it.
         let door = match b.kind {
+            Kind::Drones => Some((Window::Drones(n), "Drohnen ausbauen")),
             Kind::Observatory => Some((Window::Observatory(n), "Sternwarte")),
             Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
             Kind::RepairShop => Some((Window::Maintenance(n), "Wartung")),
@@ -237,7 +238,7 @@ impl Draw<'_> {
         let w = &self.s.world;
         let now = w.building(n).and_then(|b| b.relay);
         // Work here, then one isle after the other within reach.
-        let goals: Vec<Option<u8>> = core::iter::once(None).chain((0..w.isles.len() as u8).filter(|i| w.can_relay(*i).is_ok()).map(Some)).collect();
+        let goals: Vec<Option<u8>> = core::iter::once(None).chain((0..w.isles.len() as u8).filter(|i| w.tower_relay(n, *i).is_ok()).map(Some)).collect();
         let at = goals.iter().position(|g| *g == now.map(|r| r.0)).unwrap_or(0);
         let good = now.map_or(Good::Gear, |r| r.1);
         let go = |i: usize| Act::Do(Command::Relay { building: n, order: goals[i % goals.len()].map(|to| (to, good)) });

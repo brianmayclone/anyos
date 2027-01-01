@@ -30,6 +30,7 @@ use crate::words;
 
 mod bar;
 mod crops;
+mod drones;
 mod maintenance;
 mod observatory;
 mod paper;
@@ -86,6 +87,7 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
     }
     match s.window {
         Some(Window::Crops(n)) => d.crops(n),
+        Some(Window::Drones(n)) => d.drones(n),
         Some(Window::Maintenance(n)) => d.maintenance(n),
         Some(Window::Observatory(n)) => d.observatory(n),
         Some(Window::Paper) => d.paper(),

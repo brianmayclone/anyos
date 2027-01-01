@@ -6,6 +6,7 @@ use alloc::string::String;
 use super::act::{Act, Closed, Leave, Sure, Tool, Window, WORKSHOP};
 use super::session::Session;
 use super::settings::Setting;
+use crate::view::reader_drive::{DROP, UP};
 use crate::rules::bench::MACHINES;
 use crate::rules::research::TOPICS;
 use crate::rules::{Command, Refused, World};
@@ -17,6 +18,10 @@ impl Session {
         match act {
             Act::Nothing => {}
             Act::Slide => self.slides = true,
+            Act::DroneResearch(topic) => {
+                self.open_window(Window::Research);
+                self.plan_at = super::panels::research::around(topic, self.cam.size, self.scale);
+            }
             Act::Crop(building, action) => { self.run(Command::Crop { building, action }); }
             Act::Repair(building, action) => { self.run(Command::Repair { building, action }); }
             Act::Group(n) => self.group = if self.group == Some(n) { None } else { Some(n) },
@@ -250,7 +255,13 @@ impl Session {
 
     fn turn_plate(&mut self, d: i8) {
         self.press.lens = None;
-        self.press.turn = Some((self.clock, d.signum(), self.page, self.world.paper.column));
+        // Whoever goes on turning finds the plate up, it does not start anew.
+        let (start, page, column) = match self.press.turn {
+            Some((start, _, page, column)) if self.clock - start < UP => (start, page, column),
+            Some((start, ..)) if self.clock - start < DROP => (self.clock - UP, self.page, self.world.paper.column),
+            _ => (self.clock, self.page, self.world.paper.column),
+        };
+        self.press.turn = Some((start, d.signum(), page, column));
         self.sound.play(crate::sound::Effect::Plate);
     }
 

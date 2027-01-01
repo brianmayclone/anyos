@@ -121,16 +121,23 @@ impl Sound {
                     v(Bell, 760.0, 0.05, 0.14, 0.0).slide(3.0).side(0.40),
                     v(Hiss, 1100.0, 0.10, 0.30, 0.018).swell(0.060).slide(1.8).side(0.25),
                 ];
-                for at in [0.065, 0.098, 0.130, 0.165, 0.205, 0.252] {
-                    plate.push(v(Wood, 1320.0, 0.055, 0.030, at).side(0.30));
-                    plate.push(v(Hiss, 3100.0, 0.070, 0.018, at).side(0.30));
+                for at in [0.065, 0.105, 0.150, 0.200, 0.26, 0.33, 0.41, 0.50, 0.60, 0.71, 0.83, 0.96, 1.10, 1.25] {
+                    plate.push(v(Wood, 1320.0, 0.050, 0.030, at).side(0.30));
+                    plate.push(v(Hiss, 3100.0, 0.060, 0.018, at).side(0.30));
+                }
+                // Meanwhile the pistons go up and down in their glass.
+                for (i, at) in [0.30, 0.47, 0.63, 0.80, 0.96, 1.12].into_iter().enumerate() {
+                    let side = [-0.15, 0.0, 0.15][i % 3];
+                    plate.push(v(Hiss, 620.0, 0.055, 0.130, at).swell(0.045).slide(1.2).side(side));
+                    plate.push(v(Sine, 300.0 + 60.0 * (i % 3) as f32, 0.040, 0.070, at + 0.06).slide(6.0).side(side));
+                    plate.push(v(Bell, 2350.0 + 210.0 * (i % 3) as f32, 0.018, 0.160, at + 0.09).side(side));
                 }
                 // Stop against the frame, latch in place, then vent on the left.
-                plate.push(v(Drum, 82.0, 0.24, 0.150, 0.330));
-                plate.push(v(Hiss, 750.0, 0.18, 0.048, 0.330));
-                plate.push(v(Bell, 487.0, 0.10, 0.170, 0.334));
-                plate.push(v(Wood, 880.0, 0.10, 0.040, 0.357).side(-0.20));
-                plate.push(v(Hiss, 3100.0, 0.12, 0.140, 0.360).swell(0.012).slide(-3.5).side(-0.45));
+                plate.push(v(Drum, 82.0, 0.24, 0.150, 1.500));
+                plate.push(v(Hiss, 750.0, 0.18, 0.048, 1.500));
+                plate.push(v(Bell, 487.0, 0.10, 0.170, 1.504));
+                plate.push(v(Wood, 880.0, 0.10, 0.040, 1.527).side(-0.20));
+                plate.push(v(Hiss, 3100.0, 0.12, 0.140, 1.530).swell(0.012).slide(-3.5).side(-0.45));
                 plate
             }
             Effect::Lay => vec![v(Hiss, 700.0, 0.16, 0.05, 0.0), v(Sine, 170.0, 0.14, 0.07, 0.0)],

@@ -54,6 +54,7 @@ pub enum Window {
     Crops(u16),
     Observatory(u16),
     Maintenance(u16),
+    Drones(u16),
     Research,
     Trade,
     Report,
@@ -93,6 +94,7 @@ impl Window {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     Crop(u16,u8),
+    DroneResearch(crate::rules::research::Topic),
     Repair(u16,u8),
     /// Only keeps the click from reaching the island.
     Nothing,
