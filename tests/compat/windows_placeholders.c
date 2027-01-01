@@ -10,6 +10,7 @@ API _Noreturn void ExitProcess(U);
 API H GetModuleHandleA(const char *);
 API H LoadLibraryA(const char *);
 API void *GetProcAddress(H, const char *);
+API U GetLastError(void);
 API int VirtualProtect(void *, size_t, U, U *);
 API size_t VirtualQuery(void *, void *, size_t);
 API int VirtualFree(void *, size_t, U);
@@ -100,6 +101,7 @@ static U lifecycle(void) {
 
     H section = CreateFileMappingW(UINTPTR_MAX, NULL, RW, 0, UNIT, NULL);
     if (!section) return 30;
+    if (map(section, SELF, left, 0, UNIT, REPLACE, 8, NULL, 0) || GetLastError() != 50) return 56;
     if (map(section, SELF, left, 0, UNIT / 2, REPLACE, RW, NULL, 0)) return 31;
     if (map(section, SELF, left, UNIT, UNIT, REPLACE, RW, NULL, 0)) return 32;
     if (map(section, SELF, left, 0, UNIT, REPLACE, RW, NULL, 0) != left) return 33;
@@ -107,7 +109,10 @@ static U lifecycle(void) {
     if (!unmap(SELF, right, PRESERVE)) return 45;
     if (map(section, SELF, right, 0, UNIT, REPLACE, 2, NULL, 0) != right) return 46;
     U old = 0, info[12];
-    if (VirtualProtect(right, UNIT, RW, &old)) return 47;
+    if (!VirtualProtect(right, UNIT, 2, &old) || old != 2) return 57;
+    if (!VirtualProtect(left, UNIT, RW, &old) || old != RW) return 58;
+    if (VirtualProtect(left, BOTH, RW, &old)) return 59;
+    if (VirtualProtect(right, UNIT, RW, &old) || GetLastError() != 5) return 47;
     if (VirtualQuery(right, info, sizeof info) != sizeof info || info[9] != 2) return 48;
     if (!unmap(SELF, right, PRESERVE)) return 49;
     if (map(section, SELF, right, 0, UNIT, REPLACE, RW, NULL, 0) != right) return 50;
@@ -127,6 +132,27 @@ static U lifecycle(void) {
     return 0;
 }
 
+static U ordinary_sections(void) {
+    const U large = 129 * 1024 * 1024;
+    U old = 0;
+    H h = CreateFileMappingW(SELF, NULL, RW, 0, large, NULL);
+    if (!h) return 60;
+    void *view = map(h, SELF, NULL, 0, large, 0, RW, NULL, 0);
+    if (!view || !CloseHandle(h)) return 61;
+    if (!VirtualProtect(view, large, RW, &old) || old != RW) return 62;
+    if (VirtualProtect(view, large, 2, &old) || GetLastError() != 5) return 63;
+    if (!unmap(SELF, view, 0)) return 64;
+
+    h = CreateFileMappingW(SELF, NULL, RW | 0x04000000, 0, BOTH, NULL); // SEC_RESERVE
+    if (!h) return 65;
+    view = map(h, SELF, NULL, 0, BOTH, 0, RW, NULL, 0);
+    if (!view || !CloseHandle(h)) return 66;
+    if (VirtualAlloc(view, UNIT, COMMIT, RW) != view) return 67;
+    if (VirtualProtect(view, BOTH, RW, &old) || GetLastError() != 5) return 68;
+    if (!VirtualProtect(view, UNIT, RW, &old) || old != RW) return 69;
+    return unmap(SELF, view, 0) ? 0 : 70;
+}
+
 void mainCRTStartup(void) {
     H kernel = GetModuleHandleA("kernel32.dll"), nt = LoadLibraryA("ntdll.dll");
     if (!kernel || !nt) ExitProcess(1);
@@ -140,5 +166,6 @@ void mainCRTStartup(void) {
     U missing = !alloc | (!from_app << 1) | (!nt_alloc << 2) | (!map << 3) | (!unmap << 4);
     if (missing) ExitProcess(64 + missing);
     U result = bounds();
-    ExitProcess(result ? result : lifecycle());
+    if (!result) result = lifecycle();
+    ExitProcess(result ? result : ordinary_sections());
 }

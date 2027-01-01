@@ -153,12 +153,26 @@ impl Pages {
             if core::mem::take(&mut self.fail_next_piece) {
                 return None;
             }
-            piece.try_reserve_exact(PIECE).ok()?;
+            // A small fixed view should pay only for its actual frame entries.
+            let length = PIECE.min(self.count - (index / PIECE) * PIECE);
+            piece.try_reserve_exact(length).ok()?;
             let committed = self.committed;
-            piece.resize_with(PIECE, || if committed { Page::Committed } else { Page::Reserved });
+            piece.resize_with(length, || if committed { Page::Committed } else { Page::Reserved });
         }
         piece.get_mut(index % PIECE)
     }
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_piece_lengths(count: usize) -> Option<(usize, usize)> {
+    let section = SharedPages::new(count as u64 * 4096)?;
+    let mut pages = section.pages.lock();
+    pages.entry(count.checked_sub(1)?)?;
+    pages.entry(0)?;
+    if pages.entry(count).is_some() {
+        return None;
+    }
+    Some((pages.pieces.first()?.len(), pages.pieces.last()?.len()))
 }
 
 pub(crate) struct SharedPages {
@@ -578,11 +592,22 @@ pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, protection: u32) -> Op
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let r = proc.reservations.iter_mut().find(|r| r.base <= start && end <= r.end)?;
-    if r.releasing || r.shared.is_some()
+    if r.releasing || start >= end
         || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi)
         || !matches!(protection, 1 | 2 | 4 | 0x10 | 0x20 | 0x40)
     {
         return None;
+    }
+    if let Some(view) = &r.shared {
+        // Section rights are fixed. An idempotent request still needs every
+        // page committed, including pages beyond a committed prefix.
+        if protection != r.initial {
+            return None;
+        }
+        let first = view.offset + ((start - r.base) / 4096) as usize;
+        let limit = view.offset + ((end - r.base) / 4096) as usize;
+        let pages = view.pages.pages.lock();
+        return (!pages.reserved(first) && pages.alike(first, limit) == limit).then_some(r.initial);
     }
     let (lo, hi) = r.committed.next(start)?;
     if lo > start || hi < end {

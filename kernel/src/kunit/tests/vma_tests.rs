@@ -415,6 +415,9 @@ fn test_pe32_window(ctx: &mut TestContext) {
 // A dummy address space tests only metadata. No committed pages are touched.
 fn test_placeholder_boundaries(ctx: &mut TestContext) {
     use vma::reservation as r;
+    ctx.expect_eq(r::test_piece_lengths(1), Some((1, 1)), "one page needs one slot");
+    ctx.expect_eq(r::test_piece_lengths(512), Some((512, 512)), "full piece");
+    ctx.expect_eq(r::test_piece_lengths(515), Some((512, 3)), "short final piece");
     let pd = PhysAddr::new(0xdead_3105_0000);
     vma::init_process(pd, 0x7000_0000);
     let whole = 3 * 4096;

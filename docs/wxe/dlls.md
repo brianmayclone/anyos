@@ -2403,7 +2403,10 @@ UnmapViewOfFile2 restores pagefile views. Both reject preservation on
 ordinary allocations or views.
 
 MapViewOfFile3 supports read or read/write pagefile replacements, with
-page-aligned offsets and addresses. File and image replacement, changing
+page-aligned offsets and addresses. Copy-on-write replacement returns
+ERROR_NOT_SUPPORTED. VirtualProtect accepts unchanged shared permissions
+only if the entire requested range is committed within one reservation.
+It reports the current protection. File and image replacement, changing
 protection of a shared reservation, large pages, NUMA requests and
 constrained top-down placement are unsupported. Ordinary views use the
 existing mapping checks. Extended allocation does not establish support

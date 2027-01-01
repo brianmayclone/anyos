@@ -535,6 +535,11 @@ pub(super) fn map_ex(regs: &SyscallRegs, wanted: u64, replace: bool) -> Option<u
         return None;
     }
     let wanted = (wanted != 0).then_some(wanted);
+    // A replacement uses shared pages and cannot provide a private CoW view.
+    if replace && mode == ViewMode::Copy {
+        write_user_u32(last_error_address(), 50);
+        return None;
+    }
     // Large read-only snapshots retain their existing writable-view limit.
     if mode == ViewMode::Copy && size > vfs::shm::MAX_SHM_BYTES {
         write_user_u32(last_error_address(), 8);
