@@ -856,6 +856,15 @@ static API u32 escape(void *adapter, void *e) {
 	return OK;
 }
 
+#ifndef _WIN32
+// Count before the next start clears the slot table.
+u32 gpusim_live_allocations(void) {
+	u32 count = 0;
+	for (int i = 0; i < 256; i++) count += allocations[i].used != 0;
+	return count;
+}
+#endif
+
 void gpusim_table(u64 *f) {
 #ifndef _WIN32
 	if (!vram) {

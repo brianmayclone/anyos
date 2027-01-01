@@ -888,3 +888,4 @@ this is not known.
 | `tests/drivers/nt/wddm_memory.rs`, `wddm_paging.rs`, `wddm_schedule.rs`, `wddm_work.rs`, `wddm_full.rs` | The parts of the engine, on the host |
 | `tests/drivers/nt/wddm_driver.rs` | The engine with the test driver `gpusim.c`, whose card exists only in memory, on the host |
 | `tests/drivers/nt/engine.py` | The same driver as a `.sys` file in a VM. The case `order` needs a kernel with the feature `display-engine-guest-test`, `second` does not |
+| `tests/drivers/nt/wddm_lifecycle.sh` | Linux x86-64 host check before a release. Four starts of the simulated adapter, eight frames each. Two program contexts queue work behind one fence. Check completion, every pixel after presentation and cleanup before each restart. One thread drives both queues. Compilation and execution share a 110 second timeout. |

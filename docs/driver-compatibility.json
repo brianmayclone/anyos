@@ -6817,6 +6817,34 @@
     "firmware": ""
   },
   {
+    "id": "graphics.wddm-model",
+    "name": "WDDM display driver model",
+    "category": "graphics",
+    "bus": "model",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "gpusim"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Two simulated programs share a display adapter. The host checks queued fills, fences, pixel readback and teardown across repeated starts (#3105). No hardware or vendor driver runs.",
+    "source": "drivers/nt/wddm/engine/mod.rs",
+    "evidence": [
+      "tests/drivers/nt/gpusim.c",
+      "tests/drivers/nt/wddm_driver.rs",
+      "tests/drivers/nt/wddm_lifecycle.rs",
+      "tests/drivers/nt/wddm_lifecycle.sh"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "graphics.wddm-executive",
     "name": "WDDM processor, registry, WMI, work item and IRP cancellation imports",
     "category": "graphics",

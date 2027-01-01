@@ -196,6 +196,7 @@ struct Program {
 }
 
 struct Test {
+    driver: Rc<Table>,
     engine: Engine<Computer>,
     programs: Vec<Program>,
     /// Of each allocation: its program, where it is seen and from which page on,
@@ -251,10 +252,10 @@ impl Test {
         // Small windows, so that most work needs several rounds. Two of them hold the
         // state of a context.
         let copy = if unsafe { gpusim_large } == 0 { 7 } else { 9 };
-        let engine = Engine::start(Computer { driver }, 1, copy * PAGE).unwrap();
+        let engine = Engine::start(Computer { driver: driver.clone() }, 1, copy * PAGE).unwrap();
         let card = engine.card();
         assert_eq!((card.segments.len(), card.levels.len(), card.mmu.address_bits), (2 + unsafe { gpusim_hidden } as usize, 3, 39));
-        let mut test = Self { engine, programs: Vec::new(), all: HashMap::new() };
+        let mut test = Self { driver, engine, programs: Vec::new(), all: HashMap::new() };
         (0..2).for_each(|_| test.add_program());
         test
     }
@@ -299,9 +300,13 @@ impl Test {
     }
 }
 
-/// The driver has only one card, so all of this runs in one test.
+// The simulated card and its driver table are process globals.
+static CARD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+mod wddm_lifecycle;
+
 #[test]
 fn programs_draw_through_a_driver() {
+    let _card = CARD_LOCK.lock().unwrap();
     contexts_for_one();
     for (large, shared, seen, hidden) in [(0, 0, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (1, 0, 1, 0), (0, 0, 1, 1), (0, 1, 0, 0)] {
         unsafe { (gpusim_large, gpusim_shared, gpusim_virtual, gpusim_hidden) = (large, shared, seen, hidden) };
