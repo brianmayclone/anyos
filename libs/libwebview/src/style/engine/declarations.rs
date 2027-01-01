@@ -63,36 +63,6 @@ fn apply_inset_side(
     }
 }
 
-fn inherit_width(style: &mut ComputedStyle, parent_style: Option<&ComputedStyle>) {
-    if let Some(parent) = parent_style {
-        style.width = parent.width;
-        style.width_pct = parent.width_pct;
-        set_rare!(style, mixed, width_calc, parent.mixed.width_calc);
-        style.width_max_content = parent.width_max_content;
-        style.width_min_content = parent.width_min_content;
-        style.width_fit_content = parent.width_fit_content;
-    } else {
-        style.width = Option::None;
-        style.width_pct = Option::None;
-        set_rare!(style, mixed, width_calc, Option::None);
-        style.width_max_content = false;
-        style.width_min_content = false;
-        style.width_fit_content = false;
-    }
-}
-
-fn inherit_height(style: &mut ComputedStyle, parent_style: Option<&ComputedStyle>) {
-    if let Some(parent) = parent_style {
-        style.height = parent.height;
-        style.height_pct = parent.height_pct;
-        set_rare!(style, mixed, height_calc, parent.mixed.height_calc);
-    } else {
-        style.height = Option::None;
-        style.height_pct = Option::None;
-        set_rare!(style, mixed, height_calc, Option::None);
-    }
-}
-
 /// Resolve a CSS length value to pixels.
 ///
 /// `CssValue::Length` stores fixed-point * 100: "16px" -> Length(1600, Px),
