@@ -12,6 +12,19 @@ pub struct Name {
     pub hidden: bool,
 }
 
+/// Formulas that wait for themselves are repeated until they hardly change any more.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Repeats {
+    pub most: u32,
+    /// Smaller changes end it
+    pub change: f64,
+}
+impl Default for Repeats {
+    fn default() -> Self {
+        Repeats { most: 100, change: 0.001 }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Workbook {
     pub(crate) sheets: Vec<Sheet>,
@@ -20,6 +33,10 @@ pub struct Workbook {
     pub names: Vec<Name>,
     /// Days are counted from 1904 instead of 1899
     pub from_1904: bool,
+    /// Circles of formulas are wanted. Their results stay as they were, see [`crate::sheet::Cell::is_old`]
+    pub repeats: Option<Repeats>,
+    /// Calculates with the numbers that are shown, not with their hidden digits
+    pub as_shown: bool,
     /// Place of the visible sheet
     pub active: usize,
     pub kept: Vec<Kept>,
@@ -47,6 +64,8 @@ impl Workbook {
             styles: Styles::default(),
             names: Vec::new(),
             from_1904: false,
+            repeats: None,
+            as_shown: false,
             active: 0,
             kept: Vec::new(),
             links: Links::default(),
@@ -118,6 +137,7 @@ impl Workbook {
     /// stay, except those that change with time. `everything` calculates all formulas, for
     /// files that have no results.
     pub fn loaded(&mut self, everything: bool) {
+        self.round_typed();
         self.link_all();
         if everything {
             self.calculate_all();

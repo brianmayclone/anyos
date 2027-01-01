@@ -181,9 +181,17 @@ pub(super) fn number() -> u32 {
     match (n >> 20) % 3 { 1 => id & !0xfe, 2 => id & !0xff, _ => id }
 }
 
-/// `across`: sets lie as other systems put them. `long`: half of the names
-/// need more than one sector wherever they are.
-fn round(seed: u64, variant: u64, across: bool, long: bool) -> Result<(), String> {
+#[derive(Clone, Copy, Debug)]
+enum Names {
+    Short,
+    RandomLong,
+    // The original #2444 search extended every second name without taking
+    // another random number. A random choice would also change the crash.
+    AlternatingLong,
+}
+
+/// `across` allows entry sets to span sectors as on volumes from other systems.
+fn round(seed: u64, variant: u64, across: bool, lengths: Names) -> Result<(), String> {
     super::order::ACROSS_SECTORS.store(across, AtomicOrdering::Relaxed);
     NUMBER.store(variant << 20, AtomicOrdering::Relaxed);
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -196,7 +204,11 @@ fn round(seed: u64, variant: u64, across: bool, long: bool) -> Result<(), String
     let mut fresh = |random: &mut Random, file: usize| {
         serial += 1;
         // Different lengths move entries across sector boundaries.
-        let more = if long && random.below(2) == 0 { 200 } else { 0 };
+        let more = match lengths {
+            Names::AlternatingLong if serial % 2 == 0 => 195,
+            Names::RandomLong if random.below(2) == 0 => 200,
+            _ => 0,
+        };
         (dirs[random.below(2)], format!("f{file}-{serial}{}", "x".repeat(more + random.below(40))))
     };
     for file in 0..FILES {
@@ -376,11 +388,31 @@ pub(crate) fn test(ctx: &mut TestContext) {
     // ANYOS_KUNIT_SEED extends the search without making every run longer.
     let first = option_env!("ANYOS_KUNIT_SEED").and_then(|s| s.parse().ok()).unwrap_or(1u64);
     let count = option_env!("ANYOS_KUNIT_ROUNDS").and_then(|s| s.parse().ok()).unwrap_or(1500u64);
-    // Some that failed before #2444.
-    for seed in (first..first + count).chain([5018, 6318, 7852, 10364, 10606, 18054]) {
-        let (across, long) = (seed % 4 < 2, seed % 2 == 0);
-        if let Err(e) = round(seed, seed / 4 + 1, across, long) {
-            crate::serial_println!("    hard links, seed {}, across {}, long {}: {}", seed, across, long, e);
+    let search = (first..first + count).chain([5018, 6318, 7852, 10364, 10606, 18054])
+        .map(|seed| {
+            let lengths = if seed % 2 == 0 { Names::RandomLong } else { Names::Short };
+            (seed, seed / 4 + 1, seed % 4 < 2, lengths)
+        });
+    // Replay the reported object numbers independently of the search range.
+    let short = [
+        (818, 2), (818, 5), (818, 8), (1762, 5285), (3047, 9139), (3047, 9140),
+        (4223, 12667), (4566, 13696), (4566, 13697), (4566, 9130), (4566, 9131),
+        (6498, 19493), (6498, 12994), (6498, 12995), (12801, 25600), (12801, 25601),
+        (15991, 31980), (15991, 31981),
+    ].into_iter().map(|(seed, variant)| (seed, variant, true, Names::Short));
+    let long = [
+        (1198, 2395), (3114, 6226), (3114, 6227), (6318, 12635), (13844, 27686),
+        (15119, 30236), (15119, 30237), (20959, 41916), (24752, 49502),
+        (24752, 49503), (29174, 58346),
+    ].into_iter().map(|(seed, variant)| (seed, variant, true, Names::AlternatingLong));
+    let aligned = [(3114, 6226), (3114, 6227), (29174, 58346)]
+        .into_iter().map(|(seed, variant)| (seed, variant, false, Names::AlternatingLong));
+    for (seed, variant, across, lengths) in short.chain(long).chain(aligned).chain(search) {
+        if let Err(e) = round(seed, variant, across, lengths) {
+            crate::serial_println!(
+                "    hard links, seed {}, variant {}, across {}, names {:?}: {}",
+                seed, variant, across, lengths, e
+            );
             failed += 1;
             if failed == 200 { break; }
         }

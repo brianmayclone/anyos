@@ -75,6 +75,9 @@ impl Owner {
         let manages = windows_setup::manages();
         let (owner, group) = match self {
             Self::Machine if writes && !manages => return false,
+            // Every user may read these. The driver in a worker of the graphics service looks
+            // up its settings for each device, also after the worker has given up its rights.
+            Self::Machine if !writes && crate::drivers::gpu::service::worker().is_some() => return true,
             Self::Machine if windows_setup::available() => (windows_setup::UID, windows_setup::GID),
             Self::Machine => (0, 0),
             Self::User(user) if user == uid => (uid, gid),

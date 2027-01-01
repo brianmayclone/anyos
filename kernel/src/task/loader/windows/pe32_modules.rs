@@ -130,6 +130,7 @@ pub(super) fn load(
     provider: bool,
     assemblies: &mut Vec<(String, String)>,
     pages: &mut u32,
+    missing: &mut Option<String>,
 ) -> Result<Vec<Module>, &'static str> {
     use crate::fs::{permissions, vfs};
     let mut result = Vec::new();
@@ -161,7 +162,12 @@ pub(super) fn load(
         });
         let file = match super::image::Library32::open(&local) {
             Ok(Some(file)) => file,
-            Ok(None) => continue,
+            Ok(None) => {
+                if !system(&name) && !super::startup::system(&name) {
+                    missing.get_or_insert(name);
+                }
+                continue;
+            }
             Err(()) => return Err("wxe: application DLL permission denied"),
         };
         if file.size > budget || result.len() + pending.len() > MAX_WXE_DLLS {

@@ -35,14 +35,14 @@ class Guest:
 
 
 class End(unittest.TestCase):
-    def run_it(self, text, restarts=0, clean=True):
+    def run_it(self, text, restarts=0, clean=True, monitor=False):
         def stop(guest, turn):
             guest.stops.append(turn)
             if clean:
                 guest.add(STOPPED)
             return clean, "stopped" if clean else "NOT STOPPED"
 
-        args = types.SimpleNamespace(restarts=restarts, stay=0, work=False)
+        args = types.SimpleNamespace(restarts=restarts, stay=0, work=False, monitor=monitor)
         with tempfile.TemporaryDirectory() as folder:
             guest = Guest(folder, text)
             return card.restarts(guest, args, time.monotonic() + .5, stop, .5), guest.stops
@@ -71,6 +71,12 @@ class End(unittest.TestCase):
     def test_a_right_run_is_stopped_once(self):
         said, stops = self.run_it(STARTED + card.DRAWN)
         self.assertEqual((said[-1], stops), ("RESTART PASS", [1]))
+
+    def test_failed_monitor_handover_still_stops_the_driver(self):
+        text = STARTED + card.DRAWN + b"\nNT display: no test picture, refused\n"
+        said, stops = self.run_it(text, monitor=True)
+        self.assertEqual(stops, [1])
+        self.assertNotIn("RESTART PASS", said)
 
     def test_a_failed_stop_is_not_tried_again(self):
         said, stops = self.run_it(STARTED + card.DRAWN, clean=False)

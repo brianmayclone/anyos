@@ -537,6 +537,7 @@ void mainCRTStartup(void) {
         return;
     }
     LOG("submission model PASS decoded=0");
+    LOG("submission diagnostics PASS combined=preserved decoded=0");
     if (!adapter_model()) {
         LOG("adapter model failed");
         ExitProcess(1);

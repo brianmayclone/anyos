@@ -197,6 +197,8 @@ dependencies = [
  "libanyui_client",
  "libcsv",
  "libfont_client",
+ "libimage_client",
+ "libnumbers",
  "libnumfmt",
  "libods",
  "libole",
@@ -1972,6 +1974,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libfiles",
  "libgpu",
  "libini_client",
  "libpixel",
@@ -2547,6 +2550,18 @@ version = "0.1.0"
 dependencies = [
  "libtls",
  "snow",
+]
+
+[[package]]
+name = "libnumbers"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libiwork",
+ "libopc",
+ "libsheet",
+ "libxlsx",
+ "libzip",
 ]
 
 [[package]]

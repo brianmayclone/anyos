@@ -1,9 +1,9 @@
 //! `workbook.xml`: which sheets there are, names, and the order of reading.
-use super::{colour::Palette, sheet::{self, keep, Common}, strings, styles, tag::{flag, number}, text, NAMES};
+use super::{colour::Palette, sheet::{self, keep, Common}, strings, styles, tag::{finite, flag, number}, text, NAMES};
 use crate::{own, FORMAT};
 use alloc::{borrow::ToOwned, collections::BTreeSet, format, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader}, Copies, Error, Limits, Package};
-use libsheet::{formula, sheet::Kept, workbook::Name, Area, Grammar, Loss, SheetId, Workbook};
+use libsheet::{formula, sheet::Kept, workbook::{Name, Repeats}, Area, Grammar, Loss, SheetId, Workbook};
 
 /// A workbook from a file.
 #[derive(Debug)]
@@ -51,7 +51,9 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     if styles.simplified {
         losses.push(Loss { key: "style", sheet: None });
     }
-    let mut common = Common { package: &package, strings, styles, losses, cells: 0, copies: Copies::default(), no_results: false };
+    let mut common = Common { package: &package, strings, styles, losses, cells: 0, copies: Copies::default(), no_results: false, files: Default::default(), pivots: Default::default() };
+    // Their buttons need the pivot tables of the file
+    common.pivots.locked = links.iter().any(|link| matches!(link.kind.as_str(), "slicerCache" | "timelineCache"));
 
     // All sheets first: formulas can only name those that exist.
     let mut sheets = Vec::new();
@@ -71,6 +73,14 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
         match part {
             Some(part) => sheet::read(&mut book, *id, part, &mut common)?,
             None => common.lose("sheet", *id),
+        }
+    }
+    if let Some(at) = book.kept.iter().position(|k| k.name == "pivotCaches").filter(|_| !common.pivots.own.is_empty()) {
+        let gone = |id: &str| links.iter().any(|l| l.id == id && common.pivots.own.contains(&l.target) && !common.pivots.others.contains(&l.target));
+        let xml = core::str::from_utf8(&book.kept[at].data).unwrap_or("");
+        match super::pivot::others(xml, &gone)? {
+            Some(xml) => book.kept[at] = keep("pivotCaches", &xml),
+            None => drop(book.kept.remove(at)),
         }
     }
     let (losses, no_results) = (common.losses, common.no_results);
@@ -101,6 +111,14 @@ fn outline(xml: &str, book: &mut Workbook) -> Result<(Vec<Entry>, Vec<Defined>),
                 book.from_1904 = flag(&tag, "date1904", false);
                 if let Some(name) = tag.attr("", "codeName") {
                     book.kept.push(keep(own::CODE_NAME, name));
+                }
+            }
+            ("x", "calcPr") => {
+                book.as_shown = !flag(&tag, "fullPrecision", true);
+                if flag(&tag, "iterate", false) {
+                    let usual = Repeats::default();
+                    let change = finite(&tag, "iterateDelta").filter(|c| *c >= 0.0).unwrap_or(usual.change);
+                    book.repeats = Some(Repeats { most: number(&tag, "iterateCount").unwrap_or(usual.most), change });
                 }
             }
             ("x", "workbookView") if sheets.is_empty() => book.active = number(&tag, "activeTab").unwrap_or(0),

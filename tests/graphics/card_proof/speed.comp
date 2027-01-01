@@ -1,0 +1,14 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// 64 independent steps of one chain each round, so the compiler cannot shorten it.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform K { uint rounds; } k;
+layout(set = 0, binding = 0) buffer Out { float told[]; };
+void main() {
+    vec4 a = vec4(gl_GlobalInvocationID.xyzx) * 1e-6 + 0.5;
+    const vec4 b = vec4(0.999, 0.998, 0.997, 0.996);
+    for (uint i = 0; i < k.rounds; i++) {
+        a = fma(a, b, b.wzyx * 1e-3); a = fma(a, b.yzwx, b * 1e-3); a = fma(a, b.zwxy, b * 1e-3); a = fma(a, b.wxyz, b * 1e-3);
+    }
+    told[gl_GlobalInvocationID.x & 1023] = dot(a, vec4(1));
+}

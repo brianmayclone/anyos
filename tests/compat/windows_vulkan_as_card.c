@@ -5,7 +5,11 @@
 //   CC -shared -I VULKAN_HEADERS -o driver.dll windows_vulkan_as_card.c
 // With -DLATE_LIBRARY it reads and loads later.dll beside it for each device with extensions,
 // as NVIDIA's driver does with nvcuda64.dll. By then the worker of the service is locked in.
+// With -DREFUSES='"NAME"' it makes no device that asks for this extension, for device-parts.exe.
 // With -DCARD_MEMORY it also uses the card itself, see windows_vulkan_card_memory.h.
+// With -DAT_SLOT=n -DAS_VENDOR=v -DAS_DEVICE=d it is the card in slot n of bus 0 with these numbers.
+// The desktop only takes a card that it finds again in the computer.
+// With -DCARD_KINDS it has the kinds of memory of a large card, see windows_vulkan_card_kinds.h.
 #define VK_NO_PROTOTYPES
 #include <windows.h>
 #include <stdbool.h>
@@ -16,14 +20,62 @@
 static PFN_vkGetInstanceProcAddr real;
 static PFN_vkGetPhysicalDeviceProperties properties;
 static PFN_vkGetPhysicalDeviceProperties2 properties2;
+static void disguise(VkPhysicalDeviceProperties *p) {
+    p->deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+#ifdef AT_SLOT
+    p->vendorID = AS_VENDOR;
+    p->deviceID = AS_DEVICE;
+#endif
+}
 static VKAPI_ATTR void VKAPI_CALL as_card(VkPhysicalDevice device, VkPhysicalDeviceProperties *p) {
     properties(device, p);
-    p->deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    disguise(p);
 }
 static VKAPI_ATTR void VKAPI_CALL as_card2(VkPhysicalDevice device, VkPhysicalDeviceProperties2 *p) {
     properties2(device, p);
-    p->properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    disguise(&p->properties);
+#ifdef AT_SLOT
+    for (VkBaseOutStructure *more = p->pNext; more; more = more->pNext) {
+        if (more->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT) continue;
+        VkPhysicalDevicePCIBusInfoPropertiesEXT *pci = (void *)more;
+        pci->pciDomain = pci->pciBus = pci->pciFunction = 0;
+        pci->pciDevice = AT_SLOT;
+    }
+#endif
 }
+
+#ifdef AT_SLOT
+static PFN_vkEnumerateDeviceExtensionProperties extensions;
+static VKAPI_ATTR VkResult VKAPI_CALL with_place(VkPhysicalDevice card, const char *layer, uint32_t *count, VkExtensionProperties *out) {
+    if (layer) return extensions(card, layer, count, out);
+    const uint32_t room = *count;
+    if (out && !room) return VK_INCOMPLETE;
+    if (out) *count = room - 1;
+    VkResult result = extensions(card, layer, count, out);
+    if (result < 0) return result;
+    if (out) {
+        memset(&out[*count], 0, sizeof *out);
+        strcpy(out[*count].extensionName, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME);
+        out[*count].specVersion = VK_EXT_PCI_BUS_INFO_SPEC_VERSION;
+    }
+    ++*count;
+    return result;
+}
+// The processor does not know the extension.
+static PFN_vkCreateDevice create_plain;
+static VKAPI_ATTR VkResult VKAPI_CALL create_without_place(VkPhysicalDevice card, const VkDeviceCreateInfo *info,
+                                                           const VkAllocationCallbacks *memory, VkDevice *device) {
+    const char *names[512];
+    VkDeviceCreateInfo less = *info;
+    if (info->enabledExtensionCount > 512) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    less.enabledExtensionCount = 0;
+    less.ppEnabledExtensionNames = names;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; ++i)
+        if (strcmp(info->ppEnabledExtensionNames[i], VK_EXT_PCI_BUS_INFO_EXTENSION_NAME))
+            names[less.enabledExtensionCount++] = info->ppEnabledExtensionNames[i];
+    return create_plain(card, &less, memory, device);
+}
+#endif
 
 #ifdef LATE_LIBRARY
 static char later[MAX_PATH];
@@ -57,6 +109,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL create_with_library(VkPhysicalDevice card,
 }
 #endif
 
+#ifdef REFUSES
+static PFN_vkCreateDevice create_any;
+static VKAPI_ATTR VkResult VKAPI_CALL create_without(VkPhysicalDevice card, const VkDeviceCreateInfo *info,
+                                                     const VkAllocationCallbacks *memory, VkDevice *device) {
+    for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
+        if (!strcmp(info->ppEnabledExtensionNames[i], REFUSES)) return VK_ERROR_INITIALIZATION_FAILED;
+    return create_any(card, info, memory, device);
+}
+#endif
+
 #ifdef CARD_MEMORY
 #include "windows_vulkan_card_memory.h"
 static PFN_vkGetDeviceProcAddr of_device;
@@ -72,9 +134,21 @@ static BOOL CALLBACK open_once(INIT_ONCE *once, void *unused, void **also) {
 }
 #endif
 
+#ifdef CARD_KINDS
+#include "windows_vulkan_card_kinds.h"
+#endif
+
 __declspec(dllexport) PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name) {
     PFN_vkVoidFunction found = real(instance, name);
     if (!found) return found;
+#ifdef CARD_KINDS
+    if (!strcmp(name, "vkGetDeviceProcAddr")) {
+        device_function = (PFN_vkGetDeviceProcAddr)found;
+        return (PFN_vkVoidFunction)device_function_of_kinds;
+    }
+    PFN_vkVoidFunction front = kinds_for(name, found);
+    if (front != found) return front;
+#endif
 #ifdef CARD_MEMORY
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
     if (!InitOnceExecuteOnce(&once, open_once, NULL, NULL)) return NULL;
@@ -87,10 +161,29 @@ __declspec(dllexport) PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(Vk
         return (PFN_vkVoidFunction)allocate_on_card;
     }
 #endif
+#ifdef AT_SLOT
+    if (!strcmp(name, "vkEnumerateDeviceExtensionProperties")) {
+        extensions = (PFN_vkEnumerateDeviceExtensionProperties)found;
+        return (PFN_vkVoidFunction)with_place;
+    }
+    if (!strcmp(name, "vkCreateDevice")) {
+        create_plain = (PFN_vkCreateDevice)found;
+        found = (PFN_vkVoidFunction)create_without_place;
+#ifndef LATE_LIBRARY
+        return found;
+#endif
+    }
+#endif
 #ifdef LATE_LIBRARY
     if (!strcmp(name, "vkCreateDevice")) {
         create_device = (PFN_vkCreateDevice)found;
         return (PFN_vkVoidFunction)create_with_library;
+    }
+#endif
+#ifdef REFUSES
+    if (!strcmp(name, "vkCreateDevice")) {
+        create_any = (PFN_vkCreateDevice)found;
+        return (PFN_vkVoidFunction)create_without;
     }
 #endif
     if (!strcmp(name, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)vk_icdGetInstanceProcAddr;

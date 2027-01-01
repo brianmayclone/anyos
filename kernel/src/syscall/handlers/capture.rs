@@ -48,6 +48,25 @@ struct Capture {
     broker: Option<Identity>,
     next_id: u32,
     requests: [Option<Request>; 4],
+    /// Threads that have read a USB microphone or camera and have not ended. An
+    /// older one may still be in a call when its place is given to another.
+    openers: [u32; 8],
+}
+
+impl Capture {
+    fn opens(&mut self, tid: u32) {
+        if !self.openers.contains(&tid) {
+            // The oldest one is in front. If there is no free place, it is
+            // forgotten, and the next program that opens its device switches it off.
+            let free = self.openers.iter().position(|t| *t == 0).unwrap_or(0);
+            self.openers[free..].rotate_left(1);
+            self.openers[7] = tid;
+        }
+    }
+
+    fn opener_ended(&mut self, tid: u32) {
+        self.openers.iter_mut().filter(|t| **t == tid).for_each(|t| *t = 0);
+    }
 }
 
 const MICROPHONE: usize = 0;
@@ -149,6 +168,7 @@ static STATE: Spinlock<Capture> = Spinlock::new(Capture {
     broker: None,
     next_id: 0,
     requests: [None, None, None, None],
+    openers: [0; 8],
 });
 
 pub(crate) fn logout() {
@@ -156,16 +176,28 @@ pub(crate) fn logout() {
 }
 
 pub(crate) fn exit(tid: u32) {
+    if revoke_all(tid) && scheduler::has_ended(tid) {
+        // During a call the thread itself has the stream, and not its request.
+        // It is called again for a thread that still has to leave its processor.
+        crate::drivers::usb::xhci::left(tid);
+        lock().opener_ended(tid);
+    }
+}
+
+/// Whether the thread may have left a USB device switched on
+fn revoke_all(tid: u32) -> bool {
     let mut state = lock();
+    let opener = state.openers.contains(&tid);
     if state.broker.is_some_and(|b| b.tid == tid) {
         state.reset();
-        return;
+        return opener;
     }
     for place in PLACES {
         if state.requests[place].as_ref().is_some_and(|r| r.owner.tid == tid) {
             state.revoke(place);
         }
     }
+    opener
 }
 
 pub(crate) fn control(cmd: u32, arg: u64, value: u32) -> u32 {
@@ -323,6 +355,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 let buf = &mut sound.0;
                 let id = r.id;
                 let existing = r.recording.take();
+                state.opens(caller.tid);
                 drop(state);
                 // No USB waits under the grant lock. Re-check the grant
                 // before queueing work and before delivering any samples.
@@ -430,6 +463,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             }
             let id = r.id;
             let existing = r.stream.take();
+            state.opens(caller.tid);
             // The grant lock never spans USB waits, allocation, or a copy
             // into userspace. A grant can disappear while a transfer runs.
             drop(state);
@@ -552,4 +586,11 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(left.iter().all(|&b| b == 0), "and what was read is overwritten");
     let n = read_unlocked(grant(), ID, owner, 0, |_| None);
     ctx.expect_true(n.is_none() && !current(ID, owner), "a device that fails ends the grant");
+    let mut all = Capture { session: 0, broker: None, next_id: 0, requests: [None, None, None, None], openers: [0; 8] };
+    [5, 6, 5].into_iter().for_each(|tid| all.opens(tid));
+    ctx.expect_true(all.openers.ends_with(&[0, 5, 6]), "a second program does not hide the first that opened a device");
+    all.opener_ended(5);
+    ctx.expect_true(!all.openers.contains(&5) && all.openers.contains(&6), "an ended one is forgotten, the other is not");
+    (10..18).for_each(|tid| all.opens(tid));
+    ctx.expect_true(all.openers == [10, 11, 12, 13, 14, 15, 16, 17], "the latest ones stay");
 }

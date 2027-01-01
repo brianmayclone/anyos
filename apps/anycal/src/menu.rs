@@ -1,7 +1,7 @@
 //! The menus, their numbers and their keys.
 use crate::{app, charts, commands, ui};
 use alloc::{string::String, vec::Vec};
-use anyos_std::i18n::t;
+use anyos_std::i18n::{t, tf};
 use ui::{MenuBarBuilder, MENU_FLAG_CHECKED, MENU_FLAG_DISABLED};
 
 pub const NEW: u32 = 1;
@@ -35,6 +35,7 @@ pub const HIDE_ROWS: u32 = 38;
 pub const HIDE_COLUMNS: u32 = 39;
 pub const SHOW_HIDDEN: u32 = 40;
 pub const CLEAR_LOOKS: u32 = 41;
+pub const RULES: u32 = 42;
 pub const SORT_UP: u32 = 50;
 pub const SORT_DOWN: u32 = 51;
 pub const INSPECTOR: u32 = 60;
@@ -48,12 +49,21 @@ pub const FIND: u32 = 18;
 pub const GRID: u32 = 65;
 pub const FIT_PAGE: u32 = 7;
 pub const PRINT: u32 = 6;
+pub const PICTURE: u32 = 69;
+pub const PIVOT: u32 = 67;
+pub const REFRESH: u32 = 68;
 /// The first of [`charts::KINDS`]
 pub const CHART: u32 = 70;
 
 /// The names of the keys in the language of the user.
 fn keys(combination: &str) -> String {
     combination.split('+').map(t).collect::<Vec<_>>().join("+")
+}
+
+/// In other languages the kinds are short, such as "Lines", which says too little here.
+fn chart(kind: &str) -> String {
+    let name = t(kind);
+    if name == kind { name.into() } else { tf("{}: {}", &[&t("Chart"), &name]) }
 }
 
 pub fn build() -> MenuBarBuilder {
@@ -102,9 +112,13 @@ pub fn build() -> MenuBarBuilder {
         .separator()
         .item(ADD_SHEET, t("New Sheet"), 0)
         .end_menu()
-        .menu(t("Chart"));
-    let bar = charts::KINDS.iter().enumerate().fold(bar, |bar, (n, kind)| bar.item(CHART + n as u32, t(kind.1), 0));
-    bar.end_menu()
+        .menu(t("Insert"));
+    let bar = charts::KINDS.iter().enumerate().fold(bar, |bar, (n, kind)| bar.item(CHART + n as u32, &chart(kind.1), 0));
+    bar.separator()
+        .item(PICTURE, t("Picture…"), 0)
+        .item(PIVOT, t("Pivot Table..."), 0)
+        .item(REFRESH, t("Update Pivot Tables"), 0)
+        .end_menu()
         .menu(t("Format"))
         .item_with_keys(BOLD, t("Bold"), &keys("Ctrl+B"), 0)
         .item_with_keys(ITALIC, t("Italic"), &keys("Ctrl+I"), 0)
@@ -115,6 +129,7 @@ pub fn build() -> MenuBarBuilder {
         .item(MERGE, t("Merge Cells"), 0)
         .item(SPLIT, t("Split Cells"), 0)
         .separator()
+        .item(RULES, t("Colors by Value..."), 0)
         .item(CLEAR_LOOKS, t("Clear formatting"), 0)
         .end_menu()
         .menu(t("View"))
@@ -133,7 +148,11 @@ pub fn refresh() {
     let style = a.style();
     let on = |on: bool, flag: u32| if on { flag } else { 0 };
     let checked = |yes: bool| on(yes, MENU_FLAG_CHECKED);
+    let embedded = on(a.file.embedded.is_some(), MENU_FLAG_DISABLED);
     for (id, flags) in [
+        (NEW, embedded),
+        (OPEN, embedded),
+        (SAVE_AS, embedded),
         (UNDO, on(!a.doc.can_undo(), MENU_FLAG_DISABLED)),
         (REDO, on(!a.doc.can_redo(), MENU_FLAG_DISABLED)),
         (BOLD, checked(style.font.bold)),

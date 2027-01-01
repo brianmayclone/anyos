@@ -194,6 +194,9 @@ impl ExFatFs {
             self.link_barrier()?;
             source = self.place(old_parent, old_name)?;
         }
+        if self.store_valid(old_parent, old_name, &source.found)? {
+            source = self.place(old_parent, old_name)?;
+        }
         *first = source.found.first_cluster;
         if self.settle_rename(*first)? {
             source = self.place(old_parent, old_name)?;

@@ -97,7 +97,10 @@ impl Model {
     /// release. The first look after a start finds it still at work.
     fn owned(&mut self, port: u16, written: u8) -> Option<u8> {
         let me = std::thread::current().id();
-        if *self.owner.get_or_insert(me) != me {
+        // Only its status claims it. The notice of a device (16) is read without a claim, and
+        // nobody would release one.
+        let owner = if port == 0x1010 { self.owner.unwrap_or(me) } else { *self.owner.get_or_insert(me) };
+        if owner != me {
             CLASHES.fetch_add(1, SeqCst);
         }
         if port == 0x1000 && written & 0x40 != 0 {

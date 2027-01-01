@@ -36,7 +36,7 @@ impl Movers {
             alert: c.farm.alert,
         };
         let clock = (now % 628_318) as f32 * 0.001 + (c.id % 997) as f32 * 1.7;
-        let walking = (1.0 - c.still * 5.0).clamp(0.0, 1.0);
+        let walking = self.footing.swing(super::footing::Walker::Creature(c.id), c.stride, now);
         let wet = if self.sky.falls { 1.0 } else { 0.0 };
         let wind = dot(turn.0[0], [self.wind[0], 0.0, self.wind[1]]);
         // Stride is cumulative horizontal travel. Never rescale the whole

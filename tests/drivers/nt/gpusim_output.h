@@ -16,6 +16,10 @@ static const u32 sizes[][2] = {{160, 100}, {320, 200}};
 _Static_assert(2 * ((320 * 4 * 200 + PAGE - 1) / PAGE) <= SHOWN, "the largest picture fits twice");
 static struct { u64 allocation, address; u32 width, height, lit; } out;
 
+static int first_pixel(u8 *target) {
+	return out.lit && out.address < VRAM && target == vram + out.address;
+}
+
 static API u32 child_relations(void *device, u8 *list, u32 bytes) {
 	if (bytes < 2 * 28) return INVALID;
 	AT(u32, list, 0) = 1;       // a video output
@@ -147,6 +151,12 @@ static API u32 detect(void *device, u32 *what) {
 	u32 kind = *what >> 24 & 15;
 	if (kind == 3 || kind == 4) { detects = kind == 3; return OK; }
 	if (kind != 2 || !detects) return INVALID;
+	// These cases test discovery by child_status alone. An independent
+	// monitor report would supply output 7 even after a failed query.
+	if (fault == 'a' || fault == 'e' || fault == 'o' || fault == 'u') {
+		reported = 1;
+		return OK;
+	}
 	reported = 0;
 	return CB(give1_t, 40)(AT(u64, interface, 8));
 }

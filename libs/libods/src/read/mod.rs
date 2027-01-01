@@ -3,6 +3,7 @@ mod cells;
 mod chart;
 mod condition;
 mod extras;
+pub mod pivot;
 mod settings;
 mod styles;
 mod text;

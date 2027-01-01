@@ -92,3 +92,28 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     print("VIDEO ICD panic\n");
     exit(101)
 }
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn QueryPerformanceCounter(ticks: *mut u64) -> i32;
+    fn QueryPerformanceFrequency(hz: *mut u64) -> i32;
+}
+
+pub fn counter() -> crate::Result<u64> {
+    let mut ticks = 0;
+    if unsafe { QueryPerformanceCounter(&mut ticks) } == 0 {
+        return Err("performance counter unavailable");
+    }
+    Ok(ticks)
+}
+
+pub fn fps_milli(frames: u64, ticks: u64) -> crate::Result<u64> {
+    let mut hz = 0;
+    if unsafe { QueryPerformanceFrequency(&mut hz) } == 0 || hz == 0 {
+        return Err("performance frequency unavailable");
+    }
+    hz.checked_mul(frames)
+        .and_then(|n| n.checked_mul(1000))
+        .and_then(|n| n.checked_div(ticks))
+        .ok_or("invalid timing interval")
+}

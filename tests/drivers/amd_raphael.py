@@ -23,6 +23,7 @@ import time
 import amd_raphael_show as show
 import amd_tables
 from amd_raphael_copy import Copies
+from amd_raphael_draw import Drawing
 from amd_raphael_monitor import Plugged
 from amd_raphael_parts import COMMAND, READY, RUNNING, SHOW_ANSWERED, SHOW_MAIL, Parts
 from dead_card import Card
@@ -66,7 +67,8 @@ SECURE_SYSTEM = 0x16091
 # of its memory in that of the computer, is made up: 32 GiB.
 MMMC_FB_OFFSET, MMMC_FB_BASE, MMMC_FB_TOP = 0x1A8D7, 0x1A8EC, 0x1A8ED
 HDP_NONSURFACE_BASE = 0xF60  # the same place once more, in steps of 256 bytes
-SEEN = {HDP_NONSURFACE_BASE: 0xF4000000, 0xD35: 0x311C13C0, SECURE_SYSTEM: 0x7C0B01, 0xE20: 3, MMMC_FB_OFFSET: 0x800, MMMC_FB_BASE: 0xF400,
+IH_STATUS = 0x1162
+SEEN = {IH_STATUS: 7, HDP_NONSURFACE_BASE: 0xF4000000, 0xD35: 0x311C13C0, SECURE_SYSTEM: 0x7C0B01, 0xE20: 3, MMMC_FB_OFFSET: 0x800, MMMC_FB_BASE: 0xF400,
         MMMC_FB_TOP: 0xF47F}
 # The processor for the clocks: a number of a question goes to MAIL, then ANSWERED is one and RESULT has the answer.
 SEEN_FAR = {0x3B30208: 0x9000B, RUNNING: 1}
@@ -74,7 +76,7 @@ MAIL, ANSWERED, RESULT, VERSION = 0x3B10508, 0x58984 // 4, 0x58988 // 4, 0x62540
 FAR_INDEX, FAR_DATA = 0x14, 0x15  # registers of other parts by their address
 
 
-class Raphael(Parts, Copies, Card):
+class Raphael(Parts, Copies, Drawing, Card):
     def __init__(self, trace=None, watch=False):
         super().__init__(0x1002, 0x13C0, 0)
         self.ranges, self.trace, self.watch = RANGES, trace, watch
@@ -103,6 +105,7 @@ class Raphael(Parts, Copies, Card):
         self.far = dict(SEEN_FAR)
         self.ram, self.irq, self.plugged = [], None, None
         self.add_engine()
+        self.add_queues()
 
     def read(self, at):
         self.counts[at] += 1
@@ -143,6 +146,7 @@ class Raphael(Parts, Copies, Card):
         self.v[at] = value
         self.written(at, value)
         self.copy_written(at, value)
+        self.queue_written(at, value)
         show.written(self, at, value)
         if self.plugged:
             self.plugged.written(at, value)
@@ -195,6 +199,7 @@ class Raphael(Parts, Copies, Card):
             if command == WRITE:
                 self.note("bell", at // 4, int.from_bytes(data[:4], "little"))
                 self.copy_bell(at, int.from_bytes(data, "little"))
+                self.queue_bell(at, int.from_bytes(data, "little"))
             return body[:16] + (bytes(size) if command == READ else b"")
         return super().message(command, body, fds)
 
@@ -225,14 +230,16 @@ def main():
         card.plugged = Plugged(card, args.monitor)
     connection = listener.accept()[0]
     try:
-        while not select.select([connection], [], [])[0] or answer(connection, card):
-            pass
+        # A queue that waits looks again after a moment.
+        while not select.select([connection], [], [], 0.002 if card.waiting() else None)[0] or answer(connection, card):
+            if card.waiting():
+                card.go_on()
     except (EOFError, ConnectionError):
         pass
     if args.trace:
         args.trace.close()
     if card.engine:
-        print(card.engine.report(), f"{card.sent} interrupts", sep="\n")
+        print(card.engine.report(), card.queues_report(), f"{card.sent} interrupts", sep="\n")
     print("most read:", ", ".join(f"{at:x} ({n})" for at, n in card.counts.most_common(16)))
 
 

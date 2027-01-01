@@ -7,7 +7,7 @@ use crate::rootfs::file_size;
 
 const BLENDER: &str = "/usr/bin/blender";
 
-fn ready(config: &LxeConfig) -> bool {
+pub(super) fn ready(config: &LxeConfig) -> bool {
     [
         BLENDER,
         "/usr/bin/env",

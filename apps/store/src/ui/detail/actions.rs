@@ -140,7 +140,8 @@ pub(super) fn secondary(
     let open = status == PkgStatus::Updatable && launch && !pkg.unavailable();
     let remove = state.install.is_none()
         && if let Some(entry) = &pkg.linux {
-            ready && pkg.present && lxe::removable(&liblxecore::config::LxeConfig::load(), entry)
+            ready && (pkg.present || state.partial.contains(&entry.id))
+                && lxe::removable(&liblxecore::config::LxeConfig::load(), entry)
         } else if let Some(product) = &pkg.product {
             pkg.present && state.inventory.can_remove(product)
         } else if pkg.android.is_some() || pkg.mac.is_some() {

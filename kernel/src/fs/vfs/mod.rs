@@ -428,6 +428,8 @@ fn mark_detached_exfat_commit_clean(
             && file.parent_cluster == commit.parent_cluster
             && file.inode == commit.inode
             && file.size == commit.size
+            // A write since then may have made more of the file valid.
+            && !commit.driver.valid_pending(commit.inode)
         {
             file.entry_dirty = false;
             file.touched = false;
@@ -1155,6 +1157,8 @@ struct DetachedWrite {
     old_size: u64,
     position: u64,
     reserved: usize,
+    /// All of this range was written before, see `exfat::valid`.
+    written: bool,
     path: String,
     parent_cluster: u32,
     seek_hint: Option<(u64, u32)>,
@@ -1162,6 +1166,8 @@ struct DetachedWrite {
 }
 
 struct DetachedExFatWriteResult {
+    /// The directory entry must follow even if the size stays the same.
+    entry_changed: bool,
     new_cluster: u32,
     new_size: u64,
     hint_offset: u64,
@@ -3935,22 +3941,12 @@ fn prepare_detached_write(
         old_size: size,
         position,
         reserved: len,
+        written: true,
         path,
         parent_cluster,
         seek_hint,
         sync_write,
     }))
-}
-
-impl DetachedWrite {
-    /// Whole sectors within the file keep its size and clusters, so that
-    /// several of these writes can go on at once.
-    fn overwrites(&self) -> bool {
-        matches!(self.backend, DetachedWriteBackend::ExFat(_))
-            && self.position % 512 == 0
-            && self.reserved % 512 == 0
-            && self.reserved as u64 <= self.old_size.saturating_sub(self.position)
-    }
 }
 
 /// Write to a file that was removed after the write began. Its content goes on
@@ -3969,7 +3965,7 @@ fn write_removed(slot: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Resul
 /// Everything from reading the size to publishing the new one is one step.
 fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend: bool) -> Result<DetachedWritten, FsError> {
     let mut gate = extent::gate_of(slot)?;
-    let plan = match prepare_detached_write(slot, buf.len(), offset, extend)? {
+    let mut plan = match prepare_detached_write(slot, buf.len(), offset, extend)? {
         DetachedWritePrep::Empty => return Ok(DetachedWritten::Bytes(0)),
         DetachedWritePrep::Unsupported => return Ok(DetachedWritten::Unsupported),
         DetachedWritePrep::Peer(peer) => return Ok(DetachedWritten::Peer(peer)),
@@ -3979,6 +3975,7 @@ fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend:
         }
         DetachedWritePrep::Ready(plan) => plan,
     };
+    plan.look_up_written();
     let mut place = None;
     if let Some(held) = &gate {
         versions::inside::before_write(slot, &plan, held);
@@ -4034,13 +4031,16 @@ fn execute_detached_write(
                 driver.lock_inner().invalidate_overwrite(&write_plan);
                 result?;
                 return Ok(DetachedWriteResult::ExFat(DetachedExFatWriteResult {
+                    entry_changed: false,
                     new_cluster: plan.old_inode,
                     new_size: plan.old_size,
                     hint_offset: write_plan.hint_offset,
                     hint_cluster: write_plan.hint_cluster,
                 }));
             }
+            driver.fill_before_write(plan.old_inode, plan.old_size, plan.position)?;
             let mut exfat = driver.lock_inner();
+            let entry_changed = exfat.is_partly_valid(plan.old_inode);
             let (new_cluster, new_size, hint_offset, hint_cluster) = exfat.write_file_with_hint(
                 plan.old_inode,
                 plan.position,
@@ -4049,6 +4049,7 @@ fn execute_detached_write(
                 plan.seek_hint,
             )?;
             Ok(DetachedWriteResult::ExFat(DetachedExFatWriteResult {
+                entry_changed,
                 new_cluster,
                 new_size,
                 hint_offset,
@@ -4127,7 +4128,7 @@ fn finish_detached_exfat_write(
     file.size = result.new_size;
     file.seek_cache_offset = result.hint_offset;
     file.seek_cache_cluster = result.hint_cluster;
-    if result.new_cluster != plan.old_inode || result.new_size != plan.old_size {
+    if result.entry_changed || result.new_cluster != plan.old_inode || result.new_size != plan.old_size {
         file.entry_dirty = true;
         extent::publish(state, slot_id as usize, plan.old_inode);
     } else {
@@ -4194,7 +4195,9 @@ fn execute_exfat_append_flush(
 ) -> Result<DetachedExFatWriteResult, FsError> {
     match &pending.backend {
         DetachedWriteBackend::ExFat(driver) => {
+            driver.fill_before_write(pending.old_inode, pending.old_size, pending.offset)?;
             let mut exfat = driver.lock_inner();
+            let entry_changed = exfat.is_partly_valid(pending.old_inode);
             let (new_cluster, new_size, hint_offset, hint_cluster) = exfat.write_file_with_hint(
                 pending.old_inode,
                 pending.offset,
@@ -4203,6 +4206,7 @@ fn execute_exfat_append_flush(
                 pending.seek_hint,
             )?;
             Ok(DetachedExFatWriteResult {
+                entry_changed,
                 new_cluster,
                 new_size,
                 hint_offset,
@@ -4236,7 +4240,7 @@ fn finish_exfat_append_flush(
     file.size = core::cmp::max(file.size, result.new_size);
     file.seek_cache_offset = result.hint_offset;
     file.seek_cache_cluster = result.hint_cluster;
-    if result.new_cluster != pending.old_inode || result.new_size != pending.old_size {
+    if result.entry_changed || result.new_cluster != pending.old_inode || result.new_size != pending.old_size {
         file.entry_dirty = true;
     }
     file.append_buffer.clear();
@@ -5074,6 +5078,7 @@ fn write_locked(
             .map(|(_, fs)| fs)
             .ok_or(FsError::IoError)?;
         let mut exfat = exfat.lock_inner();
+        let entry_changed = exfat.is_partly_valid(old_inode);
         let (new_cluster, new_size, hint_offset, hint_cluster) =
             exfat.write_file_with_hint(old_inode, position, buf, old_size, hint)?;
         let file = state
@@ -5087,14 +5092,14 @@ fn write_locked(
         file.readahead.reset(file.position);
         file.seek_cache_offset = hint_offset;
         file.seek_cache_cluster = hint_cluster;
-        if new_cluster != old_inode || new_size != old_size {
+        if entry_changed || new_cluster != old_inode || new_size != old_size {
             file.entry_dirty = true;
         } else {
             file.touched = true;
         }
         drop(exfat);
         state.pending_exfat.mark(slot_id as usize);
-        if new_cluster != old_inode || new_size != old_size { extent::publish(state, slot_id as usize, old_inode); }
+        if entry_changed || new_cluster != old_inode || new_size != old_size { extent::publish(state, slot_id as usize, old_inode); }
         if sync_write {
             if let Some(disk_id) = commit_open_exfat_entry(state, slot_id as usize, true)? {
                 queue_disk_flush(disks, disk_id);
@@ -5152,10 +5157,11 @@ fn write_locked(
     let sync_write = file.flags.sync;
 
     if fs_id == 3 {
-        let (new_cluster, new_size, hint_offset, hint_cluster) = {
+        let (entry_changed, (new_cluster, new_size, hint_offset, hint_cluster)) = {
             let exfat_drv = state.exfat_fs.as_ref().ok_or(FsError::IoError)?;
             let mut exfat = exfat_drv.lock_inner();
-            exfat.write_file_with_hint(old_inode, position, buf, old_size, hint)?
+            let partly = exfat.is_partly_valid(old_inode);
+            (partly, exfat.write_file_with_hint(old_inode, position, buf, old_size, hint)?)
         };
         let file = state
             .open_files
@@ -5168,7 +5174,7 @@ fn write_locked(
         file.readahead.reset(file.position);
         file.seek_cache_offset = hint_offset;
         file.seek_cache_cluster = hint_cluster;
-        if new_cluster != old_inode || new_size != old_size {
+        if entry_changed || new_cluster != old_inode || new_size != old_size {
             file.entry_dirty = true;
             extent::publish(state, slot_id as usize, old_inode);
         } else {

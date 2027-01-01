@@ -1,5 +1,6 @@
 /* Private guest probe. With PRINTER it takes the place of the print service, the
  * only program that may write to a USB printer. Every block is made of one byte.
+ * With MICROPHONE it records.
  * Otherwise it shows the images of a camera, which are made the same way. */
 #include "../compat/native-start.h"
 #include <stdint.h>
@@ -7,6 +8,8 @@
 
 /* SYS_CAMERA */
 #define CAMERA 719
+/* SYS_AUDIO_CTL */
+#define AUDIO 121
 
 static uint32_t call(uint64_t nr, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     register uint64_t arg2 __asm__("r10") = b;
@@ -36,7 +39,7 @@ static void used(uint32_t tid) {
     say(line + pos);
 }
 
-#ifndef PRINTER
+#if !defined(PRINTER) && !defined(MICROPHONE)
 static int even(const uint8_t *data, uint32_t size) {
     for (uint32_t i = 1; i < size; i++)
         if (data[i] != data[0])
@@ -67,6 +70,22 @@ __attribute__((noreturn, used)) static void start(void) {
         else
             say("NOT POSSIBLE\n");
         call(SYS_SLEEP, 20, 0, 0, 0);
+    }
+#elif defined(MICROPHONE)
+    for (;;) {
+        while (call(AUDIO, 11, 0, 0, 0))
+            call(SYS_SLEEP, 100, 0, 0, 0);
+        say("ASKED for it\n");
+        uint32_t n;
+        while ((n = call(AUDIO, 12, (uintptr_t)block, sizeof block, 0)) != UINT32_MAX) {
+            uint8_t sound = 0;
+            for (uint32_t i = 0; i < n; i++)
+                sound |= block[i];
+            if (sound)
+                used(tid);
+            call(SYS_SLEEP, 20, 0, 0, 0);
+        }
+        say("NOT POSSIBLE\n");
     }
 #else
     for (;;) {

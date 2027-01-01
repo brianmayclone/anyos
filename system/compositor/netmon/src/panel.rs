@@ -2,7 +2,7 @@
 use crate::tray::Surface;
 use crate::{
     ip, mac, net,
-    wireless::{self, name, View},
+    wireless::{self, name, Trial, View},
     Action, Menu, Popup, ROWS, ROW_H, Y_LIST,
 };
 use anyos_std::{
@@ -371,7 +371,7 @@ impl Panel<'_> {
         self.title(18, 126, "Wi-Fi");
         if !w.available {
             self.right(302, 129, p.dim, "Unavailable");
-            self.card(159, 62, false);
+            self.card(159, 62, self.m.hover == Action::Driver);
             signal(&mut self.s, 46, 195, p.dim, p.dim, 4);
             self.text(
                 70,
@@ -388,12 +388,17 @@ impl Panel<'_> {
             self.hint(
                 70,
                 191,
-                if w.detected {
-                    "Radio driver is not ready"
-                } else {
-                    "Connect a compatible adapter"
+                match w.offer {
+                    Some((_, Trial::Available)) => "Try the driver of anyOS",
+                    Some((_, Trial::Pending)) => "Driver test at the next restart",
+                    Some((_, Trial::Selected)) => "The driver of anyOS is not ready",
+                    None if w.detected => "Radio driver is not ready",
+                    None => "Connect a compatible adapter",
                 },
             );
+            if w.offer.is_some() {
+                self.text(286, 180, p.dim, 0, 18, "›");
+            }
             return;
         }
         self.toggle(126, w.enabled);

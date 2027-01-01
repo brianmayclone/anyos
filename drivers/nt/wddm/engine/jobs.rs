@@ -49,7 +49,7 @@ impl<G: Ground> Engine<G> {
         }
         let mut sum = 0;
         for context in contexts {
-            sum += Job::bytes(self.room(program, *context, order.bytes, private.len())?);
+            sum += Job::bytes(self.room(program, *context, order, private.len())?);
             self.scheduler.room(*context)?;
         }
         self.may_wait(program, sum)?;
@@ -66,10 +66,12 @@ impl<G: Ground> Engine<G> {
         if self.program(program)?.waiting + bytes > WAITING { Err(schedule::Error::Full.into()) } else { Ok(()) }
     }
     /// The bytes of private data that the driver wants for it
-    fn room(&self, program: u32, context: u32, bytes: u32, private: usize) -> Result<usize> {
+    fn room(&self, program: u32, context: u32, order: Order, private: usize) -> Result<usize> {
         let wants = self.program(program)?.contexts.get(&context).ok_or(INVALID)?.wants;
         let room = private.max(wants.private_bytes as usize);
-        if room > MOST_PRIVATE || bytes == 0 { Err(INVALID) } else { Ok(room) }
+        // AMD's library sends an order without commands when it gives up a queue.
+        let nothing = order.bytes == 0 && (order.address != 0 || private == 0);
+        if room > MOST_PRIVATE || nothing { Err(INVALID) } else { Ok(room) }
     }
 
     /// `from_program`: how much of the private data the vendor's library has made
@@ -87,7 +89,7 @@ impl<G: Ground> Engine<G> {
     }
     /// Into the queue of the context. Nothing starts yet.
     fn line_up(&mut self, program: u32, context: u32, order: Order, mut private: Vec<u8>, from_program: u32) -> Result<u64> {
-        let room = self.room(program, context, order.bytes, private.len())?;
+        let room = self.room(program, context, order, private.len())?;
         self.may_wait(program, Job::bytes(room))?;
         let handle = self.program(program)?.contexts.get(&context).ok_or(INVALID)?.handle;
         self.may_line_up(program, 1)?;
@@ -155,6 +157,7 @@ impl<G: Ground> Engine<G> {
         if self.deaf() {
             self.reset(&[]);
         }
+        self.bury_ready();
         core::mem::take(&mut self.ended)
     }
 
@@ -211,17 +214,30 @@ impl<G: Ground> Engine<G> {
         }
     }
     fn start_next(&mut self) {
+        while self.start_ready() {}
+    }
+    /// True if some of it is over already, so that more may be ready.
+    fn start_ready(&mut self) -> bool {
         self.listen();
         self.compare();
         if self.off || !self.stopping.is_empty() {
-            return;
+            return false;
         }
+        let mut over = false;
         let next = self.scheduler.next(self.ground.now());
         // It has raised fences on the way.
         self.compare();
         // After that, so that a program that wakes up sees them.
         self.ring();
         for start in next {
+            // A node has only one order at a time, so all before this one has ended. AMD's
+            // driver crashes if a node for computing gets an order without commands.
+            if self.jobs.get(&start.job).is_some_and(|job| job.bytes == 0) {
+                self.scheduler.done(start.engine, start.number);
+                self.finish(start.job, Outcome::Done);
+                over = true;
+                continue;
+            }
             let number = self.line.number();
             self.running.push((number, start.engine, start.number, start.job));
             let Some(job) = self.jobs.get(&start.job) else { continue };
@@ -241,6 +257,7 @@ impl<G: Ground> Engine<G> {
                 self.end_running(Outcome::Failed(status), |n, _| n == number);
             }
         }
+        over
     }
 
     fn end_running(&mut self, outcome: Outcome, which: impl Fn(u32, usize) -> bool) {
@@ -310,7 +327,7 @@ impl<G: Ground> Engine<G> {
     }
     /// Nothing of this program is on the card afterwards. What waits in its queues
     /// does not start before the control thread is free again.
-    pub(super) fn quiet(&mut self, program: u32) {
+    pub fn quiet(&mut self, program: u32) {
         // After a reset nothing of it is there either.
         let _ = self.wait(Wait::Program(program), &[]);
     }
@@ -340,7 +357,7 @@ impl<G: Ground> Engine<G> {
         self.end_fences();
         self.ring_all(None);
         // The tables of the system come back at the same place.
-        let same = self.tables.iter().all(|&(id, place)| self.memory.want(id).is_ok() && self.memory.place(id) == Some(place));
+        let same = self.tables.iter().all(|&(id, place)| self.memory.want_again(id, place).is_ok());
         self.off = status != 0 || !again || !same;
         if !self.off {
             self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0

@@ -129,10 +129,10 @@ impl Living {
         Some(Self { program, vbo: id[0], attributes: ATTRIBUTES.map(|a| gl::get_attrib_location(program, a.0) as u32) })
     }
 
-    pub fn upload(&self, grains: &Grains) {
+    pub fn upload(&self, grains: &mut Grains) {
         if !grains.list.is_empty() {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.vbo);
-            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &grains.list, gl::GL_STATIC_DRAW);
+            super::pour::pour(&mut grains.list);
         }
     }
 

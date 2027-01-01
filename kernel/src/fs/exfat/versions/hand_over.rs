@@ -85,7 +85,8 @@ impl ExFatFs {
         &mut self, set: &[u8], chain @ (first, contiguous, size): (u32, bool, u64), emptied: bool,
     ) -> Option<Ticket> {
         let attributes = u16::from_le_bytes([set[4], set[5]]);
-        if first < 2 || attributes & !u16::from(DOS_MASK) != 0
+        // Its entry can already say more than what was written (#2283).
+        if first < 2 || attributes & !u16::from(DOS_MASK) != 0 || self.is_partly_valid(first)
             || self.pinned_swap.contains(&first) || self.is_unwritten(first) || !is_complete(set)
         {
             return None;
@@ -167,6 +168,7 @@ impl ExFatFs {
     pub(in crate::fs::exfat) fn finish_version(&mut self, Ticket(waiting): Ticket) {
         let pass = passes::next(self.device_id as u8);
         self.giving.freed(waiting.version.first);
+        self.forget_valid(waiting.version.first);
         self.versions.index.add(waiting.id, waiting.version);
         self.versions.waiting.push_back(Waiting { pass, ..waiting });
         self.show_free();
@@ -177,6 +179,7 @@ impl ExFatFs {
     /// is until the medium has the change.
     pub(super) fn release_ticket(&mut self, Ticket(waiting): Ticket) {
         let pass = passes::next(self.device_id as u8);
+        self.forget_valid(waiting.version.first);
         self.versions.waiting.push_back(Waiting { pass, ..waiting });
         // Until then its clusters count neither as free nor as a version.
         self.hurry_versions();

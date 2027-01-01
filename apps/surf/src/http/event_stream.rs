@@ -24,7 +24,7 @@ fn read(conn: &Connection, buf: &mut [u8], cancelled: &AtomicBool, header: bool)
             u32::MAX | 0xFFFF_FFFE => return 0,
             0 => {
                 if header
-                    && anyos_std::sys::uptime_ms().wrapping_sub(start) >= HEADER_RECV_TIMEOUT_MS
+                    && anyos_std::sys::uptime_ms().wrapping_sub(start) >= IO_RECV_TIMEOUT_MS
                 {
                     return 0;
                 }

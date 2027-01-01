@@ -40,7 +40,11 @@ rustc --edition 2021 -Awarnings --test tests/storage/update_esp.rs -o build/ci-t
 build/ci-tests/update_esp
 rustc --edition 2021 -Awarnings --test tests/drivers/device_names.rs -o build/ci-tests/device_names
 build/ci-tests/device_names
+rustc --edition 2021 -Awarnings --test tests/drivers/pci_awake.rs -o build/ci-tests/pci_awake
+build/ci-tests/pci_awake
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_memory.rs -o build/ci-tests/wddm_memory
+rustc --edition 2021 -Awarnings --test drivers/nt/wddm/settings/values.rs -o build/ci-tests/wddm_settings
+build/ci-tests/wddm_settings
 build/ci-tests/wddm_memory
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_paging.rs -o build/ci-tests/wddm_paging
 build/ci-tests/wddm_paging
@@ -54,7 +58,7 @@ if command -v clang lld-link llvm-dlltool >/dev/null; then
 else
     echo "NOT RUN: exceptions of a driver, which needs clang and lld-link"
 fi
-for name in registers access asked wddm wddm_process wddm_events wddm_relations wddm_threads wddm_stack wddm_forward wddm_keys vidpn rtl firmware callbacks registerlist cardlists wddm_dpc etw wddm_unload wddm_handles; do
+for name in registers access asked wddm wddm_process trace monitor_modes wddm_events wddm_relations wddm_threads wddm_stack wddm_forward wddm_keys vidpn rtl firmware callbacks registerlist cardlists wddm_dpc etw wddm_unload wddm_handles; do
     rustc --edition 2021 -Awarnings --test -O "tests/drivers/nt/$name.rs" -o "build/ci-tests/nt_$name"
     "build/ci-tests/nt_$name"
 done
@@ -80,6 +84,9 @@ python3 tests/drivers/nt/test_needs.py
 python3 tests/drivers/nt/test_card_stop.py
 python3 tests/drivers/nt/test_card_end.py
 python3 tests/drivers/nt/test_card_show.py
+python3 tests/drivers/nt/test_vfct.py
+python3 tests/drivers/nt/test_card_over.py
+python3 tests/drivers/nt/test_prepared_disk.py
 python3 tests/drivers/nt/test_card_model.py
 clang -fshort-wchar -fdeclspec -fms-extensions -Wall -Wextra -Werror -Wno-ignored-attributes \
     tests/compat/display_registry.c -o build/ci-tests/display_registry
@@ -168,7 +175,7 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libpages --no-default-f
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpdfpages --features host
 cargo test --locked --target x86_64-unknown-linux-gnu -p libsyslog --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libdocx -p libodt -p libmsdoc -p libiwork
-cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libcsv -p libxlsx -p libods -p libxls
+cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libcsv -p libxlsx -p libods -p libxls -p libnumbers
 cargo test --locked --target x86_64-unknown-linux-gnu -p libsheet -p libnumfmt -p libchart -p libsheetview
 tests/studio.sh
 python3 tests/anycode_git_sign_in.py

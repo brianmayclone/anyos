@@ -80,12 +80,14 @@ impl Compositor {
                     if !layer.visible || layer.backdrop_radius() == 0 {
                         continue;
                     }
+                    let area = layer.backdrop_bounds().clip_to_screen(self.fb_width, self.fb_height);
                     if layer.blur_cache.as_ref().is_some_and(|cache| {
                         cache.generation == self.blur_generation && cache.radius == layer.backdrop_radius()
+                            && (cache.x, cache.y, cache.width, cache.height)
+                                == (area.x, area.y, area.width, area.height)
                     }) {
                         continue;
                     }
-                    let area = layer.backdrop_bounds().clip_to_screen(self.fb_width, self.fb_height);
                     if !rect.fully_contains(&area) && rect.intersect(&area).is_some() {
                         *rect = rect.union(&area);
                         expanded = true;
@@ -143,9 +145,32 @@ impl Compositor {
 
     /// Main compositing function. Composites all dirty regions.
     /// Returns `true` if any damage was processed (screen content changed).
+    #[cfg(test)]
     pub fn compose(&mut self) -> bool {
+        self.compose_primary(false).unwrap()
+    }
+
+    // None leaves the previous page visible. No cursor, capture, or frame
+    // acknowledgement may publish the unfinished contents of back_buffer.
+    pub(crate) fn compose_primary(&mut self, _can_hold: bool) -> Option<bool> {
         #[cfg(not(test))]
         self.check_renderer();
+        #[cfg(not(test))]
+        if self.card_scene() {
+            self.snapshot_drag();
+        }
+        #[cfg(not(test))]
+        let can_hold = _can_hold && !self.gmr_active
+            && matches!(self.gpu_scene.discovery.active(), Some(libgpu::CompositionTarget::Card(_)))
+            && (!self.gpu_available() || self.back_buffer.stage());
+        #[cfg(not(test))]
+        if self.gpu_scene.discovery.hold(can_hold) {
+            return None;
+        }
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        {
+            self.photo.glass = false;
+        }
         #[cfg(not(test))]
         self.gpu_scene.begin();
         #[cfg(not(test))]
@@ -153,7 +178,7 @@ impl Compositor {
         self.collect_dirty_damage();
 
         if self.damage.is_empty() {
-            return false;
+            return Some(false);
         }
 
         // Clip all damage to screen bounds in-place, remove empty rects
@@ -168,7 +193,7 @@ impl Compositor {
         self.expand_blur_damage();
 
         if self.damage.is_empty() {
-            return false;
+            return Some(false);
         }
 
         // Swap damage into compositing_damage (avoids drain+collect heap allocation).
@@ -178,15 +203,26 @@ impl Compositor {
         // A moved layer contributes old and new bounds like any other
         // damage. A separate VRAM copy would be overwritten by the
         // composited result, including translucent edges and occluders.
-        // Standard SW compositing path
-        let damage_len = self.compositing_damage.len();
-        for i in 0..damage_len {
-            let rect = self.compositing_damage[i];
-            self.composite_rect(&rect);
-        }
-
-        if let Some(outline) = self.resize_outline {
-            self.draw_outline_to_bb(&outline);
+        #[cfg(not(test))]
+        let complete = self.card_scene() && self.compose_card();
+        #[cfg(test)]
+        let complete = false;
+        if !complete {
+            #[cfg(not(test))]
+            if self.gpu_scene.discovery.hold(can_hold) {
+                self.compositing_damage.clear();
+                self.damage_all();
+                return None;
+            }
+            // Repaint every damaged region on failure, including any earlier
+            // ones with a cursor already blended by the abandoned card pass.
+            for i in 0..self.compositing_damage.len() {
+                let rect = self.compositing_damage[i];
+                self.composite_rect(&rect);
+            }
+            if let Some(outline) = self.resize_outline {
+                self.draw_outline_to_bb(&outline);
+            }
         }
 
         if !self.hw_double_buffer {
@@ -197,7 +233,9 @@ impl Compositor {
             self.compositing_damage.clear();
             self.prepare_flush();
         }
-        true
+        #[cfg(not(test))]
+        self.gpu_scene.discovery.presented();
+        Some(true)
     }
 
     /// Include the pointer and drag image before publishing the finished page.

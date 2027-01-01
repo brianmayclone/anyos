@@ -570,6 +570,33 @@ rustc --edition 2021 --test tests/browser/script_cache.rs -o /tmp/script-cache
 cargo test -p libwebview --features host --lib -- default_get_cache_respects_fetch_and_xhr_bypasses xhr_and_fetch_share_the_navigation_origin
 ```
 
+## Slow response headers (#3106)
+
+Run the `script_http` suite above for loopback checks. It holds a GET open
+for 5.6 seconds and rejects a second connection. A separate server closes
+immediately and must see a second GET. A truncated header must fail without
+a second connection. The cache and streaming tests still check recovery
+of broken response bodies before a prefix is delivered.
+
+The following test uses a simulated clock and sockets. It calls Surf’s TLS
+transport callback directly, without a handshake or encryption.
+
+```bash
+rustc +stable --edition 2021 --test tests/browser/header_wait.rs --target x86_64-unknown-linux-gnu -o build/header_wait
+build/header_wait
+```
+
+Check the 25-second reply, the 60-second deadline even after a partial read,
+and cancellation during a second transport read. The next body read on the
+same socket has the usual five-second timeout.
+
+For a guest run, use `guest_slow_headers.py` with the same clean image,
+Surf and UI arguments as `guest_callback_history.py`. The local HTTP server
+delays a page, a form response and a script response by 25 seconds each.
+Check that a fast script request finishes while the slow one is pending.
+Stop must close the unanswered navigation within three seconds. Only the
+immediately disconnected GET should appear twice in the request list.
+
 ## Progressive Fetch delivery
 
 The `script_http.rs` loopback test above checks incremental delivery for

@@ -7,7 +7,36 @@ use crate::math::*;
 use crate::mesh::FLOATS_PER_VERTEX;
 use crate::textures;
 
+/// Move backwards relative to the hips at ground speed until the foot
+/// lifts. The cubic return matches that speed at both ends of the swing.
+pub(super) fn contact(cycle: f32, walking: f32, period: f32) -> (f32, f32) {
+    let t = cycle - floor(cycle) as f32;
+    let u = ((t - 0.58) / 0.42).max(0.0);
+    let sweep = u * u * (3.0 - 2.0 * u);
+    let arch = 4.0 * u * (1.0 - u);
+    (walking * period * (t - 0.29 - sweep), walking * arch * arch)
+}
+
 impl Movers {
+    /// Place the sole independently of hip sway. A vertical last ring
+    /// keeps the entire sole on the supporting plane during contact.
+    pub(super) fn planted(&mut self, on: &Stand, hip: V3, thick: V3,
+        (sweep, lift): (f32, f32), bob: f32, ids: [crate::block::Id; 2]) {
+        let foot = [hip[0], hip[1] * 0.15 * lift - bob, hip[2] + sweep];
+        let knee = add(scale(add(hip, foot), 0.5), [0., 0., -hip[1] * 0.22 * lift]);
+        let shin = |k| add(knee, scale(sub(foot, knee), k));
+        self.tube(on, &[
+            (add(hip, [0., thick[0] * 0.9, 0.]), thick[0] * 0.8, thick[0]),
+            (hip, thick[0], thick[0] * 1.25), (knee, thick[1], thick[1] * 1.1),
+            (shin(0.45), thick[2], thick[2]), (shin(0.82), thick[2] * 1.1, thick[2] * 1.1)
+        ], ids[0], 0.);
+        self.tube(on, &[
+            (shin(0.76), thick[2] * 1.05, thick[2] * 1.05),
+            (add(foot, [0., hip[1] * 0.045, 0.]), thick[2] * 1.4, thick[2] * 1.55),
+            (foot, thick[2] * 1.45, thick[2] * 1.6)
+        ], ids[1], 0.);
+    }
+
     /// A skin over rings. `rough` makes wool of it. Both ends are closed.
     pub(super) fn tube(&mut self, on: &Stand, rings: &[Ring], id: crate::block::Id, rough: f32) {
         let (u0, v0, u1, v1) = textures::block_uv(if on.hurt { textures::RED } else { id });

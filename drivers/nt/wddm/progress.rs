@@ -10,6 +10,8 @@ const EVERY_MS: u32 = 500;
 /// A start takes about 15 seconds. Later ones come as single lines, this far apart.
 const LATE: usize = 50;
 const LINES: usize = 20;
+/// Steps until a driver that stops its card goes round in a circle
+const CIRCLE: usize = 6;
 
 /// Place in the image, interrupts and deferred calls until then
 type Place = (u64, u32, u32);
@@ -49,6 +51,14 @@ extern "C" fn watch() {
             domain.ran(),
         );
         n += 1;
+        // A stop takes less than a second. What the driver does over and over after that
+        // names what it waits for, if its calls are followed.
+        if STOPS.load(Acquire) && n == CIRCLE {
+            super::super::trace::events_again();
+            super::super::calls::counts_places();
+        } else if STOPS.load(Acquire) && n == CIRCLE + 4 {
+            super::super::calls::tell_places();
+        }
         if n <= LATE {
             let mut all = PLACES.lock();
             if all.try_reserve(1).is_ok() {

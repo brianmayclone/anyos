@@ -15,6 +15,7 @@ mod handoff;
 use handoff::take_from_firmware;
 mod init;
 pub use init::init_controller;
+pub(crate) use iso::left;
 mod access;
 use access::Access;
 mod commands;
@@ -324,6 +325,8 @@ struct Ring {
     /// Thread that waits for the end of a bulk transfer
     receiver: u32,
     cancelling: bool,
+    /// Who uses this isochronous endpoint, or sets it up or closes it
+    holder: Option<iso::Holder>,
     playback: Option<alloc::boxed::Box<iso::Playback>>,
     capture: Option<alloc::boxed::Box<microphone::Input>>,
     video: Option<alloc::boxed::Box<camera::Packets>>,
@@ -341,6 +344,7 @@ impl Ring {
             receive: Receive::Idle,
             receiver: 0,
             cancelling: false,
+            holder: None,
             playback: None,
             capture: None,
             video: None,
@@ -436,7 +440,6 @@ struct XhciController {
     erst: Page,
     _scratchpads: Vec<Page>,
     input: Page,
-    data: Page,
     slots: Vec<Slot>,
     ports: [RootPort; 32],
     /// Warm resets of a stuck port since a device last worked there
@@ -513,7 +516,6 @@ impl XhciController {
             erst,
             _scratchpads: pages,
             input: Page::new()?,
-            data: Page::new()?,
             slots: Vec::new(),
             ports: [RootPort::Empty; 32],
             revived: [0; 32],
@@ -603,26 +605,6 @@ impl XhciController {
         Some(event)
     }
 
-    /// PORTSC retains connection changes independently of its event.
-    /// Before TSC calibration interrupts may be masked, so retain an
-    /// iteration bound as a fallback as well as a wall-clock timeout.
-    fn wait_event(&mut self, accept: impl Fn(&Trb) -> bool) -> ResultHC<Trb> {
-        let start = get_ticks();
-        for i in 0..32_000_000 {
-            if let Some(ev) = self.next_event() {
-                if accept(&ev) {
-                    return Ok(ev);
-                }
-            } else {
-                core::hint::spin_loop();
-            }
-            if i & 0xff == 0 && get_ticks().wrapping_sub(start) >= 1000 {
-                break;
-            }
-        }
-        Err("xHCI: completion timeout")
-    }
-
     /// The controller does not respond. Its memory stays taken.
     fn switch_off(&mut self, reason: &str) {
         if self.halted {
@@ -648,91 +630,6 @@ impl XhciController {
         crate::serial_println!("  xHCI: {}, controller switched off: {:?}", reason, how);
     }
 
-    fn transfer(&mut self, idx: usize, dci: usize, td: &[Trb], len: usize) -> ResultHC<usize> {
-        let open = |c: &Self| dci == 1 && c.slots[idx].question.as_ref().is_some_and(|(q, ..)| q.end().is_none());
-        if !self.wait_until(talk::LOCKED_MS, |c| c.halted || !open(c)) {
-            return Err("xHCI: control endpoint busy");
-        }
-        if self.halted {
-            return Err(HALTED);
-        }
-        if dci == 1 {
-            self.clear_control(idx)?;
-        }
-        let slot = &mut self.slots[idx];
-        let id = slot.id;
-        let ring = slot.endpoints[dci]
-            .as_mut()
-            .ok_or("xHCI: endpoint not configured")?;
-        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some() || ring.lent.is_some() {
-            return Err("xHCI: endpoint in use by polling driver");
-        }
-        let base = ring.page.0;
-        let first = ring.enqueue;
-        ring.submit(td);
-        let stream = u32::from(ring.stream_contexts.is_some());
-        self.doorbell(id, dci as u32 | stream << 16);
-        let mut bytes = len;
-        // A two-TRB TD needs at most two completions. Bound even malformed
-        // repeated or stale events which could otherwise renew each timeout.
-        for _ in 0..RING_SIZE {
-            let event = self.wait_event(|e| {
-                (e.ctrl >> 10) & 63 == TRB_TRANSFER_EVENT
-                    && (e.ctrl >> 24) as u8 == id
-                    && ((e.ctrl >> 16) & 31) as usize == dci
-                    && (base..base + 4096).contains(&e.param)
-            });
-            let e = match event {
-                Ok(e) => e,
-                Err(err) => {
-                    self.disable(idx);
-                    return Err(err);
-                }
-            };
-            let offset = ((e.param - base) / 16) as usize;
-            let pos = (offset + RING_SIZE - 1 - first) % (RING_SIZE - 1);
-            if pos >= td.len() {
-                continue;
-            }
-            let cc = (e.status >> 24) as u8;
-            match cc {
-                CC_SUCCESS if pos + 1 == td.len() => return Ok(bytes),
-                CC_SUCCESS => continue,
-                CC_SHORT_PACKET => {
-                    let residual = (e.status & 0xff_ffff) as usize;
-                    if dci == 1 {
-                        // An IN data stage short packet precedes the
-                        // separate Status Stage completion for EP0.
-                        bytes = len.saturating_sub(residual);
-                        if pos + 1 < td.len() {
-                            continue;
-                        }
-                        return Ok(bytes);
-                    }
-                    let submitted: usize = td[..=pos]
-                        .iter()
-                        .map(|t| (t.status & 0x1ffff) as usize)
-                        .sum();
-                    return Ok(submitted.saturating_sub(residual));
-                }
-                _ => {
-                    crate::serial_verbose_println!(
-                        "  xHCI: slot {} endpoint {} completion {}",
-                        id,
-                        dci,
-                        cc
-                    );
-                    return Err(match dci {
-                        1 => self.control_failed(idx, cc)?,
-                        _ => reason(cc),
-                    });
-                }
-            }
-        }
-        self.disable(idx);
-        Err("xHCI: excessive transfer events")
-    }
-
     /// Rejecting an optional class request halts EP0, and so does a device that
     /// did not answer. Reset the endpoint and skip the remaining stages,
     /// preserving the producer cycle at ring wrap. A new SETUP clears the
@@ -746,35 +643,6 @@ impl XhciController {
             self.endpoint_command(TRB_SET_DEQUEUE, id, 1, dequeue)?;
         }
         Ok(reason(code))
-    }
-
-    /// The shared control buffer is serialized by XHCI_CTRL. Setup uses
-    /// immediate data, and only the Status Stage requests completion.
-    fn control(&mut self, idx: usize, setup: &SetupPacket) -> ResultHC<&[u8]> {
-        let n = setup.w_length as usize;
-        if n > 4096 || (n > 0 && setup.bm_request_type & DIR_DEVICE_TO_HOST == 0) {
-            return Err("xHCI: unsupported control data stage");
-        }
-        let (td, count) = talk::control_parts(setup, self.data.0);
-        let got = self.transfer(idx, 1, &td[..count], n)?;
-        Ok(unsafe { core::slice::from_raw_parts(self.data.ptr(), got) })
-    }
-
-    fn control_out(&mut self, idx: usize, setup: &SetupPacket, data: &[u8]) -> ResultHC<usize> {
-        if data.is_empty()
-            || data.len() > 4096
-            || data.len() != setup.w_length as usize
-            || setup.bm_request_type & DIR_DEVICE_TO_HOST != 0
-        {
-            return Err("xHCI: invalid control OUT stage");
-        }
-        // Class SET_CUR has an OUT data stage and an IN status stage.
-        // Keep the entire sequence under the same controller lock.
-        unsafe {
-            core::ptr::copy_nonoverlapping(data.as_ptr(), self.data.ptr(), data.len());
-        }
-        let (td, count) = talk::control_parts(setup, self.data.0);
-        self.transfer(idx, 1, &td[..count], data.len())
     }
 
     /// Input context entry zero contains Drop/Add flags. Slot is at

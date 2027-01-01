@@ -161,6 +161,10 @@ impl Renderer {
             traced: traced::Traced::new(traces),
             smoothing: crate::settings::Smoothing::Fast,
             strain: None,
+            wish: crate::settings::Smoothing::Auto,
+            detail: super::size::Detail::Auto,
+            canvas: [0; 2],
+            part: (1, 1),
             drifting: [0.0, 1.0, 0.0],
             blown: if rich && mighty { super::blown::Blown::new() } else { None },
             close_shadow: if rich && mighty { super::close_shadow::Pass::new() } else { None },
@@ -315,6 +319,7 @@ impl Renderer {
         self.set_rays(old.traced.on);
         self.smoothing = old.smoothing;
         self.strain = old.strain;
+        (self.wish, self.detail, self.canvas) = (old.wish, old.detail, old.canvas);
         self.splendour = self.splendour.and(old.splendour);
         self.blur = old.blur;
         self.phases.on = old.phases.on;

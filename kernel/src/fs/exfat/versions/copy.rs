@@ -28,7 +28,7 @@ impl ExFatFs {
         let first = decode_inode(inode).0;
         let needed = size.div_ceil(u64::from(self.cluster_size()));
         if !self.versions.enabled || size > LARGEST || first < 2 || u64::from(self.free_clusters) < 2 * needed
-            || self.versions.records.is_none() || self.pinned_swap.contains(&first) || self.is_unwritten(first)
+            || self.versions.records.is_none() || self.pinned_swap.contains(&first) || self.is_unwritten(first) || self.is_partly_valid(first)
         {
             return None;
         }

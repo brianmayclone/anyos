@@ -3,6 +3,8 @@
 //! for picture or sound is decided where it is used.
 
 use alloc::string::String;
+use crate::display::{Wish, LIMITS};
+use crate::render::size::{Detail, Part};
 use libconf_schema::{default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,6 +88,31 @@ impl Smoothing {
         matches!(self, Self::Pictures | Self::Small | Self::Smaller)
     }
 
+    /// The same way for a part of the points. Only FSR and DLSS draw less than
+    /// the window has. What the player `asked` for counts, else it is a limit.
+    pub fn at(self, part: Part, asked: bool) -> (Self, Part) {
+        let small = part.0 * 5 < part.1 * 3;
+        let full = part.0 == part.1;
+        match self {
+            // DLSS knows only some sizes, FSR takes any.
+            Self::Card | Self::CardFine | Self::CardFast if part.0 * 2 < part.1 || asked && !full && part != (2, 3) && part != (1, 2) => (if small { Self::Smaller } else { Self::Small }, part),
+            Self::Card | Self::CardFine | Self::CardFast => match (self, full) {
+                _ if small => (Self::CardFast, (1, 2)),
+                (_, true) if asked => (Self::Card, part),
+                (Self::CardFast, _) if !asked => (self, (1, 2)),
+                (Self::Card, true) => (self, part),
+                _ => (Self::CardFine, (2, 3)),
+            },
+            Self::Small | Self::Smaller if full && asked => (Self::Pictures, part),
+            Self::Small | Self::Smaller if !asked => {
+                let own = if self == Self::Small { (2, 3) } else { (1, 2) };
+                (self, if own.0 * part.1 < part.0 * own.1 { own } else { part })
+            }
+            _ if full => (self, part),
+            _ => (if small { Self::Smaller } else { Self::Small }, part),
+        }
+    }
+
     /// How many steps finer the pictures of materials are taken. Where several
     /// pictures are mixed each may be too sharp, smaller ones need it more.
     pub fn finer(self) -> f32 {
@@ -161,6 +188,8 @@ pub struct GameSettings {
     /// Light that follows rays, where the card can.
     pub rays: bool,
     pub smoothing: Smoothing,
+    /// How many of the points of the window the land gets.
+    pub detail: Detail,
     pub depth: DepthBlur,
     pub sight: Sight,
     /// A bit for each effect of a strong card that is switched off.
@@ -177,6 +206,12 @@ pub struct GameSettings {
     pub speech: bool,
     pub speech_volume: u32,
     pub show_fps: bool,
+    /// Window or full screen, and pictures per second at most, 0 for as many
+    /// as the screen shows.
+    pub window: Wish,
+    pub most: u32,
+    /// Points of the screen for one of the menus, 0 for what suits the window.
+    pub menu_size: u32,
     /// Leave out details where a phone gets too slow, only with fingers.
     pub sparing: bool,
     /// Pictures per second at most, only with fingers.
@@ -212,6 +247,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/reflections", "auto"),
     default_bool("config/rays", false),
     default_string("config/smoothing", "auto"),
+    default_string("config/world_detail", "auto"),
     default_string("config/depth_blur", "light"),
     default_string("config/sight", "auto"),
     default_int("config/effects_off", 0),
@@ -225,6 +261,11 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/show_fps", false),
     default_bool("config/sparing", true),
     default_int("config/pace", 30),
+    default_string("config/window", "window"),
+    default_string("config/screen", ""),
+    default_string("config/resolution", "monitor"),
+    default_int("config/most_pictures", 60),
+    default_int("config/menu_size", 0),
     default_bool("config/weather", true),
     default_bool("config/tasks", true),
     default_bool("config/hints", true),
@@ -287,6 +328,7 @@ impl GameSettings {
             },
             reflections: choice("config/reflections"),
             smoothing: Smoothing::named(&text("config/smoothing")).unwrap_or(Smoothing::Auto),
+            detail: Detail::named(&text("config/world_detail")).unwrap_or(Detail::Auto),
             depth: {
                 let key = text("config/depth_blur");
                 DepthBlur::KEYS.iter().position(|k| *k == key.as_str()).map_or(DepthBlur::Light, |i| DepthBlur::ALL[i])
@@ -310,6 +352,9 @@ impl GameSettings {
             speech_volume: schema().read_i64("config/speech_volume").unwrap_or(90).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
             sparing: schema().read_bool("config/sparing").unwrap_or(true),
+            window: Wish { shape: Wish::named(&text("config/window")), screen: text("config/screen"), mode: crate::display::read(&text("config/resolution")) },
+            menu_size: schema().read_i64("config/menu_size").map_or(0, |n| n.clamp(0, 4) as u32),
+            most: schema().read_i64("config/most_pictures").and_then(|n| LIMITS.into_iter().find(|l| *l as i64 == n)).unwrap_or(60),
             pace: schema().read_i64("config/pace").unwrap_or(30).clamp(30, 60) as u32,
             tasks: schema().read_bool("config/tasks").unwrap_or(true),
             hints: schema().read_bool("config/hints").unwrap_or(true),
@@ -339,6 +384,9 @@ impl GameSettings {
         }
         if self.smoothing != old.smoothing {
             let _ = schema().write_string("config/smoothing", Smoothing::KEYS[self.smoothing as usize]);
+        }
+        if self.detail != old.detail {
+            let _ = schema().write_string("config/world_detail", Detail::KEYS[self.detail as usize]);
         }
         if self.depth != old.depth {
             let _ = schema().write_string("config/depth_blur", DepthBlur::KEYS[self.depth as usize]);
@@ -391,6 +439,21 @@ impl GameSettings {
         }
         if self.sparing != old.sparing {
             let _ = schema().write_bool("config/sparing", self.sparing);
+        }
+        if self.window.shape != old.window.shape {
+            let _ = schema().write_string("config/window", self.window.key());
+        }
+        if self.window.screen != old.window.screen {
+            let _ = schema().write_string("config/screen", &self.window.screen);
+        }
+        if self.window.mode != old.window.mode {
+            let _ = schema().write_string("config/resolution", &crate::display::written(self.window.mode));
+        }
+        if self.menu_size != old.menu_size {
+            let _ = schema().write_i64("config/menu_size", self.menu_size as i64);
+        }
+        if self.most != old.most {
+            let _ = schema().write_i64("config/most_pictures", self.most as i64);
         }
         if self.pace != old.pace {
             let _ = schema().write_i64("config/pace", self.pace as i64);

@@ -10,7 +10,7 @@ use std::{collections::HashSet, fmt::Write, fs, path::Path};
 pub fn generate(out: &Path) {
     println!("cargo:rerun-if-changed=routes.rs");
     println!("cargo:rerun-if-changed=routes");
-    let dll = "# WXE DLL route manifest v4 (relocatable Win64 profile images)";
+    let dll = "# WXE DLL route manifest v5 (Win64 common control dialog resources)";
     let ui = "# WXE UI route manifest v1";
     let mut known = HashSet::new();
     fs::write(out.join("dll_routes.txt"), table(Path::new("routes/dll"), dll, &mut known)).unwrap();

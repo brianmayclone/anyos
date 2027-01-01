@@ -4,6 +4,9 @@
 #![allow(dead_code)]
 extern crate alloc;
 extern crate self as anyos_std;
+extern crate self as libdesktop;
+#[path = "../libs/libdesktop/src/label_alignment.rs"]
+pub mod label_alignment;
 #[path = "../libs/libanyui/src/glide.rs"]
 mod glide;
 #[path = "../libs/stdlib/src/json.rs"]

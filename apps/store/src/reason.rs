@@ -6,35 +6,50 @@ pub const OFFLINE: &str = "Check your internet connection and try again.";
 
 pub const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
 
+const UPDATE_NOT_APPROVED: &str = "Administrator approval was not granted. Choose Update to try again.";
 const FILE_NOT_APPROVED: &str = "Administrator approval was not granted. Select the file again to retry.";
-pub const REMOVE_NOT_APPROVED: &str = "Administrator approval was not granted.";
+pub const APPROVAL_MISSING: &str = "Administrator approval was not granted.";
 
 // LXE reports all unsuccessful approval requests with the same status.
 pub fn approval_missing(error: &str) -> bool {
-    matches!(error, NOT_APPROVED | FILE_NOT_APPROVED | REMOVE_NOT_APPROVED)
+    matches!(error, NOT_APPROVED | UPDATE_NOT_APPROVED | FILE_NOT_APPROVED | APPROVAL_MISSING)
 }
 
 #[test]
 fn approval_outcomes_keep_their_retry_action() {
-    assert!(approval_missing(linux_install(NOT_APPROVED, false)));
-    assert!(approval_missing(linux_install(NOT_APPROVED, true)));
-    assert!(approval_missing(REMOVE_NOT_APPROVED));
-    assert_ne!(linux_install(NOT_APPROVED, true), NOT_APPROVED);
+    assert!(approval_missing(linux_install(NOT_APPROVED, false, false)));
+    assert!(approval_missing(linux_install(NOT_APPROVED, true, false)));
+    assert!(approval_missing(APPROVAL_MISSING));
+    assert_ne!(linux_install(NOT_APPROVED, true, false), NOT_APPROVED);
     assert!(!approval_missing("Failed to remove"));
     assert!(!approval_missing("Installation cancelled"));
 }
 
-pub fn linux_install(error: &'static str, local_file: bool) -> &'static str {
+pub fn linux_install(error: &'static str, local_file: bool, update: bool) -> &'static str {
     match error {
         NOT_APPROVED if local_file => FILE_NOT_APPROVED,
+        NOT_APPROVED if update => UPDATE_NOT_APPROVED,
         _ => error,
     }
+}
+
+// LXE may fetch the file with a second downloader. Keep unrelated
+// package errors, but skip transfer attempts superseded by success.
+fn recent_lines(log: &str) -> impl Iterator<Item = &str> {
+    let mut received = false;
+    log.lines().rev().filter(move |line| {
+        if let Some(ok) = line.strip_prefix("[OK]") {
+            received |= ok.trim_start().starts_with("download: received ");
+        }
+        !(received && line.strip_prefix("[ERROR]")
+            .is_some_and(|s| s.trim_start().starts_with("download: failed after ")))
+    })
 }
 
 /// Skip the final generic worker summary and look for the actual diagnostic of
 /// the tool.
 fn diagnostics(log: &str) -> impl Iterator<Item = &str> {
-    log.lines().rev().filter_map(|line| {
+    recent_lines(log).filter_map(|line| {
         let text = line.trim();
         let reason = text
             .strip_prefix("[ERROR]")
@@ -50,22 +65,26 @@ fn diagnostics(log: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// LXE tries wget first and libhttp last. Status 0 means that no server ever
-/// answered. AXE has no catalog yet if none could be loaded.
+/// LXE reports status 0 when no server answered. AXE may report individual source failures before the summary.
 fn offline(log: &str, reason: &str) -> bool {
-    matches!(reason, "Android HTTPS download failed" | "Refresh the app catalog first")
-        || log.lines().any(|line| {
+    reason == "Android HTTPS download failed"
+        || (reason == REFRESH && log.lines().any(|line| {
+            line.starts_with("axe: ") && line.trim_end().ends_with(": Android HTTPS download failed")
+        }))
+        || recent_lines(log).any(|line| {
             line.starts_with("[ERROR]") && line.contains("libhttp failed with status 0")
         })
 }
 
+const REFRESH: &str = "Refresh the app catalog first";
 const INCOMPLETE: &str = "Linux package setup is incomplete. See Details and try installing again in the Store.";
 
 pub fn of(log: &str) -> Option<String> {
     let mut errors = diagnostics(log);
     let reason = errors.next()?;
     let incomplete = reason.starts_with("lxe ")
-        && reason.contains(": incomplete setup. Retry with lxe ");
+        && (reason.contains(": incomplete setup. Retry with lxe ")
+            || reason.ends_with(": missing runtime files or desktop caches"));
     // The setup summary can follow the actual error. Ignore older attempts.
     let cause = if incomplete { errors.next().unwrap_or(reason) } else { reason };
     if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
@@ -88,6 +107,7 @@ const NOT_OURS: &str = "The app is not installed, or the Store did not install i
 /// The tools name themselves in their messages. The user knows the systems.
 fn plain(reason: &str) -> String {
     let known = match reason {
+        "Package absent from signed index" => REFRESH,
         "Another AXE transaction is running" => "Another Android installation is running.",
         "The app is not installed, or LXE did not install it." => NOT_OURS,
         _ if reason.ends_with(" is not an application installed by MXE") => NOT_OURS,
@@ -139,6 +159,14 @@ fn a_different_package_requires_another_file() {
 }
 
 #[test]
+fn busy_mac_approval_is_an_error_and_keeps_its_reason() {
+    let log = "mxe: Authorization service is busy.\nmxe exited with code 1\n";
+    let reason = of(log).unwrap();
+    assert_eq!(reason, "Authorization service is busy.");
+    assert!(!approval_missing(&reason));
+}
+
+#[test]
 fn a_missing_network_is_named() {
     let setup = |status| std::format!(
         "[OK]\tdownload: url http://example.org/a\n\
@@ -148,14 +176,30 @@ fn a_missing_network_is_named() {
          ERROR: The installation failed.\n");
     assert_eq!(of(&setup(0)).as_deref(), Some(OFFLINE));
     assert_eq!(of(&setup(404)).as_deref(), Some(INCOMPLETE));
-    assert_eq!(of("axe: Refresh the app catalog first\n").as_deref(), Some(OFFLINE));
+    assert_eq!(of("axe: Android HTTPS download failed\n").as_deref(), Some(OFFLINE));
+}
+
+#[test]
+fn android_catalog_errors_keep_the_refresh_action() {
+    let refresh = "Refresh the app catalog first";
+    for message in [refresh, "Package absent from signed index"] {
+        let log = std::format!("axe: {message}\naxe exited with code 1\n");
+        assert_eq!(of(&log).as_deref(), Some(refresh));
+    }
+    let log = "axe: F-Droid: Android HTTPS download failed\naxe: Refresh the app catalog first\n";
+    assert_eq!(of(log).as_deref(), Some(OFFLINE));
+    let invalid = "The catalog does not match its signature";
+    assert_eq!(of(&std::format!("axe: {invalid}")).as_deref(), Some(invalid));
 }
 
 #[test]
 fn incomplete_linux_setup_offers_a_store_retry() {
-    for name in ["blender", "libreoffice"] {
-        let log = std::format!("[ERROR] lxe {name}: incomplete setup. Retry with lxe {name} --setup.\n");
-        assert_eq!(of(&log).as_deref(), Some(INCOMPLETE));
+    for log in [
+        "[ERROR] lxe blender: incomplete setup. Retry with lxe blender --setup.\n",
+        "[ERROR] lxe libreoffice: incomplete setup. Retry with lxe libreoffice --setup.\n",
+        "[ERROR] lxe gimp: missing runtime files or desktop caches\n",
+    ] {
+        assert_eq!(of(log).as_deref(), Some(INCOMPLETE));
         let cache = "[ERROR]\tlxe ldconfig: '/sbin/ldconfig' exited with status 1\n";
         assert_eq!(of(cache).as_deref(), Some(INCOMPLETE));
         assert_eq!(of(&std::format!("{cache}{log}")).as_deref(), Some(INCOMPLETE));
@@ -164,6 +208,19 @@ fn incomplete_linux_setup_offers_a_store_retry() {
         let offline = std::format!("[ERROR] libhttp failed with status 0\n{log}");
         assert_eq!(of(&offline).as_deref(), Some(OFFLINE));
     }
+}
+
+#[test]
+fn a_recovered_transfer_does_not_hide_later_failures() {
+    let failed = "[ERROR]\tdownload: failed after 4 attempts: libhttp failed with status 0 error 2\n";
+    let received = "[WARN]\tdownload: falling back to wget\n[OK]\tdownload: received 512 bytes in 20 ms\n";
+    let setup = "[ERROR]\tlxe gimp: missing runtime files or desktop caches\n";
+    let recovered = std::format!("{failed}{received}");
+    assert_eq!(of(&recovered), None);
+    assert_eq!(of(&std::format!("{recovered}{setup}")).as_deref(), Some(INCOMPLETE));
+    assert_eq!(of(&std::format!("{recovered}{failed}{setup}")).as_deref(), Some(OFFLINE));
+    let other = "[ERROR]\tlxe apt remove: vim is needed by git\n";
+    assert_eq!(of(&std::format!("{other}{recovered}")).as_deref(), Some("vim is needed by git"));
 }
 
 #[test]

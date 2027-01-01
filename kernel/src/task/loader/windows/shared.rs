@@ -415,6 +415,14 @@ pub(crate) fn forget(path: &str) {
     }
 }
 
+/// Pages of all images that are kept, and of those that no process uses. For tests.
+#[cfg(feature = "display-real-card-test")]
+pub(crate) fn kept() -> (usize, usize) {
+    let cache = CACHE.lock();
+    let images = || cache.iter().filter_map(|e| e.image.as_ref()).filter(|i| i.held.load(Ordering::Acquire) != 0);
+    (images().map(|i| i.pages).sum(), images().filter(|i| Arc::strong_count(i) == 1 && !i.mapped()).map(|i| i.pages).sum())
+}
+
 /// Give the memory of one unused image back. Called by the allocator, so
 /// this neither waits nor touches the kernel heap.
 pub(crate) fn reclaim() -> bool {

@@ -29,7 +29,7 @@ pub fn local_format<'a>(code: &'a str, locale: &Locale) -> &'a str {
 pub fn cell(book: &Workbook, sheet: &Sheet, at: At, language: &str) -> Shown {
     let Some(cell) = sheet.cell(at) else { return Shown::default() };
     let mut shown = value(book, &cell.value, &book.styles.get(cell.style).format, language);
-    shown.frozen = cell.formula.as_ref().is_some_and(|f| f.frozen);
+    shown.frozen = cell.is_old();
     shown
 }
 

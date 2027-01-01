@@ -333,7 +333,7 @@ fn sand_contact_across_and_along_slopes() {
     // world. An exact grade avoids depending on a particular generated hill.
     let world = World::new(1);
     let on = Stand { pos: [0.5, 0., 0.5], turn: Turn::NONE, size: 1., hurt: false, sides: 12 };
-    let pose = Life { phase: 0., step: 0., clock: 0., breath: 1., chew: 0., flick: 0.,
+    let pose = Life { travel: 0., phase: 0., step: 0., clock: 0., breath: 1., chew: 0., flick: 0.,
         large: 1., lies: false, belly: 1. };
     let mut m = Movers::default();
     for degrees in [10.0f32, 25., 40.] {

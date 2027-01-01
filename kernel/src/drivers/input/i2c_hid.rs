@@ -415,6 +415,7 @@ fn run_device(
     let mut errors = 0;
     let mut burst = 0;
     let mut last = 0;
+    let mut pace = event::Pace::new();
     line.arm();
     loop {
         if HOLD.load(Ordering::Acquire) {
@@ -423,7 +424,7 @@ fn run_device(
         let Some(ready) = line.take() else { break };
         if !ready {
             burst = 0;
-            sleep(4);
+            sleep(pace.rest(pit::real_ms_since_boot()));
             continue;
         }
         // A stuck line can continuously deliver even syntactically valid
@@ -452,6 +453,7 @@ fn run_device(
                     pointer.reset_motion();
                 }
                 last = now;
+                pace.report(now);
                 let screen = super::vmmouse::get_screen_size_pub();
                 if let Some((dx, dy, dz, b)) = pointer.decode(data, screen) {
                     MOVED.store(true, Ordering::Relaxed);

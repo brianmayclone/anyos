@@ -149,7 +149,7 @@ fn automation_name(ordinal: u32) -> Option<&'static str> {
     })
 }
 
-fn system(dll: &str) -> bool {
+pub(super) fn system(dll: &str) -> bool {
     matches!(
         dll,
         "kernel32.dll"
@@ -753,6 +753,7 @@ pub(super) fn load(
     line: args::CommandLine<'_>,
     environment: Option<Vec<String>>,
     place: crate::syscall::windows::background::Place,
+    missing_dll: &mut Option<String>,
 ) -> Result<super::super::LoadResult, &'static str> {
     let args = line.args;
     let mut runtime = crate::fs::vfs::read_file_to_vec(RUNTIME_PATH)
@@ -789,7 +790,7 @@ pub(super) fn load(
     let provider =
         env.iter().any(|entry| entry.eq_ignore_ascii_case("WXE_D3D9_PROVIDER=application"));
     let mut assemblies = Vec::new();
-    let modules = modules::load(pd, path, &data, &info, provider, &mut assemblies, &mut pages)?;
+    let modules = modules::load(pd, path, &data, &info, provider, &mut assemblies, &mut pages, missing_dll)?;
     let mut missing = 0;
     link(
         pd,

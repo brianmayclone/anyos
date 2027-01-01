@@ -2,7 +2,7 @@
 //! Explicit AVC and HEVC clip diagnostic. Reuse a single session and input allocation.
 use super::{
     serial::VideoResources, AvcComparison, Config, Frame, HevcComparison, Layout, Parameters,
-    Profile, Proof, Result,
+    Profile, Proof, Result, VideoLimits,
 };
 use crate::{
     input::Input,
@@ -50,6 +50,67 @@ pub unsafe fn verify_hevc_clip(
     order: &[u8],
     reference: &[u8],
 ) -> Result<Proof> {
+    verify_hevc_clip_with_limits(
+        entry,
+        profile,
+        vendor,
+        device,
+        record,
+        samples,
+        order,
+        reference,
+        |_| {},
+    )
+}
+
+/// Like [verify_hevc_clip], reporting the selected profile's limits before
+/// checking the clip's coded extent and reference requirements.
+///
+/// # Safety
+/// The same fixture and process lifetime requirements as [verify_hevc_clip] apply.
+pub unsafe fn verify_hevc_clip_with_limits(
+    entry: &ash::Entry,
+    profile: Profile,
+    vendor: u32,
+    device: u32,
+    record: &[u8],
+    samples: &[&[u8]],
+    order: &[u8],
+    reference: &[u8],
+    report: fn(VideoLimits),
+) -> Result<Proof> {
+    verify_hevc_clip_traced(
+        entry,
+        profile,
+        vendor,
+        device,
+        record,
+        samples,
+        order,
+        reference,
+        report,
+        |_, _, _, _, _| {},
+    )
+}
+
+pub(super) type Trace = fn(usize, u8, &crate::sequence::HevcReferences, i32, Option<i32>);
+
+/// Report each completed query in decode order (one-based frame number,
+/// NAL type, reference plan, VkResult, optional raw decode status).
+/// # Safety
+/// The same requirements as [verify_hevc_clip] apply.
+pub unsafe fn verify_hevc_clip_traced(
+    entry: &ash::Entry,
+    profile: Profile,
+    vendor: u32,
+    device: u32,
+    record: &[u8],
+    samples: &[&[u8]],
+    order: &[u8],
+    reference: &[u8],
+    report: fn(VideoLimits),
+    trace: Trace,
+) -> Result<Proof> {
     if profile == Profile::AvcHigh
         || !(2..=256).contains(&samples.len())
         || samples.len() != order.len()
@@ -64,7 +125,8 @@ pub unsafe fn verify_hevc_clip(
         record,
         samples[0],
         reference,
-        Some((samples, order)),
+        Some((samples, order, trace)),
+        report,
     )
 }
 
@@ -113,7 +175,8 @@ pub unsafe fn verify_avc_clip(
         record,
         samples[0],
         reference,
-        Some((samples, &order[..samples.len()])),
+        Some((samples, &order[..samples.len()], |_, _, _, _, _| {})),
+        |_| {},
     )
 }
 
@@ -144,6 +207,7 @@ pub(crate) struct Clip<'a> {
     samples: &'a [&'a [u8]],
     pub(crate) order: &'a [u8],
     largest: u64,
+    pub(super) trace: Trace,
 }
 
 impl<'a> Clip<'a> {
@@ -173,6 +237,7 @@ impl<'a> Clip<'a> {
                 samples,
                 order,
                 largest,
+                trace: |_, _, _, _, _| {},
             });
         };
         let mut stream = HevcStream::new(config)?;
@@ -203,6 +268,7 @@ impl<'a> Clip<'a> {
             samples,
             order,
             largest,
+            trace: |_, _, _, _, _| {},
         })
     }
 
@@ -265,6 +331,9 @@ impl<'a> Clip<'a> {
             // Propagate before returning any error: owners include the input,
             // session, DPB, pool, device and instance in the outer IDR path.
             frame.pending.set(comparison.pending());
+            if let Some((code, status)) = comparison.take_query() {
+                (self.trace)(index + 1, unit.nal_type, &plan, code, status);
+            }
             result?;
         }
         if comparison.finish()? != self.samples.len() {

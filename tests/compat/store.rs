@@ -206,18 +206,24 @@ fn icons_of_packages_with_several_programs() {
 
 #[test]
 fn linux_retry_matches_the_install_action() {
-    let get = reason::linux_install(reason::NOT_APPROVED, false);
-    let local = reason::linux_install(reason::NOT_APPROVED, true);
+    let get = reason::linux_install(reason::NOT_APPROVED, false, false);
+    let update = reason::linux_install(reason::NOT_APPROVED, false, true);
+    let local = reason::linux_install(reason::NOT_APPROVED, true, false);
     assert!(get.contains("Get"));
+    assert!(update.contains("Update") && !update.contains("Get"));
+    assert!(reason::approval_missing(update));
+    assert_eq!(reason::linux_install(reason::NOT_APPROVED, true, true), local);
     assert!(local.contains("file") && !local.contains("Get"));
-    assert_eq!(reason::linux_install("Other", true), "Other");
+    assert_eq!(reason::linux_install("Other", true, true), "Other");
     for dictionary in [
         include_str!("../../sysroot/System/translations/de.json"),
         include_str!("../../sysroot/System/translations/fr.json"),
         include_str!("../../sysroot/System/translations/it.json"),
         include_str!("../../sysroot/System/translations/gsw.json"),
+        include_str!("../../sysroot/System/translations/es.json"),
+        include_str!("../../sysroot/System/translations/pl.json"),
     ] {
-        for key in [get, local] {
+        for key in [get, local, update] {
             assert!(dictionary.contains(&format!("\"{key}\": ")));
         }
     }

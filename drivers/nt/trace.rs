@@ -71,6 +71,11 @@ unsafe fn describe(parts: impl Iterator<Item = (u64, u64)>) -> String {
     for (p, n) in parts {
         let p = p as *const u8;
         let n = n as usize;
+        if p.is_null() {
+            // Drivers announce a part and leave it out.
+            let _ = write!(text, " [none of {} bytes]", n);
+            continue;
+        }
         let bytes = core::slice::from_raw_parts(p, n.min(160));
         let plain = |c: &u8| matches!(c, 9 | 10 | 13 | 32..=126);
         let words = n > 4 && bytes[..n.min(160) - 1].iter().all(plain);
@@ -107,6 +112,10 @@ unsafe extern "win64" fn provider(id: u64, enable: u64, context: u64, handle: *m
 /// and writing them takes longer than the work they tell about.
 const MOST: u32 = 200;
 static SENT: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
+/// Each kind gets its lines once more, for a moment that matters
+pub(super) fn events_again() {
+    SENT.iter().for_each(|sent| sent.store(0, Ordering::Relaxed));
+}
 pub(super) unsafe fn event(descriptor: *const u8, count: u32, data: *const u8) -> u32 {
     let number: u16 = field(descriptor, 0);
     let sent = SENT[number as usize % SENT.len()].fetch_add(1, Ordering::Relaxed);

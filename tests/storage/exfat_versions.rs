@@ -200,7 +200,7 @@ pub mod time {
 }
 
 pub mod task {
-    pub mod scheduler {
+    pub mod scheduler { pub fn schedule() {}
         pub fn current_thread_uid() -> u16 { 0 }
         pub fn current_thread_gid() -> u16 { 0 }
         pub fn current_tid() -> u32 { 1 }

@@ -245,7 +245,7 @@ impl Client {
             link.sent_at.store(start, Ordering::Relaxed);
             link.late.store(true, Ordering::Release);
             anyos_std::println!(
-                "compositor: GPU fallback, frame waited {} ms",
+                "compositor: GPU late, frame waited {} ms",
                 already_waited.saturating_add(uptime_ms().wrapping_sub(start))
             );
         } else {
@@ -333,6 +333,8 @@ pub(super) struct Discovery {
     attempted: Option<u32>,
     // A transient inventory gap must not re-enable a stalled device.
     failed_draws: Vec<DrawFailure>,
+    // Preserved across a late reply until a fresh frame really completes.
+    held_since: Option<u32>,
 }
 
 impl Discovery {
@@ -343,6 +345,33 @@ impl Discovery {
         self.worker
             .as_ref()
             .is_some_and(|w| w.link.late.load(Ordering::Acquire))
+    }
+
+    /// Leave scanout alone while the worker is late. Repeated late jobs
+    /// cannot extend the same hold indefinitely. Never delay lock screens.
+    pub(super) fn hold(&mut self, allowed: bool) -> bool {
+        let Some(worker) = &self.worker else { return false };
+        let link = &worker.link;
+        if !link.late.load(Ordering::Acquire) {
+            return false;
+        }
+        let start = *self.held_since.get_or_insert_with(|| link.sent_at.load(Ordering::Relaxed));
+        if allowed && uptime_ms().wrapping_sub(start) < STALL_MS
+            && !link.stopped.load(Ordering::Acquire)
+        {
+            return true;
+        }
+        if link.stop() {
+            link.timed_out.store(true, Ordering::Release);
+        }
+        link.late.store(false, Ordering::Release);
+        anyos_std::println!("compositor: GPU fallback, cannot keep the last frame");
+        self.draw_failed();
+        false
+    }
+
+    pub(super) fn presented(&mut self) {
+        self.held_since = None;
     }
 
     pub(super) fn draw_failed(&mut self) {
@@ -385,7 +414,9 @@ impl Discovery {
             if late && (stopped || !link.drain()) {
                 if link.stopped.load(Ordering::Acquire) {
                     link.late.store(false, Ordering::Release);
+                    anyos_std::println!("compositor: GPU fallback, outstanding job failed or stalled");
                     self.draw_failed();
+                    return Some(None);
                 }
                 return None;
             }
@@ -474,7 +505,7 @@ impl Compositor {
     pub(super) fn check_renderer(&mut self) {
         let scene = &mut self.gpu_scene;
         if let Some(device) = scene.discovery.poll(scene.device.as_ref()) {
-            if device.is_none() && !scene.discovery.draining() {
+            if device.is_none() && scene.device.is_some() && !scene.discovery.draining() {
                 anyos_std::println!("compositor: GPU fallback, renderer unavailable");
             }
             self.glass.reset_device(&mut self.layers);

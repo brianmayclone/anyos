@@ -114,7 +114,7 @@ class SeriesTests(unittest.TestCase):
         guest = Mock()
         guest.process.poll.side_effect = [None] * 4 + [0]
         stream = StringIO("shot desktop\nshot one\nshot one\nshot two\n")
-        runner.drive(guest, Mock(), stream)
+        runner.drive(guest, Mock(), stream, "synthetic")
         self.assertEqual(guest.screenshot.call_args_list,
                          [call("desktop"), call("one"), call("two")])
 
@@ -127,8 +127,41 @@ class SeriesTests(unittest.TestCase):
                 actions = []
                 guest.text.side_effect = lambda text: actions.append((text, guest.delay))
                 mouse = Mock(side_effect=lambda pos, *events: actions.append(pos))
-                runner.drive(guest, mouse, StringIO("text example.invalid\nclick 736 255\n"))
+                runner.drive(guest, mouse, StringIO("text example.invalid\nclick 736 255\n"),
+                             "synthetic")
                 self.assertEqual(actions, [("example.invalid", delay), (736, 255)])
+
+    def test_only_the_shaded_menu_bar_is_an_approval(self):
+        def screen(signs, bar=(20, 22, 28), rest=(255, 255, 255)):
+            row = bytes(signs) * 30 + bytes(bar) * 34
+            return b"P6\n64 64\n255\n" + row * 2 + bytes(rest) * 64 * 62
+        self.assertTrue(runner.approval_open(screen((112, 114, 120))))
+        for signs, bar in (((255, 255, 255), (20, 22, 28)), ((112, 114, 120), (200, 200, 200)),
+                           ((112, 112, 112), (20, 22, 28)), ((0, 0, 0), (0, 0, 0))):
+            self.assertFalse(runner.approval_open(screen(signs, bar)))
+        with self.assertRaises(ValueError):
+            runner.approval_open(screen((112, 114, 120))[:-1])
+
+    @patch.object(runner, "approval_shown", return_value=False)
+    @patch.object(runner.time, "sleep")
+    def test_confirm_types_nothing_without_the_dialog(self, sleep, shown):
+        guest = Mock()
+        guest.process.poll.side_effect = [None, 0]
+        runner.drive(guest, Mock(), StringIO("confirm\n"), "synthetic test")
+        guest.enter.assert_not_called()
+
+    @patch.object(runner, "approval_shown", return_value=True)
+    @patch.object(runner.time, "sleep")
+    def test_confirm_types_the_login_and_hides_it_on_failure(self, sleep, shown):
+        guest = Mock()
+        guest.process.poll.side_effect = [None, 0]
+        runner.drive(guest, Mock(), StringIO("confirm\n"), "synthetic test")
+        guest.enter.assert_called_once_with("synthetic test")
+        guest.enter.side_effect = ValueError("synthetic test")
+        guest.process.poll.side_effect = [None, 0]
+        with self.assertRaises(RuntimeError) as failure:
+            runner.drive(guest, Mock(), StringIO("confirm\n"), "synthetic test")
+        self.assertNotIn("synthetic test", str(failure.exception))
 
     def test_finish_marker_prevents_another_boot(self):
         login = self.root / "synthetic.txt"

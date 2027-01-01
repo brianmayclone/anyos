@@ -22,6 +22,7 @@ import json
 import os
 from contextlib import ExitStack
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -34,6 +35,23 @@ from common_base import check_baseline
 from run import Guest, check, guest_diagnostics
 from serial_log import serial_log
 from vm_process import vm_process
+
+
+def idle_wakes(log):
+    """How often both processors wake in a second while nobody touches a pad.
+    The kernel writes its counts once in a minute."""
+    begin = len(log.read_bytes())
+
+    def counts():
+        found = re.findall(rb'(?m)^(?:\[\d+\] )?idle cpu=(\d+).* wakes=(\d+)', log.read_bytes()[begin:])
+        return [int(n) for _, n in found]
+
+    deadline = time.monotonic() + 150
+    while len(counts()) < 4:
+        check(time.monotonic() < deadline, 'no counts of the processors')
+        time.sleep(1)
+    first, second, third, fourth = counts()[:4]
+    return (third + fourth - first - second) / 60
 
 
 def corner(guest, name):
@@ -246,6 +264,8 @@ def run(args, work, stack):
                     print('PASS ELAN mode and switches after AMD transfer abort', flush=True)
                 print(f'PASS touchpad {i} transfer abort and recovery', flush=True)
         print('PASS motion and return' if args.elan_own else 'PASS palm rejection, motion and return', flush=True)
+        if args.idle:
+            print(f'IDLE {idle_wakes(log):.0f} wakes per second', flush=True)
         if args.sleep:
             suspend(guest, log, controls, back, route, kind)
         if args.amd:
@@ -272,6 +292,7 @@ if __name__ == '__main__':
     parser.add_argument('--elan', action='store_true', help='use 04F3:313A on the second bus')
     parser.add_argument('--elan-own', action='store_true', help='both pads with the protocol of ELAN, SSDT built using -D ELAN_OWN')
     parser.add_argument('--sleep', action='store_true', help='suspend to RAM and try both pads again')
+    parser.add_argument('--idle', action='store_true', help='measure how often an idle guest wakes, takes two minutes')
     parser.add_argument('--no-psp', action='store_true', help='AMDI0019 on the second bus without a PSP')
     platform = parser.add_mutually_exclusive_group()
     platform.add_argument('--amd', action='store_true', help='two AMDI0010 buses with SSDT built using -D AMD')

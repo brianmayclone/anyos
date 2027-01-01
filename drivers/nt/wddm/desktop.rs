@@ -271,6 +271,8 @@ pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<O
     let natural = ((natural >> 32) as u32, natural as u32);
     let fits = natural.0 as usize * natural.1 as usize * 4;
     let wanted = if (1..=MOST).contains(&fits) { natural } else { size };
+    #[cfg(feature = "display-stages-test")]
+    super::stages::run(adapter, output, wanted)?;
     let mut screen = Output::start(adapter, 0, output, wanted)?;
     screen.take_turns(adapter);
     if (screen.width, screen.height) != size {
@@ -325,14 +327,23 @@ fn draw(adapter: &Adapter, screen: &Output) -> Result<bool, String> {
     Ok(true)
 }
 /// One round of the control thread. False once the driver shows nothing more.
-pub(super) fn serve(adapter: &Adapter, screen: &Output) -> bool {
-    match draw(adapter, screen) {
-        Ok(_) => true,
-        Err(why) => {
-            crate::serial_println!("NT display: {}", why);
-            false
-        }
+pub(super) fn serve(adapter: &Adapter, screen: &mut Output) -> bool {
+    // The card may also be reset while it draws.
+    let done = renew(adapter, screen).and_then(|_| draw(adapter, screen));
+    let done = done.map(|_| true).or_else(|why| if renew(adapter, screen)? { Ok(true) } else { Err(why) });
+    done.unwrap_or_else(|why: String| {
+        crate::serial_println!("NT display: {}", why);
+        false
+    })
+}
+/// True if the output has a new picture, which then gets all of the desktop.
+fn renew(adapter: &Adapter, screen: &mut Output) -> Result<bool, String> {
+    let new = screen.renew(adapter)?;
+    if let Some(canvas) = CANVAS.lock().clone().filter(|_| new) {
+        canvas.refused.store(0, Ordering::Relaxed);
+        canvas.change(0, 0, canvas.width, canvas.height);
     }
+    Ok(new)
 }
 
 /// Whether the desktop is on this card

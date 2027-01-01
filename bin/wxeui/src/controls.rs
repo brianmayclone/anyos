@@ -886,7 +886,9 @@ impl Controls {
                     let label = ui::Label::new(text);
                     let style = (a >> 16) & 0x1f;
                     if style <= 2 {
-                        label.set_text_align(style);
+                        // SS_CENTER and SS_RIGHT only affect the horizontal axis.
+                        let middle = (a >> 16) & 0x200 != 0; // SS_CENTERIMAGE
+                        label.set_text_align(libdesktop::label_alignment::explicit(style, middle));
                     }
                     *label
                 }
@@ -1180,6 +1182,8 @@ impl Controls {
             }
             CONTROL_PIXELS if child.kind == CUSTOM_CHILD
                 || child.owner_drawn()
+                // A pushbutton may switch to owner drawing after creation.
+                || (child.kind == BUTTON && matches!(child.button_type, 0 | 1))
                 || (child.kind == STATIC && matches!(child.button_type, 3 | 14)) => {
                 // GDI surfaces use BGRX. SS_ICON supplies an ARGB image
                 // with transparency, including the legacy AND mask.

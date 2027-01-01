@@ -1,6 +1,6 @@
 //! Copy, cut and paste. Other programs get text and an HTML table, this one gets the
 //! cells with formulas and formats.
-use crate::{app, changed, charts, moved, question, ui};
+use crate::{app, changed, charts, moved, pictures, question, ui};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::i18n::t;
 use libsheet::{edit::{Clip, What}, show, style::{Across, Underline}, Area, At, SheetId, Style};
@@ -26,7 +26,10 @@ pub fn take(cut: bool) {
     if a.board.chart.is_some() {
         return charts::take(cut);
     }
-    a.chart_clip = None;
+    if a.board.picture.is_some() {
+        return pictures::take(cut);
+    }
+    (a.chart_clip, a.picture_clip) = (None, None);
     if a.board.selection.areas.len() > 1 {
         return question::complain(t("Several areas cannot be copied at once."));
     }
@@ -46,7 +49,7 @@ pub fn take(cut: bool) {
 
 pub fn paste(values: bool) {
     let a = app();
-    if charts::paste() {
+    if charts::paste() || pictures::paste() {
         return;
     }
     let target = a.board.selection.last().first;

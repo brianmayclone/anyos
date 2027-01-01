@@ -23,6 +23,8 @@ pub struct Card {
     pub queue: vk::Queue,
     pub family: u32,
     pub kinds: vk::PhysicalDeviceMemoryProperties,
+    /// Successful alternative after a coherent upload allocation failed.
+    pub(crate) shared_kind: core::cell::Cell<Option<u32>>,
     pub limits: vk::PhysicalDeviceLimits,
     /// Smooth levels of surfaces seen at a flat angle.
     pub anisotropy: bool,
@@ -123,6 +125,7 @@ impl Card {
         Ok(Self {
             queue: device.get_device_queue(family, 0),
             kinds: instance.get_physical_device_memory_properties(physical),
+            shared_kind: Default::default(),
             limits: about.limits,
             // Up to eight samples for one cost a processor most of its time.
             anisotropy: has.sampler_anisotropy != 0 && about.device_type != vk::PhysicalDeviceType::CPU,

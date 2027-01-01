@@ -14,14 +14,13 @@ pub(super) struct Question {
     count: usize,
     bytes: usize,
     end: Option<Result<usize, u8>>,
-    cleared: bool,
 }
 
 impl Question {
     pub(super) fn new(parts: &[u64], bytes: usize) -> Self {
         let mut own = [0; 3];
         own[..parts.len()].copy_from_slice(parts);
-        Self { parts: own, count: parts.len(), bytes, end: None, cleared: false }
+        Self { parts: own, count: parts.len(), bytes, end: None }
     }
 
     /// `rest` are the bytes that were not transferred.
@@ -41,12 +40,6 @@ impl Question {
         if last && self.end.is_none() {
             self.end = Some(Ok(self.bytes));
         }
-    }
-
-    /// The code of an error for whoever comes first, to clear the endpoint once
-    pub(super) fn clear(&mut self) -> Option<u8> {
-        let code = self.end?.err()?;
-        (!core::mem::replace(&mut self.cleared, true)).then_some(code)
     }
 
     /// The bytes of the answer, or the completion code of the error

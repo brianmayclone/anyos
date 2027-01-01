@@ -21,6 +21,7 @@ fn charts() -> Workbook {
     let kinds = [
         (Kind::Columns, Stack::Beside), (Kind::Bars, Stack::Stacked), (Kind::Lines, Stack::Beside), (Kind::Areas, Stack::Full), (Kind::Pie, Stack::Beside),
         (Kind::Ring, Stack::Beside), (Kind::Scatter { lines: false }, Stack::Beside), (Kind::Scatter { lines: true }, Stack::Beside),
+        (Kind::Net { filled: false }, Stack::Beside), (Kind::Net { filled: true }, Stack::Beside),
     ];
     let legends = [Legend::None, Legend::Right, Legend::Bottom, Legend::Top, Legend::Left];
     let all = kinds.into_iter().enumerate().map(|(place, (kind, stack))| {
@@ -116,5 +117,36 @@ fn damaged_charts() {
         if let Ok(read) = read(&to.finish().unwrap()) {
             write(&read.book, File::Ods).ok();
         }
+    }
+}
+
+/// A copied chart, in the same sheet and in another one, is a chart of its own.
+#[test]
+fn copies_are_their_own() {
+    let (bytes, _) = write(&charts(), File::Ods).unwrap();
+    let mut book = read(&bytes).unwrap().book;
+    let first = book.sheets()[0].id();
+    let other = book.add_sheet("Kopie").unwrap();
+    let mut copies = book.sheets()[0].charts.clone();
+    copies.iter_mut().for_each(|chart| (chart.first.at.row, chart.last.at.row) = (chart.first.at.row + 200, chart.last.at.row + 200));
+    book.sheet_mut(other).unwrap().charts = copies.clone();
+    book.sheet_mut(first).unwrap().charts.extend(copies);
+    let mut wanted = book.clone();
+    // Twice, so that the copies are originals once
+    for _ in 0..2 {
+        let (bytes, losses) = write(&book, File::Ods).unwrap();
+        assert_eq!(losses, []);
+        book = read(&bytes).unwrap().book;
+        for (one, two) in wanted.sheets().iter().zip(book.sheets()) {
+            assert_eq!(one.charts.iter().map(text).collect::<Vec<_>>(), two.charts.iter().map(text).collect::<Vec<_>>());
+        }
+    }
+    // A change of the copy leaves the original as it is
+    for book in [&mut wanted, &mut book] {
+        book.sheet_mut(other).unwrap().charts[0].title = Some(Title::Text("Only here".into()));
+    }
+    let again = read(&write(&book, File::Ods).unwrap().0).unwrap().book;
+    for (one, two) in wanted.sheets().iter().zip(again.sheets()) {
+        assert_eq!(one.charts.iter().map(text).collect::<Vec<_>>(), two.charts.iter().map(text).collect::<Vec<_>>());
     }
 }

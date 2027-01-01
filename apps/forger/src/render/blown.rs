@@ -227,7 +227,7 @@ impl Blown {
         gl::uniform1f(at("uShadows"), v.shadows as u8 as f32);
         gl::uniform1i(at("uShadowMap"), gl::shadow_get_unit() as i32);
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.vbo);
-        gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &points, gl::GL_STATIC_DRAW);
+        super::pour::pour(&mut points);
         let parts = [("aPosition", 3, 0), ("aPuff", 4, 3), ("aColor", 3, 7), ("aNormal", 3, 10)].map(|(name, n, from)| (gl::get_attrib_location(self.program, name), n, from));
         for (place, n, from) in parts.into_iter().filter(|p| p.0 >= 0) {
             gl::enable_vertex_attrib_array(place as u32);

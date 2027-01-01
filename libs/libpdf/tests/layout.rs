@@ -6,7 +6,7 @@ const SHEET: Sheet = Sheet { size: (400., 300.), range: None };
 /// Letters are squares, 0.6 wide; blanks show nothing.
 fn square(c: char) -> Glyph {
     let path = if c.is_whitespace() { vec![] } else { vec![Segment::Move([0., 0.]), Segment::Line([0.5, 0.]), Segment::Line([0.5, 0.7]), Segment::Close] };
-    Glyph { advance: 0.6, path }
+    Glyph { advance: 0.6, path, picture: None }
 }
 /// Places of the letters of the text, without title and number.
 fn letters(document: &Document, page: usize) -> Vec<(f64, f64)> {
@@ -32,6 +32,18 @@ fn lines_wrap_between_words() {
     let at = letters(&print(&"a".repeat(100), &SHEET), 0);
     assert_eq!(at.iter().filter(|p| p.0 == MARGIN).count(), 3);
     assert!(at.iter().all(|p| p.0 + 6. <= 400. - MARGIN + 0.01));
+}
+
+#[test]
+fn emoji_are_pictures_in_the_line() {
+    let picture = Picture { width: 1, height: 1, pixels: vec![1, 2, 3, 255].into(), stencil: false };
+    let find = |c| match c {
+        '😀' => Glyph { advance: 1.2, picture: Some((picture.clone(), [0., -0.2, 1.2, 1.])), ..Default::default() },
+        c => square(c),
+    };
+    let d = Document::open(text_pages("Title", "a😀b😀", 10., 4, &SHEET, find).unwrap()).unwrap();
+    assert_eq!(letters(&d, 0).iter().map(|p| (p.0 - MARGIN).round()).collect::<Vec<_>>(), [0., 6., 18., 24.]);
+    assert_eq!(d.draw(0).iter().filter(|c| **c == Command::Picture(picture.clone())).count(), 2);
 }
 
 #[test]

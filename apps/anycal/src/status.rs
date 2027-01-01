@@ -1,7 +1,7 @@
 //! What the selected numbers come to.
 use crate::{app, ui};
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::i18n::tf;
+use anyos_std::i18n::{t, tf};
 
 pub struct Status {
     left: ui::Label,
@@ -21,6 +21,9 @@ impl Status {
 pub fn refresh() {
     let a = app();
     let mut parts: Vec<String> = Vec::new();
+    if a.pivots.old {
+        parts.push(t("The pivot tables are out of date").into());
+    }
     if !a.board.selection.is_single(a.sheet()) {
         let s = libsheet::show::summary(a.doc.book(), a.sheet, &a.board.selection.areas);
         // In the format of the first number, so that money stays money

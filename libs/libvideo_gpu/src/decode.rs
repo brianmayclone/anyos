@@ -4,12 +4,14 @@
 use super::{
     config::Config,
     readback::{buffer::Staging, Layout},
-    Parameters, Profile, Result,
+    Parameters, Profile, Result, VideoLimits,
 };
 use ash::vk;
 use core::cell::Cell;
 mod clip;
-pub use clip::{verify_avc_clip, verify_hevc_clip};
+pub use clip::{
+    verify_avc_clip, verify_hevc_clip, verify_hevc_clip_traced, verify_hevc_clip_with_limits,
+};
 #[cfg(target_os = "none")]
 pub use clip::{verify_native_avc_clip, verify_native_hevc_clip};
 mod comparison;
@@ -69,9 +71,9 @@ enum Picture {
 }
 
 pub(super) struct Frame<'a> {
+    pub report: fn(VideoLimits),
     pub clip: Option<clip::Clip<'a>>,
-    pub sample: &'a [u8],
-    pub length_size: usize,
+    pub packet: crate::packet::Packet,
     pub reference: &'a [u8],
     picture: Picture,
     pub layout: Layout,
@@ -121,8 +123,35 @@ pub unsafe fn verify_idr(
     sample: &[u8],
     reference: &[u8],
 ) -> Result<Proof> {
+    verify_idr_with_limits(
+        entry,
+        profile,
+        vendor,
+        device,
+        record,
+        sample,
+        reference,
+        |_| {},
+    )
+}
+
+/// Like [verify_idr], reporting the selected profile's limits after a
+/// successful capabilities query, even if the requested picture cannot fit.
+///
+/// # Safety
+/// The same fixture and process lifetime requirements as [verify_idr] apply.
+pub unsafe fn verify_idr_with_limits(
+    entry: &ash::Entry,
+    profile: Profile,
+    vendor: u32,
+    device: u32,
+    record: &[u8],
+    sample: &[u8],
+    reference: &[u8],
+    report: fn(VideoLimits),
+) -> Result<Proof> {
     verify(
-        entry, profile, vendor, device, record, sample, reference, None,
+        entry, profile, vendor, device, record, sample, reference, None, report,
     )
 }
 
@@ -134,7 +163,8 @@ unsafe fn verify(
     record: &[u8],
     sample: &[u8],
     reference: &[u8],
-    sequence: Option<(&[&[u8]], &[u8])>,
+    sequence: Option<(&[&[u8]], &[u8], clip::Trace)>,
+    report: fn(VideoLimits),
 ) -> Result<Proof> {
     let config = match profile {
         Profile::AvcHigh => Config::avcc(record)?,
@@ -160,28 +190,92 @@ unsafe fn verify(
     };
     let seq = idr.sequence;
     let layout = Layout::new(&seq)?;
-    let pixels = seq.width as usize * seq.height as usize;
     let clip = match sequence {
-        Some((units, order)) => Some(clip::Clip::prepare(
-            &config, parameters, units, order, &layout, reference,
-        )?),
+        Some((units, order, trace)) => {
+            let mut clip =
+                clip::Clip::prepare(&config, parameters, units, order, &layout, reference)?;
+            clip.trace = trace;
+            Some(clip)
+        }
         None => None,
     };
+    verify_picture(
+        entry,
+        vendor,
+        device,
+        seq,
+        parameters,
+        Frame {
+            report,
+            clip,
+            packet: idr.packet,
+            reference,
+            picture,
+            layout,
+            pending: Cell::new(false),
+        },
+    )
+}
+
+/// Verify an isolated AVC High IDR from trusted DXVA short buffers.
+/// # Safety
+/// Supply trusted encoded macroblocks, a matching decoder description and
+/// a live Vulkan loader. Exit after the comparison even on uncertain completion.
+pub unsafe fn verify_dxva_avc(
+    entry: &ash::Entry,
+    vendor: u32,
+    device: u32,
+    parameters: &[u8],
+    matrix: &[u8],
+    bytes: &[u8],
+    controls: &[u8],
+    level_idc: u32,
+    width: u32,
+    height: u32,
+    reference: &[u8],
+    report: fn(VideoLimits),
+) -> Result<Proof> {
+    let idr = crate::sequence::DxvaAvcIdr::parse(
+        parameters, matrix, bytes, controls, level_idc, width, height, 1,
+    )?;
+    if parameters[4] != 0 {
+        return Err("diagnostic requires DXVA output surface zero");
+    }
+    let seq = idr.parameters.sequence;
+    verify_picture(
+        entry,
+        vendor,
+        device,
+        seq,
+        Parameters::Avc(&idr.parameters),
+        Frame {
+            report,
+            clip: None,
+            packet: idr.packet,
+            reference,
+            picture: Picture::Avc(idr.picture),
+            layout: Layout::new(&seq)?,
+            pending: Cell::new(false),
+        },
+    )
+}
+
+unsafe fn verify_picture(
+    entry: &ash::Entry,
+    vendor: u32,
+    device: u32,
+    seq: crate::sequence::Sequence,
+    parameters: Parameters<'_>,
+    mut frame: Frame<'_>,
+) -> Result<Proof> {
+    let profile = seq.profile;
+    let pixels = seq.width as usize * seq.height as usize;
     let samples = (pixels + pixels / 2)
-        .checked_mul(clip.as_ref().map_or(1, |c| c.order.len()))
+        .checked_mul(frame.clip.as_ref().map_or(1, |c| c.order.len()))
         .ok_or("reference sample count overflow")?;
-    if reference.len() != samples * if seq.bit_depth == 10 { 2 } else { 1 } {
+    if frame.reference.len() != samples * if seq.bit_depth == 10 { 2 } else { 1 } {
         return Err("wrong IDR reference length");
     }
-    let frame = Frame {
-        clip,
-        sample,
-        length_size: config.length_size,
-        reference,
-        picture,
-        layout,
-        pending: Cell::new(false),
-    };
     let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
     unsafe {
         let instance = entry
@@ -254,7 +348,7 @@ unsafe fn verify(
                         height: seq.coded_height,
                     },
                     Some(parameters),
-                    Some(&frame),
+                    Some(&mut frame),
                 )?;
                 Ok(Proof {
                     name,
@@ -433,6 +527,7 @@ impl Frame<'_> {
                 cmd,
                 query,
                 &self.pending,
+                &mut None,
                 "decoder rejected IDR",
             )?;
             staging.compare(&self.layout, self.reference)?;

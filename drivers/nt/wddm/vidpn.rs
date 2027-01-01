@@ -128,6 +128,10 @@ impl State {
     }
 }
 
+/// The next signal is the fastest one, to see whether the monitor shows it.
+#[cfg(feature = "display-stages-test")]
+pub static FASTEST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// A picture size with the number of the mode
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Choice {
@@ -190,6 +194,31 @@ impl VidPn {
         let refresh = signal.map_or((0, 0), |m| (word(&m[..], 28), word(&m[..], 32)));
         if refresh.0 == 0 || refresh.1 == 0 { (60, 1) } else { refresh }
     }
+    /// The pinned signal for the log: whole and visible size, pictures in a second as a
+    /// fraction, clock of the points, order of the lines, and how many signals there were
+    pub fn signal(&self) -> String {
+        let mut state = STATE.lock();
+        let Some(all) = state.assigned(self.0, Side::Target) else { return "none".into() };
+        let Some(m) = all.pinned.and_then(|i| all.known.get(i)) else { return "none".into() };
+        let at = |at: usize| word(&m[..], at);
+        format!(
+            "{}x{} in {}x{}, {}/{} in a second, {} kHz, order {}, one of {}",
+            at(20), at(24), at(12), at(16), at(28), at(32), m[6] / 1000, at(56) & 7, all.known.len()
+        )
+    }
+    /// All signals with the visible size of the pinned one: pictures in a second as a
+    /// fraction, clock of the points, order of the lines, and whether the monitor prefers it
+    pub fn others(&self) -> String {
+        let mut state = STATE.lock();
+        let Some(all) = state.assigned(self.0, Side::Target) else { return String::new() };
+        let Some(chosen) = all.pinned.and_then(|i| all.known.get(i)) else { return String::new() };
+        let size = |m: &Mode| (word(m, 20), word(m, 24));
+        let same = all.known.iter().filter(|m| size(m) == size(chosen)).take(40);
+        same.map(|m| {
+            let at = |at: usize| word(&m[..], at);
+            format!(" {}/{} {} kHz order {}{}", at(28), at(32), m[6] / 1000, at(56) & 7, if at(64) & 3 == 1 { " preferred" } else { "" })
+        }).collect::<Vec<_>>().join(",")
+    }
     /// Choose a picture. A driver may only then tell the signals for it.
     pub fn pin(&self, picture: Choice) -> bool {
         let mut state = STATE.lock();
@@ -204,8 +233,9 @@ impl VidPn {
     pub fn signals(&self) -> bool {
         STATE.lock().assigned(self.0, Side::Target).is_some_and(|t| !t.known.is_empty())
     }
-    /// Choose a signal for the picture, and show it as it is: whole pictures, and as many
-    /// in a second as there are.
+    /// Choose a signal for the picture, and show it as it is: whole pictures, and as close to
+    /// 60 in a second as there are. Every monitor shows that one. A driver also lists faster
+    /// ones, and nobody would see that a monitor stays dark with them.
     pub fn pin_signal(&self, picture: Choice) -> bool {
         let mut state = STATE.lock();
         let Some(target) = state.assigned(self.0, Side::Target) else { return false };
@@ -219,7 +249,9 @@ impl VidPn {
             // D3DDDI_VIDEO_SIGNAL_SCANLINE_ORDERING: 2 and 3 are half pictures.
             let whole = word(&m[..], 56) & 7 < 2;
             let speed = u64::from(word(&m[..], 28)) * 1000 / u64::from(word(&m[..], 32).max(1));
-            (same, whole, speed, word(&m[..], 64) & 3 == 1, core::cmp::Reverse(*i))
+            #[cfg(feature = "display-stages-test")]
+            let speed = if FASTEST.load(Ordering::Acquire) { 60_000 + u64::MAX / 2 - speed } else { speed };
+            (same, whole, core::cmp::Reverse(speed.abs_diff(60_000)), word(&m[..], 64) & 3 == 1, core::cmp::Reverse(*i))
         });
         let Some((best, _)) = best else { return false };
         target.pinned = Some(best);

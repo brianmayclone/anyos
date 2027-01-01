@@ -4,6 +4,9 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+/// Exit status for a declined or expired application change request.
+pub const NOT_APPROVED: u32 = 77;
+
 pub mod catalog;
 pub mod documents;
 mod frameworks;

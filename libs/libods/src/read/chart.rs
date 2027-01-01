@@ -1,14 +1,20 @@
-//! Charts. Each is a document of its own in the package.
-use super::{condition::address, units::{colour, emu}};
+//! Charts and pictures. Each chart is a document of its own in the package.
+use super::{condition::address, styles::Styles, units::{colour, emu}};
 use crate::{names::NAMES, number::Formats};
-use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{self, Event, Reader, Tag}, Error, Package};
-use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::Expr, place::{Point, COLUMNS, ROWS}, style::Colour, At, Formula, SheetId, Workbook};
+use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack, Title}, formula::Expr, picture::{self, Picture, Stays}, place::Point, style::Colour, At, Formula, SheetId, Workbook};
 
 /// Something that lies on the cells.
 pub struct Frame {
     /// The folder of the chart
     folder: String,
+    /// The files of the picture. The first one that is known counts.
+    images: Vec<String>,
+    /// Its graphic style
+    style: Option<String>,
+    /// It is turned, has a description or the like
+    more: bool,
     name: String,
     /// Without a cell it is measured from the corner of the sheet.
     cell: Option<At>,
@@ -19,11 +25,14 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// `None` for what cannot be a chart.
+    /// `None` for what can be neither a chart nor a picture.
     pub fn read(tag: &Tag, reader: &mut Reader, cell: Option<At>) -> Result<Option<Frame>, Error> {
         let length = |space, name| tag.attr(space, name).and_then(emu).unwrap_or(0);
         let mut frame = Frame {
             folder: String::new(),
+            images: Vec::new(),
+            style: tag.attr("draw", "style-name").map(String::from),
+            more: tag.attr("draw", "transform").is_some(),
             name: tag.attr("draw", "name").unwrap_or("").into(),
             cell,
             place: (length("svg", "x"), length("svg", "y")),
@@ -31,15 +40,68 @@ impl Frame {
             end: tag.attr("table", "end-cell-address").map(|end| (end.into(), length("table", "end-x"), length("table", "end-y"))),
         };
         let is_frame = tag.key() == ("draw", "frame");
+        let mut other = false;
         let outside = reader.depth() - 1;
+        let mut pictures = 0;
         while reader.depth() > outside {
-            let Event::Start(tag) = reader.next()? else { continue };
-            if let (("draw", "object"), Some(link)) = (tag.key(), tag.attr("xlink", "href")) {
-                frame.folder = link.trim_start_matches("./").trim_end_matches('/').into();
+            let tag = match reader.next()? {
+                Event::Start(tag) => tag,
+                Event::Text(text) => {
+                    frame.more |= !text.trim().is_empty();
+                    continue;
+                }
+                _ => continue,
+            };
+            // Nothing is loaded from outside of the file.
+            let link = tag.attr("xlink", "href").map(|link| link.trim_start_matches("./").trim_end_matches('/'));
+            let link = link.filter(|link| !link.is_empty() && !link.contains(':') && !link.starts_with(['/', '.']));
+            match (tag.key(), link) {
+                (("draw", "object"), Some(link)) => frame.folder = link.into(),
+                (("draw", "image"), link) => {
+                    // The same in several kinds, of which only one is taken over
+                    pictures += 1;
+                    frame.more |= pictures > 1;
+                    frame.images.extend(link.filter(|_| pictures <= 10).map(String::from));
+                }
+                // Something else with a picture of it
+                (("draw", "object-ole" | "plugin" | "applet" | "floating-frame"), _) => other = true,
+                (("text", "p"), _) => {}
+                _ => frame.more = true,
             }
         }
-        // Nothing is loaded from outside of the file.
-        Ok(Some(frame).filter(|frame| is_frame && !frame.folder.is_empty() && !frame.folder.contains(':') && !frame.folder.starts_with(['/', '.'])))
+        Ok(Some(frame).filter(|frame| is_frame && !other && !(frame.folder.is_empty() && frame.images.is_empty())))
+    }
+
+    /// The picture, and whether it looks different in the file. Pictures of the same file share it.
+    pub fn picture(&self, package: &Package, book: &Workbook, sheet: SheetId, styles: &Styles, files: &mut BTreeMap<String, Option<Arc<[u8]>>>) -> Option<(Picture, bool)> {
+        if !self.folder.is_empty() {
+            return None;
+        }
+        let data = self.images.iter().find_map(|name| {
+            if let Some(known) = files.get(name) {
+                return known.clone();
+            }
+            // Also what is no picture, so that it is not read for each frame
+            let data = package.read(name).ok().filter(|data| picture::kind(data).is_some()).map(Arc::from);
+            files.insert(name.clone(), data.clone());
+            data
+        })?;
+        let (first, last) = self.corners(book, sheet);
+        let stays = match (self.cell, &self.end) {
+            (None, _) => Stays::Place,
+            (_, None) => Stays::Size,
+            _ => Stays::Cells,
+        };
+        let more = self.more || self.style.as_ref().and_then(|name| styles.get("graphic", name)).is_some_and(|own| own.changed);
+        Some((Picture { name: self.name.clone(), first, last, stays, crop: [0; 4], data, kept: None }, more))
+    }
+
+    fn corners(&self, book: &Workbook, sheet: SheetId) -> (Corner, Corner) {
+        let moved = |from: Corner, by| book.sheet(sheet).map_or(from, |sheet| sheet.moved(&from, by));
+        let first = moved(Corner { at: self.cell.unwrap_or_default(), ..Corner::default() }, self.place);
+        let end = self.end.as_ref().and_then(|(end, right, down)| Some(Corner { at: address(book, sheet, end)?.1.first, right: *right, down: *down }));
+        let last = end.filter(|end| end.at.row >= first.at.row && end.at.column >= first.at.column).unwrap_or_else(|| moved(first, self.size));
+        (first, last)
     }
 
     /// The chart, and whether it has more than the workbook knows.
@@ -48,30 +110,9 @@ impl Frame {
         let xml = xml::decode(&bytes).ok()?;
         let (mut chart, more) = read(&xml, book, sheet).ok()??;
         chart.name = self.name.clone();
-        chart.first = moved(book, sheet, self.cell.unwrap_or_default(), self.place);
-        let end = self.end.as_ref().and_then(|(end, right, down)| Some(Corner { at: address(book, sheet, end)?.1.first, right: *right, down: *down }));
-        chart.last = end.filter(|end| end.at.row >= chart.first.at.row && end.at.column >= chart.first.at.column).unwrap_or_else(|| {
-            let (right, down) = (chart.first.right.saturating_add(self.size.0), chart.first.down.saturating_add(self.size.1));
-            moved(book, sheet, chart.first.at, (right, down))
-        });
+        (chart.first, chart.last) = self.corners(book, sheet);
         Some((chart, more))
     }
-}
-
-/// The place that is so far to the right and below a cell.
-fn moved(book: &Workbook, sheet: SheetId, mut at: At, (mut right, mut down): (u32, u32)) -> Corner {
-    if let Some(sheet) = book.sheet(sheet) {
-        while at.column + 1 < COLUMNS && right >= sheet.width(at.column).max(1) {
-            right -= sheet.width(at.column);
-            at.column += 1;
-        }
-        let height = |row| sheet.row(row).and_then(|row| row.height).unwrap_or(sheet.usual_height);
-        while at.row + 1 < ROWS && down >= height(at.row).max(1) {
-            down -= height(at.row);
-            at.row += 1;
-        }
-    }
-    Corner { at, right, down }
 }
 
 /// Attributes of a style, by namespace and name
@@ -150,6 +191,8 @@ fn chart(tag: &Tag, reader: &mut Reader, looks: &Looks, book: &Workbook, sheet: 
         "circle" => Kind::Pie,
         "ring" => Kind::Ring,
         "scatter" => Kind::Scatter { lines: true },
+        "radar" => Kind::Net { filled: false },
+        "filled-radar" => Kind::Net { filled: true },
         _ => return Ok(None),
     };
     let scatter = matches!(kind, Kind::Scatter { .. });
@@ -190,6 +233,9 @@ fn chart(tag: &Tag, reader: &mut Reader, looks: &Looks, book: &Workbook, sheet: 
                 } else if looks.on(style, "stacked") {
                     stack = Stack::Stacked;
                 }
+                if stack != Stack::Beside && matches!(kind, Kind::Net { .. }) {
+                    return Ok(None);
+                }
                 labels = shows_numbers(looks, style);
                 more |= looks.on(style, "three-dimensional");
             }
@@ -202,7 +248,9 @@ fn chart(tag: &Tag, reader: &mut Reader, looks: &Looks, book: &Workbook, sheet: 
                 let limit = |name| looks.get(style, "chart", name).and_then(|n| n.parse::<f64>().ok()).filter(|n| n.is_finite());
                 (axis.least, axis.most) = (limit("minimum"), limit("maximum"));
                 axis.hidden = looks.get(style, "chart", "visible") == Some("false");
-                more |= looks.on(style, "logarithmic") || (looks.on(style, "reverse-direction") && !matches!(kind, Kind::Pie | Kind::Ring));
+                // In pies and nets this only says on which side the second value is
+                let turns = matches!(kind, Kind::Pie | Kind::Ring) || matches!(kind, Kind::Net { .. }) && !up_now;
+                more |= looks.on(style, "logarithmic") || (looks.on(style, "reverse-direction") && !turns);
                 if !looks.on(style, "link-data-style-to-source") {
                     axis.format = looks.get(style, "style", "data-style-name").map(|name| looks.formats.code(name)).filter(|code| code != "General");
                 }
@@ -216,7 +264,7 @@ fn chart(tag: &Tag, reader: &mut Reader, looks: &Looks, book: &Workbook, sheet: 
                     return Ok(None);
                 }
                 let Some(values) = reference(book, sheet, tag.attr("chart", "values-cell-range-address")) else { return Ok(None) };
-                let filled = matches!(kind, Kind::Columns | Kind::Bars | Kind::Areas | Kind::Pie | Kind::Ring);
+                let filled = matches!(kind, Kind::Columns | Kind::Bars | Kind::Areas | Kind::Pie | Kind::Ring | Kind::Net { filled: true });
                 let no_line = looks.get(style, "draw", "stroke") == Some("none");
                 let own = if filled || no_line { ("draw", "fill-color") } else { ("svg", "stroke-color") };
                 let own = looks.get(style, own.0, own.1).and_then(colour).map(Colour::rgb);

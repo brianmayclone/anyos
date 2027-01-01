@@ -47,6 +47,10 @@ impl<'d, 'a, P: Plan> Comparison<'d, 'a, P> {
         })
     }
 
+    pub(super) fn take_query(&mut self) -> Option<(i32, Option<i32>)> {
+        self.queue.last_query.take()
+    }
+
     pub fn pending(&self) -> bool {
         self.queue.pending()
     }

@@ -4,7 +4,7 @@
 //! this a driver knows no signal for it. Layouts from Microsoft's documentation of
 //! d3dkmddi.h and dispmprt.h.
 use super::super::{context, memory::Run, storport::{field, set}, wdf::call};
-use super::{abi::ddi, abi_full::Place, adapter::Adapter, vidpn};
+use super::{abi::ddi, abi_full::Place, adapter::Adapter, monitor_modes, vidpn};
 use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 
@@ -30,6 +30,9 @@ const MOST_REPORTS: usize = 64;
 const BLOCK: usize = 128;
 const MOST_BLOCKS: usize = 4;
 
+fn name(a: &Adapter) -> u64 {
+    a as *const Adapter as u64
+}
 fn knows(a: &Adapter) -> bool {
     a.has_place(Place::DisplayDetectControl) && a.has_place(Place::QueryConnectionChange)
 }
@@ -72,6 +75,7 @@ pub(super) fn reports(a: &Adapter) -> Vec<u32> {
         if status == MONITOR_THERE {
             there.push(output);
         } else if status == MONITOR_GONE {
+            monitor_modes::gone(name(a), Some(output));
             crate::serial_println!("NT display: no monitor at output {} any more", output);
         }
     }
@@ -97,7 +101,13 @@ fn report(a: &Adapter) -> Option<(u32, u32)> {
 /// Read what the monitor at this output says about itself, as the system does before it
 /// asks for modes. The driver learns it that way. Its contents stay out of the log.
 pub(super) fn describe(a: &Adapter, output: u32) {
-    let Some(page) = Run::new(4096) else { return };
+    let blocks = read(a, output);
+    monitor_modes::connected(name(a), output, &blocks);
+}
+/// All blocks up to the first that is missing or damaged
+fn read(a: &Adapter, output: u32) -> Vec<u8> {
+    let mut all = Vec::new();
+    let Some(page) = Run::new(4096) else { return all };
     let mut blocks = 1;
     a.natural.store(0, Ordering::Release);
     let mut i = 0;
@@ -113,10 +123,11 @@ pub(super) fn describe(a: &Adapter, output: u32) {
         let right = (0..BLOCK).fold(0u8, |sum, at| sum.wrapping_add(unsafe { field(text, at) })) == 0;
         crate::serial_println!("NT display: part {} of the monitor at output {}: {:#x}, sum right {}", i, output, status, right);
         if status as i32 != 0 || !right {
-            return;
+            return all;
         }
+        let block = unsafe { core::slice::from_raw_parts(text as *const u8, BLOCK) };
+        all.extend_from_slice(block);
         if i == 0 {
-            let block = unsafe { core::slice::from_raw_parts(text as *const u8, BLOCK) };
             if let Some((width, height)) = vidpn::natural(block) {
                 crate::serial_println!("NT display: the monitor at output {} fits {}x{}", output, width, height);
                 a.natural.store(u64::from(width) << 32 | u64::from(height), Ordering::Release);
@@ -125,6 +136,7 @@ pub(super) fn describe(a: &Adapter, output: u32) {
         }
         i += 1;
     }
+    all
 }
 /// Before the driver stops. It reports nothing more.
 pub(super) fn leave(a: &Adapter) {

@@ -4,7 +4,7 @@ use crate::formula::from_excel;
 use alloc::{borrow::Cow, collections::{BTreeMap, BTreeSet}, format, string::{String, ToString}, vec::Vec};
 use libnumfmt::{show, Locale};
 use libopc::xml::Writer;
-use libsheet::{chart::Chart, place::{COLUMNS, ROWS}, sheet::{Column, Look, Row}, Area, At, Cell, Error as Wrong, Sheet, StyleId, Value, Workbook};
+use libsheet::{place::{COLUMNS, ROWS}, sheet::{Column, Look, Row}, Area, At, Cell, Error as Wrong, Sheet, StyleId, Value, Workbook};
 
 pub struct Table<'a> {
     pub book: &'a Workbook,
@@ -15,8 +15,8 @@ pub struct Table<'a> {
     /// Areas with the name of what may be typed there
     pub validated: &'a [(Area, String)],
     pub place: usize,
-    /// Charts by the cell in which they begin, with the names of their folders
-    pub charts: &'a [(At, usize, &'a Chart)],
+    /// Charts and pictures by the cell in which they begin
+    pub things: &'a [(At, chart::Thing<'a>)],
 }
 
 /// Areas sorted by their first row, of which those that a row meets are at hand.
@@ -142,7 +142,7 @@ impl Table<'_> {
         cuts.extend(sheet.merged.iter().flat_map(|area| [area.first.row, area.first.row + 1, area.last.row + 1]));
         cuts.extend(self.validated.iter().flat_map(|(area, _)| [area.first.row, area.last.row + 1]));
         cuts.extend(sheet.paper.repeat_rows.iter().flat_map(|(first, last)| [*first, last + 1]));
-        cuts.extend(sheet.notes.keys().chain(sheet.links.keys()).chain(self.charts.iter().map(|(at, ..)| at)).flat_map(|at| [at.row, at.row + 1]));
+        cuts.extend(sheet.notes.keys().chain(sheet.links.keys()).chain(self.things.iter().map(|(at, ..)| at)).flat_map(|at| [at.row, at.row + 1]));
         let cuts: Vec<u32> = cuts.into_iter().filter(|cut| *cut <= ROWS).collect();
         let mut around = Around { group: "table:table-row-group", titles: "table:table-header-rows", level: 0, titled: false };
         let usual = Row::default();
@@ -172,7 +172,7 @@ impl Table<'_> {
         let links: BTreeMap<u32, &String> = sheet.links.range(line.first..=line.last).map(|(at, link)| (at.column, link)).collect();
         let mut cuts = BTreeSet::from([0, COLUMNS]);
         cuts.extend(row.cells().iter().map(|(column, _)| *column).chain(notes.keys().copied()).chain(links.keys().copied()).flat_map(|c| [c, c + 1]));
-        cuts.extend(self.charts.iter().filter(|(place, ..)| place.row == at).flat_map(|(place, ..)| [place.column, place.column + 1]));
+        cuts.extend(self.things.iter().filter(|(place, ..)| place.row == at).flat_map(|(place, ..)| [place.column, place.column + 1]));
         merged.cuts(&mut cuts);
         // The cell in the corner stands alone.
         cuts.extend(merged.now.iter().filter(|(area, _)| area.first.row == at).map(|(area, _)| area.first.column + 1));
@@ -255,8 +255,8 @@ impl Table<'_> {
                 Cow::Borrowed(if *error == Wrong::Circle { "Err:522" } else { error.code() })
             }
         };
-        for (_, number, one) in self.charts.iter().filter(|(place, ..)| *place == at) {
-            chart::frame(out, one, *number, self.sheet, self.book);
+        for (_, thing) in self.things.iter().filter(|(place, _)| *place == at) {
+            chart::frame(out, thing, self.sheet, self.book);
         }
         if let Some((author, text)) = note {
             out.start("office:annotation");

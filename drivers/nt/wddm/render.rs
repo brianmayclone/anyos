@@ -72,6 +72,10 @@ pub trait Render {
     /// name for all of them, otherwise it is 0.
     fn create_allocations(&self, device: u32, common: Vec<u8>, list: &mut [Made], resource: bool) -> Result<u32>;
     fn destroy_allocations(&self, device: u32, list: &[u32]) -> Result<()>;
+    /// What was destroyed before is really gone afterwards.
+    fn settle(&self, _device: u32) -> Result<()> {
+        Ok(())
+    }
     fn destroy_resource(&self, device: u32, resource: u32) -> Result<()>;
     fn create_paging_queue(&self, device: u32) -> Result<(u32, Fence)>;
     fn destroy_paging_queue(&self, queue: u32) -> Result<()>;
@@ -189,10 +193,16 @@ fn run<U: User>(op: Op, c: &Call<U>, cards: &(impl Render + Facts + Objects + Ra
         Op::CreateAllocation => create_allocations(c, first, cards),
         Op::DestroyAllocation | Op::DestroyAllocation2 => {
             let (resource, count) = (c.word([4; 2]), c.word([16, 12]));
-            if resource != 0 {
-                return if count == 0 { cards.destroy_resource(first, resource) } else { Err(INVALID_PARAMETER) };
+            if resource != 0 && count != 0 {
+                return Err(INVALID_PARAMETER);
             }
-            cards.destroy_allocations(first, &c.handles([8; 2], [16, 12])?)
+            if resource != 0 {
+                cards.destroy_resource(first, resource)?;
+            } else {
+                cards.destroy_allocations(first, &c.handles([8; 2], [16, 12])?)?;
+            }
+            // SynchronousDestroy, which the older call does not have
+            if op == Op::DestroyAllocation2 && c.word([20, 16]) & 2 != 0 { cards.settle(first) } else { Ok(()) }
         }
         Op::CreatePagingQueue => {
             if c.word([24, 20]) != 0 {
@@ -275,8 +285,8 @@ fn run<U: User>(op: Op, c: &Call<U>, cards: &(impl Render + Facts + Objects + Ra
         }
         Op::UpdateGpuVirtualAddress => ranges::change(c, first, cards),
         Op::SignalSynchronizationObjectFromGpu2 => ranges::signal(c, cards),
-        Op::SignalSynchronizationObjectFromGpu => cards.queue(first, &c.fences([16; 2])?, Some(How::default())),
-        Op::WaitForSynchronizationObjectFromGpu => cards.queue(first, &c.fences([16; 2])?, None),
+        Op::SignalSynchronizationObjectFromGpu => ranges::in_line_of_one(c, Some(How::default()), cards),
+        Op::WaitForSynchronizationObjectFromGpu => ranges::in_line_of_one(c, None, cards),
         Op::Lock2 => {
             let allocation = c.word([4; 2]);
             let at = cards.lock(first, allocation)?;

@@ -16,4 +16,4 @@ mod show;
 
 pub use digits::{exact, general};
 pub use locale::Locale;
-pub use show::{show, show_text, Shown};
+pub use show::{as_shown, show, show_text, Shown};

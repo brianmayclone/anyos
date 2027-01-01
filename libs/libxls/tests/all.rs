@@ -198,7 +198,7 @@ fn stream() -> Vec<u8> {
     file.add(0x0A, &[]);
     // One of a kind that nobody shows
     file.add(0x809, &[&words(&[0x600, 0x20, 0, 0, 0, 0, 0, 0])]);
-    chart(&mut file, 0x103E);
+    chart(&mut file, 0x103F);
     file.add(0x0A, &[]);
     file.add(0x0A, &[]);
     starts[1] = file.0.len() as u32;

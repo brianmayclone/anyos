@@ -29,6 +29,8 @@ mod tls;
 #[cfg(target_arch = "x86_64")]
 mod pe32;
 #[cfg(target_arch = "x86_64")]
+mod startup;
+#[cfg(target_arch = "x86_64")]
 pub(crate) use pe32::{load_plugin32, plugin_dependency32};
 
 use crate::memory::address::{PhysAddr, VirtAddr};
@@ -146,6 +148,7 @@ struct WxeLoadedModule {
 
 #[cfg(target_arch = "x86_64")]
 struct WxeLoadContext {
+    missing: Option<String>,
     app_dir: String,
     /// Library directories of the App-V package of the program.
     package_dirs: Vec<String>,
@@ -301,10 +304,11 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let environment = environment.map(|vars| wow64_environment(vars, info.i386));
     let place = crate::syscall::windows::background::Place::of_child(account.is_some() && approved.is_none());
     // First, so that nothing else takes its fixed address.
+    let mut missing = None;
     let loaded = if let Err(why) = crate::syscall::windows::shared_data::show(pd_phys) {
         Err(why)
     } else if info.i386 {
-        pe32::load(data, pd_phys, info, path, line, environment, place)
+        pe32::load(data, pd_phys, info, path, line, environment, place, &mut missing)
     } else {
         let pages = shared.as_ref().and_then(|program| program.map(pd_phys).ok());
         let own = if shared.is_some() && pages.is_none() {
@@ -320,7 +324,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         };
         let bytes = shared.as_ref().map_or(&data[..], |program| program.image.bytes());
         own.and_then(|()| {
-            load_pe_image_into_pd(bytes, pages, pd_phys, &info, path, name, line, environment, managed, place)
+            load_pe_image_into_pd(bytes, pages, pd_phys, &info, path, name, line, environment, managed, place, &mut missing)
         })
     };
     // Transfer only explicitly inheritable Windows objects, before the
@@ -342,7 +346,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     };
 
     let tid = crate::task::scheduler::spawn_blocked_windows(
-        user_thread_trampoline,
+        if missing.is_some() { startup::missing_library } else { user_thread_trampoline },
         crate::syscall::windows::NORMAL_PRIORITY.saturating_add_signed(boost),
         name,
     );
@@ -404,7 +408,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         crate::syscall::windows::cleanup_process(pd_phys.as_u64());
         return Err("Missing Windows process owner");
     }
-    if !try_store_pending_program(tid, result.entry, result.stack_top, 0) {
+    if missing.is_none() && !try_store_pending_program(tid, result.entry, result.stack_top, 0) {
         crate::serial_verbose_println!(
             "wxe load_and_run: pending-program table full for '{}' (tid={})",
             path,
@@ -462,7 +466,6 @@ pub(crate) fn load_and_run_with_args_x86_64(
         crate::memory::vma::reservation::inherit_limit(parent, pd_phys);
     }
     crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, boost);
-    crate::syscall::windows::set_startup_show(pd_phys.as_u64(), show);
     crate::serial_verbose_println!(
         "wxe spawn: '{}' -> T{} ({}, {} pages, preferred={:#x}, entry={:#x})",
         path,
@@ -498,6 +501,13 @@ pub(crate) fn load_and_run_with_args_x86_64(
         *handle = crate::syscall::windows::open_child(pd_phys.as_u64(), approved.is_some());
     }
 
+    if let Some(dll) = &missing {
+        crate::serial_println!("wxe loader: T{} missing required DLL {:?} (0xc0000135)", tid, dll);
+    }
+    // A Windows parent owns its error policy. Services and elevated programs
+    // do not inherit the native launcher's streams.
+    let diagnostic = if windows_parent || account.is_some() { None } else { missing };
+    crate::syscall::windows::set_startup(pd_phys.as_u64(), show, diagnostic);
     crate::task::scheduler::start_windows_process(tid, suspended);
     Ok(tid)
 }
@@ -531,6 +541,7 @@ fn load_pe_image_into_pd(
     environment: Option<Vec<String>>,
     managed: bool,
     place: crate::syscall::windows::background::Place,
+    missing: &mut Option<String>,
 ) -> Result<super::LoadResult, &'static str> {
     let image_start = align_down(info.image_base, PAGE_SIZE);
     let image_delta = info.image_base - image_start;
@@ -563,6 +574,7 @@ fn load_pe_image_into_pd(
     let stub_pages = install_import_stub_page(pd_phys)?;
 
     let mut imports = WxeLoadContext {
+        missing: None,
         local_d3d11: environment.as_ref().is_some_and(|vars| {
             vars.iter().any(|entry| entry.eq_ignore_ascii_case("WXE_D3D11_PROVIDER=application"))
         }),
@@ -598,6 +610,7 @@ fn load_pe_image_into_pd(
     } else {
         None
     };
+    *missing = imports.missing.take();
     // The RichEdit class implementation itself lives in the native UI host.
     // A package with a complete library of that name loads its own.
     let (package_dirs, own_rich_edit) = crate::syscall::windows::appv::of_program(&imports.app_dir, path);
@@ -1526,6 +1539,10 @@ fn resolve_imports_for_image(
         let source = if let Some(loader) = ctx.as_deref_mut() {
             match ensure_wxe_module_loaded(loader, pd_phys, &dll_name) {
                 Ok(idx) => Some(ImportSource::Startup(loader, idx)),
+                Err("wxe: imported DLL missing") if !startup::system(&normalize_dll_name(&dll_name)) => {
+                    loader.missing.get_or_insert(dll_name.clone());
+                    None
+                }
                 Err("wxe: imported DLL missing") => {
                     crate::serial_verbose_println!(
                         "wxe loader: '{}' import DLL '{}' unavailable, stubbing its imports",

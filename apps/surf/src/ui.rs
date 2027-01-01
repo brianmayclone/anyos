@@ -162,8 +162,7 @@ pub(crate) fn apply_theme() {
         .set_system_icon("chevron-left", ui::IconType::Outline, tc.text, 20);
     st.btn_forward
         .set_system_icon("chevron-right", ui::IconType::Outline, tc.text, 20);
-    st.btn_reload
-        .set_system_icon("refresh", ui::IconType::Outline, tc.text, 20);
+    st.nav_states = None;
     st.btn_bookmarks
         .set_system_icon("bookmark", ui::IconType::Outline, tc.text, 20);
     st.btn_menu
@@ -185,12 +184,16 @@ fn update_navigation() {
     let enabled = [
         tab.can_go_back(),
         tab.can_go_forward(),
-        !tab.url_text.is_empty(),
+        crate::tab::can_stop(tab) || !tab.url_text.is_empty(),
         crate::printing::available(tab),
+        crate::tab::can_stop(tab),
     ];
     if st.nav_states != Some(enabled) {
         st.btn_back.set_enabled(enabled[0]);
         st.btn_forward.set_enabled(enabled[1]);
+        let (icon, label) = if enabled[4] { ("x", "Stop") } else { ("refresh", "Reload") };
+        st.btn_reload.set_system_icon(icon, ui::IconType::Outline, ui::theme::colors().text, 20);
+        st.btn_reload.set_tooltip(anyos_std::i18n::t(label));
         st.btn_reload.set_enabled(enabled[2]);
         if let Some(menu) = &st.menu_bar {
             menu.update_item(crate::printing::MENU_PRINT, if enabled[3] { 0 } else { ui::MENU_FLAG_DISABLED });

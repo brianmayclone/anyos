@@ -24,23 +24,52 @@ fn tcp_send(fd: u32, data: &[u8]) -> i32 {
     }
 }
 
-/// How long a download may stay silent before it counts as broken.
+/// How long a response header or download may stay silent before it counts as broken.
 pub(crate) const PATIENCE_MS: u32 = 60_000;
 static PATIENT: [core::sync::atomic::AtomicU32; 32] = [const { core::sync::atomic::AtomicU32::new(0) }; 32];
 
-/// Pages give up on a silent server soon, downloads do not.
+/// Extend the body timeout for downloads.
 pub(crate) fn be_patient(sock: u32, on: bool) {
     use core::sync::atomic::Ordering::SeqCst;
     let (old, new) = if on { (0, sock.wrapping_add(1)) } else { (sock.wrapping_add(1), 0) };
     let _ = PATIENT.iter().any(|slot| slot.compare_exchange(old, new, SeqCst, SeqCst).is_ok());
 }
 
+// The TLS transport callback only receives a socket number. Share the
+// deadline for this read, without holding the registry lock across I/O.
+use crate::http::headers::Wait;
+use alloc::vec::Vec;
+use libstd::sync::Mutex;
+static HEADERS: Mutex<Vec<(u32, Wait)>> = Mutex::new(Vec::new());
+
+pub(crate) fn recv_header(sock: u32, handle: TlsHandle, buf: &mut [u8], wait: Wait) -> i32 {
+    let Ok(mut entries) = HEADERS.lock() else { return -1 };
+    entries.push((sock, wait));
+    drop(entries);
+    let count = recv(handle, buf);
+    if let Ok(mut entries) = HEADERS.lock() {
+        entries.retain(|(fd, _)| *fd != sock);
+    }
+    count
+}
+
 fn tcp_recv(fd: u32, buf: &mut [u8]) -> i32 {
     let sock = fd;
+    let header = HEADERS.lock().ok().and_then(|entries| {
+        entries.iter().find(|(socket, _)| *socket == fd).map(|(_, wait)| *wait)
+    });
     let patient = PATIENT.iter().any(|slot| slot.load(core::sync::atomic::Ordering::Relaxed) == fd.wrapping_add(1));
     let limit = if patient { PATIENCE_MS } else { 5_000 };
     let start = anyos_std::sys::uptime_ms();
     loop {
+        let remaining = if let Some(wait) = header {
+            let Ok(ms) = wait.remaining() else { return -1 };
+            ms.min(50)
+        } else {
+            let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(start);
+            if elapsed >= limit { return -1; }
+            limit - elapsed
+        };
         let avail = net::tcp_recv_available(sock);
         match avail {
             u32::MAX => return -1,
@@ -57,11 +86,6 @@ fn tcp_recv(fd: u32, buf: &mut [u8]) -> i32 {
             }
             _ => {}
         }
-        let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(start);
-        if elapsed >= limit {
-            return -1;
-        }
-        let remaining = limit - elapsed;
         // Recheck the socket after wakeup, including FIN and reset. Keep the
         // old backoff for a failed read or a kernel without the wait operation.
         #[cfg(target_arch = "x86_64")]

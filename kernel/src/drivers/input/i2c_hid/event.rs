@@ -87,6 +87,22 @@ impl Interval {
     }
 }
 
+/// How long the worker rests before it looks at the line again. The line stays
+/// on until the report is read, so a longer rest only delays the first one. A
+/// processor that is woken 250 times in a second never sleeps deeply.
+pub(super) struct Pace(u64);
+impl Pace {
+    pub const fn new() -> Self {
+        Self(0)
+    }
+    pub fn report(&mut self, now: u64) {
+        self.0 = now + 500;
+    }
+    pub fn rest(&self, now: u64) -> u32 {
+        if now < self.0 { 4 } else { 12 }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +140,15 @@ mod tests {
             assert_eq!(interval.answer(600, None), Some(false));
         }
         assert_eq!(interval.answer(600, None), None);
+    }
+    #[test]
+    fn the_worker_rests_longer_without_a_finger() {
+        let mut pace = Pace::new();
+        assert_eq!(pace.rest(0), 12);
+        pace.report(1000);
+        assert_eq!((pace.rest(1000), pace.rest(1499), pace.rest(1500)), (4, 4, 12));
+        pace.report(1400);
+        assert_eq!(pace.rest(1899), 4);
     }
     #[test]
     fn a_sleeping_device_gets_exactly_one_more_try() {

@@ -42,7 +42,8 @@ impl Table {
     /// the driver has none.
     pub(super) fn at(&self, i: usize) -> u64 {
         let place = match self {
-            Self::Display(all) => return all[i],
+            // Newer functions have numbers behind this table.
+            Self::Display(all) => return all.get(i).copied().unwrap_or(0),
             Self::Full(all) if i <= abi::ddi::ADAPTER_INFO => return all.first(i),
             Self::Full(_) => match i {
                 abi::ddi::VIDPN_SUPPORTED => Place::IsSupportedVidPn,
@@ -307,6 +308,9 @@ pub fn find(name: &str) -> Option<u64> {
         "IoGetDeviceAttachmentBaseRef" => super::stack::base_reference as *const () as usize,
         "IoGetLowerDeviceObject" => super::stack::lower_reference as *const () as usize,
         "IoGetDeviceProperty" => pcilist::property as *const () as usize,
+        "PoRegisterPowerSettingCallback" => super::settings::register as *const () as usize,
+        "PoUnregisterPowerSettingCallback" => super::settings::unregister as *const () as usize,
+        "ZwPowerInformation" => super::settings::information as *const () as usize,
         _ => return {
             return executive::events::find(name)
                 .or_else(|| keys::find(name))

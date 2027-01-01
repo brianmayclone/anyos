@@ -9,7 +9,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
@@ -38,16 +38,19 @@ class Rehearsal(unittest.TestCase):
         maker, model = struct.unpack_from("<HH", gpu.config, 0x2C)
         if "ANYOS_TEST_BOARD" not in os.environ:
             self.assertEqual((maker, model), (0x1af4, 0x1100))
-        for panel in (True, False):
+        for option, initial, restart in (("--intel-panel", ["first"], ["second"]),
+                                         ("--monitor", ["first"], ["first"]),
+                                         ("--no-mode", ["none"], ["none"]),
+                                         (None, [], [])):
             for trace in (False, True):
-                with self.subTest(panel=panel, trace=trace), tempfile.TemporaryDirectory() as work:
+                with self.subTest(option=option, trace=trace), tempfile.TemporaryDirectory() as work:
                     driver = Path(work) / "model.sys"
                     driver.write_bytes(b"fixture")
                     argv = ["card.py", "--rehearse", "--model", "intel", "--machine", "q35",
                             "--restarts", "1", "--live-start", "live_start", "--card", "none",
                             "--driver", str(driver), "--kernel", "kernel", "--base", work, "--output", work]
-                    if panel:
-                        argv.append("--intel-panel")
+                    if option:
+                        argv.append(option)
                     if trace:
                         argv.append("--trace")
                     # Intercept the files before disk injection. No kernel or VM needed.
@@ -60,10 +63,10 @@ class Rehearsal(unittest.TestCase):
                     live = files["/System/gfx/order-live"].read_text().split()
                     self.assertEqual(boot[1:4], [f"{vendor:04x}:{device:04x}",
                                                 f"{model:04x}:{maker:04x}", f"{gpu.config[8]:02x}"])
-                    self.assertEqual(boot[5:], ["trace"] * trace + ["first"] * panel)
-                    self.assertEqual(live, boot[:5] + ["live"] + ["second"] * panel)
+                    self.assertEqual(boot[5:], ["trace"] * trace + initial)
+                    self.assertEqual(live, boot[:5] + ["live"] + restart)
 
-    def test_panel_rejects_look(self):
+    def test_panel_rejects_incompatible_options(self):
         argv = ["card.py", "--rehearse", "--model", "intel", "--intel-panel", "--look",
                 "--restarts", "1", "--live-start", "live_start", "--card", "none",
                 "--driver", "driver", "--kernel", "kernel", "--output", "ignored", "--dry"]
@@ -72,6 +75,190 @@ class Rehearsal(unittest.TestCase):
                 card.main()
             self.assertEqual(failure.exception.code, 2)
             self.assertIn("look", str(err.write.call_args))
+
+        argv[argv.index("--look")] = "--no-mode"
+        with patch.object(sys, "argv", argv), patch.object(sys, "stderr") as err:
+            with self.assertRaises(SystemExit) as failure:
+                card.main()
+            self.assertEqual(failure.exception.code, 2)
+            self.assertIn("--no-mode", str(err.write.call_args))
+
+    def test_monitor_rejects_query_only_order_before_setup(self):
+        argv = ["card.py", "--rehearse", "--monitor", "--look", "--card", "none",
+                "--driver", "driver", "--kernel", "kernel", "--output", "ignored", "--dry"]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stderr") as err, patch("builtins.print"):
+            with self.assertRaises(SystemExit) as failure:
+                card.main()
+            self.assertEqual(failure.exception.code, 2)
+            for option in ("--look", "--monitor"):
+                self.assertIn(option, str(err.write.call_args))
+
+    def test_standalone_monitor_exit(self):
+        for wrong in (None, 0, 1):
+            with self.subTest(wrong=wrong), tempfile.TemporaryDirectory() as work:
+                self.standalone_monitor(Path(work), wrong)
+
+    def standalone_monitor(self, work, wrong):
+        driver = work / "model.sys"
+        driver.write_bytes(b"fixture")
+        argv = ["card.py", "--rehearse", "--monitor", "--card", "none",
+                "--driver", str(driver), "--kernel", "kernel", "--base", str(work),
+                "--output", str(work), "--limit", "0"]
+
+        def boot(*args, **kwargs):
+            folder = next(work.glob("*/nt.display")).parent
+            text = DRAW
+            if wrong is not None:
+                text += card_panel.READBACK + f"{wrong} wrong points, Ok(())\r\n".encode() + HANDOVER
+            (folder / "verify.log").write_bytes(text)
+            return MagicMock()
+
+        with patch.object(sys, "argv", argv), patch.object(subprocess, "run"), \
+                patch.object(card, "overlay"), patch.object(card, "inject_esp_kernel"), \
+                patch.object(card.linux_gui, "boot", side_effect=boot), patch("builtins.print") as report:
+            if wrong == 0:
+                card.main()
+                self.assertIn("MONITOR handed over", str(report.call_args_list))
+            else:
+                with self.assertRaises(SystemExit) as failure:
+                    card.main()
+                self.assertEqual(failure.exception.code, 1)
+                reason = "expected one handover" if wrong is None else "incorrect or incomplete output readback"
+                self.assertIn("MONITOR FAIL: " + reason, str(report.call_args_list))
+
+    def test_zero_stay_waits_for_each_monitor_handover(self):
+        with tempfile.TemporaryDirectory() as work:
+            log = Path(work) / "verify.log"
+            log.write_bytes(DRAW + HANDOVER[:-1])
+            events = []
+
+            def restart(*args, **kwargs):
+                log.write_bytes(log.read_bytes() + DRAW + HANDOVER[:-1])
+
+            def complete(_):
+                events.append("handover")
+                log.write_bytes(log.read_bytes() + b"\n")
+
+            def stop(_, turn):
+                events.append(f"stop {turn}")
+                log.write_bytes(log.read_bytes() + STOP)
+                return True, "clean"
+
+            guest = SimpleNamespace(log=log, process=SimpleNamespace(poll=lambda: None), command=restart)
+            args = SimpleNamespace(stay=0, work=False, restarts=1, monitor=True)
+            with patch.object(time, "sleep", complete):
+                said = card.restarts(guest, args, time.monotonic() + 1, stop)
+            self.assertEqual(events, ["handover", "stop 1", "handover", "stop 2"])
+            self.assertEqual(said[-1], "RESTART PASS")
+            self.assertNotIn("FAIL", card_panel.monitor_result(log.read_bytes(), 1, False))
+
+    def test_second_readback_error_fails_restart_after_both_stops(self):
+        with tempfile.TemporaryDirectory() as work:
+            log = Path(work) / "verify.log"
+            good = card_panel.READBACK + b"0 wrong points, Ok(())\r\n"
+            log.write_bytes(DRAW + good + HANDOVER)
+            stops = []
+
+            def restart(*args, **kwargs):
+                log.write_bytes(log.read_bytes() + DRAW + good.replace(b"0 wrong", b"1 wrong") + HANDOVER)
+
+            def stop(_, turn):
+                stops.append(turn)
+                log.write_bytes(log.read_bytes() + STOP)
+                return True, "clean"
+
+            guest = SimpleNamespace(log=log, process=SimpleNamespace(poll=lambda: None), command=restart)
+            args = SimpleNamespace(stay=0, work=False, restarts=1, monitor=True)
+            said = card.restarts(guest, args, time.monotonic() + 1, stop)
+            self.assertEqual(stops, [1, 2])
+            self.assertNotIn("RESTART PASS", said)
+            self.assertNotIn("start 2: right pictures", str(said))
+            self.assertIn("RESTART FAIL", said[-1])
+
+    def test_monitor_requires_one_handover_per_running_driver(self):
+        first = DRAW + HANDOVER + STOP
+        for line in (DRAW + HANDOVER, first):
+            self.assertIn("handed over 2x1", card_panel.monitor_result(line, None, False))
+        self.assertIn("2x1, 2x1", card_panel.monitor_result(first * 2, 1, False))
+        other = DRAW + SECOND + STOP
+        self.assertIn("2x1, 2x1", card_panel.monitor_result(first + other, 1, True))
+        for log in (first, first + DRAW + STOP, first + DRAW + STOP + HANDOVER,
+                    first + DRAW + HANDOVER.rstrip(), first + DRAW + HANDOVER * 2,
+                    first + other, first * 2 + card_stop.CUT_OFF):
+            with self.subTest(log=log):
+                self.assertIn("MONITOR FAIL", card_panel.monitor_result(log, 1, False))
+
+    def test_handover_does_not_hide_wrong_output_memory(self):
+        good = b"NT display: the output shows memory with 0 wrong points, Ok(())\r\n"
+        first = DRAW + good + HANDOVER + STOP
+        for line in (b"", good, good.replace(b"0 wrong", b"1 wrong"),
+                     good.replace(b"Ok(())", b"Err(Read)"), good.rstrip()):
+            with self.subTest(line=line):
+                text = first + DRAW + line + SECOND + STOP
+                expected = line in (b"", good)
+                self.assertEqual(card_panel.check_stops(text, card.DRAWN), expected)
+                self.assertEqual("FAIL" not in card_panel.monitor_result(text, 1, True), expected)
+                # Readback errors affect the verdict, never the driver's opportunity to stop.
+                self.assertTrue(card.panel_ready(text[:-len(STOP)], 2))
+
+    def test_engine_needs_its_own_output_readback(self):
+        engine = b"NT display: engine started, 2 segments, 1 nodes, 39 bits\r\n"
+        draw = DRAW.replace(card.DRAWN, engine + card.DRAWN)
+        read = card_panel.READBACK + b"0 wrong points, Ok(())\r\n"
+        for first, second in ((read, read), (b"", read), (read, b""), (b"", b"")):
+            with self.subTest(first=first, second=second):
+                text = draw + first + HANDOVER + STOP + draw + second + SECOND + STOP
+                expected = bool(first and second)
+                self.assertEqual(card_panel.check_stops(text, card.DRAWN), expected)
+                self.assertEqual("FAIL" not in card_panel.monitor_result(text, 1, True), expected)
+                self.assertTrue(card.panel_ready(text[:-len(STOP)], 2))
+        # A display-only driver has no engine or card memory to read back.
+        display = card.STARTED + b"1 pictures, 1 outputs\r\n" + HANDOVER + STOP
+        self.assertNotIn("FAIL", card_panel.monitor_result(display, None, False))
+        self.assertNotIn("FAIL", card_panel.monitor_result(draw + read + HANDOVER + STOP + display, 1, False))
+
+    def test_readback_belongs_to_one_active_picture(self):
+        read = card_panel.READBACK + b"0 wrong points, Ok(())\r\n"
+        first = DRAW + read + HANDOVER + STOP
+        second = DRAW + SECOND + STOP
+        for log in (first + second, DRAW + HANDOVER + STOP + DRAW + read + SECOND + STOP):
+            self.assertTrue(card_panel.check_stops(log, card.DRAWN))
+            self.assertNotIn("FAIL", card_panel.monitor_result(log, 1, True))
+        for log in (read + first + second, first + read + second,
+                    first + DRAW + read * 2 + SECOND + STOP,
+                    first + DRAW + SECOND + read + STOP, first + second + read):
+            with self.subTest(log=log):
+                self.assertFalse(card_panel.check_stops(log, card.DRAWN))
+                self.assertIn("MONITOR FAIL", card_panel.monitor_result(log, 1, True))
+        self.assertFalse(card_panel.check_no_mode(DRAW + read + STOP, 0))
+
+    def test_discovery_checks_each_live_start_through_its_stop(self):
+        read = b"NT display: the output shows memory with 0 wrong points, Ok(())\r\n"
+        self.assertTrue(card_panel.check_discovery(DRAW + STOP, None))
+        for moved, image in ((0, HANDOVER), (64, SECOND)):
+            good = DRAW + read + image + STOP
+            self.assertTrue(card_panel.check_discovery(good, moved))
+            self.assertFalse(card_panel.check_discovery(good, None))
+            self.assertFalse(card_panel.check_discovery(good, 64 - moved))
+            for bad in (DRAW + image + STOP, DRAW + read + STOP + image,
+                        DRAW + read + image * 2 + STOP, good + STOP, good.rstrip(),
+                        good.replace(b"0 wrong", b"2 wrong"), good.replace(b"0x0", b"0x01"),
+                        good + card_stop.CUT_OFF, good + DRAW):
+                with self.subTest(log=bad):
+                    self.assertFalse(card_panel.check_discovery(bad, moved))
+
+    def test_no_mode_allows_detection_but_no_mode_steps(self):
+        detected = DRAW + b"NT display: output 7 connector 0x5 connected (0x0), question 2\r\n"
+        run = detected + STOP
+        self.assertTrue(card_panel.check_no_mode(run, 0))
+        self.assertTrue(card_panel.check_no_mode(run * 2, 1))
+        for bad in (b"NT display: mode, step 22 answers 0xc0000001", HANDOVER,
+                    b"NT display: no test picture, refused", card_stop.CUT_OFF):
+            with self.subTest(bad=bad):
+                self.assertFalse(card_panel.check_no_mode(run + detected + bad + STOP, 1))
+        for bad in (run, run + detected, run * 2 + STOP, (run * 2).rstrip(),
+                    run + detected + STOP.replace(b"0x0", b"0x01")):
+            self.assertFalse(card_panel.check_no_mode(bad, 1))
 
     def test_cpu_in_dry_run(self):
         with tempfile.TemporaryDirectory() as work:
@@ -105,7 +292,7 @@ class Replay(unittest.TestCase):
         pages = (pitch * 64 * height + 4095) // 4096
         for at in (0x6F400, 0x7F008, 0x64000, 0xC8250):
             regs.write(at, 1 << 31)
-        regs.write(0xC7204, 1)
+        regs.write(0xC7204, 7)
         regs.write(0xC8254, 100)
         regs.write(0xC8258, 40)
         regs.write(0x6001C, (width - 1) << 16 | (height - 1))

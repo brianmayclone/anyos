@@ -10,6 +10,7 @@ use crate::helpers::{devices, fix_case};
 use crate::script::{self, StepAction};
 use crate::state::*;
 
+mod attributes;
 mod runtimes;
 
 struct CopyStats {
@@ -178,7 +179,7 @@ pub fn install_worker() {
 
     // Release manifests exclude mutable files, so leave a tail for setup and sync.
     let (total, names) = crate::upgrade::payload().unwrap_or_default();
-    let mut meter = CopyMeter { total, copied: 0, names };
+    let mut meter = CopyMeter { total, copied: 0, names, links: Vec::new() };
     let last_copy = steps.iter().rposition(|s| matches!(s.action, StepAction::Copy { .. }));
     for (i, step) in steps.iter().enumerate() {
         let pct = match last_copy {
@@ -391,6 +392,10 @@ pub fn install_worker() {
                 {
                     log("Open Settings > Profile after installation to add a directory account.");
                 }
+                if !attributes::publish_links(&meter.links) {
+                    fail("Some symbolic links could not be copied.");
+                    return;
+                }
                 let elapsed =
                     sys::uptime_ms().wrapping_sub(INSTALL_START_MS.load(Ordering::Relaxed));
                 let secs = elapsed / 1000;
@@ -572,11 +577,17 @@ struct CopyMeter {
     copied: u64,
     /// Published paths, for the case of names.
     names: Vec<String>,
+    // No installation writes through names supplied by a copied link.
+    links: Vec<(String, String)>,
 }
 
 fn copy_tree(source: &str, target: &str, meter: &mut CopyMeter) -> bool {
-    fs::mkdir(target);
-    let stats = copy_recursive(source, target, 0, meter);
+    let Some(stats) = libfiles::volumes::with_mounts(|mounts| {
+        Some(copy_recursive(source, target, 0, meter, mounts))
+    }) else {
+        fail("Could not read the mounted volumes.");
+        return false;
+    };
     log_raw(&format!(
         "{}: {} files, {} directories, {} bytes, {} errors",
         source, stats.files, stats.dirs, stats.bytes, stats.errors
@@ -588,13 +599,18 @@ fn copy_tree(source: &str, target: &str, meter: &mut CopyMeter) -> bool {
     true
 }
 
-fn copy_recursive(src: &str, dst: &str, depth: u32, meter: &mut CopyMeter) -> CopyStats {
+fn copy_recursive(src: &str, dst: &str, depth: u32, meter: &mut CopyMeter, mounts: &str) -> CopyStats {
     let mut stats = CopyStats::new();
     if depth > 32 {
         log(&format!(
             "  Warning: max recursion depth reached at {}",
             src
         ));
+        stats.errors += 1;
+        return stats;
+    }
+    if !attributes::directory(dst) {
+        log(&format!("  Could not prepare directory {}", dst));
         stats.errors += 1;
         return stats;
     }
@@ -621,14 +637,16 @@ fn copy_recursive(src: &str, dst: &str, depth: u32, meter: &mut CopyMeter) -> Co
         let fixed = crate::upgrade::published_name(&meter.names, &child_src)
             .map_or_else(|| fix_case(name), String::from);
         let child_dst = format!("{}/{}", dst, fixed);
-        if entry_type == 1 {
-            fs::mkdir(&child_dst);
+        if entry.is_symlink {
+            meter.links.push((child_src, child_dst));
+            stats.files += 1;
+        } else if entry_type == 1 {
             stats.dirs += 1;
-            stats.add(copy_recursive(&child_src, &child_dst, depth + 1, meter));
+            stats.add(copy_recursive(&child_src, &child_dst, depth + 1, meter, mounts));
         } else if entry_type == 2 {
-            log(&format!("  Skipping symlink {}", child_src));
+            log(&format!("  Skipping device {}", child_src));
         } else {
-            match copy_file(&child_src, &child_dst, meter) {
+            match copy_file(&child_src, &child_dst, meter, mounts) {
                 Ok(bytes) => {
                     stats.files += 1;
                     stats.bytes += bytes;
@@ -641,10 +659,17 @@ fn copy_recursive(src: &str, dst: &str, depth: u32, meter: &mut CopyMeter) -> Co
             }
         }
     }
+    if attributes::apply(src, dst, mounts).is_err() {
+        log(&format!("  Could not set directory attributes for {}", dst));
+        stats.errors += 1;
+    }
     stats
 }
 
-fn copy_file(src: &str, dst: &str, meter: &mut CopyMeter) -> Result<u64, ()> {
+fn copy_file(src: &str, dst: &str, meter: &mut CopyMeter, mounts: &str) -> Result<u64, ()> {
+    if !attributes::regular_target(dst) {
+        return Err(());
+    }
     let src_fd = fs::open(src, 0);
     if src_fd == u32::MAX {
         return Err(());
@@ -655,6 +680,11 @@ fn copy_file(src: &str, dst: &str, meter: &mut CopyMeter) -> Result<u64, ()> {
         return Err(());
     }
 
+    if attributes::apply(src, dst, mounts).is_err() {
+        fs::close(src_fd);
+        fs::close(dst_fd);
+        return Err(());
+    }
     let mut total = 0u64;
     let mut buf = [0u8; 64 * 1024];
     loop {

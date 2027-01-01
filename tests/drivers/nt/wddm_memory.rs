@@ -310,7 +310,8 @@ impl Machine {
                     self.system.insert(allocation, letter);
                 }
                 Step::Clear { allocation, to } => self.fill(allocation, to, 0),
-                Step::Load { allocation, to } => self.fill(allocation, to, self.system[&allocation]),
+                // Somebody looked at its pages before it had a place. They were empty.
+                Step::Load { allocation, to } => self.fill(allocation, to, self.system.get(&allocation).copied().unwrap_or(0)),
                 Step::Attach { allocation, .. } => {
                     self.system.entry(allocation).or_insert(0);
                 }
@@ -366,6 +367,12 @@ fn no_content_is_lost_or_seen_by_others() {
                     let m = model.get_mut(&id).unwrap();
                     assert_eq!(memory.hold(id).is_ok(), !m.3);
                     m.2 += !m.3 as u32;
+                    if !m.3 && memory.place(id).is_none() {
+                        // Somebody writes to its pages in the computer. They come along to the card.
+                        letter += 1;
+                        machine.system.insert(id, letter);
+                        m.0 = letter;
+                    }
                 }
                 9 if id != 0 => match memory.unhold(id) {
                     Ok(steps) => {
@@ -453,6 +460,29 @@ fn a_hang_before_saving_loses_the_content() {
     assert_eq!(lost, [a, b]);
     assert!(matches!(memory.want(a).unwrap()[0], Step::Clear { .. }), "nothing was saved");
     assert_eq!(memory.size(a), Some(PAGE));
+}
+
+/// A place that somebody still looks at leaves a smaller gap behind it. What the card needs
+/// at its old place does not go there.
+#[test]
+fn tables_come_back_where_they_were() {
+    let mut r = Memory::new(vec![Segment { heap: Heap::new(64 * PAGE), aperture: false }]);
+    let [tables, other, seen] = [8, 40, 8].map(|n| r.create(n * PAGE, PAGE, &[0]).unwrap());
+    for id in [tables, other, seen] {
+        r.want(id).unwrap();
+    }
+    let at = r.place(tables).unwrap();
+    r.hold(seen).unwrap();
+    r.forget(&[]);
+    assert_eq!(r.want_again(tables, at), Ok(()));
+    assert_eq!(r.place(tables), Some(at));
+    assert_eq!(r.want_again(tables, at), Err(Error::Conflict));
+    r.want(other).unwrap();
+    assert_ne!(r.place(other).unwrap().offset, at.offset);
+    // Without that it lands behind the one that is held.
+    r.forget(&[]);
+    r.want(tables).unwrap();
+    assert_ne!(r.place(tables), Some(at));
 }
 
 #[test]

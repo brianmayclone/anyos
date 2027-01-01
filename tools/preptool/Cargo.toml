@@ -10,6 +10,7 @@ description = "anyOS Install-Preparation: adds drivers to the installer and writ
 
 [dependencies]
 libprep = { path = "../../libs/libprep", features = ["host"] }
+libcab = { path = "../../libs/libcab" }
 sha2 = "0.10"
 serde_json = "1"
 # Window without a toolkit: everything is drawn by the program itself.

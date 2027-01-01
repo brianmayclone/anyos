@@ -1,5 +1,5 @@
 //! Pages for printing: plain text and single pictures.
-use crate::{Command, Path, Picture, Segment, Writer};
+use crate::{Command, Path, Picture, Rect, Segment, Writer};
 use alloc::{collections::BTreeMap, format, vec::Vec};
 
 /// Paper around the content, in points.
@@ -14,6 +14,8 @@ const SMALL: f64 = 8.;
 pub struct Glyph {
     pub advance: f64,
     pub path: Path,
+    /// Shown instead of the outline, in this area.
+    pub picture: Option<(Picture, Rect)>,
 }
 
 pub struct Sheet {
@@ -40,7 +42,10 @@ impl<F: FnMut(char) -> Glyph> Letters<F> {
             return *known;
         }
         let glyph = (self.find)(c);
-        let shape = (!glyph.path.is_empty()).then(|| self.writer.shape(&glyph.path, false));
+        let shape = match &glyph.picture {
+            Some((picture, area)) => Some(self.writer.stamp(picture, *area)),
+            None => (!glyph.path.is_empty()).then(|| self.writer.shape(&glyph.path, false)),
+        };
         self.known.insert(c, (glyph.advance, shape));
         (glyph.advance, shape)
     }

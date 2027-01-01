@@ -20,7 +20,7 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 |  |  | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
 | [Intel UHD Graphics (Comet Lake)](#p15s-uhd-i915-0.6.8798) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | ✓ |  | On the computer | 2026-12-29 | 0.6.8798 |
-| [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-desktop-20270101) | Desktop PC | ✓ | ✗ |  | ◐ | Handed to a VM | 2027-01-01 | 0.7.12345 |
+| [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-desktop-seen-20270101) | Desktop PC | ✓ | ◐ |  | ✓ | Handed to a VM | 2027-01-01 | 0.7.12496 |
 
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
@@ -61,8 +61,21 @@ With Intel's open driver i915, which is in the image but switched off, chosen fo
 - **Driver** [gpu.intel-gen9-comet](driver-compatibility.md#driver-gpu-intel-gen9-comet)
 - **Test** [tests/graphics/i915-trial.md](../tests/graphics/i915-trial.md)
 
-<a id="rtx5090-desktop-20270101"></a>
+<a id="rtx5090-desktop-seen-20270101"></a>
 ### NVIDIA GeForce RTX 5090, with a Windows driver in Desktop PC
+
+Development build with NVIDIA's unmodified Windows driver 621.47, card with a monitor given to a virtual machine as its only one. The desktop in 1920x1080 was seen on the monitor. The picture of the firmware was in the memory of the computer for that and not on the card. With it on the card, as in every real computer, the monitor was lit and black in other runs. Test programs for Vulkan, OpenGL, Direct3D 11 and Direct3D 12 drew for 20 seconds each, at 61 to 64 pictures per second, the longest picture took 52 ms. Not checked in this run: long use, and the end of the driver (#3105, #3129).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12496, `5204e92697`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+<details><summary>Older tests: 3</summary>
+
+**2027-01-01: Driver starts ✓, Screen output ✗, 3D acceleration ◐**
 
 Development build with NVIDIA's unmodified Windows driver 621.47, card with a monitor given to a virtual machine. By the log the desktop ran in 1920x1080 for 30 minutes, but nobody looked at the monitor. In a later run it was lit and black. Windows test programs for Vulkan, OpenGL and Direct3D 11 took turns on it, mostly about 60 pictures per second, with every compared point right. The processor drew the desktop itself, Direct3D 12 found no device, two programs were ended by an error, and the driver did not stop in time at the end (#3105, #3129).
 
@@ -72,8 +85,6 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Build** 0.7.12345, `a91d135779`, tested on 2027-01-01
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
-
-<details><summary>Older tests: 2</summary>
 
 **2027-01-01: Driver starts ✓, 3D acceleration ◐**
 

@@ -95,6 +95,10 @@ pub fn begin(s: &mut GameState, opts: &str) {
                 s.settings.smoothing = way;
             }
         }
+        // --detail=50: the part of the points for the land, as in the settings.
+        if let Some(detail) = value(opts, "--detail=").and_then(crate::render::size::Detail::named) {
+            s.settings.detail = detail;
+        }
         // --lessons: with the introduction, as at the very first time.
         let first = has(opts, "--lessons");
         s.lessons = lessons::Lessons::new(if first { 0 } else { lessons::ALL });

@@ -78,16 +78,19 @@ pub struct Block {
 /// required by the caller or retry a lost device.
 fn allocate<T>(
     kinds: &[vk::MemoryType], bits: u32, wishes: &[vk::MemoryPropertyFlags],
-    mut attempt: impl FnMut(u32) -> Result<T>,
+    preferred: Option<u32>, mut attempt: impl FnMut(u32) -> Result<T>,
 ) -> Result<T> {
     // Ordinary resources, without protected or device-coherent features.
     let excluded = vk::MemoryPropertyFlags::PROTECTED | vk::MemoryPropertyFlags::LAZILY_ALLOCATED
         | vk::MemoryPropertyFlags::DEVICE_COHERENT_AMD;
     let mut remaining = bits;
     let mut last = vk::Result::ERROR_OUT_OF_DEVICE_MEMORY;
-    for wish in wishes {
+    // A previous retry is only a hint. Check the current resource mask
+    // and required flags, and retain every other type as a fallback.
+    let first = preferred.into_iter().map(|i| (1u32 << i, SHARED[1]));
+    for (mask, wish) in first.chain(wishes.iter().map(|&wish| (u32::MAX, wish))) {
         for (i, kind) in kinds.iter().enumerate() {
-            if remaining & (1 << i) == 0 || !kind.property_flags.contains(*wish)
+            if remaining & mask & (1 << i) == 0 || !kind.property_flags.contains(wish)
                 || kind.property_flags.intersects(excluded)
             {
                 continue;
@@ -108,7 +111,9 @@ fn storage<T>(
 ) -> Result<T> {
     let kinds = &card.kinds.memory_types[..card.kinds.memory_type_count as usize];
     let mut tried = false;
-    let result = allocate(kinds, need.memory_type_bits, wishes, |kind| {
+    let shared = wishes == SHARED;
+    let preferred = if shared { card.shared_kind.get() } else { None };
+    let result = allocate(kinds, need.memory_type_bits, wishes, preferred, |kind| {
         let retry = tried;
         tried = true;
         let info = vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(kind);
@@ -120,6 +125,9 @@ fn storage<T>(
             use_memory(memory, kind).inspect_err(|_| unsafe { card.device.free_memory(memory, None) })
         });
         if retry && result.is_ok() {
+            if shared {
+                card.shared_kind.set(Some(kind));
+            }
             libsyscall::serial_println!("[vulkan] retry succeeded bytes={} type={} flags={:#x}",
                 need.size, kind, kinds[kind as usize].property_flags.as_raw());
         }
@@ -280,14 +288,14 @@ mod tests {
             vk::Result::ERROR_INITIALIZATION_FAILED, vk::Result::ERROR_UNKNOWN,
         ] {
             let mut tried = Vec::new();
-            let found = allocate(&kinds, 0b11011, &SHARED, |i| {
+            let found = allocate(&kinds, 0b11011, &SHARED, None, |i| {
                 tried.push(i);
                 if i == 1 { Err(failure) } else { Ok(i) }
             });
             assert_eq!(found, Ok(0));
             assert_eq!(tried, [1, 0]);
             let mut calls = 0;
-            let failed = allocate(&kinds, 0b1111010, &SHARED, |_| {
+            let failed = allocate(&kinds, 0b1111010, &SHARED, None, |_| {
                 calls += 1;
                 Err::<(), _>(failure)
             });
@@ -299,12 +307,12 @@ mod tests {
     #[test]
     fn device_loss_is_final_and_missing_types_never_allocate() {
         let kinds = [kind(6), kind(7)];
-        let failed = allocate(&kinds, 3, &SHARED, |i| {
+        let failed = allocate(&kinds, 3, &SHARED, None, |i| {
             assert_eq!(i, 1);
             Err::<(), _>(vk::Result::ERROR_DEVICE_LOST)
         });
         assert_eq!(failed, Err(vk::Result::ERROR_DEVICE_LOST));
-        assert_eq!(allocate::<()>(&kinds, 0, &SHARED, |_| unreachable!()), Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY));
+        assert_eq!(allocate::<()>(&kinds, 0, &SHARED, None, |_| unreachable!()), Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY));
     }
 }
 

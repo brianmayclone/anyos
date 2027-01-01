@@ -312,15 +312,18 @@ impl Post {
 
     /// Decide how edges get smooth in this picture, and how large it is drawn
     /// for the window.
-    pub fn choose(&mut self, wish: Smoothing, window: [u32; 2]) -> [u32; 2] {
-        let small = wish.quality().map(|q| enlarge::size(window, q));
-        self.smoothing = if small == Some(None) { Smoothing::Pictures } else { wish };
+    pub fn choose(&mut self, way: Smoothing, window: [u32; 2], part: super::size::Part) -> [u32; 2] {
+        let small = way.quality().map(|q| enlarge::size(window, q));
+        self.smoothing = match small {
+            // Without DLSS for this size FSR draws as many points.
+            Some(None) if part.0 == part.1 => Smoothing::Pictures,
+            Some(None) if part.0 * 5 < part.1 * 3 => Smoothing::Smaller,
+            Some(None) => Smoothing::Small,
+            _ => way,
+        };
         self.window = window;
-        // The parts of FSR for quality and for performance.
-        let part = |n: u32, of: u32| window.map(|v| (v * n / of).max(1));
         match self.smoothing {
-            Smoothing::Small => part(2, 3),
-            Smoothing::Smaller => part(1, 2),
+            Smoothing::Small | Smoothing::Smaller => super::size::scaled(window, part),
             _ => small.flatten().unwrap_or(window),
         }
     }

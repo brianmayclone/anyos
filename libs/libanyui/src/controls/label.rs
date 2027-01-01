@@ -49,7 +49,7 @@ impl Control for Label {
         };
         let fs = crate::draw::scale_font(self.text_base.text_style.font_size);
         let fid = self.text_base.text_style.font_id;
-        let align = b.state; // 0=left, 1=center, 2=right
+        let (align, middle) = libdesktop::label_alignment::decode(b.state);
         let pad_left = crate::theme::scale_i32(b.padding.left);
         let pad_right = crate::theme::scale_i32(b.padding.right);
         let pad_top = crate::theme::scale_i32(b.padding.top);
@@ -96,7 +96,7 @@ impl Control for Label {
         } else {
             None
         };
-        let mut line_y = if (align == 1 || align == 2) && pad_top == 0 {
+        let mut line_y = if middle && pad_top == 0 {
             let extra = (line_count as i32 - 1) * line_h;
             crate::draw::caption_y(y, h, fid, fs) - extra / 2
         } else {

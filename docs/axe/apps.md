@@ -2,7 +2,7 @@
 
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
-F-Droid and IzzyOnDroid releases tested from 23 to 30 December 2026.
+F-Droid and IzzyOnDroid releases tested from 23 to 30 December 2026, with follow-up checks for Dolphin Emulator, OpenMultiMaps and AnkiDroid on 1 January 2027.
 The results include test images and checks after upgrading an existing
 profile to [anyOS 0.6.10009](README.md#published-versions).
 
@@ -62,8 +62,6 @@ this round. The other seven apps ran from staged APKs.
   anyOS asks for the camera and for the microphone.
 - The location, contacts and the calendar are not available. A
   notification says so when an app asks. Some apps close then.
-- Programs that use AVX-512 without asking the system for it end with an error on
-  processors that have it.
 - An app can keep a file or a folder that you have opened for it, also after it
   was restarted. If you move or rename the file, you have to open it again.
 - Apps for music, pictures and videos can ask for these files of yours. anyOS
@@ -104,7 +102,7 @@ this round. The other seven apps ran from staged APKs.
 | Daily Crossword | 1.0.2 | x86-64 | ✓ | **✓** Entered the first word of the daily puzzle. |
 | Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **✓** Played the first level of the campaign: placed a figure and let a wave of monsters run. |
 | Disc Tracker | 0.28.1 | ARM64 | ✓ | **✓** Added a disc, which then showed in the collection. |
-| Dolphin Emulator | 2603a | x86-64 | ✓ | **✗** Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
+| Dolphin Emulator | 2603a | x86-64 | ✓ | **?** A previous startup failure on an AVX-512 processor did not recur on guest `5647ae911dbe` with `XCR0=0xe7`. Installed the local F-Droid APK offline as a standard user. The main window showed the usage statistics prompt and closed normally. No game was loaded. |
 | Dungeon Crawl Stone Soup | 0.35.0-2-g68a83ab4c3 | x86-64 | ✓ | **✓** Created a character, explored the first floor by keyboard and met two monsters. |
 | Easter Eggs | 5.8.2 | x86-64 | ✓ | **?** Opened the entry of a version with its time line. No egg was started. |
 | Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ | **✓** Flutter. Started the song and played a round, which was lost at the first tiles. |
@@ -167,7 +165,7 @@ this round. The other seven apps ran from staged APKs.
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
 | AndBible: Bible Study | 6.0.1295 | x86-64 | ✓ | **✓** Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
-| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Added a card with a front and a back and learned it. |
+| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✗** Installed the F-Droid APK offline as a standard user on 5647ae911dbe. Saved a Basic card with both sides filled in. The Default deck showed one card due. Both sides displayed “This page cannot be shown”. Show answer revealed only the rating buttons. The same happened with the updated static WebView and matching font library (#2218, #2483). An earlier WebView build allowed review. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Installed from the Store on 0.6.9436 as a normal user. With the stand-in for WebView the tester searched online, opened an episode and streamed it; the position advanced, the sound was not checked. A notice takes the place of the show notes. Before, the app ended there ([#2901](https://github.com/brianmayclone/anyos/issues/2901)). An earlier build played an episode with sound. After the upgrade to 0.6.10009 on the original profile, the app stayed open. A different episode (11KM) showed Stream and Download controls and a notice in place of the show notes. Playback was not tested in this run. In a test build after 0.6.10009 the show notes of the Ubuntu Security Podcast appeared and scrolled, and their links worked. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | ArrowLoop | 3.4.0 | ARM64 | ✓ | **✗** Remains at reading its settings. It brings a server as a separate static ARM64 program, which AXE cannot translate yet. |
@@ -282,7 +280,7 @@ this round. The other seven apps ran from staged APKs.
 | Open Camera | 1.57, 1.57.1 | none | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Version 1.57 recorded 10.6 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 455 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM with the administrator account (#2218). Installed version 1.57.1 from a local APK and allowed the simulated camera. The preview opened. With both apps running, anyOS asked separately for Audio Recorder’s line input. Video recording was not tested on this build. The Linux host result covers 1.57 only. |
 | Open Keep | 6.6.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Wrote a note, it was still there after the second start. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
-| OpenMultiMaps | 1.3.0 | ? | ? | **✗** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. In two guests the app closed before displaying a map because Android WebView was unavailable. A second Store error dialog interrupted the first removal test. The Store confirmed removal on a later attempt. |
+| OpenMultiMaps | 1.3.0 | ? | ? | **✗** On offline guest `5647ae911dbe`, a standard user installed the local F-Droid APK. After **Cancel** at the location prompt, the map button opened a menu that included **Regional maps**. The map area showed a WebView error. The window closed normally. On 0.6.7945, the Store installation closed before showing a map in two guests. The Store confirmed removal on a second attempt (#2218). |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. In a [separate guest test](https://github.com/brianmayclone/anyos/issues/2884) on 0.6.9436, the Store installed 2026.12.23-1-FDroid. With location services disabled, the tester zoomed the world map, saved a point in Madagascar and reopened it from My Places. |
 | OsmAnd~ | 5.5.4 | ARM64 | ✓ | **✓** Loaded the detailed map of Liechtenstein and showed a place in Vaduz. |

@@ -142,7 +142,7 @@ impl Pass {
             let direct = if world.top(x, z) > y { 0. } else { sun.direct * sun.brightness * 0.56 };
             uniform(self.receive, "uCentre", centre);
             uniform(self.receive, "uWeight", [(2 * i) as f32, direct.min(0.62), fade]);
-            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.ground, gl::GL_STATIC_DRAW);
+            super::pour::pour(&mut self.ground);
             gl::draw_arrays(gl::GL_TRIANGLES, 0, (self.ground.len() / 3) as i32);
         }
         super::blend_moving(false);

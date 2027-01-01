@@ -58,6 +58,9 @@ impl ExFatFs {
         let place = self.place(self.shard(object).ok()?, &links::object_name(object)).ok()?;
         let found = place.found;
         let set = place.set().to_vec();
+        if !is_complete(&set) || self.is_partly_valid(found.first_cluster) {
+            return None;
+        }
         self.record_version(id, &set, (found.first_cluster, found.contiguous, found.data_length), false)
     }
 

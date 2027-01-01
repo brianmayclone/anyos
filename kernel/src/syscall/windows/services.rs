@@ -226,6 +226,7 @@ fn request(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
         return Err(DENIED);
     }
     let name = name_at(key)?;
+    wait_for_end(&name);
     let found = service_request::find(&name)?;
     let args = arguments(&name, packet, bytes)?;
     if SERVICES.lock().iter().any(|s| s.name == name) {
@@ -237,8 +238,20 @@ fn request(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
     run(pd, name, args, || found.launch())
 }
 
+/// A service reports its end shortly before its process is gone. Who starts it
+/// again in between waits for that, a process that hangs then counts as running.
+fn wait_for_end(name: &str) {
+    let begin = sys_uptime_ms();
+    while SERVICES.lock().iter().any(|s| s.name == name && s.status[1] == STOPPED)
+        && sys_uptime_ms().wrapping_sub(begin) < 5_000
+    {
+        sys_sleep(5);
+    }
+}
+
 /// Starts the process and waits until the service is there.
 fn run(pd: u64, name: String, args: Vec<u8>, spawn: impl FnOnce() -> u32) -> Result<(), u32> {
+    wait_for_end(&name);
     {
         let mut list = SERVICES.lock();
         if list.iter().any(|s| s.name == name) {

@@ -259,7 +259,10 @@ fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32, replay: b
 /// invokes this entry point.
 #[no_mangle]
 pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek: u32) -> i32 {
-    let selected = selector.checked_sub(1).and_then(|i| CLIPS.get(i as usize));
+    let selected = selector
+        .checked_sub(1)
+        .and_then(|i| crate::CARD.get(i as usize))
+        .and_then(|card| CLIPS.iter().find(|c| c.name == card.name));
     let Some(clip) = selected.filter(|c| {
         seek == 0
             || (seek <= 2 && matches!(c.kind, Input::Hevc(..)))
@@ -272,6 +275,7 @@ pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek:
         Input::Hevc(order, planes) => hevc::run(clip, order, planes, seek, Some((vendor, device))),
         Input::AvcChain(reference) => test_chain(clip, reference, vendor, device, seek == 2),
         Input::Idr { .. } => test(clip, vendor, device),
+        Input::DxvaAvc | Input::CardIdr | Input::CardGop(..) => Err("Vulkan fixture"),
     };
     if let Err(reason) = result {
         print(&format!("D3D11 error={}\nD3D11 FAIL decoded=0\n", reason));

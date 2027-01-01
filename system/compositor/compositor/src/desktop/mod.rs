@@ -896,7 +896,7 @@ impl Desktop {
     /// Use for the initial boot compose and any non-render-thread callers.
     /// The render thread uses `compose_deferred()` to avoid holding the lock during submission.
     pub fn compose(&mut self) -> bool {
-        let had_damage = self.compose_deferred();
+        let had_damage = self.compose_deferred().unwrap_or(false);
         // Flush GPU commands that compose_deferred() left queued (sfence was already issued).
         // This covers all cursor modes and ensures commands reach the GPU before returning.
         self.compositor.flush_gpu();
@@ -915,7 +915,8 @@ impl Desktop {
     /// This pattern prevents `ipc::gpu_command()` from ever blocking while the lock
     /// is held, which would cause the management thread to spin (busy-wait) and
     /// stall all input + IPC processing for the duration of the GPU round-trip.
-    pub fn compose_deferred(&mut self) -> bool {
+    /// None means retry after pacing, without publishing an unfinished frame.
+    pub fn compose_deferred(&mut self) -> Option<bool> {
         // If a drag-image is active, damage its previous position before
         // compose so layers re-composite the underlying pixels (otherwise
         // ghost trails remain when the cursor moves).
@@ -956,7 +957,10 @@ impl Desktop {
                 }
             }
         }
-        let had_damage = self.compositor.compose();
+        let can_hold = self.session && !self.locked() && self.approval.is_none();
+        #[cfg(not(test))]
+        self.compositor.prepare_pointer(self.mouse_x, self.mouse_y, self.cursor_overlay());
+        let frame = self.compositor.compose_primary(can_hold);
 
         // The other screens have their own changes. Do not make them wait
         // for one on the primary, which `had_damage` speaks of.
@@ -965,26 +969,23 @@ impl Desktop {
             self.compositor.layers[i].visible = true;
         }
 
-        // Now blend the drag image at the current cursor position on top
-        // of the freshly composited layers and flush that rect.
-        if self.compositor.drag_image.is_some() {
-            let (img_w, img_h, hot_x, hot_y, pixels_ptr) = {
-                let img = self.compositor.drag_image.as_ref().unwrap();
-                (img.image_w, img.image_h, img.hot_x, img.hot_y, img.pixels)
-            };
-            let new_x = self.mouse_x - hot_x;
-            let new_y = self.mouse_y - hot_y;
-            self.compositor
-                .blend_drag_image(pixels_ptr, img_w, img_h, new_x, new_y);
-            let rect = Rect::new(new_x, new_y, img_w, img_h)
-                .clip_to_screen(self.screen_width, self.screen_height);
-            if !rect.is_empty() {
-                self.compositor.flush_cursor_region(&rect);
-            }
-            if let Some(img) = self.compositor.drag_image.as_mut() {
-                img.last_x = new_x;
-                img.last_y = new_y;
-                img.last_drawn = true;
+        let had_damage = frame?;
+        let overlays_drawn = had_damage && self.compositor.card_composed();
+
+        // A successful card frame already includes the drag image and
+        // software cursor. Both paths remember their *published* bounds.
+        if let Some(img) = self.compositor.drag_image.as_mut() {
+            let r = img.bounds(self.mouse_x, self.mouse_y);
+            let pixels = img.pixels;
+            img.last_x = r.x;
+            img.last_y = r.y;
+            img.last_drawn = true;
+            if !overlays_drawn {
+                self.compositor.blend_drag_image(pixels, r.width, r.height, r.x, r.y);
+                let visible = r.clip_to_screen(self.screen_width, self.screen_height);
+                if !visible.is_empty() {
+                    self.compositor.flush_cursor_region(&visible);
+                }
             }
         }
 
@@ -992,7 +993,9 @@ impl Desktop {
             // Only redraw + flush SW cursor if something changed:
             // cursor moved, or compositing updated the back buffer
             let bounds = self.cursor_rect().clip_to_screen(self.screen_width, self.screen_height);
-            if had_damage || bounds.x != self.prev_cursor_rect.x || bounds.y != self.prev_cursor_rect.y {
+            if overlays_drawn {
+                self.prev_cursor_rect = bounds;
+            } else if had_damage || bounds.x != self.prev_cursor_rect.x || bounds.y != self.prev_cursor_rect.y {
                 let rect = self.draw_sw_cursor();
                 if !rect.is_empty() {
                     self.compositor.flush_cursor_region(&rect);
@@ -1021,7 +1024,7 @@ impl Desktop {
             }
         }
 
-        had_damage
+        Some(had_damage)
     }
 
     // ── Accessors ──────────────────────────────────────────────────────

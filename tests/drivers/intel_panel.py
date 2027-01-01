@@ -6,18 +6,38 @@ from pathlib import Path
 from intel_rect import Surface
 
 
+def edp_pipe(route, pipes):
+    """Decode the input independently of the route's enable bit."""
+    return {0: pipes[0], 4: pipes[0], 5: pipes[1], 6: pipes[2]}.get(route >> 12 & 7)
+
+
+def backlight_enabled(values):
+    """Gen9 PP_CONTROL gates eDP power and light separately from PWM."""
+    required = (1 << 2) | 1  # EDP_BLC_ENABLE and PANEL_POWER_ON
+    return values.get(0xC7204, 0) & required == required and bool(values.get(0xC8250, 0) >> 31)
+
+
 def panel(device, pipes, table_offset, brightness):
     """Fetch one unscaled XRGB8888 primary plane, in display order."""
     regs = device.registers
     v = regs.values
     route = v.get(0x6F400, 0)
-    pipe = {0: pipes[0], 4: pipes[0], 5: pipes[1], 6: pipes[2]}.get(route >> 12 & 7)
-    if not device.panel or pipe not in regs.started or not route >> 31:
-        raise ValueError("no active eDP route")
+    pipe = edp_pipe(route, pipes)
+    # Inspect the model snapshot without issuing extra guest register reads.
+    if not device.panel:
+        raise ValueError("no internal panel configured")
+    if not route >> 31:
+        raise ValueError(f"eDP route disabled (06f400={route:08x})")
+    if pipe is None:
+        raise ValueError(f"invalid selector {route >> 12 & 7} (06f400={route:08x})")
+    if pipe not in regs.started:
+        raise ValueError(f"inactive pipe {pipe:x} (06f400={route:08x})")
     maximum, level = brightness(v, device.joined)
-    if not (v.get(0x7F008, 0) >> 31 and v.get(0x64000, 0) >> 31 and v.get(0xC7204, 0) & 1
-            and v.get(0xC8250, 0) >> 31 and maximum and level):
-        raise ValueError("panel or backlight off")
+    gates = (0x7F008, 0x64000, 0xC7204, 0xC8250)
+    if not (v.get(0x7F008, 0) >> 31 and v.get(0x64000, 0) >> 31
+            and backlight_enabled(v) and maximum and level):
+        values = " ".join(f"{at:06x}={v.get(at, 0):08x}" for at in gates)
+        raise ValueError(f"panel or backlight off ({values} brightness={level}/{maximum})")
     if pipe not in regs.latched or pipe in regs.flips:
         raise ValueError("no completed guest flip")
     ctl, size, pitch, pos, offset = regs.latched[pipe]

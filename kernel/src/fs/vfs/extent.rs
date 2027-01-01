@@ -21,6 +21,26 @@ pub(super) static GATES: [SlotGate; 128] = [const { SlotGate::new() }; 128];
 static OVERWRITERS: [[SlotGate; 8]; GATES.len()] =
     [const { [const { SlotGate::new() }; 8] }; GATES.len()];
 
+impl DetachedWrite {
+    /// Call with the gate held, then nobody else changes what is valid.
+    pub(super) fn look_up_written(&mut self) {
+        if let DetachedWriteBackend::ExFat(driver) = &self.backend {
+            let end = self.position.saturating_add(self.reserved as u64);
+            self.written = driver.lock_inner().is_written(self.old_inode, end);
+        }
+    }
+
+    /// Whole sectors within the file keep its size and clusters, so that
+    /// several of these writes can go on at once.
+    pub(super) fn overwrites(&self) -> bool {
+        matches!(self.backend, DetachedWriteBackend::ExFat(_))
+            && self.written
+            && self.position % 512 == 0
+            && self.reserved % 512 == 0
+            && self.reserved as u64 <= self.old_size.saturating_sub(self.position)
+    }
+}
+
 pub(super) struct FileGate {
     _first: SlotWriter,
     _second: Option<SlotWriter>,

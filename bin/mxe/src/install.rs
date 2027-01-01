@@ -579,7 +579,7 @@ pub fn program(app: &str) -> Result<String> {
 
 pub fn uninstall(app: &str) -> Result<()> {
     let path = bundle(app)?;
-    let _approval = Action::Applications.request().map_err(String::from)?;
+    let _approval = crate::application_approval()?;
     // Out of sight first: an interrupted removal leaves no broken application.
     let stage = format!("{}/.mxe-{}", APPLICATIONS, process::getpid());
     if fs::rename(&path, &stage) != 0 {

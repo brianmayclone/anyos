@@ -20,29 +20,10 @@ pub fn show(number: f64, code: &str, locale: &Locale, from_1904: bool) -> Shown 
         return Shown { text: general(number, CELL, locale), ..Shown::default() };
     }
     let sections = parse(code);
-    // The fourth part is for texts, and so is one with `@` only
-    let numbers: Vec<&Section> = sections.iter().take(3).filter(|s| !s.parts.contains(&Part::Text)).collect();
-    let Some(&first) = numbers.first() else {
-        return Shown { text: general(number, CELL, locale), ..Shown::default() };
-    };
-    let tested = numbers.iter().any(|s| s.test.is_some());
-    let (section, sign) = if tested {
-        let found = numbers.iter().enumerate().find(|(at, s)| match s.test {
-            Some(test) => test.fits(number),
-            None => *at > 0 || numbers.len() == 1,
-        });
-        match found {
-            Some((_, section)) => (*section, number < 0.0),
-            None => return Shown { text: String::from("#"), ..Shown::default() },
-        }
-    } else {
-        match numbers.len() {
-            1 => (first, number < 0.0),
-            // The second part writes its own sign
-            _ if number < 0.0 => (numbers[1], false),
-            3 if number == 0.0 => (numbers[2], false),
-            _ => (first, false),
-        }
+    let (section, sign) = match choose(&sections, number) {
+        Choice::Section(section, sign) => (section, sign),
+        Choice::General => return Shown { text: general(number, CELL, locale), ..Shown::default() },
+        Choice::Nothing => return Shown { text: String::from("#"), ..Shown::default() },
     };
     let mut shown = Shown { colour: section.colour, ..Shown::default() };
     if section.is_date() {
@@ -59,6 +40,63 @@ pub fn show(number: f64, code: &str, locale: &Locale, from_1904: bool) -> Shown 
     }
     numeric(number.abs(), sign, section, locale, &mut shown);
     shown
+}
+
+enum Choice<'a> {
+    /// And whether a minus has to be written
+    Section(&'a Section, bool),
+    General,
+    /// No condition of the format is met
+    Nothing,
+}
+
+/// The part of a format that is for this number.
+fn choose(sections: &[Section], number: f64) -> Choice<'_> {
+    // The fourth part is for texts, and so is one with `@` only
+    let numbers: Vec<&Section> = sections.iter().take(3).filter(|s| !s.parts.contains(&Part::Text)).collect();
+    let Some(&first) = numbers.first() else { return Choice::General };
+    if numbers.iter().any(|s| s.test.is_some()) {
+        let found = numbers.iter().enumerate().find(|(at, s)| match s.test {
+            Some(test) => test.fits(number),
+            None => *at > 0 || numbers.len() == 1,
+        });
+        return found.map_or(Choice::Nothing, |(_, section)| Choice::Section(section, number < 0.0));
+    }
+    match numbers.len() {
+        1 => Choice::Section(first, number < 0.0),
+        // The second part writes its own sign
+        _ if number < 0.0 => Choice::Section(numbers[1], false),
+        3 if number == 0.0 => Choice::Section(numbers[2], false),
+        _ => Choice::Section(first, false),
+    }
+}
+
+/// The number that somebody reads in the cell: 2.5 for 2.49 as `0.0`. Dates and
+/// numbers without a fixed count of digits stay as they are.
+pub fn as_shown(number: f64, code: &str) -> f64 {
+    if code.eq_ignore_ascii_case("general") || code.is_empty() || number == 0.0 || !number.is_finite() {
+        return number;
+    }
+    let sections = parse(code);
+    let Choice::Section(section, _) = choose(&sections, number) else { return number };
+    let parts = &section.parts;
+    if section.is_date() || parts.contains(&Part::General) || !parts.iter().any(|p| matches!(p, Part::Digit(_))) {
+        return number;
+    }
+    if let Some(slash) = line(parts) {
+        let (_, whole, top, bottom) = split(number.abs(), parts, slash);
+        let size = whole + top as f64 / bottom.max(1) as f64;
+        return if number < 0.0 { -size } else { size };
+    }
+    let places = Places::of(parts);
+    let digits = Digits::of(number.abs());
+    let power = if places.exponent.is_some() {
+        let step = places.whole.max(1) as i32;
+        (digits.point - 1).div_euclid(step) * step
+    } else {
+        2 * -(places.percent as i32) + 3 * places.thousands as i32
+    };
+    crate::digits::round(number, places.decimals as i32 - power)
 }
 
 /// Shows a text: the fourth part of a format, or one with `@`, can add something.
@@ -83,6 +121,44 @@ pub fn show_text(text: &str, code: &str) -> Shown {
     shown
 }
 
+/// Where the digits of a number go.
+struct Places {
+    first_digit: Option<usize>,
+    exponent: Option<usize>,
+    /// The part behind the whole number
+    end_whole: usize,
+    whole: usize,
+    decimals: usize,
+    grouped: bool,
+    /// How often the number is divided by 1000
+    thousands: usize,
+    percent: usize,
+}
+
+impl Places {
+    fn of(parts: &[Part]) -> Places {
+        let first_digit = parts.iter().position(|p| matches!(p, Part::Digit(_)));
+        let last_digit = parts.iter().rposition(|p| matches!(p, Part::Digit(_)));
+        let exponent = parts.iter().position(|p| matches!(p, Part::Exponent(_)));
+        let point = parts.iter().position(|p| *p == Part::Point).filter(|at| exponent.is_none_or(|e| *at < e));
+        let end_whole = point.or(exponent).unwrap_or(parts.len());
+        let is_digit = |p: &&Part| matches!(p, Part::Digit(_));
+        let whole = parts[..end_whole].iter().filter(is_digit).count();
+        let decimals = point.map_or(0, |at| parts[at..exponent.unwrap_or(parts.len())].iter().filter(is_digit).count());
+        // Commas between digits group, those behind the last digit of the number divide
+        let last_whole = parts[..end_whole].iter().rposition(|p| matches!(p, Part::Digit(_)));
+        let grouped = first_digit.zip(last_whole).is_some_and(|(a, b)| a < b && parts[a..b].contains(&Part::Comma));
+        let last_of_number = match exponent {
+            Some(at) => parts[..at].iter().rposition(|p| matches!(p, Part::Digit(_))),
+            None => last_digit,
+        };
+        let behind = |from: Option<usize>| from.map_or(0, |at| parts[at + 1..].iter().take_while(|p| **p == Part::Comma).count());
+        let thousands = if point.is_some_and(|p| last_whole.is_some_and(|w| w < p)) { behind(last_whole).max(behind(last_of_number)) } else { behind(last_of_number) };
+        let percent = parts.iter().filter(|p| **p == Part::Percent).count();
+        Places { first_digit, exponent, end_whole, whole, decimals, grouped, thousands, percent }
+    }
+}
+
 fn numeric(size: f64, sign: bool, section: &Section, locale: &Locale, shown: &mut Shown) {
     let parts = &section.parts;
     if parts.contains(&Part::General) {
@@ -98,31 +174,12 @@ fn numeric(size: f64, sign: bool, section: &Section, locale: &Locale, shown: &mu
         shown.text = if sign && size != 0.0 { format!("-{text}") } else { text };
         return;
     }
-    if let Some(slash) = parts.iter().position(|p| *p == Part::Slash) {
-        let around = parts[..slash].iter().any(|p| matches!(p, Part::Digit(_))) && parts[slash + 1..].iter().any(|p| matches!(p, Part::Digit(_)) || matches!(p, Part::Letter('1'..='9')));
-        if around {
-            shown.text = fraction(size, sign, parts, slash);
-            return;
-        }
+    if let Some(slash) = line(parts) {
+        shown.text = fraction(size, sign, parts, slash);
+        return;
     }
-    let first_digit = parts.iter().position(|p| matches!(p, Part::Digit(_)));
-    let last_digit = parts.iter().rposition(|p| matches!(p, Part::Digit(_)));
-    let exponent = parts.iter().position(|p| matches!(p, Part::Exponent(_)));
-    let point = parts.iter().position(|p| *p == Part::Point).filter(|at| exponent.is_none_or(|e| *at < e));
-    let end_whole = point.or(exponent).unwrap_or(parts.len());
+    let Places { first_digit, exponent, end_whole, whole: whole_places, decimals, grouped, thousands, percent } = Places::of(parts);
     let is_digit = |p: &&Part| matches!(p, Part::Digit(_));
-    let whole_places = parts[..end_whole].iter().filter(is_digit).count();
-    let decimals = point.map_or(0, |at| parts[at..exponent.unwrap_or(parts.len())].iter().filter(is_digit).count());
-    // Commas between digits group, those behind the last digit of the number divide
-    let last_whole = parts[..end_whole].iter().rposition(|p| matches!(p, Part::Digit(_)));
-    let grouped = first_digit.zip(last_whole).is_some_and(|(a, b)| a < b && parts[a..b].contains(&Part::Comma));
-    let last_of_number = match exponent {
-        Some(at) => parts[..at].iter().rposition(|p| matches!(p, Part::Digit(_))),
-        None => last_digit,
-    };
-    let behind = |from: Option<usize>| from.map_or(0, |at| parts[at + 1..].iter().take_while(|p| **p == Part::Comma).count());
-    let thousands = if point.is_some_and(|p| last_whole.is_some_and(|w| w < p)) { behind(last_whole).max(behind(last_of_number)) } else { behind(last_of_number) };
-    let percent = parts.iter().filter(|p| **p == Part::Percent).count();
 
     let mut digits = Digits::of(size);
     if !digits.is_zero() {
@@ -224,8 +281,15 @@ fn numeric(size: f64, sign: bool, section: &Section, locale: &Locale, shown: &mu
     shown.text = text;
 }
 
-/// `# ?/?` and `# ?/8`
-fn fraction(size: f64, sign: bool, parts: &[Part], slash: usize) -> String {
+/// The line of a fraction, with digits on both sides.
+fn line(parts: &[Part]) -> Option<usize> {
+    let slash = parts.iter().position(|p| *p == Part::Slash)?;
+    let around = parts[..slash].iter().any(|p| matches!(p, Part::Digit(_))) && parts[slash + 1..].iter().any(|p| matches!(p, Part::Digit(_)) || matches!(p, Part::Letter('1'..='9')));
+    around.then_some(slash)
+}
+
+/// The whole number if it stands alone, and the numbers above and below the line.
+fn split(size: f64, parts: &[Part], slash: usize) -> (Option<usize>, f64, u64, u64) {
     let fixed: String = parts[slash + 1..].iter().map_while(|p| match p {
         Part::Letter(c @ '0'..='9') => Some(*c),
         Part::Digit('0') => Some('0'),
@@ -246,6 +310,12 @@ fn fraction(size: f64, sign: bool, parts: &[Part], slash: usize) -> String {
         whole += 1.0;
         top = 0;
     }
+    (upper, whole, top, bottom)
+}
+
+/// `# ?/?` and `# ?/8`
+fn fraction(size: f64, sign: bool, parts: &[Part], slash: usize) -> String {
+    let (upper, whole, top, bottom) = split(size, parts, slash);
     let mut text = String::new();
     if sign && (whole > 0.0 || top > 0) {
         text.push('-');

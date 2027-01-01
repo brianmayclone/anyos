@@ -24,9 +24,11 @@ enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a }
 // l = it crashes while another thread of it is in a loop for ever,
 // 6 = with a monitor it stops only once that sleeps,
 // 7 = it turns the messages of its card off,
+// 8 = the first pixel copied to the lit monitor has a wrong blue bit,
 // y = it has a monitor but refuses every mode, 2 = its start takes 15 seconds, t = its start never ends, v = its start waits for the card for ever,
 // f = the card does not start, z = nothing. These two leave a lock in their data behind.
 static u8 fault;
+static int first_pixel(u8 *target);
 static u8 *vram;
 static u64 direct;                         // from an address of the computer's memory to where it is seen
 #else
@@ -163,6 +165,9 @@ static u64 execute(struct context *c, struct line *l) {
 			u8 *from = look(c->root, a, 0), *to = look(c->root, b, 1);
 			if (!from || !to) return from ? b : a;
 			AT(u32, to, b & 4095) = AT(u32, from, a & 4095);
+#ifdef _WIN32
+			if (fault == '8' && first_pixel(to + (b & 4095))) to[b & 4095] ^= 1;
+#endif
 		}
 		return 0;
 	case HANG: return 1;
@@ -228,11 +233,12 @@ static void *board;
 static volatile u32 worked;
 static API void work_item(void *device, void *context) { worked = 1; }
 // A work item runs beside the thread that handed it over, also if that one only
-// looks at memory and calls nothing. It has 100 ms.
+// looks at memory and calls nothing. It has a second: a virtual machine on a busy host
+// stands still for more than 300 ms.
 static u32 beside(void) {
 	u64 rate, begin = KeQueryPerformanceCounter(&rate), from = __builtin_ia32_rdtsc();
 	while (KeQueryPerformanceCounter(0) - begin < rate / 100);
-	u64 most = (__builtin_ia32_rdtsc() - from) * 10;
+	u64 most = (__builtin_ia32_rdtsc() - from) * 100;
 	void *item = IoAllocateWorkItem(board);
 	if (!item) return NO_MEMORY;
 	worked = 0;
@@ -541,12 +547,15 @@ static API u32 create_allocation(void *adapter, void *c) {
 		allocations[slot].pitch = AT(u32, wish, 12);
 		AT(u32, info, 12) = PAGE;
 		AT(u64, info, 16) = AT(u64, wish, 0);
-		AT(u32, info, 40) = AT(u32, info, 44) = SWAP(AT(u32, wish, 8));
+		// The high half is the segment that it prefers, if any.
+		u32 allowed = AT(u16, wish, 8);
+		AT(u32, info, 40) = AT(u32, info, 44) = SWAP(allowed);
+		AT(u32, info, 36) = SWAP(AT(u16, wish, 10));
 		AT(void *, info, 56) = allocations + slot;
 		// NVIDIA's driver clears its data here, and needs it again when it opens this.
 		AT(u64, info, 0) = AT(u32, info, 8) = 0;
 		// Programs may look at it. Of what is only on the card, the card also uses its place.
-		AT(u32, info, 64) = AT(u32, wish, 8) == 1 ? 1 | 3 << 15 : 1;
+		AT(u32, info, 64) = allowed == 1 ? 1 | 3 << 15 : 1;
 		told[slot] = 0;
 	}
 	return OK;
@@ -708,10 +717,11 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	}
 	if (hung || AT(u32, s, 32) != PRIVATE || AT(u32, s, 36) > PRIVATE) return INVALID;
 	again = AT(u32, s, 52) >> 7 & 1;
+	static struct line none = { FILL };              // only as if the card did it
+	if (!AT(u32, s, 16)) return INVALID;             // AMD's driver crashes
 	struct line *l = (struct line *)look(c->root, at, 0);
 	if (!l || (at & 4095) + AT(u32, s, 16) > PAGE) { report(9, number, at); return OK; }
 	l = (struct line *)((u8 *)l + (at & 4095));
-	static struct line none = { FILL };              // only as if the card did it
 	if (AT(u32, s, 52) >> 3 & 1) l = &none;
 	if (l->kind == PART && gpusim_torn && gpusim_torn--) { report(4, number, 0); return OK; }
 	if (l->kind == PART && (AT(u64, AT(u8 *, s, 24), 0) != PRESENT || AT(u32, s, 36))) { report(4, number, 0); return OK; }
@@ -761,6 +771,7 @@ static API u32 preempt(void *adapter, void *p) {
 	return OK;
 }
 // Pages of 64 KiB of the card in the addresses that the processor sees
+int gpusim_no_window;                                // the card shows nothing more to the processor
 int gpusim_windows;                                  // how many of them are in use
 #ifdef _WIN32
 static API u32 show(void *adapter, void *m) { return INVALID; }
@@ -776,7 +787,7 @@ static API u32 show(void *adapter, void *m) {
 	u64 name = AT(u64, m, 0), count = AT(u64, m, 16);
 	u32 *at = AT(u32 *, m, 24);
 	u64 *from = AT(u64 *, m, 32);
-	if (!gpusim_large || AT(u16, m, 8) != CARD || AT(u16, m, 10) || !count) return INVALID;
+	if (gpusim_no_window || !gpusim_large || AT(u16, m, 8) != CARD || AT(u16, m, 10) || !count) return INVALID;
 	if (name && (name < (u64)allocations || name >= (u64)(allocations + 256) || !AT(u32, name, 8))) return INVALID;
 	for (u64 i = 0; i < count; i++)
 		if (at[i] >= sizeof mapped || mapped[at[i]] || from[i] >= (VRAM - KEPT) / STEP) return INVALID;
@@ -797,7 +808,7 @@ static void hide_all(void) { for (u32 i = 0; i < sizeof mapped; i++) see(i, -1);
 static API u32 stop(void *device) {
 #ifdef _WIN32
 	__declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
-	while (fault == 's') __asm__ volatile("pause");
+	while (fault == 's') KeStallExecutionProcessor(100);
 	// The test has failed, and the card takes three seconds or more to stop.
 	for (int i = 0; fault == 'q' && i < 30000; i++) KeStallExecutionProcessor(100);
 #endif

@@ -111,3 +111,38 @@ fn single_saves_settle_their_versions_together() {
     println!("writes for 512 saves, emptied and renamed, with a flush and without: {:?} without versions, {:?} with them", writes[0], writes[1]);
     assert!((0..4).all(|way| writes[1][way] * 100 <= writes[0][way] * 103));
 }
+
+/// Space that was reserved in a file shows what the disk had there before, if
+/// anybody reads it as content. So such a file has no version, until all of it
+/// is written.
+#[test]
+fn reserved_space_never_becomes_a_version() {
+    for way in 0..3 {
+        let (id, mut fs) = new_volume(3000, 35 + way);
+        let root = fs.root_cluster;
+        create(&mut fs, root, "secret", &vec![0x5e; 4 << 20], 6);
+        settle(&mut fs);
+        fs.delete_file(root, "secret").unwrap();
+        settle(&mut fs);
+        create(&mut fs, root, "a", &content(1, 1), 5);
+        wait(1000);
+        let first = fs.lookup_in_dir(root, "a").unwrap().0;
+        fs.truncate_file_to(root, "a", 3 << 20).unwrap();
+        assert!(fs.is_partly_valid(first));
+        if way == 2 { settle(&mut fs); }
+        let (inode, _, size, ..) = fs.lookup_in_dir(root, "a").unwrap();
+        assert!(fs.begin_copy(root, "a", inode, size).is_none());
+        if way == 0 { save_by_rename(&mut fs, root, "a", &content(1, 2), 5); } else { save_in_place(&mut fs, root, "a", &content(1, 2)); }
+        assert_eq!(fs.versions.index.len(), 0);
+        assert!(!fs.is_partly_valid(first));
+        settle(&mut fs);
+
+        // The next content is complete, also in the clusters of the last one.
+        wait(1000);
+        save_in_place(&mut fs, root, "a", &content(1, 3));
+        assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 2)]);
+        settle(&mut fs);
+        assert_eq!(check_clusters(&fs).unwrap(), 0);
+        host_disk::detach(id);
+    }
+}

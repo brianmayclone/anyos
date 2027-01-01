@@ -77,7 +77,7 @@ impl<'a> Machine<'a> {
     /// The value of a cell, once it is right.
     pub fn read(&mut self, id: SheetId, at: At) -> Answer {
         match self.sheet(id)?.cell(at) {
-            Some(cell) if self.check && cell.state != State::Right => {
+            Some(cell) if self.check && cell.state.is_due() => {
                 self.needed.push((id, at));
                 Err(Fail::Wait)
             }
@@ -91,7 +91,7 @@ impl<'a> Machine<'a> {
         let sheet = self.sheet(id)?;
         if self.check {
             let before = self.needed.len();
-            self.needed.extend(sheet.cells(area).filter(|c| c.1.state != State::Right).map(|c| (id, c.0)));
+            self.needed.extend(sheet.cells(area).filter(|c| c.1.state.is_due()).map(|c| (id, c.0)));
             if self.needed.len() > before {
                 return Err(Fail::Wait);
             }

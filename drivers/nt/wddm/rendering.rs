@@ -473,7 +473,8 @@ impl Render for Program<'_> {
         let done = on(luid, move |e| {
             // Contexts first, because they use the rest.
             contexts.into_iter().for_each(|id| e.remove_context(program, id));
-            memory.into_iter().for_each(|id| drop(e.remove_allocation(program, id)));
+            memory.into_iter().for_each(|id| drop(e.retire(program, &[id])));
+            e.settle(program);
             fences.into_iter().for_each(|id| e.remove_fence(id));
             objects.into_iter().for_each(|id| e.remove_object(id));
             Ok(())
@@ -537,7 +538,11 @@ impl Render for Program<'_> {
         let things = list.iter().filter_map(|n| state.take(self.owner, *n, fits).ok()).collect();
         drop(state);
         let ids = self.give_up(luid, program, things);
-        on(luid, move |e| ids.into_iter().try_for_each(|id| e.remove_allocation(program, id)))
+        on(luid, move |e| e.retire(program, &ids))
+    }
+    fn settle(&self, device: u32) -> Result<()> {
+        let (luid, program) = self.device(device)?;
+        on(luid, move |e| Ok(e.settle(program)))
     }
     fn destroy_resource(&self, device: u32, resource: u32) -> Result<()> {
         self.device(device)?;

@@ -78,6 +78,8 @@ def run(args, work):
               "Missing HEVC reference, array or P010 pitch check")
         check(b"VIDEO11 adapter model PASS decoded=0" in model, "Missing DXGI identity model")
         check(b"VIDEO11 clear configuration model PASS decoded=0" in model, "Missing D3D11 config model")
+        check(b"VIDEO11 submission diagnostics PASS combined=preserved decoded=0" in model,
+              "Missing D3D11 submission and cleanup error checks")
         check(b"VIDEO11 submission model PASS decoded=0" in model, "Missing D3D11 submission model")
         check(b"VIDEO11 readback model PASS decoded=0" in model, "Missing D3D11 readback model")
         check(b"VIDEO11 output model PASS decoded=0" in model, "Missing D3D11 output view model")

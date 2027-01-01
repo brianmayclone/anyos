@@ -2,6 +2,7 @@
 // Win64 class dispatch and window data live in the PE process. The kernel
 // continues to route messages to the same entry point after subclassing.
 #include "accprop.h"
+#include "button.h"
 #include "caret64.h"
 #include "pointer.h"
 typedef uintptr_t (*WindowProc64)(uintptr_t, u32, uintptr_t, uintptr_t);
@@ -306,6 +307,7 @@ __declspec(dllexport) int GetLayeredWindowAttributes(uintptr_t hwnd, u32 *key, u
 }
 
 DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
+int WIN(InvalidateRect, 12) InvalidateRect(uintptr_t, const void *, int);
 static uintptr_t change_style(uintptr_t h, u32 serial, int index, u32 old, u32 value);
 // Tells the desktop about a new owner (0) or a lock (1) of a top-level window.
 DISPATCH_IMPORT int WxeWindowRelation(uintptr_t, int, uintptr_t);
@@ -356,8 +358,30 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
             leave();
             return (style & ~0x10000000u) | (IsWindowVisible(h) ? 0x10000000u : 0);
         }
-        // WS_CHILD changes with SetParent only. Controls drawn by the
-        // desktop keep the style of their creation.
+        // A dialog can give a native pushbutton to its owner after creation.
+        // Keep the native click target. Only its painting changes hands.
+        if (write && index == -16 && !b->proc && b->parent && b->tid == me() &&
+            (style & 0x40000000u) && ((style & 15) <= 1 || b->owner_button) &&
+            ((u32)value & 15) == 11 && is_button((uintptr_t)b->class_name, 1)) {
+            u32 serial = b->serial;
+            leave();
+            u32 old = (style & ~0x10000000u) | (IsWindowVisible(h) ? 0x10000000u : 0);
+            if ((u32)value != ((old & ~15u) | 11u)) return fail(50);
+            enter();
+            b = binding(h);
+            if (!b || b->serial != serial || b->style != style) {
+                leave();
+                return fail(1400);
+            }
+            uintptr_t parent = b->parent;
+            b->style = (style & ~15u) | 11u;
+            b->owner_button = 1;
+            leave();
+            if (old != (u32)value) InvalidateRect(parent, NULL, 0);
+            SetLastError(0);
+            return old;
+        }
+        // WS_CHILD changes with SetParent only.
         u32 serial = b->serial;
         int own = b->proc && b->tid == me() &&
             (index == -20 || !((style ^ (u32)value) & 0x40000000u));

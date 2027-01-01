@@ -27,7 +27,7 @@ impl<G: Ground> Engine<G> {
     pub fn add_allocations(
         &mut self, program: u32, private: Vec<Vec<u8>>, common: Vec<u8>, resource: bool,
     ) -> Result<Vec<(u32, Vec<u8>)>> {
-        self.create(program, private, common, resource, &mut None)
+        self.with_room(|e| e.create(program, private.clone(), common.clone(), resource, &mut None))
     }
 
     /// One allocation on pages that are there already. The driver has to allow an

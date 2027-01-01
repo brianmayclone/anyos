@@ -1,6 +1,6 @@
 //! Rows, columns and sheets that come and go. All formulas follow.
 use super::{Document, Refused};
-use crate::{chart::{Chart, Title}, formula::{shift::Move, Formula}, place::{Area, At, COLUMNS, ROWS}, sheet::{Allow, Sheet, SheetId, Stop, When}, workbook::{Name, Workbook}};
+use crate::{chart::{Chart, Corner, Title}, formula::{shift::Move, Formula}, picture::Stays, place::{Area, At, COLUMNS, ROWS}, sheet::{Allow, Sheet, SheetId, Stop, When}, workbook::{Name, Workbook}};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 /// Every formula of a sheet that stands in no cell, with the sheet it belongs to.
@@ -55,6 +55,7 @@ impl Workbook {
                 step.apply(f, id, id);
             });
         }
+        self.pivots_follow(step);
         for name in &mut self.names {
             let own = name.sheet.unwrap_or(SheetId(0));
             step.apply(&mut name.formula, own, own);
@@ -131,6 +132,8 @@ impl Document {
             }
         };
         let Some(s) = self.book.sheet_mut(id) else { return Err(Refused) };
+        let free = s.pictures.iter().enumerate().filter(|(_, p)| p.stays != Stays::Cells);
+        let sizes: Vec<_> = free.map(|(n, p)| (n, s.distance(&Corner::default(), &p.first), s.distance(&p.first, &p.last))).collect();
         s.move_lines(rows, first, by > 0, count, &there);
         let area = |a: Area| step.area(id, a).map(|m| m.1);
         s.merged = s.merged.iter().filter_map(|m| area(*m)).filter(|m| m.count() > 1).collect();
@@ -161,11 +164,18 @@ impl Document {
         if first < *frozen {
             *frozen = if by > 0 { *frozen + count } else { *frozen - count.min(*frozen - first) };
         }
-        for chart in &mut s.charts {
-            for corner in [&mut chart.first, &mut chart.last] {
-                let line = if rows { &mut corner.at.row } else { &mut corner.at.column };
-                *line = there(*line).unwrap_or(first).min(limit - 1);
+        let places = s.charts.iter_mut().map(|c| [&mut c.first, &mut c.last]).chain(s.pictures.iter_mut().map(|p| [&mut p.first, &mut p.last]));
+        for corner in places.flatten() {
+            let line = if rows { &mut corner.at.row } else { &mut corner.at.column };
+            *line = there(*line).unwrap_or(first).min(limit - 1);
+        }
+        for (n, place, size) in sizes {
+            let mut from = s.pictures[n].first;
+            if s.pictures[n].stays == Stays::Place {
+                from = s.moved(&Corner::default(), place);
             }
+            let last = s.moved(&from, size);
+            (s.pictures[n].first, s.pictures[n].last) = (from, last);
         }
         self.follow(&step, &|_, _| false);
         self.book.link_all();

@@ -14,6 +14,7 @@ pub(super) unsafe fn submit_checked(
     cmd: vk::CommandBuffer,
     query: vk::QueryPool,
     pending: &Cell<bool>,
+    last_query: &mut Option<(i32, Option<i32>)>,
     rejected: &'static str,
 ) -> Result<()> {
     let fence = device
@@ -30,9 +31,13 @@ pub(super) unsafe fn submit_checked(
         || device.destroy_fence(fence, None),
     )?;
     let mut status = [vk::QueryResultStatusKHR::NOT_READY];
-    device
-        .get_query_pool_results(query, 0, &mut status, vk::QueryResultFlags::WITH_STATUS_KHR)
-        .map_err(|_| "missing decode result")?;
+    let result =
+        device.get_query_pool_results(query, 0, &mut status, vk::QueryResultFlags::WITH_STATUS_KHR);
+    *last_query = Some(match result {
+        Ok(()) => (vk::Result::SUCCESS.as_raw(), Some(status[0].as_raw())),
+        Err(error) => (error.as_raw(), None),
+    });
+    result.map_err(|_| "missing decode result")?;
     if status[0] != vk::QueryResultStatusKHR::COMPLETE {
         return Err(rejected);
     }
@@ -48,6 +53,7 @@ pub struct SerialQueue<P: Plan> {
     bound: Option<(vk::Device, vk::Queue)>,
     pending: Cell<bool>,
     stopped: bool,
+    pub(super) last_query: Option<(i32, Option<i32>)>,
 }
 
 impl<P: Plan> Default for SerialQueue<P> {
@@ -57,6 +63,7 @@ impl<P: Plan> Default for SerialQueue<P> {
             bound: None,
             pending: Cell::new(false),
             stopped: false,
+            last_query: None,
         }
     }
 }
@@ -69,6 +76,12 @@ impl<P: Plan> SerialQueue<P> {
     /// True if the caller must keep all resources alive until process exit.
     pub fn pending(&self) -> bool {
         self.pending.get()
+    }
+
+    /// Raw VkResult and, only on success, the signed decode status.
+    /// No result exists if execution stopped before the query.
+    pub fn last_query(&self) -> Option<(i32, Option<i32>)> {
+        self.last_query
     }
 
     /// Record, submit, check the result, then consume the staging copy.
@@ -93,6 +106,7 @@ impl<P: Plan> SerialQueue<P> {
         layout: &Layout,
         consume: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        self.last_query = None;
         if self.stopped {
             return Err(P::STOPPED);
         }
@@ -124,6 +138,7 @@ impl<P: Plan> SerialQueue<P> {
             cmd,
             resources.query,
             &self.pending,
+            &mut self.last_query,
             P::REJECTED,
         )?;
         consume()?;

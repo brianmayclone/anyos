@@ -53,12 +53,26 @@ pub(super) struct Node {
     pub buses: Option<[u8; 3]>,
 }
 
+/// A pairing requires readable PCIe link registers at both ends.
+pub(super) fn parent(nodes: &[Node], child: usize) -> Option<usize> {
+    match nodes.get(child)?.kind {
+        Some(0 | 1 | 5) => direct_port(nodes, child),
+        _ => None,
+    }
+}
+
+/// A device on this bus may lack a usable PCIe capability. Report the
+/// missing data separately without claiming a physical link for it.
+pub(super) fn unavailable(nodes: &[Node], child: usize) -> bool {
+    matches!(nodes.get(child), Some(node) if node.kind.is_none())
+        && direct_port(nodes, child).is_some()
+}
+
 /// Only a direct secondary bus identifies a physical peer. Ancestors'
 /// subordinate ranges can include this bus but cannot identify its peer.
-pub(super) fn parent(nodes: &[Node], child: usize) -> Option<usize> {
+fn direct_port(nodes: &[Node], child: usize) -> Option<usize> {
     let end = nodes.get(child)?;
-    if end.bus == 0 || end.device != 0 || end.function != 0 || !matches!(end.kind, Some(0 | 1 | 5))
-    {
+    if end.bus == 0 || end.device != 0 || end.function != 0 {
         return None;
     }
     let mut found = None;

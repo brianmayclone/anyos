@@ -1,0 +1,130 @@
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -26,2 +26,3 @@
+ #include "d3d11_video.h"
++#include "dxvk-video-decoder.h"
+
+@@ -2817,8 +2818,12 @@
+           ID3D11VideoDecoder**                          ppDecoder) {
+-    static bool s_errorShown = false;
+-
+-    if (!std::exchange(s_errorShown, true))
+-      Logger::warn("D3D11VideoDevice::CreateVideoDecoder: Stub");
+-
+-    return E_NOTIMPL;
++    if (ppDecoder) *ppDecoder = nullptr;
++    auto config = D3D11AvcDecoder::config();
++    if (!D3D11AvcDecoder::supports(pVideoDesc) || !pConfig
++     || std::memcmp(&config, pConfig, sizeof(config)))
++      return E_INVALIDARG;
++    if (!ppDecoder) return S_OK;
++    auto* decoder = new (std::nothrow) D3D11AvcDecoder(m_device, *pVideoDesc);
++    if (!decoder) return E_OUTOFMEMORY;
++    *ppDecoder = ref(decoder);
++    return S_OK;
+   }
+@@ -2980,12 +2985,4 @@
+           UINT*                                         pCount) {
+-    static bool s_errorShown = false;
+-
+-    if (!std::exchange(s_errorShown, true))
+-      Logger::warn("D3D11VideoDevice::GetVideoDecoderConfigCount: Stub");
+-
+-    if (!pCount)
+-      return E_INVALIDARG;
+-
+-    *pCount = 0;
+-
++    if (!pCount || !pDesc) return E_INVALIDARG;
++    *pCount = D3D11AvcDecoder::supports(pDesc) ? 1 : 0;
+     return S_OK;
+@@ -2998,8 +2995,6 @@
+           D3D11_VIDEO_DECODER_CONFIG*                   pConfig) {
+-    static bool s_errorShown = false;
+-
+-    if (!std::exchange(s_errorShown, true))
+-      Logger::warn("D3D11VideoDevice::GetVideoDecoderConfig: Stub");
+-
+-    return E_NOTIMPL;
++    if (!pConfig || Index || !D3D11AvcDecoder::supports(pDesc))
++      return E_INVALIDARG;
++    *pConfig = D3D11AvcDecoder::config();
++    return S_OK;
+   }
+--- a/src/d3d11/d3d11_video.cpp
++++ b/src/d3d11/d3d11_video.cpp
+@@ -4,2 +4,3 @@
+ #include "d3d11_video.h"
++#include "dxvk-video-decoder.h"
+
+@@ -510,8 +511,7 @@
+           void**                          ppBuffer) {
+-    static bool s_errorShown = false;
+-
+-    if (!std::exchange(s_errorShown, true))
+-      Logger::warn("D3D11VideoContext::GetDecoderBuffer: Stub");
+-
+-    return E_NOTIMPL;
++    if (BufferSize) *BufferSize = 0;
++    if (ppBuffer) *ppBuffer = nullptr;
++    if (!BufferSize || !ppBuffer) return E_INVALIDARG;
++    auto* decoder = D3D11AvcDecoder::lookup(pDecoder, this);
++    return decoder ? decoder->get(Type, BufferSize, ppBuffer) : E_INVALIDARG;
+   }
+@@ -522,8 +522,4 @@
+           D3D11_VIDEO_DECODER_BUFFER_TYPE Type) {
+-    static bool s_errorShown = false;
+-
+-    if (!std::exchange(s_errorShown, true))
+-      Logger::warn("D3D11VideoContext::ReleaseDecoderBuffer: Stub");
+-
+-    return E_NOTIMPL;
++    auto* decoder = D3D11AvcDecoder::lookup(pDecoder, this);
++    return decoder ? decoder->release(Type) : E_INVALIDARG;
+   }
+@@ -535,8 +531,5 @@
+     const void*                           pKey) {
+-    static bool s_errorShown = false;
+-
+-    if (!std::exchange(s_errorShown, true))
+-      Logger::warn("D3D11VideoContext::DecoderBeginFrame: Stub");
+-
+-    return E_NOTIMPL;
++    if (KeySize || pKey) return E_INVALIDARG;
++    auto* decoder = D3D11AvcDecoder::lookup(pDecoder, this);
++    return decoder ? decoder->begin(pView) : E_INVALIDARG;
+   }
+@@ -546,8 +539,4 @@
+           ID3D11VideoDecoder*             pDecoder) {
+-    static bool s_errorShown = false;
+-
+-    if (!std::exchange(s_errorShown, true))
+-      Logger::warn("D3D11VideoContext::DecoderEndFrame: Stub");
+-
+-    return E_NOTIMPL;
++    auto* decoder = D3D11AvcDecoder::lookup(pDecoder, this);
++    return decoder ? decoder->end() : E_INVALIDARG;
+   }
+@@ -559,8 +548,4 @@
+     const D3D11_VIDEO_DECODER_BUFFER_DESC* pBufferDescs) {
+-    static bool s_errorShown = false;
+-
+-    if (!std::exchange(s_errorShown, true))
+-      Logger::warn("D3D11VideoContext::SubmitDecoderBuffers: Stub");
+-
+-    return E_NOTIMPL;
++    auto* decoder = D3D11AvcDecoder::lookup(pDecoder, this);
++    return decoder ? decoder->submit(BufferCount, pBufferDescs) : E_INVALIDARG;
+   }
+--- a/src/d3d11/meson.build
++++ b/src/d3d11/meson.build
+@@ -68,5 +68,7 @@
+
+-d3d11_ld_args      = []
+-d3d11_link_depends = []
++# anyOS private DXVA validation archive
++dxva_import = join_paths(meson.current_source_dir(), 'libdxva_import.a')
++d3d11_ld_args      = [dxva_import]
++d3d11_link_depends = [dxva_import]
+
+ if platform == 'windows'

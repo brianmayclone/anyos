@@ -93,7 +93,7 @@ fn connect(
         }
         if incoming.len() > 65536
             || cancelled.load(Ordering::Acquire)
-            || anyos_std::sys::uptime_ms().wrapping_sub(start) >= HEADER_RECV_TIMEOUT_MS
+            || anyos_std::sys::uptime_ms().wrapping_sub(start) >= IO_RECV_TIMEOUT_MS
         {
             return None;
         }

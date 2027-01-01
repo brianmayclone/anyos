@@ -13,7 +13,7 @@ pub struct Links<'a> {
     part: String,
 }
 
-/// Parts that were taken over. A copy of a sheet may not share them with the first one.
+/// Parts that were taken over. A copy of a sheet may not share them with the first one, except pictures.
 pub type Used = BTreeSet<String>;
 
 impl<'a> Links<'a> {

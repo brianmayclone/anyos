@@ -46,8 +46,16 @@ class Machine:
         self.uefi = uefi
         self.work = work
         self.name = name
-        self.process = subprocess.Popen(command, stdout=(work / f"{name}.qemu").open("wb"), stderr=subprocess.STDOUT)
         self.socket = socket.socket(socket.AF_UNIX)
+        with (work / f"{name}.qemu").open("wb") as log:
+            self.process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            self.connect(monitor)
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def connect(self, monitor):
         self.socket.settimeout(8)
         for _ in range(150):
             if monitor.exists():
@@ -58,6 +66,7 @@ class Machine:
         self.guest = Guest(self.process, self.socket, self.log, tcg=False)
         # Keys that arrive twice cost more than typing slowly.
         self.guest.delay = .16
+        self.guest.start_preview()
 
     def __enter__(self):
         return self
@@ -79,17 +88,30 @@ class Machine:
         subprocess.run(["convert", f"{path}.ppm", f"{path}.png"], check=True)
         Path(f"{path}.ppm").unlink()
 
-    def start(self, entry, changes):
-        """Choose an entry of the menu and wait for the desktop."""
+    def select(self, entry):
         guest = self.guest
-        guest.start_preview()
         guest.wait(rb"\[UEFI\] Media menu:" if self.uefi else rb"12345678")
         time.sleep(1)
         self.shot("menu")
         # L starts the entry with the messages that the test waits for.
         for key in ["down"] * entry + ["l"]:
             guest.key(key)
+
+    def start(self, entry, changes, late_device=None):
+        """Choose an entry of the menu and wait for the desktop."""
+        self.select(entry)
+        guest = self.guest
+        if late_device:
+            guest.wait(rb"Installer found after 0 USB rescans")
+            attached = self.log.stat().st_size
+            guest.send("device_add " + late_device)
         guest.wait(rb"Live system started, changes: " + changes.encode())
+        if late_device:
+            # Registration can precede the live mount. Keep the login cursor.
+            offset = guest.offset
+            guest.offset = attached
+            guest.wait(rb"USB Storage: registered as disk ", 45)
+            guest.offset = offset
         try:
             guest.wait(SIGNED_IN, 120)
         except TimeoutError:
@@ -284,12 +306,17 @@ def bios_stick(args, work):
 
 CASES = {"memory": memory, "sata": sata, "stick": stick, "file": file, "bios": bios, "bios-stick": bios_stick}
 
+
+def firmware_options(parser):
+    parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
+    parser.add_argument("--ovmf-vars", default="/usr/share/OVMF/OVMF_VARS_4M.fd")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, default=Path("build/anyos.iso"))
     parser.add_argument("--image", type=Path, default=Path("build/anyos-uefi.img"), help="an installed anyOS")
-    parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
-    parser.add_argument("--ovmf-vars", default="/usr/share/OVMF/OVMF_VARS_4M.fd")
+    firmware_options(parser)
     parser.add_argument("--case", action="append", choices=CASES)
     args = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix="live-", dir="build")).resolve()

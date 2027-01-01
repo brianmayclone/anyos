@@ -154,10 +154,15 @@ impl AppState {
                     .map(String::from)
             })
             .collect();
+        self.partial.clear();
         for entry in &self.known {
+            let installation = lxe::installation(&config, &entry.id);
+            if installation == lxe::Installation::Partial {
+                self.partial.insert(entry.id.clone());
+            }
             let mut package = PackageInfo::linux(
                 entry.clone(),
-                !self.incomplete.contains(&entry.id) && lxe::installed(&config, &entry.id),
+                !self.incomplete.contains(&entry.id) && installation == lxe::Installation::Ready,
             );
             package.outdated =
                 package.present && liblxecore::runtime::update_available(&config, &entry.id);
@@ -291,7 +296,8 @@ impl AppState {
                 let (platform, id) = pkg.source_id();
                 let level = pkg.level();
                 let eligible = match self.tab {
-                    INSTALLED => apkg::get_status(pkg, &self.installed) != PkgStatus::Available,
+                    INSTALLED => apkg::get_status(pkg, &self.installed) != PkgStatus::Available
+                        || pkg.linux.as_ref().is_some_and(|app| self.partial.contains(&app.id)),
                     UPDATES => apkg::get_status(pkg, &self.installed) == PkgStatus::Updatable,
                     DISCOVER => true,
                     tab => ui::matches(tab, &pkg.category),

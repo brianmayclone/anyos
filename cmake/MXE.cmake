@@ -70,7 +70,7 @@ if(MXE_READY)
       COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
               "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${MXE_MESA}" --jobs ${ANYOS_HEAVY_JOBS}
       COMMAND ${CMAKE_COMMAND} -E touch "${MXE_MESA_FILE}"
-      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${CMAKE_SOURCE_DIR}/system/mxe/msl/clang.patch"
+      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${CMAKE_SOURCE_DIR}/system/mxe/msl/clang.patch" "${CMAKE_SOURCE_DIR}/system/mxe/gl/zink.patch"
       COMMENT "Building OpenGL and Vulkan for macOS programs"
       JOB_POOL heavy
       VERBATIM

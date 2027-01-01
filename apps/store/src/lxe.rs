@@ -27,7 +27,25 @@ pub fn ready(config: &LxeConfig) -> bool {
         && file(&format!("{}/usr/local/bin/lxe-user", config.rootfs))
 }
 
-pub fn installed(config: &LxeConfig, id: &str) -> bool {
+#[derive(PartialEq)]
+pub enum Installation {
+    Missing,
+    Partial,
+    Ready,
+}
+
+pub fn installation(config: &LxeConfig, id: &str) -> Installation {
+    if !files_present(config, id) {
+        Installation::Missing
+    } else if liblxecore::cli::setup_ready(config, id) == Some(false) {
+        Installation::Partial
+    } else {
+        Installation::Ready
+    }
+}
+
+// A missing runtime dependency alone does not prove that removal succeeded.
+fn files_present(config: &LxeConfig, id: &str) -> bool {
     let present = |path: &str| file(&format!("{}{path}", config.rootfs));
     match id {
         "teams-web" => present("/usr/share/applications/teams-web.desktop")
@@ -41,15 +59,11 @@ pub fn installed(config: &LxeConfig, id: &str) -> bool {
         "geekbench" => GEEK_FILES
             .iter()
             .all(|n| present(&format!("/opt/geekbench/{n}"))),
-        "libreoffice" => {
-            present("/usr/lib/libreoffice/program/soffice.bin")
-                && present("/etc/libreoffice/registry/writer.xcd")
-                && present("/etc/libreoffice/registry/calc.xcd")
-        }
-        "gimp" => present("/usr/bin/gimp-2.10") && present("/usr/share/mime/mime.cache"),
-        "blender" => {
-            present("/usr/bin/blender") && present("/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so")
-        }
+        // The launcher checks its dependencies separately in setup_ready.
+        // A missing cache or registry file must leave the app removable.
+        "libreoffice" => present("/usr/lib/libreoffice/program/soffice.bin"),
+        "gimp" => present("/usr/bin/gimp-2.10"),
+        "blender" => present("/usr/bin/blender"),
         _ => runtime::installed_package_path(config, id).is_some_and(|path| file(&path)),
     }
 }
@@ -61,6 +75,7 @@ pub fn removable(config: &LxeConfig, app: &Entry) -> bool {
 
 pub struct Install {
     pub app: Entry,
+    pub update: bool,
     pub setup: bool,
     pub local: Option<String>,
 }
@@ -274,7 +289,7 @@ fn worker() {
     };
     let result = match *request {
         Job::Linux(request) => install(&request)
-            .map_err(|error| crate::reason::linux_install(error, request.local.is_some())),
+            .map_err(|error| crate::reason::linux_install(error, request.local.is_some(), request.update)),
         Job::LinuxRemove(app) => remove(&app),
         Job::Windows { product, remove } => windows(&product, remove),
         Job::Android { id, remove } => {
@@ -367,6 +382,7 @@ struct Subsystem {
     path: &'static str,
     /// It reports its progress only when asked.
     ask: bool,
+    approval_failed: Option<(u32, &'static str)>,
     start: &'static str,
     failed: &'static str,
 }
@@ -375,6 +391,7 @@ const LXE: Subsystem = Subsystem {
     name: "lxe",
     path: "/System/bin/lxe",
     ask: true,
+    approval_failed: Some((liblxecore::daemon::APPROVAL_FAILED, NOT_APPROVED)),
     start: "Could not start the Linux environment.",
     failed: "The installation failed.",
 };
@@ -382,6 +399,7 @@ const AXE: Subsystem = Subsystem {
     name: "axe",
     path: "/System/bin/axe",
     ask: false,
+    approval_failed: None,
     start: "Could not start the Android environment.",
     failed: "The Android environment could not complete the request. See Details.",
 };
@@ -389,6 +407,7 @@ const MXE: Subsystem = Subsystem {
     name: "mxe",
     path: "/System/bin/mxe",
     ask: false,
+    approval_failed: Some((libmxecore::NOT_APPROVED, crate::reason::APPROVAL_MISSING)),
     start: "Could not start the macOS environment.",
     failed: "The macOS environment could not complete the request. See Details.",
 };
@@ -438,8 +457,8 @@ fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
         ipc::pipe_close(pipe);
         status
     };
-    if tool.ask && code == liblxecore::daemon::APPROVAL_FAILED {
-        return Err(NOT_APPROVED);
+    if let Some((_, message)) = tool.approval_failed.filter(|(status, _)| *status == code) {
+        return Err(message);
     }
     if code != 0 {
         log_line(&format!("{} exited with code {code}", tool.name));
@@ -498,7 +517,7 @@ fn install_package(app: &Entry, local: &str, setup: bool) -> Result {
 }
 
 fn verify(cfg: &LxeConfig, app: &Entry) -> Result {
-    if !installed(cfg, &app.id) {
+    if installation(cfg, &app.id) != Installation::Ready {
         log_line("Expected files are missing after installation.");
         return Err("The installed files could not be verified.");
     }
@@ -509,10 +528,10 @@ fn remove(app: &Entry) -> Result {
     let command = app.remove_command().ok_or("Failed to remove")?;
     // The messages of an installation do not fit here.
     run(&command).map_err(|error| match error {
-        NOT_APPROVED => crate::reason::REMOVE_NOT_APPROVED,
+        NOT_APPROVED => crate::reason::APPROVAL_MISSING,
         _ => "Failed to remove",
     })?;
-    if installed(&LxeConfig::load(), &app.id) {
+    if files_present(&LxeConfig::load(), &app.id) {
         return Err("Failed to remove");
     }
     Ok(())

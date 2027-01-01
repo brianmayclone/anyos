@@ -141,13 +141,13 @@ fn android_evidence(id: &str, version: &str) -> Option<u8> {
         | ("app.fedilab.openmaps", "1.3.0")
         | ("com.duckduckgo.mobile.android", "5.306.0")
         | ("com.ichi2.anki", "2.25.3")
-        | ("com.termux", "0.119.0-beta.3")
-        | ("org.dolphinemu.dolphinemu", "2603a") => 0,
+        | ("com.termux", "0.119.0-beta.3") => 0,
         ("com.aurora.store", "4.8.6")
         | ("com.nextcloud.client", "35.1.1")
         | ("cx.ring", "20261208-01")
         | ("net.sourceforge.kid3", "3.10.2")
         | ("net.thunderbird.android", "26.1")
+        | ("org.dolphinemu.dolphinemu", "2603a")
         | ("org.kde.kdeconnect_tp", "1.37.6")
         | ("org.localsend.localsend_app", "1.19.1") => 1,
         ("org.fossify.gallery", "1.14.3") => 2,
@@ -390,6 +390,15 @@ mod tests {
         assert_eq!(evidence(Windows, "XPDDTSC128HMRW", "0.85.125"), Some(0));
         assert_eq!(evidence(Windows, "XP8K4RGX25G3GM", "9.9.6"), Some(0));
         assert_eq!(evidence(Windows, "SumatraPDF.SumatraPDF", "3.6.1"), Some(1));
+    }
+
+    #[test]
+    fn dolphin_launch_only_applies_to_the_tested_android_release() {
+        let id = "org.dolphinemu.dolphinemu";
+        assert_eq!(evidence(Android, id, "2603a"), Some(1));
+        assert_eq!(evidence(Android, id, "2603"), None);
+        assert_eq!(evidence(Android, id, "2603b"), None);
+        assert_eq!(evidence(Linux, "dolphin-emu", "LXE"), None);
     }
 
     #[test]

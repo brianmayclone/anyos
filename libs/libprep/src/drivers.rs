@@ -13,7 +13,7 @@ use libwindrivers::{catalog, Digests};
 
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
-mod image;
+pub(crate) mod image;
 
 const ARCHIVE_LIMIT: usize = 200 << 20;
 /// Different archives to compare. Makers of computers have their own editions
@@ -113,7 +113,7 @@ fn unpack(archive: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
 
 /// Ask the catalog. When it is busy it answers with an error page, which would
 /// look like a driver that is not there. Good pages contain one of `marks`.
-fn ask<N: Net>(net: &N, url: &str, form: Option<&str>, marks: &[&str]) -> Result<Option<String>, N::Error> {
+pub(crate) fn ask<N: Net>(net: &N, url: &str, form: Option<&str>, marks: &[&str]) -> Result<Option<String>, N::Error> {
     for pause in [0, 1, 3, 6] {
         net.wait(pause)?;
         let page = net.text(url, form)?;

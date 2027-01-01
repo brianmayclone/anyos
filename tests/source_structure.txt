@@ -140,7 +140,6 @@ size 2000 cmake/UserPrograms.cmake
 size 1700 drivers/gpu/virgl/src/lib.rs
 size 1700 drivers/nt/ndis.rs
 size 2700 drivers/storage/ahci/mod.rs
-size 1600 drivers/usb/xhci.rs
 size 1800 kernel/src/arch/x86/virt/svm.rs
 size 2000 kernel/src/arch/x86/virt/vmx.rs
 size 3400 kernel/src/drivers/gpu/virtio_gpu.rs
@@ -150,7 +149,7 @@ size 8300 kernel/src/fs/vfs/mod.rs
 size 3600 kernel/src/memory/virtual_mem.rs
 size 2800 kernel/src/syscall/handlers/display.rs
 size 1800 kernel/src/syscall/handlers/net.rs
-size 2000 kernel/src/syscall/handlers/process.rs
+size 1900 kernel/src/syscall/handlers/process.rs
 size 1600 kernel/src/syscall/handlers/system.rs
 size 2700 kernel/src/syscall/linux/fs.rs
 size 2200 kernel/src/syscall/linux/io.rs

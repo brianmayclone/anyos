@@ -6,7 +6,7 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
 use core::cell::RefCell;
 use libinf::{signature::{Catalog, Crypto}, Inf, Match, Setup};
-use libwindrivers::{package::{copy_chosen, store, Fault}, Digests};
+use libwindrivers::{package::{self, copy_chosen, store, Fault}, Digests};
 
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
@@ -515,10 +515,11 @@ impl Package {
         if pin.is_some_and(|pin| pin != digest) {
             return Err(changed().into());
         }
-        let mut choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
+        let mut choice = package::device(id);
         if self.display() {
-            choice.push_str(display::MARK);
-            choice.push_str(&display::notes(self));
+            choice.push_str(package::DISPLAY);
+            let about = [&self.provider[..], &self.version, &self.date];
+            choice.push_str(&package::notes(file_name(&self.inf), about, &self.fit, &self.setup));
         }
         put("install.conf", choice.as_bytes())?;
         let folder = folder(id);

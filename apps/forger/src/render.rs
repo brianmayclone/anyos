@@ -81,7 +81,8 @@ mod overall;
 #[path = "render/fsr.rs"]
 mod fsr;
 #[path = "render/strain.rs"]
-mod strain;
+pub mod strain;
+pub mod size;
 #[path = "render/edges.rs"]
 mod edges;
 #[path = "render/past.rs"]
@@ -175,6 +176,7 @@ pub mod focus;
 pub mod enlarge;
 #[path = "render/post.rs"]
 mod post;
+mod pour;
 use alloc::vec::Vec;
 use program::{blend_moving, compile_program, texture};
 use sun::{SunState, smoothstep};
@@ -198,6 +200,12 @@ pub struct Renderer {
     pub smoothing: Smoothing,
     /// The game chooses it, by how well the card keeps up.
     strain: Option<strain::Strain>,
+    /// What the player chose, and the part of the window that is drawn now.
+    wish: Smoothing,
+    detail: size::Detail,
+    /// The size that menus are laid out for.
+    pub canvas: [u32; 2],
+    part: size::Part,
     /// What only a strong card shows, `None` elsewhere.
     close_shadow: Option<close_shadow::Pass>,
     pub splendour: Option<splendour::Splendour>,
@@ -413,7 +421,7 @@ impl Renderer {
         match wish {
             Smoothing::Auto if self.post.is_none() => Smoothing::Fast,
             Smoothing::Auto if self.enlarges() => Smoothing::CardFine,
-            Smoothing::Auto => [Smoothing::Pictures, Smoothing::Small, Smoothing::Smaller][self.strain.map_or(0, |s| s.step) as usize],
+            Smoothing::Auto => Smoothing::Pictures,
             _ if self.can(wish) => wish,
             _ if wish.quality().is_some() => Smoothing::Pictures,
             _ => Smoothing::Fast,
@@ -642,12 +650,36 @@ impl Renderer {
         }
     }
 
-    pub fn set_smoothing(&mut self, wish: Smoothing) {
+    pub fn set_smoothing(&mut self, wish: Smoothing, detail: size::Detail) {
         // Phones draw smaller pictures already.
-        let auto = wish == Smoothing::Auto && !crate::touch::on();
+        let auto = detail == size::Detail::Auto && !crate::touch::on();
         self.strain = auto.then(|| self.strain.unwrap_or_default());
         gl::shadow_spare(self.strain.is_some_and(|s| s.step > 0));
-        self.smoothing = self.suits(wish);
+        [self.wish, self.smoothing] = [wish, self.suits(wish)];
+        self.detail = detail;
+    }
+
+    /// The size of the land that is chosen by itself for a window.
+    pub fn drawn(&self, window: [u32; 2]) -> [u32; 2] {
+        let part = size::Detail::Auto.part(window, self.canvas, self.strain.map_or(0, |s| s.step));
+        size::scaled(window, self.suits(self.wish).at(part, false).1)
+    }
+
+    /// Decide for a window of this size how edges get smooth and which part of
+    /// its points is drawn.
+    fn fit(&mut self, window: [u32; 2]) {
+        let suits = self.suits(self.wish);
+        if self.post.is_none() {
+            self.smoothing = suits;
+            return;
+        }
+        let part = self.detail.part(window, self.canvas, self.strain.map_or(0, |s| s.step));
+        let (way, part) = suits.at(part, self.detail != size::Detail::Auto);
+        if (way, part) != (self.smoothing, self.part) {
+            let [w, h] = size::scaled(window, part);
+            anyos_std::println!("forger: the land is {}x{} for {}x{}, {}", w, h, window[0], window[1], way.name());
+        }
+        (self.smoothing, self.part) = (way, part);
     }
 
     pub fn adapt_view_distance(&mut self, fps: f32) {
@@ -655,7 +687,6 @@ impl Renderer {
             light.second(fps);
         }
         if self.strain.as_mut().is_some_and(|s| s.second(fps)) {
-            self.smoothing = self.suits(Smoothing::Auto);
             gl::shadow_spare(true);
         }
         if self.sight.is_some() {

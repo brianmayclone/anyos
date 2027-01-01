@@ -269,6 +269,19 @@ impl Scheduler {
             Item::Ring { .. } | Item::Run { .. } => true,
         }
     }
+    /// For tests: each context with work, what it stands at, the value that this fence has,
+    /// and how much is behind it
+    #[cfg(feature = "display-real-card-test")]
+    pub fn stands(&self) -> Vec<(u32, usize, Item, Option<u64>, usize)> {
+        let all = self.contexts.iter().filter_map(|(&id, c)| Some((id, c, *c.items.front()?)));
+        all.map(|(id, c, item)| {
+            let now = match item {
+                Item::Wait { fence, .. } | Item::Signal { fence, .. } | Item::SignalAs { fence, .. } => self.fence(fence),
+                _ => None,
+            };
+            (id, c.engine, item, now, c.items.len())
+        }).collect()
+    }
     /// What stands in the queue of this context, with all that comes of it
     pub fn waiting(&self, context: u32) -> usize {
         self.contexts.get(&context).map_or(0, |c| c.items.len() + c.signals)

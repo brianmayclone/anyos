@@ -4,6 +4,7 @@ members = [
   "libs/libole",
   "libs/libods",
   "libs/libxls",
+  "libs/libnumbers",
   "kernel",
   # All user-space programs (built together via cargo build --workspace)
   "bin/*",

@@ -41,7 +41,7 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
 | [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. Linux programs and Direct3D 11 of 32-bit Windows programs use it by default, the others do not yet |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
-| Graphics service in anyOS with the Windows driver of the card's maker | real cards | Windows, Linux and Mac programs draw on a GeForce RTX 5090. It also draws the desktop with the glass effect, but a monitor at the card stays black so far. Those of AMD and Intel do not draw on a real card yet |
+| Graphics service in anyOS with the Windows driver of the card's maker | real cards | Windows, Linux and Mac programs draw on a GeForce RTX 5090. It also draws the desktop with the glass effect, which was seen on a monitor at the card. If the firmware has started its picture on the card, the monitor stays black so far. Those of AMD and Intel do not draw on a real card yet |
 | NVIDIA, open driver | real cards | The [module](gpu-initialisierung.md#nvidia) has no interface for 3D |
 
 The graphics service uses the same command format as the host renderer, so
@@ -161,6 +161,12 @@ driver asks for `nvcuda64.dll` only for some devices, so the worker loads such l
 before. It may still read the public files of driver packages, because the driver reads
 them again for each such device. It cannot change them. It still reaches the
 graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
+
+A driver may offer ray tracing and then make no device with it, as NVIDIA's 621.47 does on a
+GeForce RTX 5090 (-3, also in a process that is not locked in, cause unknown, #3105). Programs such as Direct3D 12 ask for all that is
+offered and would have no device at all. So the service tries it once when it starts and, if that
+works, once more in the locked worker. After a refusal it does not name the five `VK_KHR`
+extensions for ray tracing to programs. The log has the answers as `a device with ray tracing`.
 
 Programs of Android and macOS, 64-bit Direct3D 11 and libgl bring a renderer for the
 processor along, so they use the service only with such a driver.
