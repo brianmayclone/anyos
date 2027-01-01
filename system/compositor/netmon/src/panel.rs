@@ -391,7 +391,7 @@ impl Panel<'_> {
                 match w.offer {
                     Some((_, Trial::Available)) => "Try the driver of anyOS",
                     Some((_, Trial::Pending)) => "Driver test at the next restart",
-                    Some((_, Trial::Selected)) => "The driver of anyOS did not start",
+                    Some((_, Trial::Selected)) => "The driver of anyOS is not ready",
                     None if w.detected => "Radio driver is not ready",
                     None => "Connect a compatible adapter",
                 },
