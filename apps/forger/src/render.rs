@@ -665,3 +665,9 @@ impl Renderer {
         self.shadow_softness_scale = softness_scale;
     }
 }
+
+mod finishes;
+mod portrait;
+mod stag;
+mod tailor;
+mod stance;

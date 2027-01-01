@@ -5,6 +5,7 @@
 use alloc::vec::Vec;
 
 use crate::math::*;
+#[cfg(not(test))]
 use libgl_client as gl;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -103,6 +104,7 @@ impl Grains {
     }
 }
 
+#[cfg(not(test))]
 pub(super) struct Living {
     program: u32,
     vbo: u32,
@@ -110,8 +112,10 @@ pub(super) struct Living {
 }
 
 /// Name, numbers and offset in bytes. The first three are those of all corners.
+#[cfg(not(test))]
 const ATTRIBUTES: [(&str, i32, usize); 6] = [("aPosition", 3, 0), ("aLight", 1, 20), ("aNormal", 3, 24), ("aGrain", 4, 0), ("aTone", 3, 16), ("aWay", 2, 28)];
 
+#[cfg(not(test))]
 impl Living {
     pub fn new() -> Option<Self> {
         use super::{living_shader as shader, program};

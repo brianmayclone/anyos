@@ -29,6 +29,7 @@ const SIDES: [(V3, V3, V3, Face); 6] = [
 
 #[derive(Default)]
 pub struct Movers {
+    pub study: Option<crate::demo::study::Frame>,
     pub vertices: Vec<f32>,
     pub marks: Marks,
     /// See `Weather::wind`.
@@ -143,6 +144,11 @@ impl Movers {
         self.vertices.clear();
         self.marks.clear();
         self.grains.clear();
+        if let Some(frame) = self.study.take() {
+            let simple = frame.simple;
+            self.show_study(frame, now);
+            if simple { self.grains.tufts.clear(); }
+        }
         self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
@@ -345,4 +351,61 @@ fn tree(seed: u32, body: &Body) -> Vec<f32> {
     }
     let fixed = out.chunks_exact(FLOATS_PER_VERTEX).all(|v| v[3] < 0.0);
     if fixed { out } else { Vec::new() }
+}
+
+impl Movers {
+    fn show_study(&mut self, frame: crate::demo::study::Frame, now: u32) {
+        use crate::life::{Creature, Species};
+        let t = frame.seconds;
+        // Walk up to the camera and settle before the greeting. Both
+        // comparison groups stay on their marks in the timing scene.
+        let height = |x, z| frame.meadow.as_ref().map_or(frame.at[1], |field| field.height(x, z));
+        for i in 0..if frame.twenty { 20 } else { 2 } {
+            let human = i % 2 == 0;
+            let at = if frame.twenty {
+                [(i % 5) as f32 * 2.2 - 4.4, 0.0, (i / 5) as f32 * 2.75]
+            } else if human {
+                [0.8, 0.0, 0.0]
+            } else {
+                [-0.8, 0.0, 0.0]
+            };
+            let ahead = if human { [0.0, 0.0, -1.0] } else { normalize([0.85, 0.0, -0.55]) };
+            let ahead = frame.yaw.apply(ahead);
+            let stop = add(frame.at, frame.yaw.apply(at));
+            let start = sub(stop, scale(ahead, 1.4));
+            let grade = (height(stop[0], stop[2]) - height(start[0], start[2])) / 1.4;
+            // Keep the stride in metres on the surface. The upright walker
+            // advances a planted boot horizontally, the tilted stag along its back.
+            let surface = sqrt(1.0 + grade * grade);
+            let pace = 1.0 / (surface * (1.0 + grade.max(0.0)));
+            let left = if frame.twenty { 0.0 } else { (1.6 - t * pace).max(0.0) };
+            let walk = (left * 2.5).min(1.0);
+            let remaining = if left > 0.4 { left - 0.2 } else { 1.25 * left * left };
+            let stride = (1.4 - remaining) * if human { 1.0 } else { surface };
+            let mut pos = sub(stop, scale(ahead, remaining));
+            pos[1] = height(pos[0], pos[2]);
+            let id = u32::MAX - i;
+            self.mark(Whose::Creature(id));
+            let time = t + i as f32 * 0.17;
+            let graze = (sin_cos(time * 1.4).0 * 1.6).clamp(0.0, 1.0) * (1.0 - walk);
+            if frame.previous {
+                let mut c = Creature::shown(id, if human { Species::Villager } else { Species::Deer }, pos);
+                c.ahead = ahead;
+                c.nod = graze;
+                c.still = 1.0 - walk;
+                c.stride = stride;
+                self.creature(&c, now);
+                continue;
+            }
+            let far = length(sub(pos, self.eye));
+            let sides = if frame.simple || far > 15.0 { 5 } else if far > 6.0 { 8 } else { 12 };
+            let on = super::skin::Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt: false, sides };
+            let ground = super::stance::Ground::sample(&on, &height);
+            if human {
+                self.tailor(&on, time, stride, walk, sin_cos(time * 0.64).0, frame.mouth, frame.wet, frame.wind, &ground);
+            } else {
+                self.stag(&on, time, stride, walk, graze, frame.wet, frame.wind, &ground);
+            }
+        }
+    }
 }
