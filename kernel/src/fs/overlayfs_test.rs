@@ -45,6 +45,7 @@ impl Lower for Medium {
             .filter_map(|(path, data)| {
                 let name = path.strip_prefix(dir)?.strip_prefix('/')?;
                 (!name.is_empty() && !name.contains('/')).then(|| DirEntry {
+                    atime: 0,
                     mtime_nsec: 0,
                     mtime: 0,
                     dos_attrs: 0,

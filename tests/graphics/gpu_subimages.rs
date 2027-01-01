@@ -1,6 +1,8 @@
 //! rustc --edition 2021 --test tests/graphics/gpu_subimages.rs -o build/gpu_subimages
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../libs/libgl/src/simd.rs"]
+mod simd;
 #[path = "../../libs/libgl/src/texture.rs"]
 mod texture;
 #[path = "../../libs/libgl/src/types.rs"]
