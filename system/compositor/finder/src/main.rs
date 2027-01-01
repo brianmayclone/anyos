@@ -110,6 +110,7 @@ mod symbols;
 mod recheck;
 mod copying;
 mod unpacking;
+mod versions;
 mod archive_name;
 mod clipboard;
 use libdesktop::label;
@@ -2041,7 +2042,15 @@ fn show_properties(idx: usize) {
 
     let ok_btn = ui::Button::new("OK");
     ok_btn.set_size(80, 28);
-    ok_btn.set_position(130, 12);
+    let file = has_stat && entry.entry_type == TYPE_FILE && stat_buf[0] == 0 && stat_buf[2] & 1 == 0;
+    if file {
+        let history = ui::Button::new(i18n::t("Versions"));
+        history.set_position(14, 12);
+        history.set_size(150, 28);
+        history.on_click(move |_| versions::show(&full_path));
+        bottom.add(&history);
+    }
+    ok_btn.set_position(if file { 246 } else { 130 }, 12);
     ok_btn.on_click(move |_| {
         win.destroy();
     });
