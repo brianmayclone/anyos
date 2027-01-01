@@ -181,9 +181,7 @@ const WRITE: FileFlags = FileFlags {
 };
 
 fn exercise() {
-    let mut online = load().unwrap();
-    assert!(online.open(EFI.1, WRITE).is_err());
-    let mut esp = online.for_upgrade(7).unwrap();
+    let mut esp = load().unwrap().for_upgrade(7).unwrap();
     for (active, new, bak) in [EFI, KERNEL] {
         let old = contents(&esp, active);
         let free = esp.stats().free_bytes;
@@ -385,7 +383,27 @@ fn online_kernel_update_keeps_existing_two_rename_protocol() {
     resumed.rename(KERNEL.1, KERNEL.0).unwrap();
     assert_eq!(contents(&resumed, KERNEL.0), b"next");
     assert_eq!(contents(&resumed, KERNEL.2), old);
-    assert!(resumed.open(EFI.1, WRITE).is_err());
+}
+
+#[test]
+fn the_running_system_exchanges_its_loader_in_one_step() {
+    foreign_files();
+    let mut online = load().unwrap();
+    let old = contents(&online, EFI.0);
+    online.open(EFI.1, WRITE).unwrap();
+    online.append(EFI.1, 0, 0, b"next").unwrap();
+    // The name that the firmware starts is never free.
+    assert!(online.rename(EFI.0, EFI.2).is_err() && online.delete(EFI.0).is_err() && online.open(EFI.0, WRITE).is_err());
+    assert!(online.rename(EFI.1, KERNEL.0).is_err() && online.rename(KERNEL.0, EFI.0).is_err());
+    UID.set(42);
+    assert!(online.rename(EFI.1, EFI.0).is_err() && online.delete(EFI.1).is_err());
+    UID.set(0);
+    WRITES.set(0);
+    online.rename(EFI.1, EFI.0).unwrap();
+    assert_eq!(WRITES.get(), 1);
+    let again = load().unwrap();
+    assert_eq!(contents(&again, EFI.0), b"next");
+    assert_eq!(contents(&again, EFI.2), old);
 }
 
 #[test]

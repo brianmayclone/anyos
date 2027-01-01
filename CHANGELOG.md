@@ -80,6 +80,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Two driver installations at the same time no longer get in each other's way: the second one waits for a moment or says that another one is running. Messages name a full disk, and say when a device may not work until a restart after its driver is removed. (#3118)
 - Installing a driver from a folder and removing it asks for the password of an administrator instead of refusing. The question warns of a driver without a valid signature. (#3118)
 
+### Software Update
+
+- An update over the network now also replaces the boot loader, at the next start and in one step. Until now only a new installation or an update from the installation medium did, so corrections to the start of the computer did not arrive. (#3085)
+
 ### Settings
 
 - The setup names a single device without a name as one, "Graphics card" and not "Display adapters". The sign-in screen writes dates in French and Italian with a small month and "1er" or "1º". (#3068)

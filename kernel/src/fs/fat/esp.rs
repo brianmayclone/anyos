@@ -15,7 +15,7 @@ pub(crate) struct Esp {
     sectors: u32,
     system: u32,
     efi_boot: u32,
-    // Only the offline, validated installer target may rotate BOOTX64.EFI.
+    // Offline, the kernel changes in one step like the boot loader.
     update_device: Option<u8>,
     writable: bool,
     next_free: u32,
@@ -142,12 +142,8 @@ impl Esp {
         if let Some(name @ (ACTIVE | BACKUP | STAGING)) = path.strip_prefix("/System/") {
             return Ok((self.system, name));
         }
-        if self.update_device.is_some() {
-            if let Some(name @ (LOADER | LOADER_BACKUP | LOADER_STAGING)) =
-                path.strip_prefix("/EFI/BOOT/")
-            {
-                return Ok((self.efi_boot, name));
-            }
+        if let Some(name @ (LOADER | LOADER_BACKUP | LOADER_STAGING)) = path.strip_prefix("/EFI/BOOT/") {
+            return Ok((self.efi_boot, name));
         }
         Err(FsError::PermissionDenied)
     }
@@ -466,8 +462,10 @@ impl Esp {
         if directory != target {
             return Err(FsError::PermissionDenied);
         }
-        let offline = self.update_device.is_some();
-        let allowed = if offline {
+        // The firmware starts nothing but the loader, so its name is never
+        // without a file. The running system keeps two renames for the kernel.
+        let swap = self.update_device.is_some() || directory == self.efi_boot;
+        let allowed = if swap {
             matches!(
                 (old, new),
                 (BACKUP | STAGING, ACTIVE) | (LOADER_BACKUP | LOADER_STAGING, LOADER)
@@ -489,7 +487,7 @@ impl Esp {
         if src.size == 0 {
             return Err(FsError::InvalidPath);
         }
-        if offline {
+        if swap {
             // Publish both names in the same sector. Rolling back swaps the
             // backup with the current file, never removing the boot path.
             let backup = if new == ACTIVE { BACKUP } else { LOADER_BACKUP };

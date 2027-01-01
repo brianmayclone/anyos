@@ -302,6 +302,7 @@ fn worker_entry() {
     if recovering {
         recover_pending_upgrade();
     }
+    refresh_loader();
     if libanypkg::install::recover(libanypkg::install::APPLICATIONS) {
         println!("init: finished an interrupted installation of an application");
     }
@@ -335,6 +336,15 @@ fn finish_update() {
             process::reboot();
         }
         Err(_) => println!("init: the interrupted update could not be finished"),
+    }
+}
+
+/// The updater of the release before only stored the new boot loader.
+fn refresh_loader() {
+    match libupdate::loader::refresh() {
+        Ok(false) => {}
+        Ok(true) => println!("init: updated the boot loader"),
+        Err(why) => println!("init: the boot loader stays as it is ({})", why),
     }
 }
 
