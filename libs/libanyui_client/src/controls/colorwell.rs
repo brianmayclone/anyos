@@ -99,7 +99,7 @@ fn choose(title: &str, palette: Palette, well: ColorWell, chosen: Rc<dyn Fn(u32)
         let ring = View::new();
         ring.set_position(2, 2);
         ring.set_size(40, 32);
-        ring.set_color(if color == now { tc.accent } else { tc.separator });
+        ring.set_color(if color == now { tc.text } else { tc.separator });
         cell.add(&ring);
         let swatch = View::new();
         swatch.set_position(2, 2);
