@@ -23,6 +23,10 @@ const DHCP_REQUEST: u8 = 3;
 const DHCP_ACK: u8 = 5;
 const DHCP_NAK: u8 = 6;
 
+/// How long to wait for an answer, the first and the second time. A link that
+/// has just come up can take a second to let anything through.
+const ANSWER_MS: [u32; 2] = [1000, 2000];
+
 /// The server does not let us have the address.
 pub const REFUSED: &str = "DHCP address refused";
 
@@ -84,7 +88,7 @@ pub fn renew(generation: u64, ip: Ipv4Addr, server: Option<Ipv4Addr>) -> Result<
     request[10] = 0;
     request[12..16].copy_from_slice(&ip.0);
     super::udp::send_raw(ip, to, mac, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, &request, generation);
-    let answer = wait_dhcp_response(DHCP_ACK, 500, &exchange)?;
+    let answer = wait_dhcp_response(DHCP_ACK, ANSWER_MS[1], &exchange)?;
     if answer.ip == ip { Ok(answer) } else { Err("DHCP answer for another address") }
 }
 
@@ -96,22 +100,8 @@ pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static
     };
     let _port = Port::take()?;
 
-    // --- Send DISCOVER ---
     let discover = build_dhcp_packet(DHCP_DISCOVER, &exchange, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
-    super::udp::send_raw(
-        Ipv4Addr::ZERO,
-        Ipv4Addr::BROADCAST,
-        MacAddr::BROADCAST,
-        DHCP_CLIENT_PORT,
-        DHCP_SERVER_PORT,
-        &discover,
-        generation,
-    );
-
-    crate::serial_verbose_println!("  DHCP: DISCOVER sent");
-
-    // --- Wait for OFFER ---
-    let offer = match wait_dhcp_response(DHCP_OFFER, 500, &exchange) {
+    let offer = match ask(&discover, "DISCOVER", DHCP_OFFER, &exchange) {
         Ok(offer) => offer,
         Err(_) => return Err("no DHCP OFFER (no server responded to DISCOVER)"),
     };
@@ -120,22 +110,8 @@ pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static
     if !super::links::alive(generation) {
         return Err("link changed");
     }
-    // --- Send REQUEST ---
     let request = build_dhcp_packet(DHCP_REQUEST, &exchange, offer.ip, offer.server_ip);
-    super::udp::send_raw(
-        Ipv4Addr::ZERO,
-        Ipv4Addr::BROADCAST,
-        MacAddr::BROADCAST,
-        DHCP_CLIENT_PORT,
-        DHCP_SERVER_PORT,
-        &request,
-        generation,
-    );
-
-    crate::serial_verbose_println!("  DHCP: REQUEST sent for {}", offer.ip);
-
-    // --- Wait for ACK ---
-    let ack = match wait_dhcp_response(DHCP_ACK, 500, &exchange) {
+    let ack = match ask(&request, "REQUEST", DHCP_ACK, &exchange) {
         Ok(ack) => ack,
         Err(_) => return Err("no DHCP ACK after REQUEST"),
     };
@@ -144,12 +120,36 @@ pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static
     Ok(ack)
 }
 
+/// Send to everybody and wait, twice at most. An answer to the first one
+/// still counts later, as both have the same number.
+fn ask(packet: &[u8], name: &str, answer: u8, exchange: &Exchange) -> Result<DhcpResult, &'static str> {
+    let mut result = Err("DHCP timeout");
+    for ms in ANSWER_MS {
+        super::udp::send_raw(
+            Ipv4Addr::ZERO,
+            Ipv4Addr::BROADCAST,
+            MacAddr::BROADCAST,
+            DHCP_CLIENT_PORT,
+            DHCP_SERVER_PORT,
+            packet,
+            exchange.generation,
+        );
+        crate::serial_verbose_println!("  DHCP: {} sent", name);
+        result = wait_dhcp_response(answer, ms, exchange);
+        if result.is_ok() || matches!(result, Err(REFUSED)) || !super::links::alive(exchange.generation) {
+            break;
+        }
+    }
+    result
+}
+
 fn wait_dhcp_response(
     expected_type: u8,
-    timeout_ticks: u32,
+    timeout_ms: u32,
     exchange: &Exchange,
 ) -> Result<DhcpResult, &'static str> {
     let start = crate::arch::hal::timer_current_ticks();
+    let timeout_ticks = (u64::from(timeout_ms) * crate::arch::hal::timer_frequency_hz() / 1000) as u32;
 
     loop {
         if !super::links::alive(exchange.generation) {

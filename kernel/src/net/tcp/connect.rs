@@ -269,28 +269,30 @@ fn drop_slot_if_ours(stack: &namespace::NetworkNamespace, socket_id: u32, local_
     }
 }
 
-/// After waking up or plugging in a cable, the address comes a few seconds
-/// after the link. Without a link there is nothing to wait for. In a network
-/// that gives no addresses, one wait for each link is enough.
+/// After waking up or plugging in a cable, the link and then the address come
+/// a little later. Where none comes, one wait for each state is enough.
 fn wait_for_address(stack: &namespace::NetworkNamespace, remote_ip: Ipv4Addr, timeout_ticks: u32) {
     const SECONDS: u32 = 5;
     static IN_VAIN: AtomicU64 = AtomicU64::new(u64::MAX);
+    let mut first = None;
     let start = crate::arch::hal::timer_current_ticks();
     let most = timeout_ticks.min(SECONDS * crate::arch::hal::timer_frequency_hz() as u32);
     while stack.id() == 0
         && remote_ip.0[0] != 127
         && crate::net::ipv4::source(stack, remote_ip) == Ipv4Addr::ZERO
-        && crate::net::changes::sample_link().is_some_and(|l| l.enabled && l.carrier)
     {
+        let Some(state) = crate::net::changes::sample_link().filter(|l| l.enabled) else { return };
         let now = crate::arch::hal::timer_current_ticks();
-        let link = crate::net::physical_generation();
+        let link = crate::net::physical_generation() << 1 | u64::from(state.carrier);
         if age(now, start) >= most {
-            // A shorter limit of the caller says nothing about the network.
-            if most < timeout_ticks {
+            // A shorter limit of the caller says nothing about the network,
+            // nor does a link that came up in between.
+            if most < timeout_ticks && *first.get_or_insert(link) == link {
                 IN_VAIN.store(link, Ordering::Relaxed);
             }
             return;
         }
+        first.get_or_insert(link);
         if IN_VAIN.load(Ordering::Relaxed) == link {
             return;
         }
