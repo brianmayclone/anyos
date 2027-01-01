@@ -8,6 +8,41 @@ jeweiligen Modul zu öffnen. Der erste erfolgreiche Decoder bleibt bis zum
 Schließen der Datei aktiv. Die MPEG- und AVC/HEVC-Decoder liegen
 ausschließlich im austauschbaren Modul `ffmpeg.so`.
 
+## Optionaler Bildpfad und Rückfall (#3124)
+
+Der Video Player öffnet eine Datei über `Decoder::open`. Surf verwendet
+denselben Einstieg oder `Decoder::from_prefix` für Speicherinhalte. Bei
+vollständigen Quellen kann `libvideo` nach dem Öffnen des bisherigen
+Decoders zusätzlich die Funktion `anyos_video_gpu_api` aus dem reservierten
+Systemmodul `/Libraries/Codecs/video_gpu.so` anfragen. Ton, unvollständige
+Präfixe und Quellen unbekannter Länge bleiben beim bisherigen Anbieter.
+Ein späteres Anhängen von Daten schaltet den Anbieter nicht um.
+
+Das Modul muss das Profil und die Karte selbst prüfen und darf nur
+synchron abgeschlossene Bilder mit den gleichen Zeitstempeln liefern.
+Auflösung, Bildrate und Dauer müssen übereinstimmen. Fehlt das Modul,
+lehnt es den Film ab oder weichen die Metadaten ab, bleibt der ursprüngliche
+Decoder aktiv. Bei einem Fehler schließt die Bibliothek den zweiten
+Anbieter für diesen Film. Nach einem Sprung wiederholt sie ihn beim
+ursprünglichen Decoder. Nach bereits ausgegebenen Bildern sucht sie
+den letzten Zeitstempel vom vorherigen Schlüsselbild aus und liefert
+erst das nächste Bild mit größerem Zeitstempel. Scheitert die Suche
+innerhalb von 256 Bildern, erfordert die Fortsetzung einen erfolgreichen
+expliziten Sprung. Der Pixelpuffer ist nur bei `Ok(Some(pts))` gültig.
+
+Es wird kein GPU-Modul installiert. Der Einzelbildversuch mit
+`libvideo_gpu` bleibt wegen seiner Anforderungen an Eingabe und
+Prozessende vom Abspieler getrennt. Es fehlt ein für laufende Filme
+geeigneter Anbieter mit Demux, Referenzbildern und sicherer Behandlung
+ausstehender Aufträge. **Keine Hardwarewiedergabe belegt.**
+
+`tests/graphics/video_fallback.py --base <Basis> --output <Protokollordner>`
+verwendet ein Modell nur im privaten Gast-Overlay. Der Test vergleicht
+Zeitstempel und Pixelprüfwerte nach dem Wechsel mit dem installierten
+FFmpeg-Modul. Für Surf und den Video Player deckt er die gemeinsame
+Eingabeschnittstelle ab. Die Oberflächen und die Synchronisation mit Ton
+sind nicht Teil dieses Tests.
+
 ## Bauen und installieren
 
 Für x86-64 aktiviert [CMake](../cmake/Video.cmake) standardmäßig

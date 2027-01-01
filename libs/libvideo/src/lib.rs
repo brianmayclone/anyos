@@ -2,7 +2,9 @@
 //! this library. See codec.h for the stable provider ABI.
 #![no_std]
 extern crate alloc;
+mod accelerated;
 pub mod sound;
+use accelerated::Accelerated;
 use alloc::sync::Arc;
 use alloc::{boxed::Box, format, vec::Vec};
 use anyos_std::fs;
@@ -226,6 +228,10 @@ pub fn supports_av1() -> bool {
 }
 
 pub struct Decoder {
+    accelerated: Option<Accelerated>,
+    // Keyframe target if the accelerated session fails just after a seek.
+    seek_target: Option<u64>,
+    recovery_failed: bool,
     api: &'static Api,
     audio_api: Option<&'static AudioApi>,
     handle: NonNull<c_void>,
@@ -326,7 +332,13 @@ impl Decoder {
             .map(|item| item.name)
             .collect();
         providers.sort_unstable();
+        let complete = !input.streaming
+            && input.bytes.as_ref().is_none_or(|data| data.len() as u64 == length);
+        let try_gpu = !audio && complete && providers.iter().any(|name| name == accelerated::MODULE);
         for name in providers {
+            if name == accelerated::MODULE {
+                continue;
+            }
             let path = format!("{}/{}", dir, name);
             let Some(module) = dynlink::dl_open(&path) else {
                 continue;
@@ -370,7 +382,18 @@ impl Decoder {
                 (api.close)(handle.as_ptr());
                 continue;
             }
+            // Keep the original open handle as a cold standby. A GPU call
+            // must not hold the legacy lock shared with audio decoders.
+            drop(_guard);
+            let accelerated = if try_gpu {
+                Accelerated::open(&source, &info)
+            } else {
+                None
+            };
             return Some(Self {
+                accelerated,
+                seek_target: None,
+                recovery_failed: false,
                 api,
                 audio_api,
                 handle,
@@ -394,13 +417,66 @@ impl Decoder {
         self.info.duration_ms
     }
     pub fn seek_ms(&mut self, time: u64) -> bool {
+        let switching = self.accelerated.is_some();
+        if let Some(session) = self.accelerated.as_mut() {
+            if session.seek(time) {
+                self.seek_target = Some(time);
+                return true;
+            }
+            self.accelerated = None;
+        }
         let _guard = ProviderGuard::lock();
-        (self.api.seek)(self.handle.as_ptr(), time) != 0
+        let ok = (self.api.seek)(self.handle.as_ptr(), time) != 0;
+        self.recovery_failed = !ok && (switching || self.recovery_failed);
+        ok
     }
+
+    /// The output buffer is valid only on Ok(Some(pts)). If recovery loses
+    /// the timeline, an explicit successful seek is required to resume.
     pub fn next_frame(&mut self, pixels: &mut [u32]) -> Result<Option<u64>, ()> {
-        if pixels.len() < self.width() as usize * self.height() as usize {
+        if self.recovery_failed || pixels.len() < self.width() as usize * self.height() as usize {
             return Err(());
         }
+        if let Some(session) = self.accelerated.as_mut() {
+            if let Ok(frame) = session.next(pixels) {
+                return Ok(frame);
+            }
+            let last = session.last;
+            self.accelerated = None;
+            // Seek backwards to a keyframe and consume the last displayed
+            // picture exactly once. Never expose a stale or partial frame.
+            let result = self.resume(pixels, last);
+            self.recovery_failed = result.is_err();
+            return result;
+        }
+        self.provider_frame(pixels)
+    }
+
+    fn resume(&mut self, pixels: &mut [u32], last: Option<u64>) -> Result<Option<u64>, ()> {
+        if let Some(target) = last.or(self.seek_target) {
+            if !self.seek_ms(target) {
+                return Err(());
+            }
+        }
+        let Some(last) = last else {
+            return self.provider_frame(pixels);
+        };
+        // Require an exact anchor. Ignore repeated millisecond timestamps
+        // there, and bound replay for broken providers or oversized GOPs.
+        let mut matched = false;
+        for _ in 0..256 {
+            match self.provider_frame(pixels)? {
+                Some(pts) if pts == last => matched = true,
+                Some(pts) if pts < last && !matched => continue,
+                Some(pts) if pts > last && matched => return Ok(Some(pts)),
+                None if matched => return Ok(None),
+                _ => return Err(()),
+            }
+        }
+        Err(())
+    }
+
+    fn provider_frame(&mut self, pixels: &mut [u32]) -> Result<Option<u64>, ()> {
         let _guard = ProviderGuard::lock();
         let mut pts = 0;
         match (self.api.next)(
@@ -417,6 +493,7 @@ impl Decoder {
 }
 impl Drop for Decoder {
     fn drop(&mut self) {
+        self.accelerated = None;
         let _guard = ProviderGuard::lock();
         (self.api.close)(self.handle.as_ptr());
     }
