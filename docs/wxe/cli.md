@@ -319,8 +319,20 @@ and executes the deletion on the already expanded line. A named jump,
 
 A `cmd.exe` of Windows that you place in `System32` or `SysWOW64` stays there
 and is used instead.
-[`windows_batch.cmd`](../../tests/compat/windows_batch.cmd) checks all this and
-ends with 42.
+[`windows_batch.cmd`](../../tests/compat/windows_batch.cmd) runs five child commands
+and ends with 42. Run it under both command processors with a kernel and
+WXE built from the same revision. An older kernel can start a PE32 child
+without returning the process handle its parent expects ([#3165](https://github.com/brianmayclone/anyos/issues/3165)).
+
+```sh
+python3 tests/compat/windows_batch.py --base build/common-base/clean \
+  --kernel-elf build/kernel/x86_64-anyos/release/anyos_kernel.elf \
+  --wxe build/sysroot/System/bin/wxe --output build/batch-check
+```
+
+The runner records input hashes in `inputs.json` and saves a log for each
+architecture. It matches the five child exit codes (3010, 7, 7, 0, 9) to
+the parent before checking the final batch output and launcher status.
 
 Required built-ins:
 
