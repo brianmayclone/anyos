@@ -73,7 +73,7 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
-<details><summary>Older tests: 4</summary>
+<details><summary>Older tests: 5</summary>
 
 **2027-01-01: Driver starts ✓, Screen output ✗, 3D acceleration ◐**
 
@@ -116,6 +116,17 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Owner** Computer of the project
 - **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
 - **Build** 0.7.10701, `71d6f74397`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+**2027-01-01: Driver starts ✓, Screen output ◐, 3D acceleration ✓**
+
+Development build with NVIDIA's unmodified Windows driver 621.47, card with a monitor given to a virtual machine. Forger as a program of anyOS drew 59.9 pictures per second in 1280x720, the longest took 67 ms. Before, it stood still in its first submission of 2101 copies into textures. Forger for Windows drew 44.2 and 41.6 pictures per second, the longest took 75 ms, with a Mesa that uses its memory again. Before, it drew 8 to 11 on a busier computer. The card drew all 12022 pictures of the desktop in both runs, the processor none. At the end the driver did not stop the card. Nobody looked at the monitor (#3105, #3129).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.10701, `bfb55e000c`, tested on 2027-01-01
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 

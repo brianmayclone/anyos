@@ -702,5 +702,29 @@
       "docs/windows-drivers.md",
       "tests/drivers/nt/card.py"
     ]
+  },
+  {
+    "id": "rtx5090-forger-20270101",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-01",
+    "version": "0.7.10701",
+    "commit": "bfb55e000ce598ee6a47ad92153a88bd51a4c8a6",
+    "results": {
+      "start": "works",
+      "display": "partly",
+      "3d": "works"
+    },
+    "notes": "Development build with NVIDIA's unmodified Windows driver 621.47, card with a monitor given to a virtual machine. Forger as a program of anyOS drew 59.9 pictures per second in 1280x720, the longest took 67 ms. Before, it stood still in its first submission of 2101 copies into textures. Forger for Windows drew 44.2 and 41.6 pictures per second, the longest took 75 ms, with a Mesa that uses its memory again. Before, it drew 8 to 11 on a busier computer. The card drew all 12022 pictures of the desktop in both runs, the processor none. At the end the driver did not stop the card. Nobody looked at the monitor (#3105, #3129).",
+    "evidence": [
+      "docs/windows-drivers.md",
+      "tests/drivers/nt/card.py"
+    ]
   }
 ]
