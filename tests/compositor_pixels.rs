@@ -34,12 +34,21 @@ pub mod ipc {
     pub fn gpu_direct_scanout(_: u32) -> bool {
         DIRECT.get()
     }
-    pub fn gpu_register_backbuffer(_: u64, _: u32) -> u32 {
-        1
+    thread_local!(pub static PAGE: std::cell::Cell<Option<u32>> = const {std::cell::Cell::new(None)});
+    thread_local!(pub static BUSY: std::cell::Cell<bool> = const {std::cell::Cell::new(false)});
+    pub fn gpu_register_backbuffer(ptr: u64, _: u32) -> u32 {
+        if ptr == 0 { PAGE.get().map_or(1, |p| p + 3) } else { 1 }
     }
     pub fn gpu_command(commands: &[[u32; 9]]) -> u32 {
         assert_eq!(commands.len(), 1);
-        BLITTER.get().unwrap()(commands[0])
+        let cmd = commands[0];
+        if cmd[0] == 7 {
+            assert_eq!(cmd, [7, 1 - PAGE.get().unwrap(), super::PITCH * 4, super::HEIGHT, 0,0,0,0,1]);
+            if BUSY.get() { return 0; }
+            PAGE.set(Some(cmd[1]));
+            return 1;
+        }
+        BLITTER.get().unwrap()(cmd)
     }
     pub fn gpu_vram_size() -> u32 {
         0
@@ -127,6 +136,7 @@ fn paint(
 /// full repaint with the same layers and no cached content.
 fn assert_frame(fb: &[u32], c: &mut Compositor) {
     c.compose();
+    c.finish_scanout();
     let mut full = vec![SENTINEL; (PITCH * HEIGHT) as usize];
     let mut reference = Compositor::new(full.as_mut_ptr(), WIDTH, HEIGHT, PITCH * 4);
     for l in &c.layers {
@@ -188,7 +198,9 @@ fn moving_overlapping_windows_and_drag_across_an_edge() {
             eprintln!("blur={blur}, double={double_buffer}");
             let (fb, mut c) = scene();
             if double_buffer {
-                c.enable_double_buffer();
+                ipc::PAGE.set(Some(0));
+                c.try_enable_gmr();
+                assert!(c.hw_double_buffer);
             }
             let lower = paint(&mut c, -20, 6, 40, 25, 0xff109acf, true, 0);
             let upper = paint(&mut c, 26, 12, 100, 75, 0x70ba2005, true, blur);
@@ -1130,4 +1142,50 @@ fn window_pictures_shrink_without_losing_colour_or_leaving_the_source() {
     let mut out = [SENTINEL; 4];
     shrink(&plain[1..], (90, 61), &mut out, (2, 2));
     assert_eq!(out, [SENTINEL; 4]);
+}
+
+#[test]
+fn scanout_requires_a_confirmed_page() {
+    let (fb, mut c) = scene();
+    ipc::PAGE.set(Some(1));
+    c.try_enable_gmr();
+    assert!(c.hw_double_buffer);
+    assert_eq!(c.current_page, 1);
+    assert_frame(&fb, &mut c);
+    assert_eq!(ipc::PAGE.get(), Some(0));
+    ipc::BUSY.set(true);
+    paint(&mut c, 5, 6, 8, 9, 0xffaa8833, false, 0);
+    assert_frame(&fb, &mut c);
+    assert_eq!(c.current_page, 0);
+    ipc::BUSY.set(false);
+    paint(&mut c, 40, 35, 7, 5, 0xffaabbcc, false, 0);
+    assert_frame(&fb, &mut c);
+    assert_eq!(ipc::PAGE.get(), Some(1));
+    ipc::PAGE.set(Some(0));
+    c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0);
+    assert_eq!(c.current_page, 0);
+    assert!(!c.damage.is_empty());
+    assert_frame(&fb, &mut c);
+    ipc::PAGE.set(None);
+    c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0);
+    assert!(!c.hw_double_buffer);
+}
+
+#[test]
+fn cursor_is_published_with_the_frame_and_repaired_on_reuse() {
+    let (fb, mut c) = scene();
+    ipc::PAGE.set(Some(0));
+    c.try_enable_gmr();
+    assert!(c.compose());
+    c.back_buffer[0] = 0xffaa7733;
+    c.flush_cursor_region(&Rect::new(0, 0, 1, 1));
+    assert!(fb.iter().all(|&p| p == SENTINEL));
+    c.finish_scanout();
+    assert_eq!(ipc::PAGE.get(), Some(1));
+    assert_eq!(fb[(PITCH * HEIGHT) as usize], 0xffaa7733);
+    c.add_overlay_damage(Rect::new(0, 0, 1, 1));
+    assert_frame(&fb, &mut c);
+    paint(&mut c, 50, 40, 4, 3, 0xffaaaaee, false, 0);
+    assert_frame(&fb, &mut c);
+    assert_eq!(ipc::PAGE.get(), Some(1));
 }

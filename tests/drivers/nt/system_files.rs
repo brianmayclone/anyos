@@ -23,6 +23,15 @@ fn package_file(name: &str) -> Option<Vec<u8>> {
     }
 }
 
+// This fixture has no display driver. wddm_events.rs exercises the event table.
+mod events {
+    pub struct Event;
+    impl Event {
+        pub fn ptr(&self) -> *mut u8 { unreachable!() }
+    }
+    pub fn get(_: u64, _: u32) -> Result<Event, u32> { unreachable!() }
+}
+
 mod kernel {
     pub fn set_event(_: *mut u8) {
         panic!("no event requested");
@@ -45,6 +54,7 @@ mod context {
     #[derive(Default)]
     pub struct Domain {
         pub files: Files,
+        pub apart: std::sync::atomic::AtomicBool,
     }
     impl Domain {
         pub fn dead(&self) -> bool {
@@ -254,4 +264,66 @@ fn folders_below_the_own_package_lead_to_its_flat_files() {
     let file = open(0, &format!(r"{base}\PACK\x64\Tést.sys"), None).unwrap();
     assert_eq!(read(file).unwrap(), b"image");
     assert_eq!(open(0, &format!(r"{base}\pack2\Tést.sys"), None), Err(NOT_FOUND));
+}
+
+#[test]
+fn a_file_tells_its_size_without_being_opened() {
+    let domain = enter(DRIVER, IMAGE);
+    let ask = |path: &str| {
+        let mut units: Vec<_> = path.encode_utf16().collect();
+        let bytes = (units.len() * 2) as u16;
+        let text = Text { bytes, capacity: bytes, data: units.as_mut_ptr() };
+        let object = [48u64, 0, text.ptr() as u64, 0x240, 0, 0];
+        let mut out = [9u64; 8];
+        (unsafe { files::file_facts(object.as_ptr().cast(), out.as_mut_ptr().cast()) }, out)
+    };
+    let name = r"\SystemRoot\System32\DriverStore\FileRepository\pack\sample.bin";
+    assert_eq!(ask(name), (OK, [0, 0, 0, 0, 4096, SAMPLE.len() as u64, 0x80, 9]));
+    for path in [r"\SystemRoot\none.bin", r"\SystemRoot\..\sample.bin", r"\SystemRoot\System32\DriverStore\FileRepository\other\sample.bin"] {
+        assert_eq!(ask(path), (NOT_FOUND, [9; 8]));
+    }
+    drop(domain);
+}
+
+fn flush(handle: u64, expected: u32) {
+    let mut status = [u64::MAX; 4];
+    let code = unsafe { files::flush_file(handle, status.as_mut_ptr().add(1)) };
+    assert_eq!(code, expected);
+    assert_eq!(status, [u64::MAX, u64::from(expected), 0, u64::MAX]);
+}
+
+#[test]
+fn flushing_read_only_package_handles_does_not_consume_data() {
+    enter(DRIVER, IMAGE);
+    let root = folder(DRIVER);
+    flush(root, DENIED);
+    for disposition in [None, Some(1)] {
+        let handle = open(root, "sample.bin", disposition).unwrap();
+        flush(handle, DENIED);
+        assert_eq!(read(handle).unwrap(), SAMPLE);
+        assert_eq!(unsafe { files::close(handle) }, OK);
+        flush(handle, BAD_HANDLE);
+    }
+    assert_eq!(unsafe { files::close(root) }, OK);
+}
+
+#[test]
+fn flush_requires_a_live_local_handle_and_a_passive_caller() {
+    let first = enter(DRIVER, IMAGE);
+    let handle = open(0, "sample.bin", None).unwrap();
+    assert_eq!(unsafe { files::flush_file(handle, null_mut()) }, INVALID);
+    let mut untouched = [u64::MAX; 2];
+    context::LEVEL.set(1);
+    assert_eq!(unsafe { files::flush_file(handle, untouched.as_mut_ptr()) }, 0xc000_0184);
+    context::LEVEL.set(0);
+    assert_eq!(untouched, [u64::MAX; 2]);
+    flush(0, BAD_HANDLE);
+    enter(OTHER, "/System/Drivers/nt/another/gpu.sys");
+    flush(handle, BAD_HANDLE);
+    context::CURRENT.set(Some(first.clone()));
+    flush(handle, DENIED);
+    files::end(&first);
+    flush(handle, BAD_HANDLE);
+    context::CURRENT.set(None);
+    flush(handle, BAD_HANDLE);
 }

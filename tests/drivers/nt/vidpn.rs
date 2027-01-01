@@ -2,6 +2,7 @@
 //! Host tests of the display networks. A stand-in driver makes the same calls,
 //! in the same order, as the open driver viogpudo. No driver runs here.
 extern crate alloc;
+pub use std::println as serial_println;
 mod sync {
     pub mod spinlock {
         pub struct Spinlock<T>(std::sync::Mutex<T>);

@@ -25,7 +25,9 @@ impl<T> Entries<T> {
 
 #[derive(Default)]
 pub struct Domain {
+    pub bugchecks: Entries<super::bugcheck::Table>,
     pub interfaces: Entries<Vec<Interface>>,
+    pub registrations: Entries<super::notifications::Table>,
     pub notifications: Entries<super::pnp::Notifications>,
     pub stopped: AtomicBool,
 }
@@ -33,6 +35,8 @@ pub struct Domain {
 impl Domain {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+        super::bugcheck::end(self);
+        self.registrations.lock().end();
         super::pnp::end(self);
         self.interfaces.lock().clear();
     }
@@ -42,12 +46,13 @@ impl Domain {
 }
 
 thread_local! {
+    pub static LEVEL: Cell<u8> = const { Cell::new(0) };
     pub static ON_WAIT: Cell<Option<std::sync::mpsc::Sender<bool>>> = const { Cell::new(None) };
     pub static CURRENT: RefCell<Option<Arc<Domain>>> = RefCell::new(Some(Arc::default()));
 }
 
 pub fn irql() -> u8 {
-    0
+    LEVEL.get()
 }
 pub fn wait(_: Option<u64>, mut ready: impl FnMut() -> bool) -> bool {
     if let Some(resume) = ON_WAIT.take() {

@@ -308,6 +308,7 @@ refuse! { Cards objects::Objects:
     queue_objects(u32, &[u32], Option<u64>, Option<objects::How>) -> ();
     create_event(u32, u64) -> u32;
     tell(&[u32], u64) -> ();
+    watch(u32, &[(u32, u64)], bool, u64) -> ();
 }
 refuse! { Cards sharing::Sharing:
     share(u32, u32, sharing::Shared) -> u32;
@@ -360,8 +361,7 @@ refuse! { Cards render::Render:
     create_fence(u32, u64) -> render::Fence;
     destroy_fence(u32) -> ();
     signal(u32, &[(u32, u64)], bool) -> ();
-    times(u32, &[(u32, u64)]) -> Vec<u64>;
-    wait(u32, &[(u32, u64)], bool, Vec<u64>) -> ();
+    wait(u32, &[(u32, u64)], bool) -> ();
     queue(u32, &[(u32, u64)], Option<objects::How>) -> ();
     lock(u32, u32) -> u64;
     unlock(u32, u32) -> ();
@@ -372,6 +372,7 @@ refuse! { Nobody objects::Objects:
     queue_objects(u32, &[u32], Option<u64>, Option<objects::How>) -> ();
     create_event(u32, u64) -> u32;
     tell(&[u32], u64) -> ();
+    watch(u32, &[(u32, u64)], bool, u64) -> ();
 }
 refuse! { Nobody facts::Facts:
     state(u32) -> u32;
@@ -402,8 +403,7 @@ refuse! { Nobody render::Render:
     create_fence(u32, u64) -> render::Fence;
     destroy_fence(u32) -> ();
     signal(u32, &[(u32, u64)], bool) -> ();
-    times(u32, &[(u32, u64)]) -> Vec<u64>;
-    wait(u32, &[(u32, u64)], bool, Vec<u64>) -> ();
+    wait(u32, &[(u32, u64)], bool) -> ();
     queue(u32, &[(u32, u64)], Option<objects::How>) -> ();
     lock(u32, u32) -> u64;
     unlock(u32, u32) -> ();

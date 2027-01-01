@@ -54,6 +54,8 @@ extern "C" {
     static mut gpusim_bare: i32;
     static mut gpusim_no_zeros: i32;
     static mut gpusim_shared: i32;
+    static mut gpusim_virtual: i32;
+    static mut gpusim_hidden: i32;
     static mut gpusim_windows: i32;
     static gpusim_vram: *mut u8;
 }
@@ -217,6 +219,13 @@ impl Test {
     fn card(&self) -> u32 {
         unsafe { gpusim_large as u32 }
     }
+    /// Entries of page tables that lead somewhere, also those that the engine cannot see
+    fn entries(&self) -> usize {
+        let hidden = if unsafe { gpusim_hidden } != 0 { 2 << 20 } else { 0u64 };
+        let word = |i: u64| unsafe { ((card_memory() + (2 << 20) + i * 8) as *const u64).read_volatile() };
+        let seen = self.engine.tables_seen(u64::MAX).filter(|(_, v)| v & 1 != 0).count();
+        seen + (0..hidden / 8).filter(|i| word(*i) & 1 != 0).count()
+    }
     /// How many pages the card gives at once
     fn grain(&self) -> u64 {
         if self.card() == 0 { 1 } else { 16 }
@@ -244,7 +253,7 @@ impl Test {
         let copy = if unsafe { gpusim_large } == 0 { 7 } else { 9 };
         let engine = Engine::start(Computer { driver }, 1, copy * PAGE).unwrap();
         let card = engine.card();
-        assert_eq!((card.segments.len(), card.levels.len(), card.mmu.address_bits), (2, 3, 39));
+        assert_eq!((card.segments.len(), card.levels.len(), card.mmu.address_bits), (2 + unsafe { gpusim_hidden } as usize, 3, 39));
         let mut test = Self { engine, programs: Vec::new(), all: HashMap::new() };
         (0..2).for_each(|_| test.add_program());
         test
@@ -294,8 +303,8 @@ impl Test {
 #[test]
 fn programs_draw_through_a_driver() {
     contexts_for_one();
-    for (large, shared) in [(0, 0), (1, 0), (0, 1)] {
-        unsafe { (gpusim_large, gpusim_shared) = (large, shared) };
+    for (large, shared, seen, hidden) in [(0, 0, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (1, 0, 1, 0), (0, 0, 1, 1), (0, 1, 0, 0)] {
+        unsafe { (gpusim_large, gpusim_shared, gpusim_virtual, gpusim_hidden) = (large, shared, seen, hidden) };
         tables_for_all();
         waiting_for_all();
         together();
@@ -433,7 +442,7 @@ fn contexts_for_one() {
 fn tables_for_all() {
     let mut test = Test::start();
     // Addresses without anything need no tables, however many they are.
-    let entries = |test: &Test| test.engine.tables_seen(u64::MAX).filter(|(_, v)| v & 1 != 0).count();
+    let entries = Test::entries;
     let (b, c) = (test.engine.add_program().unwrap(), test.engine.add_program().unwrap());
     let before = entries(&test);
     let big = test.engine.set_aside(c, 64 << 30, (0, 0, 0), false, 0).unwrap();
@@ -605,6 +614,7 @@ fn everything() {
     fences_and_foreign_numbers(&mut test);
     objects_of_programs(&mut test);
     events_of_programs(&mut test);
+    events_of_fences(&mut test);
     fences_in_memory(&mut test);
     reserved_addresses(&mut test);
     groups(&mut test);
@@ -1135,7 +1145,7 @@ fn changes_in_line(test: &mut Test) {
     assert_eq!(mine.each_ref().map(|h| (h.0.load(Ordering::Relaxed), Arc::strong_count(h))), [(1, 2), (1, 1)]);
     assert_eq!(other.0.load(Ordering::Relaxed), 0);
     test.engine.remove_object(theirs);
-    let entries = |test: &Test| test.engine.tables_seen(u64::MAX).filter(|(_, v)| v & 1 != 0).count();
+    let entries = Test::entries;
     let before = entries(test);
     test.engine.remove_allocation(c, z).unwrap();
     assert!(entries(test) < before, "{seen:#x} still leads to memory that is free");
@@ -1532,6 +1542,54 @@ fn events_of_programs(test: &mut Test) {
     test.engine.poll();
     assert_eq!((heard(), Arc::strong_count(&once)), ((2, 1), 1));
 }
+/// Events that are set when fences get there, without a thread that waits
+fn events_of_fences(test: &mut Test) {
+    let (a, b) = (test.programs[0].id, test.programs[1].id);
+    let heard = Arc::new(Heard::default());
+    let times = || heard.0.load(Ordering::Relaxed);
+    let [x, y] = [0, 1].map(|_| test.engine.add_seen_fence(b, 0).unwrap().0);
+    // All of them, or one
+    test.engine.watch(b, vec![(x, 1), (y, 1)], false, heard.clone()).unwrap();
+    test.engine.watch(b, vec![(x, 1), (y, 2)], true, heard.clone()).unwrap();
+    assert_eq!(times(), 0);
+    test.engine.signal(x, 1).unwrap();
+    assert_eq!(times(), 1);
+    test.engine.signal(y, 1).unwrap();
+    assert_eq!((times(), Arc::strong_count(&heard)), (2, 1));
+    // It is there already, so the event is set at once.
+    test.engine.watch(b, vec![(x, 1)], false, heard.clone()).unwrap();
+    test.engine.watch(b, vec![(x, 9), (y, 1)], true, heard.clone()).unwrap();
+    assert_eq!((times(), Arc::strong_count(&heard)), (4, 1));
+    // Both had their value, but never at the same time.
+    test.engine.watch(b, vec![(x, 5), (y, 5)], false, heard.clone()).unwrap();
+    test.engine.signal(x, 5).unwrap();
+    test.engine.set_fence(x, 2).unwrap();
+    assert_eq!(times(), 4);
+    test.engine.signal(y, 5).unwrap();
+    assert_eq!(times(), 5);
+    // The card writes the value itself.
+    test.engine.watch(b, vec![(x, 7)], false, heard.clone()).unwrap();
+    unsafe { (test.engine.fence_page(b, x).unwrap() as *mut u64).write_volatile(7) };
+    test.engine.poll();
+    assert_eq!(times(), 6);
+    // A fence or a program that goes wakes whoever waits.
+    test.engine.watch(b, vec![(x, 100), (y, 100)], false, heard.clone()).unwrap();
+    test.engine.remove_fence(x);
+    assert_eq!((times(), Arc::strong_count(&heard)), (7, 1));
+    assert!(test.engine.watch(b, vec![(x, 1)], false, heard.clone()).is_err());
+    assert!(test.engine.watch(b, vec![], false, heard.clone()).is_err());
+    let other = test.engine.add_seen_fence(a, 0).unwrap().0;
+    let c = test.engine.add_program().unwrap();
+    test.engine.watch(c, vec![(other, 1)], false, heard.clone()).unwrap();
+    test.engine.remove_program(c);
+    assert_eq!((times(), Arc::strong_count(&heard)), (8, 1));
+    test.engine.remove_fence(other);
+    // There is a limit for the program.
+    let all = (0..5000).take_while(|_| test.engine.watch(b, vec![(y, 100)], false, heard.clone()).is_ok()).count();
+    assert_eq!(all, 4096);
+    test.engine.remove_fence(y);
+    assert_eq!((times(), Arc::strong_count(&heard)), (8 + 4096, 1));
+}
 
 #[test]
 fn cards_that_make_no_sense_are_refused() {
@@ -1579,8 +1637,28 @@ fn cards_that_make_no_sense_are_refused() {
     };
     assert!(!set(query::GPU_MMU_CAPS, 4, 0) && !set(query::GPU_MMU_CAPS, 4, 99), "levels");
     assert!(!set(query::GPU_MMU_CAPS, 2, 48), "the widths do not add up");
-    assert!(!set(query::GPU_MMU_CAPS, 1, 1), "tables through addresses of the card");
+    assert!(set(query::GPU_MMU_CAPS, 1, 1) && !set(query::GPU_MMU_CAPS, 1, 3), "tables through addresses of the card");
     assert!(!set(query::PAGE_TABLE_LEVEL, 1, 7) && !set(query::PAGE_TABLE_LEVEL, 1, 0), "no such segment");
+    // Tables of programs where the processor sees nothing, and those of the system elsewhere
+    let apart = |mode: u32, other: u32, seen: u32| {
+        let card = setup::discover(|q| good(q, &|k, out: &mut [u32]| match k {
+            query::SEGMENTS => {
+                let s = unsafe { &mut *(out.as_mut_ptr() as *mut Segments) };
+                s.count = 2;
+                if s.list != 0 {
+                    let list = s.list as *mut memory::abi::Segment;
+                    unsafe { ((*list).size, (*list.add(1)).size, (*list.add(1)).flags, (*list.add(1)).cpu) = (1 << 20, 1 << 20, seen, 1 << 30) };
+                }
+            }
+            query::GPU_MMU_CAPS => out[1] = mode,
+            query::PAGE_TABLE_LEVEL => out[2] = other,
+            _ => {}
+        }));
+        card.and_then(|c| c.tables_apart())
+    };
+    assert_eq!((apart(1, 2, 4), apart(2, 2, 4)), (Ok(Some(1)), Ok(Some(1))));
+    let bad = Err(memory::Error::Invalid);
+    assert_eq!((apart(0, 2, 4), apart(1, 2, 0), apart(1, 1, 4), apart(1, 0, 4), apart(1, 9, 4)), (bad, bad, bad, bad, bad));
     let aperture = |mode: u32, bytes: u32| {
         with(&move |k, out: &mut [u32]| match k {
             query::SEGMENTS if out[2] != 0 || out[3] != 0 => unsafe {
@@ -1592,7 +1670,7 @@ fn cards_that_make_no_sense_are_refused() {
         })
     };
     assert!(aperture(0, 4096), "tables in memory of the computer");
-    assert!(!aperture(2, 4096) && !aperture(0, 8192), "which only the processor writes, page by page");
+    assert!(!aperture(2, 4096) && !aperture(1, 4096) && !aperture(0, 8192), "which only the processor writes, page by page");
     assert!(!set(query::PAGE_TABLE_LEVEL, 3, 100) && !set(query::PAGE_TABLE_LEVEL, 4, 3));
     assert!(!set(query::SEGMENTS, 0, 0) && !set(query::SEGMENTS, 0, u32::MAX), "segments");
     assert!(!set(query::SEGMENTS, 4, 9), "paging buffers in a segment that is not there");

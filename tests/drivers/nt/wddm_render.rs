@@ -109,12 +109,7 @@ impl Render for Card {
     }
     fn destroy_fence(&self, fence: u32) -> Result<()> { self.note(format!("no fence {fence:x}")) }
     fn signal(&self, device: u32, list: &[(u32, u64)], back: bool) -> Result<()> { self.note(format!("signal {device} {list:?}{}", if back { " back" } else { "" })) }
-    fn times(&self, device: u32, list: &[(u32, u64)]) -> Result<Vec<u64>> {
-        self.note(format!("times {device} {list:?}")).map(|_| vec![0x1_0000_0003, 4])
-    }
-    fn wait(&self, device: u32, list: &[(u32, u64)], any: bool, since: Vec<u64>) -> Result<()> {
-        self.note(format!("wait {device} {list:?} {any}{}", if since.is_empty() { String::new() } else { format!(" since {since:?}") }))
-    }
+    fn wait(&self, device: u32, list: &[(u32, u64)], any: bool) -> Result<()> { self.note(format!("wait {device} {list:?} {any}")) }
     fn queue(&self, context: u32, list: &[(u32, u64)], signal: Option<How>) -> Result<()> { self.note(format!("queue {context} {list:?} {}", how(signal))) }
     fn lock(&self, device: u32, allocation: u32) -> Result<u64> { self.note(format!("lock {device} {allocation}")).map(|_| 0x7200_0000) }
     fn unlock(&self, device: u32, allocation: u32) -> Result<()> { self.note(format!("unlock {device} {allocation}")) }
@@ -128,6 +123,9 @@ impl objects::Objects for Card {
     }
     fn create_event(&self, device: u32, event: u64) -> Result<u32> { self.note(format!("event {device} {event:x}")).map(|_| 0x53) }
     fn tell(&self, contexts: &[u32], event: u64) -> Result<()> { self.note(format!("tell {contexts:?} {event:x}")) }
+    fn watch(&self, device: u32, list: &[(u32, u64)], any: bool, event: u64) -> Result<()> {
+        self.note(format!("watch {device} {list:?} {any} {event:x}"))
+    }
 }
 impl ranges::Ranges for Card {
     fn set_aside(&self, queue: u32, v: View, zero: bool) -> Result<u64> {
@@ -457,15 +455,8 @@ fn work_and_fences() {
         assert_eq!(good(Op::WaitForSynchronizationObjectFromCpu, narrow, list, lists).heard, [format!("wait 1 {both} false")]);
         let any = [list, &[(32, 20, 4, 1)]].concat();
         assert_eq!(good(Op::WaitForSynchronizationObjectFromCpu, narrow, &any, lists).heard, [format!("wait 1 {both} true")]);
-        // Our library: first how often they went back, then the wait with these numbers
-        let look = good(Op::WaitForSynchronizationObjectFromCpu, narrow, &[list, &[(32, 20, 4, 1 << 30)]].concat(), lists);
-        assert_eq!((look.memory.number(LIST + 0x100, 8), look.memory.number(LIST + 0x108, 8)), (0x1_0000_0003, 4));
-        assert_eq!(look.heard, [format!("times 1 {both}")]);
-        let two = [lists[1].1, &longs(&[0x1_0000_0003, 4])[..]].concat();
-        let since = good(Op::WaitForSynchronizationObjectFromCpu, narrow, &[list, &[(32, 20, 4, 1 << 31 | 1)]].concat(), &[lists[0], (LIST + 0x100, &two)]);
-        assert_eq!(since.heard, [format!("wait 1 {both} true since [4294967299, 4]")]);
         let event = [list, &[(24, 16, P, 0x44)]].concat();
-        assert_eq!(run(Op::WaitForSynchronizationObjectFromCpu, narrow, &event, lists, u64::MAX).status, NOT_SUPPORTED);
+        assert_eq!(good(Op::WaitForSynchronizationObjectFromCpu, narrow, &event, lists).heard, [format!("watch 1 {both} false 44")]);
         let card: &[Field] = &[(0, 0, 4, 2), (4, 4, 4, 2), (8, 8, P, LIST), (16, 16, P, LIST + 0x100)];
         assert_eq!(good(Op::SignalSynchronizationObjectFromGpu, narrow, card, lists).heard, [format!("queue 2 {both} true")]);
         assert_eq!(good(Op::WaitForSynchronizationObjectFromGpu, narrow, card, lists).heard, [format!("queue 2 {both} false")]);

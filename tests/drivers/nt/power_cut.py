@@ -961,11 +961,24 @@ def taken(machine):
     once more, and after a second crash the system goes on without a picture. Needs a
     kernel with display-firmware-picture-test.
 
-    A driver that does not even load leaves the picture of the firmware alone."""
+    A driver that does not even load leaves the picture of the firmware alone. One that
+    draws wrong points is stopped, and hands a plain picture back. One whose start never
+    ends is cut off, and the desktop goes back to the picture of before. When the computer
+    restarts, the driver stops its card first."""
     kept = b"NT display: the card was not started, its picture is still there"
     again = b"NT display: the driver starts once more, nothing else can show a picture"
     dark = b"NT display: no driver can show a picture"
-    for letter in "gj":
+
+    def follows(guest, when):
+        """The screen still follows the desktop."""
+        seen = []
+        for name in ("before", "after"):
+            guest.screenshot(f"{when}-{name}")
+            seen.append(machine.log.with_name(f"{machine.log.stem}-{when}-{name}.png").read_bytes())
+            guest.command("ls /System/bin", 20, expected_status=0)
+        linux_gui.check(seen[0] != seen[1], "the picture stands still")
+
+    for letter in "gwytj":
         with machine.start(fresh=True) as guest:
             def busy(text, times):
                 """The driver crashes after so many pictures, so the desktop has to change."""
@@ -985,15 +998,30 @@ def taken(machine):
                 machine.until(kept, 20)
                 linux_gui.check(not machine.count(LOADED) and not machine.count(again) and not machine.count(dark),
                                 "a file that was not ordered went further")
-                # The screen still follows the desktop.
-                seen = []
-                for name in ("before", "after"):
-                    guest.screenshot(f"kept-{name}")
-                    seen.append(machine.log.with_name(f"{machine.log.stem}-kept-{name}.png").read_bytes())
-                    guest.command("ls /System/bin", 20, expected_status=0)
-                linux_gui.check(seen[0] != seen[1], "the picture stands still")
+                follows(guest, "kept")
                 guest.command(f"cp /System/gfx/gpusim.sys {driver}", 20, expected_status=0)
                 print("PASS taken: a driver that does not load leaves the picture alone", flush=True)
+            if letter in "wy":
+                guest.command("live_start /System/gfx/order-live", 90, expected_status=1)
+                machine.until(b"NT display: the card shows a plain picture again", 20)
+                linux_gui.check(not machine.count(ON) and not machine.count(again) and not machine.count(dark),
+                                "the driver with wrong points went further")
+                reason = b"driver refuses the mode" if letter == "y" else b"NT display: the card is stopped again, "
+                linux_gui.check(machine.count(reason) and machine.count(STOPPED) == 1, "no reason, or the card did not stop")
+                follows(guest, f"given-back-{letter}")
+                print(f"PASS taken: driver {letter}, {'no mode' if letter == 'y' else 'wrong points'}, hands a picture back", flush=True)
+                continue
+            if letter == "t":
+                guest.command("live_start /System/gfx/order-live", 120, expected_status=1)
+                machine.until(b"NT display: the driver set no mode, the desktop goes back to the picture of before", 20)
+                linux_gui.check(not machine.count(ON) and not machine.count(again) and not machine.count(dark),
+                                "the driver that does not start went further")
+                follows(guest, "start-hung")
+                # Until the next start nothing uses this card.
+                guest.command("live_start /System/gfx/order-live", 60, expected_status=1)
+                linux_gui.check(machine.count(LOADED) == 1, "a second driver on a card that was not reset")
+                print("PASS taken: a start that never ends leaves the picture of before", flush=True)
+                continue
             guest.enter("live_start /System/gfx/order-live")
             machine.until(ON, 90)
             if letter == "g":
@@ -1004,6 +1032,10 @@ def taken(machine):
                 linux_gui.check(not machine.count(STOPPED) and not machine.count(again) and not machine.count(dark),
                                 "the driver did not keep the desktop")
                 print("PASS taken: the driver has the desktop and keeps it until the next start", flush=True)
+                guest.enter("reboot")
+                machine.until(b"NT display: all cards are at rest", 60)
+                linux_gui.check(machine.count(STOPPED) == 1 and not machine.count(again), "the card was not stopped once")
+                print("PASS taken: the card stops before the computer restarts", flush=True)
                 continue
             busy(b"exception in driver code", 1)
             machine.until(again, 30)
@@ -1015,29 +1047,49 @@ def taken(machine):
             guest.enter("sync")
             time.sleep(3)
             guest.command("ls /System/bin", 20, expected_status=0)
-            guest.command("cat /System/Drivers/nt.failed", 20, expected_status=0)
+            out = guest.command("cat /System/Drivers/nt.failed", 20, expected_status=0)
+            linux_gui.check(b"00-08-0" in out, f"the mark names another card: {out!r}")
     print("PASS taken: after the second crash the system goes on", flush=True)
 
 
 def dark(machine):
-    """The only card, and the start of its driver waits for ever. Somebody presses the power
-    button in the dark. The next starts show the former display at once. Needs a kernel
-    with display-firmware-picture-test."""
+    """The only card. The start of its driver waits for ever, or the driver crashes twice
+    with the desktop. Nobody can be sure of a picture then, and somebody presses the power
+    button. The next starts show the former display at once. Needs a kernel with
+    display-firmware-picture-test."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "j")
+        guest.enter("live_start card /System/gfx/order")
+        for _ in range(240):
+            if machine.count(b"NT display: no driver can show a picture"):
+                break
+            guest.enter("ls /System/bin")      # it crashes after so many pictures
+            time.sleep(.5)
+        machine.until(b"NT display: no driver can show a picture", 5)
+        guest.send("system_powerdown")
+        guest.process.wait(60)
+        print("PASS dark: the power button works", flush=True)
+    machine.quiet_starts(b" failed", "live_start card /System/gfx/order")
     with machine.start(fresh=True) as guest:
         linux_gui.check(machine.count(b"firmware scanout"), "the card does not show the firmware's picture")
+        # The same file has failed on this card in the first half.
+        guest.command(f"rm {RECORDS}/00-08-0", 20, expected_status=0)
         install(guest, "v")
         guest.enter("live_start card /System/gfx/order")
         machine.until(LOADED, 60)
         begun = time.monotonic()
-        machine.until(b"NT display: the driver starts once more, nothing else can show a picture", 60)
+        machine.until(b"NT display: the driver set no mode, the desktop goes back to the picture of before", 60)
         print(f"   dark: given up after {time.monotonic() - begun:.0f} s", flush=True)
         linux_gui.check(not machine.count(ON), "the driver showed a picture")
-        # The second try goes on for half a minute.
         time.sleep(3)
+        # There may still be a picture, so the first press only opens the menu.
+        guest.send("system_powerdown")
+        time.sleep(3)
+        linux_gui.check(guest.process.poll() is None, "one press was enough although there may be a picture")
         guest.send("system_powerdown")
         guest.process.wait(60)
-        linux_gui.check(not machine.count(b"NT display: no driver can show a picture"), "the second try was over already")
-        print("PASS dark: the power button works", flush=True)
+        linux_gui.check(machine.count(LOADED) == 1, "the driver started again")
+        print("PASS dark: the power button works after a start that hangs", flush=True)
     machine.quiet_starts(b" failed", "live_start card /System/gfx/order")
 
 
@@ -1113,7 +1165,7 @@ def run(args, work):
              (order, "/System/gfx/order"), (live, "/System/gfx/order-live"), (first, "/System/gfx/order-first"), (second, "/System/gfx/order-second"), (other, "/System/gfx/order9"), (other_live, "/System/gfx/order9-live"),
              (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
     # The self test is cut while the card hangs, so that it surely runs.
-    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "v": "Simv"}.items():
+    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy"}.items():
         about = work / f"{letter}.conf"
         about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n")
         files.append((about, f"/System/gfx/{letter}.conf"))

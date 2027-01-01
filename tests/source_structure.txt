@@ -83,13 +83,6 @@ include libs/libwxecore/keyboard_tables.rs -> kernel/src/drivers/input/layout/us
 include libs/libwxecore/keyboard_tables.rs -> kernel/src/drivers/input/layout/windows_keys.rs
 include libs/libwxecore/src/msi/mod.rs -> libs/libtls/src/crypto/sha256.rs
 include libs/libwxecore/src/msi/mod.rs -> libs/libzip/src/inflate.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/ast.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/backend_tgsi.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/ir.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lexer.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lower.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/parser.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/types.rs
 include system/compositor/login/build.rs -> system/daemons/rdpd/build.rs
 include system/compositor/login/src/directory.rs -> libs/stdlib/src/directory_profile.rs
 include system/compositor/settings/build.rs -> system/daemons/rdpd/build.rs

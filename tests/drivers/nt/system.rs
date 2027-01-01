@@ -14,15 +14,26 @@ const EXISTS: u32 = 0x4000_0000;
 
 #[path = "../../../drivers/nt/system/clock.rs"]
 mod clock;
+#[path = "../../../drivers/nt/system/bugcheck.rs"]
+#[allow(dead_code)]
+mod bugcheck;
 #[path = "../../../drivers/nt/system/interfaces.rs"]
 mod interfaces;
+#[path = "../../../drivers/nt/system/notifications.rs"]
+mod notifications;
 #[path = "../../../drivers/nt/system/pnp.rs"]
 mod pnp;
 #[path = "../../../drivers/nt/system/power.rs"]
 mod power;
+mod system_aliases;
+mod system_bugcheck;
 mod system_cancel;
 mod system_files;
+mod system_links;
+mod system_notifications;
 mod system_pnp;
+mod system_sections;
+mod system_mdl;
 mod system_work;
 
 use context::thread_number;

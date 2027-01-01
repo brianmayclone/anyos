@@ -1,5 +1,9 @@
 //! Draws with the driver the way libgl does and looks at the pictures.
-use libgpu::{DrvAttrib, Update2d};
+use libgpu::{DrvAttrib, Strip, Update2d, UpdateRect2d, Vertex, MODE_COPY, MODE_OVER};
+use composition::GpuDrv;
+mod composition;
+#[path = "../../../../libs/libgpu/src/device/strips.rs"]
+mod strips;
 use vulkan::*;
 
 #[path = "../../../../libs/libgl/src/compiler/ast.rs"]
@@ -59,13 +63,17 @@ impl Drop for Screen {
     }
 }
 
-fn program(vertex: &str, fragment: &str) -> u32 {
+fn shaders(vertex: &str, fragment: &str) -> (Vec<u32>, Vec<u32>) {
     let ir = |source, stage| lower::lower(&parser::parse(&lexer::tokenize(source).unwrap(), stage).unwrap(), stage).unwrap();
     let (vs, mut fs) = (ir(vertex, types::GL_VERTEX_SHADER), ir(fragment, types::GL_FRAGMENT_SHADER));
     assert!(ir::link_varyings(&vs, &mut fs, 8) && ir::link_fragment_uniforms(&vs, &mut fs, 128));
-    let make = |kind, ir| {
-        let words = backend_spirv::compile(ir, kind == 0);
-        drv_create_shader(kind, 0, words.as_ptr().cast(), words.len() as u32 * 4)
+    (backend_spirv::compile(&vs, true), backend_spirv::compile(&fs, false))
+}
+
+fn program(vertex: &str, fragment: &str) -> u32 {
+    let (vs, fs) = shaders(vertex, fragment);
+    let make = |kind, words: &[u32]| {
+        drv_create_shader(kind, 0, words.as_ptr().cast(), std::mem::size_of_val(words) as u32)
     };
     drv_link_program(make(0, &vs), make(1, &fs), 0)
 }

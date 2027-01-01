@@ -26,6 +26,7 @@ from run import check
 
 PROCESSOR = re.compile(r"llvmpipe|lavapipe|softpipe|swrast|software|swiftshader", re.I)
 WORKER = b"wxe spawn: '/System/bin/graphics-service.exe'"
+WORKER_THREAD = WORKER + rb" -> T(\d+) "
 CUBE_PICTURES = 3000
 
 
@@ -97,6 +98,33 @@ def seconds(text):
     return (times[-1] - times[0]) / 1000
 
 
+def killed(guest, left):
+    """A program that is ended from outside while it draws cannot give anything back itself."""
+    def living():
+        log = guest.log.read_bytes()
+        gone = set(re.findall(rb"lxe exit: tid=(\d+) ", log))
+        return [int(t) for t in re.findall(WORKER_THREAD, log) if t not in gone]
+
+    begin = guest.log.stat().st_size
+    guest.enter("lxe gui --user /usr/bin/env vblank_mode=0 /usr/bin/glxgears -info &")
+    guest.wait(rb"\d+ frames in [\d.]+ seconds", max(5, left()))
+    new = guest.log.read_bytes()[begin:]
+    program = re.search(rb"execve: tid=(\d+) linux='/usr/bin/glxgears'", new)
+    check(program, "the glxgears to kill did not start")
+    with_it = living()
+    guest.key("ctrl-f1")  # the terminal in front
+    time.sleep(.5)
+    guest.command(f"kill {program[1].decode()}", max(5, min(20, left())))
+    end = time.monotonic() + 10
+    while len(living()) >= len(with_it) and time.monotonic() < end:
+        time.sleep(.3)
+    check(len(living()) == len(with_it) - 1, f"killed glxgears: workers {with_it} before, {living()} after")
+    guest.enter("lxe vulkan")
+    # The killed one ends in the background, perhaps only now.
+    after = guest.wait(rb"deviceName[\s\S]*?" + guest.done, max(5, left())).decode(errors="replace")
+    return f"glxgears killed while it drew: its worker has ended, {summary(after, True)[0]} still there"
+
+
 def prove(guest, output, left=lambda: 90, model=False, photos=True):
     """Runs the programs. Returns what they have shown, and raises at the first thing that is wrong.
 
@@ -166,6 +194,9 @@ def prove(guest, output, left=lambda: 90, model=False, photos=True):
     own_worker(before, "glxgears")
     fps = re.findall(r"([\d.]+) FPS", rate)[-1]
     note(f"glxgears: {fps} pictures per second on {renderer[-1].strip()}, {differ(count)}")
+
+    if model:
+        note(killed(guest, left))
 
     log = guest.log.read_bytes()
     check(b"Graphics service: starts with the Windows driver" in log, "the service for the card was not started")

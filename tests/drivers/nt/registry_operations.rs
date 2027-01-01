@@ -529,3 +529,30 @@ fn the_next_driver_of_a_device_gets_the_settings_of_its_own_package() {
     }
     crate::wddm::pcilist::select(PDO);
 }
+
+/// AMD's driver opens its settings with GENERIC_READ.
+#[test]
+fn generic_rights_count_as_those_of_a_key() {
+    const GENERIC_READ: u32 = 1 << 31;
+    const GENERIC_WRITE: u32 = 1 << 30;
+    const GENERIC_ALL: u32 = 1 << 28;
+    unsafe {
+        crate::wddm::pcilist::select(PDO);
+        let device = import!("IoOpenDeviceRegistryKey", u64, u32, u32, *mut u64);
+        for access in [GENERIC_READ, GENERIC_WRITE, GENERIC_ALL, GENERIC_READ | KEY_READ] {
+            let (mut key, mut plain) = (0, 0);
+            assert_eq!(device(PDO, 2, access, &mut key), 0, "{access:x}");
+            assert_eq!(device(PDO, 2, KEY_READ, &mut plain), 0);
+            assert_eq!(key, plain);
+        }
+        let mut key = 0;
+        assert_eq!(device(PDO, 2, GENERIC_READ | 0x100, &mut key), UNSUPPORTED);
+        // The parameters of a driver stay as they are.
+        let driver = import!("IoOpenDriverRegistryKey", u64, u32, u32, u32, *mut u64);
+        assert_eq!(driver(DRIVER, 0, GENERIC_READ, 0, &mut key), 0);
+        let mut unchanged = 92;
+        assert_eq!(driver(DRIVER, 0, GENERIC_WRITE, 0, &mut unchanged), 0xc000_0022);
+        assert_eq!(driver(DRIVER, 0, GENERIC_ALL, 0, &mut unchanged), 0xc000_0022);
+        assert_eq!(unchanged, 92);
+    }
+}

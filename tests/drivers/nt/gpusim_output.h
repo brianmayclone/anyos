@@ -45,7 +45,7 @@ static API u32 child_status(void *device, void *status, u8 only) {
 	}
 	return OK;
 }
-static API u32 is_supported(void *device, void *a) { AT(u8, a, 8) = 1; return OK; }
+static API u32 is_supported(void *device, void *a) { AT(u8, a, 8) = fault != 'y'; return OK; }
 
 // Place 0 of this table is its version. The modes of the source and of the target, unless one is pinned
 static u32 fill(void *table, u64 network, int target) {

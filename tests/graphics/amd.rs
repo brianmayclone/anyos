@@ -133,6 +133,11 @@ mod adapters {
     }
 }
 
+struct GpuHalDriver {
+    name: &'static str,
+    render_only: bool,
+}
+impl drivers::hal::Driver for GpuHalDriver {}
 trait GpuDriver {
     fn stats(&self) -> libgpu_abi::adapter::Stats;
     fn displayport_aux(&mut self, _: u32) -> Option<Box<dyn displayport::Aux>> { None }

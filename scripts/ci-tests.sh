@@ -54,7 +54,7 @@ if command -v clang lld-link llvm-dlltool >/dev/null; then
 else
     echo "NOT RUN: exceptions of a driver, which needs clang and lld-link"
 fi
-for name in wddm wddm_threads wddm_forward wddm_keys vidpn rtl firmware callbacks registerlist cardlists; do
+for name in registers access asked wddm wddm_process wddm_events wddm_relations wddm_threads wddm_stack wddm_forward wddm_keys vidpn rtl firmware callbacks registerlist cardlists wddm_dpc etw wddm_unload wddm_handles; do
     rustc --edition 2021 -Awarnings --test -O "tests/drivers/nt/$name.rs" -o "build/ci-tests/nt_$name"
     "build/ci-tests/nt_$name"
 done
@@ -76,6 +76,7 @@ done
 cargo fetch --locked
 bash tests/drivers/nt/cng.sh
 python3 tests/drivers/nt/test_card_name.py
+python3 tests/drivers/nt/test_needs.py
 python3 tests/drivers/nt/test_card_stop.py
 python3 tests/drivers/nt/test_card_end.py
 python3 tests/drivers/nt/test_card_model.py

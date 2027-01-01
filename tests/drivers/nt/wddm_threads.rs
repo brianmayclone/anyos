@@ -26,7 +26,22 @@ mod task {
         }
     }
 }
+#[path = "../../../drivers/nt/context"]
 mod context {
+    use super::AtomicU32;
+
+    #[path = "critical.rs"]
+    pub mod critical;
+
+    pub struct Context {
+        critical: AtomicU32,
+    }
+    thread_local! {
+        static CURRENT: &'static Context = Box::leak(Box::new(Context { critical: AtomicU32::new(0) }));
+    }
+    pub fn current() -> Option<&'static Context> {
+        CURRENT.with(|ctx| Some(*ctx))
+    }
     pub fn irql() -> u8 {
         crate::LEVEL.get()
     }
@@ -53,6 +68,45 @@ mod wddm {
             LEVEL.set(level);
             assert_eq!(threads::apcs_disabled(), u8::from(level != 0));
         }
+    }
+
+    #[test]
+    fn critical_regions_nest_without_underflow_or_changing_special_apcs() {
+        use context::critical::{disabled, enter, leave};
+        for level in [0, 1, 2, 0] {
+            LEVEL.set(level);
+            let check = |nested| {
+                assert_eq!(disabled(), nested);
+                assert_eq!(context::irql(), level);
+                assert_eq!(threads::apcs_disabled(), u8::from(level != 0));
+            };
+            check(0);
+            leave();
+            check(0);
+            enter();
+            enter();
+            check(1);
+            leave();
+            check(1);
+            leave();
+            check(0);
+        }
+    }
+
+    #[test]
+    fn critical_region_depth_is_local_to_each_thread() {
+        use context::critical::{disabled, enter, leave};
+        enter();
+        std::thread::spawn(|| {
+            assert_eq!(disabled(), 0);
+            enter();
+            assert_eq!(disabled(), 1);
+            leave();
+            assert_eq!(disabled(), 0);
+        }).join().unwrap();
+        assert_eq!(disabled(), 1);
+        leave();
+        assert_eq!(disabled(), 0);
     }
 
     #[test]

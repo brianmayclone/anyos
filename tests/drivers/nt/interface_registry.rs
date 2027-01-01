@@ -8,6 +8,9 @@ const INVALID: u32 = 0xc000_000d;
 const NOT_FOUND: u32 = 0xc000_0034;
 const NO_MEMORY: u32 = 0xc000_009a;
 
+#[path = "../../../drivers/nt/system/bugcheck.rs"]
+#[allow(dead_code)]
+mod bugcheck;
 #[path = "../../../drivers/nt/system/interfaces.rs"]
 #[allow(dead_code)]
 mod interfaces;
@@ -28,6 +31,9 @@ mod memory {
     pub unsafe fn free(_: *mut u8) {}
 }
 
+#[path = "../../../drivers/nt/system/notifications.rs"]
+#[allow(dead_code)]
+mod notifications;
 #[path = "system_context.rs"]
 #[allow(dead_code)]
 mod context;

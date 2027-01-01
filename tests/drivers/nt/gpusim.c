@@ -22,7 +22,7 @@ enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a }
 // h = the card hangs for ever, r = its reset never ends either, c = the driver
 // crashes, w = nothing is drawn, s = it never stops its card,
 // l = it crashes while another thread of it is in a loop for ever,
-// v = its start waits for the card for ever,
+// y = it has a monitor but refuses every mode, t = its start never ends, v = its start waits for the card for ever,
 // f = the card does not start, z = nothing. These two leave a lock in their data behind.
 static u8 fault;
 static u8 *vram;
@@ -46,6 +46,12 @@ int gpusim_no_zeros;                                 // the card has no pages of
 // of their own. The driver names the aperture for them, and the processor writes them.
 int gpusim_shared;
 enum { STEP = 65536, KEPT = 1 << 20 };
+// 1: with `gpusim_virtual`, tables of programs lie in a third segment that only the card
+// sees. It follows the first one in the memory of the card.
+int gpusim_hidden;
+enum { HIDDEN = 3, HIDDEN_BYTES = 2 << 20 };
+#define ALL (VRAM + (gpusim_hidden ? HIDDEN_BYTES : 0))
+#define INSIDE(segment) ((segment) == HIDDEN && gpusim_hidden ? VRAM : 0)
 static u8 mapped[MOST / STEP];
 #define VRAM (gpusim_large ? MOST : 2 << 20)
 #define CARD (gpusim_large ? 2 : 1)
@@ -64,6 +70,7 @@ enum { CONTEXTS = 16 };
 #else
 enum { CONTEXTS = 300 };                  // more than one program may have
 #endif
+int gpusim_virtual;                       // the card changes tables through addresses of the system
 int gpusim_bare;                          // contexts have no state of their own in memory
 static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved, kept; u32 shown; } contexts[CONTEXTS];
 static struct context *creating;
@@ -93,7 +100,7 @@ static u8 *look(u64 root, u64 address, int write) {
 	else {
 		u64 table = root;
 		for (int level = 2; ; level--) {
-			if (!gpusim_shared && table + PAGE > VRAM) return 0;
+			if (!gpusim_shared && table + PAGE > ALL) return 0;
 			entry = AT(u64, gpusim_shared ? (u8 *)direct : vram, table + (page >> 9 * level & 511) * 8);
 			// Reads give zero, and writes are lost.
 			static u8 zeros[PAGE], lost[PAGE];
@@ -109,19 +116,26 @@ static u8 *look(u64 root, u64 address, int write) {
 	u64 at = entry & ~4095ull;
 	if (entry & 16) { at = at >> 12 < SHOWN ? window[at >> 12] : 0; return at ? (u8 *)(at + direct) : 0; }
 	if (entry & 8) return (u8 *)(at + direct);
-	return at < VRAM ? vram + at : 0;
+	return at < ALL ? vram + at : 0;
 }
-enum { SET = 1, REPEAT, FLUSH, COPY, FILL, SHOW, HANG, SLOW, BROKEN, PART };
+enum { SET = 1, REPEAT, FLUSH, COPY, FILL, SHOW, HANG, SLOW, BROKEN, PART, SET_SEEN };
 static u32 again;                          // the work is one that was stopped before
 struct line { u32 kind, count; u64 a, b, c; };
 // 0 done, 1 hangs, otherwise the address that failed
 static u64 execute(struct context *c, struct line *l) {
-	if (!c->system && l->kind != COPY && l->kind != FILL && l->kind < HANG) return ~0ull;
+	if (!c->system && l->kind != COPY && l->kind != FILL && (l->kind < HANG || l->kind == SET_SEEN)) return ~0ull;
 	switch (l->kind) {
 	case SET: case REPEAT:
 		for (u32 i = 0; i < l->count; i++) {
 			if (l->a + 8 * i + 8 > VRAM) return ~0ull;
 			AT(u64, vram, l->a + 8 * i) = l->b;
+		}
+		return 0;
+	case SET_SEEN:                          // in one table, so in one page
+		for (u32 i = 0; i < l->count; i++) {
+			u64 at = l->a + 8 * i, *to = (u64 *)look(c->root, at, 1);
+			if (!to || (at ^ l->a) >> 12) return at;
+			to[(at & 4095) / 8] = l->b;
 		}
 		return 0;
 	case FLUSH:
@@ -271,10 +285,11 @@ static API u32 start(void *device, void *info, void *kernel, u32 *sources, u32 *
 	interface = copy;
 #ifdef _WIN32
 	if (fault == 'f') return 0xc0000001;
-	for (long long second = -10000000; fault == 'v';) KeDelayExecutionThread(0, 0, &second);
+	for (long long minute = -600000000; fault == 'v';) KeDelayExecutionThread(0, 0, &minute);  // longer than any watch waits
 #endif
 	*sources = *children = 0;
 #ifdef _WIN32
+	while (fault == 't') __asm__ volatile("pause");
 	if (fault == 'm' && named()) return INVALID;
 	if (fault == 'b' && (firm = firmware())) return 0xe0000000 | firm;
 	*sources = 1;
@@ -303,19 +318,25 @@ static API void dpc(void *device) {
 	while (spins) __asm__ volatile("pause");
 	AT(done_t, interface, 16 + 15 * 8)(AT(void *, interface, 8));
 }
+static int asked;                                    // what the driver can do
 static API u32 query(void *device, void *q) {
 	u8 *in = AT(u8 *, q, 8), *out = AT(u8 *, q, 24);
 	u32 room = AT(u32, q, 32);
 	switch (AT(u32, q, 0)) {
+	case 1:
+		if (room < 512) return INVALID;
+		asked = 1;
+		return OK;
 	case 11: {
 		u8 *list = AT(u8 *, out, 8);
 		if (room < 40) return INVALID;
-		AT(u32, out, 0) = 2;
+		AT(u32, out, 0) = 2 + gpusim_hidden;
 		if (!list) return OK;
 		AT(u32, out, 16) = gpusim_large;               // paging buffers in memory of the computer, or so to speak in the aperture
 		AT(u32, out, 20) = 8192;
 		AT(u32, out, 24) = 256;
 		u8 *card = list + (CARD - 1) * AT(u64, out, 32), *aperture = list + (APERTURE - 1) * AT(u64, out, 32);
+		if (gpusim_hidden) AT(u64, list + (HIDDEN - 1) * AT(u64, out, 32), 16) = HIDDEN_BYTES;
 		AT(u32, card, 0) = 4;                          // seen by the processor
 		AT(u64, card, 16) = VRAM;
 		AT(u64, card, 40) = (u64)vram - direct;
@@ -335,7 +356,7 @@ static API u32 query(void *device, void *q) {
 	case 13:
 		if (room < 24) return INVALID;
 		AT(u32, out, 0) = (gpusim_large ? 0xdd : gpusim_shared ? 0x15 : 1 | 4) & (gpusim_no_zeros ? ~4 : ~0); // read only, zero, and for the large one coherent and two tables
-		AT(u32, out, 4) = gpusim_shared ? 0 : 2;                           // tables by physical address
+		AT(u32, out, 4) = gpusim_shared ? 0 : gpusim_virtual ? 1 : 2;      // tables by physical address, or by one of the system
 		AT(u32, out, 8) = 39;
 		AT(u32, out, 16) = 3;
 		return OK;
@@ -343,6 +364,7 @@ static API u32 query(void *device, void *q) {
 		if (room < 20 || AT(u16, in, 0) > 2) return INVALID;
 		AT(u32, out, 0) = 9;
 		AT(u32, out, 4) = AT(u32, out, 8) = gpusim_shared ? APERTURE : CARD;
+		if (gpusim_hidden) AT(u32, out, 4) = HIDDEN;   // for programs
 		AT(u32, out, 12) = AT(u32, out, 16) = PAGE;
 		return OK;
 	case 15:
@@ -468,7 +490,7 @@ static API u32 destroy_context(struct context *c) {
 }
 static API void set_root(void *adapter, void *s) {
 	struct context *c = AT(struct context *, s, 0);
-	c->root = AT(u32, s, 8) == (gpusim_shared ? 0 : CARD) ? AT(u64, s, 16) : ~0ull;
+	c->root = AT(u32, s, 8) == (gpusim_shared ? 0 : gpusim_hidden && !c->system ? HIDDEN : CARD) ? AT(u64, s, 16) + INSIDE(AT(u32, s, 8)) : ~0ull;
 }
 // Private data of a program: bytes, segments
 u64 gpusim_resources;                      // those that are not destroyed yet
@@ -548,7 +570,7 @@ static u64 own(u64 flags, u64 page) {
 	if (!(flags & 1) || flags & (gpusim_large || gpusim_shared ? 16 : 4 | 16)) return 0;  // bits that this card does not have
 	if (segment == APERTURE) return 0;     // pages of the computer are named directly
 	if (gpusim_large && segment == CARD && page >= VRAM - KEPT >> 12) return 0;
-	return 1 | (flags & 8 ? 4 : 0) | (segment == 0 ? 8 : 0) | page << 12;
+	return 1 | (flags & 8 ? 4 : 0) | (segment == 0 ? 8 : 0) | (page << 12) + INSIDE(segment);
 }
 static API u32 build(void *adapter, u8 *p) {
 	u8 *w = p + 40;
@@ -567,6 +589,7 @@ static API u32 build(void *adapter, u8 *p) {
 	if (gpusim_large && (kind == 5 || kind == 6)) return INVALID;  // nothing here is used without page tables
 	if (kind == 11 && (gpusim_shared || !AT(void *, p, 0))) {                 // at once, by the processor
 		if (AT(u32, w, 80)) return INVALID;
+		if (gpusim_virtual && !AT(void *, p, 296)) return INVALID;
 		// The large one says nothing about it, and writes nothing.
 		if (gpusim_large && !AT(void *, p, 296)) return OK;
 		if (gpusim_large) {
@@ -606,13 +629,14 @@ static API u32 build(void *adapter, u8 *p) {
 		struct line l = {0};
 		if (AT(u32, p, 8) < sizeof l) return FULL;
 		if (kind == 11) {
-			if (AT(u32, w, 80) != 2 || AT(u32, w, 16) != CARD) return INVALID;
-			l.kind = repeat ? REPEAT : SET;
+			if (AT(u32, w, 80) != (gpusim_virtual ? 1 : 2)) return INVALID;
+			if (gpusim_virtual ? AT(u64, w, 24) != 0 : AT(u32, w, 16) != CARD) return INVALID;
+			l.kind = gpusim_virtual ? SET_SEEN : repeat ? REPEAT : SET;
 			l.count = repeat ? AT(u32, w, 44) : 1;
-			l.a = AT(u64, w, 24) + 8ull * (AT(u32, w, 40) + i);
+			l.a = AT(u64, w, gpusim_virtual ? 16 : 24) + 8ull * (AT(u32, w, 40) + i);
 			l.b = own(entries[2 * i], entries[2 * i + 1]);
 		} else if (kind == 12) {
-			l.kind = FLUSH; l.a = AT(u64, w, 8); l.b = AT(u64, w, 24); l.c = AT(u64, w, 32);
+			l.kind = FLUSH; l.a = AT(u64, w, 8) + INSIDE(AT(u32, w, 0)); l.b = AT(u64, w, 24); l.c = AT(u64, w, 32);
 		} else if (kind == 8) {
 			l.kind = COPY; l.count = AT(u64, w, 16) / PAGE; l.a = AT(u64, w, 24); l.b = AT(u64, w, 32);
 		} else if (kind == 9) {
@@ -638,6 +662,7 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	struct context *c = AT(struct context *, s, 0);
 	u64 at = AT(u64, s, 8);
 	u32 number = AT(u32, s, 40);
+	if (!asked) return INVALID;
 	if (AT(u32, s, 52) & 1) {                        // of the system: moves memory
 		u32 bytes = AT(u32, s, 16);
 		u8 *first = look(c->root, at, 0);
@@ -747,6 +772,17 @@ static API u32 stop(void *device) {
 	for (int i = 0; i < CONTEXTS; i++) if (contexts[i].used) return INVALID;
 	return OK;
 }
+#ifdef _WIN32
+// The model never touches the real picture of the card, so what the firmware has shown is
+// still there, and the system can have it back.
+static API u32 stop_and_release(void *device, u32 target, u8 *out) {
+	u32 (*acquire)(void *, void *) API = AT(void *, interface, 16 + 25 * 8);
+	u32 status = stop(device);
+	if (!status) status = acquire(AT(void *, interface, 8), out);
+	if (!status) AT(u32, out, 24) = target;
+	return status ? status : AT(u32, out, 0) ? OK : 0xc00000bb;
+}
+#endif
 static API u32 reset(void *adapter) {
 #ifdef _WIN32
 	// The start of the model resets it too, and that works.
@@ -841,7 +877,7 @@ void gpusim_table(u64 *f) {
 	f[49] = (u64)destroy_device; f[50] = (u64)open_allocation; f[51] = (u64)close_allocation; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
 	f[21] = (u64)standard; f[53] = (u64)present;
 #ifdef _WIN32
-	f[13] = (u64)unload;
+	f[13] = (u64)unload; f[74] = (u64)stop_and_release;
 #endif
 	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)nothing;
 	output_table(f);                                   // in place of what does nothing
