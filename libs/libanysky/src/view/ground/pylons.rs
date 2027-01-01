@@ -71,9 +71,42 @@ fn wires(s: &mut Shape, to: V3) {
     if distance >= 8.0 {
         let count = if distance >= 12.0 { 3 } else { 1 };
         for i in 1..=count {
-            let p = point(i as f32 / (count + 1) as f32, WIRE);
-            s.paint(if i == 2 { LAMP } else { FIRE })
-                .ball(p, [0.14; 3], 6);
+            let t = i as f32 / (count + 1) as f32;
+            let mut axis = to;
+            axis[1] = 0.18 * distance * (2.0 * t - 1.0);
+            lantern(s, point(t, WIRE), normalize(axis), if i == 2 { LAMP } else { FIRE });
         }
+    }
+}
+
+/// A glass globe clamped to the local slope of the wire. The curved stays
+/// run between the two gland nuts, clear of the luminous glass.
+fn lantern(s: &mut Shape, center: V3, axis: V3, light: Paint) {
+    let along = |d| add(center, scale(axis, d));
+    s.paint(light).ball(center, [0.17; 3], 10);
+    for end in [-1.0, 1.0] {
+        s.paint(COPPER).tube(along(end * 0.135), along(end * 0.20), 0.134, 0.085, 10);
+        s.paint(BRASS).tube(along(end * 0.20), along(end * 0.255), 0.082, 0.082, 6);
+        s.paint(VERDIGRIS).tube(along(end * 0.255), along(end * 0.29), 0.052, 0.04, 8);
+    }
+    if s.far() { return; }
+    let side = normalize([-axis[2], 0.0, axis[0]]);
+    let up = cross(side, axis);
+    for rib in 0..6 {
+        let angle = TAU * rib as f32 / 6.0;
+        let radial = add(scale(up, cos(angle)), scale(side, sin(angle)));
+        let waist = add(center, scale(radial, 0.19));
+        for end in [-1.0, 1.0] {
+            let shoulder = add(along(end * 0.087), scale(radial, 0.17));
+            let rim = add(along(end * 0.14), scale(radial, 0.124));
+            s.paint(BRASS).tube(waist, shoulder, 0.014, 0.014, 4)
+                .tube(shoulder, rim, 0.014, 0.018, 4);
+        }
+        let next = angle + TAU / 6.0;
+        let arc = |a| add(center, add(scale(up, 0.19 * cos(a)), scale(side, 0.19 * sin(a))));
+        let mid = arc((angle + next) * 0.5);
+        s.paint(COPPER).tube(waist, mid, 0.019, 0.019, 5)
+            .tube(mid, arc(next), 0.019, 0.019, 5);
+        s.paint(BRASS).ball(waist, [0.026; 3], 5);
     }
 }
