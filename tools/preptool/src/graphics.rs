@@ -1,6 +1,9 @@
 //! Drivers of graphics cards on this computer. Search and checks are in libprep.
 //! A package has gigabytes, so it is unpacked to the cache and read from there.
-use crate::net::{self, Error, Result, Stop};
+use crate::{
+    job,
+    net::{self, Error, Result, Stop},
+};
 use libprep::graphics::{archive, pick, Card, Entry, Folder, Package};
 use std::{
     cell::RefCell,
@@ -138,6 +141,11 @@ pub fn get(cache: &Path, card: &Card, offer: &Entry, stop: &Stop, progress: &mut
     for e in fs::read_dir(&root).map_err(disk)?.flatten().filter(|e| e.path() != part) {
         let gone = if e.path().is_dir() { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
         gone.map_err(disk)?;
+    }
+    // Not after two gigabytes of download
+    let begun = fs::metadata(&part).map_or(0, |m| m.len());
+    if job::space(&root).is_some_and(|free| free < space(offer).saturating_sub(begun)) {
+        return Err(disk(io::ErrorKind::StorageFull.into()));
     }
     let archive = archive(stop, offer)?;
     let (_, size, _) = net::look(&archive.url, stop)?;

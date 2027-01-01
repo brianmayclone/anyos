@@ -7,15 +7,22 @@
 `anyos-prep graphics CACHE 1af4:1050:1af4:1100 COPY.iso` prepares the file: it gets the driver
 that Microsoft offers for the card of QEMU. The VM starts it from a USB stick without
 a network, and nobody types a command before the desktop has to be on that driver.
-A virtual card proves nothing about a real one.
+The live system is needed for that, so the file must be newer than 0.7.10701.
+
+With --base the files go from the prepared file to the disk of an installed system, as
+the installer copies them, and that system starts for the first time. This needs no
+live system. A virtual card proves nothing about a real one.
 """
 import argparse
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 
+from common_base import overlay as with_files
 from live_boot import Machine, overlay, usb
+import linux_gui
 from run import check
 
 ON = rb"NT display: the desktop is on this card"
@@ -29,8 +36,56 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
     parser.add_argument("--ovmf-vars", default="/usr/share/OVMF/OVMF_VARS_4M.fd")
+    parser.add_argument("--base", type=Path, help="published image of anyOS in place of the stick")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    return installed(args) if args.base else live(args)
+
+
+def copied(iso, work):
+    """[(file, place)] of the package as an installed system has it. An ISO has no lower case."""
+    subprocess.run(["xorriso", "-osirrox", "on", "-indev", str(iso), "-extract",
+                    STORE.upper(), str(work / "package")], check=True, capture_output=True)
+    files = sorted(p for p in (work / "package").iterdir())
+    check(len(files) > 3, f"no driver in {iso}")
+    return [(p, f"{STORE}/{p.name.split(';')[0].lower()}") for p in files]
+
+
+def driven(guest, log, shot, turn):
+    """The desktop is on the driver by itself and stays there."""
+    deadline = time.monotonic() + 90
+    while not re.search(ON, log.read_bytes()):
+        check(time.monotonic() < deadline, f"{turn} start: the driver did not get the desktop")
+        time.sleep(.5)
+    guest.command(f"ls {STORE}", expected_status=0)
+    # It counts as good after 30 seconds of work.
+    time.sleep(35)
+    record = guest.command("cat /System/Drivers/nt.cards/00-08-0", expected_status=0)
+    check(b" works" in record, f"{turn} start: not noted as good: {record!r}")
+    check(not re.search(FAILED, log.read_bytes()), f"{turn} start: the driver lost the desktop")
+    shot()
+    guest.command("sync")
+    print(f"PASS {turn} start: the desktop is on the driver of the package", flush=True)
+
+
+def installed(args):
+    with tempfile.TemporaryDirectory(dir=args.output) as work:
+        disk = args.output / "vm.qcow2"
+        disk.unlink(missing_ok=True)
+        with_files(args.base, disk, copied(args.iso, Path(work)))
+    boot = argparse.Namespace(output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
+                              persistent_overlay=True,
+                              adjust_qemu=lambda c: [w + ",addr=8" if w.startswith("virtio-vga") else w for w in c]
+                              + ["-machine", "q35"])
+    log = args.output / "verify.log"
+    try:
+        with linux_gui.boot(boot, disk, fresh=True, cpus=2) as guest:
+            driven(guest, log, lambda: guest.screenshot("driver"), "first")
+    finally:
+        disk.unlink(missing_ok=True)
+
+
+def live(args):
     image = args.output / "stick.qcow2"
     image.unlink(missing_ok=True)
     overlay(args.iso, "raw", image, "12G")
@@ -49,21 +104,8 @@ def main():
                 subprocess.Popen = start
             with machine as vm:
                 vm.start(2, "saved")
-                guest = vm.guest
-                deadline = time.monotonic() + 90
-                while not re.search(ON, vm.log.read_bytes()):
-                    check(time.monotonic() < deadline, f"{turn} start: the driver did not get the desktop")
-                    time.sleep(.5)
-                guest.command(f"ls {STORE}", expected_status=0)
-                # It counts as good after 30 seconds of work.
-                time.sleep(35)
-                record = guest.command("cat /System/Drivers/nt.cards/00-08-0", expected_status=0)
-                check(b" works" in record, f"{turn} start: not noted as good: {record!r}")
-                check(not re.search(FAILED, vm.log.read_bytes()), f"{turn} start: the driver lost the desktop")
-                vm.shot("driver")
-                guest.command("sync")
+                driven(vm.guest, vm.log, lambda: vm.shot("driver"), turn)
                 vm.finish()
-            print(f"PASS {turn} start: the desktop is on the driver from the stick", flush=True)
     finally:
         image.unlink(missing_ok=True)
 
