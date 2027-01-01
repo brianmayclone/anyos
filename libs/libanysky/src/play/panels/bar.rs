@@ -1,6 +1,7 @@
 //! Numbers above, the stock at the left and what to do next.
 
 use super::*;
+use crate::view::meters::{self, Meter};
 
 /// From the right to the left.
 const SWITCHES: [(&str, Act); 15] = [
@@ -40,40 +41,43 @@ impl Draw<'_> {
         }
         let (tons, most) = w.weight();
         let sum = |power: bool| w.nets.iter().filter(|n| n.power == power).fold((0, 0), |a, n| (a.0 + n.supply, a.1 + n.demand));
-        let (load, unit) = if orbit { ("Wärme", "kW") } else { ("Last", "t") };
-        let dials: Vec<(&str, i32, i32, String)> = [("Dampf", sum(false), "kW"), ("Strom", sum(true), "kW"), (load, (most, tons), unit)]
+        let (load, name, unit) = if orbit { (Meter::Heat, "Wärme", "kW") } else { (Meter::Load, "Last", "t") };
+        let dials: Vec<(Meter, &str, i32, i32, String)> = [(Meter::Steam, "Dampf", sum(false), "kW"), (Meter::Power, "Strom", sum(true), "kW"), (load, name, (most, tons), unit)]
             .into_iter()
-            .filter(|(_, (supply, demand), _)| *supply > 0 || *demand > 0)
-            .map(|(name, (supply, demand), unit)| (name, supply, demand, say!("{} / {} {}", demand, supply, unit)))
+            .filter(|(_, _, (supply, demand), _)| *supply > 0 || *demand > 0)
+            .map(|(meter, name, (supply, demand), unit)| (meter, name, supply, demand, say!("{} / {} {}", demand, supply, unit)))
             .collect();
-        let r = 16.0 * k;
         let wide = |d: &Self, name: &str, value: &str| d.l.width(Font::Small, name).max(d.l.width(Font::Text, value));
-        // Where there is no room for the numbers the dials stand alone.
+        // Where there is little room the instruments lose what is mounted beside
+        // them, then their numbers.
         let words: f32 = pairs.iter().map(|p| wide(self, p.0, &p.1).max(p.3 * k) + 16.0 * k).sum();
-        let all: f32 = words + dials.iter().map(|d| 2.4 * r + wide(self, d.0, &d.3) + 16.0 * k).sum::<f32>();
+        let (whole, case) = (meters::SIZE[0] * k, 2.0 * meters::CASE * k);
+        let all = |one: f32| words + dials.iter().map(|d| one + 6.0 * k + wide(self, d.1, &d.4) + 16.0 * k).sum::<f32>();
         let room = self.width() - 20.0 * k - if narrow { 0.0 } else { self.switches() };
+        let (alone, told) = (all(whole) > room, all(case) <= room);
+        let one = if alone { case } else { whole };
         for (name, value, c, least) in &pairs {
             self.text(Font::Small, x, y1, PALE, name);
             self.text(Font::Text, x, y2, *c, value);
             x += wide(self, name, value).max(least * k) + 16.0 * k;
         }
-        for (name, supply, demand, text) in &dials {
+        for (meter, name, supply, demand, text) in &dials {
             let short = demand > supply;
-            self.p.gauge([x + r, 22.0 * k], r, *demand as f32 / (*supply).max(1) as f32 * 0.8, short);
-            let dial_width = if all <= room { 2.4 * r + wide(self, name, text) } else { 2.0 * r };
-            if *name == "Strom" && self.hot(Area::new(x, 4.0 * k, dial_width, 2.2 * r)) {
+            self.p.meter(*meter, [x + one / 2.0, 22.0 * k], k, *demand as f32 / (*supply).max(1) as f32 * meters::FULL, short, alone, self.s.clock);
+            let dial_width = if told { one + 6.0 * k + wide(self, name, text) } else { one };
+            if *name == "Strom" && self.hot(Area::new(x, 2.0 * k, dial_width, case)) {
                 let loss: i32 = w.nets.iter().filter(|net| net.power).map(|net| net.loss).sum();
                 self.late = Some((x.min(self.width() - 340.0 * k), h + 4.0 * k, say!("Strom {} · Netzverluste {} kW", text, loss)));
             }
-            if all <= room {
-                self.text(Font::Small, x + 2.4 * r, y1, PALE, name);
-                self.text(Font::Text, x + 2.4 * r, y2, if short { RED } else { INK }, text);
-                x += 2.4 * r + wide(self, name, text) + 16.0 * k;
+            if told {
+                self.text(Font::Small, x + one + 6.0 * k, y1, PALE, name);
+                self.text(Font::Text, x + one + 6.0 * k, y2, if short { RED } else { INK }, text);
+                x += dial_width + 16.0 * k;
             } else {
-                if *name != "Strom" && self.hot(Area::new(x, 4.0 * k, 2.0 * r, 2.2 * r)) {
+                if *name != "Strom" && self.hot(Area::new(x, 2.0 * k, one, case)) {
                     self.late = Some((x.min(self.width() - 180.0 * k), h + 4.0 * k, say!("{}: {}", name, text)));
                 }
-                x += 2.0 * r + 8.0 * k;
+                x += one + 6.0 * k;
             }
         }
 

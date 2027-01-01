@@ -19,15 +19,19 @@ pub enum Part {
     /// Nine pieces each, the corners keep their size.
     Frame, Thin, Name, Button, Hot, On, Slot, SlotHot, SlotOn,
     Tube, Dial, Gear, Small, Screw, Amber, Green, Lever, Knob, Drawing, Patina,
+    /// The instruments of `meters.rs` and the glass in front of them.
+    Steam, Power, Load, Heat, Pane,
 }
 
 /// Place on the page and size, for letters of size 1, and how large the
 /// corners are of those that are stretched.
-const PLACES: [([u16; 4], u16); 20] = [
+const PLACES: [([u16; 4], u16); 25] = [
     ([0, 0, 96, 96], 34), ([98, 0, 48, 48], 14), ([98, 50, 64, 26], 20), ([164, 0, 36, 28], 11), ([202, 0, 36, 28], 11), ([240, 0, 36, 28], 11),
     ([164, 30, 40, 40], 13), ([206, 30, 40, 40], 13), ([248, 30, 40, 40], 13),
     ([28, 158, 160, 64], 0), ([258, 72, 40, 40], 0), ([0, 98, 56, 56], 0), ([58, 98, 38, 38], 0), ([98, 98, 11, 11], 0), ([111, 98, 14, 14], 0), ([127, 98, 14, 14], 0),
     ([98, 114, 40, 30], 0), ([140, 114, 40, 40], 0), ([200, 114, 110, 110], 0), ([0, 158, 24, 96], 0),
+    // Beside the photograph of `bench.rs` at every size of the letters.
+    ([208, 226, 54, 46], 0), ([262, 226, 54, 46], 0), ([231, 273, 54, 46], 0), ([285, 273, 54, 46], 0), ([311, 0, 30, 30], 0),
 ];
 
 impl Part {
@@ -196,6 +200,7 @@ pub fn page(scale: f32) -> Vec<u8> {
         }
     }
     vessel::paint(Tube.place(scale).map(|v| v as usize), &mut put);
+    super::meters::paint(scale, &mut put);
     drawing(scale, &mut put);
     super::bench::picture(&mut put);
     out

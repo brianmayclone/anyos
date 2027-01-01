@@ -139,6 +139,7 @@ pub struct Painter {
     dots: u32,
     picture: u32,
     plate_page: u32,
+    chart_page: Option<u32>,
     icons: Vec<u8>,
     signs_page: u32,
     clouds_page: Option<u32>,
@@ -238,6 +239,7 @@ impl Painter {
             puff: gl.program(SPRITE_VS, PUFF_FS, SPRITE),
             dots: gl.program(SPRITE_VS, PICTURE_FS, SPRITE),
             picture: gl.program(PLATE_VS, PICTURE_FS, PLATE),
+            chart_page: None,
             plate_page: gl.texture(None, plates::ATLAS, &plates::atlas(&mut letters, &icons), false),
             icons,
             signs_page: gl.texture(None, [signs; 2], &letters::signs(), true),
@@ -778,7 +780,16 @@ impl Painter {
             gl.state(Blend::Over, false, false, false);
             gl.bind(0, self.plate_page);
         }
-        gl.draw(self.picture, id, (first/FLAT) as i32, ((front.v.len()-first) / FLAT) as i32);
+        let mut first = first / FLAT;
+        if let Some(chart) = &front.chart {
+            gl.draw(self.picture, id, first as i32, (chart.start - first) as i32);
+            let page = *self.chart_page.get_or_insert_with(|| super::chart::upload(gl));
+            gl.bind(0, page);
+            gl.draw(self.picture, id, chart.start as i32, chart.len() as i32);
+            gl.bind(0, self.plate_page);
+            first = chart.end;
+        }
+        gl.draw(self.picture, id, first as i32, (front.v.len() / FLAT - first) as i32);
     }
 
     fn goods_on_belts(&self, world: &World, looker: &Looker, s: &mut Shape, signals: &mut Sprites, face: Face, signs: bool) {

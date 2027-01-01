@@ -1,9 +1,10 @@
 //! The map of all isles and the way to the stars.
 
 use super::*;
+use crate::view::chart::Chart;
 
 pub(super) const TABS: [(&str, Window); 3] = [("Inseln", Window::Isles), ("Luftschiffe", Window::Ships), ("Raumfahrt", Window::Space)];
-const DIM: Color = [0.48, 0.43, 0.36, 1.0];
+const MUTED: Color = [0.81, 0.77, 0.65, 1.0];
 
 impl Draw<'_> {
     pub(super) fn isles(&mut self) {
@@ -12,55 +13,59 @@ impl Draw<'_> {
         let a = self.window(720.0, 424.0, "Karte der Inseln", "");
         self.tabs(a, &TABS);
         let map = Area::new(a.x, a.y + 34.0 * k, a.w - 262.0 * k, a.h - 38.0 * k);
-        self.p.fill(map, [0.03, 0.07, 0.08, 0.75]);
-        self.p.frame(map, false);
-        // Hundreds of metres around the middle of all places.
-        let (mx, my) = (map.x + map.w / 2.0, map.y + map.h / 2.0);
-        let step = ((map.w - 100.0 * k) / 124.0).min((map.h - 70.0 * k) / 100.0);
-        let spot = |s: Site| [mx + (s.place().at[0] + 2) as f32 * step, my + (s.place().at[1] + 9) as f32 * step];
-        for r in [30.0, 60.0] {
-            let [x, y] = spot(Site::Home);
-            for i in 0..36 {
-                let at = |i: i32| { let t = i as f32 * core::f32::consts::TAU / 72.0; [x + cos(t) * r * step, y + sin(t) * r * step] };
-                let (from, to) = (at(i * 2), at(i * 2 + 1));
-                if [from, to].iter().all(|p| map.inner(6.0 * k).has(*p)) {
-                    self.p.line(from, to, k, [0.25, 0.85, 0.58, 0.25]);
-                }
-            }
-        }
+        let chart = Chart::new(map, k);
+        chart.draw(self.p, w);
+        let spot = |site| chart.spot(site);
         for s in w.ships.iter().flatten() {
             let [from, to] = s.ends.map(|e| spot(w.site_of(e)));
-            self.p.line(from, to, 1.5 * k, [0.80, 0.60, 0.30, 0.45]);
+            self.p.line([from[0] + k, from[1] + k], [to[0] + k, to[1] + k], 2.0 * k, [0.21, 0.12, 0.06, 0.35]);
+            self.p.line(from, to, 1.8 * k, [0.34, 0.22, 0.12, 1.0]);
+            self.p.line(from, to, 0.65 * k, [0.79, 0.60, 0.35, 1.0]);
         }
         for s in w.ships.iter().flatten().filter(|s| !s.new) {
             let t = if s.stands { 1.0 } else { s.way(w.now) };
             let (to, from) = (spot(w.site_of(s.ends[usize::from(s.at)])), spot(w.site_of(s.ends[usize::from(1 - s.at)])));
-            self.p.dot([mix(from[0], to[0], t), mix(from[1], to[1], t)], 4.0 * k, GOLD);
+            let [x, y] = [mix(from[0], to[0], t), mix(from[1], to[1], t)];
+            self.p.part(Part::Amber, Area::new(x - 4.0 * k, y - 4.0 * k, 8.0 * k, 8.0 * k), 1.0);
         }
         for site in sites::ALL.into_iter().filter(|s| w.sighted(*s)) {
             let [x, y] = spot(site);
             let there = w.isle_at(site);
             let known = site.place().needs.is_none_or(|t| w.knows(t));
-            let c = if there.is_some() { GREEN } else if known { GOLD } else { DIM };
+            let c = if there.is_some() { GREEN } else if known { GOLD } else { MUTED };
             if let Some((since, until)) = w.settling[site as usize] {
                 let t = (w.now - since) as f32 / (until - since).max(1) as f32;
                 let home = spot(Site::Home);
-                self.p.line(home, [x, y], k, [0.95, 0.76, 0.34, 0.4]);
-                self.p.dot([mix(home[0], x, t), mix(home[1], y, t)], 5.0 * k, INK);
+                self.p.line(home, [x, y], k, [0.46, 0.26, 0.10, 0.75]);
+                let party = [mix(home[0], x, t), mix(home[1], y, t)];
+                self.p.dot(party, 4.7 * k, [0.29, 0.18, 0.09, 1.0]);
+                self.p.dot(party, 3.4 * k, INK);
             }
-            let wide = self.l.width(Font::Small, site.place().name);
-            let area = Area::new(x - wide.max(34.0 * k) / 2.0 - 3.0 * k, y - 16.0 * k, wide.max(34.0 * k) + 6.0 * k, 44.0 * k);
+            let name = site.place().name;
+            let wide = self.l.width(Font::Small, name);
+            let margin = map.x + 9.0 * k;
+            let left = (x - wide / 2.0).clamp(margin, (map.x + map.w - wide - 9.0 * k).max(margin));
+            let body = chart.target(site, k);
+            let top = y + 8.0 * k;
+            let hit_left = (left - 3.0 * k).min(body.x);
+            let hit_right = (left + wide + 3.0 * k).max(body.x + body.w);
+            let bottom = (top + self.high(Font::Small) + 3.0 * k).max(body.y + body.h);
+            let area = Area::new(hit_left, body.y, hit_right - hit_left, bottom - body.y);
             let chosen = self.s.place == site;
+            if site == Site::Orbit {
+                chart.dock(self.p);
+            }
+            if site == Site::Home || there == Some(w.here) {
+                let side = if there == Some(w.here) { 32.0 } else { 23.0 } * k;
+                self.p.part(Part::Small, Area::new(x - side / 2.0, y - side / 2.0, side, side), 0.91);
+            }
             if chosen || self.hot(area) {
-                self.p.dot([x, y], 17.0 * k, [0.98, 0.76, 0.34, if chosen { 0.30 } else { 0.16 }]);
+                // The bright brass collar follows the selection, independently of the gear at our port.
+                self.p.dot([x, y], 8.0 * k, [0.30, 0.18, 0.07, 1.0]);
+                self.p.dot([x, y], 7.2 * k, if chosen { GOLD } else { PALE });
             }
-            self.p.piece(if there.is_some() { Part::Green } else { Part::Amber }, [x, y], if known { 1.0 } else { 0.35 });
-            if there == Some(w.here) {
-                self.p.piece(Part::Small, [x, y - 1.0 * k], 0.8);
-                self.p.piece(Part::Green, [x, y], 1.0);
-            }
-            let left = (x - wide / 2.0).clamp(map.x + 6.0 * k, map.x + map.w - wide - 6.0 * k);
-            self.text(Font::Small, left, y + 13.0 * k, c, site.place().name);
+            self.p.piece(if there.is_some() { Part::Green } else { Part::Amber }, [x, y], if known { 1.0 } else { 0.58 });
+            self.p.chart_label(self.l, [left, top], wide, c, name);
             self.spots.push((area, Act::Place(site)));
         }
         self.place(Area::new(map.x + map.w + 14.0 * k, map.y, 248.0 * k, map.h));

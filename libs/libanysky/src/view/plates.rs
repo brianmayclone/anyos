@@ -24,14 +24,16 @@ pub const RED: Color = [1.0, 0.45, 0.32, 1.0];
 /// Position 2, part of the picture 2, colour 4.
 pub const FLAT: usize = 8;
 
-/// Number of the page that `reader_type` makes.
-pub(super) const TYPE: u8 = 3;
+/// Unscaled UVs into a separately bound texture (printed type or the sea chart).
+pub(super) const FULL_PAGE: u8 = 3;
 
 pub struct Plates {
     pub(crate) paper_hits: Vec<(usize,Area)>,
     pub(crate) reader: Option<super::reader::Reader>,
     /// Names on the newspaper machine.
     pub(crate) marks: super::reader::Marks,
+    /// Vertex range printed from the sea chart texture.
+    pub(super) chart: Option<core::ops::Range<usize>>,
     pub v: Vec<f32>,
     pub size: [f32; 2],
     pub scale: f32,
@@ -65,7 +67,7 @@ impl Area {
 
 impl Plates {
     pub fn new(size: [f32; 2], scale: f32) -> Plates {
-        Plates { paper_hits:Vec::new(), reader: None, marks: Default::default(), v: Vec::new(), size, scale }
+        Plates { chart: None, paper_hits:Vec::new(), reader: None, marks: Default::default(), v: Vec::new(), size, scale }
     }
     pub(super) fn corners(&mut self, page: u8, p: [([f32; 2], [f32; 2], Color); 6]) {
         // Upper half: type on the left, brasswork on the right. The
@@ -73,12 +75,11 @@ impl Plates {
         let [du, dv, su] = match page {
             0 => [0.0, 0.0, 0.5],
             1 => [0.0, 0.5, 1.0],
-            // The type case of the newspaper, a page of its own.
-            TYPE => [0.0, 0.0, 1.0],
+            FULL_PAGE => [0.0, 0.0, 1.0],
             _ => [0.5, 0.0, 0.5],
         };
         for ([x, y], [u, v], c) in p {
-            self.v.extend_from_slice(&[x / self.size[0] * 2.0 - 1.0, 1.0 - y / self.size[1] * 2.0, du + u * su, dv + v * if page == TYPE { 1.0 } else { 0.5 }, c[0], c[1], c[2], c[3]]);
+            self.v.extend_from_slice(&[x / self.size[0] * 2.0 - 1.0, 1.0 - y / self.size[1] * 2.0, du + u * su, dv + v * if page == FULL_PAGE { 1.0 } else { 0.5 }, c[0], c[1], c[2], c[3]]);
         }
     }
     pub(super) fn sheet(&mut self, page: u8, a: Area, uv: [f32; 4], top: Color, low: Color) {
@@ -87,7 +88,7 @@ impl Plates {
     }
     /// A piece of the type case, upright or turned over.
     pub fn press(&mut self, a: Area, uv: [f32; 4], c: Color) {
-        self.sheet(TYPE, a, uv, c, c);
+        self.sheet(FULL_PAGE, a, uv, c, c);
     }
     /// A line set from the type case, `k` pixels for a point. Returns its width.
     pub fn set(&mut self, l: &Letters, face: Face, [x, y]: [f32; 2], k: f32, c: Color, text: &str) -> f32 {

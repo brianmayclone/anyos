@@ -170,7 +170,7 @@ fn lamp(s: &mut Shape) {
 // A fixed-size photograph in the gap between the knob and the drawing on
 // the dress page, even at the largest letter scale (3). Draw the working
 // parts separately so changing a plan costs no texture upload.
-const PHOTO: [usize; 4] = [80, 590, 440, 382];
+const PHOTO: [usize; 4] = [80, 640, 440, 382];
 const FILL: f32 = 0.97;
 
 pub(super) fn picture(put: &mut dyn FnMut(usize, usize, [f32; 4])) {

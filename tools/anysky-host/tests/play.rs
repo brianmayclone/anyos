@@ -279,6 +279,26 @@ fn brass_letters_and_icons_share_one_draw_even_after_resizing() {
 }
 
 #[test]
+fn instruments_have_a_place_of_their_own_at_every_size() {
+    use libanysky::view::dress::{Part::*, PAGE};
+    // The photograph of `view/bench.rs` keeps its size.
+    let photo = [80.0, 640.0, 520.0, 1022.0];
+    for quarter in 4..=12 {
+        let scale = quarter as f32 / 4.0;
+        let parts = [Frame, Thin, Name, Button, Hot, On, Slot, SlotHot, SlotOn, Tube, Dial, Gear, Small, Screw, Amber, Green, Lever, Knob, Drawing, Patina, Steam, Power, Load, Heat, Pane];
+        let mut places = vec![photo];
+        for part in parts {
+            let a = part.place(scale);
+            assert!(a[2] <= PAGE as f32 && a[3] <= PAGE as f32, "{part:?} at {scale}");
+            for b in &places {
+                assert!(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], "{part:?} at {scale} covers {b:?}");
+            }
+            places.push(a);
+        }
+    }
+}
+
+#[test]
 fn a_named_machine_can_be_built_again_from_the_book() {
     use libanysky::play::act::WORKSHOP;
     use libanysky::rules::goods;

@@ -3,7 +3,6 @@
 //! painted once, what moves is drawn behind them in every picture.
 
 use super::dress::Part;
-use super::letters::DOT;
 use super::plates::{Area, Color, Plates};
 use crate::math::*;
 
@@ -25,7 +24,7 @@ const IRON: V3 = [0.24, 0.23, 0.23];
 const VERDIGRIS: V3 = [0.20, 0.42, 0.35];
 
 /// Metal in the light of a workshop: bright from above, a warm reflection from below.
-fn metal(n: V3, color: V3, dirt: f32) -> [f32; 4] {
+pub(super) fn metal(n: V3, color: V3, dirt: f32) -> [f32; 4] {
     let n = normalize(n);
     let sun = normalize([-0.40, -0.70, 0.60]);
     let shine = dot(n, normalize(add(sun, [0.0, 0.0, 1.0]))).max(0.0);
@@ -138,7 +137,7 @@ fn glass(p: [f32; 2]) -> [f32; 4] {
 }
 
 /// Colour `b` in front of `a`, neither multiplied by its cover.
-fn over(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub(super) fn over(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let cover = b[3] + a[3] * (1.0 - b[3]);
     if cover < 1e-4 {
         return [0.0; 4];
@@ -198,7 +197,7 @@ impl Plates {
             self.fade(area(x, top, step, FLOOR - top), [0.20, 0.66, 0.27, 1.0], [0.05, 0.36, 0.13, 1.0]);
             self.fade(area(x, top - 0.5, step, 1.6), [0.72, 1.0, 0.62, 0.85], [0.35, 0.90, 0.40, 0.25]);
         }
-        let mut soft = |x: f32, y: f32, r: [f32; 2], c: Color| self.soft(area(x - r[0], y - r[1], 2.0 * r[0], 2.0 * r[1]), c);
+        let mut soft = |x: f32, y: f32, r: [f32; 2], c: Color| self.spot(area(x - r[0], y - r[1], 2.0 * r[0], 2.0 * r[1]), c);
         // Light of the bulbs in the brew, and of the burner between them.
         for (i, x) in BULBS.into_iter().enumerate() {
             let g = glow(i, time);
@@ -239,11 +238,6 @@ impl Plates {
             }
         }
         self.part(Part::Tube, Area::new(from[0], from[1], wide, SIZE[1] * k), 1.0);
-    }
-    /// A spot of light without a border.
-    fn soft(&mut self, a: Area, c: Color) {
-        // `sheet` counts from the page of letters, half as wide as the whole one.
-        self.sheet(0, a, DOT.map(|v| v * 2.0), c, c);
     }
 }
 
