@@ -6,7 +6,7 @@ The [mixed desktop run](everyday-80.md) keeps one personal installation across a
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**749 app and platform combinations** · 241 Linux · 121 Windows · 335 Android · 52 macOS
+**750 app and platform combinations** · 241 Linux · 122 Windows · 335 Android · 52 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -575,6 +575,7 @@ In separate fresh anyOS 0.6.8685 VMs, German x64 Office [installed from local me
 | [WinMerge 2.16.60.2](https://github.com/brianmayclone/anyos/issues/761) | Windows · WXE | ? | ✓ | Portable program. Compared two text files, went to the next difference, copied it to the other side, saved and closed. Some lines and labels of the window have the wrong color. With the [list header fix](wxe/portable-apps.md#winmerge-folder-comparison), two folder comparisons showed the differing file and closed normally ([#2560](https://github.com/brianmayclone/anyos/issues/2560)). Picture comparison remains untested. |
 | [X-Plane 12 demo](https://github.com/brianmayclone/anyos/issues/1461) | Windows · WXE | ✓ | ✓ | Reached the SR22 cockpit and opened settings. Ten readings averaged 11 FPS at 1600 × 900 on a guest with [additional Vulkan drivers](https://github.com/brianmayclone/anyos/issues/1514) and an RTX 5090 host. Audio failed to initialize. A full flight remains unverified. |
 | [Xonotic 0.8.6](https://github.com/brianmayclone/anyos/issues/1453) | Windows · WXE | ? | ✓ | Joined an [offline match](../assets/screenshots/anyos-xonotic-wxe.png), moved and fired with stereo output. On [software VirGL](wxe/everyday-apps.md#xonotic-086-on-software-virgl) the extracted game ran on Warfare and both shots matched the recorded audio. [Keyboard turning](wxe/everyday-apps.md#xonotic-click-and-keyboard-controls) worked. WXE `50e0903ac086` showed no sustained mouse turn. The later raw input change needs a game retest. |
+| [x64dbg 2026.05.27](https://github.com/brianmayclone/anyos/issues/3113) | Windows · WXE | ? | ? | Portable program, 64 bit. With the [loader fix](../tests/compat/windows_own_dbghelp.c) it opened its main window and the release notes, with the `dbghelp.dll` it brings along. Debugging is open: it reported an error for the one program given on the command line. The 32-bit version is untested. |
 
 ## Android apps
 
