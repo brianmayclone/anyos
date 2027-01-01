@@ -281,7 +281,8 @@ pub struct Renderer {
     /// The eye is below the surface of water.
     pub under: bool,
     /// Height of that surface, and the part of the sky that shines in.
-    pub above: [f32; 2],
+    above: [f32; 2],
+    dived: u32,
     /// The eye is in lava.
     pub molten: bool,
     /// Shooting stars cross the night.
@@ -500,6 +501,17 @@ impl Renderer {
     /// Whether waves lift the water. Without a graphics card it stays level.
     pub fn shows_waves(&self) -> bool {
         self.post.is_some()
+    }
+
+    /// What is above an eye below water, see `World::daylight_below`.
+    pub fn submerge(&mut self, below: Option<[f32; 2]>, now: u32) {
+        let passed = now.wrapping_sub(core::mem::replace(&mut self.dived, now)).min(1000) as f32 * 0.001;
+        if let Some([height, open]) = below {
+            // Light comes and goes within a second at the edge of a roof.
+            let most = if self.under { passed * 1.2 } else { 1.0 };
+            self.above = [height, self.above[1] + (open - self.above[1]).clamp(-most, most)];
+        }
+        self.under = below.is_some();
     }
 
     /// Whether distant mountains cast shadows by the horizons in the meshes.
