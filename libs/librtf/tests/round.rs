@@ -240,6 +240,12 @@ fn text_files_keep_their_form() {
     assert_eq!(read(b"a\0b"), None);
     let mixed = Plain { text: "ł".into(), encoding: Western, windows_lines: false };
     assert_eq!(write(&mixed), "ł".as_bytes());
+    // Also the bytes that Windows-1252 has no letters for
+    let all: Vec<u8> = (1..=255).filter(|b| *b != b'\r').collect();
+    assert_eq!(write(&read(&all).unwrap()), all);
+    for damaged in [&b"\xef\xbb\xbfa\xff"[..], b"\xff\xfea\0b", b"\xff\xfe\0\xd8a\0", b"\xfe\xff\xdc\0"] {
+        assert_eq!(read(damaged), None);
+    }
 }
 
 #[test]
