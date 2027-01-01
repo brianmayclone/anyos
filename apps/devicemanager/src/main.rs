@@ -644,6 +644,10 @@ fn main() {
         let (s, retry) = (state.clone(), state.borrow().retry);
         retry.on_click(move |_| stayed::retry(&s));
         install::connect(&state);
+        let mut words = line.split_ascii_whitespace().skip_while(|word| *word != "--device");
+        if let Some(key) = words.nth(1) {
+            state.borrow_mut().show(key);
+        }
         let file = line.trim_matches('"');
         if file.starts_with('/') && file.to_ascii_lowercase().ends_with(".inf") {
             install::open(&state, file);
