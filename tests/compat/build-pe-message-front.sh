@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-message-front.sh OUT32 OUT64 [MB_TASKMODAL|MB_SYSTEMMODAL|MB_TOPMOST|MB_DEFBUTTON2]
+# build-pe-message-front.sh OUT32 OUT64 [MB_TASKMODAL|MB_SYSTEMMODAL|MB_TOPMOST|MB_DEFBUTTON2|owned]
 set -euo pipefail
 mode=${3:-MB_TASKMODAL}
 case "$mode" in
     MB_TASKMODAL|MB_SYSTEMMODAL|MB_TOPMOST) ;;
     MB_DEFBUTTON2) mode='(MB_TASKMODAL|MB_DEFBUTTON2)' ;;
+    owned) mode='(MB_YESNOCANCEL|MB_DEFBUTTON2)' ;;
     *) echo "Invalid message box mode" >&2; exit 2 ;;
 esac
 tmp=$(mktemp -d)
