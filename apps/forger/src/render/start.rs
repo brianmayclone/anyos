@@ -32,7 +32,7 @@ impl Renderer {
             // Without a real card the many looks into the relief take too long.
             let strong = layered && !cfg!(target_os = "none") && !gl::has_extension("FORGER_drawn_by_processor");
             let fs = if strong { super::material::rich(&fs).unwrap_or(fs) } else { fs };
-            let clouded = |fs: String| if mighty { super::splendour::below_clouds(&fs) } else { fs };
+            let clouded = |fs: String| if mighty { super::splendour::below_clouds(&super::splendour::soft_edges(&fs)) } else { fs };
             if traced::available() {
                 if let Some(fs) = traced::shader(&fs) {
                     block_program = compile_program(&vs, &clouded(fs));

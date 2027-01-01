@@ -340,6 +340,14 @@ impl Renderer {
         let clouded = self.splendour.is_some_and(|own| own.has(super::splendour::CLOUDS));
         self.drifting = [frame.day, sun.veil, if clouded { 0.72 * sun.visible_opacity * smoothstep(0.1, 0.35, sun.elevation) } else { 0.0 }];
         self.drift(self.block_program);
+        if let Some(own) = self.splendour {
+            // How wide the edge gets for every block between shadow and caster,
+            // in the measures of the map.
+            let m = &frame.light_mvp;
+            let along = |k: usize| crate::math::length([m[k], m[k + 4], m[k + 8]]);
+            let soft = if own.has(super::splendour::CONTACT) { 0.013 * along(0) / along(2).max(0.000001) } else { 0.0 };
+            gl::uniform1f(gl::get_uniform_location(self.block_program, "uSoft"), soft);
+        }
         let rich = self.post.is_some().then(|| self.set_rich_light(sun, eye, now));
         let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {
             eye,

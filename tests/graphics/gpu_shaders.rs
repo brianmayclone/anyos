@@ -119,6 +119,8 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     }
     let small = splendour::small_shadows(rich::FS_OCCLUSION);
     assert!(small.contains("uniform vec4 uToSun;") && small.contains("open *= 1.0 - 0.62 * closely"));
+    let soft = splendour::soft_edges(&full);
+    assert!(soft.contains("uniform float uSoft;") && soft.contains("turn *= penumbra;"));
     let sheer = splendour::sheer(rich::FS_SPRAYS);
     assert!(sheer.contains("uniform float uSheer;") && sheer.contains("uSunLight * through"));
     let hot = splendour::hot_air(rich::FS_PICTURE);

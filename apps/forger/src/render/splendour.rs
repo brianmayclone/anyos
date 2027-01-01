@@ -17,7 +17,7 @@ pub const SHEER: u32 = 32;
 pub const ALL: [(u32, &str, &str); 6] = [
     (SHAFTS, "Sunbeams", "Light falls through leaves, windows and dust"),
     (CLOUDS, "Shadows of clouds", "They wander over the land below the clouds"),
-    (CONTACT, "Fine shadows", "Right below feet, stones and blades"),
+    (CONTACT, "Fine shadows", "Dark right below things, soft further away"),
     (HEAT, "Hot air", "Trembles over sand in the sun"),
     (BLOWN, "Carried by the wind", "Leaves, sand, embers and dust in the light"),
     (SHEER, "Glowing leaves", "The sun shines through them from behind"),
@@ -100,6 +100,25 @@ pub fn sheer(sprays: &str) -> String {
     rgb += pigment * vSurface.x * vec3(1.25, 1.12, 0.30) * uSunLight * through * 1.5;
     vec3 bumped = n;",
     )
+}
+
+/// Shadows of the land are sharp where they begin and get softer the further
+/// away the thing is that casts them, as the sun is a disc and no point.
+pub fn soft_edges(land: &str) -> String {
+    let turn = "        vec2 turn = vec2(cos(angle), sin(angle)) * uShadowTexelSize;\n";
+    let wide = "        float penumbra = 1.0;
+        if (uSoft > 0.0) {
+            vec2 seek = turn * 5.0;
+            vec2 aside = vec2(-seek.y, seek.x);
+            vec4 over = vec4(texture2D(uShadowMap, vShadow.xy + seek).r, texture2D(uShadowMap, vShadow.xy - seek).r, texture2D(uShadowMap, vShadow.xy + aside * 0.5).r, texture2D(uShadowMap, vShadow.xy - aside * 0.5).r);
+            vec4 hides = step(over, vec4(depth - 6.0 * uShadowTexelSize.x));
+            float many = dot(hides, vec4(1.0));
+            if (many > 0.5) penumbra = clamp((depth - dot(over, hides) / many) * uSoft / uShadowTexelSize.x, 1.0, 5.0);
+            turn *= penumbra;
+            depth -= uShadowTexelSize.x * 0.8 * (penumbra - 1.0) / max(abs(facing), 0.3);
+        }
+";
+    land.replace("uniform sampler2D uShadowMap;", "uniform sampler2D uShadowMap;\nuniform float uSoft;").replace(turn, &alloc::format!("{turn}{wide}"))
 }
 
 /// Shadow right below things, where the map of the sun is too coarse: walk a
