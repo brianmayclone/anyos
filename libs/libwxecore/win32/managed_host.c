@@ -13,10 +13,50 @@ API uintptr_t GetStdHandle(unsigned);
 API int WriteFile(uintptr_t, const char *, unsigned, unsigned *, void *);
 API __declspec(noreturn) void ExitProcess(unsigned);
 
+API unsigned GetModuleFileNameW(uintptr_t, uint16_t *, unsigned);
+API uintptr_t CreateFileW(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, uintptr_t);
+API int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
+
+// A program with windows has nobody who reads its error output.
+static int has_windows(const uint16_t *program) {
+    static unsigned char head[4096];
+    unsigned got = 0;
+    ReadFile(CreateFileW(program, 0x80000000, 7, 0, 3, 0, 0), head, sizeof head, &got, 0);
+    const unsigned pe = got < 64 ? got : *(unsigned *)(head + 60);
+    return pe < sizeof head - 96 && pe + 96 <= got && head[pe + 92] == 2;
+}
+
+static unsigned append(uint16_t *out, unsigned at, const uint16_t *text) {
+    while (*text) out[at++] = *text++;
+    out[at] = 0;
+    return at;
+}
+
+// As in Windows, offer the page of the missing runtime.
+static void tell(unsigned status) {
+    static uint16_t program[32768], text[33024];
+    const unsigned length = GetModuleFileNameW(0, program, 32768);
+    if (!length || length >= 32768 || !has_windows(program)) return;
+    const uint16_t *name = program + length;
+    while (name > program && name[-1] != '\\') --name;
+    int (*box)(uintptr_t, const uint16_t *, const uint16_t *, unsigned) =
+        GetProcAddress(LoadLibraryA("C:\\Windows\\System32\\user32.dll"), "MessageBoxW");
+    if (!box) return;
+    const int missing = status == 126;
+    append(text, append(text, 0, name), missing
+        ? L" needs Microsoft .NET Framework 4.8, which is not installed.\n\nOpen the download page?"
+        : L" could not be started, because the runtime for .NET programs failed.");
+    if (box(0, text, name, missing ? 0x24 : 0x10) != 6 || !missing) return;
+    uintptr_t (*open)(uintptr_t, const uint16_t *, const uint16_t *, const uint16_t *, const uint16_t *, int) =
+        GetProcAddress(LoadLibraryA("C:\\Windows\\System32\\shell32.dll"), "ShellExecuteW");
+    if (open) open(0, L"open", L"https://dotnet.microsoft.com/download/dotnet-framework/net48", 0, 0, 1);
+}
+
 static __declspec(noreturn) void failure(const char *message, unsigned status) {
     unsigned length = 0, written;
     while (message[length]) ++length;
     WriteFile(GetStdHandle(-12), message, length, &written, 0);
+    tell(status);
     ExitProcess(status);
 }
 
