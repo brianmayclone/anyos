@@ -37,11 +37,13 @@ geeigneter Anbieter mit Demux, Referenzbildern und sicherer Behandlung
 ausstehender Aufträge. **Keine Hardwarewiedergabe belegt.**
 
 `tests/graphics/video_fallback.py --base <Basis> --output <Protokollordner>`
-verwendet ein Modell nur im privaten Gast-Overlay. Der Test vergleicht
+verwendet ein Modell nur im privaten Gast-Overlay. Bei einer älteren
+UI-Schnittstelle der Basis ergänzt `--anyui <Pfad zu libanyui.so>` die zum
+Client passende Bibliothek im Overlay. Der Test vergleicht
 Zeitstempel und Pixelprüfwerte nach dem Wechsel mit dem installierten
-FFmpeg-Modul. Für Surf und den Video Player deckt er die gemeinsame
-Eingabeschnittstelle ab. Die Oberflächen und die Synchronisation mit Ton
-sind nicht Teil dieses Tests.
+FFmpeg-Modul. Er prüft auch den Video Player mit AVC und HEVC. Für Surf
+deckt er die Eingabeschnittstelle ab. Die Browseroberfläche und die
+Synchronisation mit Ton sind nicht Teil dieses Tests.
 
 ## Bauen und installieren
 
