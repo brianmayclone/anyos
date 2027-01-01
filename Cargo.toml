@@ -15,6 +15,7 @@ members = [
   "libs/libinspector",
   "libs/libslides",
   "libs/libdocx",
+  "libs/libpptx",
   "libs/libhtmldoc",
   "libs/librtfdoc",
   "libs/libodt",

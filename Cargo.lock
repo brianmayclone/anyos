@@ -2670,6 +2670,15 @@ name = "libpixel"
 version = "0.1.0"
 
 [[package]]
+name = "libpptx"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
+ "libslides",
+]
+
+[[package]]
 name = "libprep"
 version = "0.1.0"
 dependencies = [
