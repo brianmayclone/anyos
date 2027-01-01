@@ -132,7 +132,7 @@ impl<'a> HevcOrder<'a> {
             return Err("unexpected HEVC slice header");
         }
         let discard = kind >= 16 && b.take(1)? != 0;
-        let (lsb, range, display) = self.parameters.with_records(|_, sps, pps| {
+        let (lsb, range, display, ids) = self.parameters.with_records(|vps, sps, pps| {
             if b.ue(63)? != unit.pps_id || unit.pps_id != u32::from(pps.pps_pic_parameter_set_id) {
                 return Err("changed HEVC picture parameters");
             }
@@ -149,7 +149,16 @@ impl<'a> HevcOrder<'a> {
             } else {
                 b.take(bits)? as i32
             };
-            Ok((lsb, 1i32 << bits, display))
+            Ok((
+                lsb,
+                1i32 << bits,
+                display,
+                [
+                    vps.vps_video_parameter_set_id,
+                    sps.sps_seq_parameter_set_id,
+                    pps.pps_pic_parameter_set_id,
+                ],
+            ))
         })?;
         let poc = if unit.starts_sequence {
             lsb
@@ -165,13 +174,25 @@ impl<'a> HevcOrder<'a> {
         } else {
             self.references
         };
-        let (next, refs) = dpb.plan(
+        let (next, mut refs) = dpb.plan(
             &mut b,
             poc,
             kind,
             self.parameters.dpb().max_dec_pic_buffering_minus1[0],
             unit.suppress_rasl,
         )?;
+        if !unit.suppress_rasl {
+            let seq = self.parameters.sequence();
+            refs.command = Some(super::hevc_refs::Command {
+                kind,
+                ids,
+                extent: ash::vk::Extent2D {
+                    width: seq.coded_width,
+                    height: seq.coded_height,
+                },
+                range: packet.bytes.len() as u64,
+            });
+        }
         if unit.starts_sequence {
             if discard || kind == 21 {
                 self.reset();

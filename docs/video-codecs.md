@@ -324,7 +324,13 @@ RASL-Bilder erhalten keinen Dekodierauftrag.
 Die Zeiger auf die Bildbeschreibungen und HEVC-Strukturen gelten nur
 während des Rückrufs. Die Hosttests prüfen die Zeigerketten und Ebenen.
 Der Gast verwendet eine simulierte Bildansicht ohne Treiberaufruf.
-Die Synchronisation und Ausgabe mehrerer GPU-Bilder fehlen weiterhin.
+`HevcReferences::with_decode_info` baut für ein Bild mit einem Slice die
+Vulkan-Dekodierbeschreibung samt Parametersatznummern, Bildreihenfolge,
+kurzfristigen Referenzen und aufgefüllter Eingabelänge auf. Das Paket
+beginnt bei Pufferposition null. Die Ausgabe braucht ein eigenes Bild.
+Der Gast prüft die Beschreibungen vor und nach einem Sprung mit simulierten
+Handles. Er sendet keine Befehle an eine Karte. Die Synchronisation und
+Ausgabe mehrerer GPU-Bilder fehlen weiterhin.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge

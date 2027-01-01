@@ -4,13 +4,16 @@
 //! preserve delayed display images separately before reusing a slot.
 use super::{Bits, Result};
 mod bindings;
+mod command;
 pub(crate) use bindings::reference;
+pub(super) use command::Command;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Dpb([Option<i32>; 16]);
 
 #[derive(Debug)]
 pub struct HevcReferences {
+    pub(super) command: Option<Command>,
     active: [Option<i32>; 16],
     reconstruction: Option<u8>,
     pub poc: i32,
@@ -34,6 +37,7 @@ impl Dpb {
         skip: bool,
     ) -> Result<(Self, HevcReferences)> {
         let mut refs = HevcReferences {
+            command: None,
             active: [None; 16],
             reconstruction: None,
             poc,

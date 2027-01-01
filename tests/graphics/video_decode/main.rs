@@ -173,7 +173,24 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
                 .get_mut(usize::from(slot))
                 .ok_or("invalid HEVC setup slot")? = Some(plan.poc);
         }
-        seek_order.push(&after_seek, tag, |t| seek_tags.push(t))?;
+        let buffer = vk::Buffer::from_raw(3);
+        let output = vk::ImageView::from_raw(2);
+        let dpb = vk::ImageView::from_raw(1);
+        let valid = plan.with_decode_info(buffer, output, dpb, layers, |info| {
+            info.src_buffer_range == picture.packet.bytes.len() as u64
+                && info.dst_picture_resource.coded_extent == extent
+                && info.reference_slot_count == u32::from(*count)
+                && !info.p_setup_reference_slot.is_null()
+                && !info.p_next.is_null()
+        })?;
+        if !valid {
+            return Err("HEVC Vulkan decode description mismatch");
+        }
+        let seek_plan = seek_order.plan(&after_seek, tag, |t| seek_tags.push(t))?;
+        let described = seek_plan.with_decode_info(buffer, output, dpb, layers, |_| ());
+        if described.is_ok() == after_seek.suppress_rasl {
+            return Err("HEVC unexpected decode after seek");
+        }
         eos_order.push(&after_eos, tag, |t| eos_tags.push(t))?;
         tag += 1;
         suppressed += usize::from(after_seek.suppress_rasl);
@@ -187,6 +204,10 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         name, tag
     );
     println!("VIDEO slot model {} pictures={} decoded=0", name, tag);
+    println!(
+        "VIDEO command model {} pictures={} skipped={} decoded=0",
+        name, tag, suppressed
+    );
     full_order.finish(|t| full_tags.push(t));
     seek_order.finish(|t| seek_tags.push(t));
     eos_order.finish(|t| eos_tags.push(t));
