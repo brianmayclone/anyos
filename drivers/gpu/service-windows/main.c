@@ -232,6 +232,22 @@ static bool open_icd(const char *path, bool early)
 extern unsigned anyos_video_select(const char *name, size_t len);
 extern int anyos_video_clip(PFN_vkGetInstanceProcAddr get, unsigned selector, unsigned vendor, unsigned device);
 
+extern int anyos_d3d11_idr(unsigned selector, unsigned vendor, unsigned device);
+
+static int video_d3d11(const char *args)
+{
+   const char *space = strchr(args, ' ');
+   const char *id = space ? space + 1 : "";
+   const char *hex = "0123456789abcdefABCDEF";
+   if (!space || strlen(id) != 9 || strspn(id, hex) != 4 ||
+       id[4] != ':' || strspn(id + 5, hex) != 4) {
+      puts("D3D11 invalid arguments");
+      return 1;
+   }
+   unsigned selector = anyos_video_select(args, (size_t)(space - args));
+   return anyos_d3d11_idr(selector, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16));
+}
+
 static bool absolute_file(const char *path, const char *suffix)
 {
    const size_t n = strlen(path), ext = strlen(suffix);
@@ -494,6 +510,8 @@ int main(void)
    line += strspn(line, "\" ");
    char *end;
 #ifdef ANYOS_VIDEO_DIAGNOSTIC
+   if (!strncmp(line, "/video-d3d11 ", 13))
+      return video_d3d11(line + 13);
    if (!strcmp(line, "/video-check"))
       return anyos_video_clip(NULL, 0, 0, 0);
    if (!strncmp(line, "/video ", 7))

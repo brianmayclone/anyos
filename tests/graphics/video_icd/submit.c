@@ -5,9 +5,6 @@
 _Static_assert(sizeof(Payload)==24 && __builtin_offsetof(Payload,data)==8 &&
                __builtin_offsetof(Payload,size)==16, "Win64 Rust Payload ABI");
 
-_Static_assert(sizeof(Payload)==24 && __builtin_offsetof(Payload,data)==8 &&
-               __builtin_offsetof(Payload,size)==16, "Win64 Rust payload ABI");
-
 int anyos_dxva_submit_model(const Payload *actual,const Payload *expected,U count) {
     if (!actual || !expected || (count!=3 && count!=4)) return 0;
     for (U i=0;i<count;i++) {

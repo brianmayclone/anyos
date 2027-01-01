@@ -93,9 +93,10 @@ static int configs(const Desc *desc,U avc) {
 }
 
 // Four luma rows and two interleaved chroma rows. Padding is not visible.
-enum ReadCase { MATCH, BAD_Y, BAD_U, BAD_V, BUSY, SHORT_PITCH, NULL_DATA };
+enum ReadCase { MATCH, BAD_Y, BAD_U, BAD_V, BUSY, SHORT_PITCH, NULL_DATA,
+                CROP, CROP_BAD, TRANSIENT, PERMANENT, MAP_ERROR };
 static Obj read_device,context,source,staging;
-static U read_case,steps,unit;
+static U read_case,steps,unit,maps,pauses,flushes;
 static unsigned char padded[6*16],tight[6*8];
 
 static int stage_create(Obj *self,const Texture *t,const void *data,Obj **out) {
@@ -112,14 +113,28 @@ static void stage_copy(Obj *self,Obj *dst,Obj *src) {
     steps=(steps==1 && self==&context && dst==&staging && src==&source) ? 2 : 99;
 }
 
+static void stage_flush(Obj *self) {
+    if (self!=&context || steps!=2 || maps || flushes) steps=99;
+    flushes++;
+}
+
+static void stage_pause(U milliseconds) {
+    if (steps!=3 || milliseconds!=1 || maps!=pauses+1 || pauses>=200) steps=99;
+    else steps=2;
+    pauses++;
+}
+
 static int stage_map(Obj *self,Obj *resource,U sub,U mode,U flags,Mapped *out) {
     if (steps!=2 || self!=&context || resource!=&staging || sub || mode!=1 ||
-        flags!=0x100000 || !out) {
+        flags!=0x100000 || !out || flushes!=(U)(read_case>=CROP) || maps!=pauses) {
         steps=99;
         return -1;
     }
     steps=3;
-    if (read_case==BUSY) return (int)0x887a000a;
+    maps++;
+    if (read_case==BUSY || read_case==PERMANENT || (read_case==TRANSIENT && maps<201))
+        return (int)0x887a000a;
+    if (read_case==MAP_ERROR) return (int)0x887a0005;
     out->data=read_case==NULL_DATA ? 0 : padded;
     out->row_pitch=read_case==SHORT_PITCH ? 4*unit-1 : 16;
     out->depth_pitch=sizeof(padded);
@@ -131,13 +146,43 @@ static void stage_unmap(Obj *self,Obj *resource,U sub) {
 }
 
 static U stage_drop(Obj *self) {
-    steps=(self==&staging && steps==(read_case==BUSY ? 3u : 4u)) ? 5 : 99;
+    int failed=read_case==BUSY || read_case==PERMANENT || read_case==MAP_ERROR;
+    steps=(self==&staging && steps==(failed ? 3u : 4u)) ? 5 : 99;
     return 0;
+}
+
+static int cropped_model(const Desc *desc) {
+    // Top-left 2x2 luma followed by one UV pair from coded row four.
+    static const U indices[]={0,1,4,5,16,17};
+    unsigned char visible[12];
+    for (U i=0;i<6;i++) for (U b=0;b<unit;b++)
+        visible[i*unit+b]=tight[indices[i]*unit+b];
+    // Disturb cropped luma, chroma and row padding independently.
+    padded[2*unit]^=0xff;
+    padded[2*16]^=0xff;
+    padded[4*16+2*unit]^=0xff;
+    padded[15]^=0xff;
+    steps=maps=pauses=flushes=0;
+    if (check_cropped(&read_device,&context,&source,desc,visible,6*unit-1,2,2,stage_pause)
+        || steps || maps || pauses || flushes) return 0;
+    for (read_case=CROP;read_case<=MAP_ERROR;read_case++) {
+        steps=maps=pauses=flushes=0;
+        if (read_case==CROP_BAD) visible[5*unit]^=0x40;
+        int ok=check_cropped(&read_device,&context,&source,desc,visible,6*unit,2,2,stage_pause);
+        if (read_case==CROP_BAD) visible[5*unit]^=0x40;
+        U retries=(read_case==TRANSIENT || read_case==PERMANENT) ? 200 : 0;
+        if (steps!=5 || flushes!=1 || pauses!=retries || maps!=retries+1 ||
+            ok!=(read_case==CROP || read_case==TRANSIENT)) {
+            VALUE("cropped model failed case",read_case);
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static int readback_model(void) {
     static void *dev[6]={[5]=stage_create};
-    static void *ctx[48]={[14]=stage_map,[15]=stage_unmap,[47]=stage_copy};
+    static void *ctx[112]={[14]=stage_map,[15]=stage_unmap,[47]=stage_copy,[111]=stage_flush};
     static void *resource[3]={[2]=stage_drop};
     read_device.vt=dev;
     context.vt=ctx;
@@ -159,15 +204,16 @@ static int readback_model(void) {
                 U col=read_case==BAD_U ? 2 : 3;
                 padded[row*16+col*unit]^=unit==2 ? 64 : 1;
             }
-            steps=0;
+            steps=maps=pauses=flushes=0;
             int ok=check_readback(&read_device,&context,&source,&desc,tight,24*unit);
-            if (steps!=5 || ok!=(read_case==MATCH)) {
+            if (steps!=5 || maps!=1 || pauses || flushes || ok!=(read_case==MATCH)) {
                 VALUE("readback model format",desc.format);
                 VALUE("readback model case",read_case);
                 VALUE("readback model step",steps);
                 return 0;
             }
         }
+        if (!cropped_model(&desc)) return 0;
     }
     return 1;
 }

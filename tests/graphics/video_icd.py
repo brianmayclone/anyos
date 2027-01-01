@@ -147,6 +147,14 @@ def build(work, fixtures):
         (fixtures / f"{name}.picture").write_bytes(hevc_picture_reference(fixtures / f"{name}.mp4"))
     (fixtures / "avc.picture").write_bytes(avc_picture_reference(fixtures / "avc.mp4"))
     for name in ("avc", "hevc", "main10"):
+        # Strip the coded right/bottom padding from the FFmpeg reference.
+        step = 2 if name == "main10" else 1
+        planes = (fixtures / f"{name}.planes").read_bytes()
+        if len(planes) != 128 * 144 * step:
+            raise ValueError("Unexpected coded frame size")
+        tight = b"".join(planes[y*128*step:(y*128+126)*step]
+                         for y in (*range(94), *range(96, 96+47)))
+        (fixtures / f"{name}.tight").write_bytes(tight)
         data, controls = dxva_reference((fixtures / f"{name}.idr").read_bytes())
         (fixtures / f"{name}.dxva").write_bytes(data)
         (fixtures / f"{name}.short").write_bytes(controls)
@@ -178,7 +186,11 @@ opt-level="s"
     obj = work / "submit.obj"
     subprocess.run([*service.compiler(), "-std=c11", "-Os", "-Wall", "-Wextra", "-Werror",
                     "-Wno-unused-function", "-c", HERE / "video_icd/submit.c", "-o", obj], check=True)
-    subprocess.run(["llvm-ar", "rcs", archive, obj], check=True)
+    direct = work / "direct.obj"
+    subprocess.run([*service.compiler(), "-std=c11", "-Os", "-Wall", "-Wextra", "-Werror",
+                    "-Wno-unused-function", "-DANYOS_D3D11_IDR", "-c",
+                    HERE / "windows_video_decode.c", "-o", direct], check=True)
+    subprocess.run(["llvm-ar", "rcs", archive, obj, direct], check=True)
     service.program(service.compiler(), 4, work, work,
                     video_probe=archive,
                     local_source=os.environ.get("ANYOS_VIRGL_SOURCE"))
@@ -215,6 +227,16 @@ def check_guest(guest, output, exe):
           "Missing AVC DXVA picture and flat matrix comparison")
     check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
+    for name in ("avc", "hevc", "main10"):
+        negative = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
+        (output / f"d3d11-{name}.log").write_bytes(negative)
+        check(b"D3D11 FAIL decoded=0" in negative and b"decoded=1" not in negative
+              and b"VIDEO11 no unique hardware adapter" in negative,
+              f"D3D11 {name} did not reject standard VGA")
+    wrong = guest.command(command + "/video-d3d11 og8 1414:008c", expected_status=1)
+    check(b"D3D11 invalid fixture" in wrong, "D3D11 accepted a clip selector")
+    bad = guest.command(command + "/video-d3d11 avc 1414:008c extra", expected_status=1)
+    check(b"D3D11 invalid arguments" in bad, "D3D11 accepted trailing arguments")
     bad = guest.command(command + "/video og8 1234:5678 bad.json", expected_status=1)
     (output / "service-reject.log").write_bytes(bad)
     check(b"VIDEO invalid ICD manifest or library path" in bad and b"PROOF" not in bad,

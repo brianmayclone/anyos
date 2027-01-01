@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Win64 DXGI 1.1 + D3D11 Video capability probe. No stream submission.
+// Win64 DXGI 1.1 + D3D11 Video probe. Only the diagnostic service can submit a picture.
 #include "windows_video_output.h"
 
 static const Guid factory1 = {0x770aae78,0xf26f,0x4dba,{0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87}};
@@ -52,9 +52,20 @@ static int describe(Obj *adapter,Adapter *a) {
     return 1;
 }
 
-static int probe(CreateDevice create,Obj *adapter) {
+#ifdef ANYOS_D3D11_IDR
+#include "windows_video_idr.h"
+#else
+typedef void Request;
+#endif
+
+static int probe(CreateDevice create,Obj *adapter,const Request *request) {
     Adapter wanted,actual;
     if (!describe(adapter,&wanted)) return 0;
+#ifdef ANYOS_D3D11_IDR
+    if (wanted.vendor!=request->vendor || wanted.device!=request->device) return 0;
+#else
+    (void)request;
+#endif
     Obj *device=0,*dx=0,*own=0,*one=0,*v=0,*immediate=0,*vc=0;
     U level=0;
     int made=0;
@@ -82,13 +93,25 @@ static int probe(CreateDevice create,Obj *adapter) {
     U count=((U (*)(Obj *))v->vt[11])(v);
     VALUE("profile count",count);
     if (count>1024) { LOG("profile limit exceeded"); goto end; }
+#ifdef ANYOS_D3D11_IDR
+    made=verify_picture(device,immediate,v,vc,request);
+#else
     for (U i=0;i<sizeof(codecs)/sizeof(*codecs);i++) made|=decoder(device,v,&codecs[i],count);
+#endif
 end:
     release(vc); release(immediate); release(v); release(one); release(own); release(dx); release(device);
     return made;
 }
 
+#ifdef ANYOS_D3D11_IDR
+int anyos_d3d11_test(U profile,U vendor,U device,const Payload *input,U count,
+                     const unsigned char *reference,U size) {
+    if (profile>=3 || !vendor || !device || count!=(profile ? 3u : 4u) ||
+        !reference || !input || size!=17766u*(profile==2 ? 2u : 1u)) return 0;
+    Request request={profile,vendor,device,input,count,reference,size};
+#else
 static int run(void) {
+#endif
     void *d=LoadLibraryA("dxgi.dll"),*t=LoadLibraryA("d3d11.dll");
     CreateFactory factory=d ? (CreateFactory)GetProcAddress(d,"CreateDXGIFactory1") : 0;
     CreateDevice create=t ? (CreateDevice)GetProcAddress(t,"D3D11CreateDevice") : 0;
@@ -98,20 +121,29 @@ static int run(void) {
     int hr=factory(&factory1,&f);
     if (hr || !f) { VALUE("CreateDXGIFactory1 unavailable hr",hr); return 0; }
     int made=0;
+#ifdef ANYOS_D3D11_IDR
+    Obj *selected=select_adapter(f,&request);
+    if (selected) made=probe(create,selected,&request);
+    else LOG("no unique hardware adapter");
+    release(selected);
+#else
     for (U i=0;i<64;i++) {
         Obj *adapter=0;
         hr=FN(f,12,U,Obj **)(f,i,&adapter);
         if ((U)hr==0x887a0002) { LOG("end of adapters"); break; }
         if (hr || !adapter) { VALUE("EnumAdapters1 unavailable hr",hr); break; }
         VALUE("adapter",i);
-        made|=probe(create,adapter);
+        made|=probe(create,adapter,0);
         release(adapter);
     }
+#endif
     release(f);
     return made;
 }
+#ifndef ANYOS_D3D11_IDR
 void mainCRTStartup(void) {
     int made=run();
     LOG(made ? "created decoded=0" : "unavailable decoded=0");
     ExitProcess(made ? 0 : 1);
 }
+#endif

@@ -41,6 +41,7 @@ enum Input {
     Idr {
         bytes: &'static [u8],
         controls: &'static [u8],
+        tight: &'static [u8],
     },
     Hevc(&'static [u8]),
     AvcChain,
@@ -80,6 +81,7 @@ macro_rules! clip {
             Input::Idr {
                 bytes: fixture!($name, ".dxva"),
                 controls: fixture!($name, ".short"),
+                tight: fixture!($name, ".tight"),
             }
         )
     };
@@ -176,7 +178,10 @@ unsafe fn run(
 ) -> Result<()> {
     if selector == 0 && get.is_none() {
         for clip in &CLIPS {
-            if let Input::Idr { bytes, controls } = clip.kind {
+            if let Input::Idr {
+                bytes, controls, ..
+            } = clip.kind
+            {
                 let packet = DxvaPacket::from_mp4(clip.profile, clip.input, 4)?;
                 if packet.bytes.as_slice() != bytes || packet.controls.as_slice() != controls {
                     return Err("DXVA bitstream or short slice controls differ");

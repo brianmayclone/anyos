@@ -633,16 +633,25 @@ bei der Rückgabe jedes Puffers dessen Inhalt gegen die Hostreferenz und
 bei der Übergabe die Deskriptoren. AVC verwendet vier Puffer, HEVC drei.
 Im zweiten Durchlauf fehlt dem Bitstrom-Puffer ein Byte. Er muss unverändert
 zurückgegeben werden und das Bild muss ohne `SubmitDecoderBuffers` enden.
-Die Obergrenze von 64 KiB pro Puffer gilt nur für dieses Modell. Die
-Übergabe der Testbilder an einen D3D11-Treiber steht noch aus.
+Die Obergrenze von 64 KiB pro Puffer gilt für die Diagnosebilder.
 
-Nur das Modell prüft bislang das Zurücklesen einer einzelnen Ausgabefläche
-über eine Staging-Textur. Es vergleicht Y und die verschachtelten U/V-Werte
-mit einer dicht gepackten Referenz. Der Beginn der Farbebene liegt bei
-`RowPitch × Texturhöhe`. Füllbytes am Zeilenende und die unteren sechs Bits
-jedes P010-Werts bleiben unberücksichtigt. Ein einzelner Versuch mit
-`D3D11_MAP_FLAG_DO_NOT_WAIT` zählt bei belegter Textur als fehlender Nachweis.
-Der Test belegt keine Dekodierung durch einen Herstellertreiber.
+Nur der mit `--service` erzeugte Diagnosedienst kennt den Aufruf
+`graphics-video.exe /video-d3d11 avc 10de:2b85`. Für `hevc` und
+`main10` ist jeweils ein eigener Prozess vorgesehen. Die PCI-Kennung
+muss genau einen Hardwareadapter auswählen. Nach dem Anlegen des Geräts
+müssen LUID und PCI-Kennung übereinstimmen. Der Test verlangt kurze
+Slice-Einträge und prüft ein einzelnes IDR ohne frühere Referenzbilder.
+Dieser Dienst gehört in kein Release-Abbild.
+
+Der Bildvergleich liest die 128 × 96 große Textur über eine Staging-Textur
+zurück. Er vergleicht alle 17 766 sichtbaren Y-, U- und V-Werte im
+Ausschnitt von 126 × 94 mit der FFmpeg-Referenz. Die Farbebene beginnt bei
+`RowPitch × Texturhöhe`. Zeilenfüllung und die unteren sechs Bits eines
+P010-Werts bleiben unberücksichtigt. Nach einmaligem Flush sind höchstens
+201 nicht blockierende Map-Versuche mit jeweils 1 ms angeforderter Pause
+zwischen den Versuchen erlaubt. Das begrenzt keine anderen Treiberaufrufe.
+Nur ein vollständiger Treffer liefert `decoded=1`. Standard-VGA prüft
+die Ablehnung. Ein Bildnachweis auf der Karte steht aus.
 
 ### Tests
 

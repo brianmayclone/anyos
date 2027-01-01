@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Feed the Rust buffers into the same Win64 transport used by voutput.exe.
-//! The C side provides a synthetic context only, with no adapter or driver.
-use crate::Result;
+//! Keep the synthetic transport check separate from explicit D3D11 submission.
+use crate::{print, Clip, Config, DxvaPacket, Input, Profile, Result, CLIPS};
+use alloc::format;
 use core::marker::PhantomData;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,6 +19,15 @@ struct Payload<'a> {
 const _: () = assert!(core::mem::size_of::<Payload>() == 24);
 
 unsafe extern "C" {
+    fn anyos_d3d11_test(
+        profile: u32,
+        vendor: u32,
+        device: u32,
+        input: *const Payload,
+        count: u32,
+        reference: *const u8,
+        size: u32,
+    ) -> i32;
     fn anyos_dxva_submit_model(actual: *const Payload, expected: *const Payload, count: u32)
         -> i32;
 }
@@ -51,4 +61,95 @@ pub(super) fn check<const N: usize>(parts: [(u32, &[u8], &[u8]); N]) -> Result<(
         return Err("DXVA submission or final buffer cleanup mismatch");
     }
     Ok(())
+}
+
+const SAMPLES: usize = 126 * 94 * 3 / 2;
+
+fn test(clip: &Clip, vendor: u32, device: u32) -> Result<()> {
+    let Input::Idr {
+        tight,
+        bytes,
+        controls,
+    } = clip.kind
+    else {
+        return Err("invalid fixture");
+    };
+    let (profile, config) = match clip.profile {
+        Profile::AvcHigh => (0, Config::avcc(clip.config)?),
+        Profile::HevcMain => (1, Config::hvcc(clip.config)?),
+        Profile::HevcMain10 => (2, Config::hvcc(clip.config)?),
+    };
+    if config.profile != clip.profile || config.length_size != 4 {
+        return Err("unexpected IDR configuration");
+    }
+    let idr = config.idr(clip.input, 1)?;
+    let seq = &idr.sequence;
+    let depth = if profile == 2 { 10 } else { 8 };
+    if (seq.coded_width, seq.coded_height) != (128, 96)
+        || (seq.left, seq.top, seq.width, seq.height) != (0, 0, 126, 94)
+        || seq.bit_depth != depth
+        || tight.len() != SAMPLES * if depth == 10 { 2 } else { 1 }
+    {
+        return Err("unexpected D3D11 output layout");
+    }
+
+    let packet = DxvaPacket::from_mp4(clip.profile, clip.input, config.length_size)?;
+    if packet.bytes.as_slice() != bytes || packet.controls.as_slice() != controls {
+        return Err("unexpected DXVA packets");
+    }
+    let submit = |parts: &[Payload<'_>]| {
+        // SAFETY: all payloads and the tightly packed NV12/P010 reference
+        // remain readable until the synchronous decoder and comparison return.
+        unsafe {
+            anyos_d3d11_test(
+                profile,
+                vendor,
+                device,
+                parts.as_ptr(),
+                parts.len() as u32,
+                tight.as_ptr(),
+                tight.len() as u32,
+            )
+        }
+    };
+    let matched = if clip.profile == Profile::AvcHigh {
+        let picture = idr.dxva_avc_picture(0, 1)?;
+        submit(&buffers([
+            (0, &picture.parameters),
+            (4, &picture.matrix),
+            (5, &packet.controls),
+            (6, &packet.bytes),
+        ])?)
+    } else {
+        let picture = idr.dxva_hevc_picture(0, 1)?;
+        submit(&buffers([
+            (0, &picture),
+            (5, &packet.controls),
+            (6, &packet.bytes),
+        ])?)
+    };
+    if matched != 1 {
+        return Err("decoder or picture comparison failed");
+    }
+    Ok(())
+}
+
+/// One explicit D3D11 test per diagnostic process. The model path never
+/// invokes this entry point.
+#[no_mangle]
+pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32) -> i32 {
+    let selected = selector.checked_sub(1).and_then(|i| CLIPS.get(i as usize));
+    let Some(clip) = selected.filter(|clip| matches!(clip.kind, Input::Idr { .. })) else {
+        print("D3D11 invalid fixture\nD3D11 FAIL decoded=0\n");
+        return 1;
+    };
+    if let Err(reason) = test(clip, vendor, device) {
+        print(&format!("D3D11 error={}\nD3D11 FAIL decoded=0\n", reason));
+        return 1;
+    }
+    print(&format!(
+        "D3D11 PROOF {} {:04x}:{:04x} matched={} decoded=1\n",
+        clip.name, vendor, device, SAMPLES
+    ));
+    0
 }
