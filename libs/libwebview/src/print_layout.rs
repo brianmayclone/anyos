@@ -184,4 +184,22 @@ mod pdf_tests {
         screen.set_html_no_js("<body><p style='opacity:0'>ABC</p>");
         assert!(!has(&screen.print_pdf("local", &paper).unwrap(), b"/ToUnicode"));
     }
+
+    /// What a page blackens cannot be found where it is printed as a picture.
+    #[test]
+    fn covered_text_is_left_out() {
+        let mut screen = WebView::new_headless(320, 100);
+        let paper = Paper::with_limits((595., 842.), None, LIMIT);
+        let has = |data: &[u8], needle: &[u8]| data.windows(needle.len()).any(|part| part == needle);
+        for (left, found) in [(0, false), (300, true)] {
+            screen.set_html_no_js(&alloc::format!("<body style='margin:0'><p style='margin:0'>ABC</p>\
+                <div style='position:absolute;left:{left}px;top:0;width:200px;height:60px;background:#000'></div>\
+                <p style='margin-top:80px;opacity:0.5'>XYZ</p>"));
+            let data = screen.print_pdf("local", &paper).unwrap();
+            assert!(has(&data, b"/Subtype /Image") && has(&data, b"88 ["));
+            for code in [b"65 [", b"66 [", b"67 ["] {
+                assert_eq!(has(&data, code), found, "{left}");
+            }
+        }
+    }
 }

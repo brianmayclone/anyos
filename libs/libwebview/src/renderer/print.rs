@@ -27,8 +27,35 @@ fn simple(cmd: &DrawCmd, page: &mut Page) -> bool {
 /// Longer runs are not measured letter by letter.
 const MEASURED: usize = 1024;
 
+type Edges = [f64; 4];
+
+fn edges((x, y, w, h): (i32, i32, i32, i32)) -> Edges {
+    [f64::from(x), f64::from(y), f64::from(x.saturating_add(w)), f64::from(y.saturating_add(h))]
+}
+
+/// Opaque areas and when they are painted. Text below them must not be found,
+/// as somebody may have blackened it.
+fn covers<'a>(cmds: impl Iterator<Item = &'a DrawCmd>) -> Vec<(usize, Edges)> {
+    cmds.enumerate().filter_map(|(at, cmd)| {
+        let DrawKind::Rect { color } = &cmd.kind else { return None };
+        if color >> 24 != 255 || cmd.opacity != 255 || cmd.rotation.is_some()
+            || !cmd.masks.is_empty() || !cmd.rounded_clips.is_empty() {
+            return None;
+        }
+        let own = edges((cmd.x, cmd.y, cmd.w, cmd.h));
+        let clip = cmd.clip.map_or(own, edges);
+        Some((at, [own[0].max(clip[0]), own[1].max(clip[1]), own[2].min(clip[2]), own[3].min(clip[3])]))
+    }).collect()
+}
+
+/// Whether a letter from `x` to `next` is below something painted after `at`.
+fn covered(covers: &[(usize, Edges)], at: usize, (x, next): (f64, f64), baseline: f64, size: f64) -> bool {
+    let first = covers.partition_point(|c| c.0 <= at);
+    covers[first..].iter().any(|(_, c)| c[0] <= x && next <= c[2] && c[1] <= baseline - size * 0.7 && baseline <= c[3])
+}
+
 /// The text of a page that is printed as a picture, so that it is still found.
-fn words(cmd: &DrawCmd, page: &mut Page, (top, bottom): (i32, i32)) -> Option<()> {
+fn words(cmd: &DrawCmd, page: &mut Page, (top, bottom): (i32, i32), hidden: impl Fn((f64, f64), f64) -> bool) -> Option<()> {
     let DrawKind::Text { color, font_id, font_size, text, .. } = &cmd.kind else { return Some(()) };
     if color >> 24 == 0 || cmd.opacity == 0 || cmd.rotation.is_some() || text.is_empty() {
         return Some(());
@@ -37,6 +64,16 @@ fn words(cmd: &DrawCmd, page: &mut Page, (top, bottom): (i32, i32)) -> Option<()
     let baseline = f64::from(cmd.src_y) + ascent;
     // A line between two pages belongs to one of them.
     if baseline < f64::from(top) || baseline >= f64::from(bottom) {
+        return Some(());
+    }
+    // Masks and round clips that lie elsewhere leave nothing of it.
+    let own = edges((cmd.x, cmd.y, cmd.w, cmd.h));
+    let apart = |rect| {
+        let other = edges(rect);
+        other[2] <= own[0] || own[2] <= other[0] || other[3] <= own[1] || own[3] <= other[1]
+    };
+    if cmd.masks.iter().any(|m| m.joins.is_none() && apart(m.clip_rect))
+        || cmd.rounded_clips.iter().any(|c| !c.exclude && c.inverse.is_none() && apart(c.rect)) {
         return Some(());
     }
     let (left, right) = match cmd.clip {
@@ -53,7 +90,7 @@ fn words(cmd: &DrawCmd, page: &mut Page, (top, bottom): (i32, i32)) -> Option<()
     let mut end = 0.;
     for (at, letter) in text.char_indices() {
         let (x, next) = (place(at), place(at + letter.len_utf8()));
-        if x >= left && x < right {
+        if x >= left && x < right && !hidden((x, next), baseline) {
             letters.push((if letter.is_control() { ' ' } else { letter }, x));
             end = next;
         }
@@ -80,8 +117,12 @@ pub(crate) fn paint(
             list.rasterize_tile(images, pixels[at..].as_mut_ptr(), width, rows as u32, y, y + rows);
             y += rows;
         }
-        for cmd in list.cmds.iter().filter(visible) {
-            words(cmd, page, (top, bottom))?;
+        let covers = covers(list.cmds.iter());
+        for (at, cmd) in list.cmds.iter().enumerate().filter(|(_, cmd)| visible(cmd)) {
+            words(cmd, page, (top, bottom), |ends, baseline| match &cmd.kind {
+                DrawKind::Text { font_size, .. } => covered(&covers, at, ends, baseline, font_size.in_pixels()),
+                _ => false,
+            })?;
         }
         return page.bitmap(&pixels, width as usize, height as usize);
     }
