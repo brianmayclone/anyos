@@ -800,6 +800,7 @@ pub fn exit_current(mut code: u32) {
     close_windows_files(tid);
     let parent_tid;
     let waiter;
+    let worker;
     let abi_tag: u32;
     let pd_to_destroy: Option<PhysAddr>;
     let mut killed_children: super::cascade::ChildExits;
@@ -876,6 +877,7 @@ pub fn exit_current(mut code: u32) {
         } else {
             None
         };
+        worker = leader.is_some();
         if retiring {
             killed_children = Default::default();
         } else if let Some(leader) = leader {
@@ -964,14 +966,17 @@ pub fn exit_current(mut code: u32) {
             killed_children.count
         );
     }
-    crate::serial_verbose_println!(
-        "lxe exit: tid={} parent={} code={} waiter={} children_killed={}",
-        tid,
-        parent_tid,
-        code,
-        waiter.unwrap_or(0),
-        killed_children.count
-    );
+    // A program can end hundreds of threads at once. Only its own end is news.
+    if !worker || code != 0 {
+        crate::serial_verbose_println!(
+            "lxe exit: tid={} parent={} code={} waiter={} children_killed={}",
+            tid,
+            parent_tid,
+            code,
+            waiter.unwrap_or(0),
+            killed_children.count
+        );
+    }
 
     crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
         crate::ipc::event_bus::EVT_PROCESS_EXITED,
