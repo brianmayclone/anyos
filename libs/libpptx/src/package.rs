@@ -42,7 +42,7 @@ pub struct Index {
     pub levels: Option<alloc::rc::Rc<libslides::Levels>>,
 }
 
-pub fn index(pkg: &Package) -> Result<Index, Error> {
+pub fn index(pkg: &Package, lists: &mut libdocument::list::Lists) -> Result<Index, Error> {
     let part = pkg.related("", "officeDocument")?.ok_or(Error::Missing)?;
     let bytes = pkg.read(&part)?;
     let xml = xml::decode(&bytes)?;
@@ -68,7 +68,7 @@ pub fn index(pkg: &Package) -> Result<Index, Error> {
     let mut size = (9144000, 6858000);
     r.children::<Error>(|r, t| {
         match t.key() {
-            ("p", "defaultTextStyle") => levels = text::read_levels(r)?,
+            ("p", "defaultTextStyle") => levels = text::read_levels(r, lists)?,
             ("p", "sldSz") => {
                 let dim = |k| {
                     t.attr("", k)
@@ -148,7 +148,7 @@ pub fn write(deck: &Deck) -> Result<Vec<u8>, Error> {
         b.relate(&path, "theme", &theme);
         b.add(&theme, "application/vnd.openxmlformats-officedocument.theme+xml", master::theme(&m.theme));
         let mut mw = root("p:sldMaster");
-        slide::emit(&mut mw, &mut b, &path, &m.name, Some(&m.ground), &m.shapes, &mut media)?;
+        slide::emit(&mut mw, &mut b, &path, &m.name, Some(&m.ground), &m.shapes, &mut media, &deck.lists)?;
         mw.raw(MAP);
         mw.start("p:sldLayoutIdLst");
         for j in 0..m.layouts.len().max(1) {
@@ -164,15 +164,15 @@ pub fn write(deck: &Deck) -> Result<Vec<u8>, Error> {
             if !l.with_master {
                 lw.attr("showMasterSp", "0");
             }
-            slide::emit(&mut lw, &mut b, &name, &l.name, l.ground.as_ref(), &l.shapes, &mut media)?;
+            slide::emit(&mut lw, &mut b, &name, &l.name, l.ground.as_ref(), &l.shapes, &mut media, &deck.lists)?;
             b.add(&name, &format!("{TYPE}slideLayout+xml"), lw.finish());
             layouts.insert((i, j), name);
         }
         mw.end();
         mw.start("p:txStyles");
-        text::write_levels(&mut mw, "p:titleStyle", &m.title);
-        text::write_levels(&mut mw, "p:bodyStyle", &m.body);
-        text::write_levels(&mut mw, "p:otherStyle", &m.other);
+        text::write_levels(&mut mw, "p:titleStyle", &m.title, &deck.lists);
+        text::write_levels(&mut mw, "p:bodyStyle", &m.body, &deck.lists);
+        text::write_levels(&mut mw, "p:otherStyle", &m.other, &deck.lists);
         b.add(&path, &format!("{TYPE}slideMaster+xml"), mw.finish());
     }
     w.end();
@@ -202,17 +202,17 @@ pub fn write(deck: &Deck) -> Result<Vec<u8>, Error> {
         if !s.with_master {
             sw.attr("showMasterSp", "0");
         }
-        slide::emit(&mut sw, &mut b, &name, &s.name, s.ground.as_ref(), &s.shapes, &mut media)?;
+        slide::emit(&mut sw, &mut b, &name, &s.name, s.ground.as_ref(), &s.shapes, &mut media, &deck.lists)?;
         b.add(&name, &format!("{TYPE}slide+xml"), sw.finish());
         if !s.notes.is_empty() {
-            add_notes(&mut b, n, &Text { blocks: s.notes.clone(), ..Text::default() });
+            add_notes(&mut b, n, &Text { blocks: s.notes.clone(), ..Text::default() }, &deck.lists);
         }
         w.empty("p:sldId", &[("id", &(255 + n).to_string()), ("r:id", &id)]);
     }
     w.end();
     w.empty("p:sldSz", &[("cx", &size.0.to_string()), ("cy", &size.1.to_string())]);
     w.empty("p:notesSz", &[("cx", "6858000"), ("cy", "9144000")]);
-    text::write_levels(&mut w, "p:defaultTextStyle", &deck.levels);
+    text::write_levels(&mut w, "p:defaultTextStyle", &deck.levels, &deck.lists);
     b.add(MAIN, &format!("{TYPE}presentation.main+xml"), w.finish());
     let output = b.finish()?;
     // Never return a successful export which the same reader refuses to reopen.
@@ -230,7 +230,7 @@ pub fn tree(w: &mut Writer) {
     w.raw(r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#);
 }
 
-pub fn add_notes(b: &mut Builder, n: usize, notes: &Text) {
+pub fn add_notes(b: &mut Builder, n: usize, notes: &Text, lists: &libdocument::list::Lists) {
     let name = format!("ppt/notesSlides/notesSlide{n}.xml");
     let slide = slide_name(n);
     b.relate(&slide, "notesSlide", &name);
@@ -240,7 +240,7 @@ pub fn add_notes(b: &mut Builder, n: usize, notes: &Text) {
     start_tree(&mut w);
     w.start("p:sp");
     w.raw(r#"<p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>"#);
-    text::write(&mut w, notes);
+    text::write(&mut w, notes, lists);
     b.add(&name, &format!("{TYPE}notesSlide+xml"), w.finish());
 }
 

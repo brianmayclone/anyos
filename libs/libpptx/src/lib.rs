@@ -4,6 +4,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 extern crate alloc;
+mod bullet;
 mod drawing;
 mod emit;
 mod images;
@@ -64,10 +65,13 @@ pub fn losses(deck: &Deck) -> Vec<Loss> {
     };
     let incomplete = |blocks: &[Block]| {
         blocks.iter().any(|b| match b {
-            Block::Paragraph(p) => !p.objects().is_empty() || p.own.item.flatten().is_some(),
+            Block::Paragraph(p) => !p.objects().is_empty(),
             _ => true,
         })
     };
+    if bullet::simplified(&deck.lists) {
+        add(Loss::Other("Custom list numbering".into()));
+    }
     if deck.repeat
         || !deck.kept.is_empty()
         || deck.about != Default::default()

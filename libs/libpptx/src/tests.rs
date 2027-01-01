@@ -34,13 +34,13 @@ fn sample(list: &str, external: bool) -> Vec<u8> {
 #[test]
 fn order_comes_from_relationships() {
     let p = Package::open(sample("za", false), &Limits::default()).unwrap();
-    assert_eq!(index(&p).unwrap().slides, ["slides/blue.xml", "slides/red.xml"]);
+    assert_eq!(index(&p, &mut Default::default()).unwrap().slides, ["slides/blue.xml", "slides/red.xml"]);
 }
 #[test]
 fn no_external_duplicate_or_missing_slide() {
     for (list, ext) in [("az", true), ("aa", false), ("?", false)] {
         let p = Package::open(sample(list, ext), &Limits::default()).unwrap();
-        assert!(matches!(index(&p), Err(Error::Damaged)));
+        assert!(matches!(index(&p, &mut Default::default()), Err(Error::Damaged)));
     }
 }
 #[test]
@@ -58,7 +58,7 @@ fn notes_and_layout_relationships() {
     deck.add(0, s);
     let bytes = crate::write(&deck, None).unwrap();
     let p = Package::open(bytes.clone(), &Limits::default()).unwrap();
-    let idx = index(&p).unwrap();
+    let idx = index(&p, &mut Default::default()).unwrap();
     assert_eq!(idx.size, (12192000, 6858000));
     let part = &idx.slides[0];
     let rel = |part: &str, kind: &str| p.related(part, kind).unwrap().unwrap();

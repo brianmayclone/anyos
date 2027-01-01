@@ -17,7 +17,7 @@ rebuilds the package. Every imported deck carries a conservative warning about
 formatting, extensions and embedded objects. A rebuilt file omits macros,
 external links, animations, custom extensions and unsupported objects such as
 tables, groups and charts. Custom paths become rectangles. Fields keep their
-visible text. Numbered lists, effects, advanced paragraph formatting and
+visible text. Picture bullets, marker sizes, custom numbering, effects, advanced paragraph formatting and
 some theme transforms can change. Keep the original file on any write error.
 The writer checks that the reader accepts the new bytes before returning them.
 
@@ -28,6 +28,9 @@ The writer checks that the reader accepts the new bytes before returning them.
 - Multiple masters, layouts, theme colours and fonts, inherited placeholders,
   paragraph levels, text runs, speaker notes, hidden slides, lines, solid fills,
   gradients, pictures and image backgrounds are represented.
+- Paragraphs and levels retain character bullets, decimal numbering, upper
+  and lower case letters and Roman numerals, marker fonts and colours. Explicit
+  indents override the list defaults. An explicit no-bullet overrides inheritance.
 - Embedded PNG, JPEG, GIF, BMP, EMF and WMF data pass through without rendering.
   The output only includes referenced media. An unsupported image format in
   use fails the export.

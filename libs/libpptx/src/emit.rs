@@ -5,7 +5,14 @@ use alloc::{format, string::ToString};
 use libopc::xml::Writer;
 use libslides::{Dash, Fill, Kind, Line, Outline, Place, Shape, Tip};
 
-pub fn shape(w: &mut Writer, s: &Shape, id: usize, image: Option<&str>, fill_id: Option<&str>) {
+pub fn shape(
+    w: &mut Writer,
+    s: &Shape,
+    id: usize,
+    image: Option<&str>,
+    fill_id: Option<&str>,
+    lists: &libdocument::list::Lists,
+) {
     let (tag, nv, props, outline) = match &s.kind {
         Kind::Form(o) => ("p:sp", "p:nvSpPr", "p:cNvSpPr", o),
         Kind::Line(o) => ("p:cxnSp", "p:nvCxnSpPr", "p:cNvCxnSpPr", o),
@@ -73,7 +80,7 @@ pub fn shape(w: &mut Writer, s: &Shape, id: usize, image: Option<&str>, fill_id:
     w.end();
 
     if let (Kind::Form(_), Some(body)) = (&s.kind, &s.text) {
-        text::write(w, body);
+        text::write(w, body, lists);
     }
     w.end();
 }

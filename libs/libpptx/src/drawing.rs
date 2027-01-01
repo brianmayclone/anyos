@@ -142,6 +142,7 @@ pub fn parse(
     r: &mut Reader,
     kind: &str,
     images: &alloc::collections::BTreeMap<alloc::string::String, usize>,
+    lists: &mut libdocument::list::Lists,
 ) -> Result<Shape, Error> {
     let mut s = Shape::default();
     let mut outline = Outline::default();
@@ -185,7 +186,7 @@ pub fn parse(
                 Ok(())
             })?,
             ("p", "spPr") => properties(r, &mut s, &mut outline, images)?,
-            ("p", "txBody") => s.text = Some(text::read(r)?),
+            ("p", "txBody") => s.text = Some(text::read(r, lists)?),
             _ => {}
         }
         Ok(())

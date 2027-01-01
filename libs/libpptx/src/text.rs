@@ -2,6 +2,7 @@
 //! DrawingML shape text. Runs inherit their paragraph defaults, then the
 //! placeholder level. Soft line breaks stay inside their paragraph.
 use alloc::{format, rc::Rc, string::ToString};
+use libdocument::list::Lists;
 use libdocument::{
     length, Align, Block, Letters, LineHeight, Para, Paragraph, Shift, Span, StyleId, Underline, LINE_BREAK,
 };
@@ -80,8 +81,16 @@ fn letters(r: &mut Reader, t: &Tag) -> Result<Letters, Error> {
     Ok(l)
 }
 
-fn props(r: &mut Reader, t: &Tag, p: &mut Para, defaults: &mut Letters) -> Result<(), Error> {
+fn props(
+    r: &mut Reader,
+    t: &Tag,
+    p: &mut Para,
+    defaults: &mut Letters,
+    depth: usize,
+    lists: &mut Lists,
+) -> Result<(), Error> {
     let emu = |key| number(t, key).map(|n| length::bounded(n, 1));
+    let mut bullet = crate::bullet::Bullet::default();
     let mut local = Para {
         align: t.attr("", "algn").map(|v| match v {
             "ctr" => Align::Centre,
@@ -97,7 +106,7 @@ fn props(r: &mut Reader, t: &Tag, p: &mut Para, defaults: &mut Letters) -> Resul
     r.children::<Error>(|r, t| {
         match t.key() {
             ("a", "defRPr") => defaults.put(&letters(r, &t)?),
-            ("a", "buNone") => local.item = Some(None),
+            ("a", name) if name.starts_with("bu") => bullet.read(r, &t)?,
             ("a", name @ ("lnSpc" | "spcBef" | "spcAft")) => r.children::<Error>(|_, v| {
                 if let Some(n) = number(&v, "val") {
                     let pts = length::bounded(n, HUNDREDTH);
@@ -118,18 +127,19 @@ fn props(r: &mut Reader, t: &Tag, p: &mut Para, defaults: &mut Letters) -> Resul
         }
         Ok(())
     })?;
+    bullet.apply(&mut local, depth, lists)?;
     p.put(&local);
     Ok(())
 }
 
-fn paragraph(r: &mut Reader, remaining: &mut usize) -> Result<Paragraph, Error> {
+fn paragraph(r: &mut Reader, remaining: &mut usize, lists: &mut Lists) -> Result<Paragraph, Error> {
     let mut p = Paragraph::default();
     let mut defaults = Letters::default();
     r.children::<Error>(|r, t| {
         match t.key() {
             ("a", "pPr") => {
                 p.style = number(&t, "lvl").map(|n| StyleId(n.clamp(0, 8) as u32));
-                props(r, &t, &mut p.own, &mut defaults)?;
+                props(r, &t, &mut p.own, &mut defaults, p.style.map_or(0, |v| v.0 as usize), lists)?;
                 p.mark = defaults.clone();
             }
             ("a", "endParaRPr") => p.mark.put(&letters(r, &t)?),
@@ -186,13 +196,13 @@ fn body(r: &mut Reader, t: &Tag, text: &mut Text) -> Result<(), Error> {
     })
 }
 
-pub fn read_levels(r: &mut Reader) -> Result<Option<Rc<Levels>>, Error> {
+pub fn read_levels(r: &mut Reader, lists: &mut Lists) -> Result<Option<Rc<Levels>>, Error> {
     let mut levels: Option<Rc<Levels>> = None;
     r.children::<Error>(|r, t| {
         let ("a", name) = t.key() else { return Ok(()) };
         if name == "defPPr" {
             let mut level = Level::default();
-            props(r, &t, &mut level.para, &mut level.letters)?;
+            props(r, &t, &mut level.para, &mut level.letters, 0, lists)?;
             levels = Some(Rc::new(core::array::from_fn(|_| level.clone())));
         } else if let Some(index) = name
             .strip_prefix("lvl")
@@ -202,25 +212,25 @@ pub fn read_levels(r: &mut Reader) -> Result<Option<Rc<Levels>>, Error> {
         {
             let all = levels.get_or_insert_with(Default::default);
             let level = &mut Rc::make_mut(all)[index - 1];
-            props(r, &t, &mut level.para, &mut level.letters)?;
+            props(r, &t, &mut level.para, &mut level.letters, index - 1, lists)?;
         }
         Ok(())
     })?;
     Ok(levels)
 }
 
-pub fn read(r: &mut Reader) -> Result<Text, Error> {
+pub fn read(r: &mut Reader, lists: &mut Lists) -> Result<Text, Error> {
     let mut text = Text::default();
     let mut remaining = 65536usize;
     r.children::<Error>(|r, t| {
         match t.key() {
             ("a", "bodyPr") => body(r, &t, &mut text)?,
-            ("a", "lstStyle") => text.levels = read_levels(r)?,
+            ("a", "lstStyle") => text.levels = read_levels(r, lists)?,
             ("a", "p") => {
                 if text.blocks.len() >= 16384 {
                     return Err(Error::TooLarge);
                 }
-                text.blocks.push(Block::Paragraph(Rc::new(paragraph(r, &mut remaining)?)));
+                text.blocks.push(Block::Paragraph(Rc::new(paragraph(r, &mut remaining, lists)?)));
             }
             _ => {}
         }
@@ -305,7 +315,7 @@ fn write_letters(w: &mut Writer, key: &str, l: &Letters) {
     w.end();
 }
 
-fn write_props(w: &mut Writer, p: &Para) {
+fn write_props(w: &mut Writer, p: &Para, lists: &Lists) {
     if let Some(a) = p.align {
         w.attr(
             "algn",
@@ -317,7 +327,19 @@ fn write_props(w: &mut Writer, p: &Para) {
             },
         );
     }
-    for (key, n, min) in [("marL", p.left, 0), ("marR", p.right, 0), ("indent", p.first, -51206400)] {
+    // A marker can override just the character and inherit both indents.
+    // Only materialise non-default list metrics (e.g. template bullets).
+    // An explicit marL or indent on the paragraph always wins.
+    let mut left = p.left;
+    let mut first = p.first;
+    if let Some(item) = p.item.flatten() {
+        if let Some(l) = lists.level(item) {
+            let base = libdocument::Level::new(l.kind, "", item.level as usize);
+            left = left.or((l.left != base.left).then_some(l.left));
+            first = first.or((l.first != base.first).then_some(l.first));
+        }
+    }
+    for (key, n, min) in [("marL", left, 0), ("marR", p.right, 0), ("indent", first, -51206400)] {
         if let Some(v) = n {
             numeric(w, key, v.clamp(min, 51206400));
         }
@@ -342,19 +364,17 @@ fn write_props(w: &mut Writer, p: &Para) {
     if let Some(v) = p.after {
         spacing(w, "a:spcAft", LineHeight::Exactly(v));
     }
-    if p.item == Some(None) {
-        w.empty("a:buNone", &[]);
-    }
+    crate::bullet::write(w, p, lists);
 }
 
-fn write_paragraph(w: &mut Writer, p: &Paragraph) {
+fn write_paragraph(w: &mut Writer, p: &Paragraph, lists: &Lists) {
     w.start("a:p");
     if p.style.is_some() || !p.own.is_empty() {
         w.start("a:pPr");
-        if let Some(style) = p.style {
+        if let Some(style) = p.style.or_else(|| p.own.item.flatten().map(|i| StyleId(i.level.into()))) {
             numeric(w, "lvl", style.0.min(8).into());
         }
-        write_props(w, &p.own);
+        write_props(w, &p.own, lists);
         w.end();
     }
     for (range, span) in p.runs() {
@@ -379,21 +399,21 @@ fn write_paragraph(w: &mut Writer, p: &Paragraph) {
     w.end();
 }
 
-pub fn write_levels(w: &mut Writer, tag: &str, levels: &Levels) {
+pub fn write_levels(w: &mut Writer, tag: &str, levels: &Levels, lists: &Lists) {
     w.start(tag);
     for (i, l) in levels.iter().enumerate() {
         if l.letters.is_empty() && l.para.is_empty() {
             continue;
         }
         w.start(&format!("a:lvl{}pPr", i + 1));
-        write_props(w, &l.para);
+        write_props(w, &l.para, lists);
         write_letters(w, "a:defRPr", &l.letters);
         w.end();
     }
     w.end();
 }
 
-pub fn write(w: &mut Writer, t: &Text) {
+pub fn write(w: &mut Writer, t: &Text, lists: &Lists) {
     w.start("p:txBody");
     w.start("a:bodyPr");
     if let Some(insets) = t.inset {
@@ -426,12 +446,12 @@ pub fn write(w: &mut Writer, t: &Text) {
     }
     w.end();
     if let Some(levels) = &t.levels {
-        write_levels(w, "a:lstStyle", levels);
+        write_levels(w, "a:lstStyle", levels, lists);
     }
     let mut any = false;
     for block in &t.blocks {
         if let Block::Paragraph(p) = block {
-            write_paragraph(w, p);
+            write_paragraph(w, p, lists);
             any = true;
         }
     }
@@ -449,20 +469,36 @@ mod tests {
     fn parse(source: &str) -> Text {
         let mut r = Reader::new(source, &[("a", "drawing"), ("p", "slide")]);
         r.root().unwrap();
-        read(&mut r).unwrap()
+        read(&mut r, &mut Default::default()).unwrap()
     }
     fn roundtrip(text: &Text) -> Text {
         let mut w = Writer::new();
         w.start("p:sp");
         w.attr("xmlns:p", "slide");
         w.attr("xmlns:a", "drawing");
-        write(&mut w, text);
+        write(&mut w, text, &Default::default());
         let source = String::from_utf8(w.finish()).unwrap();
         let mut r = Reader::new(&source, &[("a", "drawing"), ("p", "slide")]);
         r.root().unwrap();
         assert!(matches!(r.next().unwrap(),libopc::xml::Event::Start(t) if t.key()==("p","txBody")));
-        read(&mut r).unwrap()
+        read(&mut r, &mut Default::default()).unwrap()
     }
+    #[test]
+    fn character_override_keeps_inherited_indents() {
+        let xml = r#"<p:txBody xmlns:p="slide" xmlns:a="drawing">
+        <a:lstStyle><a:lvl1pPr marL="350000" indent="-120000"/></a:lstStyle>
+        <a:p><a:pPr><a:buChar char="•"/></a:pPr></a:p></p:txBody>"#;
+        let mut r = Reader::new(xml, &[("a", "drawing"), ("p", "slide")]);
+        r.root().unwrap();
+        let mut lists = Lists::default();
+        let t = read(&mut r, &mut lists).unwrap();
+        let mut w = Writer::fragment();
+        write(&mut w, &t, &lists);
+        let output = String::from_utf8(w.finish()).unwrap();
+        assert!(output.contains(r#"<a:pPr lvl="0"><a:buChar char="•"/></a:pPr>"#), "{output}");
+        assert!(output.contains(r#"marL="350000" indent="-120000""#));
+    }
+
     #[test]
     fn run_defaults_soft_breaks_and_empty_paragraphs() {
         let text = parse(

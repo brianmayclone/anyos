@@ -29,7 +29,12 @@ pub struct Contents {
     pub styles: [Option<Rc<libslides::Levels>>; 3],
 }
 
-pub fn parse(bytes: &[u8], kind: &str, images: &BTreeMap<String, usize>) -> Result<Contents, Error> {
+pub fn parse(
+    bytes: &[u8],
+    kind: &str,
+    images: &BTreeMap<String, usize>,
+    lists: &mut libdocument::list::Lists,
+) -> Result<Contents, Error> {
     let text = xml::decode(bytes)?;
     let mut r = Reader::new(&text, package::NAMES);
     let root = r.root()?;
@@ -49,7 +54,7 @@ pub fn parse(bytes: &[u8], kind: &str, images: &BTreeMap<String, usize>) -> Resu
                 if let Some(i) =
                     ["titleStyle", "bodyStyle", "otherStyle"].iter().position(|name| t.key() == ("p", *name))
                 {
-                    content.styles[i] = crate::text::read_levels(r)?;
+                    content.styles[i] = crate::text::read_levels(r, lists)?;
                 }
                 Ok(())
             });
@@ -84,7 +89,7 @@ pub fn parse(bytes: &[u8], kind: &str, images: &BTreeMap<String, usize>) -> Resu
                             if content.shapes.len() >= 10000 {
                                 return Err(Error::TooLarge);
                             }
-                            content.shapes.push(Rc::new(drawing::parse(r, t.key().1, images)?));
+                            content.shapes.push(Rc::new(drawing::parse(r, t.key().1, images, lists)?));
                         }
                         Ok(())
                     })?;
@@ -113,6 +118,7 @@ pub fn emit(
     ground: Option<&Fill>,
     shapes: &[Rc<Shape>],
     media: &mut crate::images::Images,
+    lists: &libdocument::list::Lists,
 ) -> Result<(), Error> {
     if shapes.len() > 10000 {
         return Err(Error::TooLarge);
@@ -132,7 +138,7 @@ pub fn emit(
     for (i, s) in shapes.iter().enumerate() {
         let id = if let Kind::Picture { media: id, .. } = s.kind { Some(media.link(b, part, id)?) } else { None };
         let fill = if let Some(f) = &s.fill { media.fill_link(b, part, f)? } else { None };
-        emit::shape(w, s, i + 2, id.as_deref(), fill.as_deref());
+        emit::shape(w, s, i + 2, id.as_deref(), fill.as_deref(), lists);
     }
     w.end();
     w.end();

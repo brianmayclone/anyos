@@ -40,7 +40,7 @@ impl Load<'_> {
             };
             images.insert(rel.id, id);
         }
-        let sheet = slide::parse(&self.p.read(name)?, kind, &images)?;
+        let sheet = slide::parse(&self.p.read(name)?, kind, &images, &mut self.deck.lists)?;
         self.remaining = self.remaining.checked_sub(sheet.shapes.len()).ok_or(Error::TooLarge)?;
         Ok(sheet)
     }
@@ -53,9 +53,9 @@ pub fn read(bytes: &[u8]) -> Result<(Deck, bool), Error> {
         return Err(Error::TooLarge);
     }
     let p = Package::open(bytes.to_vec(), &limits)?;
-    let idx = package::index(&p)?;
     let mut load =
         Load { p: &p, deck: Deck::default(), visited: BTreeSet::new(), media: BTreeMap::new(), remaining: 100000 };
+    let idx = package::index(&p, &mut load.deck.lists)?;
     if let Some(levels) = idx.levels {
         load.deck.levels = Rc::unwrap_or_clone(levels);
     }
