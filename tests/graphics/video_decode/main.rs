@@ -3,6 +3,7 @@
 #![no_main]
 use anyos_std::{format, fs, println, process, Vec};
 anyos_std::entry!(main);
+mod queue;
 
 use libvideo_gpu::{
     config::Config,
@@ -69,6 +70,7 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         .map_err(|_| "missing HEVC reference sets")?;
     let mut refs = reference_bytes.as_slice();
     let mut slots = [None; 16];
+    let mut model = queue::Model::default();
     let mut recorder = libvideo_gpu::HevcRecorder::new();
     let layout = Layout::new(&params.sequence())?;
     let mut full_order = HevcOrder::new(&params);
@@ -221,6 +223,7 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
                 Ok(())
             },
         )?;
+        model.check(&resources, &plan, &layout)?;
         let seek_plan = seek_order.plan(&after_seek, tag, |t| seek_tags.push(t))?;
         let described = seek_plan.with_coding_scope(
             session,
@@ -239,6 +242,10 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         suppressed += usize::from(after_seek.suppress_rasl);
         input = tail;
     }
+    println!(
+        "VIDEO queue model {} consumed={} timeout=stopped decoded=0",
+        name, model.consumed
+    );
     if !refs.is_empty() {
         return Err("unused HEVC reference records");
     }

@@ -8,6 +8,8 @@ use super::{
 };
 use ash::vk;
 use core::cell::Cell;
+mod queue;
+pub use queue::HevcQueue;
 mod record;
 pub(crate) mod serial;
 #[cfg(test)]
@@ -364,28 +366,14 @@ impl Frame<'_> {
             device
                 .end_command_buffer(cmd)
                 .map_err(|_| "end decode failed")?;
-            let fence = device
-                .create_fence(&vk::FenceCreateInfo::default(), None)
-                .map_err(|_| "decode fence failed")?;
-            let submit = vk::SubmitInfo::default().command_buffers(core::slice::from_ref(&cmd));
-            submit_and_wait(
+            queue::submit_checked(
+                device,
+                queue,
+                cmd,
+                query,
                 &self.pending,
-                device.queue_submit(queue, &[submit], fence),
-                |timeout| device.wait_for_fences(&[fence], true, timeout),
-                || device.destroy_fence(fence, None),
+                "decoder rejected IDR",
             )?;
-            let mut status = [vk::QueryResultStatusKHR::NOT_READY];
-            device
-                .get_query_pool_results(
-                    query,
-                    0,
-                    &mut status,
-                    vk::QueryResultFlags::WITH_STATUS_KHR,
-                )
-                .map_err(|_| "missing decode result")?;
-            if status[0] != vk::QueryResultStatusKHR::COMPLETE {
-                return Err("decoder rejected IDR");
-            }
             staging.compare(&self.layout, self.reference)?;
             Ok(())
         })();

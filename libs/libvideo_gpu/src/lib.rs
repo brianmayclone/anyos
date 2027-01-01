@@ -6,13 +6,13 @@ extern crate alloc;
 use alloc::{vec, vec::Vec};
 use ash::khr;
 // Public video callbacks use these exact Vulkan ABI types.
-pub use ash::vk;
+pub use ash::{vk, Device, Instance};
 use core::{ffi::CStr, ptr};
 
 pub mod config;
 mod decode;
 pub use decode::serial::{HevcRecorder, HevcResources};
-pub use decode::{verify_avc, verify_idr, Proof};
+pub use decode::{verify_avc, verify_idr, HevcQueue, Proof};
 #[cfg(target_os = "none")]
 pub use decode::{verify_native_avc, verify_native_idr};
 mod images;

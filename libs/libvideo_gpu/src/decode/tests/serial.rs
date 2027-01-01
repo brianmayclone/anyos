@@ -96,10 +96,9 @@ pub(super) unsafe fn decode_valid(d: &vk::VideoDecodeInfoKHR, inter: bool) -> bo
         })
 }
 
-#[test]
-fn hevc_recording_preserves_the_idr_across_coding_scopes() {
-    let instance = unsafe { ash::Instance::load_with(load, vk::Instance::from_raw(4)) };
-    let device = unsafe { ash::Device::load_with(load, vk::Device::from_raw(5)) };
+mod queue;
+
+fn fixture() -> (crate::HevcResources, Layout) {
     PROFILE.with(|v| v.set(Profile::HevcMain));
     DEST.with(|v| v.set(OUTPUT));
     let layout = Layout::new(&Sequence {
@@ -116,7 +115,7 @@ fn hevc_recording_preserves_the_idr_across_coding_scopes() {
         bit_depth: 8,
     })
     .unwrap();
-    let mut r = crate::HevcResources {
+    let r = crate::HevcResources {
         query: vk::QueryPool::from_raw(QUERY),
         session: vk::VideoSessionKHR::from_raw(2),
         parameters: vk::VideoSessionParametersKHR::from_raw(3),
@@ -128,6 +127,33 @@ fn hevc_recording_preserves_the_idr_across_coding_scopes() {
         staging: vk::Buffer::from_raw(STAGING),
         layers: 3,
     };
+    (r, layout)
+}
+
+fn recording(second: bool) -> Vec<&'static str> {
+    let mut expected = std::vec![
+        "prepare",
+        "reset query",
+        "begin coding",
+        "begin query",
+        "decode",
+        "end query",
+        "end coding",
+        "transfer",
+        "copy",
+        "host"
+    ];
+    if !second {
+        expected.insert(3, "reset coding");
+    }
+    expected
+}
+
+#[test]
+fn hevc_recording_preserves_the_idr_across_coding_scopes() {
+    let instance = unsafe { ash::Instance::load_with(load, vk::Instance::from_raw(4)) };
+    let device = unsafe { ash::Device::load_with(load, vk::Device::from_raw(5)) };
+    let (mut r, layout) = fixture();
     let [idr, inter] = crate::sequence::test_plans();
     let mut recorder = crate::HevcRecorder::new();
     let mut emit = |resources: &crate::HevcResources, plan: &crate::sequence::HevcReferences| unsafe {
@@ -152,21 +178,6 @@ fn hevc_recording_preserves_the_idr_across_coding_scopes() {
         emit(&r, plan).unwrap();
         INTER.with(|v| v.set(None));
         let calls = LOG.with(|log| mem::take(&mut *log.borrow_mut()));
-        let mut expected = std::vec![
-            "prepare",
-            "reset query",
-            "begin coding",
-            "begin query",
-            "decode",
-            "end query",
-            "end coding",
-            "transfer",
-            "copy",
-            "host"
-        ];
-        if !second {
-            expected.insert(3, "reset coding");
-        }
-        assert_eq!(calls, expected);
+        assert_eq!(calls, recording(second));
     }
 }

@@ -343,11 +343,21 @@ Nur das erste Bild setzt die Sitzung zurück. Die Referenzbilder bleiben
 im selben Layout. Der Hosttest prüft die Vulkan-Aufrufe für ein IDR und
 ein Folgebild über eine simulierte Funktionstabelle. Der VGA-Gast prüft
 mit `with_frame` die Barrieren und Referenzen für Main und Main10.
-Die Übergabe der Bildfolge an die Warteschlange fehlt noch. Vor jeder
-Wiederverwendung muss der Aufrufer den Abschluss mit Frist und den
-Dekodierstatus prüfen sowie die Kopie auslesen. Bei einem Fehler darf
-er den vorgemerkten Zustand nicht weiterverwenden. Hardwarewiedergabe
-ist damit weiterhin nicht belegt.
+
+`HevcQueue::execute` reicht jeweils einen Auftrag auf derselben
+Warteschlange ein. Nur nach bestätigtem Abschluss und Dekodierstatus
+`COMPLETE` ruft es die Auswertung der Kopie auf. Jeder Fehler sperrt
+die Bildfolge dauerhaft. Die Frist von zwei Sekunden gilt nur für das
+Warten auf die Fence. Bleibt die Einreichung oder der Abschluss ungewiss,
+meldet `pending()` weiter laufende Arbeit als möglich. Der isolierte
+Testprozess muss dann enden, ohne Fence oder Ressourcen freizugeben.
+
+Die Hosttests simulieren Geräteverlust, Fristablauf und Fehler beim
+Dekodieren und Auslesen. Der Gast prüft beide Profile mit einer lokalen
+Vulkan-Funktionstabelle, einmal mit Erfolgsmeldungen und einmal mit
+Fristablauf beim ersten Auftrag. Der Rückruf zählt Aufträge und liest
+keine Bilddaten. Ein Vergleich der Bildfolge auf einer echten Karte
+steht aus. Hardwarewiedergabe ist weiterhin nicht belegt.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge
