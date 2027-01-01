@@ -6,6 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/Cargo.toml" <<EOF
+[workspace]
 [package]
 name = "nt-cng-test"
 version = "0.1.0"
