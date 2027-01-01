@@ -334,7 +334,7 @@ pub fn apply_settings(s: &mut GameState) {
     [s.fb_w, s.fb_h] = [s.canvas_w, s.canvas_h].map(|n| crate::touch::shrunk(n / s.render_divisor).max(1));
     s.renderer.set_reflections(set.reflections);
     s.renderer.set_rays(set.rays);
-    s.renderer.set_smoothing(set.smoothing);
+    s.renderer.set_smoothing(set.smoothing, set.detail);
     s.renderer.set_splendour(set.effects_off);
     s.renderer.blur = set.depth.blur();
     s.renderer.leaves = crate::touch::leaves();

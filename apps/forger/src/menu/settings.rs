@@ -15,7 +15,7 @@ const TABS: i32 = 46;
 pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
     let (x, top, w, foot) = page(v, t("Settings"), 74 + TABS + ROWS * ROW + 70);
     // Only a strong card has effects to choose from.
-    let mut parts: Vec<(u8, &str)> = [(0, "Picture"), (3, "Effects"), (1, "Game"), (2, "Sound")].into();
+    let mut parts: Vec<(u8, &str)> = [(0, "Picture"), (4, "Display"), (3, "Effects"), (1, "Game"), (2, "Sound")].into();
     parts.retain(|p| p.0 != 3 || s.renderer.splendour.is_some());
     let many = parts.len() as i32;
     for (at, (part, name)) in parts.into_iter().enumerate() {
@@ -25,7 +25,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     }
     let mut y = top + TABS;
     // Low pictures have the rows closer together, above the buttons.
-    let rows = if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { 7 + 2 * crate::touch::on() as i32 };
+    let rows = if m.part == 0 { ROWS - 1 - !s.renderer.rays_available() as i32 } else { 7 + 2 * crate::touch::on() as i32 };
     let step = ((foot - 6 - y) / rows).clamp(30, ROW);
     let mut next = || {
         y += step;
@@ -78,7 +78,8 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         if s.renderer.rays_available() {
             changed |= v.switch(x, next(), w, t("Ray tracing"), &mut c.rays);
         }
-        changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
+    } else if m.part == 4 {
+        changed |= super::display::draw(v, s, &mut c, [x, w], &mut next);
     } else if m.part == 3 {
         let all = crate::render::splendour::ALL;
         let high = ((foot - 6 - top - TABS) / all.len() as i32).clamp(30, 2 * ROW);

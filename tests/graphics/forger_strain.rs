@@ -20,5 +20,5 @@ fn only_a_card_that_stays_slow_gets_less_to_do() {
     assert_eq!(after(&mut s, &[30.0; 8]), 1);
     // It is fast now and stays as it is.
     assert_eq!(after(&mut s, &[60.0; 100]), 1);
-    assert_eq!(after(&mut s, &[25.0; 200]), 2);
+    assert_eq!(after(&mut s, &[25.0; 200]), 3);
 }

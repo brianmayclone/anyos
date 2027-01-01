@@ -22,6 +22,8 @@ mod about;
 mod campaign;
 #[path = "menu/delete.rs"]
 mod delete;
+#[path = "menu/display.rs"]
+mod display;
 #[path = "menu/hosting.rs"]
 mod hosting;
 #[path = "menu/keys.rs"]
@@ -70,6 +72,9 @@ pub struct Menu {
     keys_from: Option<AppMode>,
     /// The world to delete, as long as the question is open.
     doomed: Option<WorldSummary>,
+    /// The window before the last change and until when the player can say that
+    /// the new one is good.
+    doubt_since: Option<(crate::display::Wish, u32)>,
 }
 
 /// What a page wants. Done after drawing, when nothing is borrowed.
@@ -97,6 +102,8 @@ enum Action {
     /// Send a player away.
     Away(String),
     Settings(GameSettings),
+    /// The new mode of the screen is good.
+    Keep,
     Fly(bool),
     /// The introduction once more.
     Lessons,
@@ -180,6 +187,11 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
     let p = Painter::new(&s.canvas);
     let mut v = View { p, icons: &s.icons, input, focus: m.focus, count: 0, writing: false, blink };
     let action = match s.app_mode {
+        _ if m.doubt_since.is_some() => {
+            let since = m.doubt_since.as_ref().map_or(0, |d| d.1);
+            let gone = anyos_std::sys::uptime_ms().wrapping_sub(since) / 1000;
+            display::doubt(&mut v, crate::display::DOUBT.saturating_sub(gone))
+        }
         _ if m.doomed.is_some() => m.doomed.as_ref().and_then(|world| delete::draw(world, &mut v)),
         AppMode::MainMenu => start(m, &mut v, s.settings.updates),
         AppMode::Paused => pause_page(&mut v, s),
@@ -495,6 +507,14 @@ fn perform(s: &mut GameState, action: Action) {
             }
         }
         Action::Settings(new) => change(s, new),
+        Action::Keep => {
+            if let Some((old, _)) = s.menu.doubt_since.take() {
+                let mut before = s.settings.clone();
+                before.window = old;
+                s.settings.save(&before);
+            }
+            s.menu.focus = 0;
+        }
         Action::Fly(on) => s.player.set_flying(on),
         Action::Lessons => {
             s.lessons = crate::lessons::Lessons::default();
@@ -507,7 +527,18 @@ fn perform(s: &mut GameState, action: Action) {
 /// Change the settings. They apply at once and are kept.
 fn change(s: &mut GameState, new: GameSettings) {
     let old = core::mem::replace(&mut s.settings, new);
-    s.settings.save(&old);
+    if crate::display::change(s, &old) {
+        // Kept only once somebody has seen it, or the next start would show
+        // nothing again.
+        let mut calm = s.settings.clone();
+        calm.window = old.window.clone();
+        calm.save(&old);
+        let before = s.menu.doubt_since.take().map_or(old.window.clone(), |d| d.0);
+        s.menu.doubt_since = Some((before, anyos_std::sys::uptime_ms()));
+        s.menu.focus = 0;
+    } else {
+        s.settings.save(&old);
+    }
     if s.settings.updates != old.updates {
         crate::update::automatic(s.settings.updates);
     }
@@ -550,6 +581,15 @@ fn resume(s: &mut GameState) {
 
 /// One step back, as the escape key and the buttons do it.
 pub fn back(s: &mut GameState) {
+    if let Some((old, _)) = s.menu.doubt_since.take() {
+        let mut new = s.settings.clone();
+        new.window = old;
+        s.menu.focus = 0;
+        // The old one is known to be good.
+        let was = core::mem::replace(&mut s.settings, new);
+        crate::display::change(s, &was);
+        return;
+    }
     if s.menu.doomed.is_some() {
         return refresh_menu_state(s);
     }

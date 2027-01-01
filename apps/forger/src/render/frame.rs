@@ -68,6 +68,7 @@ impl Renderer {
             gl::clear(gl::GL_COLOR_BUFFER_BIT | gl::GL_DEPTH_BUFFER_BIT);
             return;
         }
+        self.fit([width, height]);
         self.upload_movers();
         self.pools.update(world, now);
         let day = day_phase(now);
@@ -81,7 +82,7 @@ impl Renderer {
         // From here on the size of the picture, which may be smaller than the
         // window if the graphics card makes it larger at the end.
         let window = [width, height];
-        let size = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
+        let size = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window, self.part));
         let mirrored = self.mirror_land(&sun, eye, size, &light_mvp, shadows_ready);
         let close = shadows_ready && !self.traced.on && !self.movers.low.is_empty()
             && self.splendour.is_some_and(|own| own.has(super::splendour::CONTACT));

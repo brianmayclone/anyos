@@ -1,12 +1,12 @@
 //! Notices when a graphics card cannot keep up for a while, so that "Auto"
-//! can take a cheaper way to smooth edges.
+//! can draw fewer points.
 
 /// Pictures per second below which the game does not feel smooth.
 const SLOW: f32 = 40.0;
 /// Seconds of that until something happens. Loading takes shorter.
 const PATIENCE: u8 = 8;
 /// How often it can get cheaper.
-const STEPS: u8 = 2;
+const STEPS: u8 = 3;
 
 #[derive(Clone, Copy, Default)]
 pub struct Strain {
