@@ -455,7 +455,7 @@ Der WXE-Diagnosedienst prüft unter `/video-check` alle vier Puffer der
 19 Bilder gegen die Hostreferenz im simulierten D3D11-Kontext. Vor
 Bildnummer 15 versucht er zuerst Nummer 0 und prüft nach der Ablehnung
 erneut Nummer 15. Nach einem echten Übergabefehler muss der Aufrufer
-die Kette verwerfen. Der D3D11-Kartenaufruf bleibt auf Einzelbilder begrenzt.
+die Kette verwerfen.
 
 `AvcRecorder` und `HevcRecorder` verwenden dieselbe Aufzeichnung für
 Speicherbarrieren, Statusabfrage und Bildkopie. Der AVC-Pfad prüft vor
@@ -656,7 +656,18 @@ Das WXE-Modell prüft die Auswahl und die Freigabe der Adapter. Der Test verlang
 Slice-Einträge und prüft ein einzelnes IDR ohne frühere Referenzbilder.
 Dieser Dienst gehört in kein Release-Abbild.
 
-Der Bildvergleich liest die 128 × 96 große Textur über eine Staging-Textur
+Der separate Aufruf `graphics-video.exe /video-d3d11 avcp 10de:2b85`
+prüft ein IDR und 18 P-Bilder. Alle 76 Puffer werden vor der Adapterwahl
+aufbereitet. Zwei Ansichten derselben NV12-Textur wechseln sich als
+Ausgabe und Referenz ab. Nach jedem Bild kopiert `CopySubresourceRegion`
+nur die aktuelle Ebene in die Staging-Textur. Erst nach vollständigem
+Vergleich mit der zugehörigen FFmpeg-Referenz folgt das nächste Bild.
+Ein Fehler beendet den Versuch. Für einen erfolgreichen Lauf müssen
+`frames=19 matched=350208 decoded=1` und der Rückgabewert 0 vorliegen.
+Das Modell prüft die Kopieraufrufe für beide Ebenen und lehnt einen
+ungültigen Index vor dem Anlegen der Staging-Textur ab.
+
+Der Einzelbildvergleich liest die 128 × 96 große Textur über eine Staging-Textur
 zurück. Er vergleicht alle 17 766 sichtbaren Y-, U- und V-Werte im
 Ausschnitt von 126 × 94 mit der FFmpeg-Referenz. Die Farbebene beginnt bei
 `RowPitch × Texturhöhe`. Zeilenfüllung und die unteren sechs Bits eines

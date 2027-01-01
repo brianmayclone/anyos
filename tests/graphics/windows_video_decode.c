@@ -107,9 +107,12 @@ end:
 #ifdef ANYOS_D3D11_IDR
 int anyos_d3d11_test(U profile,U vendor,U device,const Payload *input,U count,
                      const unsigned char *reference,U size) {
-    if (profile>=3 || !vendor || !device || count!=(profile ? 3u : 4u) ||
-        !reference || !input || size!=17766u*(profile==2 ? 2u : 1u)) return 0;
-    Request request={profile,vendor,device,input,count,reference,size,0};
+    if (profile>=3 || !vendor || !device || !reference || !input) return 0;
+    U buffers=profile ? 3 : AVC_BUFFERS;
+    U frames=profile==0 && count==AVC_FRAMES*AVC_BUFFERS ? AVC_FRAMES : 1;
+    U frame_size=frames==1 ? 17766u*(profile==2 ? 2u : 1u) : NV12_FRAME;
+    if (count!=frames*buffers || size!=frames*frame_size) return 0;
+    Request request={profile,vendor,device,input,buffers,frames,reference,frame_size,0};
 #else
 static int run(void) {
 #endif

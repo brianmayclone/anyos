@@ -284,7 +284,7 @@ def check_guest(guest, output, exe):
           "Missing AVC DXVA chain and gap comparison")
     check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
-    for name in ("avc", "hevc", "main10"):
+    for name in ("avc", "hevc", "main10", "avcp"):
         negative = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
         (output / f"d3d11-{name}.log").write_bytes(negative)
         check(b"D3D11 FAIL decoded=0" in negative and b"decoded=1" not in negative

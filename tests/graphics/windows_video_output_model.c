@@ -94,12 +94,13 @@ static int configs(const Desc *desc,U avc) {
 
 // Four luma rows and two interleaved chroma rows. Padding is not visible.
 enum ReadCase { MATCH, BAD_Y, BAD_U, BAD_V, BUSY, SHORT_PITCH, NULL_DATA,
-                CROP, CROP_BAD, TRANSIENT, PERMANENT, MAP_ERROR };
+                CROP, CROP_BAD, TRANSIENT, PERMANENT, MAP_ERROR, ARRAY_LAYER };
 static Obj read_device,context,source,staging;
-static U read_case,steps,unit,maps,pauses,flushes;
+static U read_case,steps,unit,maps,pauses,flushes,source_layer,creates;
 static unsigned char padded[6*16],tight[6*8];
 
 static int stage_create(Obj *self,const Texture *t,const void *data,Obj **out) {
+    creates++;
     if (self!=&read_device || steps || data || !t || !out ||
         t->width!=4 || t->height!=4 || t->mips!=1 || t->layers!=1 ||
         t->format!=(unit==1 ? 103u : 104u) || t->samples!=1 || t->quality || t->bind ||
@@ -110,7 +111,14 @@ static int stage_create(Obj *self,const Texture *t,const void *data,Obj **out) {
 }
 
 static void stage_copy(Obj *self,Obj *dst,Obj *src) {
-    steps=(steps==1 && self==&context && dst==&staging && src==&source) ? 2 : 99;
+    steps=(read_case!=ARRAY_LAYER && steps==1 && self==&context &&
+           dst==&staging && src==&source) ? 2 : 99;
+}
+
+static void stage_region(Obj *self,Obj *dst,U sub,U x,U y,U z,Obj *src,U layer,const void *box) {
+    // One mip per array slice, one non-array staging destination.
+    steps=(read_case==ARRAY_LAYER && steps==1 && self==&context && dst==&staging &&
+           !sub && !x && !y && !z && src==&source && layer==source_layer && !box) ? 2 : 99;
 }
 
 static void stage_flush(Obj *self) {
@@ -180,9 +188,25 @@ static int cropped_model(const Desc *desc) {
     return 1;
 }
 
+static int array_model(const Desc *desc) {
+    read_case=ARRAY_LAYER;
+    for (source_layer=0;source_layer<=2;source_layer++) {
+        steps=maps=pauses=flushes=creates=0;
+        int ok=check_layer(&read_device,&context,&source,desc,tight,24*unit,
+                           4,4,stage_pause,2,source_layer);
+        if (source_layer==2) {
+            if (ok || creates || steps || maps || pauses || flushes) return 0;
+        } else if (ok!=1 || creates!=1 || steps!=5 || maps!=1 || pauses || flushes!=1) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int readback_model(void) {
     static void *dev[6]={[5]=stage_create};
-    static void *ctx[112]={[14]=stage_map,[15]=stage_unmap,[47]=stage_copy,[111]=stage_flush};
+    static void *ctx[112]={[14]=stage_map,[15]=stage_unmap,[46]=stage_region,
+                           [47]=stage_copy,[111]=stage_flush};
     static void *resource[3]={[2]=stage_drop};
     read_device.vt=dev;
     context.vt=ctx;
@@ -212,6 +236,10 @@ static int readback_model(void) {
                 VALUE("readback model step",steps);
                 return 0;
             }
+        }
+        if (!array_model(&desc)) {
+            VALUE("array model failed layer",source_layer);
+            return 0;
         }
         if (!cropped_model(&desc)) return 0;
     }
@@ -259,6 +287,7 @@ void mainCRTStartup(void) {
         return;
     }
     LOG("readback model PASS decoded=0");
+    LOG("array model PASS decoded=0");
     if (!submit_model()) {
         LOG("submission model failed");
         ExitProcess(1);

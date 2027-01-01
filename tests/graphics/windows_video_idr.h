@@ -4,12 +4,13 @@
 #include "windows_video_readback.h"
 
 DLL void Sleep(U);
+enum { AVC_FRAMES=19, AVC_BUFFERS=4, NV12_FRAME=128*96*3/2 };
 typedef struct {
     U profile,vendor,device;
     const Payload *input;
-    U count;
+    U buffers,frames;
     const unsigned char *reference;
-    U size;
+    U frame_size;
     Q luid;
 } Request;
 
@@ -21,7 +22,7 @@ static int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Obj *vc,c
         || !supported) { LOG("decoder format unavailable"); return 0; }
     U n=0;
     if (FN(video_device,14,const Desc *,U *)(video_device,&desc,&n) || n>256) return 0;
-    Obj *decoder=0,*surface=0,*view=0;
+    Obj *decoder=0,*surface=0,*views[2]={0,0};
     for (U i=0;i<n;i++) {
         Config config;
         if (FN(video_device,15,const Desc *,U,Config *)(video_device,&desc,i,&config) ||
@@ -35,22 +36,36 @@ static int verify_picture(Obj *device,Obj *immediate,Obj *video_device,Obj *vc,c
         }
     }
     if (!decoder) { LOG("no clear short-slice decoder"); return 0; }
-    // A single independent IDR has no prior reference views.
-    Texture texture={128,96,1,1,desc.format,1,0,0,0x200,0,0};
-    Output output={desc.profile,1,0};
+    U layers=r->frames==1 ? 1 : 2;
+    Texture texture={128,96,1,layers,desc.format,1,0,0,0x200,0,0};
     int ok=0;
     if (FN(device,5,const Texture *,const void *,Obj **)(device,&texture,0,&surface) || !surface)
         goto done;
-    if (FN(video_device,7,Obj *,const Output *,Obj **)(video_device,surface,&output,&view) || !view)
-        goto done;
-    if (!submit_picture(vc,decoder,view,r->input,r->count)) {
-        LOG("picture submission failed");
-        goto done;
+    // Create in index order before BeginFrame so DXVA surface numbers
+    // correspond to these views for the full lifetime of the decoder.
+    for (U i=0;i<layers;i++) {
+        Output output={desc.profile,1,i};
+        if (FN(video_device,7,Obj *,const Output *,Obj **)(video_device,surface,&output,&views[i])
+            || !views[i]) goto done;
     }
-    ok=check_cropped(device,immediate,surface,&desc,r->reference,r->size,126,94,Sleep);
-    if (!ok) LOG("picture readback incomplete or mismatched");
+    for (U i=0;i<r->frames;i++) {
+        U layer=i%layers;
+        const Payload *parts=r->input+i*r->buffers;
+        if (!submit_picture(vc,decoder,views[layer],parts,r->buffers)) {
+            VALUE("picture submission failed at",i);
+            goto done;
+        }
+        // Confirm this frame before reusing a surface or submitting its successor.
+        if (!check_layer(device,immediate,surface,&desc,r->reference+i*r->frame_size,
+                         r->frame_size,layers==1 ? 126 : 128,layers==1 ? 94 : 96,Sleep,layers,layer)) {
+            VALUE("picture readback incomplete or mismatched at",i);
+            goto done;
+        }
+    }
+    ok=1;
 done:
-    release(view);
+    release(views[1]);
+    release(views[0]);
     release(surface);
     release(decoder);
     return ok;

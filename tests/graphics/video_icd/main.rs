@@ -44,7 +44,7 @@ enum Input {
         tight: &'static [u8],
     },
     Hevc(&'static [u8]),
-    AvcChain,
+    AvcChain(&'static [u8]),
 }
 
 struct Clip {
@@ -101,7 +101,13 @@ const CLIPS: [Clip; 6] = [
     clip!("avc", Profile::AvcHigh, idr),
     clip!("hevc", Profile::HevcMain, idr),
     clip!("main10", Profile::HevcMain10, idr),
-    clip!("avcp", Profile::AvcHigh, ".gop", ".planar", Input::AvcChain),
+    clip!(
+        "avcp",
+        Profile::AvcHigh,
+        ".gop",
+        ".planar",
+        Input::AvcChain(fixture!("avcp", ".planes"))
+    ),
 ];
 
 /// Return a one-based selector before the service opens a driver.
@@ -158,7 +164,7 @@ impl Clip {
                 order,
                 self.planar,
             ),
-            Input::AvcChain => verify_avc_clip(
+            Input::AvcChain(_) => verify_avc_clip(
                 entry,
                 vendor,
                 device,
@@ -234,7 +240,7 @@ unsafe fn run(
                     clip.name
                 ));
             }
-            if matches!(clip.kind, Input::AvcChain) {
+            if matches!(clip.kind, Input::AvcChain(_)) {
                 // Remove frame 15 before the wrap. Even a loader with no
                 // adapters must see a framing error before enumeration.
                 let mut packets = clip.samples::<19>(0)?;
@@ -273,7 +279,7 @@ unsafe fn run(
     let (frames, samples) = match clip.kind {
         Input::Idr { .. } => (1, 126 * 94 * 3 / 2),
         Input::Hevc(_) => (13, 13 * 128 * 96 * 3 / 2),
-        Input::AvcChain => (19, 19 * 128 * 96 * 3 / 2),
+        Input::AvcChain(_) => (19, 19 * 128 * 96 * 3 / 2),
     };
     let name = clip.name;
     let entry = unsafe {
