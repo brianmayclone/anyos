@@ -77,6 +77,7 @@ fn versions(fs: &ExFatFs, dir: u32, name: &str) -> Result<Vec<(u32, u32)>, Strin
 
 /// Flush until nothing waits any more.
 fn settle(fs: &mut ExFatFs) {
+    fs.hurry_versions();
     for _ in 0..4 { fs.link_barrier().unwrap(); }
     while fs.make_room() {}
     fs.link_barrier().unwrap();

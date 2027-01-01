@@ -27,7 +27,7 @@ the changed entry. Versions use the same queue:
    (bytes 6 and 7 of the stream entry).
 3. When that pass is durable, the next `flush_metadata` adds the entry of the version. Once that is durable, the record is cleared.
 
-No extra flush is needed, except when a folder of the store grows, and when half of the 1023 records are in use: then the waiting versions get their entries first, or a burst of changes would lose versions. Power loss before 2: old file. After 2: new file. A mount that finds records walks the
+No extra flush is needed, except when a folder of the store grows, and when half of the 1023 records are in use: then the waiting versions get their entries first, or a burst of changes would lose versions. Otherwise they get them together, when 64 wait or after five seconds: one by one they would cost a quarter more writes when programs save file by file. Power loss before 2: old file. After 2: new file. A mount that finds records walks the
 volume once, as `recover_links` does. A record counts only if the entry of the file already has its number or a later one: otherwise the change never
 arrived, and its chain may be incomplete. Then the version is added, unless an entry still owns the chain. Two entries never own one chain, and no version of a
 change that arrived is lost. Clusters of changes that never arrived can stay marked as used, as with new files today. If step 3 finds no room, the record keeps the chain and it is tried again. If it fails otherwise without an unclear write, the chain is freed; after an unclear one it

@@ -206,6 +206,7 @@ impl ExFatFs {
         // and many of them need several rounds. What is left is for the next mount.
         for _ in 0..24 {
             if !self.versions_unsettled() { break; }
+            self.hurry_versions();
             self.link_barrier()?;
         }
         self.make_room();

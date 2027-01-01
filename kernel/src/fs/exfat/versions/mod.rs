@@ -61,6 +61,9 @@ pub(super) struct Versions {
     /// The same for the next rename of a thread
     restoring: BTreeMap<u32, Must>,
     busy: bool,
+    /// Settle what waits at the next chance, and when that was done last
+    hurry: bool,
+    settled: u64,
     settings: Settings,
     limits: Limits,
     folders: Vec<u32>,
@@ -93,6 +96,8 @@ impl Versions {
             must: None,
             restoring: BTreeMap::new(),
             busy: false,
+            hurry: false,
+            settled: 0,
             settings: Settings { merge_seconds: 60, largest_file: 1 << 30 },
             limits: Limits { file: 100, user: 50_000, volume: 100_000 },
             folders: Vec::new(),

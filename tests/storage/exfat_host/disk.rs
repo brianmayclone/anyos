@@ -28,6 +28,8 @@ pub struct Disk {
     pub step: usize,
     pub flushes: usize,
     pub written: usize,
+    /// Sectors in a row are one of them
+    pub requests: usize,
     /// Writes fail from now on
     pub broken: bool,
 }
@@ -62,6 +64,7 @@ impl Disk {
             if !done { self.dirty.insert(lba, (data, late)); }
             return done;
         }
+        self.requests += usize::from(self.sent.last().is_none_or(|(last, _)| last + 1 != lba));
         self.sent.push((lba, data));
         self.written += 1;
         if self.cut_every != 0 && self.below(self.cut_every) == 0 {

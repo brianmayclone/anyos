@@ -9,6 +9,8 @@ use crate::fs::blockcache::order as passes;
 
 /// Steps for one flush, as other programs wait meanwhile
 const BATCH: usize = 64;
+/// Seconds that fewer versions wait for their entries
+const PATIENCE: u64 = 5;
 
 pub(super) struct Waiting {
     id: Id,
@@ -176,6 +178,8 @@ impl ExFatFs {
     pub(super) fn release_ticket(&mut self, Ticket(waiting): Ticket) {
         let pass = passes::next(self.device_id as u8);
         self.versions.waiting.push_back(Waiting { pass, ..waiting });
+        // Until then its clusters count neither as free nor as a version.
+        self.hurry_versions();
         self.metadata_dirty = true;
     }
 
@@ -286,6 +290,22 @@ impl ExFatFs {
         self.versions.records.as_ref().is_some_and(|records| self.versions.waiting.len() >= records.slots() / 2)
     }
 
+    /// Whether it is time to add entries and to clear records. Every save can
+    /// be a pass of its own. One by one, they would cost as much as the saves,
+    /// and the records are enough until then.
+    fn settles_now(&mut self) -> bool {
+        let now = crate::time::wall_clock_unix_ns() / 1_000_000_000;
+        let due = self.versions.hurry || self.versions.waiting.len() >= BATCH
+            || now.abs_diff(self.versions.settled) >= PATIENCE;
+        if due { self.versions.settled = now; }
+        due
+    }
+
+    /// Let nothing wait for company any more.
+    pub(in crate::fs::exfat) fn hurry_versions(&mut self) {
+        self.versions.hurry = self.versions_unsettled();
+    }
+
     /// Before a change that can need a record. When many files change at once,
     /// those before it have to become entries first, or this one would get no
     /// version.
@@ -294,6 +314,7 @@ impl ExFatFs {
             return;
         }
         // The changes of the files, the entries of the versions, the records
+        self.hurry_versions();
         for _ in 0..3 {
             if self.link_barrier().is_err() { break; }
         }
@@ -306,9 +327,10 @@ impl ExFatFs {
             return;
         }
         let disk = self.device_id as u8;
+        let now = self.settles_now();
         let mut steps = if self.short_of_records() { usize::MAX } else { BATCH.max(self.versions.waiting.len() / 2) };
         for mut waiting in core::mem::take(&mut self.versions.waiting) {
-            let ready = steps > 0 && passes::durable(disk, waiting.entered.unwrap_or(waiting.pass));
+            let ready = now && steps > 0 && passes::durable(disk, waiting.entered.unwrap_or(waiting.pass));
             steps -= usize::from(ready);
             match waiting.entered {
                 _ if !ready => {}
@@ -352,6 +374,7 @@ impl ExFatFs {
         }
         self.show_free();
         self.metadata_dirty |= self.versions_unsettled();
+        self.versions.hurry &= self.versions_unsettled();
         self.versions.busy = false;
     }
 

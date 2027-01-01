@@ -77,3 +77,35 @@ fn a_burst_of_changes_loses_no_version() {
     assert_eq!(check_clusters(&fs).unwrap(), 0);
     host_disk::detach(id);
 }
+
+/// Programs save file by file, and each save is a pass of its own. Versions
+/// must not add one place on the disk after the other to each of them.
+#[test]
+fn single_saves_settle_their_versions_together() {
+    let mut writes = [[0; 2]; 2];
+    for on in [false, true] {
+        let (id, mut fs) = new_volume(20000, 34);
+        let folder = fs.create_dir(fs.root_cluster, "many").unwrap();
+        for file in 0..512 { create(&mut fs, folder, &format!("f{file}"), &[1; 4096], 5); }
+        settle(&mut fs);
+        fs.versions.enabled = on;
+        for way in 0..2 {
+            wait(1000);
+            let before = disk(id).as_ref().unwrap().requests;
+            for file in 0..512 {
+                let name = format!("f{file}");
+                if way == 0 { save_in_place(&mut fs, folder, &name, &[2; 4096]) } else { save_by_rename(&mut fs, folder, &name, &[3; 4096], 5) }
+                fs.link_barrier().unwrap();
+                if file % 64 == 0 { wait(1); }
+            }
+            writes[usize::from(on)][way] = disk(id).as_ref().unwrap().requests - before;
+            settle(&mut fs);
+        }
+        let versions = (0..512).map(|file| fs.versions.index.of(history(&fs, folder, &format!("f{file}"))).count()).sum::<usize>();
+        assert_eq!(versions, if on { 1024 } else { 0 });
+        assert_eq!(check_clusters(&fs).unwrap(), 0);
+        host_disk::detach(id);
+    }
+    println!("writes for 512 saves, emptied and renamed: {:?} without versions, {:?} with them", writes[0], writes[1]);
+    assert!((0..2).all(|way| writes[1][way] * 100 <= writes[0][way] * 103));
+}
