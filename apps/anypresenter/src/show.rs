@@ -7,9 +7,11 @@ use alloc::vec::Vec;
 
 use anyos_std::i18n::t;
 use libanyui_client as ui;
+use libslides::play::Script;
 use libslides::{change, Desk, Transition};
 use libtypeset::slides::Slides;
 
+use crate::play::Running;
 use crate::{app, changed, paint};
 
 /// The pointer goes away after this time without a move.
@@ -41,7 +43,7 @@ pub struct Show {
     order: Vec<usize>,
     at: usize,
     seen: Seen,
-    drawn: Option<(Seen, usize, usize)>,
+    drawn: Option<(Seen, usize, (usize, usize))>,
     /// The display as it is now.
     frame: Vec<u32>,
     coming: Option<Coming>,
@@ -49,8 +51,11 @@ pub struct Show {
     forward: bool,
     /// Since when this slide is seen completely.
     rests: u32,
-    /// Pictures of this slide and its neighbours.
-    ready: BTreeMap<usize, (usize, usize, Vec<u32>)>,
+    /// Pictures of this slide and its neighbours, with the clicks that are over on them.
+    ready: BTreeMap<(usize, usize), (usize, usize, Vec<u32>)>,
+    /// Clicks that are over on this slide.
+    clicks: usize,
+    running: Option<Running>,
     size: (usize, usize),
     /// Digits of the number of a slide.
     number: usize,
@@ -105,6 +110,7 @@ pub fn begin(from: usize) {
     canvas.focus();
     a.show = Some(Show {
         win, canvas, order, at, seen: Seen::Slide(at), drawn: None, ready: BTreeMap::new(),
+        clicks: 0, running: None,
         frame: Vec::new(), coming: None, forward: false, rests: 0, size: (0, 0), number: 0,
         moved: (0, 0, 0), pointer: false, over: false,
     });
@@ -172,14 +178,55 @@ impl Show {
     }
 
     fn turn_to(&mut self, at: usize) {
-        self.forward = false;
+        (self.forward, self.clicks, self.running) = (false, 0, None);
         self.at = at;
         self.seen = Seen::Slide(at);
     }
 
     /// The same key shows the slide again.
     fn blank(&mut self, colour: u32) {
+        self.settle();
         self.seen = if self.seen == Seen::Even(colour) { Seen::Slide(self.at) } else { Seen::Even(colour) };
+    }
+
+    /// The slide as it was before something else was seen.
+    fn resume(&mut self) {
+        self.seen = Seen::Slide(self.at);
+    }
+
+    /// What moves is at its end at once.
+    fn settle(&mut self) {
+        if self.running.take().is_some() {
+            self.clicks += 1;
+        }
+    }
+
+    fn script(&self, at: usize) -> Script {
+        app().desk.deck().slides.get(self.order[at]).map(|s| Script::new(s)).unwrap_or_default()
+    }
+
+    /// Starts what comes after the next click. Says whether there is something.
+    fn play(&mut self) -> bool {
+        let a = app();
+        let size = self.size;
+        self.running = Running::new(a.desk.deck(), self.order[self.at], &self.script(self.at), self.clicks, &mut a.supply, size);
+        self.running.is_some()
+    }
+
+    fn back(&mut self, at: usize) {
+        // Builds that start by themselves belong to the slide.
+        let first = self.script(at).by_itself as usize;
+        // What moves now has not been seen yet.
+        if self.running.take().is_some() && self.clicks >= first {
+            self.drawn = None;
+            return;
+        }
+        if self.clicks > first {
+            self.clicks -= 1;
+        } else if at > 0 {
+            self.turn_to(at - 1);
+            self.clicks = self.script(at - 1).clicks.len();
+        }
     }
 
     fn go(&mut self, by: i32) {
@@ -187,11 +234,17 @@ impl Show {
         if by > 0 && self.coming.is_some() {
             return self.arrive();
         }
+        if by > 0 && self.running.is_some() {
+            return self.settle();
+        }
+        if by > 0 && self.seen == Seen::Slide(self.at) && self.play() {
+            return;
+        }
         match self.seen {
-            Seen::Even(_) => self.turn_to(self.at),
+            Seen::Even(_) => self.resume(),
             Seen::End if by > 0 => self.over = true,
-            Seen::End => self.turn_to(self.at),
-            Seen::Slide(at) if by < 0 => self.turn_to(at.saturating_sub(1)),
+            Seen::End => self.resume(),
+            Seen::Slide(at) if by < 0 => self.back(at),
             Seen::Slide(at) if at + 1 < self.order.len() => self.turn_on(at + 1),
             Seen::Slide(_) if app().desk.deck().repeat => self.turn_on(0),
             Seen::Slide(_) => self.seen = Seen::End,
@@ -236,23 +289,36 @@ impl Show {
             self.size = size;
             self.ready.clear();
         }
-        if self.drawn != Some((self.seen, size.0, size.1)) {
+        if self.drawn != Some((self.seen, self.clicks, size)) {
+            self.running = None;
             // Before the next one is made, however fast somebody turns the slides.
             self.tidy();
             if let Seen::Slide(at) = self.seen {
-                self.make(at, desk, supply);
+                self.make((at, self.clicks), desk, supply);
             }
-            self.drawn = Some((self.seen, size.0, size.1));
+            self.drawn = Some((self.seen, self.clicks, size));
             self.present();
             return;
         }
         if self.coming.is_some() {
             return self.advance();
         }
+        if self.running.is_some() {
+            return self.move_shapes();
+        }
+        if self.seen != Seen::Slide(self.at) {
+            return;
+        }
+        let script = self.script(self.at);
+        if self.clicks == 0 && script.by_itself && self.play() {
+            return;
+        }
         // Nothing to do: the neighbours are made, so that they come at once.
         let (at, last) = (self.at, self.order.len() - 1);
         self.tidy();
-        for near in [(at + 1).min(last), at.saturating_sub(1)] {
+        let before = at.saturating_sub(1);
+        let before = (before, if at > 0 { self.script(before).clicks.len() } else { self.clicks });
+        for near in [if at < last { (at + 1, 0) } else { (at, self.clicks) }, before] {
             if self.make(near, desk, supply) {
                 return;
             }
@@ -266,17 +332,32 @@ impl Show {
     /// Only this slide and its neighbours stay, pictures of a whole display are large.
     fn tidy(&mut self) {
         let at = self.at;
-        self.ready.retain(|n, _| n.abs_diff(at) <= 1);
+        let clicks = self.clicks;
+        self.ready.retain(|(n, c), _| n.abs_diff(at) == 1 || *n == at && *c == clicks);
     }
 
     /// Says whether there was something to make.
-    fn make(&mut self, at: usize, desk: &Desk, supply: &mut Slides) -> bool {
-        if self.ready.contains_key(&at) {
+    fn make(&mut self, (at, clicks): (usize, usize), desk: &Desk, supply: &mut Slides) -> bool {
+        if self.ready.contains_key(&(at, clicks)) {
             return false;
         }
-        let picture = paint::fitted(desk.deck(), self.order[at], supply, self.size.0, self.size.1, false);
-        self.ready.insert(at, picture);
+        let script = self.script(at);
+        let picture = paint::fitted(desk.deck(), self.order[at], supply, self.size.0, self.size.1, false, &|id| script.hides(id, clicks));
+        self.ready.insert((at, clicks), picture);
         true
+    }
+
+    fn move_shapes(&mut self) {
+        let script = self.script(self.at);
+        let (w, h) = self.size;
+        let Some(running) = &mut self.running else { return };
+        if !running.advance(&script) {
+            // The slide itself follows with the next tick.
+            return self.settle();
+        }
+        let (pw, ph) = running.size();
+        libpages::pixels::copy(&mut self.frame, (w, h), &running.picture, pw, ph, (w - pw) as i32 / 2, (h - ph) as i32 / 2);
+        self.canvas.copy_pixels_from(&self.frame);
     }
 
     fn present(&mut self) {
@@ -284,7 +365,7 @@ impl Show {
         let ground = if let Seen::Even(colour) = self.seen { colour } else { BLACK };
         let mut frame = alloc::vec![ground; w * h];
         if let Seen::Slide(at) = self.seen {
-            if let Some((pw, ph, pixels)) = self.ready.get(&at) {
+            if let Some((pw, ph, pixels)) = self.ready.get(&(at, self.clicks)) {
                 libpages::pixels::copy(&mut frame, (w, h), pixels, *pw, *ph, (w - pw) as i32 / 2, (h - ph) as i32 / 2);
             }
         }

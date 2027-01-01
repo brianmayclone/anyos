@@ -10,6 +10,7 @@ use libdocument::{Length, Media};
 
 use super::Desk;
 use crate::draw::turned;
+use crate::{Build, Effect, Part, Start};
 use crate::shape::{free_id, Kind, Place, Shape, TURN};
 
 /// Shapes that were copied, with the files of their pictures.
@@ -114,6 +115,34 @@ impl Desk {
             slide.shapes.iter_mut().filter(|s| chosen.contains(&s.id)).for_each(|s| change(Rc::make_mut(s)));
         }
         self.renew_writing();
+    }
+
+    /// Lets the chosen shapes come, go or stand out in the show. `None` takes that away.
+    pub fn set_build(&mut self, part: Part, effect: Option<Effect>) {
+        let chosen = self.shapes.clone();
+        if chosen.is_empty() {
+            return;
+        }
+        self.begin();
+        let Some(slide) = self.slide_mut() else { return };
+        for shape in chosen {
+            let own = slide.builds.iter().position(|b| b.shape == shape && b.part == part && b.paragraph.is_none());
+            match (own, effect) {
+                (Some(own), Some(effect)) => slide.builds[own].effect = effect,
+                (Some(own), None) => drop(slide.builds.remove(own)),
+                (None, Some(effect)) => slide.builds.push(Build { shape, paragraph: None, part, effect, start: Start::Click, delay: 0, time: 500 }),
+                (None, None) => {}
+            }
+        }
+    }
+
+    /// Changes this build of the chosen shapes, if they have it.
+    pub fn change_builds(&mut self, part: Part, change: impl Fn(&mut Build)) {
+        let chosen = self.shapes.clone();
+        self.begin();
+        if let Some(slide) = self.slide_mut() {
+            slide.builds.iter_mut().filter(|b| b.part == part && chosen.contains(&b.shape)).for_each(change);
+        }
     }
 
     /// Changes the places of the chosen shapes, also of those that have none of their own.

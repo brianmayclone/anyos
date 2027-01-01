@@ -10254,5 +10254,12 @@
   "Direction": "Richtung",
   "Next slide": "Nächste Folie",
   "With a click": "Mit einem Klick",
-  "By itself": "Von selbst"
+  "By itself": "Von selbst",
+  "No animation": "Keine Animation",
+  "At once": "Sofort",
+  "Fade": "Blenden",
+  "With the one before": "Mit der vorigen",
+  "After the one before": "Nach der vorigen",
+  "Appears in the show": "Erscheint beim Vorführen",
+  "Leaves in the show": "Verschwindet beim Vorführen"
 }

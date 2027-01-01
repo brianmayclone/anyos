@@ -10439,5 +10439,12 @@
   "Direction": "Direction",
   "Next slide": "Diapositive suivante",
   "With a click": "Par un clic",
-  "By itself": "Automatiquement"
+  "By itself": "Automatiquement",
+  "No animation": "Aucune animation",
+  "At once": "Aussitôt",
+  "Fade": "Fondu",
+  "With the one before": "Avec la précédente",
+  "After the one before": "Après la précédente",
+  "Appears in the show": "Apparaît pendant le diaporama",
+  "Leaves in the show": "Disparaît pendant le diaporama"
 }

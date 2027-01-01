@@ -25,7 +25,7 @@ const EFFECTS: [(&str, Effect); 8] = [
     ("Pull the old one away", Effect::Uncover(Way::Left)),
     ("Grow", Effect::Zoom),
 ];
-const WAYS: [(&str, Way); 4] = [("To the left", Way::Left), ("To the right", Way::Right), ("Upwards", Way::Up), ("Downwards", Way::Down)];
+pub const WAYS: [(&str, Way); 4] = [("To the left", Way::Left), ("To the right", Way::Right), ("Upwards", Way::Up), ("Downwards", Way::Down)];
 /// Seconds that a transition or the time of a slide may take.
 const LONGEST: f64 = 3600.;
 
@@ -44,7 +44,7 @@ pub struct Panel {
     after: Number,
 }
 
-fn milliseconds(seconds: f64) -> u32 {
+pub fn milliseconds(seconds: f64) -> u32 {
     (seconds.clamp(0., LONGEST) * 1000. + 0.5) as u32
 }
 
