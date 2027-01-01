@@ -1352,6 +1352,22 @@ pub(crate) fn retry_get(url: &str, replace: bool) {
     open(url, visit);
 }
 
+pub(crate) fn can_stop(tab: &TabState) -> bool {
+    tab.is_loading && tab.load_state.phase == PageLoadPhase::FetchingDocument
+}
+
+/// Retire the pending document before restoring the previous page. Any
+/// queued completion belongs to the old generation, even for the same URL.
+pub(crate) fn stop_navigation() -> bool {
+    let st = crate::state();
+    let index = st.active_tab;
+    if !can_stop(&st.tabs[index]) { return false; }
+    let generation = crate::net_worker::new_generation(st.tabs[index].load_state.generation);
+    st.tabs[index].load_state.begin_navigation(generation, false);
+    stay_with_status(index, status("Stopped"));
+    true
+}
+
 /// Reload the current page in the active tab.
 pub(crate) fn reload() {
     let st = crate::state();
