@@ -510,3 +510,35 @@ fn planted_feet_while_walking() {
     }
     assert_eq!(failures, 0);
 }
+
+/// A pause can end anywhere in the gait cycle. Compare foot geometry before
+/// and after the first short step rather than just the creature's origin.
+#[cfg(not(before))]
+#[test]
+fn no_full_stride_in_one_frame() {
+    let world = gorge();
+    for species in [Species::Woolly, Species::Deer, Species::Villager] {
+        let mut mesh = Movers::default();
+        mesh.eye = [1., 152., 3.];
+        let mut c = Creature::shown(8, species, [1., 151., 0.]);
+        c.ahead = [0., 0., -1.];
+        c.grounded = true;
+        c.still = 1.;
+        c.stride = 0.816;
+        let mut legs = |c: &Creature, now| {
+            mesh.vertices.clear();
+            mesh.grains.clear();
+            mesh.walker(&world, c, now);
+            mesh.vertices.chunks_exact(10).map(|p| [p[0],p[1],p[2]]).collect::<Vec<_>>()
+        };
+        let a = legs(&c, 1000);
+        c.still = 0.;
+        c.stride += 0.01;
+        c.pos[2] -= 0.01;
+        let b = legs(&c, 1050);
+        let shift = a.iter().zip(&b).filter(|(p,_)| p[1] < 151.1)
+            .map(|(p,q)| math::length(math::sub(*p,*q))).fold(0.0f32, f32::max);
+        println!("{species:?} restart {shift:.5} m");
+        assert!(shift > 0. && shift < 0.14);
+    }
+}

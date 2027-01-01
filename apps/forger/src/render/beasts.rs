@@ -65,7 +65,13 @@ impl Movers {
         let a = Life {
             travel: c.stride / on.size,
             phase,
-            step: if c.is_down() { 0.0 } else { 1.0 - (c.still * 5.0).min(1.0) },
+            step: if c.is_down() {
+                0.0
+            } else if matches!(c.species, Species::Woolly | Species::Shaggy | Species::Boar | Species::Wolf) {
+                self.footing.swing(super::footing::Walker::Creature(c.id), c.stride, now)
+            } else {
+                1.0 - (c.still * 5.0).min(1.0)
+            },
             clock,
             breath: if c.is_down() { 1.0 } else { 1.0 + sin_cos(clock * 1.6).0 * 0.018 },
             // Chewing, and ears and tails that never rest for long.
