@@ -748,5 +748,28 @@
       "docs/windows-drivers.md",
       "tests/drivers/nt/card.py"
     ]
+  },
+  {
+    "id": "radeon13c0-programs-20270101",
+    "device": "AMD Radeon Graphics (Ryzen processor)",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "1002:13C0",
+    "driver": "gpu.windows-amd-imports",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-01",
+    "version": "0.7.12954",
+    "commit": "4eb15f896504dce06de7c289b1e38b9515f068cc",
+    "results": {
+      "start": "works",
+      "3d": "works"
+    },
+    "notes": "Development build with AMD's unmodified Windows driver 32.0.21042.62, card given to a virtual machine, without a monitor. Thirteen programs took turns twice, all 26 runs drew correctly: Vulkan, OpenGL, Direct3D 11 and 12, Godot and Forger for Windows, vkcube and glxgears for Linux, Metal and Shotcut for macOS. No error, reset or fallback of the card in 18 minutes, and the driver stopped the card by itself. Forger was slow with 15 to 17 pictures per second. After the second round 250 MB less memory was free than after the first, and the file cache, which anyOS gives back when memory is short, had grown by 246 MB. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).",
+    "evidence": [
+      "docs/windows-drivers.md",
+      "tests/drivers/nt/card.py"
+    ]
   }
 ]
