@@ -16,6 +16,9 @@ use super::world::World;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
+    Telescope { building: u16, action: u8 },
+    Crop { building: u16, action: u8 },
+    Repair { building: u16, action: u8 },
     Build { kind: Kind, x: i32, y: i32, turn: u8 },
     BuildPlan { plan: u8, x: i32, y: i32, turn: u8 },
     Road { x: i32, y: i32 },
@@ -25,7 +28,7 @@ pub enum Command {
     Cable { x: i32, y: i32 },
     /// A platform on the piece of sky with this field in it.
     Platform { x: i32, y: i32 },
-    /// Take away what is here, lines first. Everything is given back.
+    /// Take away what is here, lines first. Worn parts lower the refund.
     Clear { x: i32, y: i32 },
     Switch { building: u16 },
     Upgrade { building: u16 },
@@ -143,6 +146,9 @@ impl World {
 
     fn obey(&mut self, command: Command) -> Result<(), Refused> {
         match command {
+            Command::Telescope { building, action } => self.telescope(building, action)?,
+            Command::Crop { building, action } => self.crop_action(building, action)?,
+            Command::Repair { building, action } => self.repair_action(building, action)?,
             Command::Build { kind, x, y, turn } => {
                 self.can_build(kind, x, y, turn)?;
                 self.pay(kind.spec().crowns, kind.spec().goods)?;
@@ -372,7 +378,7 @@ impl World {
         let f = self.field(x, y);
         let i = index(x, y);
         if f.above != 0 {
-            self.crowns += 2 * i64::from(f.above.count_ones());
+            self.crowns += self.line_return(x, y);
             self.fields[i].above = 0;
         } else if f.top.rail() {
             if self.under_train(i) {

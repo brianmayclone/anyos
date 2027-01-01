@@ -114,6 +114,24 @@ pub fn model(s: &mut Shape, kind: Kind) {
             pipe(s, [0.78, 1.62, 0.0], [0.78, 0.15, 0.0], 0.05);
             gauge(s, 0, [0.0, 0.88, 0.55], 0.22);
         }
+        Kind::RepairShop => {
+            // Two service bays, a glazed roof monitor and a brass hoist.
+            hall(s, [0.0, 0.1, -0.12], [2.72, 1.04, 1.46], BRICK, COPPER);
+            hall(s, [0.0, 1.14, -0.15], [1.95, 0.32, 0.68], BOILER, COPPER_ROOF);
+            windows(s, 0, [0.0, 1.19, 0.20], 6, 0.30, [0.21, 0.19]);
+            for x in [-0.64, 0.64] {
+                s.paint(IRON).block([x, 0.1, 0.64], [1.05, 0.85, 0.08]);
+                for i in 0..6 {
+                    s.paint(BOILER).block([x, 0.12 + i as f32 * 0.125, 0.69], [0.94, 0.11, 0.04]);
+                }
+                s.paint(BRASS).block([x, 0.95, 0.67], [1.14, 0.075, 0.25]);
+                s.paint(GREEN_LIGHT).ball([x, 1.04, 0.73], [0.055; 3], 6);
+            }
+            s.paint(IRON).post([-1.16, 1.1, -0.5], 0.94, 0.075, 8);
+            s.paint(BRASS).tube([-1.16, 2.0, -0.5], [-1.16, 2.0, 0.8], 0.055, 0.055, 8);
+            s.paint(COAL).post([-1.16, 1.38, 0.78], 0.62, 0.013, 5);
+            s.paint(COPPER).ball([-1.16, 1.38, 0.78], [0.075; 3], 6);
+        }
         Kind::ElectricBoiler => {
             // An upright kettle, its heating coil behind glass and no chimney.
             s.paint(BRICK).block([0.0, 0.1, 0.0], [1.5, 0.2, 1.4]);
@@ -562,14 +580,31 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
         Kind::Acre => {
             // The corn grows from green to gold.
             let k = progress;
-            let paint = [mix(0.24, 0.74, k), mix(0.42, 0.56, k), mix(0.12, 0.20, k), 0.0];
+            let paint = match level {
+                1 => [0.44, 0.51, 0.14, 0.0],
+                2 => [0.15, 0.56, 0.22, 0.0],
+                3 => [0.33, 0.44, 0.81, 0.0],
+                4 => [0.45, 0.55, 0.26, 0.0],
+                _ => [mix(0.24, 0.74, k), mix(0.42, 0.56, k), mix(0.12, 0.20, k), 0.0],
+            };
             let (n, thick) = if s.far() { (7, 0.07) } else { (15, 0.035) };
             for row in 0..12 {
                 let z = row as f32 * 0.31 - 1.70;
                 for i in 0..n {
                     let h = hash(row * 40 + i);
                     let x = (i as f32 + 0.5) / n as f32 * 3.6 - 1.8 + unit(h) * 0.1;
-                    let tall = (0.05 + 0.24 * k) * (0.8 + 0.4 * unit(hash(h)));
+                    if level == 1 {
+                        s.paint(paint).ball([x, 0.09, z], [0.09, 0.05 + 0.08 * k, 0.10], 4);
+                        continue;
+                    }
+                    if level == 4 && h % 4 != 0 { continue; }
+                    let tall = (0.05 + if level == 2 { 0.42 } else { 0.24 } * k) * (0.8 + 0.4 * unit(hash(h)));
+                    if level == 3 && k > 0.35 {
+                        s.paint(paint).ball([x, 0.08 + tall, z], [0.04, 0.02, 0.04], 4);
+                    }
+                    if level == 2 && i % 4 == 0 {
+                        s.paint(WOOD).post([x, 0.05, z], 0.55, 0.016, 4);
+                    }
                     s.paint(paint).tube([x, 0.08, z], [x + 0.03 * sin(t * 1.3 + x * 2.0), 0.08 + tall, z], thick, 0.012, 3);
                 }
             }

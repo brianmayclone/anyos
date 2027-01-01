@@ -531,7 +531,7 @@ impl Shape {
     }
     pub fn append(&mut self, other: &Shape) {
         for v in other.v.chunks_exact(FLOATS) {
-            let (p, n) = (point(&self.m, [v[0], v[1], v[2]]), direction(&self.m, [v[3], v[4], v[5]]));
+            let (p, n) = (point(&self.m, [v[0], v[1], v[2]]), normalize(direction(&self.m, [v[3], v[4], v[5]])));
             self.v.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2]]);
             self.v.extend_from_slice(&v[6..FLOATS]);
         }

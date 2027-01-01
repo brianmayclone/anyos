@@ -26,7 +26,7 @@ const STEP: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Effect {
-    Click, Build, Lay, Remove, Refuse, Study, Coin, Storm, Horn, Rocket, Whistle, Wish,
+    Click, Build, Lay, Remove, Refuse, Study, Coin, Storm, Horn, Rocket, Whistle, Wish, Plate,
 }
 
 /// How much there is of everything around the camera, 0 to 1.
@@ -112,6 +112,25 @@ impl Sound {
         // Wave, pitch, loudness, seconds until it is quiet, seconds until it begins.
         let list: &[Voice] = &match e {
             Effect::Click => vec![v(Hiss, 2600.0, 0.10, 0.02, 0.0), v(Bell, 1900.0, 0.05, 0.05, 0.0)],
+            Effect::Plate => {
+                // The spring tightens at the crank. The pawl slows as the plate seats.
+                let mut plate = vec![
+                    v(Wood, 435.0, 0.13, 0.075, 0.0).side(0.40),
+                    v(Bell, 760.0, 0.05, 0.14, 0.0).slide(3.0).side(0.40),
+                    v(Hiss, 1100.0, 0.10, 0.30, 0.018).swell(0.060).slide(1.8).side(0.25),
+                ];
+                for at in [0.065, 0.098, 0.130, 0.165, 0.205, 0.252] {
+                    plate.push(v(Wood, 1320.0, 0.055, 0.030, at).side(0.30));
+                    plate.push(v(Hiss, 3100.0, 0.070, 0.018, at).side(0.30));
+                }
+                // Stop against the frame, latch in place, then vent on the left.
+                plate.push(v(Drum, 82.0, 0.24, 0.150, 0.330));
+                plate.push(v(Hiss, 750.0, 0.18, 0.048, 0.330));
+                plate.push(v(Bell, 487.0, 0.10, 0.170, 0.334));
+                plate.push(v(Wood, 880.0, 0.10, 0.040, 0.357).side(-0.20));
+                plate.push(v(Hiss, 3100.0, 0.12, 0.140, 0.360).swell(0.012).slide(-3.5).side(-0.45));
+                plate
+            }
             Effect::Lay => vec![v(Hiss, 700.0, 0.16, 0.05, 0.0), v(Sine, 170.0, 0.14, 0.07, 0.0)],
             Effect::Build => vec![
                 v(Sine, 74.0, 0.40, 0.25, 0.0).slide(-0.6), v(Hiss, 420.0, 0.28, 0.12, 0.0), v(Bell, 610.0, 0.13, 0.35, 0.10), v(Bell, 655.0, 0.11, 0.35, 0.26), v(Hiss, 3200.0, 0.10, 0.45, 0.34),

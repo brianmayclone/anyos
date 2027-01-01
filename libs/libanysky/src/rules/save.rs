@@ -27,7 +27,8 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
+const PRE_SEASONS: u16 = 9;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
 const SINGLE: u16 = 2;
@@ -54,6 +55,10 @@ const MOST: i64 = 1_000_000_000_000;
 struct Out(Vec<u8>);
 
 impl Out {
+    fn section(&mut self, bytes: Vec<u8>) {
+        self.num(bytes.len() as u64);
+        self.0.extend(bytes);
+    }
     fn num(&mut self, v: u64) {
         // Seven bits at a time, small numbers stay small.
         let mut v = v;
@@ -72,7 +77,13 @@ impl Out {
 /// The bytes and how many goods, needs, kinds, topics and places their game knew.
 struct In<'a>(&'a [u8], [usize; 5]);
 
-impl In<'_> {
+impl<'a> In<'a> {
+    fn section(&mut self) -> Option<&'a [u8]> {
+        let len = self.upto(self.0.len() as u64)? as usize;
+        let (section, rest) = self.0.split_at_checked(len)?;
+        self.0 = rest;
+        Some(section)
+    }
     fn num(&mut self) -> Option<u64> {
         let mut v = 0u64;
         for shift in (0..64).step_by(7) {
@@ -111,6 +122,8 @@ fn write_orders(o: &mut Out, w: &World) {
 
 fn write_isle(o: &mut Out, w: &World) {
     o.num(w.site as u64);
+    o.num(u64::from(w.storm));
+    o.section(super::maintenance::encode(&w.maintenance));
     w.stock.iter().for_each(|n| o.num((*n).max(0) as u64));
     write_orders(o, w);
     for f in &w.fields {
@@ -196,7 +209,7 @@ fn write_isle(o: &mut Out, w: &World) {
 /// 0 is none, then storm, night and the goods.
 fn write_sign(o: &mut Out, sign: Option<Sign>) {
     let Some(s) = sign else { return o.num(0) };
-    o.num(match s.what { What::Storm => 1, What::Night => 2, What::Good(g) => 3 + g as u64 });
+    o.num(match s.what { What::Storm => 1, What::Night => 2, What::Warning => 254, What::Good(g) => 3 + g as u64 });
     o.num(u64::from(s.above));
     o.num(u64::from(s.level));
 }
@@ -216,6 +229,10 @@ pub fn write(w: &mut World) -> Vec<u8> {
     for v in [u64::from(w.seed), w.now, w.crowns as u64, w.earned as u64, u64::from(w.known)] {
         o.num(v);
     }
+    o.num(w.season_origin);
+    o.section(super::crops::encode(&w.farming));
+    o.section(super::observatory::encode(&w.observatory));
+    o.section(super::paper::encode(&w.paper));
     w.made.iter().for_each(|n| o.num(*n));
     let (topic, since, until) = w.studying.map_or((0, 0, 0), |(t, a, b)| (t as u64 + 1, a, b));
     [topic, since, until].iter().for_each(|v| o.num(*v));
@@ -256,6 +273,9 @@ pub fn write(w: &mut World) -> Vec<u8> {
         kit.iter().for_each(|v| o.num(*v));
         if let Some(k) = s.kit {
             o.num(k.plan.map_or(0, |n| u64::from(n) + 1));
+            o.num(u64::from(k.attachment));
+            o.num(u64::from(k.service_mode));
+            o.num(u64::from(k.electric));
         }
     }
     [w.soundings, w.ideas, w.sparks, w.memories].iter().for_each(|n| o.num(u64::from(*n)));
@@ -296,11 +316,19 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { [25, NEED, 63, research::COUNT, sites::COUNT] } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
     w.known = i.upto((1 << i.1[3]) - 1)? as u32;
+    if version > PRE_SEASONS {
+        w.season_origin = i.upto(w.now)?;
+        w.farming = super::crops::decode(i.section()?)?;
+        w.observatory = super::observatory::decode(i.section()?)?;
+        w.paper = super::paper::decode(i.section()?)?;
+    } else {
+        w.season_origin = w.now;
+    }
     w.calendar = Calendar::default();
     if old {
         read_stock(&mut i, &mut w)?;
@@ -329,6 +357,10 @@ pub fn read(bytes: &[u8]) -> Option<World> {
                 w.isles.push(Isle { site, fields: alloc::vec![island::Field::default(); (island::SIDE * island::SIDE) as usize], hands: [250; 4], ..Isle::default() });
             }
             w.enter(k);
+            if version > PRE_SEASONS {
+                w.storm = i.upto(3)? as u8;
+                w.maintenance = super::maintenance::decode(i.section()?)?;
+            }
             read_stock(&mut i, &mut w)?;
             read_orders(&mut i, &mut w)?;
             read_fields(&mut i, &mut w)?;
@@ -354,10 +386,10 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         read_travels(&mut i, &mut w, version)?;
         read_calendar(&mut i, &mut w, false)?;
     }
-    if !i.0.is_empty() {
+    if !i.0.is_empty() || !w.sound_observatory() {
         return None;
     }
-    w.everywhere(|w| w.storm = w.storm_at(w.now));
+    if version <= PRE_SEASONS { w.everywhere(|w| w.storm = w.storm_at(w.now)); }
     if version == SHORT_SIGHT {
         w.everywhere(World::extend_sight);
     }
@@ -377,7 +409,9 @@ fn read_decks(i: &mut In, w: &mut World) -> Option<()> {
             let (when, and) = (read_sign(i)??, read_sign(i)?);
             let kind = Kind::from(i.upto(i.1[2] as u64 - 1)? as u8).filter(|k| k.carded())?;
             let card = Card { when, and, kind, on: i.upto(1)? == 1 };
-            if n == cards::LARGE && and.is_some() {
+            if (when.level & cards::SHUTTER != 0 && kind != Kind::Observatory)
+                || and.is_some_and(|s| s.level & cards::SHUTTER != 0)
+                || (n == cards::LARGE && and.is_some()) {
                 return None;
             }
             w.decks[n].cards.push(card);
@@ -387,13 +421,18 @@ fn read_decks(i: &mut In, w: &mut World) -> Option<()> {
 }
 /// Nothing at all if the file is damaged, otherwise the condition or none.
 fn read_sign(i: &mut In) -> Option<Option<Sign>> {
-    let what = match i.upto(i.1[0] as u64 + 2)? {
+    let what = match i.upto(254)? {
         0 => return Some(None),
         1 => What::Storm,
         2 => What::Night,
-        n => What::Good(Good::from(n as u8 - 3)?),
+        254 => What::Warning,
+        n if n <= i.1[0] as u64 + 2 => What::Good(Good::from(n as u8 - 3)?),
+        _ => return None,
     };
-    Some(Some(Sign { what, above: i.upto(1)? == 1, level: i.small(2000)? }))
+    let above = i.upto(1)? == 1;
+    let level = i.small(u16::MAX.into())?;
+    if level & !cards::SHUTTER > 2000 { return None; }
+    Some(Some(Sign { what, above, level }))
 }
 
 fn read_plans(i: &mut In, w: &mut World) -> Option<()> {
@@ -558,9 +597,10 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     // Carts still have to know who they drive to.
     let trips: Vec<(u16, Good, u16)> = w.all().flat_map(|(_, b)| &b.carts).filter(|c| c.trip == Trip::Out).filter_map(|c| c.load.map(|(g, n)| (c.other, g, n))).collect();
     for (other, good, n) in trips {
+        let recipe = w.recipe(other);
         if let Some(b) = w.building_mut(other) {
-            if let Some(k) = b.kind.spec().recipe.as_ref().and_then(|r| r.takes.iter().position(|t| t.0 == good)) {
-                b.coming[k] += n;
+            if let Some(k) = recipe.as_ref().and_then(|r| r.takes.iter().position(|t| t.0 == good)) {
+                b.coming[k] = b.coming[k].checked_add(n)?;
             }
         }
     }
@@ -641,10 +681,10 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             since: i.upto(w.now)?, until: i.upto(LATEST)?, level: i.upto(3)? as u8, trips: i.upto(u64::from(u32::MAX))? as u32, load: [0; goods::COUNT], cargo: [0; goods::COUNT],
             paint: (class - 1) % 4, crest: 0, name: String::new(), kit: None,
         };
-        for n in s.load.iter_mut() {
+        for n in s.load.iter_mut().take(i.1[0]) {
             *n = i.small(1000)?;
         }
-        for n in s.cargo.iter_mut() {
+        for n in s.cargo.iter_mut().take(i.1[0]) {
             *n = i.upto(2)? as u8;
         }
         if version > PLAIN {
@@ -657,7 +697,10 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             if kind > 0 {
                 let kind = Kind::from(kind - 1).filter(|k| k.lifts() && s.class == Class::Crane)?;
                 let plan = if version > STANDARD { read_plan(i, w, kind)? } else { None };
-                s.kit = Some(Kit { kind, level, plan, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
+                let (attachment, service_mode, electric) = if version > PRE_SEASONS {
+                    (i.upto(3)? as u8, i.upto(2)? as u8, i.upto(1)? == 1)
+                } else { (0, 0, false) };
+                s.kit = Some(Kit { kind, level, plan, attachment, service_mode, electric, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
             }
         }
         if s.ends[0] == s.ends[1] || s.until < s.since || s.load.iter().map(|n| u32::from(*n)).sum::<u32>() > u32::from(s.space()) {

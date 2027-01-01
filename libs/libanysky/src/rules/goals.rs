@@ -122,7 +122,7 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
             }
         }
     }
-    if let Some(r) = &s.recipe {
+    if let Some(r) = world.recipe(n) {
         if b.work.is_none() {
             if let Some((_, t)) = r.takes.iter().enumerate().find(|(i, t)| b.has[*i] < t.1) {
                 return Some(("Wartet auf", Some(t.0)));

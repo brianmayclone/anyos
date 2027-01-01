@@ -64,7 +64,13 @@ impl World {
     pub(super) fn launch(&mut self, m: Mission) -> Result<(), Refused> {
         self.can_launch(m)?;
         self.pay(0, m.plan().goods)?;
-        let until = self.now + u64::from(m.plan().seconds) * 1000;
+        let seconds = if m == Mission::Asteroid && self.observatory.course {
+            self.observatory.course = false;
+            1080
+        } else {
+            m.plan().seconds
+        };
+        let until = self.now + u64::from(seconds) * 1000;
         self.flights[m as usize] = Some((self.now, until));
         self.at(until, Event::Flight(m as u8));
         Ok(())

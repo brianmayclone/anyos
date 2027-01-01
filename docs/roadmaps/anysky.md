@@ -1,6 +1,6 @@
 # anySky: Plan
 
-Stand: 2026-12-30. Alle Meilensteine sind gebaut, bis auf das, was unten als offen steht. Siehe [Stand der Arbeit](#stand-der-arbeit). Branch `anySky`.
+Stand: 2027-01-01. Alle Meilensteine sind gebaut, bis auf das, was unten als offen steht. Siehe [Stand der Arbeit](#stand-der-arbeit). Branch `anySky`.
 Das Spiel entsteht vorerst nur lokal, parallel zu anyOS: keine Tickets auf GitHub, kein Push dieses
 Branches, kein Merge nach `main`. Commits hier tragen deshalb kein `Refs #N`.
 Offene Entscheidungen stehen am Ende. Alle Spielwerte sind Startwerte und werden beim Testen angepasst.
@@ -190,7 +190,7 @@ Dampfschänke 80 Punkte.
 | Sauberkeit | Badehaus | 2 |
 | Basteln | Makerspace, selbst laut | 2 |
 | Unterhaltung | Lichtspielhaus | 3 |
-| Fernweh | Sternwarte | 4 |
+| Fernweh | [Sternwarte](#das-steampunk-observatorium) | 4 |
 
 Die Gebäude wirken im Umkreis von 8 Feldern und nur, solange sie laufen.
 
@@ -206,7 +206,7 @@ Das Haus zeigt seinen Dekobonus an. Die Zufriedenheit erreicht höchstens 100 Pu
 | ab 80 | 10 % mehr Arbeit und 5 bis 25 % mehr Einnahmen |
 
 **Erfindungen** (`rules/ideas.rs`): Alle Makerspaces füllen einen gemeinsamen Balken, zufriedene Gäste füllen ihn schneller.
-Ist er voll, wählt man eine von drei Ideen. Es gibt zwölf, jede einmal. Während der Abwesenheit wird höchstens eine reif.
+Ist er voll, wählt man eine von drei Ideen. Es gibt fünfzehn, jede einmal. Während der Abwesenheit wird höchstens eine reif.
 
 **Die Tüftelbank** öffnet sich über den Makerspace oder im Baumenü unter „Feierabend“. Man wählt eine erforschte Maschine als
 Grundmodell und bestückt sie mit Kessel, Getriebe, Röhren und Platine. Die Werkbank zeigt vor dem Bau Tempo,
@@ -219,6 +219,137 @@ werden im eingeschalteten Makerspace der aktuellen Insel gespeichert.
 
 **Wünsche und Feste** (`rules/pleas.rs`): Ab 30 Bewohnern bittet ab und zu ein Haus um Waren. Wer den Wunsch erfüllt, bekommt
 ein Fest: 10 Minuten lang 15 Punkte mehr für die Häuser ringsum. Wer ihn übergeht, verliert nichts.
+
+### Landwirtschaft und Fruchtfolge
+
+**Geplanter Ausbau.** Im Herbst braucht die Stadt Brot. Auf dem letzten Getreideacker
+droht nach zwei gleichen Anbauperioden ein Befall. Der Spieler kann das Getreide auf
+ein anderes Feld verlegen, den geringeren Ertrag akzeptieren oder die Apotheke mit
+Pflanzenschutz beauftragen. Die Hofansicht vergleicht für jede Wahl die erwarteten
+Brotvorräte, den Wasserbedarf und die verbleibende Medizinreserve.
+
+#### Was auf den Feldern wächst
+
+Der vorhandene 4×4-Acker bleibt erhalten. Am Schlepperhof wählt man pro Feld eine
+Kultur. Das erste Rezept bleibt unverändert. Alle weiteren Mengen sind Testwerte
+für einen Durchlauf von zwölf Sekunden vor saisonalen Tempoänderungen.
+
+| Kultur | Wasser → Ernte | Verwendung | Auf der Insel sichtbar |
+| --- | --- | --- | --- |
+| Getreide | 2 → 3 Getreide | Dampfbäckerei liefert weiterhin Brot | Goldene Ähren und Garben |
+| Kartoffeln | 2 → 3 Kartoffeln | Garküche kocht aus 2 Kartoffeln und 1 Wasser zwei Portionen Nahrung | Erddämme und Körbe |
+| Bohnen | 1 → 2 Bohnen | Garküche kocht aus 2 Bohnen und 1 Wasser eine Portion Nahrung. Die nächste andere Kultur braucht im ersten Drittel der Saison weniger Wasser. | Grüne Rankgerüste |
+| Flachs | 2 → 2 Flachs | Weberei verarbeitet 2 Flachs zu 1 Kleidung | Blaue Blüten und Faserbündel |
+| Brache | 0 → keine Ernte | Unterbricht die Fruchtfolge ohne Wasserverbrauch und ohne Schlepperfahrt | Wildblumen und ruhender Pflug |
+
+Garküche und Weberei behalten ihre Algenrezepte. Der Spieler wählt ein festes Rezept
+oder eine Reihenfolge für verfügbare Zutaten. Ein laufender Auftrag behält seine Zutaten.
+Heilkräuter bleiben eine Spezialität der Gewächsinsel, damit der Handel seinen Wert behält.
+
+#### Sechs Felder, eine verlässliche Brotversorgung
+
+Ein Schlepperhof betreut bis zu sechs Äcker in zehn Feldern Entfernung. Die Vorlage
+„Brot und Eintopf“ versetzt drei Kulturen um jeweils eine Saison. Auch mit nur drei
+Äckern funktioniert sie, dann mit einem Feld pro Zeile.
+
+| Felder | Frühling | Sommer | Herbst | Winter | Nächster Frühling |
+| --- | --- | --- | --- | --- | --- |
+| 1 und 2 | Getreide | Kartoffeln | Bohnen | Getreide | Kartoffeln |
+| 3 und 4 | Kartoffeln | Bohnen | Getreide | Kartoffeln | Bohnen |
+| 5 und 6 | Bohnen | Getreide | Kartoffeln | Bohnen | Getreide |
+
+Die Folge läuft über den Jahreswechsel weiter. Immer zwei Äcker versorgen die Bäckerei.
+Wer Kleidung für Luftschiffe braucht, kann eine Kartoffelphase durch Flachs ersetzen.
+Auf einer kleinen Insel genügt der Wechsel zwischen zwei Kulturen. Vor einem Wechsel
+zeigt die Vorschau, wie lange der Brotbestand ohne eigene Getreideernte reicht.
+
+#### Monokulturen und Schädlingsbefall
+
+Eine Anbauperiode entspricht einer [Jahreszeit](anysky-stadtleben.md#ein-kalender-für-alle-inseln).
+Die vielen kurzen Ernten innerhalb einer Periode zählen gemeinsam. Die Feldtafel zeigt
+die letzten Kulturen, die geplante Aussaat und den erwarteten Ertrag vor der Bestätigung.
+
+| Gleiche Kultur in Folge | Zustand | Ertrag je 100 Einheiten |
+| --- | --- | --- |
+| 1. Saison | Gesund | 100 |
+| 2. Saison | Erste Fraßspuren, Warnung für die nächste Aussaat | 90 |
+| 3. Saison | Sichtbarer Befall | 70 |
+| Ab der 4. Saison | Starker Befall | 50 |
+
+Die Werte sind feste Spielregeln. Wechsel oder eine volle Saison Brache unterbrechen
+die Serie. Bei Bohnen als Vorfrucht spart die nächste andere Nutzkultur im ersten
+Saisondrittel bei jedem zweiten Durchlauf eine Einheit Wasser. Brache löscht diesen
+Bonus. Stillstand durch Wassermangel zählt weder als Ernte noch als Brache.
+Erst die erste abgeschlossene Ernte einer Saison schreibt die Kultur einmalig fort.
+Ein Wechsel im Menü plant nur die nächste Saison. Bei Abriss bleibt die Historie am
+Boden, damit Neubau am selben Ort den Befall nicht löscht.
+
+**Apotheke.** Nach Erforschung der Heilkunde gibt es neben Medizin einen zweiten
+Auftrag „Pflanzenschutzmittel“. Als Spielrezept verbraucht eine Charge zwei Kräuter
+und ein Glas für zwei versiegelte Vorratsdosen. Eine Dose behandelt einen befallenen
+Acker für den Rest der Saison. Ab der nächsten Ernte steigt der Ertrag auf 90 %.
+Die Anbauserie bleibt bestehen. Ein Kulturwechsel bringt wieder 100 % ohne Folgekosten.
+
+Die Apotheke bedient zuerst die eingestellte Medizinreserve. Automatische Aufträge
+für Felder dürfen die dafür benötigten Zutaten nicht verbrauchen. Der Hof bestellt
+nur bei freigegebener Behandlung und prüft vor der Entnahme, ob der Einsatz noch
+nützlich ist. Bei Saisonwechsel verfallen offene Aufträge ohne Warenverlust.
+Auch ohne Apotheke kann jeder Hof durch Fruchtwechsel zum vollen Ertrag zurückkehren.
+
+#### Was die Maker beitragen
+
+Die vorhandene Tüftelbank kann bereits Apotheken und Dampfbäckereien verbessern.
+Als neue Erfindungen sollen die Maker drei sichtbare Anbauten für den Schlepperhof
+entwickeln. Jeder Hof hat zunächst einen Montageplatz. Die Werkstatt baut das gewählte
+Gerät nach dem Entwurf, der Spieler kann es zwischen den Saisons austauschen.
+
+| Erfindung | Mechanik | Wann lohnt sie sich? |
+| --- | --- | --- |
+| Saatwalze mit Lochstreifen | Ein Messingzylinder speichert eine Kulturfolge je Feld und rückt beim Saisonwechsel eine Position weiter. Ohne Strom oder LOTSE. | Sechs versetzt bestellte Felder laufen auch in Abwesenheit weiter. |
+| Mechanischer Käfersammler | Bürsten und Fangkorb am Schlepper erhöhen den Ertrag befallener Felder des Hofs um 15 Prozentpunkte, höchstens auf 90 %. | Die Gewächsinsel ist noch unerreichbar oder das Spital braucht die Kräuter. |
+| Dosierwagen | Ein Präzisionsventil versorgt zwei befallene Felder desselben Hofs mit einer Dose in einer Fahrt. Bei nur einem Feld bleibt der Verbrauch eine Dose. | Mehrere Äcker müssen trotz Befall kurzfristig Getreide liefern. |
+
+Bei Behandlung und Käfersammler gilt nur der bessere Ertrag. Fruchtwechsel und
+Einzelbehandlung sind von Anfang an von Hand möglich. Die Saatwalze ist ein eigener
+mechanischer Speicher am Hof. Bestehende Lochkarten behalten ihr Format. Später kann
+LOTSE bei drohendem Brotmangel eine andere Folge vorschlagen. Vor der Aussaat zeigt
+das Pult die Abweichung und den erwarteten Mehrverbrauch an Wasser und Medizinrohstoffen.
+
+#### Umsetzung und Abnahme der Landwirtschaft
+
+1. **Kulturen und Verarbeitung.** Neue Waren in `rules/goods.rs` hinten anfügen.
+   In `rules/farms.rs` Feld und Schlepperhof zuordnen, in `rules/kinds.rs` Rezeptvarianten
+   vorsehen. Lager, Handel, Symbole, Übersetzungen und Baupläne der Tüftelbank mitprüfen.
+   Bestehende Äcker starten mit Getreide und leerer Historie. Die erste Saison liefert
+   weiterhin drei Getreide für zwei Wasser je Durchlauf.
+2. **Fruchtfolge.** Die Feldhistorie in `rules/save.rs` versionieren. Beim Start eines
+   Durchlaufs Kultur, Saison und Ertragsfaktor festhalten. Eine über die Grenze laufende
+   Ernte zählt zur alten Saison. Bruchteile je Feld und Kultur als ganze Hundertstel
+   mitführen. Zehn Ernten zu drei Getreide liefern bei 70 % genau 21 Getreide.
+   Saisonales Tempo ändert die Laufzeit, Befall nur die Menge.
+3. **Apotheke und Maker.** Neue Entwürfe über `rules/ideas.rs` freischalten.
+   Mit einer Dose und zwei befallenen Feldern behandelt der normale Hof genau ein
+   Feld, der Dosierwagen beide. Beim Laden während der Fahrt weder doppelt abbuchen
+   noch einen zweiten Effekt vergeben. Bei knappen Kräutern hat die Medizinreserve Vorrang.
+4. **Vergleichspartie im Host.** Sechs Felder über fünf Saisons beobachten. Die
+   versetzte Vorlage hält zwei Getreidefelder ohne Befall. Dauergetreide fällt auf
+   50 %, behandelt auf 90 %, nach Wechsel auf 100 %. Spielzeit am Stück, nach Laden
+   und in Abwesenheit liefert dieselben Waren, Restmengen und Walzenpositionen.
+
+### Gesundheit und öffentliche Sicherheit
+
+Geplant sind zwei weitere Dienste der Gemeinde. Im Winter konkurrieren eine mobile
+Sprechstunde und eine zusätzliche Nachtstreife um denselben freien Platz im Gemeindebüro.
+Wer Wohnviertel gut versorgt und Lagerwege beleuchtet, hat mehr Spielraum im Haushalt.
+
+* **[Gesundheit und Rettungsdienst](anysky-stadtleben.md#gesundheit-und-rettungsdienst).**
+  Fehlendes Wasser, Nahrung und Wärme belasten Haushalte. Badehäuser beugen vor,
+  Arztpraxen behandeln vor Ort. Dampfkrankenwagen verbinden Außenviertel mit dem
+  Inselspital. Medizin aus der Apotheke beschleunigt die Genesung.
+* **[Stadtwache und Kriminalität](anysky-stadtleben.md#stadtwache-und-kriminalität).**
+  Diebe stehlen nachts Handelswaren. Wiederholte Erfolge locken eine Bande an.
+  Messinglaternen, selbst geplante Streifenwege und ein Polizeirevier schützen Depots.
+  Ermittler können gestohlene Ware aus einem Versteck zurückholen.
 
 ### Energie, das durchgehende Thema
 
@@ -261,6 +392,167 @@ auch zur Geschichte: LOTSE verstummte im stärksten von allen.
 **Rechenleistung** ist das dritte Netz. Rechenwerke machen sie aus Strom und erzeugen dabei Wärme,
 die Häuser heizen oder Wasser für Kessel vorwärmen kann.
 
+### Das Steampunk-Observatorium
+
+**Geplanter Ausbau.** Die Sternwarte aus „Feierabend“ wird zum Wahrzeichen der Insel. Ihr Platzbedarf
+von 2×2 Feldern bleibt erhalten. Weiterhin erfüllt sie „Fernweh“ im Umkreis von
+acht Feldern. Damit entsteht eine Standortfrage. Am Rand über den Wolken kommt
+der Turm gut zur Geltung, mitten im Wohnviertel erreicht er mehr Menschen.
+Ein Platz an der Kante eines hoch gelegenen Viertels verbindet beides.
+
+#### Von der Inselansicht bis zum Okular
+
+| Bildvorlage | Gestaltungsmerkmale |
+| --- | --- |
+| 1 · Innenansicht (180 × 336 px) | Das Messingfernrohr steht im Gegenlicht der Glaskuppel. Der Blick führt von der filigranen Galerie über das Uhrwerk bis zum offenen Buch im warmen Lampenlicht. |
+| 2 · Außenansicht (438 × 662 px) | Der Turm steht an einer steilen Felskante über den Wolken. Das Abendlicht zeichnet den Kuppelrand, die Rohre und das große Handrad vor dem dunklen Metall nach. |
+
+* **Außenansicht.** Ein hoher, genieteter Rundturm aus
+  dunkel patiniertem Kupfer trägt eine drehbare Kuppel. Messingrohre folgen der
+  Außenwand bis zum Zahnkranz. Über dem Rundbogentor sitzt ein großes Handrad.
+  Der schmale Wartungssteg folgt der Turmwand und bleibt innerhalb der Baufläche.
+  Aus der Ferne erkennt man den Turm am hellen Kuppelspalt und der Silhouette
+  des langen Fernrohrs im Abendlicht.
+* **Innenansicht.** Ein Klick auf „In die Sternwarte“ öffnet
+  einen aufgeschnittenen Turm im Gebäudefenster. Oben führt eine Galerie unter
+  gläsernen Kuppelrippen zum Messingfernrohr. Auf der mittleren Ebene zeichnet
+  ein Barograf den Luftdruck auf. Unten liegen ein aufgeschlagenes Beobachtungsbuch,
+  Sternkarten und warm beleuchtete Instrumente auf einem halbkreisförmigen Pult.
+  Die Ebenen sind bedienbar. Das Fernrohr zeigt den Nachthimmel, der Barograf die
+  Sturmprognose und das Buch die letzten Beobachtungen und Wartungen.
+* **Tagesablauf.** In klaren Nächten öffnet sich der Spalt, das Fernrohr schwenkt
+  auf einen Stern und Besucher treten auf die Galerie. Tagsüber arbeitet die
+  Wetterstation weiter. Bei Sturm fährt das Fernrohr ein, die Schalen schließen
+  sich und hinter den Bogenfenstern bleibt bei vorhandener Energie Licht sichtbar.
+
+#### Das Teleskop aufwerten
+
+Ein Klick auf das Fernrohr öffnet „Optik ausbauen“. Eine Vorschau zeigt das
+nächste Modell auf der Galerie, seine Funktion, die fehlenden Teile und die
+Umbauzeit. Jede Sternwarte lässt sich unabhängig auf derselben Grundfläche ausbauen.
+Die Zahlen sind Startwerte für den Spieltest.
+
+| Stufe | Sichtbarer Umbau | Kosten und Dauer | Beobachtung |
+| --- | --- | --- | --- |
+| I · Messingfernrohr | Schlanker Tubus mit Handrädern | Beim Bau enthalten | Sterne anvisieren und im Beobachtungsbuch festhalten |
+| II · Linsenfernrohr | Größere Frontlinse, ausziehbarer Tubus und zweites Okular | 8 Glas, 4 Messing, 1 Minute | Mondkrater kartieren und eine erste Mondkarte für das Lichtspielhaus anfertigen |
+| III · Uhrwerkteleskop | Zahnkranz, Gegengewichte und motorisierte Nachführung | 4 Getriebe, 6 Messing, 2 Werkzeuge, 2 Minuten | Ein gewähltes Ziel über mehrere Nächte automatisch verfolgen und seine Bahn auf der Sternkarte einzeichnen |
+| IV · Großer Refraktor | Massiver, mehrfach gefasster Tubus auf einem genieteten Drehsockel | 12 Glas, 6 Röhren, 2 Rechenkerne, 3 Minuten | Eine Asteroidenbahn vermessen und den nächsten Asteroidenflug vorbereiten |
+
+**Bildvorlage 3 – Großer Refraktor.** Wie im Teleskopmotiv trägt ein breiter,
+gestufter Sockel das schwere Instrument. Helle Messingbänder und freiliegende
+Feintriebe heben sich vom dunkel patinierten Tubus ab. Durch den Kuppelspalt
+fällt ein schmaler, bläulicher Lichtkegel auf die Mechanik. Beim Schwenken
+dreht sich der Sockel, während sich das Gegengewicht mit dem Fernrohr neigt.
+
+Für eine Asteroidenbahn braucht der Refraktor drei klare Spielminuten bei Nacht.
+Dämmerung, Stromausfall und Sturm pausieren die Messung. Bei Abschluss liegt
+im Buch ein Kurs für den nächsten Start bereit. Wer ihn beim Start einsetzt,
+verkürzt den Flug von 20 auf 18 Minuten. Die Fracht bleibt bei 24 Iridium.
+Pro Welt lässt sich ein Kurs vormerken. Weitere Türme stapeln den Bonus nicht.
+Der Flug bleibt ohne Teleskop möglich. Die Wetterstation behält ihre eigenen Warnzeiten.
+
+Beim Umbau werden die Teile einmalig abgebucht. Nur die Beobachtung pausiert.
+Ein Ausbau repariert den Kuppelantrieb nicht, eine Reparatur erhält alle Optikstufen.
+Alte Spielstände starten auf Stufe I. Stufe, Umbauende und Messfortschritt reisen
+mit dem Gebäude. Beim Laden und beim Nachholen von Spielzeit dürfen weder Kosten
+noch Kurse doppelt verbucht werden.
+
+#### Sternwarte mit Rechenwerken und Lochkarten steuern
+
+Am Messingpult unter der Galerie stellt der Spieler einen **Beobachtungsplan** zusammen.
+Jeder Eintrag enthält Ziel, Aufgabe und Wiederholung („einmal“ oder „bei Bedarf“).
+Das Pult zeigt den nächsten Auftrag, den letzten Schaltbefehl samt Quelle und den
+Grund für eine Pause. Im Sichtfenster läuft die gerade gelesene Karte vorbei.
+Ein Zeiger am Himmelsglobus zeigt, wohin das Fernrohr als Nächstes schwenkt.
+
+**Beispiel für eine automatische Nachtschicht.** Der Spieler wählt am Großen Refraktor
+„Asteroidenkurs auf Vorrat“ und danach „Mondkarte ergänzen“. Eine kleine Karte gibt
+nachts bei ruhigem Wetter die Beobachtung frei. Das Rechenwerk prüft den Kursvorrat.
+Fehlt ein Kurs, richtet sich der Refraktor auf den Asteroiden. Sobald der Kurs im Buch
+steht, wechselt das Fernrohr zum Mond. Nach Verbrauch des Kurses beim nächsten Flug
+kehrt die Asteroidenmessung auf die Liste zurück. Den Raketenstart entscheidet der Spieler.
+
+| Steuerung | Was der Spieler einstellt | Wirkung |
+| --- | --- | --- |
+| Große Lochkarte | „Wenn Nacht, Beobachtungsplan freigeben“ | Alle Sternwarten der Insel führen bei Nacht ihren jeweils gewählten Einzelauftrag aus. Tagsüber pausieren sie. |
+| Kleine Lochkarte | „Wenn Nacht und keine Sturmwarnung, Beobachtungsplan freigeben“ | Die Beobachtung pausiert bereits bei der Vorwarnung. Die Messung setzt nach der Entwarnung am letzten Stand fort. |
+| Rechenwerk | Ziele je Turm nach Priorität sortieren und Wiederholung wählen | Alle 15 Spielsekunden den ersten ausführbaren Auftrag wählen. Erledigte, gesperrte und bereits anderweitig vergebene Ziele überspringen. |
+| LOTSE | Aufgabe „Sternwarte“ auf Aus, Nachfragen oder Selbst handeln stellen | Bei mehreren Türmen eine geeignete Sternwarte für einen offenen Auftrag vorschlagen oder auswählen. Den Großen Refraktor bevorzugt für Asteroiden freihalten. |
+
+**Aufgabenteilung.** Ohne Rechenwerk kann der Kartenleser den am Turm eingestellten
+Einzelauftrag wiederholt starten und pausieren. Der lokale Planer kostet als erster
+Testwert fünf Einheiten Rechenleistung pro aktivem Turm und funktioniert unabhängig
+von LOTSE. Die optionale Koordination durch LOTSE kostet wie die anderen Aufgaben
+weitere fünf Einheiten für alle Inseln zusammen. Wird die Rechenleistung knapp,
+bleibt der gewählte Einzelauftrag per Karte steuerbar. Ein dampfbetriebener Leser
+arbeitet im Sturm weiter. Das Teleskop selbst braucht weiterhin Strom.
+
+**Vorrang und Sicherheit.** Ein Sturm schließt die Kuppel sofort, auch mitten im
+Lesedurchlauf. Danach gilt eine manuelle Sperre vor allen automatischen Befehlen.
+Für die Freigabe gelten die bestehenden Stapelregeln, kleine vor großen Karten.
+Erst nach einem vollständigen Durchlauf ändert sich die Freigabe. Sie betrifft nur
+die Beobachtung. Wetterstation, Warnungen und „Fernweh“ bleiben aktiv. Ohne zuständigen
+Leser gilt die am Pult eingestellte Grundfreigabe. Der Planer und LOTSE dürfen keine
+Sperre übergehen. Die bisherige Sturmkarte behält ihre 90 Sekunden Vorlauf.
+Für das längere Warnfenster gibt es die neue Bedingung „Sturmwarnung der Insel“.
+
+**Ausbaugrenzen.** Das Pult zeigt ab Stufe I die Sternliste, ab II die Mondkarte,
+ab III die automatische Nachführung und ab IV die Kursberechnung. Eine Karte
+ersetzt keine fehlende Optik. Einmalige Aufträge bleiben nach Abschluss erledigt,
+auch wenn dieselbe Karte erneut gelesen wird. Ein reserviertes Kursziel ist weltweit
+nur einem Turm zugeordnet. Beim Abbruch oder Abriss wird es wieder frei.
+
+#### Was die Sternwarte für die Werkstatt leistet
+
+Eine laufende Sternwarte meldet einen Sturm auf ihrer Insel **drei Spielminuten**
+im Voraus. Das Barometer zeigt Stärke und Ankunft. Auf der Karte erscheinen
+gefährdete Kabel und Windräder mit ihrem Zustand. Jetzt kann der Spieler
+eine Wartung am Windpark vorziehen oder Werkzeug ins Depot liefern lassen. Erst 90 Sekunden
+vor dem Sturm stehen die konkreten Treffer fest. Wer früh eine Anlage wartet,
+geht also das Risiko ein, dass es eine andere trifft.
+
+Es gilt je Insel die längste verfügbare Vorwarnzeit. Ohne Sternwarte sind es
+90 Sekunden, mit Sternwarte 180 und mit Satellit 600. Mehrere Türme addieren
+keine Zeit. Die Zustandskarte bleibt auch nach dem Satellitenstart nützlich.
+Eine bereits ausgegebene Warnung bleibt bei Stromausfall im Beobachtungsbuch.
+
+Der Kuppelantrieb verschleißt nur während der Nachführung. Unter 40 Punkten
+klemmt die Kuppel gelegentlich sichtbar, die Vorwarnzeit der Sternwarte sinkt
+auf 120 Sekunden. Bei 20 oder weniger entfällt ihr Zeitvorteil. Die mechanische
+Werkstatt ersetzt das Getriebe mit einem Werkzeug und einem Getriebe. Damit
+kehrt die volle Vorwarnzeit zurück. Die Grundwarnung und „Fernweh“ bleiben
+vom Getriebeschaden unberührt. Für die Sternwarte gilt ausschließlich diese
+Sonderregel, kein zusätzlicher Produktionsabzug.
+
+#### Umsetzung und Spieltest
+
+Voraussetzung ist Etappe 3 im [Reparaturplan](anysky-reparaturen.md#spielbare-etappen-und-abnahme) mit Sturmschäden und Leitungsnetzen.
+
+1. Die vorhandene Kupferkuppel und das Fernrohr in `view/leisure.rs` ausbauen.
+   Die Besucher aus `view/life.rs` übernehmen. Details im Gebäudefenster separat
+   zeichnen, damit die Inselansicht auch mit mehreren Türmen flüssig bleibt.
+2. Die Vorwarnzeit in `rules/world.rs` je Insel ermitteln. Die erste Warnung
+   pro Sturm speichern. Beim Einschalten innerhalb des Warnfensters sofort
+   nachmelden, wenn noch keine Warnung vorliegt. Die Zielauswahl bleibt unabhängig.
+3. Im Host dieselbe Insel mit festem Wetterverlauf ohne Turm, mit intaktem und
+   beschädigtem Turm sowie mit Satellit vergleichen. Erwartet werden 90, 180,
+   120 beziehungsweise 600 Sekunden Vorlauf und dieselben Treffer bei unverändertem
+   Schutz. Laden während der Vorwarnzeit darf keine zweite Meldung erzeugen.
+   Eine bestehende Sternwarte erhält beim Laden den intakten Antrieb ohne Neubau.
+4. Alle vier Optikstufen in beiden Ansichten prüfen. Während des Umbaus speichern,
+   bei Sturm eine Messung unterbrechen und anschließend zwei Asteroidenflüge
+   ohne erneute Messung starten. Nur der erste Flug mit vorgemerktem Kurs dauert 18 Minuten.
+5. In `rules/cards.rs` die Beobachtungsfreigabe als eigenen Schaltbefehl und die
+   Inselwarnung als Bedingung ergänzen. In `view/punch.rs` beide lesbar stanzen.
+   Bestehende Ein/Aus-Karten behalten ihre Bedeutung. Pult, Karten, Planer und
+   `rules/lotse.rs` nutzen dieselbe Prüfung für Optik, Sperren und Reservierungen.
+6. Zwei Türme mit demselben Kursziel testen. Kleine und große Karten widersprechen
+   sich, dann fallen Rechenleistung und Strom nacheinander aus. Während der Messung
+   speichern und laden. Nach zwei Nächten müssen laufendes und nachgeholtes Spiel
+   dieselben Aufträge, Messzeiten und genau einen Kurs ergeben. Alte Spielstände
+   starten mit manueller Steuerung.
+
 ### LOTSE, die KI
 
 - **Aufgaben:** LOTSE übernimmt Bereiche, etwa Drohnen verteilen, Rezepte umschalten, Lager
@@ -273,6 +565,9 @@ die Häuser heizen oder Wasser für Kessel vorwärmen kann.
 - **Folge:** Wie viel Freiheit du gibst, bestimmt das Ende der Geschichte.
 
 ### Lochkarten
+
+Für die [Nachtschicht der Sternwarte](#sternwarte-mit-rechenwerken-und-lochkarten-steuern)
+sollen Karten die Beobachtung freigeben und Rechenwerke die Zielwahl übernehmen.
 
 Regeln, die mit Dampf laufen (`rules/cards.rs`). Es gibt sie vor LOTSE, sie kosten keine Rechenleistung, und kein
 Sturm hält sie auf. LOTSE bleibt bequemer: Sie prüft alle Regeln alle 15 Sekunden und denkt selbst mit.
@@ -320,6 +615,99 @@ Leser liest den sortierten Stapel ein. Das erzählt ein Stück Geschichte, und L
 | Gewächsinsel | Reste alter Biotechnik | Fasern, Wirkstoffe |
 | Altes Rechenzentrum | abgeschaltete Teile von LOTSE | Rechenkerne |
 | Startfeld | verlassener Raumhafen | Raketentechnik |
+
+### Der Wolkenbote
+
+**Die erste Ausgabe gehört der eigenen Insel.** Beim ersten großen Ereignis klappert
+ein kleiner Fernschreiber am Bildschirmrand. Ein gefaltetes Blatt rutscht heraus.
+Wer es öffnet, sieht den Namen seiner Insel im Zeitungskopf, einen Holzschnitt des
+Ereignisses und darunter die Geschichte des letzten Spieltags. Der Zeitungstitel
+lässt sich umbenennen. Der vorgeschlagene Name ist „Der Wolkenbote“.
+
+#### Eine mögliche Titelseite
+
+> **DER WOLKENBOTE** · Morgenausgabe Nr. 17 · Werkstattinsel
+>
+> **DIE ERSTE FRACHT VON DEN STERNEN**
+>
+> **24 Einheiten Iridium sind gelandet.** Zwanzig Minuten nach dem Start ist die
+> erste Asteroidenfahrt der Insel geglückt. Was aus dem Metall wird, entscheidet
+> sich jetzt unten in den Werkhallen.
+>
+> **Aus der Werkstatt** · Der Makerspace meldet drei Entwürfe zur Auswahl.
+> Welcher davon gebaut wird, ist noch offen.
+>
+> **Kleinanzeige** · Für ein Karussell fehlen uns zehn Stahl. Wer aushelfen kann,
+> melde sich am Platz bei der Uhrensäule.
+>
+> **Berichtigung** · Die Redaktion hat gestern den Mond für eine neue Insel gehalten.
+> Wir danken der Sternwarte für den diskreten Hinweis.
+
+Das ist eine Musterausgabe. Die tatsächliche Flugdauer, Fracht und offene Wünsche
+stammen aus dem jeweiligen Spielstand. Der letzte Absatz gehört zur klar markierten
+Humorspalte „Druckfehlerteufel“. Sie erscheint nur gelegentlich und enthält keine
+Spielaufträge. Bei 800 × 600 bleibt die Schlagzeile über die ganze Breite lesbar.
+Die Inselzeitung steckt als Satz gravierter Kupferplatten in einer Messingwalze.
+Bernsteinfarbene Lettern und ätherblau leuchtende Rubriken heben sich vom dunklen Metall ab.
+Mit **N** öffnet man das Lesegerät. Mit gedrückter rechter Maustaste lässt sich das
+3D-Modell drehen und neigen. Die Inselkamera bleibt dabei stehen. Mahagoni, Gusseisen,
+Kupfer und Messing reflektieren das Werkstattlicht je nach Rauheit und Metallanteil.
+Die Druckplatte und die Schrift teilen dieselbe Drehachse. Die Lupe bleibt beim Drehen
+auf der ausgewählten Textstelle. Ein Klick auf die rechte Kurbel oder ein Zug nach
+unten holt die nächste Platte, ein Zug nach oben die vorige. Auch das Mausrad bewegt die
+Walze. Solange es nur eine Ausgabe gibt, wechselt die Kurbel zwischen den drei Rubriken.
+Beim Wechsel spannt sich die Feder, die Platte schwenkt um die obere Achse und rastet
+hörbar ein. Das Ventil lässt Dampf ab. Ein Klick auf den Artikeltext schwenkt die
+Messinglupe über die angeklickte Stelle. Ein weiterer Klick verstaut sie wieder.
+Das Lesegerät funktioniert unabhängig von der optionalen Zustellung gedruckter Exemplare.
+
+#### Was man mit der Zeitung tun kann
+
+* **Zum Schauplatz springen.** Der Holzschnitt führt zum Landeplatz, die Anzeige
+  zum bittenden Haus. Dort prüft der Spieler die Lieferung wie gewohnt. Ist der
+  Wunsch inzwischen abgelaufen, bleibt der Text erhalten und der Knopf zeigt „Beendet“.
+* **Eine Geschichte weiterverfolgen.** Wer den Karussellwunsch erfüllt, findet am
+  nächsten Morgen einen kleinen Holzschnitt vom Fest und einen Rückverweis auf die
+  Anzeige. Scheitert die Lieferung, gibt es keinen erfundenen Festbericht.
+* **Eine Spalte bestellen.** „Handel“ zeigt die drei umsatzstärksten Waren,
+  „Werkstatt“ offene Erfindungen und „Land und Leute“ Wünsche und Ernten.
+  Die gewählte Spalte bekommt einen festen Platz. Der Rest wechselt mit den Ereignissen.
+* **Das erste Mal sammeln.** Erste besiedelte Insel, erster Satellit und erste
+  Asteroidenfracht erhalten eigene Titelblätter im gebundenen Jahrgang. Beim Blättern
+  bleiben damalige Namen, Messwerte und Bilder erhalten. Ein später umbenanntes Schiff
+  schreibt die Geschichte nicht um.
+
+#### Redaktionsschluss und Druckerei
+
+Zum Tagesanbruch erscheint höchstens eine reguläre Ausgabe für alle besiedelten Inseln.
+Eine Premiere hat Vorrang vor einem neuen Produktionsrekord, dieser vor einer
+Handelsmeldung. Wiederholte Verkäufe werden zusammengezählt. Bei Gleichstand kommt
+zuerst die Insel zu Wort, die am längsten keine Titelgeschichte hatte. Ein ruhiger
+Tag ergibt eine kurze Ausgabe mit einem Vergleich zum Vortag. Dringende Sturmwarnungen
+erscheinen weiterhin sofort. Ein Extrablatt zu einer Premiere ersetzt deren Wiederholung
+am Morgen. Nach längerer Abwesenheit wartet nur die neueste Ausgabe am Bildschirmrand.
+
+Die erste Fassung braucht kein neues Gebäude. Später können die Maker eine **Dampfpresse**
+mit beweglichen Lettern, Schwungrad und Lochkartenleser bauen. Lumpen aus der geplanten
+Wiederverwertung liefern Papier. Ein Zusteller fährt mit dem Rad zu den Lesekästen.
+Ein Kasten im Wohnviertel macht einen offenen Bürgerwunsch auf der Karte sichtbar.
+Ohne Papier ruht die Zustellung, das eigene Lesebuch bleibt verfügbar.
+
+#### Umsetzung und Abnahme der Zeitung
+
+1. Zuerst Besiedlung, Forschung, Asteroidenflug und Bürgerwünsche erfassen. In
+   `rules/world.rs` ist die Meldungsliste auf 32 Einträge begrenzt und wird von
+   `play/session.rs` geleert. Deshalb am Ereignis selbst einen kurzen Datensatz mit
+   Spielzeit, Insel, stabiler Kennung und damaligen Werten in `rules/paper.rs` anlegen.
+   Auch unbeobachtete Inseln berücksichtigen. Die Kartenansicht darf die Ausgabe nicht verändern.
+2. Pro Tag nur Titelkandidaten, Summen und offene Fortsetzungen behalten. In
+   `rules/save.rs` die letzten zwölf Ausgaben und je eine Sonderseite pro festgelegter
+   Premiere sichern. Textbausteine erst beim Lesen übersetzen. Motiv und damalige
+   Ausbaustufe bestimmen den Holzschnitt. Alte Spielstände beginnen ohne erfundene Vorgeschichte.
+3. Im Host eine Anzeige erfüllen, das Haus später abreißen und dessen Bauplatz neu
+   vergeben. Der alte Artikel bleibt lesbar und führt nie zum falschen Haus.
+   Einen Spieltag mit mehr als 32 Meldungen, Inselwechsel und Laden vor Redaktionsschluss
+   mit nachgeholter Spielzeit vergleichen. Titel, Summen und Folgebericht müssen übereinstimmen.
 
 ## Wirtschaft
 
@@ -430,10 +818,25 @@ genau rechnen, Raten messen, bis zum nächsten vollen oder leeren Lager springen
 | 5 | **LOTSE:** Rechenleistung, Kernkette, Regeln, Freiheit je Bereich | Eine Fabrik läuft 24 Stunden Spielzeit nur unter LOTSE |
 | 6 | **Raumfahrt:** Stufe 4, Synths, Rakete, Orbitalstation, Asteroiden | Vom Start bis zur ersten Asteroidenfracht ohne Sackgasse |
 | 7 | **Geschichte und Feinschliff:** übrige Inseln, Fernschiff, Enden, Ton, Musik, Übersetzungen | Durchspielbar, Aufnahme in den App-Katalog |
+| 8 | **Geplanter Ausbau der [Sternwarte](#das-steampunk-observatorium)** mit vier Teleskopstufen, Wetterstation, Innenansicht und wartbarem Kuppelantrieb | Karten und Rechenwerk führen die Nachtschicht selbstständig aus. Die Instrumente sind bedienbar. Eine Reparatur stellt die volle Vorwarnzeit wieder her. Bestehende Sternwarten funktionieren ohne Neubau. |
+| 9 | **[Gesundheit und öffentliche Sicherheit](#gesundheit-und-öffentliche-sicherheit)** mit Praxen, Spital, Stadtwache und Kriminalität | Eine Streife verhindert einen Einbruch, Ermittler sichern Beute und Patienten erholen sich auch ohne Medizin. Laufendes und nachgeholtes Spiel stimmen überein. |
+| 10 | **[Landwirtschaft und Fruchtfolge](#landwirtschaft-und-fruchtfolge)** mit neuen Kulturen, Schädlingsbefall, Apotheke und Maker-Geräten | Ein Hof hält mit versetzter Aussaat die Brotversorgung aufrecht. Wechsel, Käfersammler und Pflanzenschutz haben überprüfbar unterschiedliche Folgen. |
+| 11 | **[Der Wolkenbote](#der-wolkenbote)** mit Titelblatt, Kleinanzeigen und Archiv | Ein echter Bürgerwunsch führt über die Anzeige zum Haus und nach Erfüllung zum Festbericht. Das Archiv übersteht Speichern und Laden. |
 
 Nicht in der ersten Version: Mehrspieler, Kampf, Mods, Fassungen für andere Systeme.
 
 ## Stand der Arbeit
+
+### Lokal spielbar seit 1. Januar 2027
+
+Die folgenden Funktionen gehören zum Spielstandformat 10. Ältere Spielstände starten
+beim Umstieg im Frühling. Die ausführlichen Entwürfe oben enthalten auch weitere Ausbaustufen.
+
+- **Jahreszeiten.** Eine Jahreszeit dauert zehn Spielminuten auf allen Inseln. Vor dem Sommer lohnt sich ein Blick auf die Wasservorräte, vor dem Winter auf die Briketts. Die Übersicht zeigt den Bedarf je Insel.
+- **Fruchtfolge.** Am Feld zwischen Getreide, Kartoffeln, Bohnen, Flachs und Brache wechseln. Wiederholte Monokultur senkt den Ertrag. Die Apotheke liefert Pflanzenschutzmittel, der Makerspace steuert Sämaschine, Falle und Dosierer bei.
+- **Wartung.** In der Übersicht beschädigte Leitungen und Anlagen suchen. Für einzelne Einsätze kann man einen Dienstleister bezahlen. Für regelmäßige Einsätze lohnt sich eine eigene Reparaturwerkstatt.
+- **Sternwarte.** Das Teleskop hat vier Stufen. Beobachtungen lassen sich über Computer und Lochkarten automatisieren. Das Bedienfenster zeigt das Instrument schematisch. Eine begehbare Kuppel bleibt offen.
+- **Wolkenbote.** Mit **N** die Morgenausgabe öffnen, einer Anzeige zum Haus folgen und später im Archiv nachlesen, was daraus wurde. Die letzten zwölf Ausgaben bleiben erhalten. Die optionale Presse im Makerspace verbraucht pro Morgen einen Stoff. Ein eigenes Druckereigebäude und Zustellwege bleiben offen.
 
 Gemessen am 2026-12-29:
 
@@ -502,6 +905,27 @@ Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren, Omnibus und Fußgäng
 
 Für Jahreszeiten, öffentliche Verwaltung, Kinder, Spielplätze, Schulen und Ausbildung gibt es einen
 [eigenen Stufenplan zum Stadtleben](anysky-stadtleben.md).
+Der [Plan für Wartung und Reparaturen](anysky-reparaturen.md) beschreibt Verschleiß,
+Sturmschäden, Werkstätten und externe Dienste.
+
+### Neue Geschichten für die Inselzeitung
+
+Die erste Zeitung lässt sich schon mit den vorhandenen Spielereignissen bauen.
+Danach bietet sich die Wiederverwertung an, damit die Dampfpresse eigenes Papier erhält.
+Jede weitere Idee liefert eine Entscheidung im Spiel und eine mögliche Geschichte.
+
+| Erweiterung | Was der Spieler entscheidet | Mögliche Schlagzeile |
+| --- | --- | --- |
+| Feuerwehr | Wasserreserve am Werk anlegen oder eine zweite Wache am Hafen bauen. Überhitzte Maschinen ruhen bis zum Löschen. | „Dampfspritze rettet die Nachtschicht“ |
+| Inselbank und Versicherung | Einen Luftschiffbau mit Kredit vorziehen oder Eigenkapital ansparen. Eine Police erstattet einen Teil belegter Reparaturkosten. | „Letzte Rate für das erste Luftschiff bezahlt“ |
+| Tourismus | Hotelgäste zur Sternwarte und zur Maker-Messe bringen. Auf dem Luftschiff konkurrieren Gäste und Fracht um Platz. | „Ausgebucht zur ersten Sternennacht“ |
+| Viehzucht und Käserei | Eine Saison Klee für die Weide einplanen oder weiter Brotgetreide anbauen. Milch wird in der Käserei haltbar. | „Erster Käse von der Quellinsel“ |
+| Wiederverwertung | Einen Sammelwagen zwischen Weberei, Werkstatt und Druckerei einsetzen. Stoffreste werden Papier, Altmetall wird Schrott. | „Heute lesen Sie die Schürzen von gestern“ |
+| Inselpost | Am Postamt entscheiden, ob der nächste Flug Briefe, Pakete oder Zeitungsbündel mitnimmt. Die Rohrpost übernimmt eilige Sendungen vor Ort. | „Erster Leserbrief von der Sturmkante“ |
+| Kultur und Feste | Den Festplatz für Erntedank, Theater oder Erfindermesse reservieren. Vereine inserieren ihren Materialbedarf vorab. | „Vorhang auf in der alten Maschinenhalle“ |
+| Fotowerkstatt der Maker | Eine Plattenkamera am Hafen oder am Observatorium aufstellen. Die nächste Premiere dort erhält ein eigenes historisches Bild im Archiv. | „Der Augenblick, in dem die Rakete abhob“ |
+
+### Frühere Ideen
 
 Gesammelt am 2026-12-30, noch nicht entschieden und ohne Spielwerte. Auch hier gilt: Nichts wird zerstört,
 es gibt keine Sackgassen und keine Spielfigur.
@@ -521,7 +945,7 @@ es gibt keine Sackgassen und keine Spielfigur.
 | Funkraum | An Skalen Sender suchen: Bruchstücke von LOTSE, Hinweise auf Inseln, Morsezeichen | Erzählt die Geschichte |
 | Tauchglocke | Eine Kapsel am Seil sinkt unter die Wolkendecke und holt Fundstücke der alten Welt herauf | Gegenpol zum Weg nach oben |
 
-Vorgeschlagene Reihenfolge: zuerst Blitzfänger und Rohrpost, weil Stürme, Batterien und Transport schon da
+Für die früheren Ideen zuerst Blitzfänger und Rohrpost, weil Stürme, Batterien und Transport schon da
 sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen Menschen steht weiter aus.
 
 ## Testen

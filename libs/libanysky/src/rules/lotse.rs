@@ -99,7 +99,7 @@ impl World {
     pub fn thinking(&self) -> (i32, i32) {
         let rules = !self.rules.is_empty() || self.isles.iter().any(|i| !i.rules.is_empty());
         let sum = |k: usize| self.thinks[k] + self.isles.iter().map(|i| i.thinks[k]).sum::<i32>();
-        (sum(0) + if self.lotse.own >= 10 { 10 } else { 0 }, sum(1) + self.lotse.needs(rules))
+        (sum(0) + if self.lotse.own >= 10 { 10 } else { 0 }, sum(1) + self.lotse.needs(rules) + self.observatory.computing())
     }
     /// Whether LOTSE is there at all and has power to think.
     pub fn awake(&self) -> bool {
@@ -227,7 +227,7 @@ impl World {
     fn wish_stores(&self) -> Option<Command> {
         let room = self.room();
         self.all().find_map(|(building, b)| {
-            let gives = b.kind.spec().recipe.as_ref().filter(|r| !r.gives.is_empty())?.gives;
+            let gives = self.recipe(building).filter(|r| !r.gives.is_empty())?.gives;
             let full = b.on && gives.iter().enumerate().all(|(i, t)| self.stock[t.0 as usize] >= room && b.done[i] >= holds(b.kind, t.0));
             let low = !b.on && b.paused == 1 && gives.iter().any(|t| self.stock[t.0 as usize] < room / 2);
             ((full || low) && !self.carded(b.kind)).then_some(Command::Switch { building })
@@ -240,8 +240,8 @@ impl World {
             let all = || net.members.iter().filter_map(|n| Some((*n, self.building(*n).filter(|b| !self.carded(b.kind))?)));
             if net.demand > 0 && net.share < 800 {
                 // Whoever makes what there is most of, waits.
-                let most = |b: &super::world::Building| b.kind.spec().recipe.as_ref().map_or(0, |r| r.gives.iter().map(|t| self.stock[t.0 as usize]).max().unwrap_or(0));
-                let found = all().filter(|(_, b)| b.on && uses(b) > 0 && b.kind.spec().recipe.is_some()).max_by_key(|(n, b)| (most(b), uses(b), *n));
+                let most = |n| self.recipe(n).map_or(0, |r| r.gives.iter().map(|t| self.stock[t.0 as usize]).max().unwrap_or(0));
+                let found = all().filter(|(_, b)| b.on && uses(b) > 0 && b.kind.spec().recipe.is_some()).max_by_key(|(n, b)| (most(*n), uses(b), *n));
                 if let Some((building, _)) = found {
                     return Some(Command::Switch { building });
                 }
@@ -277,7 +277,7 @@ impl World {
             let theirs = self.stock_of(there);
             for good in goods::ALL {
                 let g = good as usize;
-                let uses = |b: &super::world::Building| b.kind.spec().recipe.as_ref().is_some_and(|r| r.takes.iter().any(|t| t.0 == good));
+                let uses = |b: &super::world::Building| self.island_recipe(there, b).is_some_and(|r| r.takes.iter().any(|t| t.0 == good));
                 let eats = NEEDS.iter().position(|k| k.0 == good).is_some_and(|k| self.buildings_of(there).any(|b| b.kind == Kind::House && super::people::needs(b.level).len() > k));
                 let wanted = eats || self.buildings_of(there).any(uses);
                 if wanted && theirs[g] < 20 && self.stock[g] > 60 && s.cargo[g] != end as u8 + 1 {

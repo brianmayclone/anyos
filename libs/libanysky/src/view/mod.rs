@@ -3,6 +3,7 @@
 
 pub mod actors;
 mod bench;
+mod bodies;
 pub mod buildings;
 pub mod bus;
 pub mod camera;
@@ -27,6 +28,10 @@ pub mod photo;
 pub mod plates;
 pub mod punch;
 pub mod rail;
+pub(crate) mod reader;
+mod reader_body;
+mod reader_drive;
+mod reader_light;
 mod scaffold;
 pub mod scene;
 pub mod shaders;

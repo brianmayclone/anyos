@@ -1,0 +1,134 @@
+//! Wear only applies after the grace period. A service call must survive
+//! a save in the middle of its outward trip without a second bill.
+use libanysky::rules::goods;
+use libanysky::rules::island::{index, Ground};
+use libanysky::rules::maintenance::{decode, encode, output, PRICE};
+use libanysky::rules::research::{Topic, TOPICS};
+use libanysky::rules::{save, Command, Kind, World};
+
+const MINUTE: u64 = 60_000;
+
+fn mill() -> (World, u16) {
+    let mut w = World::new(7);
+    w.known = (1u32 << TOPICS.len()) - 1;
+    w.crowns = 1_000_000;
+    w.stock = [100; goods::COUNT];
+    w.anywhere = true;
+    for y in 1..8 {
+        for x in 1..8 {
+            w.fields[index(x,y)].ground = Ground::Rock;
+        }
+    }
+    w.run(Command::Build { kind: Kind::Wind, x: 2, y: 2, turn: 0 }).unwrap();
+    let id = w.field(2,2).building - 1;
+    w.run(Command::Cable { x: 2, y: 1 }).unwrap();
+    assert!(w.knows(Topic::Shield));
+    (w, id)
+}
+
+#[test]
+fn grace_period_and_output_steps() {
+    let (mut w, id) = mill();
+    w.advance(20 * MINUTE);
+    assert_eq!(w.condition(id), 100);
+    w.advance(60 * MINUTE);
+    assert_eq!(w.condition(id), 40);
+    assert_eq!(output(w.condition(id)), 100);
+    w.advance(MINUTE);
+    assert_eq!(output(w.condition(id)), 90);
+    w.advance(19 * MINUTE);
+    assert_eq!(output(w.condition(id)), 70);
+}
+
+#[test]
+fn only_one_crew_and_one_payment_even_after_loading() {
+    let (mut w, id) = mill();
+    w.advance(85 * MINUTE);
+    let before = w.crowns;
+    w.repair_action(id, 1).unwrap();
+    assert_eq!(w.crowns, before - PRICE);
+    assert!(w.repair_action(id, 1).is_err());
+    assert!(w.repair_action(id, 2).is_err());
+    w.advance(15_000);
+    let bytes = encode(&w.maintenance);
+    assert!(decode(&bytes[..bytes.len()-1]).is_none());
+    let mut loaded = save::read(&save::write(&mut w)).unwrap();
+    assert_eq!(loaded.maintenance, w.maintenance);
+    loaded.advance(MINUTE);
+    w.advance(10_000);
+    w.advance(50_000);
+    assert_eq!(loaded.maintenance, w.maintenance);
+    assert_eq!(loaded.crowns, w.crowns);
+    assert_eq!(w.condition(id), 100);
+}
+
+#[test]
+fn a_patch_is_available_on_a_stranded_island() {
+    let (mut w, id) = mill();
+    w.advance(85 * MINUTE);
+    w.crowns = 0;
+    w.stock.fill(0);
+    assert!(w.repair_action(id, 1).is_err());
+    w.repair_action(id, 2).unwrap();
+    assert!(w.repair_busy(id));
+    w.advance(2 * MINUTE);
+    assert_eq!(w.condition(id), 40);
+    assert!(!w.repair_busy(id));
+}
+
+#[test]
+fn extending_a_line_keeps_the_worn_field_and_disconnected_parts_stay_separate() {
+    let mut w = World::new(7);
+    w.known = ((1u32 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
+    w.crowns = 100_000;
+    for y in 1..10 {
+        for x in 1..10 {
+            w.fields[index(x, y)].ground = Ground::Rock;
+        }
+    }
+    w.run(Command::Cable { x: 4, y: 5 }).unwrap();
+    // No other targets, so even a medium storm is enough.
+    for _ in 0..24 {
+        let (_, end, strength) = w.next_storm().unwrap();
+        w.advance(end - w.now + 5_000);
+        if strength >= 2 { break; }
+    }
+    let first = w.repair_list();
+    // A slightly damaged cable is not yet due. The net still knows its anchor.
+    let old = w.nets.iter().find(|t| t.power).unwrap().sections[0];
+    let health = w.condition(old);
+    assert!(health < 100);
+    assert!(first.is_empty());
+    w.run(Command::Cable { x: 4, y: 4 }).unwrap();
+    assert_eq!(w.condition(old), health);
+    assert_eq!(w.line_return(4, 5), 1);
+    // A U turned on its side, with the joining bar in the next 8x8 square.
+    for x in 5..=8 {
+        w.run(Command::Cable { x, y: 5 }).unwrap();
+        w.run(Command::Cable { x, y: 7 }).unwrap();
+    }
+    w.run(Command::Cable { x: 8, y: 6 }).unwrap();
+    let net = w.nets.iter().find(|t| t.power && t.sections.contains(&old)).unwrap();
+    assert_eq!(net.sections.len(), 3);
+    assert_eq!(w.condition(old), health);
+    let loaded = save::read(&save::write(&mut w)).unwrap();
+    assert_eq!(loaded.condition(old), health);
+    assert_eq!(w.maintenance, loaded.maintenance);
+}
+
+#[test]
+fn the_demolition_quote_and_refund_agree() {
+    let (mut w, id) = mill();
+    let fresh = w.demolition_value(id).unwrap();
+    w.advance(85 * MINUTE);
+    let (price, list) = w.demolition_value(id).unwrap();
+    assert!(price < fresh.0);
+    let before = w.crowns;
+    let stock = w.stock;
+    w.run(Command::Clear { x: 2, y: 2 }).unwrap();
+    assert_eq!(w.crowns, before + price);
+    for (good, n) in list {
+        assert_eq!(w.stock[good as usize], stock[good as usize] + i32::from(n));
+    }
+    assert_eq!(w.condition(id), 100);
+}

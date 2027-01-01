@@ -34,6 +34,7 @@ impl Painter {
                         s.within(mul(&place, &sized([TRUCK; 3])), |s| tractor::moving(s, load, m.roll / TRUCK));
                         below.below(at, turn, [1.36, 0.56], 0.7);
                     } else {
+                        crafts.push((Craft::Cart, at, turn));
                         s.within(place, |s| vehicles::cart(s, load, m.roll));
                         below.below(at, turn, [0.95, 0.5], 0.65);
                     }
@@ -44,7 +45,7 @@ impl Painter {
                             }
                         }
                     } else if !self.simple {
-                        let pipe = point(&place, if large { [0.50 * TRUCK, 0.70 * TRUCK, 0.0] } else { [0.28, 0.48, 0.0] });
+                        let pipe = point(&place, if large { [0.50 * TRUCK, 0.70 * TRUCK, 0.0] } else { [0.27, 0.48, 0.0] });
                         smoke.puffs(face, pipe, t * 1.7 + f32::from(c) * 0.4 + f32::from(d), large, 0.3, light);
                     }
                 }
@@ -148,7 +149,7 @@ impl Painter {
             s.dot = dot;
             let m = mul(&moved(p), &turned(1, turn));
             crafts.push((Craft::Ship(look % 4), p, turn));
-            s.within(m, |s| ship::propellers(s, t));
+            s.within(m, |s| ship::propellers(s, 0, t));
             if !signs && !self.simple {
                 smoke.puffs(face, point(&m, [-0.25, 0.88, 0.0]), t, true, 0.45, light);
             }
@@ -197,7 +198,7 @@ impl Painter {
                 Craft::LargeEngine => loco::large_moving(s, *roll),
                 Craft::SmallEngine => loco::small_moving(s, *roll),
                 Craft::Tractor => tractor::moving(s, None, *roll),
-                Craft::Ship(_) => ship::propellers(s, t),
+                Craft::Ship(look) => ship::propellers(s, *look, t),
                 Craft::Omnibus => bus::moving(s, *roll),
                 _ => {}
             });

@@ -1,6 +1,8 @@
-//! Goods, carts and the steam roller. All look to +x. Larger machines have
-//! files of their own: `tractor`, `loco`, `ship`.
+//! Goods, and what moves at carts, drones and the steam roller. All look to +x.
+//! Their bodies are in `bodies`. Larger machines have files of their own:
+//! `tractor`, `loco`, `ship`.
 
+use super::bodies::rotor;
 use super::shape::*;
 use crate::math::*;
 use crate::rules::Good;
@@ -31,6 +33,10 @@ pub fn good_paint(good: Good) -> Paint {
         Good::Hull => [0.58, 0.60, 0.64, 0.85],
         Good::Fuel => [0.95, 0.62, 0.16, 1.3],
         Good::Iridium => [0.62, 0.66, 0.86, 0.95],
+        Good::Potato => [0.72, 0.46, 0.20, 0.0],
+        Good::Bean => [0.34, 0.68, 0.19, 0.0],
+        Good::Flax => [0.35, 0.49, 0.91, 0.2],
+        Good::Spray => [0.52, 0.82, 0.16, 0.5],
         Good::Crystal => [0.45, 0.85, 1.0, 1.6],
     }
 }
@@ -48,6 +54,21 @@ pub fn piece(s: &mut Shape, good: Good) {
         Good::Glass => { s.ball([0.0, 0.08, 0.0], [0.07, 0.08, 0.07], 8).post([0.0, 0.14, 0.0], 0.07, 0.025, 6); }
         Good::Brass | Good::Steel | Good::Alloy => { s.taper([0.0; 3], [0.24, 0.09, 0.13], 0.75); }
         Good::Quartz => { s.tube([0.0; 3], [0.02, 0.2, 0.0], 0.07, 0.0, 6).tube([0.06, 0.0, 0.03], [0.1, 0.12, 0.05], 0.04, 0.0, 5); }
+        Good::Potato | Good::Bean => {
+            for (x, y, z) in [(-0.063, 0.04, -0.03), (0.06, 0.04, 0.03), (0.0, 0.105, 0.0)] {
+                s.ball([x, y, z], [0.065, 0.05, 0.07], 6);
+            }
+        }
+        Good::Flax => {
+            for x in [-0.07, 0.0, 0.07] {
+                s.paint(WOOD).tube([0.0; 3], [x, 0.19, 0.0], 0.014, 0.01, 5)
+                    .paint(good_paint(good)).ball([x, 0.19, 0.0], [0.045; 3], 5);
+            }
+        }
+        Good::Spray => {
+            s.post([0.0; 3], 0.15, 0.06, 8).paint(BRASS).post([0.0, 0.15, 0.0], 0.04, 0.04, 8)
+                .tube([0.0, 0.18, 0.0], [0.12, 0.22, 0.0], 0.014, 0.022, 6);
+        }
         Good::Grain => {
             for k in 0..5 {
                 let a = k as f32 * TAU / 5.0;
@@ -95,18 +116,24 @@ pub fn piece(s: &mut Shape, good: Good) {
     }
 }
 
-/// A little flyer with a kettle of brass and four propellers.
+/// What turns at a drone, and what hangs below it. Its body is in `bodies`.
 pub fn drone(s: &mut Shape, load: Option<Good>, t: f32) {
-    s.paint(BRASS).ball([0.0, 0.10, 0.0], [0.13, 0.085, 0.10], 10).paint(COPPER).ring([0.0, 0.10, 0.0], 0.115, 0.012, 12);
-    s.paint(GREEN_LIGHT).ball([0.12, 0.10, 0.0], [0.028; 3], 6);
-    for (k, (x, z)) in [(0.16, 0.16), (-0.16, 0.16), (0.16, -0.16), (-0.16, -0.16)].into_iter().enumerate() {
-        s.paint(IRON).tube([x * 0.4, 0.12, z * 0.4], [x, 0.16, z], 0.012, 0.012, 4);
-        s.paint(BRASS).ring([x, 0.17, z], 0.085, 0.008, 10);
-        s.within(mul(&moved([x, 0.175, z]), &turned(1, t * 24.0 + k as f32)), |s| { s.paint(WOOD).block([0.0; 3], [0.15, 0.006, 0.02]); });
+    for k in 0..4 {
+        let way = if k % 2 == 0 { 24.0 } else { -24.0 };
+        s.within(mul(&rotor(k), &turned(1, t * way + k as f32)), |s| {
+            s.paint(BRASS).ball([0.0, 0.006, 0.0], [0.011, 0.009, 0.011], 8).paint(STEEL);
+            for (side, a) in [(1.0, 0.35), (-1.0, -0.35)] {
+                s.within(mul(&moved([0.037 * side, 0.004, 0.0]), &turned(0, a)), |s| { s.block([0.0; 3], [0.062, 0.003, 0.018]); });
+            }
+        });
     }
     if let Some(good) = load {
-        s.paint(COAL).tube([0.0, 0.05, 0.0], [0.0, -0.03, 0.0], 0.006, 0.006, 4);
-        s.within(moved([0.0, -0.22, 0.0]), |s| piece(s, good));
+        s.paint(COAL).tube([0.0, -0.01, 0.0], [0.0, -0.06, 0.0], 0.005, 0.005, 4);
+        for (x, z) in [(0.07, 0.0), (-0.035, 0.06), (-0.035, -0.06)] {
+            s.tube([0.0, -0.06, 0.0], [x, -0.17, z], 0.004, 0.004, 4);
+        }
+        s.paint(STEEL).ball([0.0, -0.06, 0.0], [0.010; 3], 6);
+        s.within(moved([0.0, -0.25, 0.0]), |s| piece(s, good));
     }
 }
 
@@ -117,38 +144,38 @@ fn axle(s: &mut Shape, x: f32, r: f32, z: f32, thick: f32, spokes: usize, roll: 
     }
 }
 
-/// The small steam cart of the depot.
+/// Wheels and load of the small steam cart of the depot.
 pub fn cart(s: &mut Shape, load: Option<Good>, roll: f32) {
-    axle(s, 0.2, 0.09, 0.14, 0.035, 6, roll, BRASS);
-    axle(s, -0.2, 0.09, 0.14, 0.035, 6, roll, BRASS);
-    s.paint(DARK_WOOD).block([0.0, 0.11, 0.0], [0.62, 0.04, 0.24]);
-    s.within(mul(&moved([0.21, 0.24, 0.0]), &turned(2, PI / 2.0)), |s| { s.paint(IRON).post([0.0, -0.1, 0.0], 0.2, 0.085, 10).paint(BRASS).ring([0.0, -0.1, 0.0], 0.085, 0.012, 10); });
-    s.paint(IRON).tube([0.28, 0.3, 0.0], [0.28, 0.46, 0.0], 0.022, 0.032, 8);
-    s.paint(FIRE).block([0.1, 0.19, 0.0], [0.02, 0.07, 0.08]);
-    s.paint(WOOD).block([-0.18, 0.15, 0.115], [0.26, 0.09, 0.02]).block([-0.18, 0.15, -0.115], [0.26, 0.09, 0.02]).block([-0.31, 0.15, 0.0], [0.02, 0.09, 0.23]);
+    axle(s, 0.2, 0.09, 0.14, 0.030, 8, roll, BRASS);
+    axle(s, -0.2, 0.09, 0.14, 0.030, 8, roll, BRASS);
     if let Some(good) = load {
-        s.within(moved([-0.2, 0.16, 0.0]), |s| piece(s, good));
+        // Small enough for the widest of them to lie between the boards.
+        s.within(mul(&moved([-0.178, 0.151, 0.0]), &sized([0.8; 3])), |s| piece(s, good));
     }
 }
 
-/// The steam roller that keeps the roads flat.
+/// Drum, wheels, gears and driver of the steam roller that keeps the roads flat.
 pub fn roller(s: &mut Shape, roll: f32) {
     s.within(mul(&moved([0.36, 0.13, 0.0]), &turned(2, -roll / 0.13)), |s| {
-        s.paint(STEEL).tube([0.0, 0.0, -0.15], [0.0, 0.0, 0.15], 0.13, 0.13, 14);
-        s.paint(IRON).block([0.0, -0.1, 0.0], [0.03, 0.2, 0.31]);
+        s.paint(STEEL).tube([0.0, 0.0, -0.15], [0.0, 0.0, 0.15], 0.13, 0.13, 24);
+        for z in [-1.0, 1.0] {
+            s.within(mul(&moved([0.0, 0.0, 0.151 * z]), &turned(0, PI / 2.0)), |s| { s.paint(IRON).ring([0.0; 3], 0.118, 0.008, 20).paint(BRASS).rivets([0.0; 3], 0.095, 0.010, 10); });
+            for k in 0..3 {
+                s.within(turned(2, k as f32 * PI / 3.0), |s| { s.paint(IRON).block([0.0, -0.011, 0.151 * z], [0.215, 0.022, 0.008]); });
+            }
+        }
     });
-    axle(s, -0.16, 0.19, 0.17, 0.08, 8, roll, IRON);
-    s.within(mul(&moved([0.14, 0.33, 0.0]), &turned(2, PI / 2.0)), |s| {
-        s.paint(IRON).post([0.0, -0.26, 0.0], 0.46, 0.11, 12);
-        s.paint(BRASS).ring([0.0, -0.26, 0.0], 0.11, 0.015, 12).ring([0.0, 0.0, 0.0], 0.11, 0.012, 12);
-    });
-    s.paint(IRON).tube([0.36, 0.4, 0.0], [0.36, 0.7, 0.0], 0.035, 0.05, 8).tube([0.36, 0.13, 0.18], [0.34, 0.3, 0.05], 0.015, 0.015, 4).tube([0.36, 0.13, -0.18], [0.34, 0.3, -0.05], 0.015, 0.015, 4);
-    s.within(mul(&moved([0.1, 0.48, 0.1]), &turned(2, -roll * 8.0)), |s| { s.paint(BRASS).wheel(0.1, 0.03, 5); });
-    s.paint(DARK_WOOD).block([-0.2, 0.2, 0.0], [0.26, 0.16, 0.24]);
-    s.paint(SHEET_ROOF).block([-0.14, 0.75, 0.0], [0.48, 0.025, 0.36]);
-    s.paint(BRASS);
-    for (x, z) in [(-0.34, -0.15), (-0.34, 0.15), (0.06, -0.15), (0.06, 0.15)] {
-        s.post([x, 0.34, z], 0.41, 0.01, 4);
+    for z in [-0.17, 0.17] {
+        s.within(mul(&moved([-0.16, 0.19, z]), &turned(2, -roll / 0.19)), |s| {
+            s.paint(IRON).wheel(0.19, 0.055, 10);
+            // A broad band of steel around the wheel, a cap of brass on its hub.
+            s.within(turned(0, PI / 2.0), |s| { s.paint(STEEL).lathe([0.0; 3], &[[-0.042, 0.176], [-0.042, 0.190], [0.042, 0.190], [0.042, 0.176], [-0.042, 0.176]], 24, false); });
+            s.paint(BRASS).tube([0.0, 0.0, -0.046], [0.0, 0.0, 0.046], 0.026, 0.026, 10);
+        });
     }
-    s.within(mul(&moved([-0.22, 0.3, 0.0]), &sized([0.85; 3])), |s| super::actors::person(s, 1, 300, 0.0));
+    s.within(mul(&moved([0.14, 0.37, 0.130]), &turned(2, -roll * 8.0)), |s| { s.paint(BRASS).wheel(0.10, 0.026, 6); });
+    for (x, y, r, k, n) in [(0.14, 0.37, 0.040, -8.0, 9), (0.072, 0.335, 0.045, 7.1, 10), (0.0, 0.30, 0.040, -8.0, 9)] {
+        s.within(mul(&moved([x, y, -0.126]), &turned(2, roll * k)), |s| { s.paint(BRASS).gear(r, 0.018, n); });
+    }
+    s.within(mul(&moved([-0.25, 0.259, 0.0]), &sized([0.85; 3])), |s| super::actors::person(s, 1, 300, 0.0));
 }

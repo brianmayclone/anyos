@@ -49,10 +49,10 @@ impl World {
             let jobs = self.jobs(level as u8).max(1);
             self.hands[level] = ((self.effort(level as u8 + 1) * ride / 1000 + synths * 1000) / jobs).clamp(250, 1000) as u16;
         }
-        for (i, (_, use_)) in NEEDS.iter().enumerate() {
+        for (i, (good, use_)) in NEEDS.iter().enumerate() {
             let living = self.all().filter(|(_, b)| b.kind == Kind::House && i < needs(b.level).len());
             // Each house asks for whole pieces.
-            self.kept[i] = living.map(|(_, b)| (u32::from(b.people) * use_).div_ceil(1000).max(1) as i32).sum();
+            self.kept[i] = living.map(|(_, b)| super::seasons::demand(self.season_index(), *good, *use_, b.people).div_ceil(1000).max(1) as i32).sum();
         }
     }
 
@@ -67,7 +67,7 @@ impl World {
         let (level, people, mut hunger, mut content) = (b.level, b.people, b.hunger, b.content);
         let list = needs(level);
         for (i, (good, use_)) in list.iter().enumerate() {
-            hunger[i] = (hunger[i] + u32::from(people) * use_).min(20_000);
+            hunger[i] = (hunger[i] + super::seasons::demand(self.season_index(), *good, *use_, people)).min(20_000);
             let pieces = (hunger[i] / 1000) as i32;
             let stock = &mut self.stock[*good as usize];
             let there = served && *stock >= pieces.max(1);

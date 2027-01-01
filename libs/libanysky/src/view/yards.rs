@@ -3,12 +3,13 @@
 
 use alloc::vec::Vec;
 
+use super::bodies::ROLLER;
 use super::traffic::TRUCK;
 use super::models::Looker;
 use super::scene::{middle, quarter_matrix, Craft, Painter};
 use super::shape::Shape;
 use super::sprites::{Face, Sprites};
-use super::{tractor, vehicles, works};
+use super::{ship, tractor, vehicles, works};
 use crate::math::*;
 use crate::rules::island::{place, Ground};
 use super::ground::STREAM;
@@ -72,12 +73,13 @@ impl Painter {
                     let (at, turn) = work.unwrap_or((point(&m, [-0.05, 0.1, 0.15]), turn));
                     let Some(dot) = by.dot(at, 1.4) else { continue };
                     s.dot = dot;
-                    let m = mul(&moved(at), &mul(&turned(1, turn), &sized([1.25; 3])));
+                    let m = mul(&moved(at), &mul(&turned(1, turn), &sized([ROLLER; 3])));
+                    crafts.push((Craft::Roller, at, turn));
                     s.within(m, |s| vehicles::roller(s, if work.is_some() { 0.45 * sin(t * 0.8) } else { 0.0 }));
                     if !signs {
                         below.below(at, turn, [1.4, 0.7], 0.7);
                         if work.is_some() && !self.simple {
-                            smoke.puffs(face, point(&m, [0.36, 0.72, 0.0]), t, true, 0.4, light);
+                            smoke.puffs(face, point(&m, [0.27, 0.72, 0.0]), t, true, 0.4, light);
                         }
                     }
                 }
@@ -85,7 +87,7 @@ impl Painter {
                     let ship = world.ships.iter().flatten().find(|s| s.new && s.ends[0] == world.here);
                     if let Some(ship) = ship {
                         let part = (world.now.saturating_sub(ship.since) * 24 / BUILD).min(23) as u32;
-                        crafts.push((Craft::Slip(part), point(&m, [0.0, 0.55, 0.42]), turn));
+                        crafts.push((Craft::Slip(part | ship::look(ship) << 8), point(&m, [0.0, 0.55, 0.42]), turn));
                     }
                 }
                 Kind::SynthHall if b.runs() => {

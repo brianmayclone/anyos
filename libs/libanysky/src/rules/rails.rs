@@ -386,7 +386,7 @@ impl World {
     /// What a machine still takes of the material in this place of its recipe.
     fn gap(&self, n: u16, i: usize) -> u16 {
         let Some(b) = self.building(n).filter(|b| b.on) else { return 0 };
-        let Some(t) = b.kind.spec().recipe.as_ref().and_then(|r| r.takes.get(i)) else { return 0 };
+        let Some(t) = self.recipe(n).and_then(|r| r.takes.get(i)) else { return 0 };
         wants(b.kind, t.0).saturating_sub(b.has[i] + b.coming[i])
     }
 
@@ -397,7 +397,7 @@ impl World {
         let space = Train::space(t.large);
         let here = self.has_depot(t.to);
         for &n in &near {
-            let Some(r) = self.building(n).and_then(|b| b.kind.spec().recipe.as_ref()) else { continue };
+            let Some(r) = self.recipe(n) else { continue };
             for (i, (good, _)) in r.takes.iter().enumerate() {
                 let give = self.gap(n, i).min(t.load[*good as usize]);
                 t.load[*good as usize] -= give;
@@ -411,7 +411,7 @@ impl World {
         let mut asked = [0u16; goods::COUNT];
         for s in line.stations.iter().filter(|s| **s != t.to) {
             for &n in self.building(*s).map_or(&[][..], |b| &b.near[..]) {
-                let takes = self.building(n).and_then(|b| b.kind.spec().recipe.as_ref()).map_or(&[][..], |r| r.takes);
+                let takes = self.recipe(n).map_or(&[][..], |r| r.takes);
                 for (i, (good, _)) in takes.iter().enumerate() {
                     asked[*good as usize] = asked[*good as usize].saturating_add(self.gap(n, i));
                 }
@@ -422,7 +422,7 @@ impl World {
         }
         for &n in &near {
             let room = self.room();
-            let Some(r) = self.building(n).and_then(|b| b.kind.spec().recipe.as_ref()) else { continue };
+            let Some(r) = self.recipe(n) else { continue };
             for (i, (good, _)) in r.gives.iter().enumerate() {
                 let g = *good as usize;
                 let free = i32::from(space - t.count());

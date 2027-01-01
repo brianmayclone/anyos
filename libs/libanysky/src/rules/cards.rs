@@ -31,6 +31,7 @@ pub enum What {
     /// One that current feels rages or is on its way.
     Storm,
     Night,
+    Warning,
 }
 
 /// "Brass below 50", "a storm is near" or, with `above` false, "no storm".
@@ -49,6 +50,22 @@ pub struct Card {
     pub kind: Kind,
     pub on: bool,
 }
+/// A spare column distinguishes the observation shutter from the building's power.
+/// Keeping the bit out of the threshold preserves old cards and punched stack sizes.
+pub const SHUTTER: u16 = 1 << 15;
+
+impl Card {
+    pub fn shutter(&self) -> bool {
+        self.kind == Kind::Observatory && self.when.level & SHUTTER != 0
+    }
+    pub fn target(mut self, kind: Kind, shutter: bool) -> Self {
+        self.kind = kind;
+        self.when.level &= !SHUTTER;
+        if kind == Kind::Observatory && shutter { self.when.level |= SHUTTER; }
+        self
+    }
+}
+
 impl Default for Card {
     fn default() -> Self {
         Card { when: Sign { what: What::Good(Good::Brass), above: false, level: 50 }, and: None, kind: Kind::GearShop, on: false }
@@ -86,7 +103,7 @@ impl World {
     }
     /// Whether a stack that is being read says something about this kind.
     fn told_by(&self, deck: usize, kind: Kind) -> bool {
-        self.decks[deck].cards.iter().any(|c| c.kind == kind) && self.reading(deck) > 0
+        self.decks[deck].cards.iter().any(|c| c.kind == kind && !c.shutter()) && self.reading(deck) > 0
     }
     /// Cards come before LOTSE and the rules it keeps, or both would switch
     /// the same machine to and fro.
@@ -97,10 +114,11 @@ impl World {
     pub fn holds(&self, sign: Sign) -> bool {
         let is = match sign.what {
             What::Good(good) => {
-                let (n, level) = (self.stock[good as usize], i32::from(sign.level));
+                let (n, level) = (self.stock[good as usize], i32::from(sign.level & !SHUTTER));
                 return if sign.above { n > level } else { n < level };
             }
             What::Storm => self.next_storm().is_some_and(|(begin, _, strength)| begin <= self.now + AHEAD && strength >= 2),
+            What::Warning => self.island_warning(),
             What::Night => self.sun() == 0,
         };
         is == sign.above
@@ -112,6 +130,7 @@ impl World {
     pub fn verdict(&self, deck: usize) -> Vec<(Kind, bool)> {
         let mut out: Vec<(Kind, bool)> = Vec::new();
         for c in &self.decks[deck].cards {
+            if c.shutter() { continue; }
             let holds = self.holds(c.when) && c.and.is_none_or(|s| self.holds(s));
             match out.iter_mut().find(|t| t.0 == c.kind) {
                 Some(t) if holds => t.1 = c.on,
@@ -138,7 +157,19 @@ impl World {
         }
     }
 
+    pub(super) fn shutter_reader(&self, deck: usize) -> bool {
+        self.decks[deck].cards.iter().any(Card::shutter) && self.reading(deck) > 0
+    }
+
     fn obey_deck(&mut self, deck: usize) {
+        if deck == SMALL || !self.shutter_reader(SMALL) {
+            let mut release = None;
+            for c in self.decks[deck].cards.iter().filter(|c| c.shutter()) {
+                let matches = self.holds(c.when) && c.and.is_none_or(|s| self.holds(s));
+                if matches || release.is_none() { release = Some(c.on == matches); }
+            }
+            if let Some(on) = release { self.release_telescopes(on); }
+        }
         for (kind, on) in self.verdict(deck) {
             // The finer cards know better.
             if deck == LARGE && self.told_by(SMALL, kind) {
@@ -174,8 +205,8 @@ impl World {
             return Err(Refused::Nothing);
         }
         self.can_punch(deck)?;
-        let flat = |s: Sign| Sign { level: if matches!(s.what, What::Good(_)) { s.level.min(2000) } else { 0 }, ..s };
-        let card = Card { when: flat(card.when), and: card.and.map(flat), ..card };
+        let flat = |s: Sign| Sign { level: if matches!(s.what, What::Good(_)) { (s.level & !SHUTTER).min(2000) } else { 0 }, ..s };
+        let card = Card { when: flat(card.when), and: card.and.map(flat), ..card }.target(card.kind, card.shutter());
         let cards = &mut self.decks[deck].cards;
         if let Some(old) = cards.get_mut(n) {
             *old = card;

@@ -426,3 +426,42 @@ void main() {
     gl_Position = vec4(aPos, 0.9999, 1.0);
 }
 ";
+
+pub use super::reader_light::FRAGMENT as READER_FS;
+
+macro_rules! reader_projection {
+    () => {"    float w = 1.0 - p.z / 1600.0;
+    gl_Position = vec4(p.xy * uLens.xy + uLens.zw * w, -p.z * 0.0008, w);
+}
+"};
+}
+pub const READER_VS:&str=concat!("attribute vec3 aPos;
+attribute vec3 aNormal;
+attribute vec4 aPaint;
+uniform mat4 uModel;
+uniform vec4 uLens;
+varying vec3 vNormal;
+varying vec3 vPoint;
+varying vec3 vTool;
+varying vec4 vPaint;
+void main() {
+    vec3 p = (uModel * vec4(aPos, 1.0)).xyz;
+    vNormal = (uModel * vec4(aNormal, 0.0)).xyz;
+    vPoint = p;
+    vTool = aPos;
+    vPaint = aPaint;
+",reader_projection!());
+
+pub const PRINT_VS:&str=concat!("attribute vec2 aPos;
+attribute vec2 aUv;
+attribute vec4 aColor;
+uniform mat4 uModel;
+uniform vec4 uLens;
+uniform vec2 uSheet;
+varying vec2 vUv;
+varying vec4 vColor;
+void main() {
+    vec3 p = (uModel * vec4((aPos - uLens.zw) * uSheet, 0.2, 1.0)).xyz;
+    vUv = aUv;
+    vColor = aColor;
+",reader_projection!());

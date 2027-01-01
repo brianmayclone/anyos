@@ -137,7 +137,10 @@ impl Draw<'_> {
             let flown = w.flown[m as usize];
             let title = if flown > 1 { say!("{}, {} Flüge", p.name, flown) } else { String::from(p.name) };
             self.text(Font::Title, x, c.y + 8.0 * k, if flown > 0 { GREEN } else { GOLD }, &title);
-            self.p.block(self.l, Font::Small, [x, c.y + 32.0 * k], c.w - 170.0 * k, INK, p.text);
+            let text = if m == Mission::Asteroid && w.observatory.course && w.flights[m as usize].is_none() {
+                "Kurs der Sternwarte bereit. Der nächste Flug bringt 24 Iridium in 18 Minuten."
+            } else { p.text };
+            self.p.block(self.l, Font::Small, [x, c.y + 32.0 * k], c.w - 170.0 * k, INK, text);
             let b = Area::new(c.x + c.w - 140.0 * k, c.y + 14.0 * k, 126.0 * k, 28.0 * k);
             if let Some((since, until)) = w.flights[m as usize] {
                 self.p.bar(Area::new(b.x, b.y + 8.0 * k, b.w, 10.0 * k), (w.now - since) as f32 / (until - since).max(1) as f32, GREEN);

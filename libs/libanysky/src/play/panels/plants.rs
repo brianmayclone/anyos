@@ -96,11 +96,14 @@ impl Draw<'_> {
         }
 
         let x = a.x + GOODS * k;
-        if let Some(r) = &spec.recipe {
+        if let Some(r) = w.recipe(n) {
             for (goods, sign, c, y) in [(r.gives, "+", GREEN, y1), (r.takes, "-", INK, y2)] {
                 let mut at = x;
                 for (good, _) in goods {
-                    let n = b.a_minute(*good);
+                    let rate = b.recipe_per_minute(&r, *good);
+                    let n = if b.kind == Kind::Acre && sign == "+" {
+                        rate * u32::from(w.crop_status(n).yield_percent) / 100
+                    } else { rate };
                     let from = at;
                     at += self.text(Font::Small, at, y + 1.0 * k, if n == 0 { PALE } else { c }, &say!("{}{}", if n == 0 { "" } else { sign }, tenths(n))) + 2.0 * k;
                     self.p.icon(good_icon(*good), Area::new(at, y - 1.0 * k, 18.0 * k, 18.0 * k), light);

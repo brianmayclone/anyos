@@ -40,6 +40,9 @@ impl Building {
     /// Pieces a minute in tenths: made of the goods it gives, used of those it takes.
     pub fn a_minute(&self, good: Good) -> u32 {
         let Some(r) = &self.kind.spec().recipe else { return 0 };
+        self.recipe_per_minute(r, good)
+    }
+    pub fn recipe_per_minute(&self, r: &super::kinds::Recipe, good: Good) -> u32 {
         let rate = self.work.filter(|_| self.on).map_or(0, |w| u64::from(w.rate));
         let n = r.takes.iter().chain(r.gives).find(|t| t.0 == good).map_or(0, |t| u64::from(t.1));
         ((n * 600_000 * rate + 500 * u64::from(r.ms)) / (1000 * u64::from(r.ms))) as u32

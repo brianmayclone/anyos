@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 63;
+pub const COUNT: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -18,10 +18,11 @@ pub enum Kind {
     BrassLamp, SteamFountain, ClockColumn,
     AviatorStatue, AutomatonStatue,
     Puncher, Reader, SmallReader,
-    ElectricBoiler,
+    ElectricBoiler, RepairShop,
 }
 
 /// What a machine does over and over again.
+#[derive(Clone, Copy)]
 pub struct Recipe {
     pub ms: u32,
     pub takes: &'static [(Good, u16)],
@@ -128,6 +129,7 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { steam: 20, workers: 2, crew: 1, upkeep: 3, needs: Some(Topic::Cards), ..spec("Kartenleser", "Liest Karten mit 80 Spalten, 5 Sekunden je Karte. Kein Sturm hält ihn auf.", [3, 2], 24, 400, &[(Steel, 10), (Brass, 6), (Gear, 8)]) },
     Spec { steam: 15, workers: 1, crew: 2, upkeep: 4, needs: Some(Topic::SmallCards), ..spec("Kompaktleser", "Liest kleine Karten mit 96 Spalten, doppelt so schnell.", [2, 2], 16, 900, &[(Brass, 12), (Gear, 10), (Tube, 4)]) },
     Spec { recipe: makes(8000, &[(Water, 1)], &[]), power: 100, workers: 1, crew: 1, upkeep: 3, needs: Some(Topic::Turbines), ..spec("Elektrokessel", "Macht aus 100 kW Strom 80 kW Dampf, leise und ohne Briketts. Für Turbinen allein bleibt er kalt.", [2, 2], 26, 450, &[(Brass, 12), (Gear, 4)]) },
+    Spec { workers: 2, upkeep: 3, needs: Some(Topic::Mechanics), ..spec("Reparaturwerkstatt", "Eine Kolonne wartet Maschinen und Leitungen. Braucht eine Straße zum Lager.", [3, 2], 20, 320, &[(Steel, 10), (Gear, 2)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -141,7 +143,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn,
     Kind::AviatorStatue, Kind::AutomatonStatue,
     Kind::Puncher, Kind::Reader, Kind::SmallReader,
-    Kind::ElectricBoiler,
+    Kind::ElectricBoiler, Kind::RepairShop,
 ];
 
 impl Kind {
@@ -179,10 +181,20 @@ impl Kind {
 pub const ROUNDS: u16 = 4;
 
 pub fn wants(kind: Kind, good: Good) -> u16 {
+    if matches!((kind, good), (Kind::Kitchen, Potato | Bean) | (Kind::Weaver, Flax)) {
+        return 2 * ROUNDS;
+    }
+
     let Some(r) = &kind.spec().recipe else { return 0 };
     r.takes.iter().find(|t| t.0 == good).map_or(0, |t| (t.1 * ROUNDS).max(4))
 }
 pub fn holds(kind: Kind, good: Good) -> u16 {
+    match (kind, good) {
+        (Kind::Acre, Potato) => return 3 * ROUNDS,
+        (Kind::Acre, Bean | Flax) | (Kind::Pharmacy, Spray) => return 2 * ROUNDS,
+        _ => {}
+    }
+
     let Some(r) = &kind.spec().recipe else { return 0 };
     r.gives.iter().find(|t| t.0 == good).map_or(0, |t| (t.1 * ROUNDS).max(8))
 }

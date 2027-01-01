@@ -79,6 +79,7 @@ impl World {
         let plea = self.plea.filter(|p| p.until > self.now && self.lived_in(p.house)).ok_or(Refused::Nothing)?;
         let w = plea.wish();
         self.pay(0, &[(w.good, w.count)])?;
+        self.paper_granted(plea);
         self.plea = None;
         self.feast = Some(Feast { house: plea.house, until: self.now + FEAST });
         Ok(())

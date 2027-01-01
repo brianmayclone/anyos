@@ -88,6 +88,27 @@ impl Sprites {
             self.dot(face, p, 0.7 + k * k * 1.7, [c[0], c[1], c[2], much * (0.35 + 0.65 * k)]);
         }
     }
+    /// Seeded drifts of petals, copper leaves or snow, stable across frames.
+    pub fn drift(&mut self, face: Face, at: V3, far: f32, t: f32, season: usize, rain: f32) {
+        let (count, speed, size, color) = match season {
+            0 => (45, 0.10, 0.005, [1.0, 0.77, 0.81, 0.78]),
+            2 => (85, 0.13, 0.008, [1.0, 0.50, 0.12, 0.9]),
+            3 => (160 + (rain * 300.0) as u32, 0.065, 0.006, [0.91, 0.96, 1.0, 0.85]),
+            _ => return,
+        };
+        for i in 0..count {
+            let h = hash(i * 73 + 11);
+            let time = t * speed * (0.85 + 0.4 * unit(h)) + unit(hash(h ^ 5));
+            let a = hash(h ^ floor(time) as u32);
+            let drift = t * 1.4 + unit(a) * 6.28;
+            let p = [at[0] + far * (unit(a) - 0.5 + 0.04 * sin(drift)),
+                     far * 0.48 * (1.0 - fract(time)),
+                     at[2] + far * (unit(hash(a)) - 0.5 + 0.04 * cos(drift))];
+            let r = size * far;
+            self.card(face, p, [r, if season == 3 { r } else { r * (0.55 + 0.3 * cos(drift)) }], DOT, color);
+        }
+    }
+
     /// Streaks around the place the camera looks at.
     pub fn rain(&mut self, (right, _): Face, eye: V3, at: V3, far: f32, t: f32, much: f32) {
         let wide = far * 0.75;

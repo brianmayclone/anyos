@@ -15,7 +15,7 @@ impl Draw<'_> {
         let house = b.kind == Kind::House;
         let trouble = goals::trouble(w, n);
         let rows = 1.0
-            + spec.recipe.as_ref().map_or(0.0, |r| (r.takes.len() + r.gives.len()) as f32 + 1.0)
+            + w.recipe(n).as_ref().map_or(0.0, |r| (r.takes.len() + r.gives.len()) as f32 + 1.0)
             + if house { self.house_rows(n) } else { 0.0 }
             + f32::from(u8::from(matches!(b.kind, Kind::Depot | Kind::Drones)))
             + if b.kind == Kind::Station { 7.0 } else { 0.0 }
@@ -23,6 +23,9 @@ impl Draw<'_> {
             + if b.kind.boils().is_some() { 3.0 } else { 0.0 };
         // A door to the window that belongs to it.
         let door = match b.kind {
+            Kind::Observatory => Some((Window::Observatory(n), "Sternwarte")),
+            Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
+            Kind::RepairShop => Some((Window::Maintenance(n), "Wartung")),
             Kind::Dock => Some((Window::Trade, "Handel")),
             Kind::Makerspace => Some((Window::Homes, "Erfindungen")),
             Kind::Yard => Some((Window::Ships, "Luftschiffe")),
@@ -31,6 +34,7 @@ impl Draw<'_> {
             Kind::SmallReader => Some((Window::Cards(1), "Lochkarten")),
             Kind::Computer => Some((Window::Lotse, "LOTSE")),
             Kind::Pad => Some((Window::Space, "Raumfahrt")),
+            _ if w.condition(n) < 100 => Some((Window::Maintenance(n), "Wartung")),
             _ => None,
         };
         let store = energy::store(b.kind);
@@ -80,7 +84,7 @@ impl Draw<'_> {
         let rows = rows + more + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 } + f32::from(u8::from(plan.is_some()));
         let better = if house { upgrade(b.level) } else { None };
         let h = self.high(Font::Title) + rows * line + 72.0 * k + if better.is_some() { line * 2.0 } else { 0.0 };
-        let a = Area::new(self.width() - wide - 8.0 * k, self.head() + 38.0 * k, wide, h);
+        let a = Area::new(self.width() - wide - 8.0 * k, self.head() + if house { 38.0 } else { 64.0 } * k, wide, h);
         self.plate(a);
         let x = a.x + 20.0 * k;
         let mut y = a.y + 14.0 * k;
@@ -102,7 +106,7 @@ impl Draw<'_> {
             None => { self.text(Font::Text, x, y, GREEN, "Läuft"); }
         }
         y += line;
-        if let Some(r) = &spec.recipe {
+        if let Some(r) = w.recipe(n) {
             self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), b.progress(w.now), [0.92, 0.64, 0.24, 1.0]);
             y += line;
             let rows = r.takes.iter().zip(b.has).map(|(t, n)| (t.0, n, wants(b.kind, t.0))).chain(r.gives.iter().zip(b.done).map(|(t, n)| (t.0, n, holds(b.kind, t.0))));
@@ -188,7 +192,17 @@ impl Draw<'_> {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Switch, false, if b.on { "Anhalten" } else { "Anschalten" });
         }
         if b.kind != Kind::Heart {
-            self.button(Area::new(x + half + 6.0 * k, by, half, 26.0 * k), Act::Remove, false, "Abreißen");
+            let remove = Area::new(x + half + 6.0 * k, by, half, 26.0 * k);
+            self.button(remove, Act::Remove, false, "Abreißen");
+            if self.hot(remove) && w.condition(n) < 100 {
+                if let Some((money, goods)) = w.demolition_value(n) {
+                    let mut quote = say!("Rückgabe bei {} % Zustand: {} Kronen", w.condition(n), money);
+                    for (good, count) in goods {
+                        quote.push_str(&say!(", {} {}", count, good.name()));
+                    }
+                    self.late = Some((a.x, by - 36.0 * k, quote));
+                }
+            }
         }
     }
 

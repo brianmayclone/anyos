@@ -97,7 +97,7 @@ impl World {
     /// Lay finished goods on the belts that lead away.
     pub(super) fn push_out(&mut self, n: u16) {
         let Some(b) = self.building(n) else { return };
-        let Some(r) = b.kind.spec().recipe.as_ref().filter(|_| b.done != [0; 2]) else { return };
+        let Some(r) = self.recipe(n).filter(|_| b.done != [0; 2]) else { return };
         for ([x, y], side) in b.around() {
             let f = self.fields[index(x, y)];
             let away = match f.top {

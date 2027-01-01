@@ -267,3 +267,36 @@ fn a_ship_keeps_its_name_and_colours() {
     let s = w.ship(0).unwrap();
     assert_eq!((s.paint, s.crest, s.name.as_str()), (5, 3, "Müller Lüdenscheid"));
 }
+
+#[test]
+fn the_crane_preserves_paid_service_and_tractor_equipment() {
+    for kind in [Kind::TractorYard, Kind::RepairShop] {
+        let mut w = two();
+        let n = build(&mut w, kind, 36, 40);
+        if kind == Kind::RepairShop {
+            w.run(Command::Repair { building: n, action: 4 }).unwrap();
+            w.run(Command::Repair { building: n, action: 3 }).unwrap();
+        } else {
+            w.ideas |= 1 << libanysky::rules::ideas::SEEDER;
+            w.run(Command::Crop { building: n, action: 1 }).unwrap();
+        }
+        w.run(Command::Ship { class: Class::Crane, to: 1 }).unwrap();
+        w.advance(3 * MINUTE);
+        w.run(Command::Hoist { ship: 0, building: n }).unwrap();
+        let mut w = save::read(&save::write(&mut w)).unwrap();
+        w.advance(10 * MINUTE);
+        w.visit(1);
+        fill(&mut w);
+        w.anywhere = true;
+        let (x, y) = (0..SIDE * SIDE).map(|i| (i % SIDE, i / SIDE))
+            .find(|(x, y)| w.can_build(kind, *x, *y, 0).is_ok()).unwrap();
+        w.run(Command::SetDown { ship: 0, x, y, turn: 0 }).unwrap();
+        let n = w.field(x, y).building - 1;
+        if kind == Kind::RepairShop {
+            assert!(w.electric_service(n));
+            assert_eq!(w.repair_mode(n), 1);
+        } else {
+            assert_eq!(w.crop_status(n).attachment, 1);
+        }
+    }
+}

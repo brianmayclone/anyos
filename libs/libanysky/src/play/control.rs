@@ -16,6 +16,8 @@ impl Session {
         self.heard(act);
         match act {
             Act::Nothing => {}
+            Act::Crop(building, action) => { self.run(Command::Crop { building, action }); }
+            Act::Repair(building, action) => { self.run(Command::Repair { building, action }); }
             Act::Group(n) => self.group = if self.group == Some(n) { None } else { Some(n) },
             Act::Part(slot, by) => {
                 let d = &mut self.draft;
@@ -99,7 +101,61 @@ impl Session {
             Act::GoTo(n) => self.go_to(n),
             Act::Seek(lack) => self.seek(lack),
             Act::SwitchListed(on) => self.switch_listed(on),
+            Act::PaperCrank => self.press.grip = Some(self.mouse[1]),
+            Act::PaperLens(n) => {
+                self.press.lens = (self.press.lens != Some(n)).then_some(n);
+                if let Some(r) = self.press.projection {
+                    let [x,y] = r.local(self.mouse);
+                    self.press.focus = [(x-r.bed.x)/r.bed.w,(y-r.bed.y)/r.bed.h];
+                }
+                self.press.swing = self.clock;
+            }
+            Act::Page(d) if self.window == Some(Window::Paper) => {
+                let count = self.world.paper.issues().count();
+                self.turn_plate(d);
+                if count > 1 {
+                    self.page = (self.page as isize + d as isize).rem_euclid(count as isize) as usize;
+                } else {
+                    let col = &mut self.world.paper.column;
+                    *col = (*col as i16 + d as i16).rem_euclid(3) as u8;
+                }
+            }
             Act::Page(d) => self.page = self.page.saturating_add_signed(d.into()),
+            Act::PaperPress => self.world.paper.press_on = !self.world.paper.press_on,
+            Act::PaperTitle => {
+                self.field = self.world.paper.name.clone();
+                self.fresh = true;
+                self.naming_paper = true;
+                self.window = Some(Window::Name);
+            }
+            Act::PaperColumn(n) => {
+                if n % 3 != self.world.paper.column {
+                    self.turn_plate(if n % 3 > self.world.paper.column { 1 } else { -1 });
+                    self.world.paper.column = n % 3;
+                }
+            }
+            Act::PaperHouse(ad) => {
+                if self.world.paper_plea(ad.site) == Some(ad.plea) {
+                    if let Some(k) = self.world.isle_at(ad.site) {
+                        self.sail(k);
+                        self.land();
+                        self.go_to(ad.plea.house);
+                    }
+                }
+            }
+            Act::PaperScene(site, kind) => {
+                if let Some(k) = self.world.isle_at(site) {
+                    self.sail(k);
+                    self.land();
+                    let at = self.world.all().find(|(_, b)| b.kind == kind).map(|(n, _)| n);
+                    if let Some(n) = at {
+                        self.go_to(n);
+                    }
+                } else {
+                    self.open_window(Window::Isles);
+                    self.place = site;
+                }
+            }
             Act::Place(site) => self.place = site,
             Act::Ship(n) => self.ship = Some(n),
             Act::Christen(n) => {
@@ -190,11 +246,19 @@ impl Session {
         };
     }
 
+    fn turn_plate(&mut self, d: i8) {
+        self.press.lens = None;
+        self.press.turn = Some((self.clock, d.signum(), self.page, self.world.paper.column));
+        self.sound.play(crate::sound::Effect::Plate);
+    }
+
     fn open_window(&mut self, w: Window) {
+        self.press = Default::default();
         if self.window == Some(w) {
             return self.close_window();
         }
         (self.window, self.tool, self.page, self.christens) = (Some(w), None, 0, None);
+        self.naming_paper = false;
         match w {
             Window::Bench => {
                 self.revising = None;
@@ -256,6 +320,7 @@ impl Session {
     /// To where one came from.
     fn close_window(&mut self) {
         self.window = match self.window {
+            Some(Window::Name) if core::mem::take(&mut self.naming_paper) => Some(Window::Paper),
             Some(Window::Name) if self.christens.take().is_some() => Some(Window::Ships),
             Some(Window::Name | Window::Sure(Sure::Delete(_))) => Some(Window::Saves),
             Some(Window::Settings | Window::Saves | Window::New | Window::Sure(_)) if !self.title => Some(Window::Menu),
@@ -273,6 +338,11 @@ impl Session {
         let name = super::shelf::clean(self.field.trim());
         if name.is_empty() {
             return self.toast(String::from("Der Name darf nicht leer sein"), RED);
+        }
+        if core::mem::take(&mut self.naming_paper) {
+            self.world.paper.name = crate::rules::ships::clean_name(&name);
+            self.window = Some(Window::Paper);
+            return;
         }
         if let Some(n) = self.christens.take() {
             self.world.christen(n, &name);

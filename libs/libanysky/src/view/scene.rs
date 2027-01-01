@@ -18,7 +18,7 @@ use super::sign::{self, Sign};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, buildings, bus, heart, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
+use super::{actors, bodies, buildings, bus, heart, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
 use crate::rules::sites::Site;
@@ -40,6 +40,10 @@ pub enum Craft {
     /// See `ship::look`.
     Ship(u32),
     Omnibus,
+    /// Small machines, what turns at them is in `vehicles`.
+    Cart,
+    Roller,
+    Drone,
     /// A building below a crane ship.
     Hung(Kind, u8),
     Tractor,
@@ -59,7 +63,8 @@ pub enum Craft {
     Tram,
     /// 0 open, 1 a tank.
     Wagon(u8),
-    /// An airship on the slip, so many parts of 24 are done.
+    /// An airship on the slip, so many parts of 24 are done. Above them, from
+    /// bit 8 on, is its look.
     Slip(u32),
     Rocket,
     /// The ship that goes far away.
@@ -70,8 +75,11 @@ impl Craft {
     pub(super) fn shape(self, how: Detail) -> Shape {
         match self {
             Craft::Ship(look) => ship::airship(look, how),
-            Craft::Slip(_) => ship::airship(0, how),
+            Craft::Slip(n) => ship::airship(n >> 8, how),
             Craft::Omnibus => bus::omnibus(how),
+            Craft::Cart => bodies::cart(how),
+            Craft::Roller => bodies::roller(how),
+            Craft::Drone => bodies::drone(how),
             Craft::Hung(kind, level) => buildings::model(kind, level, 0, how),
             Craft::Rocket | Craft::Farship => {
                 let mut s = Shape::new(how);
@@ -145,6 +153,7 @@ pub struct Painter {
     corners: Vec<f32>,
     parts: Option<Box<Parts>>,
     smoke: Option<u32>,
+    reader: Option<super::reader::Machine>,
     front: Option<u32>,
     back: Option<u32>,
     /// The name of the game before everything, where and at which time.
@@ -203,7 +212,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
-            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), letters, simple: false,
+            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, reader: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), letters, simple: false,
         }
     }
 
@@ -244,6 +253,11 @@ impl Painter {
 
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, gl: &mut dyn Gl, world: &World, cam: &Camera, dt: f32, signal: f32, chosen: Option<u16>, marked: &[u16], ghost: Option<&Ghost>, front: &Plates) {
+        if front.reader.is_some() {
+            gl.begin(cam.size[0] as i32,cam.size[1] as i32);
+            self.front(gl,front);
+            return;
+        }
         self.refresh(gl, world);
         self.models.begin();
         let by = Looker::new(cam, self.simple);
@@ -364,7 +378,13 @@ impl Painter {
             let phase = if b.kind == Kind::ClockColumn { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
             let light = if b.runs() { 1.0 } else { 0.0 };
             let m = mul(&moved(middle(b)), &quarter_matrix(b.turn));
-            s.within(m, |s| buildings::moving(s, b.kind, b.level, phase, b.progress(world.now), light));
+            let level = if b.kind == Kind::Acre { world.crop_status(n).current } else { b.level };
+            if b.kind == Kind::Observatory {
+                let tower = world.scope(n);
+                s.within(m, |s| leisure::telescope(s, tower.level, phase, world.tracking(n)));
+            } else {
+                s.within(m, |s| buildings::moving(s, b.kind, level, phase, b.progress(world.now), light));
+            }
             if let Some(part) = b.raising(world.now) {
                 s.within(m, |s| super::scaffold::scaffold(s, part));
             }
@@ -433,7 +453,7 @@ impl Painter {
         for (craft, at, turn) in crafts {
             let Some(dot) = by.dot(at, REACH) else { continue };
             // What is not finished yet shows the first of its parts.
-            let (craft, part) = if let Craft::Slip(n) = craft { (Craft::Ship(0), n as i32) } else { (craft, 24) };
+            let (craft, part) = if let Craft::Slip(n) = craft { (Craft::Ship(n >> 8), (n & 255) as i32) } else { (craft, 24) };
             let (craft, size) = if craft == Craft::Truck { (Craft::Tractor, TRUCK) } else { (craft, 1.0) };
             let mesh = self.models.craft(gl, craft, dot);
             let (c, s) = (cos(turn) * size, -sin(turn) * size);
@@ -514,8 +534,12 @@ impl Painter {
                 let ground = if p[1] > 0.22 { 0.112 } else { 0.036 };
                 shine.dot(([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]), [p[0], ground, p[2]], 1.25, [1.0, 0.60, 0.26, 0.42 * warm]);
             }
+            let season = world.season_index() as usize % 4;
+            if !signs && world.site != Site::Orbit {
+                drops.drift(face, cam.at, cam.far, t, season, light.rain);
+            }
             if !self.simple && light.rain > 0.02 {
-                drops.rain(face, eye, cam.at, cam.far, t, light.rain);
+                if season != 3 { drops.rain(face, eye, cam.at, cam.far, t, light.rain); }
                 signals.runes(face, eye, cam.at, cam.far, t, light.rain);
             }
         }
@@ -638,7 +662,15 @@ impl Painter {
         gl.state(Blend::Over, false, false, false);
         gl.bind(0, self.plate_page);
         gl.set(self.picture, "uMask", &[0.0]);
-        gl.draw(self.picture, id, 0, (front.v.len() / FLAT) as i32);
+        let mut first=0;
+        if let Some(reader)=front.reader {
+            gl.draw(self.picture,id,0,(reader.first/FLAT) as i32);
+            self.reader.get_or_insert_with(||super::reader::Machine::new(gl)).draw(gl,reader,id,self.plate_page);
+            gl.state(Blend::Over,false,false,false);
+            first=reader.end;
+            gl.set(self.picture,"uMask",&[0.]);
+        }
+        gl.draw(self.picture, id, (first/FLAT) as i32, ((front.v.len()-first) / FLAT) as i32);
     }
 
     fn goods_on_belts(&self, world: &World, looker: &Looker, s: &mut Shape, signals: &mut Sprites, face: Face, signs: bool) {

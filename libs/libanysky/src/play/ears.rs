@@ -41,7 +41,7 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::Press => Spot::Press,
         Kind::Catcher | Kind::Sorter | Kind::Salvage => Spot::Scrap,
         Kind::Foundry | Kind::GlassWorks | Kind::CrystalOven => Spot::Furnace,
-        Kind::GearShop | Kind::HullShop => Spot::Shop,
+        Kind::GearShop | Kind::HullShop | Kind::RepairShop => Spot::Shop,
         Kind::Weaver | Kind::SuitShop => Spot::Loom,
         Kind::Smith => Spot::Smith,
         Kind::Boiler | Kind::ElectricBoiler | Kind::Lifter | Kind::SteamTank => Spot::Boiler,

@@ -24,6 +24,8 @@ pub const RED: Color = [1.0, 0.45, 0.32, 1.0];
 pub const FLAT: usize = 8;
 
 pub struct Plates {
+    pub(crate) paper_hits: Vec<(usize,Area)>,
+    pub(crate) reader: Option<super::reader::Reader>,
     pub v: Vec<f32>,
     pub size: [f32; 2],
     pub scale: f32,
@@ -51,7 +53,7 @@ impl Area {
 
 impl Plates {
     pub fn new(size: [f32; 2], scale: f32) -> Plates {
-        Plates { v: Vec::new(), size, scale }
+        Plates { paper_hits:Vec::new(), reader: None, v: Vec::new(), size, scale }
     }
     pub(super) fn corners(&mut self, page: u8, p: [([f32; 2], [f32; 2], Color); 6]) {
         // Upper half: type on the left, brasswork on the right. The

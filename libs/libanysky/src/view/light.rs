@@ -32,6 +32,18 @@ impl Light {
         if world.site == Site::Orbit {
             return Light::space(simple);
         }
+        let mut light = Self::weather(world, simple);
+        // Blend the seasonal palette across the last half minute before a change.
+        let i = world.season_index() as usize % 4;
+        let palette = [[0.99, 1.07, 0.99], [1.09, 1.02, 0.91], [1.14, 0.94, 0.78], [0.84, 0.98, 1.18]];
+        let tint = mix3(palette[i], palette[(i + 1) % 4], smooth(570.0, 600.0, world.season_elapsed() as f32 / 1000.0));
+        for color in [&mut light.sun, &mut light.fog, &mut light.sky, &mut light.top] {
+            for k in 0..3 { color[k] *= tint[k]; }
+        }
+        light
+    }
+
+    fn weather(world: &World, simple: bool) -> Light {
         let p = (world.now % weather::DAY) as f32 / 1000.0;
         let half = weather::DAY as f32 / 2000.0;
         let day = smooth(-12.0, 25.0, p) * (1.0 - smooth(half - 25.0, half + 8.0, p)) + smooth(2.0 * half - 12.0, 2.0 * half + 25.0, p);

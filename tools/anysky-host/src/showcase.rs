@@ -303,7 +303,7 @@ fn colony(w: &mut World, site: Site) {
         Site::Glass => &[(DustTrap, 3), (GlassWorks, 3), (TubeShop, 1), (Foundry, 1), (Computer, 2)],
         Site::Storm => &[(Catcher, 3), (Sorter, 1), (Foundry, 1), (Battery, 2), (SteamTank, 2), (Drones, 1)],
         Site::Growth => &[(Greenhouse, 2), (Pharmacy, 1), (Tank, 3), (Weaver, 2)],
-        Site::Archive => &[(Salvage, 1), (Computer, 4), (Smith, 1)],
+        Site::Archive => &[(Salvage, 1), (Computer, 4), (Smith, 1), (RepairShop, 1)],
         Site::Launch => &[(Pad, 1), (HullShop, 2), (FuelShop, 2), (SuitShop, 1), (Computer, 1), (SynthHall, 1)],
         _ => &[(Catcher, 2), (Sorter, 3), (Foundry, 1), (GearShop, 1)],
     };

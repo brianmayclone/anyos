@@ -1,3 +1,18 @@
-use libanysky::view::{shape::*, *};
+//! The service garage and the dome must fit the ground reserved for them.
 use libanysky::rules::Kind;
-fn top(s: &Shape) -> [f32; 2] { let n = 0; let _ = n; let k = STRIDE_; s.v.chunks(k).fold([-9.0f32, 0.0], |a, v| [a[0].max(v[1]), a[1].max(v[0].abs()).max(v[2].abs())]) }
+use libanysky::view::{buildings, shape::{Detail, FLOATS}};
+
+#[test]
+fn service_buildings_have_visible_models_on_their_lots() {
+    for kind in [Kind::RepairShop, Kind::Observatory] {
+        let model = buildings::model(kind, 1, 0, Detail::BEST);
+        let [w, d] = kind.spec().size;
+        let mut height = 0.0_f32;
+        for v in model.v.chunks_exact(FLOATS) {
+            assert!(v[0].abs() <= w as f32 * 0.5 + 0.05, "{kind:?}: x {}", v[0]);
+            assert!(v[2].abs() <= d as f32 * 0.5 + 0.05, "{kind:?}: z {}", v[2]);
+            height = height.max(v[1]);
+        }
+        assert!(height > 1.0, "{kind:?}: {height}");
+    }
+}

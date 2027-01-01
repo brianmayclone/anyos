@@ -29,6 +29,13 @@ use crate::view::plates::*;
 use crate::words;
 
 mod bar;
+mod crops;
+mod maintenance;
+mod observatory;
+mod paper;
+mod press_frame;
+mod press_lens;
+mod seasons;
 mod bench;
 mod books;
 mod cards;
@@ -66,6 +73,7 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         if let Some(lack) = s.sought {
             d.marks(lack);
         }
+        d.repair_marks();
         d.top();
         d.stock();
         if let Some(lack) = s.sought {
@@ -77,6 +85,11 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         d.chosen();
     }
     match s.window {
+        Some(Window::Crops(n)) => d.crops(n),
+        Some(Window::Maintenance(n)) => d.maintenance(n),
+        Some(Window::Observatory(n)) => d.observatory(n),
+        Some(Window::Paper) => d.paper(),
+        Some(Window::Seasons) => d.seasons(),
         Some(Window::Research) => d.research(),
         Some(Window::Trade) => d.trade(),
         Some(Window::Report) => d.report(),

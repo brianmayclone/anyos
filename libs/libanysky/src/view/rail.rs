@@ -274,9 +274,10 @@ pub fn moving(s: &mut Shape, p: &Part, roll: f32, full: f32) {
             wheels(s, roll);
             if let Some(good) = p.good.filter(|_| p.craft == Craft::Wagon(0)) {
                 let count = ((full * 9.0) as usize).clamp(2, 9);
+                // None of them reaches through the boards at the ends.
                 for i in 0..count {
-                    let (a, b) = ((i % 5) as f32 * 0.19 - 0.38 + (i / 5) as f32 * 0.1, unit(hash(i as u32 + 9)) - 0.5);
-                    s.within(mul(&moved([a, 0.20 + (i / 5) as f32 * 0.11, b * 0.12]), &mul(&turned(1, b * 0.8), &sized([1.15; 3]))), |s| vehicles::piece(s, good));
+                    let (a, b) = ((i % 5) as f32 * 0.155 - 0.31 + (i / 5) as f32 * 0.08, unit(hash(i as u32 + 9)) - 0.5);
+                    s.within(mul(&moved([a, 0.20 + (i / 5) as f32 * 0.11, b * 0.12]), &mul(&turned(1, b * 0.8), &sized([1.05; 3]))), |s| vehicles::piece(s, good));
                 }
             }
         }

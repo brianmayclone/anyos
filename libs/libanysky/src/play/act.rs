@@ -40,6 +40,10 @@ pub enum Leave {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Window {
+    Seasons,
+    Crops(u16),
+    Observatory(u16),
+    Maintenance(u16),
     Research,
     Trade,
     Report,
@@ -60,6 +64,7 @@ pub enum Window {
     Cards(u8),
     Memories,
     Log,
+    Paper,
     Menu,
     New,
     Saves,
@@ -71,12 +76,14 @@ pub enum Window {
 impl Window {
     /// The time of the game stands still behind these.
     pub fn halts(self) -> bool {
-        matches!(self, Window::Menu | Window::New | Window::Saves | Window::Name | Window::Settings | Window::Sure(_))
+        matches!(self, Window::Paper | Window::Menu | Window::New | Window::Saves | Window::Name | Window::Settings | Window::Sure(_))
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
+    Crop(u16,u8),
+    Repair(u16,u8),
     /// Only keeps the click from reaching the island.
     Nothing,
     Group(usize),
@@ -116,6 +123,13 @@ pub enum Act {
     SellTrain,
     /// Turn pages in the window.
     Page(i8),
+    PaperCrank,
+    PaperLens(u8),
+    PaperTitle,
+    PaperPress,
+    PaperColumn(u8),
+    PaperHouse(crate::rules::paper::Advert),
+    PaperScene(Site, Kind),
     /// Look at a place on the map, at a ship or at a page of the log.
     Place(Site),
     Ship(u16),
@@ -158,7 +172,7 @@ pub static GROUPS: [Group; 7] = [
     Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
     Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Pump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Feierabend", icon: GOODS + Kind::Tavern as usize, tools: &[Build(Kind::Tavern), Build(Kind::Bath), Build(Kind::Makerspace), Build(Kind::Cinema), Build(Kind::Observatory), Build(Kind::BrassLamp), Build(Kind::SteamFountain), Build(Kind::ClockColumn), Build(Kind::AviatorStatue), Build(Kind::AutomatonStatue)] },
-    Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith)] },
+    Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith), Build(Kind::RepairShop)] },
     Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable] },
     Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage), Build(Kind::Puncher), Build(Kind::Reader), Build(Kind::SmallReader)] },
     Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },

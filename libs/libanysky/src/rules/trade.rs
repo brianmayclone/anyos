@@ -58,6 +58,7 @@ impl World {
                 Deal::Sell if gap < 0 => {
                     let pieces = (-gap).min(HOLD);
                     *stock -= pieces;
+                    self.paper_sale(good, pieces as u32);
                     sum += i64::from(pieces) * good.price();
                 }
                 Deal::Buy if gap > 0 => {

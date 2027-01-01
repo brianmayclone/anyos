@@ -84,6 +84,7 @@ impl Draw<'_> {
             x -= 5.0 * k;
         }
         self.weather();
+        self.almanac();
     }
 
     /// Weather and storm warning below the bar.
@@ -92,11 +93,11 @@ impl Draw<'_> {
         let w = &self.s.world;
         let now = w.now;
         let name = |n: u8| ["", "Schwacher Sturm", "Sturm", "Schwerer Sturm"][n as usize & 3];
-        let early = if w.flew(Mission::Satellite) { 600_000 } else { 180_000 };
+        let early = w.storm_warning();
         let (text, c) = match w.next_storm() {
             None => (say!("Orbit, Sonne {} %", w.sun() / 10), INK),
             Some((begin, end, n)) if now >= begin && now < end => (say!("{}: noch {}", name(n), clock(end - now)), RED),
-            Some((begin, _, n)) if begin - now.min(begin) < early => (say!("{} in {}", name(n), clock(begin - now.min(begin))), GOLD),
+            Some((begin, _, n)) if begin - now.min(begin) <= early => (say!("{} in {}", name(n), clock(begin - now.min(begin))), GOLD),
             _ => (say!("Tag {}, {}, Wind {} kW", now / weather::DAY + 1, if w.sun() > 0 { "hell" } else { "Nacht" }, w.wind()), INK),
         };
         let text = say!("{}: {}", w.site.place().name, text);
@@ -165,7 +166,7 @@ impl Draw<'_> {
     fn shown(&self) -> Vec<Good> {
         // What was only ever made elsewhere is of no interest here.
         let w = &self.s.world;
-        let used = |g: Good| w.all().any(|(_, b)| b.kind.spec().recipe.as_ref().is_some_and(|r| r.takes.iter().chain(r.gives).any(|t| t.0 == g)));
+        let used = |g: Good| w.all().any(|(n, _)| w.recipe(n).as_ref().is_some_and(|r| r.takes.iter().chain(r.gives).any(|t| t.0 == g)));
         goods::ALL.into_iter().filter(|g| w.stock[*g as usize] > 0 || (w.made[*g as usize] > 0 && used(*g))).collect()
     }
     fn small_stock(&self) -> bool {

@@ -36,6 +36,8 @@ Bei einem Defizit ergibt Bestand geteilt durch Fehlmenge die Reichweite. Bei aus
 Zufluss steht dort „gedeckt“. Lieferungen von anderen Inseln zählen erst bei Ankunft.
 Die Vorschau rechnet mit dem nächsten Saisonbedarf und kennzeichnet geschätzte Zuflüsse.
 Beim Wechsel bleiben begonnene Feldarbeiten unverändert, der nächste Durchlauf nutzt das neue Tempo.
+Die [Fruchtfolge am Schlepperhof](anysky.md#landwirtschaft-und-fruchtfolge) bestimmt die nächste Aussaat.
+Bei Befall konkurrieren Pflanzenschutz und Medizin um die Vorräte der Apotheke.
 
 ## Öffentliche Verwaltung als Teil des Aufbaus
 
@@ -49,6 +51,8 @@ und erlaubt zwei verschiedene Vorhaben gleichzeitig. Weitere Büros vervielfache
 | Einwohnermeldeamt | Zeigt Kinder, Schulbedarf und freie Plätze je Viertel | Schulamt organisiert eine zweite Schicht mit vier zusätzlichen Plätzen an einer Schule |
 | Versorgungsamt | Meldet Engpässe pro Depot | Wärmestube halbiert den winterlichen Mehrbedarf im gewählten Depotgebiet |
 | Bauhof | Zeigt unversorgte Wohnhäuser auf der Karte | Baut mit Werkzeug einen mobilen Spielplatz für eine Gasse auf |
+| Gesundheitsamt | Zeigt Erkrankungen, Wartezeiten und freie Behandlungsplätze | Finanziert eine mobile Sprechstunde mit zwei zusätzlichen Plätzen in einem Depotgebiet |
+| Sicherheitsamt | Zeigt Vorfälle, unbeleuchtete Depots und die nächste Streife | Bezahlt eine zusätzliche Nachtstreife für ein Depotgebiet |
 | Stadtkasse | Zeigt laufende Kosten und den Saldo der letzten Saison | Bezahlt das gewählte Vorhaben aus dem vorhandenen Spielgeld |
 
 Die Stadtkasse ist die gemeinsame Abrechnung und belegt keinen Platz für Vorhaben.
@@ -89,6 +93,86 @@ gezielt einen Engpass. Kein Rezept und kein Schritt zum Orbit verlangt einen Abs
 Beim Umbau bleibt die Gruppe am Haus. Beim Abriss werden Plätze freigegeben. Beim Inselwechsel
 reist der Lernstand mit und die Platzvergabe beginnt vor Ort neu.
 
+## Gesundheit und Rettungsdienst
+
+**Ein Winterabend in der unteren Gasse.** Drei Häuser melden Erkrankungen, die Praxis
+hat zwei Plätze. Ein Luftschiff bringt erst morgen Medizin. Die Gemeinde kann eine
+mobile Sprechstunde bezahlen. Dann fehlt der Platz für die zusätzliche Nachtstreife
+am Hafen. Wer dort schon Laternen aufgestellt hat, kann das eher riskieren.
+
+### Vom Hausbesuch bis zum Inselspital
+
+| Einrichtung | Aufgabe und Standort | Entscheidung |
+| --- | --- | --- |
+| Arztpraxis ab Mechanikern | Zwei Plätze für Häuser bis acht Felder Entfernung auf derselben Insel. Arzt und Pflegekraft gehen zu Fuß. | Eine zentrale Praxis oder zwei kleine Standorte für getrennte Wohnviertel? |
+| Rettungswache ab Signaltechnik | Ein dampfbetriebener Krankenwagen bringt pro Fahrt eine erkrankte Gruppe über Straßen zur nächsten freien Behandlung. | Eine befestigte Zufahrt verkürzt Wege. Der Wagen schafft keine zusätzlichen Betten. |
+| Inselspital nach Erforschung der Heilkunde | Sechs Plätze, Aufnahme aus dem ganzen Straßennetz über die Rettungswache. Eigene Sprechstunde im Umkreis von acht Feldern. | Medizin für das Spital einlagern oder für die Haushalte der Orbitalisten zurückhalten? |
+
+Die kleine Insel kommt ohne importierte Medizin aus. Jedes bewohnte Haus sammelt
+ab dem ersten Mechanikerhaus auf der Insel pro Spielminute höchstens einen Belastungspunkt,
+wenn Wasser oder Nahrung fehlt oder im Winter der bisherige Heizbedarf ungedeckt ist.
+Ein laufendes Badehaus im bekannten Radius halbiert den Zuwachs. Bei guter Versorgung
+sinkt der Wert um einen Punkt pro Minute. Die Hausansicht nennt Ursache und Abhilfe.
+
+Bei drei Punkten erkrankt eine Gruppe im Haus. Das Fenster zeigt ein blaues Kreuz,
+die Zufriedenheit sinkt vorübergehend um fünf Punkte, höchstens bis auf null.
+Pro Haus gibt es höchstens einen Fall. Während der Erkrankung steigt die Belastung
+nicht weiter. Nach sechs Minuten erholt sich die Gruppe auch ohne Behandlung.
+Danach beginnt das Haus bei null mit drei Minuten Erholungsschutz. Niemand stirbt,
+zieht aus oder verliert einen Ausbildungsplatz.
+
+Eine Behandlung dauert zwei Minuten ab Ankunft. Das Spital kann sie mit einer
+Einheit Medizin auf eine Minute verkürzen. Die Apotheke nutzt weiterhin zwei Kräuter
+von der Gewächsinsel und ein Glas. Eine einstellbare Depotreserve schützt die
+Haushalte. Bei fehlender Medizin läuft die normale Behandlung weiter. Eine Behandlung
+darf die natürliche Genesung nie verzögern. Frei werdende Plätze gehen zuerst an
+die am längsten wartende Gruppe. Unterwegs reservierte Betten zeigt die Karte separat.
+
+## Stadtwache und Kriminalität
+
+Ab 30 Bewohnern und zwei Depots auf derselben Insel entsteht nachts Gelegenheit für Diebstahl.
+Die erste Nacht zeigt nur Hinweise. Ein Messingauge am Depot öffnet den Bericht mit
+Risikofaktoren, Zeitpunkt der nächsten Streife und dem möglichen Verlust.
+Das Risiko hängt am Lagerbestand und an der Bewachung des Orts.
+
+| Vorfall | Sichtbarer Ablauf | Gegenmittel |
+| --- | --- | --- |
+| Gelegenheitsdiebstahl | Ein Dieb schleicht mit einer Tasche zum Depot und flieht mit einer Kiste. | Messinglaterne am Eingang, Nachtwächter auf kurzer Runde |
+| Organisierter Einbruch | Nach zwei gelungenen Diebstählen am selben Depot kundschaftet eine Bande das Lager eine Nacht vorher aus. Am Folgetag meldet der Verwalter Spuren am Tor. | Polizeirevier ermittelt, Streife zum betroffenen Depot umleiten |
+| Hehlerei | Die Bande versteckt die Beute bis zum Ende der folgenden Nacht in einem markierten Schuppen am Hafen oder beim Depot. | Ermittler verfolgen die Spur und bringen die Ware zurück. Danach zerstreut sich die Bande. |
+
+**Vom Nachtwächter zum Polizeirevier.** Eine Wachstube stellt eine Fußstreife.
+Der Spieler markiert bis zu drei Depots als Runde. Der Weg folgt den tatsächlichen
+Straßen. Eine Laterne im Umkreis von drei Feldern halbiert das Risiko einmalig.
+Eine Streife am Depot verhindert die Tat, auf dem Fluchtweg kann sie den Dieb noch abfangen, wenn beide dasselbe Straßenfeld erreichen.
+Das Polizeirevier ergänzt einen schnelleren Dampfwagen und einen Ermittler. Wird er
+zum Versteck geschickt, kann er zur gleichen Zeit keinen weiteren Fall untersuchen.
+Die Übergabe an die Wache beendet die Verfolgung ohne Kampf.
+
+**Erste Spielwerte.** Einmal pro Nacht und Insel kommt höchstens ein Versuch infrage.
+Nur Depots mit mindestens zehn frei verfügbaren Einheiten einer Handelsware zählen.
+Zur Auswahl stehen Stahl, Messing und Getriebe oberhalb der eingestellten Reserve.
+Das Depot mit dem größten ungeschützten Überschuss ist zuerst gefährdet, Gleichstände
+entscheidet die feste Gebäudekennung. Bei der Auswahl zählen beleuchtete Überschüsse zur Hälfte. Die Grundchance beträgt 20 Prozent pro Nacht,
+beleuchtet zehn Prozent. Ein angekündigter Bandeneinbruch ersetzt den normalen Wurf.
+Eine Streife kann auch diesen Einbruch verhindern. Danach beginnt die Zählung am Depot neu. Ohne erreichbaren Fluchtweg entfällt der Versuch.
+
+Beim Zugriff erneut den freien Überschuss prüfen. Ein Dieb nimmt höchstens eine
+Einheit, eine Bande höchstens drei. Nahrung, Wasser, Briketts, Medizin, reservierte
+Teile und Missionsgüter bleiben sicher. Beute wechselt vom Depot in die Tasche,
+bei Banden ins Versteck und bei Sicherstellung zurück ins Depot. Entkommt ein
+einzelner Dieb, ist seine Beute sofort verloren. Bei vollem Depot wartet
+sie in der Asservatenkammer. Nach Ablauf der Frist wird ungesicherte Beute als Verlust
+verbucht. Das Fallbuch trennt Versuche, verhinderte Taten und tatsächliche Verluste.
+
+### Was auf den Straßen zu sehen ist
+
+Am Abend entzündet der Nachtwächter seine Laterne. Bei einem Einbruch läutet am
+Wachhaus eine Glocke, der Dampfwagen rückt aus. Vor dem Spital rollen Tragen über
+eine Rampe. Beim Anklicken eines Fahrzeugs erscheinen Ziel, Auftrag und Ankunftszeit.
+Die Gemeinde fasst Fälle pro Morgen zusammen. Laufende Dienste arbeiten selbstständig
+weiter, auch wenn der Spieler gerade auf einer anderen Insel baut.
+
 ## Umsetzung und Abnahme
 
 | Schritt | Eingriff in anySky | Woran wir erkennen, dass es funktioniert |
@@ -98,6 +182,9 @@ reist der Lernstand mit und die Platzvergabe beginnt vor Ort neu.
 | 3. Familien | Gruppen an Häuser binden, Reichweite aus `mood.rs` verwenden, Wege in der Stadtansicht darstellen. | Ein Spielplatz hilft auf acht Feldern, auf neun nicht. Ohne Spielplatz bleibt die bisherige Zufriedenheit erreichbar. |
 | 4. Schule und Lehre | Platzvergabe und Lernstand in einem eigenen Regelmodul, zweite Schicht und Lehrbetrieb ergänzen. | Bei acht Häusern warten vier von 16 Kindern. Die zweite Schicht deckt den Bedarf. Schulabriss und Werkzeugmangel verlieren keinen Fortschritt. |
 | 5. Voller Jahreslauf | Feldtempo, Wasser, Bauhof, Rathaus, saisonale Bilder und Jahresbericht ergänzen. | Zwei Inseln über mehrere Jahre spielen. Beide Entscheidungen aus dem Herbstbeispiel sind tragfähig. Eine Vergleichspartie erreicht den Orbit ohne öffentliche Gebäude. |
+| 6. Gesundheit | In einem neuen Modul `rules/health.rs` Belastung, Fall und Platzreservierung führen. Wege aus `carts.rs` nutzen. | Drei Fälle, zwei Plätze. Ein Fall wartet. Kein Bett wird doppelt vergeben. Bei fehlender Medizin, Straßenabriss und voller Praxis erholen sich alle spätestens nach sechs Minuten. |
+| 7. Stadtwache | In einem neuen Modul `rules/security.rs` Nachtversuch, Streifen und Beute führen. Spielstartwert, Insel und Nacht bestimmen den Wurf. | Mit identischem Wurf von 15 % gelingt der Versuch im Dunkeln und entfällt bei Beleuchtung. Eine anwesende Streife verhindert den Einbruch. Speichern während der Flucht verdoppelt keine Ware. |
+| 8. Gemeinsamer Betrieb | Dienste, Wartezeiten und Verluste im Rathaus zusammenführen. | Mit einem freien Vorhaben ist nur einer der beiden Zusatzdienste finanzierbar. Nach zwei Nächten stimmen bei laufendem und nachgeholtem Spiel Fälle, Waren, Reservierungen und Kosten überein. |
 
 Ab Schritt 1 den Spielstand in `rules/save.rs` versionieren. Alte Welten starten beim
 ersten Laden im Frühling ohne rückwirkende Kosten. Neue Daten jeweils mit ihrer Etappe

@@ -275,6 +275,11 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 stage.session = Session::open(shelf.into_folder(), &mut stage.host, &mut stage.pen, stage.size);
             }
             "open" => stage.session.act(Act::Open(match word(1) {
+                "Seasons" => Window::Seasons,
+                "Maintenance" => Window::Maintenance(stage.session.chosen.unwrap_or(u16::MAX)),
+                "Paper" => Window::Paper,
+                "Crops" => Window::Crops(stage.session.chosen.expect("choose a farm first")),
+                "Observatory" => Window::Observatory(stage.session.chosen.expect("choose an observatory first")),
                 "Research" => Window::Research, "Trade" => Window::Trade, "Help" => Window::Help, "Homes" => Window::Homes, "Plants" => Window::Plants, "Isles" => Window::Isles, "Ships" => Window::Ships,
                 "Space" => Window::Space, "Lotse" => Window::Lotse, "Rules" => Window::Rules, "Log" => Window::Log, "Menu" => Window::Menu,
                 "New" => Window::New, "Saves" => Window::Saves, "Settings" => Window::Settings, "Bench" => Window::Bench, "Cards" => Window::Cards(0), "SmallCards" => Window::Cards(1), "Memories" => Window::Memories,

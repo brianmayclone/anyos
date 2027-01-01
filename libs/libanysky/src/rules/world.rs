@@ -145,6 +145,11 @@ pub enum Note {
 
 pub struct World {
     pub seed: u32,
+    pub season_origin: u64,
+    pub farming: super::crops::Farming,
+    pub maintenance: super::maintenance::Maintenance,
+    pub observatory: super::observatory::Observatory,
+    pub paper: super::paper::Paper,
     /// Milliseconds since the island was settled.
     pub now: u64,
     pub crowns: i64,
@@ -207,6 +212,8 @@ pub struct World {
 impl World {
     pub fn new(seed: u32) -> World {
         let mut w = World {
+            season_origin: 0, farming: Default::default(), maintenance: Default::default(),
+            observatory: Default::default(), paper: Default::default(),
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields: island::home(seed), buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
@@ -235,7 +242,9 @@ impl World {
     pub(super) fn at(&mut self, time: u64, event: Event) {
         self.calendar.push(time.max(self.now), self.here, event);
     }
+    pub(super) fn viewing(&self) -> bool { self.here == self.looks }
     pub(super) fn say(&mut self, note: Note) {
+        self.paper_note(note);
         if self.notes.len() < 32 {
             self.notes.push(note);
         }
@@ -333,6 +342,7 @@ impl World {
         self.find_ways();
         self.find_lines();
         self.find_nets();
+        self.maintenance_lines();
         self.count_hands();
         self.share_energy();
         for n in 0..self.buildings.len() as u16 {
@@ -348,7 +358,21 @@ impl World {
         let mut count = 0;
         let here = self.here;
         self.looks = here;
-        while let Some((at, isle, event)) = self.calendar.pop_until(end) {
+        // Process the shared season boundary before any work at the same
+        // instant, even for old saves whose clock is between minute ticks.
+        let mut boundary = self.now + super::seasons::LENGTH - self.season_elapsed();
+        loop {
+            let Some((at, isle, event)) = self.calendar.pop_until(end.min(boundary - 1)) else {
+                if boundary > end { break; }
+                self.now = boundary;
+                self.everywhere(|w| {
+                    w.count_hands();
+                    w.share_energy();
+                    w.farm_minute();
+                });
+                boundary += super::seasons::LENGTH;
+                continue;
+            };
             self.now = at;
             self.enter(isle);
             count += 1;
@@ -383,6 +407,7 @@ impl World {
     }
 
     fn weather(&mut self) {
+        let old_storm = self.storm;
         let storm = self.storm_at(self.now);
         if storm != self.storm {
             if storm == 0 && self.here == self.looks {
@@ -394,14 +419,9 @@ impl World {
         if self.all().any(|(_, b)| matches!(b.kind, Kind::SynthHall | Kind::BusYard)) {
             self.count_hands();
         }
-        // The satellite sees them long before.
-        let early = if self.flew(Mission::Satellite) { 600_000 } else { 90_000 };
-        let ahead = |t| self.storm_at(t);
-        // The weather of other isles is told to whoever is there.
-        if self.here == self.looks && storm == 0 && ahead(self.now + early) > 0 && ahead(self.now + early - 5000) == 0 {
-            self.say(Note::Storm(ahead(self.now + early + 10_000).max(1)));
-        }
+        self.maintenance_weather(old_storm);
         self.share_energy();
+        self.observatory_tick();
         self.read_decks();
         for n in 0..self.buildings.len() as u16 {
             if self.building(n).is_some_and(|b| b.kind == Kind::Depot) {
@@ -418,6 +438,9 @@ impl World {
         }
         self.crowns = (self.crowns - upkeep).max(0);
         self.hope();
+        self.farm_minute();
+        self.maintenance_minute();
+        if self.here == 0 { self.paper_minute(); }
         self.at(self.now + 60_000, Event::Minute);
     }
 
@@ -425,14 +448,17 @@ impl World {
     pub(super) fn begin(&mut self, n: u16) {
         let wanted = self.building(n).is_some_and(|b| b.work.is_none()) && self.wanted(n);
         let now = self.now;
-        let Some(b) = self.building_mut(n) else { return };
-        let Some(r) = &b.kind.spec().recipe else { return };
-        if b.work.is_some() || !b.on || !wanted {
+        if !wanted || !self.building(n).is_some_and(|b| b.on) { return; }
+        let Some(r) = self.next_recipe(n) else { return };
+        let Some(b) = self.building(n) else { return };
+        if b.work.is_some() {
             return;
         }
         if r.takes.iter().enumerate().any(|(i, t)| b.has[i] < t.1) || r.gives.iter().enumerate().any(|(i, t)| b.done[i] + t.1 > holds(b.kind, t.0)) {
             return;
         }
+        self.planted(n);
+        let Some(b) = self.building_mut(n) else { return };
         for (i, t) in r.takes.iter().enumerate() {
             b.has[i] -= t.1;
         }
@@ -447,6 +473,10 @@ impl World {
     /// The speed changes in the middle of a round.
     pub(super) fn set_rate(&mut self, n: u16, rate: u16) {
         let now = self.now;
+        let Some(b) = self.building_mut(n) else { return };
+        if b.work.is_some_and(|w| (w.rate > 0) != (rate > 0)) {
+            self.maintenance_work(n, rate > 0);
+        }
         let Some(b) = self.building_mut(n) else { return };
         b.rate = rate;
         let Some(w) = &mut b.work else { return };
@@ -464,11 +494,14 @@ impl World {
     }
 
     fn finish(&mut self, n: u16, stamp: u32) {
-        let Some(b) = self.building_mut(n) else { return };
-        let Some(r) = &b.kind.spec().recipe else { return };
+        let Some(b) = self.building(n) else { return };
         if b.stamp != stamp || b.work.is_none() {
             return;
         }
+        let refresh = b.kind == Kind::Acre && self.crop_speed(n) != self.season_speed();
+        let Some(r) = self.harvest_recipe(n) else { return };
+        self.maintenance_work(n, false);
+        let Some(b) = self.building_mut(n) else { return };
         b.work = None;
         let kind = b.kind;
         for (i, t) in r.gives.iter().enumerate() {
@@ -483,6 +516,7 @@ impl World {
         if kind == Kind::Makerspace {
             self.spark(n);
         }
+        if refresh { self.share_energy(); }
         self.push_out(n);
         self.begin(n);
         if kind.fired() && self.building(n).is_some_and(|b| b.work.is_none()) {
@@ -493,6 +527,7 @@ impl World {
     /// Offer one piece to a building. Returns whether it was taken.
     pub(super) fn give(&mut self, n: u16, good: Good) -> bool {
         let room = self.room();
+        let recipe = self.recipe(n);
         let Some(b) = self.building_mut(n) else { return false };
         if b.kind == Kind::Depot {
             let s = &mut self.stock[good as usize];
@@ -500,7 +535,7 @@ impl World {
             *s += i32::from(fits);
             return fits;
         }
-        let Some(i) = b.kind.spec().recipe.as_ref().and_then(|r| r.takes.iter().position(|t| t.0 == good)) else { return false };
+        let Some(i) = recipe.as_ref().and_then(|r| r.takes.iter().position(|t| t.0 == good)) else { return false };
         if b.has[i] + b.coming[i] >= wants(b.kind, good) {
             return false;
         }

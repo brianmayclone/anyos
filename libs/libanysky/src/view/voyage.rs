@@ -42,13 +42,14 @@ impl Painter {
                 s.paint(FIRE).tube(p, [p[0], p[1] - long, p[2]], 0.19, 0.02, 8).paint([1.0, 0.95, 0.75, 1.95]).tube(p, [p[0], p[1] - long * 0.6, p[2]], 0.10, 0.01, 8);
             }
         } else {
+            let look = if let Craft::Ship(look) = v.craft { look } else { 0 };
             let turn = atan2(-v.dir[2], v.dir[0]);
             crafts.push((v.craft, p, turn));
             let m = mul(&moved(p), &turned(1, turn));
-            s.within(m, |s| ship::propellers(s, v.time * 2.0));
+            s.within(m, |s| ship::propellers(s, look, v.time * 2.0));
             if !signs && !self.simple {
                 // The wind of the flight lays the smoke down behind it.
-                let from = point(&m, [-0.25, 0.88, 0.0]);
+                let from = point(&m, ship::vent(look));
                 for i in 0..14u32 {
                     let age = fract(v.time * 0.9 + i as f32 / 14.0);
                     let q = add(sub(from, scale(v.dir, age * 9.0)), [0.0, 0.5 * age, 0.0]);

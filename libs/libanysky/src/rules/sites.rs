@@ -138,6 +138,7 @@ impl Site {
 /// Everything that belongs to one isle.
 #[derive(Default)]
 pub struct Isle {
+    pub maintenance: super::maintenance::Maintenance,
     pub site: Site,
     pub fields: Vec<Field>,
     pub buildings: Vec<Option<Building>>,
@@ -167,6 +168,7 @@ impl World {
         swap(&mut self.stock, &mut i.stock);
         swap(&mut self.orders, &mut i.orders);
         swap(&mut self.rules, &mut i.rules);
+        swap(&mut self.maintenance, &mut i.maintenance);
         swap(&mut self.decks, &mut i.decks);
         swap(&mut self.trains, &mut i.trains);
         swap(&mut self.nets, &mut i.nets);

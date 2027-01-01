@@ -208,8 +208,8 @@ impl World {
     fn drop_off(&mut self, cart: &mut Cart, drone: bool) {
         let (size, room) = (if drone { CLAW } else { self.cart_size() }, self.room());
         let stock = self.stock;
+        let Some(r) = self.recipe(cart.other) else { return };
         let Some(b) = self.building_mut(cart.other) else { return };
-        let Some(r) = &b.kind.spec().recipe else { return };
         if let Some((good, load)) = cart.load {
             // Somebody may have replaced the building meanwhile.
             if let Some(i) = r.takes.iter().position(|t| t.0 == good) {
@@ -244,7 +244,7 @@ impl World {
         let mut best: Option<(i32, u16, u16, Option<(Good, u16)>)> = None;
         for (other, far, _) in &depot.reach {
             let Some(b) = self.building(*other) else { continue };
-            let Some(r) = &b.kind.spec().recipe else { continue };
+            let Some(r) = self.recipe(*other) else { continue };
             // Others that are already on their way there.
             let busy = depot.carts.iter().filter(|c| c.trip == Trip::Out && c.other == *other && c.load.is_none()).count() as i32;
             let mut offer = |score: i32, load| {
@@ -272,8 +272,8 @@ impl World {
         let way = depot.reach.iter().find(|r| r.0 == other).map_or(0, |r| self.time_for(drones, far, &r.2));
         if let Some((good, count)) = load {
             self.stock[good as usize] -= i32::from(count);
+            let i = self.recipe(other)?.takes.iter().position(|t| t.0 == good)?;
             let b = self.building_mut(other)?;
-            let i = b.kind.spec().recipe.as_ref()?.takes.iter().position(|t| t.0 == good)?;
             b.coming[i] += count;
         }
         Some(Cart { trip: Trip::Out, other, load, since: self.now, until: self.now + LOADING + way })

@@ -58,9 +58,27 @@ fn clock(s: &mut Shape, x: f32, y: f32, z: f32, r: f32) {
     }
 }
 
+/// What ships are fitted with, from bit 8 of their look on. 1 has winches, 2
+/// instruments, 0 is the plain ship of the traders.
+const COURIER: u32 = 3;
+const FREIGHTER: u32 = 4;
+const LINER: u32 = 5;
+const CREAM: Paint = [0.74, 0.68, 0.52, 0.05];
+const OX_RED: Paint = [0.42, 0.13, 0.10, 0.2];
+
+/// The courier is smaller and more slender than all others.
+fn build(look: u32) -> V3 {
+    if look >> 8 == COURIER { [0.84, 0.72, 0.72] } else { [1.0; 3] }
+}
+/// Where its smoke rises.
+pub fn vent(look: u32) -> V3 {
+    let k = build(look);
+    [-0.25 * k[0], 0.88 * k[1], 0.0]
+}
+
 /// How this ship looks, as one number for `airship`.
 pub fn look(s: &Ship) -> u32 {
-    let gear = match s.class { Class::Crane => 1, Class::Scout => 2, _ => 0 };
+    let gear = match s.class { Class::Crane => 1, Class::Scout => 2, Class::Courier => COURIER, Class::Freighter => FREIGHTER, Class::Liner => LINER, Class::Ferry => 0 };
     u32::from(s.paint % 8) | u32::from(s.crest % 8) << 4 | gear << 8
 }
 
@@ -94,6 +112,126 @@ fn instruments(s: &mut Shape) {
             s.paint(GREEN_TUBE).post([0.0, -0.05, 0.42], 0.20, 0.06, 8).post([0.0, -0.05, -0.42], 0.20, 0.06, 8);
             s.paint(BRASS).ring([0.0, -0.04, 0.42], 0.065, 0.014, 8).ring([0.0, -0.04, -0.42], 0.065, 0.014, 8);
         });
+    }
+}
+/// Wings of cloth like those of a swift, and a lance at the bow.
+fn wings(s: &mut Shape) {
+    for z in [-1.0f32, 1.0] {
+        let root = [[0.95, 2.05, 0.90 * z], [-0.75, 2.05, 0.94 * z]];
+        let tips = [[0.62, 2.16, 1.75 * z], [-0.15, 2.28, 2.45 * z], [-1.25, 2.34, 2.95 * z], [-1.02, 2.20, 2.20 * z], [-0.98, 2.11, 1.55 * z]];
+        let edge = [root[0], tips[0], tips[1], tips[2], tips[3], tips[4], root[1]];
+        s.paint([0.62, 0.48, 0.26, 0.0]).of(CLOTH);
+        let hub = [0.0, 2.06, 0.94 * z];
+        for w in edge.windows(2) {
+            s.tri([hub, w[0], w[1]], [[0.0, -z, 0.0]; 3]);
+            s.tri([hub, w[1], w[0]], [[0.0, z, 0.0]; 3]);
+        }
+        s.paint(COPPER);
+        cable(s, &edge[..4], 0.038, 6);
+        cable(s, &edge[3..], 0.016, 5);
+        for p in &tips {
+            s.tube(hub, *p, 0.024, 0.012, 5);
+        }
+        s.paint(BRASS).ball(hub, [0.09; 3], 8).ball(tips[2], [0.05; 3], 6);
+        s.paint(IRON).of(BRUSHED).tube([0.2, 1.25, 0.55 * z], [0.15, 2.17, 1.70 * z], 0.016, 0.016, 5);
+    }
+    // Bands that tell from afar who comes.
+    s.within(mul(&moved([0.0, HIGH, 0.0]), &turned(2, -PI / 2.0)), |s| {
+        for x in [2.15f32, 2.45] {
+            s.paint(OX_RED).of(HULL).lathe([0.0; 3], &[[x - 0.09, girth(x - 0.09) + 0.006], [x + 0.09, girth(x + 0.09) + 0.006]], 20, false);
+        }
+    });
+    s.paint(BRASS).tube([3.70, HIGH, 0.0], [4.55, HIGH, 0.0], 0.045, 0.006, 8);
+    s.within(mul(&moved([3.82, HIGH, 0.0]), &turned(2, -PI / 2.0)), |s| { s.ring([0.0; 3], 0.11, 0.022, 12); });
+}
+
+/// Tanks along the hull that lift more, and racks full of boxes and barrels.
+fn freight(s: &mut Shape) {
+    for z in [-1.0f32, 1.0] {
+        s.within(mul(&moved([0.35, 1.36, 0.98 * z]), &turned(2, -PI / 2.0)), |s| {
+            s.paint(BOILER).lathe([0.0; 3], &[[-1.45, 0.0], [-1.38, 0.14], [-1.20, 0.25], [1.20, 0.25], [1.38, 0.14], [1.45, 0.0]], 16, true);
+            for x in [-1.1f32, -0.37, 0.37, 1.1] {
+                s.paint(BRASS).lathe([0.0; 3], &[[x - 0.04, 0.25], [x - 0.04, 0.272], [x + 0.04, 0.272], [x + 0.04, 0.25]], 16, false).rivets([0.0, x, 0.0], 0.274, 0.020, 16);
+            }
+        });
+        s.paint(IRON);
+        for x in [-0.55, 0.35, 1.25] {
+            s.tube([x, 1.10, 0.36 * z], [x, 1.28, 0.78 * z], 0.030, 0.030, 6);
+        }
+        // The rack, on rods from the keel.
+        s.paint(IRON).block([0.05, 0.235, 0.66 * z], [2.30, 0.045, 0.50]);
+        s.paint(WOOD).block([0.05, 0.28, 0.66 * z], [2.26, 0.020, 0.47]);
+        for x in [-1.05, -0.32, 0.42, 1.15] {
+            s.paint(IRON).of(BRUSHED).tube([x, 0.25, 0.89 * z], [x, 1.08, 0.38 * z], 0.016, 0.016, 5).tube([x, 0.25, 0.42 * z], [x, 0.36, 0.30 * z], 0.022, 0.022, 5);
+        }
+        s.paint(BRASS);
+        cable(s, &[[-1.08, 0.38, 0.90 * z], [1.18, 0.38, 0.90 * z]], 0.010, 5);
+        for i in 0..5 {
+            let x = -0.86 + i as f32 * 0.455;
+            let h = hash(i + if z > 0.0 { 3 } else { 19 });
+            if h % 3 == 0 {
+                for (k, side) in [(-0.095, 0.57), (0.095, 0.57), (0.0, 0.75)] {
+                    s.paint(WOOD).lathe([x + k, 0.30, side * z], &[[0.0, 0.0], [0.0, 0.075], [0.12, 0.090], [0.24, 0.075], [0.24, 0.0]], 12, false);
+                    s.paint(BRASS).ring([x + k, 0.36, side * z], 0.086, 0.008, 12).ring([x + k, 0.48, side * z], 0.086, 0.008, 12);
+                }
+            } else {
+                let high = 0.20 + 0.06 * unit(hash(h));
+                s.paint(if h % 3 == 1 { WOOD } else { DARK_WOOD }).block([x, 0.30, 0.66 * z], [0.33, high, 0.34]);
+                s.paint(IRON).of(BRUSHED).block([x - 0.10, 0.30, 0.66 * z], [0.025, high + 0.006, 0.350]).block([x + 0.10, 0.30, 0.66 * z], [0.025, high + 0.006, 0.350]);
+                if h % 2 == 0 {
+                    s.paint(WOOD).block([x + 0.02, 0.30 + high, 0.64 * z], [0.21, 0.14, 0.22]).paint(BRASS).block([x + 0.02, 0.36 + high, 0.64 * z], [0.216, 0.018, 0.226]);
+                }
+            }
+        }
+    }
+}
+
+/// Two decks of cabins instead of engines, and boats at the sides.
+fn saloon(s: &mut Shape) {
+    let deck = |s: &mut Shape, x0: f32, x1: f32, y: f32, wide: f32| {
+        let (mid, long) = ((x0 + x1) / 2.0, x1 - x0);
+        s.paint(CREAM).block([mid, y, 0.0], [long, 0.24, wide]);
+        s.paint(OX_RED).block([mid, y, 0.0], [long + 0.012, 0.055, wide + 0.012]);
+        s.paint(COPPER).block([mid, y + 0.24, 0.0], [long + 0.10, 0.025, wide + 0.10]);
+        let count = (long / 0.165) as usize;
+        for i in 0..count {
+            let x = x0 + (i as f32 + 0.5) * long / count as f32;
+            s.paint(BRASS).block([x, y + 0.075, 0.0], [0.115, 0.135, wide + 0.016]);
+            s.paint(WINDOW).block([x, y + 0.088, 0.0], [0.088, 0.108, wide + 0.024]);
+        }
+        // A round end with windows looks ahead.
+        s.paint(WINDOW).block([x1, y + 0.088, 0.0], [0.020, 0.108, wide * 0.72]).paint(BRASS).block([x1 + 0.004, y + 0.085, 0.0], [0.020, 0.114, 0.018]);
+    };
+    deck(s, -1.18, 1.20, 0.42, 0.50);
+    deck(s, 0.02, 1.02, 0.685, 0.38);
+    // The sun deck behind: rail, benches, a cloth against the sun.
+    for z in [-0.25f32, 0.25] {
+        s.paint(BRASS);
+        cable(s, &[[-1.18, 0.79, z], [-0.02, 0.79, z]], 0.008, 5);
+        for i in 0..7 {
+            s.post([-1.16 + i as f32 * 0.185, 0.685, z], 0.105, 0.006, 4);
+        }
+        for i in 0..3 {
+            s.paint(WOOD).block([-1.00 + i as f32 * 0.24, 0.685, z * 0.55], [0.15, 0.05, 0.10]);
+        }
+    }
+    s.paint(OX_RED).of(CLOTH).taper([-0.80, 0.93, 0.0], [0.72, 0.030, 0.46], 0.86);
+    for (x, z) in [(-1.12, -0.19), (-1.12, 0.19), (-0.48, -0.19), (-0.48, 0.19)] {
+        s.paint(BRASS).post([x, 0.685, z], 0.25, 0.008, 5);
+    }
+    s.paint(IRON).of(BRUSHED).lathe([-0.25, 0.68, 0.0], &[[0.0, 0.11], [0.04, 0.085], [0.15, 0.080], [0.18, 0.10], [0.20, 0.10], [0.20, 0.06]], 12, false);
+    for z in [-1.0f32, 1.0] {
+        for x in [-0.95f32, -0.05, 0.85] {
+            s.within(moved([x, 0.66, 0.60 * z]), |s| {
+                s.within(sized([1.0, 0.55, 0.50]), |s| { s.paint(WOOD).cap([0.0; 3], [0.33, 0.20, 0.20], 14, 4, -1.0, 0.0); });
+                s.paint(CREAM).of(CLOTH).within(sized([1.0, 0.25, 0.50]), |s| { s.cap([0.0; 3], [0.32, 0.20, 0.19], 14, 3, 0.0, 1.0); });
+                s.paint(COAL).tube([-0.22, 0.02, 0.0], [-0.22, 0.44, -0.20 * z], 0.007, 0.007, 4).tube([0.22, 0.02, 0.0], [0.22, 0.44, -0.20 * z], 0.007, 0.007, 4);
+            });
+        }
+        // Lights along the keel.
+        for i in 0..9 {
+            s.paint(LAMP).ball([-1.95 + i as f32 * 0.46, 1.00, 0.41 * z], [0.024; 3], 6);
+        }
     }
 }
 /// Ropes to a building below the ship, or empty hooks.
@@ -167,6 +305,9 @@ pub fn airship(look: u32, how: Detail) -> Shape {
     match look >> 8 {
         1 => winches(s),
         2 => instruments(s),
+        COURIER => wings(s),
+        FREIGHTER => freight(s),
+        LINER => saloon(s),
         _ => {}
     }
     clock(s, -0.55, HIGH + 0.18, girth(-0.55) - 0.02, 0.21);
@@ -250,6 +391,22 @@ pub fn airship(look: u32, how: Detail) -> Shape {
             });
         }
     }
+    if look >> 8 != LINER {
+        engines(s);
+    }
+    // The lamp that hangs in front.
+    s.paint(IRON).of(BRUSHED).lathe([1.55, 0.80, 0.0], &[[0.0, 0.17], [0.02, 0.17], [0.10, 0.06], [0.16, 0.03], [0.24, 0.02]], 12, false);
+    s.paint(GREEN_LIGHT).ball([1.55, 0.80, 0.0], [0.07, 0.05, 0.07], 8);
+    if build(look) == [1.0; 3] {
+        return shape;
+    }
+    let mut small = Shape::new(how);
+    small.within(sized(build(look)), |s| s.append(&shape));
+    small
+}
+
+/// Deck house, funnel and kettles on the deck.
+fn engines(s: &mut Shape) {
     s.paint(IRON).block([-0.72, 0.42, 0.0], [0.72, 0.30, 0.42]);
     s.paint(COPPER).block([-0.72, 0.72, 0.0], [0.82, 0.03, 0.50]);
     s.paint(IRON).block([-0.80, 0.75, 0.0], [0.44, 0.20, 0.34]);
@@ -264,14 +421,13 @@ pub fn airship(look: u32, how: Detail) -> Shape {
     s.paint(BRASS).tube([0.12, 0.56, 0.0], [0.12, 0.86, 0.0], 0.03, 0.03, 6).tube([0.55, 0.62, 0.0], [0.55, 0.80, 0.16], 0.03, 0.03, 6);
     s.paint(BRASS).ball([0.35, 0.95, 0.0], [0.13, 0.15, 0.13], 10);
     s.paint(GREEN_TUBE).post([0.35, 0.76, 0.0], 0.06, 0.07, 8);
-    // The lamp that hangs in front.
-    s.paint(IRON).of(BRUSHED).lathe([1.55, 0.80, 0.0], &[[0.0, 0.17], [0.02, 0.17], [0.10, 0.06], [0.16, 0.03], [0.24, 0.02]], 12, false);
-    s.paint(GREEN_LIGHT).ball([1.55, 0.80, 0.0], [0.07, 0.05, 0.07], 8);
-    shape
 }
 
 /// The screws at its stern and sides.
-pub fn propellers(s: &mut Shape, t: f32) {
+pub fn propellers(s: &mut Shape, look: u32, t: f32) {
+    s.within(sized(build(look)), |s| screws(s, t));
+}
+fn screws(s: &mut Shape, t: f32) {
     let screw = |s: &mut Shape, r: f32| {
         s.paint(BRASS).ball([0.0; 3], [r * 0.22, r * 0.15, r * 0.15], 8);
         for k in 0..4 {

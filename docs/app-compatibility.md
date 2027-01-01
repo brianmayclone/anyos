@@ -10,6 +10,8 @@ The local native game [anySky](roadmaps/anysky.md#bewohner) opened its makerspac
 
 In anySky, the brass lamp, steam fountain and clock column reach homes up to eight tiles away. The airship pilot monument and brass colossus reach twelve tiles. Host tests cover the last tile within each range, the first tile beyond it, bonuses for distinct decorations, demolition and loading a version 6 town with the new ranges. In separate software-rendered and VirGL2 x86-64 anyOS QEMU guests using the shared image marked `local`, a house within range of all five models displayed a bonus of 20 and total happiness of 100.
 
+The 1 January 2027 local [anySky update](roadmaps/anysky.md#lokal-spielbar-seit-1-januar-2027) adds seasons, crop rotation, repairs, telescope controls and the island newspaper. Host checks cover simulation, save migration and the panels at 800 × 600. The game built separately for x86-64 anyOS. The 800 × 600 host test also exercises the 3D newspaper reader, its independent camera, crank, reverse drag, lens, and disabled links during a plate change. This revision has not been run in a guest.
+
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |

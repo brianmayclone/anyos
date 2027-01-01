@@ -334,9 +334,9 @@ fn full(size: [f32; 2]) -> Table {
         w.design(&format!("Messingwerk {i}"), Default::default()).unwrap();
     }
     for class in [Class::Freighter, Class::Crane, Class::Scout, Class::Liner, Class::Crane, Class::Courier, Class::Ferry] {
-        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { kind: Kind::TractorYard, level: 1, people: 28, plan: None });
+        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { attachment: 0, service_mode: 0, electric: false, kind: Kind::TractorYard, level: 1, people: 28, plan: None });
         let name = String::from("Wilhelmine von Sturmbö");
-        w.ships.push(Some(Ship { class, paint: 7, crest: 1, name, kit, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; 25], cargo: [1; 25], level: 0, trips: 0 }));
+        w.ships.push(Some(Ship { class, paint: 7, crest: 1, name, kit, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; libanysky::rules::goods::COUNT], cargo: [1; libanysky::rules::goods::COUNT], level: 0, trips: 0 }));
     }
     w.rules = vec![Rule::default(); 6];
     w.lotse.modes = [Mode::Ask; 6];
@@ -375,6 +375,161 @@ fn every_plate_fits_into_every_window() {
             t.s.act(Act::Set(Setting::Size, 1));
         }
     }
+}
+
+#[test]
+fn the_island_tools_and_their_controls_fit_on_the_smallest_screen() {
+    use libanysky::rules::{observatory, Command};
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    let w = &mut t.s.world;
+    w.anywhere = true;
+    w.stock = [150; libanysky::rules::goods::COUNT];
+    let build = |w: &mut World, kind, x| {
+        w.run(Command::Build { kind, x, y: 24, turn: 0 }).unwrap();
+        w.field(x, 24).building - 1
+    };
+    let acre = build(w, Kind::Acre, 23);
+    let tower = build(w, Kind::Observatory, 28);
+    let shop = build(w, Kind::RepairShop, 32);
+    w.advance(libanysky::rules::weather::DAY);
+    t.frame();
+    for pane in [Window::Seasons, Window::Paper, Window::Maintenance(u16::MAX)] {
+        t.press(Act::Open(pane));
+        assert_eq!(t.s.window, Some(pane));
+        all_inside(&t, size, &format!("{pane:?}"));
+        if pane == Window::Paper {
+            t.press(Act::PaperColumn(1));
+            assert_eq!(t.s.world.paper.column, 1);
+        }
+        t.press(Act::Close);
+    }
+    for (n, pane) in [(acre, Window::Crops(acre)), (tower, Window::Observatory(tower)), (shop, Window::Maintenance(shop))] {
+        t.s.chosen = Some(n);
+        t.frame();
+        t.press(Act::Open(pane));
+        assert_eq!(t.s.window, Some(pane));
+        all_inside(&t, size, &format!("{pane:?}"));
+        if n == acre {
+            t.press(Act::Crop(acre, 1));
+            assert_eq!(t.s.world.crop_status(acre).next, 1);
+        } else if n == tower {
+            t.press(Act::Do(Command::Telescope { building: tower, action: observatory::UPGRADE }));
+            assert!(t.s.world.scope(tower).until > t.s.world.now);
+        } else {
+            t.press(Act::Repair(shop, 3));
+            assert_eq!(t.s.world.repair_mode(shop), 1);
+        }
+        t.press(Act::Close);
+    }
+}
+
+#[test]
+fn the_newspaper_crank_and_lens_work_with_the_mouse() {
+    use libanysky::rules::weather::DAY;
+
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    let settle = |t: &mut Table| {
+        for _ in 0..3 {
+            t.s.frame(&mut t.gl, &mut Blank, 0.25);
+        }
+    };
+
+    // A single plate still lets the reader turn through the columns.
+    t.s.world.advance(DAY);
+    t.frame();
+    t.press(Act::Open(Window::Paper));
+    assert_eq!(t.s.world.paper.issues().count(), 1);
+    assert!(t.s.spots.iter().any(|s| matches!(s.1, Act::PaperScene(..))));
+    t.press(Act::PaperCrank);
+    t.s.frame(&mut t.gl, &mut Blank, 0.15);
+    assert!(!t.s.spots.iter().any(|s| matches!(s.1, Act::PaperScene(..) | Act::PaperLens(_))));
+    let (crank, _) = *t.s.spots.iter().rev().find(|s| s.1 == Act::PaperCrank).unwrap();
+    let (hint, _) = t.s.spots.iter().find(|(a, act)| *act == Act::Nothing && a.y == crank.y + crank.h)
+        .expect("the crank shows its tooltip while the plate turns");
+    assert!(hint.x >= 0.0 && hint.x + hint.w <= size[0] && hint.y + hint.h <= size[1]);
+    settle(&mut t);
+    assert_eq!((t.s.page, t.s.world.paper.column), (0, 1));
+    assert!(t.s.spots.iter().any(|s| matches!(s.1, Act::PaperScene(..))));
+
+    for article in 0..3 {
+        t.press(Act::PaperLens(article));
+        settle(&mut t);
+        assert_eq!(t.s.press.lens, Some(article));
+        all_inside(&t, size, "newspaper lens");
+        t.press(Act::PaperLens(article));
+        settle(&mut t);
+        assert_eq!(t.s.press.lens, None);
+    }
+
+    t.press(Act::Close);
+    t.s.world.advance(2 * DAY);
+    t.frame();
+    t.press(Act::Open(Window::Paper));
+    let count = t.s.world.paper.issues().count();
+    assert!(count >= 3);
+    let x = crank.x + crank.w / 2.0;
+    let y = crank.y + crank.h / 2.0;
+    t.s.input(Input::Move(x, y));
+    t.s.input(Input::Press(Button::Left));
+    t.s.input(Input::Move(x, y - 54.0));
+    t.frame();
+    assert_eq!(t.s.page, 0, "the plate changes only on release");
+    t.s.input(Input::Release(Button::Left));
+    settle(&mut t);
+    assert_eq!(t.s.page, count - 1, "backward from the newest plate");
+    t.press(Act::PaperCrank);
+    settle(&mut t);
+    assert_eq!(t.s.page, 0, "forward from the oldest plate");
+    t.press(Act::Page(1));
+    settle(&mut t);
+    assert_eq!(t.s.page, 1);
+}
+
+#[test]
+fn turning_the_reader_keeps_the_camera_still_and_the_plate_clickable() {
+    use libanysky::rules::weather::DAY;
+
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    t.s.world.advance(3 * DAY);
+    t.frame();
+    t.press(Act::Open(Window::Paper));
+    let camera = t.s.cam.goal;
+    let yaw = t.s.press.yaw;
+    t.s.input(Input::Move(400.0, 300.0));
+    t.s.input(Input::Press(Button::Right));
+    t.s.input(Input::Move(560.0, 330.0));
+    t.frame();
+    t.s.input(Input::Release(Button::Right));
+    t.frame();
+    assert_eq!(t.s.window, Some(Window::Paper));
+    assert_ne!(t.s.press.yaw, yaw);
+    assert_eq!(t.s.cam.goal, camera);
+    all_inside(&t, size, "turned newspaper");
+
+    // Resolve each click against the current projected controls.
+    t.press(Act::PaperCrank);
+    let settle = |t: &mut Table| {
+        for _ in 0..3 {
+            t.s.frame(&mut t.gl, &mut Blank, 0.25);
+        }
+    };
+    settle(&mut t);
+    assert_eq!(t.s.page, 1);
+    t.press(Act::PaperColumn(2));
+    settle(&mut t);
+    assert_eq!(t.s.world.paper.column, 2);
+    t.press(Act::PaperLens(2));
+    settle(&mut t);
+    assert_eq!(t.s.press.lens, Some(2));
+    t.press(Act::PaperLens(2));
+    settle(&mut t);
+    assert_eq!(t.s.press.lens, None);
+    t.press(Act::Close);
+    assert_eq!(t.s.window, None);
+    assert_eq!(t.s.cam.goal, camera);
 }
 
 #[test]

@@ -9,7 +9,7 @@ use super::world::{Note, World};
 use super::Refused;
 use crate::math::hash;
 
-pub const COUNT: usize = 12;
+pub const COUNT: usize = 15;
 /// Points for the first idea, and more for each one after it. One round of a
 /// makerspace gives as many as its guests are content.
 const FIRST: u32 = 600;
@@ -27,6 +27,9 @@ const fn idea(name: &'static str, text: &'static str, kinds: &'static [Kind], sp
 }
 pub const CARTS: u8 = 0;
 pub const LABS: u8 = 1;
+pub const SEEDER: u8 = 12;
+pub const CATCHER: u8 = 13;
+pub const DOSER: u8 = 14;
 pub static IDEAS: [Idea; COUNT] = [
     idea("Kugellager", "Dampfkarren fahren 5 % schneller", &[], 1000),
     idea("Rechenschieber", "Forschung dauert 5 % kürzer", &[], 1000),
@@ -40,6 +43,9 @@ pub static IDEAS: [Idea; COUNT] = [
     idea("Musterkarten", "Webereien und Schmieden arbeiten 5 % schneller", &[Kind::Weaver, Kind::Smith], 1050),
     idea("Knetmaschine", "Dampfbäckereien arbeiten 5 % schneller", &[Kind::Bakery], 1050),
     idea("Glaspfeife", "Glashütten und Röhrenwerke arbeiten 5 % schneller", &[Kind::GlassWorks, Kind::TubeShop], 1050),
+    idea("Saatwalze", "Lochstreifen am Hof wechseln jede Saison die Saat", &[], 1000),
+    idea("Käfersammler", "Bürsten am Schlepper retten bis zu 15 % der Ernte", &[], 1000),
+    idea("Dosierwagen", "Eine Dose Pflanzenschutz reicht für zwei Äcker", &[], 1000),
 ];
 
 impl World {

@@ -25,6 +25,8 @@ pub struct Net {
     pub power: bool,
     pub members: Vec<u16>,
     pub lines: i32,
+    /// Sections are addressed by a field, never by the transient net index.
+    pub sections: Vec<u16>,
     pub supply: i32,
     pub demand: i32,
     /// What everybody gets of what they need, in thousandths.
@@ -51,6 +53,7 @@ impl World {
             let line = if power { CABLE } else { PIPE };
             let mut seen = vec![false; self.fields.len()];
             let mut taken = vec![false; self.buildings.len()];
+            let mut regions = vec![usize::MAX; self.fields.len()];
             for start in 0..self.fields.len() {
                 if seen[start] || self.fields[start].above & line == 0 {
                     continue;
@@ -58,9 +61,13 @@ impl World {
                 let mut net = Net { power, ..Net::default() };
                 let mut open = vec![start];
                 seen[start] = true;
+                let mut sections = alloc::collections::BTreeMap::new();
                 while let Some(i) = open.pop() {
                     net.lines += 1;
                     let [x, y] = place(i);
+                    let section = self.section_anchor(i, line, &mut regions);
+                    let old = sections.entry(section).or_insert(i);
+                    if self.prefer_anchor(i, *old, power) { *old = i; }
                     for side in 0..4 {
                         let [nx, ny] = World::neighbour(x, y, side);
                         if !inside(nx, ny) {
@@ -86,6 +93,7 @@ impl World {
                         }
                     }
                 }
+                net.sections = sections.values().map(|&i| super::maintenance::line_id(i, power)).collect();
                 net.members.sort_unstable();
                 self.nets.push(net);
             }
@@ -105,7 +113,13 @@ impl World {
             takes += limit.min((most - b.charge) as i32 / BEAT);
         }
         net.flow = if net.demand > net.supply { -gives.min(net.demand - net.supply) } else { takes.min(net.supply - net.demand) };
-        net.supply -= net.flow.min(0);
+        // Discharging a battery also sends energy across the damaged line.
+        let percent = self.line_efficiency(net);
+        if net.flow < 0 {
+            let missing = net.demand - net.supply;
+            net.flow = -gives.min((missing * 100 + percent - 1) / percent);
+            net.supply += -net.flow * percent / 100;
+        }
     }
     /// Five seconds have passed for the stores.
     pub(super) fn fill_stores(&mut self) {
@@ -157,10 +171,14 @@ impl World {
         for net in nets.iter_mut().filter(|t| !t.power) {
             let resting = net.members.iter().filter(|n| idle.contains(n) && self.building(**n).is_some_and(|b| b.on)).count() as i32;
             net.demand -= resting * Kind::Turbine.spec().steam;
-            let hot: i32 = net.members.iter().filter_map(|n| self.building(*n)).map(|b| self.heat(b)).sum();
+            let hot: i32 = net.members.iter().filter_map(|&n| {
+                let b = self.building(n)?;
+                let percent = if b.kind == Kind::Boiler { self.efficiency(n) } else { 100 };
+                Some(self.heat(b) * percent / 100)
+            }).sum();
             // From what they did a moment ago: their current is shared later.
             let warm: i32 = net.members.iter().filter_map(|n| self.building(*n)).filter(|b| b.kind == Kind::Computer && b.on).map(|b| WARMTH * i32::from(b.rate) / 1000).sum();
-            net.supply = (hot + warm - net.lines / LOSS).max(0);
+            net.supply = (hot + warm - net.lines / LOSS).max(0) * self.line_efficiency(net) / 100;
             self.balance(net);
             net.share = share(net.supply, net.demand);
         }
@@ -184,7 +202,7 @@ impl World {
                 let Some(b) = self.building(n).filter(|b| b.on) else { continue };
                 let gives = match b.kind {
                     Kind::Turbine if nets[k].demand > 0 => TURBINE * steam_for(&nets, n) / 1000,
-                    Kind::Wind => wind,
+                    Kind::Wind => wind * self.efficiency(n) / 100,
                     Kind::Solar => 40 * sun / 1000,
                     Kind::WaterWheel => 50,
                     Kind::Fusion if b.work.is_some() => {
@@ -197,7 +215,7 @@ impl World {
                 supply += gives;
                 rates.push((n, (gives * 1000 / 60).clamp(0, 1000) as u16));
             }
-            nets[k].supply = supply * left / 1000;
+            nets[k].supply = supply * left / 1000 * self.line_efficiency(&nets[k]) / 100;
             if left > 0 {
                 self.balance(&mut nets[k]);
             } else {
@@ -226,6 +244,12 @@ impl World {
             rate = rate * self.site.bonus(b.kind) / 1000 * self.refined(b.kind) / 1000;
             if let Some(d) = self.design_of(b) {
                 rate = rate * d.speed() / 100;
+            }
+            if b.kind == Kind::Acre {
+                rate = rate * i32::from(self.crop_speed(n)) / 1000;
+            }
+            if b.kind.spec().recipe.is_some() && !matches!(b.kind, Kind::Boiler | Kind::Observatory) {
+                rate = rate * self.efficiency(n) / 100;
             }
             if b.kind == Kind::Acre && !self.tended(n) {
                 rate = 0;

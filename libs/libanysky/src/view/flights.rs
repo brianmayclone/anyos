@@ -7,7 +7,7 @@ use super::models::Looker;
 use super::scene::{middle, Craft, Painter, REACH};
 use super::shape::{Shape, FIRE};
 use super::sprites::{Face, Sprites};
-use super::{ship, vehicles};
+use super::{bodies, ship, vehicles};
 use crate::math::*;
 use crate::rules::carts::{Cart, Trip, LOADING};
 use crate::rules::island::{Ground, SIDE};
@@ -41,7 +41,7 @@ fn near(world: &World, s: &Ship, glide: f32) -> Option<(f32, bool)> {
 impl Painter {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn flights(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals]: [&mut Sprites; 2], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
-        self.drones(world, by, s, signals, face, t, signs);
+        self.drones(world, by, s, [&mut *smoke, &mut *signals], crafts, face, t, signs, light);
         let docks: Vec<_> = world.all().filter(|(_, b)| b.kind == Kind::Dock).map(|(_, b)| b).collect();
         let mut place = 0;
         for (n, ship) in world.ships.iter().enumerate().filter_map(|(n, s)| Some((n, s.as_ref()?))) {
@@ -84,14 +84,15 @@ impl Painter {
         s.dot = dot;
         let m = mul(&moved(p), &turned(1, turn));
         crafts.push((Craft::Ship(look), p, turn));
-        s.within(m, |s| ship::propellers(s, t));
+        s.within(m, |s| ship::propellers(s, look, t));
         if !signs && !self.simple {
-            smoke.puffs(face, point(&m, [-0.25, 0.88, 0.0]), t + (look % 16) as f32, true, 0.45, light);
+            smoke.puffs(face, point(&m, ship::vent(look)), t + (look % 16) as f32, true, 0.45, light);
         }
     }
 
     /// A drone on its way to another isle or back from there.
-    fn leaps(&self, world: &World, by: &Looker, s: &mut Shape, d: &Cart, rest: V3, t: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn leaps(&self, world: &World, by: &Looker, s: &mut Shape, crafts: &mut Vec<(Craft, V3, f32)>, d: &Cart, rest: V3, t: f32) {
         let (from, to) = (world.site.place().at, world.site_of((d.other - ISLE) as u8).place().at);
         let way = normalize([(to[0] - from[0]) as f32, 0.0, (to[1] - from[1]) as f32]);
         let out = d.trip == Trip::Out;
@@ -104,18 +105,19 @@ impl Painter {
         let Some(dot) = by.dot(p, 0.5) else { return };
         s.dot = dot;
         let turn = atan2(-way[2], way[0]) + if out { 0.0 } else { PI };
+        crafts.push((Craft::Drone, p, turn));
         s.within(mul(&moved(p), &turned(1, turn)), |s| vehicles::drone(s, d.load.map(|l| l.0), t));
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn drones(&self, world: &World, by: &Looker, s: &mut Shape, signals: &mut Sprites, face: Face, t: f32, signs: bool) {
+    fn drones(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals]: [&mut Sprites; 2], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
         for (n, tower) in world.all().filter(|(_, b)| b.kind == Kind::Drones) {
             let home = middle(tower);
             for (c, d) in tower.carts.iter().enumerate() {
                 let a = c as f32 * PI / 2.0 + PI / 4.0;
                 let rest = [home[0] + cos(a) * 0.5, 1.98, home[2] + sin(a) * 0.5];
                 if d.other >= ISLE && d.trip != Trip::Idle {
-                    self.leaps(world, by, s, d, rest, t + c as f32);
+                    self.leaps(world, by, s, crafts, d, rest, t + c as f32);
                     continue;
                 }
                 let goal = world.building(d.other).filter(|_| d.trip != Trip::Idle).map(middle);
@@ -136,7 +138,11 @@ impl Painter {
                 s.dot = dot;
                 let load = d.load.map(|l| l.0);
                 let spin = if goal.is_some() { t } else { 0.0 };
+                crafts.push((Craft::Drone, p, turn));
                 s.within(mul(&moved(p), &turned(1, turn)), |s| vehicles::drone(s, load, spin));
+                if goal.is_some() && !signs && !self.simple {
+                    smoke.puffs(face, point(&mul(&moved(p), &turned(1, turn)), bodies::PIPES[c % 2]), t * 1.4 + c as f32, false, 0.12, light);
+                }
                 if let Some(good) = load.filter(|_| signs) {
                     signals.sign(face, [p[0], p[1] + 0.4, p[2]], 0.3, good as u32 * 31 + u32::from(n), [0.45, 1.0, 0.6, 1.0]);
                 }

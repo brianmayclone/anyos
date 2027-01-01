@@ -51,11 +51,13 @@ fn settle(w: &mut World) {
 
 #[test]
 fn every_good_has_a_source_and_a_use() {
-    let recipes = || kinds::KINDS.iter().filter_map(|k| k.recipe.as_ref());
+    let recipes = || kinds::KINDS.iter().filter_map(|k| k.recipe.as_ref())
+        .chain(kinds::ALL.iter().flat_map(|&kind| libanysky::rules::crops::alternatives(kind)));
     for good in goods::ALL {
         // Iridium only comes from the asteroids.
         assert!(good == Good::Iridium || recipes().any(|r| r.gives.iter().any(|t| t.0 == good)), "nobody makes {good:?}");
-        let used = recipes().any(|r| r.takes.iter().any(|t| t.0 == good))
+        // Protection is applied by the tractor to the field between harvests.
+        let used = good == Good::Spray || recipes().any(|r| r.takes.iter().any(|t| t.0 == good))
             || kinds::KINDS.iter().any(|k| k.goods.iter().any(|t| t.0 == good))
             || space::ALL.iter().any(|m| m.plan().goods.iter().any(|t| t.0 == good))
             || libanysky::rules::people::NEEDS.iter().any(|t| t.0 == good);

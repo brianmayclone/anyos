@@ -22,6 +22,10 @@ pub struct Kit {
     pub plan: Option<u8>,
     pub level: u8,
     pub people: u16,
+    /// Tractor attachment or repair-shop mode and electrician training.
+    pub attachment: u8,
+    pub service_mode: u8,
+    pub electric: bool,
 }
 
 /// So many measurements until the lost isle is sighted.
@@ -75,8 +79,13 @@ impl World {
         if b.raise.is_some() {
             return Err(Refused::Rebuilding);
         }
-        let kit = Kit { kind: b.kind, plan: b.plan, level: b.level, people: b.people };
+        let kit = Kit { kind: b.kind, plan: b.plan, level: b.level, people: b.people,
+            attachment: if b.kind == Kind::TractorYard { self.crop_status(building).attachment } else { 0 },
+            service_mode: self.repair_mode(building), electric: self.electric_service(building) };
+        let tower = self.scope(building);
+        let condition = self.maintenance_pack(building);
         self.take_down(building)?;
+        self.observatory.pack(ship, tower, condition);
         self.lay_out();
         if let Some(s) = self.ships[ship as usize].as_mut() {
             s.kit = Some(kit);
@@ -109,6 +118,9 @@ impl World {
         if let Some(s) = self.ships[ship as usize].as_mut() {
             s.kit = None;
         }
+        self.unpack_scope(ship, n);
+        if kit.kind == Kind::RepairShop { self.restore_shop(n, kit.service_mode, kit.electric); }
+        if kit.kind == Kind::TractorYard { self.restore_attachment(n, kit.attachment); }
         self.lay_out();
         Ok(())
     }
@@ -151,8 +163,9 @@ impl World {
         if b.kind == Kind::Depot && self.count(Kind::Depot) == 1 {
             return Err(Refused::Busy);
         }
+        let recipe = self.recipe(n);
         let mut back = |good: Good, n: u16| self.stock[good as usize] += i32::from(n);
-        if let Some(r) = &b.kind.spec().recipe {
+        if let Some(r) = recipe {
             r.takes.iter().zip(b.has).for_each(|(t, n)| back(t.0, n));
             r.gives.iter().zip(b.done).for_each(|(t, n)| back(t.0, n));
         }
@@ -164,8 +177,9 @@ impl World {
         // What these carts were bringing will not arrive.
         for cart in b.carts.iter().filter(|c| c.trip == super::carts::Trip::Out) {
             let Some((good, n)) = cart.load else { continue };
+            let slot = self.recipe(cart.other).and_then(|r| r.takes.iter().position(|t| t.0 == good));
             if let Some(o) = self.building_mut(cart.other) {
-                if let Some(i) = o.kind.spec().recipe.as_ref().and_then(|r| r.takes.iter().position(|t| t.0 == good)) {
+                if let Some(i) = slot {
                     o.coming[i] = o.coming[i].saturating_sub(n);
                 }
             }
@@ -173,17 +187,34 @@ impl World {
         for f in self.fields.iter_mut().filter(|f| f.building == n + 1) {
             f.building = 0;
         }
+        self.paper_razed(n);
+        self.farm_remove(n);
+        self.maintenance_remove(n);
+        self.observatory_remove(n);
         self.buildings[n as usize] = None;
         // Its place may be used again, so its old events must go.
         let here = self.here;
         self.calendar.heap.retain(|e| e.0 .2 != here || !matches!(e.0 .3, Event::Done(k, _) | Event::Cart(k, _) | Event::House(k) | Event::Raised(k) | Event::Trader(k) if k == n));
         Ok(b)
     }
-    pub(super) fn demolish(&mut self, n: u16) -> Result<(), Refused> {
-        let b = self.take_down(n)?;
+    /// The same quote is used by the clearing tool and when the building
+    /// comes down. Freight, loose goods and unused crew supplies return in full.
+    pub fn demolition_value(&self, n: u16) -> Option<(i64, Vec<(Good, u16)>)> {
+        let b = self.building(n)?;
         // Work that is not done yet was paid for too.
         let level = b.level + u8::from(b.raise.is_some());
-        let (crowns, goods) = Kit { kind: b.kind, plan: b.plan, level, people: 0 }.value(self);
+        let (crowns, mut goods) = Kit { kind: b.kind, plan: b.plan, level, people: 0, attachment: 0, service_mode: 0, electric: false }.value(self);
+        let health = self.condition(n);
+        for (_, count) in &mut goods {
+            *count = (u32::from(*count) * u32::from(health) / 100) as u16;
+        }
+        goods.retain(|(_, count)| *count > 0);
+        Some((crowns * i64::from(health) / 100, goods))
+    }
+
+    pub(super) fn demolish(&mut self, n: u16) -> Result<(), Refused> {
+        let (crowns, goods) = self.demolition_value(n).ok_or(Refused::Nothing)?;
+        self.take_down(n)?;
         self.crowns += crowns;
         goods.iter().for_each(|(g, n)| self.stock[*g as usize] += i32::from(*n));
         Ok(())

@@ -183,6 +183,7 @@ impl World {
 
     pub(super) fn sell_ship(&mut self, n: u16) -> Result<(), Refused> {
         let mut ship = self.ships.get_mut(n as usize).and_then(Option::take).ok_or(Refused::Nothing)?;
+        self.observatory.forget_crane(n);
         let d = ship.class.design();
         self.crowns += d.crowns;
         d.goods.iter().for_each(|(g, n)| self.stock[*g as usize] += i32::from(*n));

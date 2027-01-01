@@ -325,11 +325,21 @@ impl Bot {
                 }
             }
         }
+        // Keep the launch port supplied for orbital ferries and the final flight.
+        if self.w.site == Site::Launch && self.w.isle_at(Site::Orbit).is_some()
+            && self.w.crowns > 12000 && self.w.stock[Good::Fuel as usize] < 60 {
+            self.buy(Good::Fuel, 130);
+        }
         if orbit {
             return false;
         }
         if self.waits_long() {
             return false;
+        }
+        if home && self.w.knows(Topic::Mechanics) && self.w.crowns > 1600
+            && self.w.count(Kind::RepairShop) * 65 < self.w.all().count()
+            && self.build(Kind::RepairShop) {
+            return true;
         }
         if self.unthrottle() {
             return true;
@@ -618,6 +628,14 @@ impl Bot {
             }
             for k in 0..self.w.isles.len() as u8 {
                 self.w.visit(k);
+                // Hire the mobile crew for worn equipment and request emergency help for failures.
+                for target in self.w.repair_list() {
+                    if self.w.condition(target) <= 50 && !self.w.repair_busy(target) {
+                        if self.w.repair_action(target, 2).is_err() {
+                            let _ = self.w.repair_action(target, 1);
+                        }
+                    }
+                }
                 self.care();
             }
             self.waits.clear();

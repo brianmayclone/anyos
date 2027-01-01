@@ -150,17 +150,40 @@ pub fn moving(s: &mut Shape, kind: Kind, t: f32, light: f32) {
             s.within(mul(&moved([0.0, 1.78, 0.54]), &turned(2, t * 0.8)), |s| { s.paint(BRASS).wheel(0.26, 0.05, 5); });
             s.paint(COAL).of(skin::PLAIN).tube([0.0, 1.78, 0.52], [0.0, 1.78, 0.56], 0.09, 0.09, 12);
         }
-        Kind::Observatory => {
-            // The dome follows the stars.
-            s.within(mul(&moved([0.0, 1.38, 0.0]), &turned(1, t * 0.08)), |s| {
-                s.paint(COPPER).dome([0.0; 3], [0.70, 0.62, 0.70], 18);
-                s.paint(COAL).of(skin::PLAIN).within(turned(2, 0.85), |s| { s.block([0.0, 0.50, 0.0], [0.22, 0.17, 0.24]); });
-                s.paint(BRASS).tube([0.20, 0.22, 0.0], [0.86, 0.78, 0.0], 0.12, 0.10, 12).tube([0.86, 0.78, 0.0], [0.95, 0.86, 0.0], 0.13, 0.13, 12);
-                s.paint(BLUE_GLASS).tube([0.95, 0.86, 0.0], [0.955, 0.865, 0.0], 0.11, 0.11, 12);
-            });
-        }
+        Kind::Observatory => telescope(s, 1, t, light > 0.0),
         _ => {}
     }
+}
+
+/// The motor and heavy counterweight appear only with the clockwork drive.
+pub fn telescope(s: &mut Shape, level: u8, time: f32, open: bool) {
+    let angle = if open { time * 0.08 } else { 0.0 };
+    s.within(mul(&moved([0.0, 1.38, 0.0]), &turned(1, angle)), |s| {
+        s.paint(COPPER).dome([0.0; 3], [0.70, 0.62, 0.70], 18);
+        s.paint(BRASS).ring([0.0, 0.08, 0.0], 0.70, 0.022, 20);
+        if level >= 3 {
+            turning(s, [0.0, 0.17, 0.68], 0.0, -angle * 4.0, 0.15, 12, BRASS);
+            s.paint(IRON).tube([-0.18, 0.35, 0.66], [-0.48, 0.14, 0.66], 0.022, 0.022, 6);
+            s.paint(COPPER).ball([-0.48, 0.14, 0.66], [0.095; 3], 8);
+        }
+        if !open {
+            s.paint(BRASS).ring([0., 0.61, 0.], 0.10, 0.02, 12);
+            return;
+        }
+        let r = 0.08 + f32::from(level) * 0.024;
+        let extent = 0.76 + f32::from(level) * 0.12;
+        let point = |x: f32| [x, x*0.88+0.03, 0.0];
+        s.paint(COAL).of(skin::PLAIN).within(turned(2, 0.85), |s| {
+            s.block([0.0, 0.50, 0.0], [0.22, 0.17, 0.24]);
+        });
+        s.paint(if level == 4 { VERDIGRIS } else { BRASS })
+            .tube(point(0.2), point(extent), r, r*0.91, 12);
+        for i in 0..level {
+            let at = extent - f32::from(i)*0.15;
+            s.paint(BRASS).tube(point(at-0.04), point(at), r*1.12, r*1.12, 12);
+        }
+        s.paint(BLUE_GLASS).tube(point(extent), point(extent+0.008), r*0.92, r*0.92, 12);
+    });
 }
 
 /// Steam or smoke, and whether it is dark.

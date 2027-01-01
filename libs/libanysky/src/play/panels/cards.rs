@@ -6,23 +6,26 @@ use crate::rules::cards::{Card, Sign, What, LARGE, MOST, READERS, SMALL};
 use crate::rules::memory::{self, MEMORIES};
 
 /// Everything a condition can be about.
-const WHATS: usize = goods::COUNT + 2;
+const WHATS: usize = goods::COUNT + 3;
 
 fn what(n: usize) -> What {
     match n % WHATS {
         n if n < goods::COUNT => What::Good(goods::ALL[n]),
         n if n == goods::COUNT => What::Storm,
-        _ => What::Night,
+        n if n == goods::COUNT + 1 => What::Night,
+        _ => What::Warning,
     }
 }
 fn number_of(w: What) -> usize {
-    match w { What::Good(g) => g as usize, What::Storm => goods::COUNT, What::Night => goods::COUNT + 1 }
+    match w { What::Good(g) => g as usize, What::Storm => goods::COUNT, What::Night => goods::COUNT + 1, What::Warning => goods::COUNT + 2 }
 }
 fn name(s: Sign) -> &'static str {
     match (s.what, s.above) {
         (What::Good(good), _) => good.name(),
         (What::Storm, true) => "Sturm naht",
         (What::Storm, false) => "kein Sturm",
+        (What::Warning, true) => "Inselwarnung",
+        (What::Warning, false) => "keine Warnung",
         (What::Night, true) => "Nacht",
         (What::Night, false) => "Tag",
     }
@@ -30,12 +33,15 @@ fn name(s: Sign) -> &'static str {
 /// A condition as it is punched, with the word before it.
 fn words(first: &str, s: Sign) -> String {
     match s.what {
-        What::Good(_) if s.above => say!("{} {} über {}", first, name(s), s.level),
-        What::Good(_) => say!("{} {} unter {}", first, name(s), s.level),
+        What::Good(_) if s.above => say!("{} {} über {}", first, name(s), s.level & !crate::rules::cards::SHUTTER),
+        What::Good(_) => say!("{} {} unter {}", first, name(s), s.level & !crate::rules::cards::SHUTTER),
         _ => say!("{} {}", first, name(s)),
     }
 }
 fn deed(c: &Card) -> String {
+    if c.shutter() {
+        return String::from(if c.on { "dann Beobachtung frei" } else { "dann Beobachtung sperren" });
+    }
     say!("dann {} {}", c.kind.spec().name, if c.on { "an" } else { "aus" })
 }
 
@@ -56,8 +62,8 @@ impl Draw<'_> {
         self.button(Area::new(x, y, 60.0 * k, high), act(Sign { above: !s.above, ..s }), false, side);
         x += 64.0 * k;
         if good {
-            let level = |d: i16| act(Sign { level: s.level.saturating_add_signed(d).min(2000), ..s });
-            self.stepper(Area::new(x, y, 104.0 * k, high), level(-10), level(10), &format!("{}", s.level));
+            let level = |d: i16| act(Sign { level: (s.level & !crate::rules::cards::SHUTTER).saturating_add_signed(d).min(2000) | (s.level & crate::rules::cards::SHUTTER), ..s });
+            self.stepper(Area::new(x, y, 104.0 * k, high), level(-10), level(10), &format!("{}", s.level & !crate::rules::cards::SHUTTER));
         }
     }
 
@@ -101,10 +107,18 @@ impl Draw<'_> {
             y += 32.0 * k;
         }
         self.text(Font::Text, a.x, y + 4.0 * k, GOLD, "Dann");
-        let kinds: Vec<Kind> = kinds::ALL.into_iter().filter(|m| m.carded() && (*m == c.kind || m.spec().needs.is_none_or(|t| w.knows(t)))).collect();
-        let at = kinds.iter().position(|m| *m == c.kind).unwrap_or(0);
-        let kind = |by: usize| Act::Draft(Card { kind: kinds[(at + by) % kinds.len()], ..c });
-        let x = self.stepper(Area::new(left, y, 240.0 * k, 26.0 * k), kind(kinds.len() - 1), kind(1), c.kind.spec().name);
+        let mut kinds: Vec<_> = kinds::ALL.into_iter().filter(|m| m.carded() && (*m == c.kind || m.spec().needs.is_none_or(|t| w.knows(t))))
+            .map(|m| (m, false)).collect();
+        if let Some(i) = kinds.iter().position(|m| m.0 == Kind::Observatory) {
+            kinds.insert(i+1, (Kind::Observatory, true));
+        }
+        let at = kinds.iter().position(|m| *m == (c.kind,c.shutter())).unwrap_or(0);
+        let kind = |by: usize| {
+            let (target, shutter) = kinds[(at+by)%kinds.len()];
+            Act::Draft(c.target(target,shutter))
+        };
+        let title = if c.shutter() { "Beobachtungsplan" } else { c.kind.spec().name };
+        let x = self.stepper(Area::new(left, y, 240.0 * k, 26.0 * k), kind(kinds.len() - 1), kind(1), title);
         self.button(Area::new(x, y, 60.0 * k, 26.0 * k), Act::Draft(Card { on: !c.on, ..c }), c.on, if c.on { "an" } else { "aus" });
 
         let cards = w.decks[d].cards.len();
@@ -159,9 +173,9 @@ impl Draw<'_> {
                     What::Good(good) => {
                         self.p.icon(good_icon(good), Area::new(x, r.y + (high - icon) / 2.0, icon, icon), 1.0);
                         x += icon + 1.0 * k;
-                        x += self.text(Font::Small, x, ty, dark, &format!("{}{}", if s.above { ">" } else { "<" }, s.level)) + 5.0 * k;
+                        x += self.text(Font::Small, x, ty, dark, &format!("{}{}", if s.above { ">" } else { "<" }, s.level & !crate::rules::cards::SHUTTER)) + 5.0 * k;
                     }
-                    _ => x += self.text(Font::Small, x, ty, dark, match (s.what, s.above) { (What::Storm, true) => "Sturm", (What::Storm, false) => "ruhig", (_, true) => "Nacht", _ => "Tag" }) + 5.0 * k,
+                    _ => x += self.text(Font::Small, x, ty, dark, match (s.what, s.above) { (What::Storm, true) => "Sturm", (What::Storm, false) => "ruhig", (What::Warning, true) => "Alarm", (What::Warning, false) => "klar", (_, true) => "Nacht", _ => "Tag" }) + 5.0 * k,
                 }
             }
             let x = body.x + body.w - icon - 28.0 * k;

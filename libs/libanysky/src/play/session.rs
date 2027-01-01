@@ -35,7 +35,22 @@ pub struct Report {
     pub earned: i64,
 }
 
+/// Transient mechanics run on the UI clock even while the simulation pauses.
+#[derive(Default)]
+pub struct Press {
+    pub(crate) projection: Option<crate::view::reader::Reader>,
+    pub(crate) hits: Vec<(usize,Area)>,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub grip: Option<f32>,
+    pub lens: Option<u8>,
+    pub focus: [f32; 2],
+    pub swing: f32,
+    pub turn: Option<(f32, i8, usize, u8)>,
+}
+
 pub struct Session {
+    pub press: Press,
     pub world: World,
     pub cam: Camera,
     pub painter: Painter,
@@ -43,6 +58,7 @@ pub struct Session {
     pub turn: u8,
     pub group: Option<usize>,
     pub window: Option<Window>,
+    pub naming_paper: bool,
     /// Which buildings the list shows, and from which row on.
     pub filter: usize,
     pub(super) row_at: usize,
@@ -164,11 +180,11 @@ impl Session {
         let mut cam = Camera::new();
         cam.size = size;
         Session {
-            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, filter: 0, row_at: 0, chosen: None, sought: None,
+            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, naming_paper: false, filter: 0, row_at: 0, chosen: None, sought: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, spelled: 0, tongue: Tongue::German,
-            page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
+            press: Press::default(), page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, heard_for: (None, false), rolled: true,
         }
     }
@@ -305,6 +321,12 @@ impl Session {
                     return;
                 }
                 if self.held.contains(&Button::Right) || self.held.contains(&Button::Middle) {
+                    if self.window == Some(Window::Paper) {
+                        self.press.yaw = (self.press.yaw + d[0]*0.004/self.scale).clamp(-0.52,0.72);
+                        self.press.pitch = (self.press.pitch + d[1]*0.003/self.scale).clamp(-0.32,0.32);
+                        self.turned += d[0].abs() + d[1].abs();
+                        return;
+                    }
                     self.cam.goal.1 -= d[0] * 0.006;
                     self.cam.goal.2 += d[1] * 0.005;
                     self.turned += d[0].abs() + d[1].abs();
@@ -334,12 +356,19 @@ impl Session {
                     self.back();
                 }
                 if button == Button::Left {
+                    if let Some(y) = self.press.grip.take() {
+                        if self.window == Some(Window::Paper) {
+                            self.act(Act::Page(if self.mouse[1] < y - 8.0*self.scale { -1 } else { 1 }));
+                            return;
+                        }
+                    }
                     if self.tool.is_none() && self.pulled.is_some() && self.turned < 6.0 {
                         self.choose();
                     }
                     self.pulled = None;
                 }
             }
+            Input::Wheel(d) if self.window == Some(Window::Paper) => self.act(Act::Page(if d > 0.0 { -1 } else { 1 })),
             Input::Wheel(d) if self.scrolls() => self.scroll(if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { -2 } else { 2 }),
             Input::Wheel(d) if !self.title => self.cam.goal.3 *= if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { 0.87 } else { 1.15 },
             Input::Wheel(_) => {}
@@ -412,6 +441,7 @@ impl Session {
                 'l' => self.act(Act::Open(Window::Lotse)),
                 'c' => self.act(Act::Open(Window::Cards(0))),
                 'b' => self.act(Act::Open(Window::Log)),
+                'n' => self.act(Act::Open(Window::Paper)),
                 '?' => self.act(Act::Open(Window::Help)),
                 '1'..='7' => self.act(Act::Group(c as usize - '1' as usize)),
                 _ => {}
@@ -435,8 +465,14 @@ impl Session {
 
     fn click(&mut self) {
         // The last one drawn lies on top.
-        if let Some((_, act)) = self.spots.iter().rev().find(|s| s.0.has(self.mouse)).copied() {
-            return self.act(act);
+        let local = self.press.projection.map(|r|r.local(self.mouse));
+        for (i, &(area, act)) in self.spots.iter().enumerate().rev() {
+            let hit = if let Some((point,(_,rect))) = local.zip(self.press.hits.iter().find(|(n,_)| *n == i)) {
+                rect.has(point)
+            } else {
+                area.has(self.mouse)
+            };
+            if hit { return self.act(act); }
         }
         if self.title {
             return;
@@ -654,6 +690,8 @@ impl Session {
             v.draw(&self.painter.letters, &mut plates, self.fade < 0.5);
         }
         self.painter.passage = self.voyage.as_ref().map(|v| v.passage(&self.world, self.clock));
+        self.press.projection = plates.reader;
+        self.press.hits = core::mem::take(&mut plates.paper_hits);
         self.spots = spots;
         let shown = self.title && self.window.is_none() && !self.bare;
         self.painter.sign_at = super::panels::sign_place(self.cam.size, self.scale).filter(|_| shown).map(|a| (a, self.clock));

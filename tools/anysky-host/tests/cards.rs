@@ -226,3 +226,25 @@ fn the_holes_are_the_real_code() {
         seen.push(rows(c));
     }
 }
+
+#[test]
+fn observatory_shutter_and_power_have_independent_verdicts() {
+    let mut w = town();
+    let n = (SIDE / 2 + 6, SIDE / 2 - 9);
+    rich(&mut w);
+    w.run(Command::Build { kind: Kind::Observatory, x: n.0, y: n.1, turn: 0 }).unwrap();
+    let power = card(good(Good::Brass, true, 10),Kind::Observatory,true);
+    let shutter = card(good(Good::Brass, true, 10),Kind::Observatory,false).target(Kind::Observatory,true);
+    punch(&mut w,LARGE,power).unwrap();
+    punch(&mut w,SMALL,shutter).unwrap();
+    pass(&mut w,20);
+    assert_eq!(w.observation_card(),Some(false));
+    assert!(w.all().find(|(_, b)| b.kind == Kind::Observatory).unwrap().1.on);
+    let bytes = save::write(&mut w);
+    let mut w = save::read(&bytes).unwrap();
+    assert!(w.decks[SMALL].cards[0].shutter());
+    assert_eq!(w.verdict(LARGE),vec![(Kind::Observatory,true)]);
+    assert_eq!(w.observation_card(),Some(false));
+    w.run(Command::DropCard { deck: SMALL as u8, n: 0 }).unwrap();
+    assert_eq!(w.observation_card(),None);
+}
