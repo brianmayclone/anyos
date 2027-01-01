@@ -27,6 +27,8 @@ mod cracks;
 mod debris;
 #[path = "../../apps/forger/src/render/tread.rs"]
 mod tread;
+#[path = "../../apps/forger/src/render/veil.rs"]
+mod veil;
 #[path = "../../apps/forger/src/render/waves.rs"]
 mod waves;
 #[path = "../../apps/forger/src/render/sheet.rs"]

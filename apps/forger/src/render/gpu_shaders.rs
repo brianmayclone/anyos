@@ -591,7 +591,19 @@ void main() {
 
 /// Turn the last line of the sky and water shaders into linear light.
 pub const SKY_END: &str = "gl_FragColor = vec4(sky, 1.0);";
-pub const SKY_LINEAR: &str =
+/// One height of the veil of light: a folded curtain, seen from below.
+macro_rules! veil {
+    ($high:literal, $color:literal) => {
+        concat!("        at = ray.xz / (ray.y + 0.12) * ", $high, ";
+        fold = at.y - 0.9 + sin(at.x * 0.9 + uCurtain.y * 3.0) * 0.55 + sin(at.x * 2.3 - uCurtain.y * 5.0) * 0.20;
+        other = at.y + 1.5 + sin(at.x * 0.7 - uCurtain.y * 2.0 + 1.7) * 0.7 + sin(at.x * 1.9 + uCurtain.y * 4.0) * 0.18;
+        rays = 0.62 + 0.38 * sin(at.x * 11.0 + sin(at.x * 4.3 + uCurtain.y * 7.0) * 2.0 + uCurtain.y * 9.0);
+        veil += ", $color, " * rays * (1.0 / (1.0 + fold * fold * thin) + 0.6 / (1.0 + other * other * thin * 0.75));
+")
+    };
+}
+
+pub const SKY_LINEAR: &str = concat!(
     "float night = clamp(1.0 - dot(uSkyHorizon, vec3(1.2)), 0.0, 1.0);
     vec3 field = ray * 85.0;
     vec3 spot = floor(field);
@@ -612,9 +624,19 @@ pub const SKY_LINEAR: &str =
     float trail = clamp(1.0 - (uFall.x - passed) * 1.7, 0.0, 1.0);
     float glint = trail * trail * clamp(1.0 - beside * (300.0 + 500.0 * (uFall.x - passed)), 0.0, 1.0) * step(passed, uFall.x) * step(0.0, passed) * step(0.001, uFall.y);
     dark += vec3(0.85, 0.93, 1.0) * (uFall.y * glint);
+    if (uCurtain.x > 0.0 && ray.y > 0.0) {
+        vec3 veil = vec3(0.0);
+        vec2 at;
+        float fold;
+        float other;
+        float rays;
+        // Far away the heights lie apart, there they have to flow together.
+        float thin = mix(3.0, 60.0, clamp(ray.y * 2.6 - 0.15, 0.0, 1.0));
+", veil!("1.00", "vec3(0.05, 0.60, 0.26)"), veil!("1.07", "vec3(0.05, 0.50, 0.28)"), veil!("1.15", "vec3(0.05, 0.36, 0.30)"), veil!("1.24", "vec3(0.10, 0.22, 0.34)"), veil!("1.34", "vec3(0.18, 0.11, 0.34)"), veil!("1.45", "vec3(0.20, 0.05, 0.26)"), "        dark += veil * (0.34 * uCurtain.x * clamp(ray.y * 5.0, 0.0, 1.0));
+    }
     cover *= edge;
     dark = dark * (1.0 - cover * 0.7) + vec3(2.6, 2.7, 2.5) * moon * (1.0 - cover * 0.6);
-    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0 - clamp(glint * 4.0, 0.0, 1.0));";
+    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0 - clamp(glint * 4.0, 0.0, 1.0));");
 pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";
 /// The haze of the land, or a far lake would stand out of it.
 pub const WATER_HAZE: &str = "clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);";

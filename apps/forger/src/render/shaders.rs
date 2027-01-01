@@ -149,6 +149,7 @@ uniform vec3 uFrontColor;
 uniform vec3 uFallFrom;
 uniform vec3 uFallTo;
 uniform vec2 uFall;
+uniform vec2 uCurtain;
 varying vec2 vPos;
 uniform vec3 uCamFwd;
 uniform vec3 uCamRight;

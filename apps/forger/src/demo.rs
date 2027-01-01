@@ -79,6 +79,7 @@ pub mod hands;
 pub mod samples;
 pub mod wade;
 pub mod tread;
+pub mod veil;
 pub mod treesnow;
 #[cfg(feature = "scenes")]
 pub mod home;

@@ -31,6 +31,8 @@ mod material;
 pub mod waves;
 #[path = "render/tread.rs"]
 pub mod tread;
+#[path = "render/veil.rs"]
+pub mod veil;
 #[path = "render/sheet.rs"]
 mod sheet;
 #[path = "render/tiles.rs"]
@@ -311,6 +313,8 @@ pub struct Renderer {
     pub molten: bool,
     /// Shooting stars cross the night.
     pub falls: bool,
+    /// How much of the light of `veil.rs` is seen.
+    pub veil: f32,
     /// Blocks the rivers stand above their usual level.
     rise: f32,
     sea: crate::world::sea::Sea,

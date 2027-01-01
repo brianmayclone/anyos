@@ -251,6 +251,7 @@ impl Renderer {
             cover: None,
             molten: false,
             falls: false,
+            veil: 0.0,
             rise: 0.0,
             sea: Default::default(),
             mask: false,

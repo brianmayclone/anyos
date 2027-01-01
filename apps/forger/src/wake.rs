@@ -7,6 +7,7 @@ use alloc::collections::BTreeMap;
 use crate::block;
 use crate::math::*;
 use crate::render::tread::Foot;
+use crate::render::veil::Night;
 use crate::render::waves::Body;
 use crate::session::Shown;
 use crate::state::GameState;
@@ -52,6 +53,15 @@ pub fn show(s: &mut GameState, others: &[Shown], now: u32) {
         let n = b.parts.len() as f32;
         all.push(((4, b.id), [sum[0] / n, low, sum[2] / n], sqrt(n).min(5.0) * 0.8, 2.0));
     }
+    let night = Night {
+        seed: world.seed,
+        season: s.sim.weather.season,
+        hour: crate::clock::hour(now),
+        cold: s.sim.weather.cold(),
+        cloud: s.sim.weather.cloud.max(s.sim.weather.fall),
+        lake: crate::render::veil::away(world.lines.cove().map(|c| c.pos), eye),
+    };
+    crate::render::veil::step(&mut s.renderer.veil, &night, dt);
     // On land they tread the grass down. Things that lie there do not.
     let feet: alloc::vec::Vec<Foot> = all.iter().filter(|a| a.0 .0 < 3).map(|a| (u64::from(a.0 .0) << 32 | u64::from(a.0 .1), a.1, a.2 * 0.5)).collect();
     s.renderer.treads.step(&feet, eye, dt);

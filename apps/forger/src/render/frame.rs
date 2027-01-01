@@ -246,6 +246,8 @@ impl Renderer {
             gl::uniform3f(loc("uFallFrom"), fall[0][0], fall[0][1], fall[0][2]);
             gl::uniform3f(loc("uFallTo"), fall[1][0], fall[1][1], fall[1][2]);
             gl::uniform2f(loc("uFall"), fall[2][0], fall[2][1]);
+            let [shown, time] = super::veil::light(self.veil, now);
+            gl::uniform2f(loc("uCurtain"), shown, time);
             gl::uniform1f(self.u_tan_half_fov, tan_half_fov);
             gl::uniform1f(self.u_aspect, aspect);
             let pos = self.a_sky_pos as u32;
