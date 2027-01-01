@@ -176,18 +176,40 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         let buffer = vk::Buffer::from_raw(3);
         let output = vk::ImageView::from_raw(2);
         let dpb = vk::ImageView::from_raw(1);
-        let valid = plan.with_decode_info(buffer, output, dpb, layers, |info| {
-            info.src_buffer_range == picture.packet.bytes.len() as u64
-                && info.dst_picture_resource.coded_extent == extent
-                && info.reference_slot_count == u32::from(*count)
-                && !info.p_setup_reference_slot.is_null()
-                && !info.p_next.is_null()
-        })?;
+        let session = vk::VideoSessionKHR::from_raw(4);
+        let parameters = vk::VideoSessionParametersKHR::from_raw(5);
+        let valid = plan.with_coding_scope(
+            session,
+            parameters,
+            buffer,
+            output,
+            dpb,
+            layers,
+            |begin, info| {
+                begin.video_session == session
+                    && begin.video_session_parameters == parameters
+                    && begin.reference_slot_count == u32::from(*count) + 1
+                    && !begin.p_reference_slots.is_null()
+                    && info.src_buffer_range == picture.packet.bytes.len() as u64
+                    && info.dst_picture_resource.coded_extent == extent
+                    && info.reference_slot_count == u32::from(*count)
+                    && !info.p_setup_reference_slot.is_null()
+                    && !info.p_next.is_null()
+            },
+        )?;
         if !valid {
             return Err("HEVC Vulkan decode description mismatch");
         }
         let seek_plan = seek_order.plan(&after_seek, tag, |t| seek_tags.push(t))?;
-        let described = seek_plan.with_decode_info(buffer, output, dpb, layers, |_| ());
+        let described = seek_plan.with_coding_scope(
+            session,
+            parameters,
+            buffer,
+            output,
+            dpb,
+            layers,
+            |_, _| (),
+        );
         if described.is_ok() == after_seek.suppress_rasl {
             return Err("HEVC unexpected decode after seek");
         }
@@ -205,7 +227,7 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     );
     println!("VIDEO slot model {} pictures={} decoded=0", name, tag);
     println!(
-        "VIDEO command model {} pictures={} skipped={} decoded=0",
+        "VIDEO command model {} pictures={} skipped={} scope=checked decoded=0",
         name, tag, suppressed
     );
     full_order.finish(|t| full_tags.push(t));

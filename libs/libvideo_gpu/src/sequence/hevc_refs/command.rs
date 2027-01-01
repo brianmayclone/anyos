@@ -36,6 +36,56 @@ impl HevcReferences {
         layers: u32,
         record: impl FnOnce(&vk::VideoDecodeInfoKHR<'_>) -> T,
     ) -> Result<T> {
+        self.with_records(input, output, dpb, layers, |info, _, _| record(info))
+    }
+
+    /// Build matching begin and decode descriptions for one coding scope.
+    /// The caller must have completed prior decodes and preserved all active
+    /// pictures. Initialize a new session before its first decode only.
+    /// Pointers in both descriptions expire when the callback returns.
+    pub fn with_coding_scope<T>(
+        &self,
+        session: vk::VideoSessionKHR,
+        parameters: vk::VideoSessionParametersKHR,
+        input: vk::Buffer,
+        output: vk::ImageView,
+        dpb: vk::ImageView,
+        layers: u32,
+        record: impl FnOnce(&vk::VideoBeginCodingInfoKHR<'_>, &vk::VideoDecodeInfoKHR<'_>) -> T,
+    ) -> Result<T> {
+        if session == vk::VideoSessionKHR::null()
+            || parameters == vk::VideoSessionParametersKHR::null()
+        {
+            return Err("missing HEVC session or parameters");
+        }
+        self.with_records(input, output, dpb, layers, |info, setup, active| {
+            // with_slots bounds the combined list to 16. The reconstruction
+            // layer enters the scope unassociated, even when reusing a layer.
+            // Only the decode operation specifies its new slot and POC.
+            let mut bound = [vk::VideoReferenceSlotInfoKHR::default(); 16];
+            bound[0].slot_index = -1;
+            bound[0].p_picture_resource = setup.p_picture_resource;
+            bound[1..1 + active.len()].copy_from_slice(active);
+            let begin = vk::VideoBeginCodingInfoKHR::default()
+                .video_session(session)
+                .video_session_parameters(parameters)
+                .reference_slots(&bound[..1 + active.len()]);
+            record(&begin, info)
+        })
+    }
+
+    fn with_records<T>(
+        &self,
+        input: vk::Buffer,
+        output: vk::ImageView,
+        dpb: vk::ImageView,
+        layers: u32,
+        record: impl FnOnce(
+            &vk::VideoDecodeInfoKHR<'_>,
+            &vk::VideoReferenceSlotInfoKHR<'_>,
+            &[vk::VideoReferenceSlotInfoKHR<'_>],
+        ) -> T,
+    ) -> Result<T> {
         let cmd = self
             .command
             .as_ref()
@@ -81,7 +131,7 @@ impl HevcReferences {
             if !active.is_empty() {
                 info = info.reference_slots(active);
             }
-            record(&info)
+            record(&info, setup, active)
         })
     }
 }

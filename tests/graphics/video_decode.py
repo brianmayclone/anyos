@@ -69,7 +69,7 @@ def run(args, work):
         order = f"VIDEO order {name} continuous=13 seek=5 eos=10 decoded=0".encode("ascii")
         check(any(line.endswith(order) for line in inventory.splitlines()),
               f"Missing open GOP presentation order check for {name}")
-        command = f"VIDEO command model {name} pictures=13 skipped=3 decoded=0".encode("ascii")
+        command = f"VIDEO command model {name} pictures=13 skipped=3 scope=checked decoded=0".encode("ascii")
         check(command in inventory, f"Missing HEVC command model for {name}")
         binding = f"VIDEO slot model {name} pictures=13 decoded=0".encode("ascii")
         check(binding in inventory, f"Missing Vulkan slot model for {name}")

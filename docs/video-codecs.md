@@ -328,6 +328,12 @@ Der Gast verwendet eine simulierte Bildansicht ohne Treiberaufruf.
 Vulkan-Dekodierbeschreibung samt Parametersatznummern, Bildreihenfolge,
 kurzfristigen Referenzen und aufgefüllter Eingabelänge auf. Das Paket
 beginnt bei Pufferposition null. Die Ausgabe braucht ein eigenes Bild.
+`with_coding_scope` erzeugt dazu die passende Beschreibung für
+[`vkCmdBeginVideoCodingKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdBeginVideoCodingKHR.html).
+Aktive Referenzen behalten ihre Platznummern. Die Ebene für die
+Rekonstruktion beginnt ohne Zuordnung (Platz −1). Erst der Dekodierauftrag
+legt ihren Zielplatz fest. Der Aufrufer muss die vorangegangene Dekodierung
+abgeschlossen haben und die benötigten Bilder erhalten.
 Der Gast prüft die Beschreibungen vor und nach einem Sprung mit simulierten
 Handles. Er sendet keine Befehle an eine Karte. Die Synchronisation und
 Ausgabe mehrerer GPU-Bilder fehlen weiterhin.

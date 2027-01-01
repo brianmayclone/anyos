@@ -158,3 +158,71 @@ fn rejects_missing_input_or_views_and_coincident_output() {
         assert!(result.is_err());
     }
 }
+
+fn check_scope(refs: &HevcReferences, layer: i32, active: &[(i32, i32)]) {
+    let count = refs
+        .with_coding_scope(
+            vk::VideoSessionKHR::from_raw(71),
+            vk::VideoSessionParametersKHR::from_raw(82),
+            vk::Buffer::from_raw(10),
+            vk::ImageView::from_raw(11),
+            vk::ImageView::from_raw(12),
+            3,
+            |begin, decode| {
+                assert!(begin.s_type == vk::StructureType::VIDEO_BEGIN_CODING_INFO_KHR);
+                assert_eq!(begin.video_session.as_raw(), 71);
+                assert_eq!(begin.video_session_parameters.as_raw(), 82);
+                assert_eq!(begin.reference_slot_count as usize, 1 + active.len());
+                assert_eq!(decode.reference_slot_count as usize, active.len());
+                assert!(!begin.p_reference_slots.is_null());
+                // SAFETY: compare the two sets of bindings while both chains live.
+                unsafe {
+                    let setup = decode.p_setup_reference_slot.as_ref().unwrap();
+                    check_slot(setup, layer, refs.poc, refs.setup.is_none());
+                    let first = &*begin.p_reference_slots;
+                    assert_eq!(first.slot_index, -1);
+                    assert!(first.p_next.is_null());
+                    assert!(first.p_picture_resource == setup.p_picture_resource);
+                    for (i, &(slot, poc)) in active.iter().enumerate() {
+                        assert!(!decode.p_reference_slots.is_null());
+                        let bound = &*begin.p_reference_slots.add(i + 1);
+                        let used = &*decode.p_reference_slots.add(i);
+                        check_slot(used, slot, poc, false);
+                        assert_eq!(bound.slot_index, used.slot_index);
+                        assert!(bound.p_picture_resource == used.p_picture_resource);
+                    }
+                }
+                begin.reference_slot_count
+            },
+        )
+        .unwrap();
+    assert_eq!(count as usize, 1 + active.len());
+}
+
+#[test]
+fn coding_scope_binds_reconstruction_then_active_pictures_in_decode_order() {
+    let (dpb, idr) = plan(Dpb::default(), 0, 20, "");
+    check_scope(&idr, 0, &[]);
+    let (dpb, _) = plan(dpb, 2, 21, "001010100");
+    let (_, rasl) = plan(dpb, 1, 8, "00100101111");
+    check_scope(&rasl, 2, &[(0, 0), (1, 2)]);
+    let (_, next) = plan(dpb, 3, 1, "0010111");
+    check_scope(&next, 0, &[(1, 2)]);
+}
+
+#[test]
+fn coding_scope_rejects_missing_session_or_parameters() {
+    let (_, idr) = plan(Dpb::default(), 0, 20, "");
+    for (session, parameters) in [(0, 82), (71, 0)] {
+        let result = idr.with_coding_scope(
+            vk::VideoSessionKHR::from_raw(session),
+            vk::VideoSessionParametersKHR::from_raw(parameters),
+            vk::Buffer::from_raw(10),
+            vk::ImageView::from_raw(11),
+            vk::ImageView::from_raw(12),
+            3,
+            |_, _| -> () { panic!("invalid session reached callback") },
+        );
+        assert!(result.is_err());
+    }
+}
