@@ -2383,7 +2383,8 @@ fn package_or_local(pd: u64, app: &str, name: &str) -> String {
 #[cfg(target_arch = "x86_64")]
 fn beside_program(app: &str, name: &str, system: &str) -> Option<String> {
     let local = alloc::format!("{app}/{name}");
-    (!app.is_empty() && crate::fs::vfs::stat(&local).is_ok() && crate::task::loader::foreign_library(system))
+    (!app.is_empty() && crate::fs::vfs::stat(&local).is_ok()
+        && (crate::task::loader::brought_along(name) || crate::task::loader::foreign_library(system)))
         .then_some(local)
 }
 

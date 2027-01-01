@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A program brings its own dbghelp.dll along. Loaded while the program runs, it
 // wins over the library of the system, by both spellings of its name.
-// Built by build-pe-own-dbghelp.sh for 32 bit, status 0 is success. The 64-bit
-// loader always prefers the system directory (loader_lock.h) and gives 2.
+// IMPORTS: the program imports it, so it is there from the start.
+// Built by build-pe-own-dbghelp.sh for 32 and 64 bit, status 0 is success.
 typedef unsigned U;
 typedef unsigned short W;
 typedef void *P;
@@ -20,7 +20,13 @@ P API LoadLibraryExW(const W *, P, U);
 P API GetModuleHandleW(const W *);
 P API GetProcAddress(P, const char *);
 __declspec(noreturn) void API ExitProcess(U);
+#ifdef IMPORTS
+__declspec(dllimport) int __stdcall OwnHelp(void);
+#endif
 void mainCRTStartup(void) {
+#ifdef IMPORTS
+    if (OwnHelp() != 42) ExitProcess(6);
+#endif
     P help = LoadLibraryW(L"DbgHelp.dll");
     if (!help) ExitProcess(1);
     int(__stdcall *own)(void) = (void *)GetProcAddress(help, "OwnHelp");
