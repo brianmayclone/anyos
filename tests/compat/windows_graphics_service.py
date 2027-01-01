@@ -48,7 +48,7 @@ def main():
     parser.add_argument("--macos", type=Path, metavar="DIR", help="with --as-card and an image with MXE: folder with the "
                         "program tests/mxe/metal.m and test.metallib of tests/mxe/metal/library.py, and with an "
                         "mxe-host for an image built without ANYOS_MXE_OPENGL")
-    parser.add_argument("--android", type=Path, metavar="APK", help="with --as-card or --broken and an image with AXE: "
+    parser.add_argument("--android", type=Path, metavar="APK", help="on an image with AXE, defaults to a processor driver: "
                         "tests/graphics/vulkan_probe/build-android.sh")
     parser.add_argument("--android-venus", type=Path, help="replace vulkan.venus.so in the Android test overlay")
     parser.add_argument("--as-card", type=Path, metavar="DLL",
@@ -62,8 +62,6 @@ def main():
     args = parser.parse_args()
     if args.as_card and args.broken:
         parser.error("--as-card and --broken select different drivers")
-    if args.android and not (args.as_card or args.broken):
-        parser.error("--android requires --as-card or --broken")
     if args.android_venus and not args.android:
         parser.error("--android-venus needs --android")
     if not (args.native and args.linux) and (not args.android or args.native or args.linux or
@@ -159,13 +157,13 @@ def main():
                 guest.enter("axe play")
                 output = guest.wait(rb"AXE_WINDOW_CLOSED -?\d+\s", 120)
                 (args.output / "android.log").write_bytes(output)
-                renderer, device = axe_graphics.verify(output, broken=args.broken, spawned=workers(guest) - before)
+                renderer, device = axe_graphics.verify(output, local=not args.as_card, spawned=workers(guest) - before)
     log = (args.output / "verify.log").read_bytes()
     check(b"Graphics service: starts with the Windows driver" in log, "the service for Windows was not started")
     check((b"the Windows driver does not work" in log) == args.broken, "wrong service in use")
     check(args.broken or b"graphics service: no worker" in log, "a program of somebody else became a worker")
     if args.android:
-        axe_graphics.verify_startup(log, broken=args.broken)
+        axe_graphics.verify_startup(log, broken=args.broken, cpu=not (args.as_card or args.broken))
         print("PASS Android GLES on", renderer, "and Vulkan on", device)
     for name, output in results:
         (args.output / f"{name.replace(' ', '-')}.log").write_bytes(output)

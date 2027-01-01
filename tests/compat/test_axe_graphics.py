@@ -25,47 +25,62 @@ class AndroidGraphics(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verify_startup(bad, broken=True)
 
+    def test_working_cpu_service(self):
+        started = b"Graphics service: starts with the Windows driver C:\\anyos-test\\driver.json\n"
+        device = b"graphics service: llvmpipe (LLVM) is ready (queue family 0)\n"
+        ready = b"Graphics service: Vulkan is ready\n"
+        app = b"AXE Vulkan driver lavapipe\n"
+        verify_startup(started + device + ready + app, broken=False, cpu=True)
+        for bad in (device + app, ready + app, ready + device + app, device + app + ready,
+                    device + b"the Windows driver does not work\n" + ready + app):
+            with self.assertRaises(RuntimeError):
+                verify_startup(started + bad, broken=False, cpu=True)
+
+        # A CPU wrapped by Venus still took the indirect path.
+        with self.assertRaises(RuntimeError):
+            verify(log().replace(b"type 2", b"type 4"), local=True, spawned=2)
+
     def test_service(self):
-        verify(log(), broken=False, spawned=2)
+        verify(log(), local=False, spawned=2)
 
     def test_angle_sanitizes_device_name(self):
         raw = log(device=b"Virtio-GPU Venus (llvmpipe (LLVM 19.1.7, 256 bits))")
         cleaned = raw.replace(b"19.1.7,", b"19.1.7", 1)
-        verify(cleaned, broken=False, spawned=2)
+        verify(cleaned, local=False, spawned=2)
         for bad in (cleaned.replace(b"19.1.7", b"18.1.7", 1), cleaned.replace(b"type 2", b"type 4")):
             with self.assertRaises(RuntimeError):
-                verify(bad, broken=False, spawned=2)
+                verify(bad, local=False, spawned=2)
 
     def test_local(self):
         raw = log(b"lavapipe", b"llvmpipe (LLVM 19.1.7, 256 bits)")
-        verify(raw.replace(b"19.1.7,", b"19.1.7", 1), broken=True, spawned=0)
+        verify(raw.replace(b"19.1.7,", b"19.1.7", 1), local=True, spawned=0)
 
     def test_device_and_rounds(self):
         for bad in (log(b"lavapipe", b"unrelated"), log(b"lavapipe", b"llvmpipe").replace(b"type 4", b"type 2")):
             with self.assertRaises(RuntimeError):
-                verify(bad, broken=True, spawned=0)
+                verify(bad, local=True, spawned=0)
         for bad in (log().replace(b"llvmpipe", b"other", 1), log().replace(b"20 rounds", b"1 rounds")):
             with self.assertRaises(RuntimeError):
-                verify(bad, broken=False, spawned=2)
+                verify(bad, local=False, spawned=2)
 
     def test_worker_mismatch(self):
         with self.assertRaises(RuntimeError):
-            verify(log(), broken=False, spawned=0)
+            verify(log(), local=False, spawned=0)
         with self.assertRaises(RuntimeError):
-            verify(log(b"lavapipe", b"llvmpipe"), broken=True, spawned=1)
+            verify(log(b"lavapipe", b"llvmpipe"), local=True, spawned=1)
 
     def test_both_renderers(self):
         for source in (log().replace(b"Venus", b"other", 1),
                        log().replace(b"Venus (llvmpipe)\" Vulkan", b'wrong" Vulkan'),
                        log().replace(b"ANGLE", b"other"), log(b"lavapipe")):
             with self.subTest(source=source), self.assertRaises(RuntimeError):
-                verify(source, broken=False, spawned=2)
+                verify(source, local=False, spawned=2)
 
     def test_incomplete_or_failed_run(self):
         for marker in (b"GLES PASS", b"PROBE PASS", b"AXE_WINDOW_CLOSED 0"):
             for bad in (b"", b"FAIL", marker + b"\n" + marker):
                 with self.subTest(marker=marker, bad=bad), self.assertRaises(RuntimeError):
-                    verify(log().replace(marker, bad), broken=False, spawned=1)
+                    verify(log().replace(marker, bad), local=False, spawned=1)
         for end in (b"01\n", b"1\n", b"0"):
             with self.assertRaises(RuntimeError):
-                verify(log().split(b"CLOSED ")[0] + b"CLOSED " + end, broken=False, spawned=1)
+                verify(log().split(b"CLOSED ")[0] + b"CLOSED " + end, local=False, spawned=1)

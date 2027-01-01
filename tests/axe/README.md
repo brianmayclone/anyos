@@ -706,13 +706,18 @@ The guest unpacks Android by playing Orbit. It replaces Orbit and, optionally,
 the driver shipped with the image. Repeat in a fresh output directory with
 `--broken` in place of `--as-card "$MODEL_DLL"` to test failure at startup.
 
+For a third run, omit both `--as-card` and `--broken`. This leaves a working
+Windows CPU driver in the service. Check that the service loads llvmpipe
+and that Android uses local Lavapipe without taking a worker. This case
+requires a graphics service that distinguishes CPU drivers from cards.
+
 Check `android.log` and `verify.log`. ANGLE draws four quadrants into a 16 × 8
 EGL pbuffer. The app compares all RGBA pixels before doing 20 compute and
 triangle passes through the Vulkan loader. Both APIs must report the same
-device. The working model must use Venus and start more service workers.
+device. The card model must use Venus and start more service workers.
 With the broken driver the app must use local Lavapipe without starting
-more Windows workers. Both runs must close the window with status zero.
-Neither case tests hot removal or measures hardware performance.
+more Windows workers. All three runs must close the window with status zero.
+These tests do not cover hot removal or measure hardware performance.
 
 ## Many threads with Vulkan
 
