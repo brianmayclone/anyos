@@ -1,5 +1,5 @@
 //! Host regression for the Android unpacker. Requires xz in PATH.
-//! rustc --edition 2021 -O --test tests/axe/xz.rs -o /tmp/axe-xz && /tmp/axe-xz
+//! rustc --edition 2021 -O --test tests/axe/xz.rs -o build/axe-xz && build/axe-xz
 extern crate alloc;
 
 #[path = "../../libs/libzip/src/crc32.rs"]
