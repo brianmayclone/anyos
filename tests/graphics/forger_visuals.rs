@@ -1906,6 +1906,9 @@ fn fine_trees_keep_their_cells_and_distant_shape() {
             assert!(fine != old && fine == near(false));
             if id == block::LEAVES && cut == 0 {
                 oak_forks(&fine);
+                // The e6361fd3fa reference chunk has 6,798 vertices with
+                // all foliage batches. Limit this fixture to 2.5 times that.
+                assert!(fine.len() / N <= 6798 * 5 / 2);
             }
             // The distant spruce follows the fine silhouette with solid
             // folds. The oak keeps its old distant crown. With no cards
@@ -1952,7 +1955,7 @@ fn fine_trees_keep_their_cells_and_distant_shape() {
             }
             assert_eq!(middle * 2, cards);
             assert!(cards > 0 && cards % 12 == 0, "{id} cut={cut} corners={cards}");
-            println!("tree {id} cut={cut} bent={} east={:.3}", cards / 12, spread[cut]);
+            println!("tree {id} cut={cut} vertices={} bent={} east={:.3}", fine.len() / N, cards / 12, spread[cut]);
         }
         assert!(spread[0] > 1.5 && spread[1] < spread[0] - 0.25, "{id}: {spread:?}");
     }
@@ -2047,9 +2050,11 @@ fn fine_trees_keep_their_cells_and_distant_shape() {
             |tile| tile.at(p[0] - x as f32, p[2] - z as f32),
         );
         let dy = p[1] - y;
-        for (i, along) in [0.84, 1.0].into_iter().enumerate() {
+        for (i, along) in [0.78, 1.0].into_iter().enumerate() {
             if (p[4] - (v + (t - v) * along)).abs() < 0.00001 {
-                let range = if i == 0 { 0.02..0.15 } else { -0.12..0.0 };
+                let range = if i == 0 { 0.05..0.10 } else { -0.081..-0.079 };
+                let radius = (p[0] - 8.5).hypot(p[2] - 8.5);
+                assert!(radius < 1.13, "root beyond its bank at {p:?}");
                 assert!(range.contains(&dy), "along={along} above grass={dy} at {p:?}");
                 seen[i][usize::from(y > 3.75)] = true;
             }

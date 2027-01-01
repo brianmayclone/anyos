@@ -8,7 +8,7 @@ use crate::relief::Slope;
 use core::f32::consts::TAU;
 
 const SIDES: usize = 12;
-const ROOT_ROWS: usize = 7;
+const ROOT_ROWS: usize = 6;
 type Ring = [V3; SIDES];
 /// Rings to a block.
 const RINGS: i32 = 2;
@@ -62,8 +62,9 @@ impl Bole {
         let mid = self.middle(y);
         let radius = self.radius(y);
         let phase = unit(self.seed, 4) * TAU;
-        let spread = if self.spruce { 0.42 } else { 0.56 };
-        let flare = 1.0 / (1.0 + 5.0 * over * over);
+        let spread = if self.spruce { 0.32 } else { 0.36 };
+        let shoulder = if self.spruce { 0.19 } else { 0.34 };
+        let flare = 1.0 / (1.0 + 3.8 * over * over);
         core::array::from_fn(|i| {
             let angle = phase + i as f32 * TAU / SIDES as f32;
             let (s, c) = sin_cos(angle);
@@ -71,7 +72,7 @@ impl Bole {
             let reach = 0.84 + 0.16 * sin_cos(angle + unit(self.seed, 12) * TAU).0;
             let knots = sin_cos(angle * 2.0 + over * 1.9).0 * 0.045
                 + sin_cos(angle * 3.0 - over * 2.7).0 * 0.03;
-            let r = radius * (1.0 + knots + flare * (0.13 + spread * rib * rib * reach));
+            let r = radius * (1.0 + knots + flare * (shoulder + spread * rib * rib * reach));
             // Keep the basal flare inside the trunk cell beside a cut.
             let shift = (mid[0] - self.foot[0]).abs().max((mid[2] - self.foot[2]).abs());
             let r = if meadow || level > 1 { r } else { r.min(0.49 - shift) };
@@ -156,32 +157,31 @@ impl Bole {
     /// are buried in the stem, both skirts and the last section in the turf.
     fn roots(&self, out: &mut Vec<f32>, tiles: &[Option<Slope>; 9], uv: (f32, f32, f32, f32)) {
         let (u, v, s, t) = uv;
-        let count = 5 + (self.seed % 3) as i32;
+        let count = 2 + ((self.seed >> 4) & 1) as i32;
         let size = (self.radius(self.foot[1]) / 0.32).clamp(0.50, 1.0);
         for i in 0..count {
             let seed = hash(self.seed as i32, i, 321);
             let shape = hash(i, self.seed as i32, 512);
             // Shift the starts within their sectors. The larger roots run
             // farther before disappearing and carry a broader shoulder.
-            let spoke = i as f32 + 0.56 * (unit(shape, 0) - 0.5);
+            let spoke = i as f32 + 0.28 * (unit(shape, 0) - 0.5);
             let (dz, dx) = sin_cos((unit(self.seed, 4) + spoke / count as f32) * TAU);
             let weight = 0.6 * unit(seed, 0) + 0.4 * (i % 2) as f32;
-            let reach = (0.78 + 0.65 * weight) * size * if self.spruce { 0.65 } else { 1.0 };
+            let reach = (0.78 + 0.32 * weight) * size;
             let turn = (unit(seed, 8) - 0.5) * 0.36 * reach;
             let curl = (unit(shape, 8) - 0.5) * 0.19 * reach;
-            let width = (0.14 + 0.06 * weight + 0.04 * unit(seed, 16)) * size;
-            let rise = (0.28 + 0.08 * weight + 0.09 * unit(seed, 24)) * size;
+            let width = (0.28 + 0.06 * weight + 0.04 * unit(seed, 16)) * size;
+            let rise = (0.33 + 0.07 * weight + 0.06 * unit(seed, 24)) * size;
             let twist = (unit(shape, 16) - 0.5) * 0.32;
             // Distance, half-width and height. The last exposed crest and
             // the buried tip are also sampled by the sloping bank test.
             let sections = [
-                (0.05, 0.39, 1.00),
-                (0.24, 0.94, 0.84),
-                (0.40, 1.00, 0.59),
-                (0.56, 0.78, 0.42),
-                (0.70, 0.62, 0.29),
-                (0.84, 0.39, 0.18),
-                (1.00, 0.16, 0.00),
+                (0.04, 0.36, 1.00),
+                (0.30, 0.95, 0.82),
+                (0.49, 1.00, 0.61),
+                (0.65, 0.91, 0.42),
+                (0.78, 0.78, 0.25),
+                (1.00, 0.60, 0.00),
             ];
             let mut rows = sections.map(|(along, wide, high)| {
                 let centre = add(self.foot, scale([dx, 0.0, dz], along * reach));
@@ -189,9 +189,11 @@ impl Bole {
                 // Parallel sections never fold back along the root.
                 let arc = 4.0 * along * (1.0 - along);
                 let bend = turn * along * along + curl * arc * (2.0 * along - 1.0);
-                [(-1., 0.), (-0.70, 0.68), (0., 1.), (0.70, 0.68), (1., 0.)].map(|(side, arch)| {
+                // The broad shoulder dives underground before it narrows.
+                let crown = if high == 0.0 { 0.02 } else { rise * high + 0.08 };
+                [(-1., 0.), (-0.68, 0.76), (0., 1.), (0.68, 0.76), (1., 0.)].map(|(side, arch)| {
                     let offset = bend + (side + twist * arch * arc) * wide * width;
-                    add(centre, [-dz * offset, (rise * high + 0.08) * arch - 0.10, dx * offset])
+                    add(centre, [-dz * offset, crown * arch - 0.10, dx * offset])
                 })
             });
             if self.anchor(tiles, &mut rows).is_none() {
@@ -218,13 +220,15 @@ impl Bole {
 
     pub fn build(&self, out: &mut Vec<f32>, deep: f32, world: &World) {
         let (u0, v0, u1, v1) = textures::block_uv(if self.spruce { textures::PINE_BARK } else { block::WOOD_LOG });
-        let tiles = self.soil(world);
-        let meadow = tiles.iter().all(|t| t.is_some_and(|s| s.corners == [self.foot[1]; 4]));
-        let [x, y, z] = cell(self.foot);
-        // Keep only the flared trunk above a blanket of snow.
-        let buried = self.spruce && world.get_block(x, y - 1, z) == block::SNOW;
-        if !buried && self.height >= 3.0 && tiles[4].is_some() {
-            self.roots(out, &tiles, (u0, v0, u1, v1));
+        // A spruce has a short flared collar, even on snow. Only an
+        // established oak needs the wider bank of soil for exposed roots.
+        let mut meadow = false;
+        if !self.spruce && self.height >= 3.0 {
+            let tiles = self.soil(world);
+            meadow = tiles.iter().all(|t| t.is_some_and(|s| s.corners == [self.foot[1]; 4]));
+            if tiles[4].is_some() {
+                self.roots(out, &tiles, (u0, v0, u1, v1));
+            }
         }
         let low = -(deep * RINGS as f32) as i32;
         let high = if self.spruce {
@@ -316,10 +320,19 @@ fn spreading_roots_stop_at_cuts_and_buildings() {
     tree.roots(&mut ridges, &tree.soil(&world), textures::block_uv(block::WOOD_LOG));
     let stride = (ROOT_ROWS - 1) * 4 * 6 * super::FLOATS_PER_VERTEX;
     assert_eq!(ridges.len() % stride, 0);
-    assert!((5..=7).contains(&(ridges.len() / stride)));
+    assert!((2..=3).contains(&(ridges.len() / stride)));
     let mut shortest = f32::MAX;
     let mut longest = 0.0f32;
     for root in ridges.chunks_exact(stride) {
+        let last = &root[stride - 4 * 6 * super::FLOATS_PER_VERTEX..];
+        let mut ends = Vec::new();
+        for (i, v) in last.chunks_exact(super::FLOATS_PER_VERTEX).enumerate() {
+            if matches!(i % 6, 2 | 3 | 5) {
+                assert!(v[1] < 3.93);
+                ends.push([v[0], v[1], v[2]]);
+            }
+        }
+        assert!(ends.iter().any(|&a| ends.iter().any(|&b| length(sub(a, b)) > 0.30)));
         let mut reach = 0.0f32;
         for v in root.chunks_exact(super::FLOATS_PER_VERTEX) {
             assert!(v[1] < 4.45);
@@ -375,7 +388,7 @@ fn the_oak_forks_on_a_full_ring() {
 }
 
 #[test]
-fn snow_covers_the_spreading_roots_of_a_spruce() {
+fn the_spruce_stops_at_its_collar_on_snow_and_grass() {
     let mut scene = World::new(0);
     let mut chunk = crate::world::Chunk::new();
     for x in 6..=10 {
@@ -387,7 +400,18 @@ fn snow_covers_the_spreading_roots_of_a_spruce() {
     chunk.survey();
     scene.chunks.insert((0, 0), chunk);
     let mut mesh = Vec::new();
-    Bole::new([8, 4, 8], 10, true).build(&mut mesh, 1.0, &scene);
+    let tree = Bole::new([8, 4, 8], 10, true);
+    tree.build(&mut mesh, 1.0, &scene);
+    let chunk = scene.chunks.get_mut(&(0, 0)).unwrap();
+    for x in 6..=10 {
+        for z in 6..=10 {
+            chunk.set(x, 3, z, block::GRASS);
+        }
+    }
+    chunk.survey();
+    let mut grass = Vec::new();
+    tree.build(&mut grass, 1.0, &scene);
+    assert!(!mesh.is_empty() && mesh == grass);
     let mut width = 0.0f32;
     for p in mesh.chunks_exact(super::FLOATS_PER_VERTEX) {
         if (4.0..4.5).contains(&p[1]) {

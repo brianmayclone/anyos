@@ -46,7 +46,7 @@ pub(super) fn arm(out: &mut Vec<f32>, path: [V3; 4], radius: f32) {
 
 /// Test the three sections independently, including their bark. In particular
 /// the first elbow lies below the leaf cells checked by the crown ray.
-pub(super) fn clear(world: &super::World, path: [V3; 4], radius: f32) -> bool {
+pub(super) fn clear<const N: usize>(world: &super::World, path: [V3; N], radius: f32) -> bool {
     for (j, section) in path.windows(2).enumerate() {
         let r = radius * TAPER[j];
         let axis = |k: usize| {
@@ -58,8 +58,9 @@ pub(super) fn clear(world: &super::World, path: [V3; 4], radius: f32) -> bool {
             for z in axis(2) {
                 for y in axis(1) {
                     let id = world.get_block(x, y, z);
-                    if !block::is_leaves(id) && id != block::AIR
-                        && !(id == block::WOOD_LOG && !world.modifications.contains_key(&(x, y, z))) {
+                    // An edited gap below the canopy is a pruning cut.
+                    if !block::is_leaves(id) && (!matches!(id, block::AIR | block::WOOD_LOG)
+                        || world.modifications.contains_key(&(x, y, z))) {
                         return false;
                     }
                 }
@@ -75,6 +76,10 @@ fn lower_elbow_avoids_the_wall_below_the_leaves() {
     scene.chunks.insert((0, 0), crate::world::Chunk::new());
     let path = [[8.5, 6.8, 8.5], [9.25, 7.3, 8.5], [9.8, 8.9, 8.5], [10.1, 10.2, 8.5]];
     assert!(clear(&scene, path, 0.14));
+    scene.set_block(9, 7, 8, block::LEAVES);
+    assert!(clear(&scene, path, 0.14));
+    scene.set_block(9, 7, 8, block::AIR);
+    assert!(!clear(&scene, path, 0.14));
     scene.set_block(9, 7, 8, block::STONE);
     assert!(!clear(&scene, path, 0.14));
     scene.set_block(9, 7, 8, block::WOOD_LOG);

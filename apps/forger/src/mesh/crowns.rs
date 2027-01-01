@@ -100,6 +100,7 @@ impl Oak<'_> {
                 super::limbs::arm(out, path, girth);
                 path
             };
+            self.understory(out, sprays, path, heart, angle, key, main, &reach);
             let fans = if main { 6 } else { (count + arm) / arms };
             for fan in 0..fans {
                 let i = arm * 8 + fan;
@@ -147,6 +148,48 @@ impl Oak<'_> {
                 if self.bloom && i % 2 == 0 {
                     foliage::bloom(out, add(end, scale(outward, 0.55)), outward, own, false);
                 }
+            }
+        }
+    }
+
+    /// Short lateral shoots fill the hollow below the sunlit outer fans.
+    /// They start on the actual elbows, so a missing arm takes its leaves
+    /// with it. Unlike the upper fans they can grow in air below the canopy.
+    #[allow(clippy::too_many_arguments)]
+    fn understory(&self, out: &mut Vec<f32>, sprays: &mut foliage::Sprays, path: [V3; 4],
+                  heart: V3, angle: f32, key: u32, main: bool, reach: &impl Fn(&World, [i32; 3], V3) -> V3) {
+        // The lower fringe hangs under surviving leaf cells; a cut in
+        // the crown must remove the growth below it as well.
+        let supported = |p: V3| {
+            let ray = [p[0] - heart[0], 0.0, p[2] - heart[2]];
+            reach(self.world, self.at, ray) == ray
+        };
+        for i in 0..4 {
+            let seed = hash(key as i32, i, 156);
+            let from = if i < 2 { path[1] } else { path[2] };
+            let to = if i < 2 { path[2] } else { path[3] };
+            let at = add(from, scale(sub(to, from), 0.18 + unit(seed, 0) * 0.60));
+            let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let turn = if main { i as f32 * TAU / 4.0 } else { sign * (0.50 + unit(seed, 8) * 0.88) };
+            let (s, c) = sin_cos(angle + turn);
+            let length = if main { 0.78 } else { 0.96 } + 0.35 * unit(seed, 16);
+            let rise = 0.04 + 0.58 * unit(seed, 24);
+            let end = add(at, [c * length, rise, s * length]);
+            let knee = add(scale(add(at, end), 0.5), [-s * sign * 0.12, -0.10, c * sign * 0.12]);
+            let way = [at, knee, end];
+            if !supported(end) || !super::limbs::clear(self.world, way, 0.045) { continue; }
+            foliage::wood(out, at, knee, 0.048, 0.032);
+            foliage::wood(out, knee, end, 0.032, 0.012);
+            for j in 0..4 {
+                let fork = hash(seed as i32, j, 721);
+                let root = on(way, 1.0 - j as f32 * 0.19);
+                let side = [0.0, -0.82, 0.95, -1.25][j as usize] * sign;
+                let (dz, dx) = sin_cos(angle + turn + side);
+                let run = 0.37 + 0.27 * unit(fork, 0);
+                let tip = add(root, [dx * run, 0.54 * unit(fork, 8) - 0.20, dz * run]);
+                if !supported(tip) || !super::limbs::clear(self.world, [root, tip], 0.02) { continue; }
+                foliage::wood(out, root, tip, 0.021, 0.0);
+                self.leaves(out, sprays, heart, root, tip, fork, j + 3);
             }
         }
     }
