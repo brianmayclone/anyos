@@ -158,6 +158,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Devices
 
+- Special keys of LG, Panasonic, Toshiba, Dynabook, Fujitsu and Xiaomi notebooks work, such as display, brightness and muting the microphone, as do separate buttons for the radio. Checked with models of the firmware, not yet on a real notebook (#3074).
+- Touchpads of ELAN that use the protocol of their maker on I2C instead of HID move the pointer, scroll and tap. Firmware names them ELAN0600 and similar. The driver starts by itself on such a notebook. It has only been checked with an emulated touchpad, not on a real notebook (#3074).
 - The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
 - After a Windows program is removed in Settings, its icon on the desktop goes too, even when the uninstaller deletes the shortcut last. The entries of its other modes leave the open list of apps at once. An icon left behind by an older version disappears when it is opened (#3086).
 - Drivers of Windows give their device the right address for every block of memory. Before, a device could get an address without memory behind it. Tested with network and disk drivers in a virtual machine. (#3105)
@@ -318,8 +320,6 @@ Focus: Stabilize.
 
 - Special keys for brightness, volume and the radio switch work on notebooks that report them through Intel's button interfaces, as many of Dell and HP do. Checked with a model of the firmware, not yet on a real notebook (#3074).
 - Special keys that notebooks of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo report through WMI work, such as muting the microphone. Checked with a model of the firmware, not yet on real notebooks (#3074).
-- Special keys of LG, Panasonic, Toshiba, Dynabook, Fujitsu and Xiaomi notebooks work, such as display, brightness and muting the microphone, as do separate buttons for the radio. Checked with models of the firmware, not yet on a real notebook (#3074).
-- Touchpads of ELAN that use the protocol of their maker on I2C instead of HID move the pointer, scroll and tap. Firmware names them ELAN0600 and similar. Checked with an emulated touchpad, not yet on a real notebook (#3074).
 - After a short touchpad report with the same report ID, the next complete report sets a new starting position so the pointer does not jump.
 - HD Audio checks whether each speaker switched when headphones were plugged in or removed. It skips late codec replies before sending another command. If a reply never arrives, new commands to that codec remain blocked until the audio link resets.
 - HD Audio drops overwritten microphone samples when it detects that recording has overtaken the reader. A full turn of the recording buffer between position checks can still go undetected.
