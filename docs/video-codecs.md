@@ -202,7 +202,10 @@ für [AVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecode
 oder [HEVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH265PictureInfoKHR.html).
 Das Paket darf einschließlich Auffüllung höchstens 16 MiB groß sein und
 bis zu 4096 NAL-Einheiten enthalten. Die Probe prüft Längen und NAL-Köpfe.
-Sie interpretiert keine Slice-Syntax. Sie lehnt eingebettete Parametersätze
+Endmarkierungen der Sequenz und des Stroms (AVC 10/11 und HEVC 36/37)
+werden nach der Kopfprüfung übersprungen. Dadurch bleiben die Slices
+des letzten Bilds erhalten. Markierungen allein liefern kein Bild.
+Die Probe interpretiert keine Slice-Syntax. Sie lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
 
 Der Versuch kopiert synthetische Bytes an Offset null in einen CPU-seitig
@@ -258,14 +261,15 @@ beim Erstellen der zweiten Bildansicht. Es kontrolliert die Reihenfolge
 der Freigaben auch auf diesen Fehlerpfaden.
 Für die Eingabe prüft es die Aufbereitung im nicht kohärenten Speicher,
 ungültige Ausrichtungen und Fehler beim Abbilden und Synchronisieren.
-Sechs Tests prüfen die Paketaufbereitung und ihre Grenzen. Sieben weitere
+Acht Tests prüfen die Paketaufbereitung und ihre Grenzen. Sieben weitere
 Tests prüfen die Konfigurationsblöcke einschließlich abgeschnittener
 Felder, mehrerer Parametersätze und der Übergabe an die Paketaufbereitung.
 Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
 
 Die Standard-VGA-VM auf Basis `5647ae911dbe` bestätigte in allen drei
 Profilen für je zwei synthetische Slices die Positionen, Bytefolge und
-Nullauffüllung auf 96 Byte. Sie lehnte abgeschnittene Pakete ab.
+Nullauffüllung auf 96 Byte. Beide Endmarkierungen ließen diese Slices
+unverändert. Der Gast lehnte abgeschnittene Pakete ab.
 Bei den drei erzeugten MP4-Dateien stimmte der erste IDR-Slice jeweils
 byteweise mit der Hostreferenz überein. Die gemessenen Größen hängen vom
 Encoder ab.

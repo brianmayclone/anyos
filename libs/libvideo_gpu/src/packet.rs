@@ -111,10 +111,14 @@ fn is_slice(profile: Profile, nal: &[u8]) -> Result<bool> {
         return Err("forbidden video NAL bit");
     }
     if profile == Profile::AvcHigh {
+        let reference = first & 0x60 != 0;
+        // End of sequence and end of stream may consist of just the header.
+        if matches!(first & 31, 10 | 11) && !reference {
+            return Ok(false);
+        }
         if nal.len() < 2 {
             return Err("missing AVC NAL payload");
         }
-        let reference = first & 0x60 != 0;
         return match first & 31 {
             1 => Ok(true),
             5 if reference => Ok(true), // IDR
@@ -124,7 +128,7 @@ fn is_slice(profile: Profile, nal: &[u8]) -> Result<bool> {
         };
     }
 
-    if nal.len() < 3 {
+    if nal.len() < 2 {
         return Err("truncated HEVC NAL");
     }
     if first & 1 != 0 || nal[1] & 0xf8 != 0 {
@@ -133,10 +137,18 @@ fn is_slice(profile: Profile, nal: &[u8]) -> Result<bool> {
     let kind = first >> 1;
     let temporal_plus_one = nal[1] & 7;
     if temporal_plus_one == 0
-        || ((16..=21).contains(&kind) && temporal_plus_one != 1)
+        || (matches!(kind, 16..=21 | 36 | 37) && temporal_plus_one != 1)
         || ((2..=5).contains(&kind) && temporal_plus_one == 1)
     {
         return Err("invalid HEVC temporal ID");
+    }
+    // EOS and EOB have no slice payload. Validate the entire two-byte
+    // header first, including its layer and temporal ID.
+    if matches!(kind, 36 | 37) {
+        return Ok(false);
+    }
+    if nal.len() < 3 {
+        return Err("missing HEVC NAL payload");
     }
     match kind {
         0..=9 | 16..=21 => Ok(true),
@@ -232,6 +244,44 @@ mod tests {
         ] {
             let sample = [3, 38, 1, 0x80, 3, a, b, 0x80];
             assert!(Packet::from_mp4(HevcMain10, &sample, 1, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn end_markers_keep_last_picture_and_do_not_create_empty_frames() {
+        for (profile, slice, markers) in [
+            (AvcHigh, &[2, 0x65, 0x80][..], &[1, 10, 1, 11][..]),
+            (HevcMain, &[3, 38, 1, 0x80], &[2, 72, 1, 2, 74, 1]),
+            (HevcMain10, &[3, 38, 1, 0x80], &[2, 72, 1, 2, 74, 1]),
+        ] {
+            let plain = Packet::from_mp4(profile, slice, 1, 96).unwrap();
+            let with_end = Packet::from_mp4(profile, &[slice, markers].concat(), 1, 96).unwrap();
+            assert_eq!(plain.bytes, with_end.bytes);
+            assert_eq!(plain.offsets, with_end.offsets);
+            assert_eq!(plain.payload_len, with_end.payload_len);
+            assert_eq!(
+                Packet::from_mp4(profile, markers, 1, 96).unwrap_err(),
+                "no video slices"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_end_headers_do_not_bypass_nal_checks() {
+        for marker in [0x2a, 0x2b, 0x8a, 0x8b] {
+            assert!(Packet::from_mp4(AvcHigh, &[2, 0x65, 0x80, 1, marker], 1, 1).is_err());
+        }
+        for marker in [
+            &[1, 72][..],
+            &[2, 72, 0],
+            &[2, 74, 2],
+            &[2, 72, 9],
+            &[2, 75, 1],
+            &[2, 0xca, 1],
+            &[2, 38, 1],
+        ] {
+            let sample = [&[3, 38, 1, 0x80][..], marker].concat();
+            assert!(Packet::from_mp4(HevcMain, &sample, 1, 1).is_err());
         }
     }
 

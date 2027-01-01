@@ -38,7 +38,7 @@ def run(args, work):
         guest.command("wxe setup")
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
         (args.output / "wxe.log").write_bytes(d3d)
-    check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96" in inventory,
+    check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2" in inventory,
           "Guest did not verify AVC and HEVC packet layout")
     check(b"VIDEO MP4 samples passed profiles=3" in inventory,
           "Guest did not verify generated AVC High, HEVC Main and Main 10 samples")

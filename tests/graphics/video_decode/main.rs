@@ -12,12 +12,14 @@ fn packet_test() -> bool {
     for profile in [Profile::AvcHigh, Profile::HevcMain, Profile::HevcMain10] {
         let (sample, expected, second): (&[u8], &[u8], u32) = match profile {
             Profile::AvcHigh => (
-                &[0, 2, 0x65, 0x80, 0, 2, 0x65, 0x40],
+                &[0, 2, 0x65, 0x80, 0, 2, 0x65, 0x40, 0, 1, 10, 0, 1, 11],
                 &[0, 0, 0, 1, 0x65, 0x80, 0, 0, 0, 1, 0x65, 0x40],
                 6,
             ),
             _ => (
-                &[0, 3, 0x26, 1, 0x80, 0, 3, 0x26, 1, 0x40],
+                &[
+                    0, 3, 0x26, 1, 0x80, 0, 3, 0x26, 1, 0x40, 0, 2, 72, 1, 0, 2, 74, 1,
+                ],
                 &[0, 0, 0, 1, 0x26, 1, 0x80, 0, 0, 0, 1, 0x26, 1, 0x40],
                 7,
             ),
@@ -114,7 +116,7 @@ fn main() {
         println!("VIDEO packet test failed");
         anyos_std::process::exit(1);
     }
-    println!("VIDEO packet test passed profiles=3 slices=2 aligned=96");
+    println!("VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2");
     let mut created = false;
     let result = libvideo_gpu::probe(|card, profile, result| {
         println!(
