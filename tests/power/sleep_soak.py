@@ -160,8 +160,8 @@ def main():
     web = ThreadingHTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     def card(cmd):
-        check("user,model=virtio-net-pci" in cmd, "QEMU gets its network card in another way now")
-        return [f"user,model={args.nic}" if part == "user,model=virtio-net-pci" else part for part in cmd]
+        check("virtio-net-pci,netdev=n0" in cmd, "QEMU gets its network card in another way now")
+        return [f"{args.nic},netdev=n0" if part == "virtio-net-pci,netdev=n0" else part for part in cmd]
 
     args.adjust_qemu = lambda cmd: [*card(cmd), "-machine", "q35", "-global", f"ICH9-LPC.disable_s3={int(args.light)}", *debug]
     with boot(args, args.image, online=True) as guest:
