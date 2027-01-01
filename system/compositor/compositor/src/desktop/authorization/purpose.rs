@@ -67,7 +67,12 @@ pub(crate) fn purpose(line: &str) -> Purpose {
             verb = install;
             tr("Install updates on this computer?", "Updates auf diesem Computer installieren?")
         }
-        ("/System/bin/sysupdate", "windows-install" | "windows-driver" | "driver-install" | "driver-add") => {
+        // It only fetches the package. Device Manager asks before it installs it.
+        ("/System/bin/sysupdate", "windows-driver") => {
+            verb = tr("Search", "Suchen");
+            tr("Search for a driver at Microsoft and download it?", "Einen Treiber bei Microsoft suchen und herunterladen?")
+        }
+        ("/System/bin/sysupdate", "windows-install" | "driver-install" | "driver-add") => {
             verb = install;
             tr("Install a driver on this computer?", "Einen Treiber auf diesem Computer installieren?")
         }
@@ -139,6 +144,13 @@ mod tests {
         assert_eq!(text("/System/bin/settingsctl service web exec=/tmp/x"), "Set which program runs as a system service with full access?");
         assert_eq!(text("/System/bin/settingsctl 'remote-desktop' on"), text("/tmp/anything"));
         assert_eq!(text("/tmp/settingsctl remote-desktop off"), text("/tmp/anything"));
+    }
+
+    #[test]
+    fn looking_for_a_driver_is_not_installing_it() {
+        let verb = |action: &str| purpose(&["/System/bin/sysupdate ", action, " 01:00.0"].concat()).verb;
+        assert_eq!((verb("windows-driver"), verb("windows-install")), ("Search", "Install"));
+        assert_eq!(verb("'windows-driver'"), "Authorize");
     }
 
     #[test]

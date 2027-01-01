@@ -4669,7 +4669,7 @@
   "{} more free space is needed. Delete something and try again.": "Es fähled {} freie Speicherplatz. Lösch öppis und probier's nomal.",
   "Check free space and write permissions.": "Prüef Speicherplatz und Schriibrächt.",
   "The start partition is damaged or holds files of another system. anyOS was not changed.": "D Startpartition isch beschädigt oder enthaltet Dateie vom ene andere System. anyOS isch nöd veränderet worde.",
-  "The last update is incomplete": "S letschte Update isch nöd vollständig",
+  "The last update is incomplete": "Update isch nöd vollständig",
   "Start once from the anyOS USB stick and choose “Upgrade anyOS”.": "Start einisch vom anyOS-USB-Stick und wähl „anyOS aktualisiere“.",
   "This system does not support this update.": "S System unterstützt dä Update nöd.",
   "Another update is already running.": "Es louft scho en anderi Aktualisierig.",
@@ -7513,5 +7513,6 @@
   "Pictures as signs of lists": "Bilder als Ufzählzeiche",
   "This copy is very large. It can be pasted completely only in this window, elsewhere pictures and formatting are missing.": "Die Kopie isch sehr gross. Vollständig laat sie sech nume i däm Fänschter iifüege, anderswo fähle Bilder und Formatierig.",
   "Write documents with pages, tables and pictures": "Dokumänt mit Syte, Tabälle und Bilder schrybe",
-  "Documents": "Dokumänt"
+  "Documents": "Dokumänt",
+  "Search for a driver at Microsoft and download it?": "En Trieber bi Microsoft sueche und abelade?"
 }

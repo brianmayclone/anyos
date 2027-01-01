@@ -1291,7 +1291,7 @@
   "{} more free space is needed. Delete something and try again.": "Se necesitan {} más de espacio libre. Elimine algún archivo e inténtelo de nuevo.",
   "Check free space and write permissions.": "Compruebe el espacio libre y los permisos de escritura.",
   "The start partition is damaged or holds files of another system. anyOS was not changed.": "La partición de arranque está dañada o contiene archivos de otro sistema. No se ha modificado anyOS.",
-  "The last update is incomplete": "La última actualización está incompleta",
+  "The last update is incomplete": "Actualización incompleta",
   "Start once from the anyOS USB stick and choose “Upgrade anyOS”.": "Arranque una vez desde la memoria USB de anyOS y elija «Actualizar anyOS».",
   "This system does not support this update.": "Este sistema no admite esta actualización.",
   "Another update is already running.": "Ya hay otra actualización en curso.",
@@ -10177,5 +10177,6 @@
   "Text from right to left": "Texto de derecha a izquierda",
   "Pictures as signs of lists": "Imágenes como viñetas",
   "This copy is very large. It can be pasted completely only in this window, elsewhere pictures and formatting are missing.": "Esta copia es muy grande. Solo se puede pegar completa en esta ventana; en otros sitios faltarán las imágenes y el formato.",
-  "Write documents with pages, tables and pictures": "Escribir documentos con páginas, tablas e imágenes"
+  "Write documents with pages, tables and pictures": "Escribir documentos con páginas, tablas e imágenes",
+  "Search for a driver at Microsoft and download it?": "¿Buscar un controlador en Microsoft y descargarlo?"
 }

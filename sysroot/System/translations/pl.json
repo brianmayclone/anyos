@@ -1291,8 +1291,8 @@
   "{} more free space is needed. Delete something and try again.": "Potrzeba jeszcze {} wolnego miejsca. Usuń coś i spróbuj ponownie.",
   "Check free space and write permissions.": "Sprawdź wolne miejsce i uprawnienia do zapisu.",
   "The start partition is damaged or holds files of another system. anyOS was not changed.": "Partycja rozruchowa jest uszkodzona lub zawiera pliki innego systemu. Nie zmieniono anyOS.",
-  "The last update is incomplete": "Ostatnie uaktualnienie jest niekompletne",
-  "Start once from the anyOS USB stick and choose “Upgrade anyOS”.": "Uruchom komputer jeden raz z pamięci USB z anyOS i wybierz „Uaktualnij anyOS”.",
+  "The last update is incomplete": "Aktualizacja niekompletna",
+  "Start once from the anyOS USB stick and choose “Upgrade anyOS”.": "Uruchom raz z pamięci USB z anyOS i wybierz „Uaktualnij anyOS”.",
   "This system does not support this update.": "Ten system nie obsługuje tego uaktualnienia.",
   "Another update is already running.": "Trwa już inne uaktualnianie.",
   "Installation failed. Check for updates again.": "Instalacja nie powiodła się. Sprawdź ponownie dostępność uaktualnień.",
@@ -10181,5 +10181,6 @@
   "Text from right to left": "Tekst od prawej do lewej",
   "Pictures as signs of lists": "Obrazy jako znaki wypunktowania",
   "This copy is very large. It can be pasted completely only in this window, elsewhere pictures and formatting are missing.": "Ta kopia jest bardzo duża. W całości można ją wkleić tylko w tym oknie, gdzie indziej zabraknie obrazów i formatowania.",
-  "Write documents with pages, tables and pictures": "Tworzenie dokumentów ze stronami, tabelami i obrazami"
+  "Write documents with pages, tables and pictures": "Tworzenie dokumentów ze stronami, tabelami i obrazami",
+  "Search for a driver at Microsoft and download it?": "Wyszukać sterownik w firmie Microsoft i pobrać go?"
 }

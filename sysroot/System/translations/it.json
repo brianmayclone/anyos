@@ -4695,7 +4695,7 @@
   "{} more free space is needed. Delete something and try again.": "Mancano {} di spazio libero. Elimina qualcosa e riprova.",
   "Check free space and write permissions.": "Controlla lo spazio libero e i permessi di scrittura.",
   "The start partition is damaged or holds files of another system. anyOS was not changed.": "La partizione di avvio è danneggiata o contiene file di un altro sistema. anyOS non è stato modificato.",
-  "The last update is incomplete": "L’ultimo aggiornamento è incompleto",
+  "The last update is incomplete": "Aggiornamento incompleto",
   "Start once from the anyOS USB stick and choose “Upgrade anyOS”.": "Avvia una volta dalla chiavetta USB di anyOS e scegli “Aggiorna anyOS”.",
   "This system does not support this update.": "Questo sistema non supporta questo aggiornamento.",
   "Another update is already running.": "Un altro aggiornamento è già in corso.",
@@ -9305,7 +9305,7 @@
   "Only whole files can be staged here": "Qui si possono aggiungere solo file interi",
   "Stage or Unstage Change at Cursor": "Aggiungi o togli dallo stage la modifica al cursore",
   "External Code": "Codice esterno",
-  "The settings were damaged": "Le impostazioni erano danneggiate",
+  "The settings were damaged": "Impostazioni danneggiate",
   "anyOS uses a copy from an earlier start.": "anyOS usa una copia di un avvio precedente.",
   "anyOS uses the default settings.": "anyOS usa le impostazioni predefinite.",
   "Could not save the file: the disk is full": "Impossibile salvare il file: il disco è pieno",
@@ -10164,5 +10164,6 @@
   "Text from right to left": "Testo da destra a sinistra",
   "Pictures as signs of lists": "Immagini come punti elenco",
   "This copy is very large. It can be pasted completely only in this window, elsewhere pictures and formatting are missing.": "Questa copia è molto grande. Si può incollare per intero solo in questa finestra; altrove mancano immagini e formattazione.",
-  "Write documents with pages, tables and pictures": "Scrivere documenti con pagine, tabelle e immagini"
+  "Write documents with pages, tables and pictures": "Scrivere documenti con pagine, tabelle e immagini",
+  "Search for a driver at Microsoft and download it?": "Cercare un driver presso Microsoft e scaricarlo?"
 }
