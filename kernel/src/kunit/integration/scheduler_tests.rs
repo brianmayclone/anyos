@@ -135,6 +135,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::stranded_work,
         },
         TestCase {
+            name: "stranded_start",
+            run: scheduler::scheduling_tests::stranded_start,
+        },
+        TestCase {
             name: "control_of_others",
             run: scheduler::scheduling_tests::control_of_others,
         },

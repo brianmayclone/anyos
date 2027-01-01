@@ -312,8 +312,8 @@ pub struct Thread {
     /// running task immediately when they wake from a blocking operation.
     pub(crate) batch: bool,
     pub(crate) wake_cpu_ticks: u32,
-    /// Gave up its CPU by itself, was woken at this tick and has not run
-    /// since. Such a thread may go on anywhere, even inside the kernel.
+    /// Is new, or gave up its CPU by itself and was woken, at this tick, and
+    /// has not run since. Such a thread may go on anywhere, even inside the kernel.
     pub(crate) woken_at: Option<u32>,
     /// How often it ended the rest of a CPU, for diagnostics.
     pub(crate) idle_starts: u32,

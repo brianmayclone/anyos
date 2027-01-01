@@ -1745,6 +1745,7 @@ impl Scheduler {
         let pri = thread.priority;
         thread.last_cpu = cpu;
         thread.affinity_cpu = cpu;
+        thread.woken_at = Some(crate::arch::hal::timer_current_ticks()); // it waits, for `rescue`
         self.threads.push(thread);
         self.per_cpu[cpu].run_queue.enqueue(tid, pri);
         tid
