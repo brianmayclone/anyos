@@ -6,7 +6,8 @@ Linux (LXE), Windows (WXE), Android (AXE) and macOS (MXE) never load a driver
 for a particular card and never ask who made it.
 
 Status: the shared calls exist and serve VMs. Without a card with Vulkan, the
-graphics service in the image computes on the processor. Real cards are planned.
+graphics service in the image computes on the processor. With NVIDIA's Windows driver it
+uses a physical GeForce RTX 5090, see [Windows drivers](windows-drivers.md#display-drivers).
 The tables below say which is which.
 
 ## What programs use
@@ -40,7 +41,8 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
 | [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. Linux programs and Direct3D 11 of 32-bit Windows programs use it by default, the others do not yet |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
-| NVIDIA | real cards | Open. The [module](gpu-initialisierung.md#nvidia) has no interface for 3D yet |
+| Graphics service in anyOS with the Windows driver of the card's maker | real cards | Windows and Linux programs draw on a GeForce RTX 5090. Those of AMD and Intel do not draw on a real card yet |
+| NVIDIA, open driver | real cards | The [module](gpu-initialisierung.md#nvidia) has no interface for 3D |
 
 The graphics service uses the same command format as the host renderer, so
 programs do not notice a difference between a VM and a real card.
@@ -274,7 +276,7 @@ virtual card on an NVMe disk. The seventh stood still because of an error in
 `pthread_create` of our C library, not in Vulkan. After its correction five of five
 runs passed. In three alternating boots on a very busy computer the native
 program took 2.7 and 3.2 ms per round and the Linux program 2.2 to 3.1 ms, so no
-difference can be seen. Real cards are not tested.
+difference can be seen. This comparison was not made on a real card.
 
 ### Compared with libgl
 
@@ -298,7 +300,7 @@ with four processors:
 The host was busy, so compare only within a line. In other runs both took up to three times
 as long, and Vulkan was faster in each round that was recorded. At most 42 of 480000 pixels
 differed by more than 15 of 255 steps. This is one simple scene without textures and shadows.
-Forger and other programs still use libgl. Real cards are not tested.
+Forger and other programs still use libgl. This comparison was not made on a real card.
 
 libgl also runs before Vulkan is opened (`libgl alone`). That made no difference beyond
 the usual scatter, so an open Vulkan does not slow it down.
@@ -415,8 +417,8 @@ On the very busy build computer, without a card, three starts of a VM each way i
 | Window 1600x860, with Vulkan | 1.0 to 2.0 | 0.6 to 1.9 |
 | Draw and fetch 1600x860, Vulkan on the processor | 2.4 to 5.3 | 1.6 to 4.2 |
 
-The first three lines improved in each pair. The last two did not, so they prove nothing. A
-real card has not been measured.
+The first three lines improved in each pair. The last two did not, so they prove nothing.
+These times were not measured on a real card.
 
 Turn off the detailed log of the kernel before you measure (Settings, General, serial logging).
 Test systems often start with it, and it can make times much longer. It was on for the other
@@ -550,7 +552,7 @@ has gone to sleep, the next jobs often stay at 100 to 200 us instead of 30 to
 40 us, because each side then waits for the other to wake. Two attempts did not
 show a gain and were left out: looking for 200 us instead of 50 us before
 sleeping, and reading the state of the fence in shared memory before asking the
-renderer. Real cards are not measured yet. Linux programs use the service by
+renderer. These times are not from a real card. Linux programs use the service by
 default, the other layers that can bring their own driver for the processor do
 not.
 

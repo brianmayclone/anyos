@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 11 · VM 57 · Host 96 · Unknown 162
+Hardware 12 · VM 57 · Host 95 · Unknown 162
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -252,7 +252,7 @@ Needed before the Bluetooth adapter answers. The anyOS Bluetooth stack talks to 
 | [NVIDIA Quadro P520 Windows driver imports](#driver-gpu-windows-p520-imports) | Windows | PCI | Yes | No | Unknown | host | Unknown |
 | [NVIDIA Quadro P520 firmware checks](#driver-gpu-nvidia-gp108) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
 | [NVIDIA Turing inventory](#driver-gpu-nvidia-turing) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
-| [NVIDIA Windows display driver PCI requests](#driver-gpu-windows-nvidia-pci) | Windows | PCI | Yes | No | Unknown | host | Unknown |
+| [NVIDIA Windows display driver](#driver-gpu-windows-nvidia-pci) | Windows | PCI | Yes | No | Unknown | hardware | Unknown |
 | [VMware SVGA II](#driver-gpu-vmware) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [VirtIO GPU](#driver-gpu-virtio) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [VirtualBox VGA](#driver-gpu-vbox) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
@@ -1045,9 +1045,9 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 - **Evidence** [tests/graphics/gpu_boot.rs](../tests/graphics/gpu_boot.rs), [tests/drivers/nvidia_port.c](../tests/drivers/nvidia_port.c), [tests/graphics/nvidia_picture.sh](../tests/graphics/nvidia_picture.sh)
 
 <a id="driver-gpu-windows-nvidia-pci"></a>
-### NVIDIA Windows display driver PCI requests
+### NVIDIA Windows display driver
 
-Import inventory and synchronous PCI forwarding against a host fixture. For 10DE:2B85, nv_dispi.inf in 621.47 lists the device without a subsystem restriction and nvae.inf in 617.68 requires SUBSYS_A7611025. No device matching change or hardware result. Registry enumeration returns the current package and driver-created values.
+Import inventory and synchronous PCI forwarding against a host fixture. For 10DE:2B85, nv_dispi.inf in 621.47 lists the device without a subsystem restriction and nvae.inf in 617.68 requires SUBSYS_A7611025. Version 621.47 runs unmodified on a physical RTX 5090 (10DE:2B85) given to a VM: start, clean stop, and 3D for Windows programs (Vulkan, OpenGL, Direct3D 11) and Linux programs (Vulkan, OpenGL). Three later runs failed, the cause is open. Not checked: Direct3D 12, a monitor at the card, other NVIDIA cards. 617.68 was only inventoried.
 
 - **Models** `nvlddmkm.sys 32.0.16.2147`, `nvlddmkm.sys 32.0.16.1768`
 - **License** Depends on the driver

@@ -12996,7 +12996,7 @@
   },
   {
     "id": "gpu.windows-nvidia-pci",
-    "name": "NVIDIA Windows display driver PCI requests",
+    "name": "NVIDIA Windows display driver",
     "category": "graphics",
     "bus": "pci",
     "devices": [],
@@ -13006,9 +13006,9 @@
       "nvlddmkm.sys 32.0.16.1768"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "hardware",
     "stable": null,
-    "scope": "Import inventory and synchronous PCI forwarding against a host fixture. For 10DE:2B85, nv_dispi.inf in 621.47 lists the device without a subsystem restriction and nvae.inf in 617.68 requires SUBSYS_A7611025. No device matching change or hardware result. Registry enumeration returns the current package and driver-created values.",
+    "scope": "Import inventory and synchronous PCI forwarding against a host fixture. For 10DE:2B85, nv_dispi.inf in 621.47 lists the device without a subsystem restriction and nvae.inf in 617.68 requires SUBSYS_A7611025. Version 621.47 runs unmodified on a physical RTX 5090 (10DE:2B85) given to a VM: start, clean stop, and 3D for Windows programs (Vulkan, OpenGL, Direct3D 11) and Linux programs (Vulkan, OpenGL). Three later runs failed, the cause is open. Not checked: Direct3D 12, a monitor at the card, other NVIDIA cards. 617.68 was only inventoried.",
     "source": "drivers/nt/wddm/forward.rs",
     "evidence": [
       "tests/drivers/nt/wddm_forward.rs",

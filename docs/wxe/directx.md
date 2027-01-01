@@ -222,8 +222,8 @@ outside this test.
 
 ### The driver of a card maker
 
-Status: the way to a running driver exists. No driver with 3D runs yet, and nothing here has
-been tested on a card (#3105).
+Status: with NVIDIA's unmodified driver 621.47, Windows programs draw with Vulkan, OpenGL and
+Direct3D 11 on a physical GeForce RTX 5090. Direct3D 12 does not run on the card yet (#3105).
 
 The official Windows driver of a card brings its own Vulkan driver, which runs in the program.
 It reaches its half in the kernel through the `D3DKMT` functions of `gdi32.dll`. Direct3D

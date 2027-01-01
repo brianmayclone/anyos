@@ -166,8 +166,9 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 | 6 | Audio, I2C, GPIO and sensors, by need of real notebooks | Physical devices |
 
 Graphics cards use the drivers of their makers as well
-([#3105](https://github.com/brianmayclone/anyos/issues/3105)). No graphics
-driver of a physical card runs yet. See [Graphics packages](#graphics-packages) and
+([#3105](https://github.com/brianmayclone/anyos/issues/3105)). NVIDIA's
+unmodified driver runs on a physical GeForce RTX 5090, and Windows and Linux programs
+draw in 3D with it. See [Graphics packages](#graphics-packages) and
 [Display drivers](#display-drivers).
 
 ## Disk drivers (step 1)
@@ -692,11 +693,15 @@ The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
 | Driver, unmodified | Where | Result |
 | --- | --- | --- |
 | `viogpudo.sys` | Second card in a VM | Picture with every point compared |
-| `nvlddmkm.sys` 621.47 | RTX 5090 given to a VM | Starts after about 38 s of the boot with the trace on, reports 11 outputs, answers questions about its memory, ran on until the test ended |
+| `nvlddmkm.sys` 621.47 | Physical RTX 5090 given to a VM | Starts about 15 s after the boot, reports 11 outputs, draws test pictures with every point right, stops cleanly |
+| The same, Windows programs | The same card | Vulkan, OpenGL and Direct3D 11 draw a scene with every point right, about 320, 210 and 360 pictures per second |
+| The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 100 pictures per second |
 
-A GeForce RTX 5090 (10de:2b85, driver 621.47) has copied two pictures of 1280x720
-in a virtual machine, and every point read back from the card was right. No monitor
-was connected, and programs have not drawn with it yet. A restart of the driver was not tried. No driver of AMD or Intel has run.
+These runs are from 2027-01-01, with the physical card (10de:2b85) handed to a virtual
+machine and no monitor connected to it. Direct3D 12 does not run on the card yet. In three later
+runs the card drew wrong points, hung or did not answer at the start. The cause is being looked
+for. AMD's driver loaded on a physical graphics unit (1002:13c0) and then refused to start. It
+starts on a model of it. Intel's driver has run on a model only.
 
 The Intel 32.0.101.7092 display package imports both thread information
 calls. WDDM can report basic information for the calling thread. A system
@@ -826,8 +831,8 @@ and are never copied, and they stay taken until the card cannot reach them.
 An output shows a picture from memory of the card (`engine/screen.rs`). The driver
 describes it and keeps its layout to itself. So the system writes to a second picture
 with known rows, and the driver makes the commands that copy the changed parts. After
-a reset the screen is lost like any program and has to be made again. So far this ran
-with the model card of the tests only, never on a real card.
+a reset the screen is lost like any program and has to be made again. The way to an
+output ran with the model card of the tests only so far, because no monitor was connected to the RTX 5090.
 
 The card can also copy that picture back into one with known rows (`engine/readback.rs`).
 At each start of the engine `proof.rs` draws a picture that way, compares every point and

@@ -583,5 +583,27 @@
     "evidence": [
       "docs/hardware-lab.md"
     ]
+  },
+  {
+    "id": "rtx5090-windows-driver-20270101",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-01",
+    "version": "0.7.11604",
+    "commit": "d12921805c34a611d5f805515af0ec8694de954a",
+    "results": {
+      "start": "works",
+      "3d": "partly"
+    },
+    "notes": "Development build with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. Windows programs drew with Vulkan, OpenGL and Direct3D 11, Linux programs with Vulkan and OpenGL. Every point of the test pictures was right. Three later runs failed: wrong points, a hang of the card, and a start without an answer of the card. The cause is open. Not checked: Direct3D 12, a monitor at the card, long use (#3105).",
+    "evidence": [
+      "docs/windows-drivers.md"
+    ]
   }
 ]
