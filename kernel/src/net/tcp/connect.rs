@@ -9,7 +9,7 @@ use super::tcb::*;
 use super::util::{alloc_ephemeral_port, insert_slot_hash, remove_slot_hash};
 use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
 use crate::task::launch::Launch;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectStatus {
@@ -270,9 +270,11 @@ fn drop_slot_if_ours(stack: &namespace::NetworkNamespace, socket_id: u32, local_
 }
 
 /// After waking up or plugging in a cable, the address comes a few seconds
-/// after the link. Without a link there is nothing to wait for.
+/// after the link. Without a link there is nothing to wait for. In a network
+/// that gives no addresses, one wait for each link is enough.
 fn wait_for_address(stack: &namespace::NetworkNamespace, remote_ip: Ipv4Addr, timeout_ticks: u32) {
     const SECONDS: u32 = 5;
+    static IN_VAIN: AtomicU64 = AtomicU64::new(u64::MAX);
     let start = crate::arch::hal::timer_current_ticks();
     let most = timeout_ticks.min(SECONDS * crate::arch::hal::timer_frequency_hz() as u32);
     while stack.id() == 0
@@ -281,7 +283,15 @@ fn wait_for_address(stack: &namespace::NetworkNamespace, remote_ip: Ipv4Addr, ti
         && crate::net::changes::sample_link().is_some_and(|l| l.enabled && l.carrier)
     {
         let now = crate::arch::hal::timer_current_ticks();
+        let link = crate::net::physical_generation();
         if age(now, start) >= most {
+            // A shorter limit of the caller says nothing about the network.
+            if most < timeout_ticks {
+                IN_VAIN.store(link, Ordering::Relaxed);
+            }
+            return;
+        }
+        if IN_VAIN.load(Ordering::Relaxed) == link {
             return;
         }
         crate::task::scheduler::sleep_until(now.wrapping_add(10));
