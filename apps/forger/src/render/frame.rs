@@ -118,17 +118,17 @@ impl Renderer {
         self.skies.cover(&mut self.movers.vertices);
         if !self.movers.vertices.is_empty() {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
-            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
+            super::pour::pour(&mut self.movers.vertices);
         }
         if let Some(living) = &self.living {
-            living.upload(&self.movers.grains);
+            living.upload(&mut self.movers.grains);
         }
         self.traced.movers(self.movers_vbo, &self.movers.vertices);
         if self.post.is_some() && self.smoothing.mixes() {
             self.past.follow(&self.movers.vertices, &self.movers.marks);
             if !self.past.was.is_empty() {
                 gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.past_vbo);
-                gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.past.was, gl::GL_STATIC_DRAW);
+                super::pour::pour(&mut self.past.was);
             }
         }
     }
@@ -618,7 +618,7 @@ impl Renderer {
                 gl::gen_buffers(1, core::slice::from_mut(&mut self.sheet_vbo));
             }
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.sheet_vbo);
-            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.sheet.vertices, gl::GL_STATIC_DRAW);
+            super::pour::pour(&mut self.sheet.vertices);
         }
         self.sheet.count as i32
     }

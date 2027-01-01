@@ -175,6 +175,7 @@ pub mod focus;
 pub mod enlarge;
 #[path = "render/post.rs"]
 mod post;
+mod pour;
 use alloc::vec::Vec;
 use program::{blend_moving, compile_program, texture};
 use sun::{SunState, smoothstep};
