@@ -12,13 +12,28 @@ extern void _exit(int) __attribute__((noreturn));
 extern void exit(int) __attribute__((noreturn));
 
 #ifdef __i386__
-enum { setparam = 154, getparam, setpolicy, getpolicy, max_nr = 159, min_nr, gettid_nr = 224, setattr_nr = 351, getattr_nr = 352 };
+enum { setparam = 154, getparam, setpolicy, getpolicy, max_nr = 159, min_nr, interval_nr, gettid_nr = 224, setattr_nr = 351, getattr_nr = 352 };
 #else
-enum { setparam = 142, getparam, setpolicy, getpolicy, max_nr, min_nr, gettid_nr = 186, setattr_nr = 314, getattr_nr = 315 };
+enum { setparam = 142, getparam, setpolicy, getpolicy, max_nr, min_nr, interval_nr, gettid_nr = 186, setattr_nr = 314, getattr_nr = 315 };
 #endif
 
 enum { OTHER = 0, FIFO = 1, BATCH = 3 };
 #define FAILS(call, code) ((call) == -1 && *__errno_location() == (code))
+
+static int interval(int pid) {
+    struct { long sec, ns; unsigned guard; } t = {-1, -1, 42};
+    if (syscall(interval_nr, pid, &t) || t.sec || t.ns != 1000000 || t.guard != 42)
+        return 0;
+#ifdef __i386__
+    struct { long long sec, ns; unsigned guard; } wide = {-1, -1, 43};
+    if (syscall(423, pid, &wide) || wide.sec != t.sec || wide.ns != t.ns || wide.guard != 43
+        || !FAILS(syscall(423, pid, (void *)-1), 14))
+        return 0;
+#endif
+    return FAILS(syscall(interval_nr, -1, &t), 22)
+        && FAILS(syscall(interval_nr, 0x7fffffff, &t), 3)
+        && FAILS(syscall(interval_nr, pid, (void *)-1), 14);
+}
 
 static int attributes(int pid, unsigned policy, unsigned size) {
     struct {
@@ -77,9 +92,11 @@ static int check(void) {
     if (!FAILS(syscall(max_nr, -1), 22) || !FAILS(syscall(min_nr, 4), 22))
         return 32;
     int pid = getpid(), zero = 0, one = 1, priority = -1;
+    if (!interval(0) || !interval(pid)) return 33;
     if (syscall(getpolicy, 0) != OTHER || syscall(setpolicy, pid, BATCH, &zero)
         || syscall(getpolicy, pid) != BATCH || syscall(getpolicy, 0) != BATCH)
         return 1;
+    if (!interval(pid)) return 34;
     if (syscall(setparam, 0, &zero) || syscall(getparam, pid, &priority)
         || priority || syscall(getpolicy, 0) != BATCH)
         return 2;

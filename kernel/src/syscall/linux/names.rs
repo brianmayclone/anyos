@@ -125,6 +125,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_SCHED_GETSCHEDULER => "sched_getscheduler",
         LINUX_SYS_SCHED_GET_PRIORITY_MAX => "sched_get_priority_max",
         LINUX_SYS_SCHED_GET_PRIORITY_MIN => "sched_get_priority_min",
+        LINUX_SYS_SCHED_RR_GET_INTERVAL => "sched_rr_get_interval",
         LINUX_SYS_GETPPID => "getppid",
         LINUX_SYS_ARCH_PRCTL => "arch_prctl",
         LINUX_SYS_GETTID => "gettid",

@@ -183,6 +183,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         158 => LINUX_SYS_SCHED_YIELD,
         159 => LINUX_SYS_SCHED_GET_PRIORITY_MAX,
         160 => LINUX_SYS_SCHED_GET_PRIORITY_MIN,
+        161 => LINUX_SYS_SCHED_RR_GET_INTERVAL,
         162 => return linux_clock_nanosleep(0, 0, a, b, true),
         168 => LINUX_SYS_POLL,
         172 => LINUX_SYS_PRCTL,
@@ -370,6 +371,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         413 => LINUX_SYS_PSELECT6,
         420 => return linux_semop(a, b, c, d),
         422 => LINUX_SYS_FUTEX,
+        423 => LINUX_SYS_SCHED_RR_GET_INTERVAL,
         434 => LINUX_SYS_PIDFD_OPEN,
         435 => LINUX_SYS_CLONE3,
         436 => LINUX_SYS_CLOSE_RANGE,
@@ -416,7 +418,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         _ => {}
     }
     [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9] = args;
-    dispatch_checked(&mut regs)
+    // Both interval layouts must pass through the same namespace filter.
+    dispatch_checked(&mut regs, number == 161)
 }
 
 // waitpid and wait4 share the same child selection and reaping rules.

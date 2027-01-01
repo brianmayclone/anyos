@@ -343,6 +343,7 @@ const LINUX_SYS_SCHED_SETSCHEDULER: u64 = 144;
 const LINUX_SYS_SCHED_GETSCHEDULER: u64 = 145;
 const LINUX_SYS_SCHED_GET_PRIORITY_MAX: u64 = 146;
 const LINUX_SYS_SCHED_GET_PRIORITY_MIN: u64 = 147;
+const LINUX_SYS_SCHED_RR_GET_INTERVAL: u64 = 148;
 const LINUX_SYS_MLOCK: u64 = 149;
 const LINUX_SYS_MUNLOCK: u64 = 150;
 const LINUX_SYS_MLOCK2: u64 = 325;
@@ -520,10 +521,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     if let Some(result) = seccomp::check(regs.rax as u32, regs.rip, args, Some(regs)) {
         return result;
     }
-    dispatch_checked(regs)
+    dispatch_checked(regs, false)
 }
 
-fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
+fn dispatch_checked(regs: &mut SyscallRegs, time32: bool) -> u64 {
     let nr = regs.rax;
     let rbp_before = regs.rbp;
     let a1 = regs.rdi;
@@ -869,6 +870,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SCHED_GETSCHEDULER => scheduling::get(linux_i32_arg(a1), None),
         LINUX_SYS_SCHED_GET_PRIORITY_MAX => scheduling::priority_bound(linux_i32_arg(a1), true),
         LINUX_SYS_SCHED_GET_PRIORITY_MIN => scheduling::priority_bound(linux_i32_arg(a1), false),
+        LINUX_SYS_SCHED_RR_GET_INTERVAL => scheduling::interval(linux_i32_arg(a1), a2, time32),
         LINUX_SYS_SYNC => linux_sync(),
         LINUX_SYS_SECCOMP => seccomp::syscall(a1, a2, a3),
         LINUX_SYS_PRCTL if a1 == 21 => seccomp::mode(),
