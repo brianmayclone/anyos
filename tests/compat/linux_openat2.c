@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 _Static_assert(SYS_openat2 == 437 && sizeof(struct open_how) == 24, "openat2 ABI");
@@ -33,6 +34,60 @@ static void reject(int dir, const char *path, const void *how, size_t size,
 }
 #define expect(d, p, h, n, e) reject(d, p, h, n, e, __LINE__)
 #define policy(d, p, r, e) reject(d, p, &(struct open_how){.resolve = r}, sizeof(struct open_how), lxe ? ENOSYS : (e), __LINE__)
+
+static const struct open_how beneath = {
+    .flags = O_PATH | O_DIRECTORY | O_NOFOLLOW, .resolve = RESOLVE_BENEATH
+};
+
+static void mapped(const char *parent, const char *child) {
+    int base = open(parent, O_PATH | O_DIRECTORY);
+    check(base >= 0);
+    if (base < 0) return;
+    int plain = openat(base, child, beneath.flags);
+    check(plain >= 0);
+    int limited = request(base, child, &beneath, sizeof beneath);
+    if (limited < 0) {
+        check(errno == ENOSYS);
+    } else {
+        struct stat a, b;
+        check(!fstat(plain, &a) && !fstat(limited, &b) &&
+              a.st_dev == b.st_dev && a.st_ino == b.st_ino);
+        check(!close(limited));
+    }
+    printf("beneath %s: %s\n", child, limited < 0 ? "unsupported" : "same identity");
+    check(!close(plain));
+    check(!close(base));
+}
+
+// The child opens a directory for reading while the parent holds many directory
+// descriptors. Fork first so that the child has its own empty slots.
+static void many(const char *path) {
+    int gate[2];
+    if (pipe(gate)) { check(0); return; }
+    pid_t pid = fork();
+    if (!pid) {
+        char c;
+        close(gate[1]);
+        if (read(gate[0], &c, 1) != 1) _exit(1);
+        int fd = openat(AT_FDCWD, path, O_RDONLY | O_DIRECTORY);
+        _exit(fd < 0 || close(fd));
+    }
+    close(gate[0]);
+    if (pid < 0) { check(0); close(gate[1]); return; }
+    int fds[1024], count = 0;
+    while (count < 1024) {
+        int fd = open(path, O_PATH | O_DIRECTORY);
+        if (fd < 0) { check(errno == EMFILE); break; }
+        fds[count++] = fd;
+    }
+    check(count >= 128);
+    printf("beneath held directories: %d\n", count);
+    check(write(gate[1], "x", 1) == 1);
+    close(gate[1]);
+    int status;
+    check(waitpid(pid, &status, 0) == pid && status == 0);
+    while (count) check(!close(fds[--count]));
+}
 
 int main(int argc, char **argv) {
     int lxe = argc == 2 && !strcmp(argv[1], "--lxe");
@@ -155,7 +210,22 @@ int main(int argc, char **argv) {
         check(close(child) == 0);
     }
 
+    int held = openat(dir, "sub", O_PATH | O_DIRECTORY);
+    check(held >= 0);
     check(unlinkat(dir, "sub", AT_REMOVEDIR) == 0);
+    check(mkdirat(dir, "sub", 0700) == 0);
+    check(mkdirat(dir, "sub/new", 0700) == 0);
+    check(request(held, "new", &beneath, sizeof beneath) < 0);
+    check(!close(held));
+    check(!unlinkat(dir, "sub/new", AT_REMOVEDIR));
+    check(!unlinkat(dir, "sub", AT_REMOVEDIR));
+    if (lxe) {
+        const char *home = getenv("HOME");
+        check(home && *home);
+        if (home && *home) mapped(home, "Downloads");
+        mapped("/", "home");
+    }
+    many(name);
     check(unlinkat(dir, "data", 0) == 0);
     check(close(dir) == 0);
     check(rmdir(name) == 0);

@@ -9,6 +9,7 @@ const TMPFILE: u64 = 0o20000000;
 // Access mode, create, excl, noctty, trunc, append, nonblock, dsync,
 // async, direct, largefile, directory, nofollow, noatime, cloexec, sync.
 const FLAGS: u64 = 3 | 0o7777700 | opath::O_PATH | TMPFILE;
+const BENEATH: u64 = 8;
 const VERSION_ZERO: usize = 24;
 const MAX_SIZE: usize = 4096;
 
@@ -41,6 +42,9 @@ pub(super) fn open(dirfd: i32, path: u64, how: u64, size: u64) -> u64 {
     if flags & TMPFILE != 0 && (flags & DIRECTORY == 0 || flags & 3 == 0) {
         return linux_err(EINVAL);
     }
+    if resolve == BENEATH && flags & !CLOEXEC == (opath::O_PATH | DIRECTORY | NOFOLLOW) {
+        return beneath(dirfd, path, flags).map_or_else(linux_err, u64::from);
+    }
     // Preserve the old ENOSYS fallback for valid but unsupported requests.
     // openat cannot enforce walk constraints, provide an anonymous file here
     // or make an access-mode-3 descriptor that permits neither read nor write.
@@ -48,4 +52,24 @@ pub(super) fn open(dirfd: i32, path: u64, how: u64, size: u64) -> u64 {
         return linux_err(ENOSYS);
     }
     linux_openat(dirfd, path, flags, mode)
+}
+
+/// One direct child of an open directory. Never pass the original pointer
+/// to openat after checking it and never follow a link at the leaf.
+fn beneath(dirfd: i32, ptr: u64, flags: u64) -> Result<u32, i32> {
+    if dirfd == LINUX_AT_FDCWD { return Err(ENOSYS); }
+    let len = handlers::helpers::read_user_str_safe(ptr).ok_or(EFAULT)?.len();
+    if len == 4096 { return Err(36); } // ENAMETOOLONG
+    let bytes = handlers::helpers::copy_user_bytes(ptr, len + 1, 4096).ok_or(EFAULT)?;
+    let bytes = bytes.strip_suffix(&[0]).ok_or(EAGAIN)?;
+    let raw = core::str::from_utf8(bytes).map_err(|_| EINVAL)?;
+    if raw.is_empty() { return Err(ENOENT); }
+    let name = raw.trim_end_matches('/');
+    if raw.starts_with('/') || name == ".." || name.starts_with("../") {
+        return Err(18); // EXDEV
+    }
+    if name == "." || name.contains(['/', '\\', '\0']) {
+        return Err(ENOSYS);
+    }
+    opath::child_directory(dirfd as u32, name, flags)
 }

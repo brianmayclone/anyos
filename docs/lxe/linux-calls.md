@@ -55,7 +55,15 @@ See `tests/compat/linux_pidfd_open.c`. Creating a descriptor through
 `openat2` (437 on x86-64 and i386) checks the three 64-bit fields of
 `open_how` and accepts zero-filled extensions up to one page. Unknown bits, incompatible
 `RESOLVE_BENEATH` and `RESOLVE_IN_ROOT`, and malformed `O_TMPFILE` requests
-return `EINVAL`. Valid requests with path restrictions, `O_TMPFILE` or
+return `EINVAL`. GNU tar 1.35 opens each subdirectory relative to the
+previous directory with `RESOLVE_BENEATH`, `O_PATH | O_DIRECTORY | O_NOFOLLOW`
+and optional `O_CLOEXEC`. LXE supports this single-component lookup on
+native exFAT directories inside the Linux root with no private mounts.
+It rejects absolute names, parent traversal and symlinks, including links
+with a trailing slash. `linux_i386.py` exercises both ABIs and checks
+that replacing a renamed directory does not redirect an open handle.
+
+Other valid path restrictions, `O_TMPFILE` or
 access mode 3 still return `ENOSYS` before lookup so callers can keep
 their existing fallback. Ordinary requests use `openat` with its existing
 permission checks.
