@@ -569,6 +569,15 @@ Der normale Start und `--samples` reichen keine Aufträge ein.
 Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
 den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
 Decoderprofil, die Ausgabeformate und Konfigurationen für 1920 × 1080.
+Für die unverschlüsselten Testdaten akzeptiert die Probe nur
+`DXVA_NoEncrypt` für den Bitstrom. Die Auswahl von `ConfigBitstreamRaw`
+orientiert sich an [FFmpegs DXVA-Konfigurationswahl](https://ffmpeg.org/doxygen/trunk/dxva2_8c_source.html).
+Bei AVC versucht sie zuerst 2 und danach 1, bei HEVC nur 1.
+Die Probe protokolliert die vom Treiber verlangte Mindestzahl an
+Ausgabeflächen. Das WXE-Modell prüft die Auswahl bei fehlerhaften,
+verschlüsselten und unbekannten Einträgen sowie den zweiten Versuch
+nach einem fehlgeschlagenen AVC-Erstellungsaufruf.
+
 Zusätzlich fordert sie am unmittelbaren Kontext `ID3D11VideoContext` an.
 Nach `CreateVideoDecoder` prüft sie eine Textur mit `D3D11_BIND_DECODER`
 und eine Ausgabeansicht für dasselbe Profil. AVC High und HEVC Main

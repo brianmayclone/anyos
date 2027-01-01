@@ -33,23 +33,7 @@ static int decoder(Obj *device,Obj *v,const Codec *codec,U count) {
     hr=FN(v,14,const Desc *,U *)(v,&desc,&configs);
     if (hr) { VALUE("GetVideoDecoderConfigCount failed",hr); return 0; }
     VALUE("1920x1080 configs",configs);
-    if (configs>256) { LOG("config limit exceeded"); return 0; }
-    for (i=0;i<configs;i++) {
-        Config config;
-        hr=FN(v,15,const Desc *,U,Config *)(v,&desc,i,&config);
-        if (hr) { VALUE("GetVideoDecoderConfig failed",hr); continue; }
-        Obj *d=0;
-        hr=FN(v,3,const Desc *,const Config *,Obj **)(v,&desc,&config,&d);
-        if (!hr && d) {
-            VALUE("CreateVideoDecoder succeeded config",i);
-            int ready=output_view(device,v,&desc);
-            release(d);
-            if (ready) LOG("decoder output view created");
-            return ready;
-        }
-        VALUE("CreateVideoDecoder unavailable hr",hr);
-    }
-    return 0;
+    return try_configs(device,v,codec,&desc,configs);
 }
 
 static int describe(Obj *adapter,Adapter *a) {
