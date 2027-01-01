@@ -191,6 +191,13 @@ pub(super) fn redirected(slot: u32) -> bool {
     scheduler::current_thread_pty_id() != 0 || pipe() != 0
 }
 
+pub(super) fn is_folder(handle: u64) -> bool {
+    use crate::fs::{fd_table::FdKind, file::FileType, vfs};
+    let entry = map_fd_handle(handle).and_then(crate::task::scheduler::current_fd_get);
+    matches!(entry.map(|e| e.kind), Some(FdKind::File { global_id })
+        if matches!(vfs::fstat(global_id), Ok((FileType::Directory, ..))))
+}
+
 pub(super) fn file_type(handle: u64) -> Option<u64> {
     use crate::fs::fd_table::FdKind;
     let slot = map_fd_handle(handle)?;

@@ -2660,7 +2660,30 @@ fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
 
 const DELETE_ACCESS: u64 = 0x1_0000;
 
+/// A new handle goes to child processes only if the program asked for that.
 fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide: bool) -> u64 {
+    // 32-bit programs pass no attributes here, see open_file in runtime.c.
+    let inherit = match security::attributes(regs.r9) {
+        Ok((_, inherit)) => inherit,
+        Err(error) => {
+            write_user_u32(last_error_address(), error);
+            return INVALID_HANDLE_VALUE;
+        }
+    };
+    let handle = open_for_program(regs, name_ptr, desired_access, wide);
+    if handle != INVALID_HANDLE_VALUE {
+        #[cfg(target_arch = "x86_64")]
+        if handles::inheritance_flags(handle, 2, !inherit as u64).is_some() {
+            return handle;
+        }
+        if let Some(fd) = map_fd_handle(handle).filter(|&fd| fd > 2) {
+            crate::task::scheduler::current_fd_set_cloexec(fd, !inherit);
+        }
+    }
+    handle
+}
+
+fn open_for_program(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide: bool) -> u64 {
     let Some(name) = read_wxe_string(name_ptr, wide) else {
         return INVALID_HANDLE_VALUE;
     };
@@ -2713,6 +2736,14 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
         Some(link) => link.map(|handle| (handle, FILE_OPENED)),
         None => open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32, overlapped),
     };
+    // A folder opens only with FILE_FLAG_BACKUP_SEMANTICS.
+    let opened = opened.and_then(|(handle, info)| {
+        if stack_arg(regs, 6).unwrap_or(0) & 0x0200_0000 == 0 && files::is_folder(handle) {
+            nt_close(handle);
+            return Err(STATUS_ACCESS_DENIED);
+        }
+        Ok((handle, info))
+    });
     match opened {
         Ok((handle, info)) => {
             // Only for a new file. This handle keeps the access it was opened with.

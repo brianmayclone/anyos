@@ -188,6 +188,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Windows programs
 
 - File searches in 64-bit Windows C programs now report available modification times. (#2629)
+- Files that a 64-bit Windows program opens no longer stay open in the programs it starts, unless it asks for that. Opening a folder like a file fails as on Windows. (#2467)
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
 - Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
