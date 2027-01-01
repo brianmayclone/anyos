@@ -103,6 +103,23 @@ fn unseen_words() {
     let document = Document::open(w.finish("")).unwrap();
     let drawing = document.show(0);
     let text: String = drawing.letters.iter().map(|l| l.text.as_str()).collect();
-    assert!(text.contains("Grüß") && text.contains('Ω'), "{text:?}");
+    assert!(text.contains("Grüß") && text.contains("Ω😀"), "{text:?}");
     assert!(!drawing.commands.iter().any(|c| matches!(c, Command::Fill { .. })));
+}
+
+/// A letter that is a picture is kept once and shown where it is placed.
+#[test]
+fn stamps_are_placed_like_outlines() {
+    let mut w = Writer::new();
+    let red = Picture { width: 2, height: 1, pixels: vec![255, 0, 0, 255, 255, 0, 0, 0].into(), stencil: false };
+    let stamp = w.stamp(&red, [0.1, -0.2, 1.1, 0.8]);
+    w.begin_page([0., 0., 200., 100.]);
+    for x in [10., 50.] {
+        w.place(stamp, [20., 0., 0., 20., x, 40.]);
+    }
+    let file = w.finish("");
+    assert_eq!(file.windows(15).filter(|w| w == b"/Subtype /Image").count(), 2); // colours and alpha
+    let commands = Document::open(file).unwrap().draw(0);
+    assert_eq!(commands.iter().filter(|c| **c == Command::Picture(red.clone())).count(), 2);
+    assert!(commands.contains(&Command::Transform([1., 0., 0., 1., 0.1, -0.2])));
 }

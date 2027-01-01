@@ -1,7 +1,7 @@
 //! Paper geometry and a bounded PDF for programs that lay out their own pages.
 //! Coordinates start at the top left of the printable area, in 96 dpi pixels.
-use super::{layout, outline};
-use alloc::{collections::BTreeMap, vec, vec::Vec};
+use super::{coloured, layout, outline};
+use alloc::{collections::{BTreeMap, BTreeSet}, vec, vec::Vec};
 use libpdfwrite::{Command, Picture, Segment, Writer};
 
 pub use layout::MOST_PAGES;
@@ -37,7 +37,7 @@ impl Paper {
         }
         let (width, height) = self.0.size;
         let mut page = Page {
-            writer: Writer::new(), glyphs: BTreeMap::new(), budget: self.1.checked_mul(4)?,
+            writer: Writer::new(), glyphs: BTreeMap::new(), pictures: BTreeSet::new(), budget: self.1.checked_mul(4)?,
         };
         for number in first as usize..=(last as usize).min(count) {
             page.writer.begin_page([0., 0., width, height]);
@@ -54,6 +54,8 @@ impl Paper {
 pub struct Page {
     writer: Writer,
     glyphs: BTreeMap<(u32, char), usize>,
+    /// Which of them are pictures.
+    pictures: BTreeSet<(u32, char)>,
     // Bound the uncompressed work as well as the final PDF.
     budget: usize,
 }
@@ -84,6 +86,21 @@ impl Page {
         }
         let shape = self.writer.shape(&glyph.path, false);
         self.glyphs.insert((font, letter), shape);
+        true
+    }
+
+    /// The same for a letter that this font shows as a picture, as emoji are.
+    pub fn has_picture(&mut self, font: u32, letter: char) -> bool {
+        if self.pictures.contains(&(font, letter)) {
+            return true;
+        }
+        let Some((picture, area)) = coloured(font, letter) else { return false };
+        if self.charge(picture.pixels.len()).is_none() {
+            return false;
+        }
+        let shape = self.writer.stamp(&picture, area);
+        self.glyphs.insert((font, letter), shape);
+        self.pictures.insert((font, letter));
         true
     }
 

@@ -9,6 +9,10 @@ use alloc::{collections::{BTreeMap, BTreeSet}, format, string::String, vec, vec:
 /// Boxes of groups; their content is limited by the clip around them.
 const WIDE: &str = "-100000 -100000 100000 100000";
 
+/// First number of a surrogate, and how many there are.
+const BEYOND: u16 = 0xD800;
+const MOST_BEYOND: usize = 0x800;
+
 /// What a page or a group collects until it ends.
 struct Layer {
     out: String,
@@ -54,6 +58,9 @@ pub struct Writer {
     /// letters were first. Viewers see a space where a letter ends long before
     /// the next one.
     words: BTreeMap<u32, (usize, BTreeMap<u16, f64>)>,
+    /// Letters of the unseen text that have no number of 16 bits. They get those
+    /// from [`BEYOND`] on, which no letter has.
+    beyond: Vec<char>,
 }
 impl Default for Writer {
     fn default() -> Self {
@@ -62,7 +69,7 @@ impl Default for Writer {
 }
 impl Writer {
     pub fn new() -> Self {
-        Writer { objects: vec![Vec::new(); 2], pages: Vec::new(), media: [0.; 4], layers: Vec::new(), states: BTreeMap::new(), pictures: BTreeMap::new(), words: BTreeMap::new() }
+        Writer { objects: vec![Vec::new(); 2], pages: Vec::new(), media: [0.; 4], layers: Vec::new(), states: BTreeMap::new(), pictures: BTreeMap::new(), words: BTreeMap::new(), beyond: Vec::new() }
     }
     /// Starts a page and ends the one before it. The size is in points.
     pub fn begin_page(&mut self, media: Rect) {
@@ -102,7 +109,18 @@ impl Writer {
         let data = outline(path) + if even_odd { "f*" } else { "f" };
         self.stream(&format!("/Type /XObject /Subtype /Form /BBox [{}]", list(&edges)), data.as_bytes())
     }
-    /// Fills a kept outline with the current colour, after `matrix`.
+    /// Keeps a picture that fills `area`, for [`Writer::place`] like an outline.
+    /// Letters of fonts that consist of pictures are such.
+    pub fn stamp(&mut self, picture: &Picture, area: Rect) -> usize {
+        let [left, bottom, right, top] = area;
+        self.layers.push(Layer::new([0.; 3]));
+        self.draw(&Command::Transform([right - left, 0., 0., top - bottom, left, bottom]));
+        self.draw(&Command::Picture(picture.clone()));
+        let layer = self.layers.pop().unwrap_or_else(|| Layer::new([0.; 3]));
+        let about = format!("/Type /XObject /Subtype /Form /BBox [{}] /Resources {}", list(&area), layer.resources());
+        self.stream(&about, layer.out.as_bytes())
+    }
+    /// Shows a kept outline in the current colour, or a kept picture, after `matrix`.
     pub fn place(&mut self, shape: usize, matrix: [f64; 6]) {
         if let Some(layer) = self.layers.last_mut() {
             layer.uses.insert(('X', shape));
@@ -124,7 +142,13 @@ impl Writer {
         layer.uses.insert(('F', *font));
         let mut out = format!("BT 3 Tr /F{font} {} Tf {} {} Td [", number(size), number(letters[0].1), number(y));
         for (n, (letter, x)) in letters.iter().enumerate() {
-            let code = u16::try_from(*letter as u32).unwrap_or(0xFFFD);
+            let code = u16::try_from(*letter as u32).unwrap_or_else(|_| {
+                let known = self.beyond.iter().position(|c| c == letter).unwrap_or_else(|| {
+                    self.beyond.push(*letter);
+                    self.beyond.len() - 1
+                });
+                if known < MOST_BEYOND { BEYOND + known as u16 } else { 0xFFFD }
+            });
             let next = letters.get(n + 1).map_or(end, |l| l.1);
             let width = ((next - x) / size * 1000.).clamp(-30000., 30000.);
             // The number corrects the width in the font.
@@ -136,7 +160,12 @@ impl Writer {
     }
     /// No viewer has to know the font, as its letters are never drawn.
     fn font(&mut self, font: usize, widths: &BTreeMap<u16, f64>) {
-        let upper: BTreeSet<u8> = widths.keys().map(|code| (code >> 8) as u8).collect();
+        let beyond = |code: &u16| self.beyond.get(code.checked_sub(BEYOND)? as usize).filter(|_| *code < BEYOND + MOST_BEYOND as u16);
+        let upper: BTreeSet<u8> = widths.keys().filter(|code| beyond(code).is_none()).map(|code| (code >> 8) as u8).collect();
+        let singles: Vec<String> = widths.keys().filter_map(|code| {
+            let letter: String = beyond(code)?.encode_utf16(&mut [0; 2]).iter().map(|half| format!("{half:04X}")).collect();
+            Some(format!("<{code:04X}> <{letter}>\n"))
+        }).collect();
         let widths: String = widths.iter().map(|(code, width)| format!("{code} [{width}] ")).collect();
         let ranges: Vec<String> = upper.iter().map(|b| {
             // Not from 0, as some readers take that for no text at all.
@@ -144,7 +173,8 @@ impl Writer {
             format!("<{b:02X}{low:02X}> <{b:02X}FF> <{b:02X}{low:02X}>\n")
         }).collect();
         let ranges: String = ranges.chunks(100).map(|part| format!("{} beginbfrange\n{}endbfrange\n", part.len(), part.concat())).collect();
-        let map = format!("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n{ranges}endcmap CMapName currentdict /CMap defineresource pop end end");
+        let singles: String = singles.chunks(100).map(|part| format!("{} beginbfchar\n{}endbfchar\n", part.len(), part.concat())).collect();
+        let map = format!("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n{ranges}{singles}endcmap CMapName currentdict /CMap defineresource pop end end");
         let map = self.stream("", map.as_bytes());
         let about = self.object(b"<< /Type /FontDescriptor /FontName /Unseen /Flags 4 /FontBBox [0 -200 500 800] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>".to_vec());
         let below = self.object(format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Unseen /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {about} 0 R /DW 500 /W [{widths}] /CIDToGIDMap /Identity >>").into_bytes());
