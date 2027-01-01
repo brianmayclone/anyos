@@ -105,7 +105,9 @@ mod material;
 #[test]
 fn no_name_is_declared_twice_in_the_shader_of_the_land() {
     let [_, layered] = rich::layered();
-    for land in [rich::FS_TERRAIN, &layered] {
+    let full = material::rich(&rich::furnished(&layered)).unwrap();
+    let traced = traced::shader(&full).unwrap();
+    for land in [rich::FS_TERRAIN, &layered, &full, &traced] {
         let mut names = std::collections::BTreeSet::new();
         for line in land.split("void main()").nth(1).unwrap().lines() {
             let Some(rest) = line.strip_prefix("    ").filter(|l| !l.starts_with(' ')) else { continue };

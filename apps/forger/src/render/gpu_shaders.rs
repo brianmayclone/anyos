@@ -247,7 +247,7 @@ void main() {
     if (vSurface.y > 0.5) pigment *= vec3(0.90, 0.87, 0.90);
     pigment = mix(pigment, tone.rgb * luma, leaf * tone.a);
     float snow = clamp((vShadow.w - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0);
-    pigment = mix(pigment * (1.0 - 0.22 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
+    pigment = mix(pigment * (1.0 - 0.34 * uGround.y * clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0)), vec3(0.49, 0.53, 0.60), snow);
     float skyward = 0.5 + n.y * 0.5;
     float sunlit = vSurface.w;
     if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
@@ -416,10 +416,10 @@ void main() {
     // Between the blades of grass it is darker, see mesh/turf.rs.
     float deep = n.y > 0.5 && vSurface.y > -0.01 && vSurface.y < 0.09 && uBelowTurf > 0.0 ? clamp(1.0 - vSurface.z * uBelowTurf, 0.0, 1.0) : 0.0;
     albedo *= 1.0 - 0.45 * green * deep;
-    // Rain and snow reach only what lies open.
-    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
+    // Rain and snow reach only what lies open, and nothing stays on what glows.
+    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
     float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
-    float snow = open * level * clamp((vShadow.w - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
+    float snow = open * level * clamp((vShadow.w - wide) * 4.0, 0.0, 1.0);
     float wet = open * uGround.y * (1.0 - snow);
     float soak = vSurface.y < -0.05 ? 0.0 : 0.9;
     // Waves keep the shore wet and dark, but no dry pit.

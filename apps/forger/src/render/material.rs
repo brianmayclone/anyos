@@ -136,17 +136,19 @@ const COLOURS: [[&str; 2]; 4] = [
 const GLOSS: [&str; 2] = ["    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish;", "    // Water fills the joints first, then it stands in the hollows of level
     // ground, where it is as smooth as a mirror.
     float hollow = texture2D(uVariation, fract(vWorld.xz * 0.061 + 0.37)).r * 0.75 + texture2D(uVariation, fract(vWorld.zx * 0.23)).r * 0.25;
-    float deep = (open * uRain.z * (1.0 - snow) * 0.40 - hollow - (stuff.r - 0.6) * 0.14) * clamp(n.y * 12.0 - 11.0, 0.0, 1.0) * polish * (vSurface.y > 0.1 ? 0.0 : 1.0);
-    float pool = clamp(deep * 22.0, 0.0, 1.0);
+    float brim = (open * uRain.z * (1.0 - snow) * 0.365 - hollow - (stuff.r - 0.6) * 0.14) * clamp(n.y * 12.0 - 11.0, 0.0, 1.0) * polish * (vSurface.y > 0.1 ? 0.0 : 1.0);
+    float pool = clamp(brim * 22.0, 0.0, 1.0) * clamp(uRain.z * 4.0, 0.0, 1.0);
     // Mud and sand are darkest around the water.
-    albedo *= 1.0 - 0.25 * soak * clamp(deep * 9.0 + 0.7, 0.0, 1.0) * wet * clamp(n.y * 12.0 - 11.0, 0.0, 1.0);
+    albedo *= 1.0 - 0.25 * soak * clamp(brim * 9.0 + 0.7, 0.0, 1.0) * wet * clamp(n.y * 12.0 - 11.0, 0.0, 1.0);
     albedo *= 1.0 - 0.45 * pool;
     float rough = mix(stuff.g, 0.10, max(pool, wet * (0.75 - 0.7 * soak)));
     bumped = normalize(mix(bumped, n, pool * 0.93));
     float seen = clamp(1.4 - vSurface.z * 0.09, 0.0, 1.0);
+    float ripple = 0.0;
     if (pool * seen * uRain.y > 0.01) {
         vec2 rings = ring(vWorld.xz * 2.7, 0.0) + ring(vWorld.zx * 3.9 + 5.3, 2.0);
-        bumped = normalize(bumped + vec3(rings.x, 0.0, rings.y) * 0.22 * pool * seen * uRain.y);
+        bumped = normalize(bumped + vec3(rings.x, 0.0, rings.y) * 0.3 * pool * seen * uRain.y);
+        ripple = (rings.x + rings.y) * pool * seen * uRain.y;
     }
     float drops = wet * (1.0 - soak) * (1.0 - pool) * seen;
     if (drops > 0.05) {
@@ -178,7 +180,7 @@ const MIRROR: [&str; 2] = ["    // Polished things have a negative value here", 
     float ridge = 0.16 + 0.34 * texture2D(uVariation, fract(vec2(thrown.x, thrown.z) * 0.31 + vWorld.xz * 0.004)).r;
     vec3 shown = mix(uBounce * vec3(0.55, 0.75, 0.42), uSkyLight * 1.15, smoothstep(ridge - 0.05, ridge + 0.09, thrown.y)) * min(vSurface.x, 1.0);
     over = mix(over, shown, pool);
-    color += over * back * (1.0 - snow);
+    color += over * back * (1.0 - snow) + uSkyLight * ripple * 0.16;
     color = mix(color, albedo * (over * 1.7 + sun * lit * gloss * 6.0 + vec3(1.0, 0.46, 0.15) * warm) + color * 0.25, stuff.a * (vSurface.y < -0.05 ? 0.0 : 1.0));
     // Polished things have a negative value here"];
 
