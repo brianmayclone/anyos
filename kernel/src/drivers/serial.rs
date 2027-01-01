@@ -530,10 +530,10 @@ fn serial_irq_handler(_irq: u8) {
 /// sends fewer.
 #[cfg(target_arch = "x86_64")]
 const SHARE: usize = 16;
-/// A test with a real graphics card reads its log here, and a card that hangs the
-/// machine must not take the last lines with it.
+/// For the search for a fault that hangs the whole machine: it must not take the last
+/// lines with it. Programs wait for the output again.
 #[cfg(target_arch = "x86_64")]
-const UNLIMITED: bool = cfg!(feature = "display-real-card-test");
+const UNLIMITED: bool = cfg!(feature = "serial-unlimited");
 /// The rest waits for the timer.
 #[cfg(target_arch = "x86_64")]
 static HELD: AtomicBool = AtomicBool::new(false);

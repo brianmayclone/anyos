@@ -28,6 +28,9 @@ display-escape-test = []
 # Start drivers of real graphics cards on an order. Only for tests with a card that
 # is given to a virtual machine.
 display-real-card-test = []
+# Send the log to the serial port without a limit, also beside programs. Only to find
+# a fault that hangs the whole machine, never for measurements or in a release.
+serial-unlimited = []
 # Enable in-kernel KUnit self-tests.  Tests run during boot after heap init
 # and report results via serial output.  Never enable in production builds.
 kunit = []
