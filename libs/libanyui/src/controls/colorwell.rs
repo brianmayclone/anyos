@@ -32,7 +32,7 @@ impl Control for ColorWell {
             (chosen, _) => chosen,
         };
         let palette = crate::controls::chrome::neutral_palette(b.hovered, false, b.disabled);
-        crate::controls::chrome::draw_surface(surface, p.x, p.y, p.w, p.h, corner, palette);
+        crate::controls::chrome::draw_interactive(surface, p.x, p.y, p.w, p.h, corner, palette, b.focused && !b.disabled);
         if p.w > 6 && p.h > 6 {
             crate::draw::fill_rounded_rect(
                 surface,
@@ -56,10 +56,18 @@ impl Control for ColorWell {
     }
 
     fn is_interactive(&self) -> bool {
-        true
+        !self.base.disabled
     }
 
     fn handle_click(&mut self, _lx: i32, _ly: i32, _button: u32) -> EventResponse {
         EventResponse::CLICK
+    }
+
+    fn handle_key_down(&mut self, keycode: u32, _char_code: u32, _modifiers: u32) -> EventResponse {
+        if keycode == crate::control::KEY_SPACE || keycode == crate::control::KEY_ENTER {
+            EventResponse::CLICK
+        } else {
+            EventResponse::IGNORED
+        }
     }
 }
