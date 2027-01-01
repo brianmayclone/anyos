@@ -3605,6 +3605,9 @@ impl ExFatFs {
 
     /// Delete a file or directory and free its cluster chain.
     pub fn delete_file(&mut self, parent_cluster: u32, name: &str) -> Result<(), FsError> {
+        if self.delete_renamed(parent_cluster, name)? {
+            return Ok(());
+        }
         let mut cur = parent_cluster;
         let mut announced = false;
 

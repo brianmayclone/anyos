@@ -58,8 +58,8 @@ There are no deltas: every later change of a file would have to complete all old
 files that programs change inside are nearly all databases and disks, which are left out anyway.
 
 Many programs save as: rename `a` to `a~`, create `a`, delete `a~`. For 15 seconds the volume remembers that `a` became `a~`. The history stays with `a~`. Only
-if `a~` is deleted in that time and there is a new `a` **of the same owner**, the old chain becomes a version of `a`, which takes the history over. Two
-files never share one. Any other deletion is final.
+if `a~` is deleted in that time and there is a new `a` **of the same owner**, the old chain becomes a version of `a`, which takes the history over. A flush
+makes sure that the new `a` is on the medium before `a~` goes; without versions both can be missing after a loss of power. Any other deletion is final.
 
 ## Space
 
@@ -87,7 +87,8 @@ path and passes the answer down, the file system knows no paths of users.
 
 Every call names the **file**, never a version. It passes the same checks as opening that file now: reading to list and open, writing to
 restore and delete. LIST leaves out versions that the caller may not read. So later changes of its rights count. Reading a version needs **its own** stored rights as well: a private file that was
-emptied and then shared does not show what it had before. `give` and `adopt` change the versions together with the file. Restoring reads the version through OPEN, so its own rights count there as well, and then
+emptied and then shared does not show what it had before. After a change of the owner
+(`chown`, `give`, `adopt`) older versions keep their rights: the new owner gets only what these allow. Restoring reads the version through OPEN, so its own rights count there as well, and then
 renames through the VFS with all checks. It keeps the present owner and mode, and never brings setuid back. Only the owner and root can do it: with another owner the history would end.
 The rename checks history, owner and mode of the file again. A file above the limit of `shm` that somebody has open is `Busy`.
 An open version has no path for programs, and nobody can change its rights or write to it. A file that replaces one of **another owner** does not take over the history;

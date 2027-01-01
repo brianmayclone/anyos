@@ -8,6 +8,7 @@ pub(crate) mod index;
 mod pending;
 mod policy;
 mod reading;
+mod recent;
 mod replaced;
 mod space;
 mod store;
@@ -61,6 +62,7 @@ pub(super) struct Versions {
     /// Objects of `.anyos-links` by their number
     moved: BTreeMap<u32, replaced::Moved>,
     rounds: thinning::Rounds,
+    recent: Vec<recent::Renamed>,
     /// Histories of deleted files
     doomed: Vec<u32>,
     /// A history that ends when the present rename succeeds
@@ -85,6 +87,7 @@ impl Versions {
             waiting: VecDeque::new(),
             moved: BTreeMap::new(),
             rounds: Default::default(),
+            recent: Vec::new(),
             doomed: Vec::new(),
             replaced: None,
             assign: None,

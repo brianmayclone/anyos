@@ -638,3 +638,83 @@ fn a_copy_is_whole_or_missing_after_a_loss_of_power() {
     println!("{} whole copies after {} losses of power", seen.0, seen.1);
     assert!(seen.0 > 100 && seen.1 > 100);
 }
+
+/// Rename to a backup, write a new file, delete the backup.
+fn save_with_backup(fs: &mut ExFatFs, dir: u32, name: &str, data: &[u8], owner: u16) {
+    fs.rename_entry(dir, name, dir, "backup~").unwrap();
+    fs.note_renamed((dir, name), (dir, "backup~"));
+    create(fs, dir, name, data, owner);
+    fs.delete_file(dir, "backup~").unwrap();
+}
+
+#[test]
+fn a_deleted_backup_becomes_a_version_of_the_new_file() {
+    let (id, mut fs) = new_volume(3000, 14);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    for number in 1..4 {
+        wait(100);
+        save_with_backup(&mut fs, root, "a", &content(1, number), 5);
+    }
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0), (1, 1), (1, 2)]);
+    // Within one edit the history moves on as well.
+    save_with_backup(&mut fs, root, "a", &content(1, 4), 5);
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0), (1, 1), (1, 2)]);
+    settle(&mut fs);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    // Not for another owner, and not for a backup that is deleted later.
+    wait(100);
+    save_with_backup(&mut fs, root, "a", &content(1, 5), 6);
+    assert_eq!(history(&fs, root, "a"), 0);
+    wait(100);
+    fs.rename_entry(root, "a", root, "b").unwrap();
+    fs.note_renamed((root, "a"), (root, "b"));
+    create(&mut fs, root, "a", &content(1, 6), 6);
+    wait(100);
+    fs.delete_file(root, "b").unwrap();
+    settle(&mut fs);
+    assert_eq!((history(&fs, root, "a"), fs.versions.index.len(), check_clusters(&fs).unwrap()), (0, 0, 0));
+    host_disk::detach(id);
+}
+
+#[test]
+fn a_loss_of_power_while_a_backup_is_deleted_harms_nothing() {
+    let mut count = 0;
+    for seed in 1..60u64 {
+        let (id, mut fs) = new_volume(1500, seed);
+        let root = fs.root_cluster;
+        for filler in 0..seed % 40 { fs.create_file(root, &format!("filler{filler}")).unwrap(); }
+        create(&mut fs, root, "a", &content(1, 0), 5);
+        settle(&mut fs);
+        disk(id).as_mut().unwrap().cut_every = 2;
+        for number in 1..4 {
+            wait(100);
+            save_with_backup(&mut fs, root, "a", &content(1, number), 5);
+            if seed % 2 == 0 { host_disk::pass(id); } else { fs.link_barrier().unwrap(); }
+        }
+        drop(fs);
+        let cuts = std::mem::take(&mut disk(id).as_mut().unwrap().cuts);
+        host_disk::detach(id);
+        for (at, (_, image)) in cuts.into_iter().enumerate() {
+            let id = host_disk::attach(image, at as u64 + 1);
+            let mut fs = mount(id);
+            for round in 0..2 {
+                let context = format!("seed {seed}, cut {at}, round {round}");
+                // An interrupted rename can leave both names of one file.
+                if let Err(e) = check_clusters(&fs) { assert!(e.contains("backup~") && e.contains("two owners"), "{context}: {e}"); }
+                let mut newest = None;
+                for name in ["a", "backup~"] {
+                    let Ok((inode, _, size, ..)) = fs.lookup_in_dir(root, name) else { continue };
+                    if size == 0 { continue; }
+                    newest = newest.max(Some(which(&read(&fs, inode, size)).unwrap_or_else(|e| panic!("{context}: {name}: {e}"))));
+                    versions(&fs, root, name).unwrap_or_else(|e| panic!("{context}: version of {name}: {e}"));
+                }
+                assert!(newest.is_some(), "{context}: no content is left");
+                settle(&mut fs);
+            }
+            count += 1;
+            host_disk::detach(id);
+        }
+    }
+    assert!(count > 200);
+}

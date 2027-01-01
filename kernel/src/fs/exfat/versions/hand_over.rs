@@ -26,7 +26,7 @@ pub(super) struct Waiting {
 pub(in crate::fs::exfat) struct Ticket(Waiting);
 
 impl Ticket {
-    fn mark(&self) -> Mark {
+    pub(super) fn mark(&self) -> Mark {
         (self.0.id.0, self.0.id.1 as u16)
     }
 }

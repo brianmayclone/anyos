@@ -54,7 +54,15 @@ impl ExFatFsDriver {
         }
         let keep = replace && fs.keeps_versions() && crate::fs::vfs::versions::wanted(new);
         let thread = crate::task::scheduler::current_tid();
-        if replace { fs.rename_over(thread, keep, |fs| fs.rename_entry(from, old_name, to, new_name)) } else { fs.rename_to_free(from, old_name, to, new_name) }
+        if replace {
+            fs.rename_over(thread, keep, |fs| fs.rename_entry(from, old_name, to, new_name))?;
+        } else {
+            fs.rename_to_free(from, old_name, to, new_name)?;
+        }
+        if fs.keeps_versions() && crate::fs::vfs::versions::wanted(old) {
+            fs.note_renamed((from, old_name), (to, new_name));
+        }
+        Ok(())
     }
 
     /// Rename an entry that `allowed` accepts by its owner and mode. The way to
