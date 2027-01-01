@@ -334,6 +334,9 @@ impl Renderer {
         if self.post.is_some() {
             super::foliage::treads(self.block_program, &self.trodden);
         }
+        let clouded = self.splendour.is_some_and(|own| own.has(super::splendour::CLOUDS));
+        self.drifting = [frame.day, sun.veil, if clouded { 0.72 * sun.visible_opacity * smoothstep(0.1, 0.35, sun.elevation) } else { 0.0 }];
+        self.drift(self.block_program);
         let rich = self.post.is_some().then(|| self.set_rich_light(sun, eye, now));
         let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {
             eye,
@@ -673,6 +676,7 @@ impl Renderer {
                 faint: self.faint,
                 heats: air::heats(&self.fires, eye, lens),
                 pattern: self.clouds,
+                light: self.splendour.map(|own| self.light(own, frame)),
                 now: frame.now,
             };
             let movers = motion::Movers { vbo: self.movers_vbo, was: self.past_vbo, count: (self.past.was.len() / motion::EACH) as i32 };
@@ -680,6 +684,33 @@ impl Renderer {
             // Traced light knows its corners, and how dark it is.
             let depths = post::Depths { ramps: self.focus.ramps(), blur: self.blur };
             post.end(lens, sun, &haze, &depths, terrain.traced.map(|eyes| (self.white, eyes)), window, self.sky_vbo);
+        }
+    }
+
+    /// Where the shadows of the clouds are, for a program that shows them.
+    pub(super) fn drift(&self, program: u32) {
+        if self.splendour.is_some() {
+            let [x, veil, dark] = self.drifting;
+            gl::uniform3f(gl::get_uniform_location(program, "uDrift"), x, veil, dark);
+            gl::uniform1i(gl::get_uniform_location(program, "uVariation"), 2);
+        }
+    }
+
+    fn light(&self, own: super::splendour::Splendour, frame: &Frame) -> post::Light {
+        use super::splendour::{CONTACT, HEAT, SHAFTS};
+        let sun = &frame.sun;
+        let day = sun.visible_opacity * sun.direct;
+        let w = &self.weather;
+        // A low sun shines through more of it, and after rain the air is moist.
+        let low = 1.0 - smoothstep(0.15, 0.75, sun.elevation);
+        let dust = (0.0032 + 0.0026 * low + 0.004 * w.wet + 0.006 * self.air.sand()) * (1.0 - 0.8 * w.fall);
+        post::Light {
+            shadow: frame.shadows_ready.then_some(frame.light_mvp),
+            drift: self.drifting,
+            dust: [if own.has(SHAFTS) { dust * day } else { 0.0 }, self.air.low() + 6.0, 90.0],
+            looks: own.looks(),
+            small: if own.has(CONTACT) { day } else { 0.0 },
+            hot: if own.has(HEAT) { self.air.sand() * day * smoothstep(0.35, 0.8, sun.elevation) * (1.0 - w.wet) } else { 0.0 },
         }
     }
 

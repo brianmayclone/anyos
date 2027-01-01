@@ -102,6 +102,26 @@ mod fsr;
 mod traced;
 #[path = "../../apps/forger/src/render/material.rs"]
 mod material;
+#[path = "../../apps/forger/src/render/splendour.rs"]
+mod splendour;
+
+/// The effects of strong cards are put into shaders by their text. Where that
+/// has changed they would be missing without a word.
+#[test]
+fn every_effect_of_a_strong_card_fits_its_shader() {
+    let [_, layered] = rich::layered();
+    let full = material::rich(&rich::furnished(&layered)).unwrap();
+    for source in [full.as_str(), &layered, rich::FS_SPRAYS, living::FS_LIVING] {
+        let text = splendour::below_clouds(source);
+        assert!(text.contains("sunlight = uSunLight * cloudy(vWorld)"));
+        assert_eq!(text.matches("uSunLight").count(), 2, "declared once, read once");
+        assert_eq!(text.matches("uniform sampler2D uVariation;").count(), 1);
+    }
+    let small = splendour::small_shadows(rich::FS_OCCLUSION);
+    assert!(small.contains("uniform vec4 uToSun;") && small.contains("open *= 1.0 - 0.62 * closely"));
+    let hot = splendour::hot_air(rich::FS_PICTURE);
+    assert!(hot.contains("uniform vec2 uHot;") && hot.contains("look += vec2(sin"));
+}
 
 /// Drivers refuse a second variable of the same name, the compiler of anyOS
 /// does not notice.

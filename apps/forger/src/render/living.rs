@@ -117,9 +117,10 @@ const ATTRIBUTES: [(&str, i32, usize); 6] = [("aPosition", 3, 0), ("aLight", 1, 
 
 #[cfg(not(test))]
 impl Living {
-    pub fn new() -> Option<Self> {
+    pub fn new(mighty: bool) -> Option<Self> {
         use super::{living_shader as shader, program};
-        let program = program::compile_program(shader::VS_LIVING, shader::FS_LIVING);
+        let fs = if mighty { super::splendour::below_clouds(shader::FS_LIVING) } else { shader::FS_LIVING.into() };
+        let program = program::compile_program(shader::VS_LIVING, &fs);
         if !gl::get_program_link_status(program) {
             return None;
         }
@@ -154,6 +155,7 @@ impl Living {
         gl::uniform2f(at("uFog"), air[0], air[1]);
         gl::uniform1f(at("uWet"), scene.weather.wet);
         scene.lamps.set_for(self.program, 2);
+        scene.drift(self.program);
         for a in self.attributes {
             gl::enable_vertex_attrib_array(a);
         }

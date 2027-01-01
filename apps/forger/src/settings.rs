@@ -163,6 +163,8 @@ pub struct GameSettings {
     pub smoothing: Smoothing,
     pub depth: DepthBlur,
     pub sight: Sight,
+    /// A bit for each effect of a strong card that is switched off.
+    pub effects_off: u32,
     pub day_length: DayLength,
     /// Speed of the view, 50 is the middle.
     pub mouse_speed: u32,
@@ -212,6 +214,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/smoothing", "auto"),
     default_string("config/depth_blur", "light"),
     default_string("config/sight", "auto"),
+    default_int("config/effects_off", 0),
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_int("config/volume", 70),
@@ -236,7 +239,7 @@ const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    13,
+    14,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -292,6 +295,7 @@ impl GameSettings {
                 let key = text("config/sight");
                 Sight::KEYS.iter().position(|k| *k == key.as_str()).map_or(Sight::Auto, |i| Sight::ALL[i])
             },
+            effects_off: schema().read_i64("config/effects_off").unwrap_or(0) as u32,
             rays: schema().read_bool("config/rays").unwrap_or(false),
             day_length: match text("config/day_length").as_str() {
                 "short" => DayLength::Short,
@@ -341,6 +345,9 @@ impl GameSettings {
         }
         if self.sight != old.sight {
             let _ = schema().write_string("config/sight", Sight::KEYS[self.sight as usize]);
+        }
+        if self.effects_off != old.effects_off {
+            let _ = schema().write_i64("config/effects_off", self.effects_off as i64);
         }
         if self.rays != old.rays {
             let _ = schema().write_bool("config/rays", self.rays);

@@ -58,6 +58,8 @@ mod shaders;
 mod tint;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
+#[path = "render/splendour.rs"]
+pub mod splendour;
 #[path = "render/basin.rs"]
 mod basin;
 #[path = "render/living_shader.rs"]
@@ -192,6 +194,10 @@ pub struct Renderer {
     pub smoothing: Smoothing,
     /// The game chooses it, by how well the card keeps up.
     strain: Option<strain::Strain>,
+    /// What only a strong card shows, `None` elsewhere.
+    pub splendour: Option<splendour::Splendour>,
+    /// See `uDrift` in `splendour.rs`.
+    drifting: [f32; 3],
     pub focus: focus::Focus,
     /// How blurred things out of focus are, in parts of the height.
     pub blur: f32,
@@ -619,6 +625,13 @@ impl Renderer {
         }
     }
 
+    /// `off` has a bit for each effect that is not wanted.
+    pub fn set_splendour(&mut self, off: u32) {
+        if let Some(light) = &mut self.splendour {
+            light.wish(off);
+        }
+    }
+
     pub fn set_smoothing(&mut self, wish: Smoothing) {
         // Phones draw smaller pictures already.
         let auto = wish == Smoothing::Auto && !crate::touch::on();
@@ -628,6 +641,9 @@ impl Renderer {
     }
 
     pub fn adapt_view_distance(&mut self, fps: f32) {
+        if let Some(light) = &mut self.splendour {
+            light.second(fps);
+        }
         if self.strain.as_mut().is_some_and(|s| s.second(fps)) {
             self.smoothing = self.suits(Smoothing::Auto);
             gl::shadow_spare(true);

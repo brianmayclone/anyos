@@ -20,7 +20,9 @@ impl Renderer {
     pub fn init(atlas: &crate::textures::Atlas, reader: Reader) -> Self {
         // -- Block shader program --
         let for_driver = gl::get_hw_backend();
-        let mut post = post::Post::new();
+        // Whoever draws with a processor, in a browser or in anyOS has enough to do.
+        let mighty = reader.pictures == Pictures::Layers && !cfg!(any(target_os = "none", target_arch = "wasm32")) && !gl::has_extension("FORGER_drawn_by_processor");
+        let mut post = post::Post::new(mighty);
         let mut block_program = 0;
         let mut traces = false;
         let layered = post.is_some() && reader.pictures == Pictures::Layers;
@@ -30,14 +32,15 @@ impl Renderer {
             // Without a real card the many looks into the relief take too long.
             let strong = layered && !cfg!(target_os = "none") && !gl::has_extension("FORGER_drawn_by_processor");
             let fs = if strong { super::material::rich(&fs).unwrap_or(fs) } else { fs };
+            let clouded = |fs: String| if mighty { super::splendour::below_clouds(&fs) } else { fs };
             if traced::available() {
                 if let Some(fs) = traced::shader(&fs) {
-                    block_program = compile_program(&vs, &fs);
+                    block_program = compile_program(&vs, &clouded(fs));
                     traces = gl::get_program_link_status(block_program);
                 }
             }
             if !traces {
-                block_program = compile_program(&vs, &fs);
+                block_program = compile_program(&vs, &clouded(fs));
             }
             if !gl::get_program_link_status(block_program) {
                 post = None;
@@ -149,7 +152,7 @@ impl Renderer {
             a_light
         );
 
-        let branches = if rich { super::foliage::Branches::new(&atlas.sprays) } else { None };
+        let branches = if rich { super::foliage::Branches::new(&atlas.sprays, mighty) } else { None };
         crate::mesh::foliage::without_shoots(branches.is_none());
         crate::mesh::firelight::want(!rich);
         Renderer {
@@ -157,6 +160,8 @@ impl Renderer {
             traced: traced::Traced::new(traces),
             smoothing: crate::settings::Smoothing::Fast,
             strain: None,
+            drifting: [0.0, 1.0, 0.0],
+            splendour: (rich && mighty).then(Default::default),
             focus: Default::default(),
             blur: 0.0,
             reader: rich.then_some(reader),
@@ -190,7 +195,7 @@ impl Renderer {
             terrain_tex,
             branches,
             basin: (gl::get_uniform_location(block_program, "uBasin") >= 0).then(super::basin::Basin::default),
-            living: if rich { super::living::Living::new() } else { None },
+            living: if rich { super::living::Living::new(mighty) } else { None },
             normal_tex,
             stuff_tex,
             sky_vbo,
@@ -307,6 +312,7 @@ impl Renderer {
         self.set_rays(old.traced.on);
         self.smoothing = old.smoothing;
         self.strain = old.strain;
+        self.splendour = self.splendour.and(old.splendour);
         self.blur = old.blur;
         self.phases.on = old.phases.on;
     }

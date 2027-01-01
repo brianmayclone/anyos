@@ -260,6 +260,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Rain makes grass, earth, sand, wood, brick and cloth darker instead of paler. Metal, clay and ice keep their colour. With a card for 3D, drops stand on window panes. (#2303)
 - With a strong card for 3D, puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains and blue shade there. (#2303)
 - The edges of snow are round. (#2303)
+- With a strong card for 3D, sunbeams fall through leaves and dust, clouds cast shadows that wander over the land, feet, stones and blades of grass have fine shadows right below them, and the air trembles over hot sand. Settings have a page "Effects" where each can be switched off, and a card that falls below 50 pictures per second gets less of it by itself. Nothing changes on weaker devices and in the browser. (#2303)
 - Heads, wings and tails of animals no longer stick in walls. (#2303)
 - The dial of the radiation counter shows only while the counter is in the hand or measures something. (#2303)
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
