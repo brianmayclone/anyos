@@ -4,6 +4,7 @@
 use anyos_std::{
     net::{BssInfo, WifiRefusal, WifiSecurity as Security, WifiState, WifiStatus},
     sys::uptime_ms,
+    wifi_trial::State,
     Vec,
 };
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -19,6 +20,9 @@ pub fn wifi_detected() -> bool {
 }
 pub fn wifi_available() -> bool {
     true
+}
+pub fn on_offer() -> Option<([u8; 3], State)> {
+    None
 }
 pub fn wifi_supports(mode: Security) -> bool {
     matches!(

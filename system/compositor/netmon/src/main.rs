@@ -63,6 +63,8 @@ enum Action {
     Gear,
     LanToggle(usize),
     WifiToggle,
+    /// The card without a driver, in Device Manager
+    Driver,
     Refresh,
     Select(usize),
     Back,
@@ -166,6 +168,7 @@ impl Menu {
             10..=38 if (132..=160).contains(&x) => Sonar,
             10..=38 if (162..=190).contains(&x) => Gear,
             119..=157 if w.available && x > 246 => WifiToggle,
+            159..=220 if !w.available && w.offer.is_some() => Driver,
             _ if !w.enabled || !w.available => None,
             158..=187 if x >= 220 && w.status.state == net::WifiState::Disconnected => Refresh,
             380..=407 if w.offset > 0 && x >= 234 && x < 270 => Prev,
@@ -198,6 +201,14 @@ impl Menu {
                 self.renewal = "";
             }
             WifiToggle => self.wifi.toggle(now),
+            Driver => {
+                if let Some(([bus, slot, function], _)) = self.wifi.offer {
+                    process::launch_app(
+                        "/Applications/Device Manager.app",
+                        &format!("devicemanager --device pci-{bus:02x}:{slot:02x}.{function}"),
+                    );
+                }
+            }
             Refresh => self.wifi.scan(now),
             Select(index) => self.wifi.select(index),
             Back => self.home(),
