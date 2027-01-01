@@ -219,14 +219,13 @@ CRT char *tmpnam(char *out) {
 
 // ---- Other programs
 enum { NO_INHERIT = 0x80 };
-static int pipe_of(uintptr_t end[2]) {
-    return CreatePipe(end, end + 1, NULL, 0) ? 0 : failed(24);
+static int pipe_of(uintptr_t end[2], u32 size) {
+    return CreatePipe(end, end + 1, NULL, size) ? 0 : failed(24);
 }
 CRT int _pipe(int *ends, unsigned size, int mode) {
     uintptr_t end[2];
-    (void)size;
     if (!ends || mode & ~0xc080) return failed(22);
-    if (pipe_of(end)) return -1;
+    if (pipe_of(end, size)) return -1;
     for (int i = 0; i < 2; ++i) {
         SetHandleInformation(end[i], 1, !(mode & NO_INHERIT));
         ends[i] = _open_osfhandle((intptr_t)end[i], mode);
@@ -277,7 +276,7 @@ CRT Stream *_wpopen(const u16 *command, const u16 *mode) {
     uintptr_t end[2];
     Child *c = malloc(sizeof *c);
     if (!c) return failed(12), NULL;
-    if (pipe_of(end)) return free(c), NULL;
+    if (pipe_of(end, 0)) return free(c), NULL;
     const uintptr_t ours = end[!reads], theirs = end[reads];
     SetHandleInformation(ours, 1, 0);
     SetHandleInformation(theirs, 1, 1);

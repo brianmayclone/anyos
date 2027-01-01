@@ -87,7 +87,6 @@ WIN(WxeDispatchRead, 20) int WxeDispatchRead(uintptr_t h, void *data, u32 bytes,
 #endif
 
 int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const SecurityAttributes *attrs, u32 hint) {
-    (void)hint; // Anonymous pipes have a kernel-managed capacity.
     if (!read || !write || read == write) {
         SetLastError(87);
         return 0;
@@ -99,7 +98,10 @@ int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const Secu
         return 0;
     }
     u32 fds[2];
-    if (WxePipe(fds, attrs && attrs->inherit ? 0 : 0x10)) {
+    // The size goes along in pages, above the flags.
+    u32 pages = hint / 4096 + (hint % 4096 != 0);
+    if (pages > 256) pages = 256;
+    if (WxePipe(fds, (attrs && attrs->inherit ? 0 : 0x10) | pages << 8)) {
         SetLastError(8);
         return 0;
     }

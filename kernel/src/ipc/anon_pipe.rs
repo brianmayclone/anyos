@@ -32,7 +32,7 @@ pub const PIPE_BUF_SIZE: usize = 4096;
 /// Capacity of a Linux pipe. With a single page both ends would switch
 /// contexts for every 4 KiB, which made unpacking an archive very slow.
 pub(crate) const LINUX_CAPACITY: usize = 64 * 1024;
-/// The limit of F_SETPIPE_SZ for users under Linux.
+/// The limit of F_SETPIPE_SZ for users under Linux, and of CreatePipe.
 const LINUX_CAPACITY_MAX: usize = 1024 * 1024;
 
 /// Local socket records carry an entire IPC request including launch arguments.
@@ -141,7 +141,12 @@ static PIPES: Spinlock<[Option<Box<AnonPipe>>; MAX_PIPES]> = Spinlock::new([cons
 
 /// Create a new anonymous pipe. Returns the pipe_id (>0), or 0 on failure (table full).
 pub fn create() -> u32 {
-    allocate(false, false, PIPE_BUF_SIZE, None)
+    create_sized(PIPE_BUF_SIZE)
+}
+
+/// The buffer grows with the data, so a large pipe costs nothing at first.
+pub(crate) fn create_sized(size: usize) -> u32 {
+    allocate(false, false, size.clamp(PIPE_BUF_SIZE, LINUX_CAPACITY_MAX), None)
 }
 
 /// Linux packet pipes keep one length per write. A read consumes a single
