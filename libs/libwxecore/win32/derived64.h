@@ -15,9 +15,13 @@ typedef struct {
     u32 extra;
 } Derived;
 static Derived derived_class(uintptr_t cls, int wide, uintptr_t module, u32 style) {
+    enum { LABEL = 2, TOOLTIPS = CONTROL_NAMES - 1 }; // the only control that is no child
     Derived d = {.base = -1};
-    if (style & 0x40000000 && control_index(cls, wide) < 0)
+    if (control_index(cls, wide) < 0)
         d.base = wxe_derived_class(cls, wide, module, &d.name, &d.proc, &d.extra);
+    if (!(style & 0x40000000) && d.base != TOOLTIPS) d.base = -1;
+    // A label that the program draws is a window of the program.
+    if (d.base == LABEL && (style & 31) == 13) d.base = -1; // SS_OWNERDRAW
     return d;
 }
 
@@ -28,6 +32,14 @@ uintptr_t wxe_control_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wid
     case 1: case 2: case 0x82: case 0x46: return 0;
     case 0x47: window_placed(h, l); return 0;
     }
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    const int own = b && b->proc; // no native control is behind it
+    const int asked = b && !own && m == 15 && b->drawing;
+    if (asked) b->base_painted = 1;
+    leave();
+    if (asked) return 0;
+    if (own) return wide ? DefWindowProcW(h, m, w, l) : DefWindowProcA(h, m, w, l);
     return native_message(h, m, w, l, wide);
 }
 static uintptr_t control_w(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { return wxe_control_proc(h, m, w, l, 1); }
@@ -68,6 +80,40 @@ static void end_fronts_of(uintptr_t parent) {
         leave();
         if (h) end_front(h);
     }
+}
+
+// Windows Forms draws its buttons and check boxes in WM_PAINT, although they
+// have BS_OWNERDRAW. Returns 0 if the procedure leaves that to the control.
+DISPATCH_IMPORT u32 GetSysColor(int);
+static int paint_front(uintptr_t h, uintptr_t dc) {
+    enum { UNTOUCHED = 0x01fe02fd };
+    int w, rows, pitch;
+    u32 *pixels = wxe_dc_pixels(dc, &w, &rows, &pitch);
+    enter();
+    Window64 *b = binding(h);
+    const u32 serial = pixels && b && !b->proc && b->front ? b->serial : 0;
+    if (serial) b->base_painted = 0;
+    leave();
+    if (!serial) return 0;
+    const int count = pitch * rows;
+    for (int i = 0; i < count; ++i) pixels[i] = UNTOUCHED;
+    call_bound(h, serial, 15, dc, 0);
+    enter();
+    b = binding(h);
+    int painted = b && b->serial == serial && !b->base_painted;
+    leave();
+    // A procedure may also have painted past the DC that it was given.
+    pixels = painted ? wxe_dc_pixels(dc, &w, &rows, &pitch) : NULL;
+    if (!pixels || pitch * rows != count) return 0;
+    int left = 0;
+    for (int i = 0; i < count; ++i) left += pixels[i] == UNTOUCHED;
+    if (left == count) return 0;
+    // What the program leaves out, such as round corners, has the color of a button.
+    const u32 face = GetSysColor(15); // COLOR_BTNFACE, 0x00bbggrr
+    const u32 color = 0xff000000u | (face & 0xff) << 16 | (face & 0xff00) | (face >> 16 & 0xff);
+    for (int i = 0; left && i < count; ++i)
+        if (pixels[i] == UNTOUCHED) pixels[i] = color, --left;
+    return 1;
 }
 
 // The control exists. Now the class of the program hears of its creation.

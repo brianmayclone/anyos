@@ -10,6 +10,10 @@ use ash::vk::native::{
 };
 
 mod command;
+mod dxva;
+pub use dxva::{DxvaAvcChain, DxvaAvcFrame};
+#[cfg(test)]
+mod dxva_tests;
 #[cfg(test)]
 mod tests;
 

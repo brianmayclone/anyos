@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Packed dxva.h buffers for one progressive, short-term AVC High IDR.
-use super::{Idr, Result};
+use super::{AvcParameters, Idr, Result};
 use ash::vk::native::StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_3_1 as LEVEL_31;
 
+#[derive(Clone)]
 pub struct DxvaAvcPicture {
     /// DXVA_PicParams_H264 in little-endian wire order.
     pub parameters: [u8; 1040],
@@ -21,7 +22,13 @@ impl Idr<'_> {
         // Checks every slice, including IDR identity, frame number and both
         // field order counts. All three numeric fields must be zero here.
         self.avc_picture(&pair)?;
-        pair.with_records(|sps, pps| {
+        pair.dxva_template(surface_index, feedback)
+    }
+}
+
+impl AvcParameters {
+    pub(super) fn dxva_template(&self, surface_index: u8, feedback: u32) -> Result<DxvaAvcPicture> {
+        self.with_records(|sps, pps| {
             if sps.flags.qpprime_y_zero_transform_bypass_flag() != 0 {
                 return Err("DXVA AVC transform bypass unsupported");
             }

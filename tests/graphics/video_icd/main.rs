@@ -238,6 +238,8 @@ unsafe fn run(
                 // Remove frame 15 before the wrap. Even a loader with no
                 // adapters must see a framing error before enumeration.
                 let mut packets = clip.samples::<19>(0)?;
+                submit::check_chain(clip.config, &packets, fixture!("avcp", ".dxchain"))?;
+                print("ICD model avcp DXVA frames=19 wrap=1 gap=rejected decoded=0\n");
                 packets.copy_within(16.., 15);
                 let result = unsafe {
                     verify_avc_clip(

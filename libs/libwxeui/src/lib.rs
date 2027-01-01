@@ -269,6 +269,7 @@ pub const TCM_INSERTITEMA: u32 = 0x1307;
 pub const TCM_DELETEITEM: u32 = 0x1308;
 pub const TCM_DELETEALLITEMS: u32 = 0x1309;
 pub const TCM_GETITEMRECT: u32 = 0x130a;
+pub const TCM_ADJUSTRECT: u32 = 0x1328;
 pub const TCM_GETCURSEL: u32 = 0x130b;
 pub const TCM_SETCURSEL: u32 = 0x130c;
 pub const TCM_GETROWCOUNT: u32 = 0x132c;

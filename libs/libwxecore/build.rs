@@ -20,6 +20,7 @@ mod root_certificates;
 mod routes;
 mod anchors;
 mod service_starter;
+mod system_programs;
 mod xinput;
 
 fn main() {
@@ -589,6 +590,7 @@ fn build_graphics() {
         "print_window",
         "folder_dialog",
         "dialog_owner",
+        "file_hook",
         "priority_boost",
         "dialog_controls",
         "print_dialogs",
@@ -1006,7 +1008,7 @@ fn build_graphics() {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "event_log" | "sddl_text" | "nls" | "crt_checked" | "ldr" | "draw_state" | "hid" | "driver_install" | "file_protection" | "find" | "cabinet" | "setup_inf" | "setup_hinf" | "calendar" | "version"
             | "glyph_text" | "resource" | "actctx" | "program_manifest" | "icons" | "icon_bits" | "png" | "gdiplus" | "gdiplus_window" | "gdiplus_font" | "gdiplus_format" | "gdiplus_text" | "crypt_text" | "pipes" | "children" | "http" | "stream" | "adapter" | "address_pairs" | "tcp_table" | "netlist" | "url_zones" | "pipe_identity" | "shell_link" | "link_properties" | "propvariant" | "property_convert" | "file_info" | "shell_ansi64" | "tabbed_text64" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "package_manager" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format" | "autocomplete"
-            | "private_profile" | "delayed_move" | "scroll_state" | "tree_view" | "header_control" | "combo_ex" | "rebar" | "print_window" | "folder_dialog" | "dialog_controls" | "print_dialogs" | "network_places" | "console_line" | "image_list_stream" | "clipboard_chain" | "font_families64" | "drag_image" | "color_dialog" | "font_dialog" | "status_bar" | "static_box" | "std_images" | "tool_bar" | "list_view" | "pointer" | "input_method" | "message_beep64" | "caret64" | "departing" | "window_text" | "device_callback" | "text_services" | "text_context" | "text_compartment" | "app_activation" | "text_profiles" | "decimal" | "scroll_control" | "shell_text" | "dialog_owner" | "priority_boost"
+            | "private_profile" | "delayed_move" | "scroll_state" | "tree_view" | "header_control" | "combo_ex" | "rebar" | "print_window" | "folder_dialog" | "dialog_controls" | "print_dialogs" | "network_places" | "console_line" | "image_list_stream" | "clipboard_chain" | "font_families64" | "drag_image" | "color_dialog" | "font_dialog" | "status_bar" | "static_box" | "std_images" | "tool_bar" | "list_view" | "pointer" | "input_method" | "message_beep64" | "caret64" | "departing" | "window_text" | "device_callback" | "text_services" | "text_context" | "text_compartment" | "app_activation" | "text_profiles" | "decimal" | "scroll_control" | "shell_text" | "dialog_owner" | "file_hook" | "priority_boost"
             | "embedded_opentype" | "font_embedding" | "crypt" | "cert_usage" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "event_trace" | "msdelta" | "bcrypt" | "bcrypt_ecdsa" | "cng_functions" | "bcrypt_rsa"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl" | "access_check" | "property_keys" | "property_description"
             | "window_station"
@@ -1148,10 +1150,10 @@ fn build_graphics() {
     build_msi_service(&dir);
     build_programs(&dir);
     service_starter::build(&dir);
-    build_native_images(&dir);
-    build_package_installer(&dir);
-    build_dism(&dir);
-    build_powershell(&dir);
+    system_programs::native_images(&dir);
+    system_programs::package_installer(&dir);
+    system_programs::dism(&dir);
+    system_programs::powershell(&dir);
     build_mscoree(&dir);
     xinput::build(&dir);
     // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
@@ -1393,108 +1395,4 @@ fn build_mscoree(dir: &std::path::Path) {
             .status().expect("compiling runtime shim").success());
         assert!(link.status().expect("linking runtime shim").success());
     }
-}
-
-fn build_dism(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/dism.c");
-    println!("cargo:rerun-if-changed=win32/cbs_xml.h");
-    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    let mut args = vec![String::from("dism.obj")];
-    for (dll, names) in [
-        ("kernel32", "GetCommandLineW GetStdHandle WriteFile ReadFile CreateFileW CloseHandle GetFileSizeEx SetFilePointer MoveFileExW CopyFileW DeleteFileW CreateDirectoryW RemoveDirectoryW GetFileAttributesW SetFileAttributesW GetWindowsDirectoryW GetCurrentProcessId GetLastError VirtualAlloc MultiByteToWideChar WideCharToMultiByte ExitProcess"),
-        ("advapi32", "RegCreateKeyExW RegOpenKeyExW RegSetValueExW RegQueryValueExW RegDeleteValueW RegDeleteKeyExW RegCloseKey"),
-        ("setupapi", "SetupIterateCabinetW"),
-        ("wintrust", "WinVerifyTrust"),
-        ("bcrypt", "BCryptOpenAlgorithmProvider BCryptCreateHash BCryptHashData BCryptFinishHash BCryptDestroyHash"),
-        ("ntdll", "RtlGetVersion"),
-    ] {
-        let def = format!("dism-{dll}.def");
-        std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n"))).unwrap();
-        assert!(Command::new(&linker).current_dir(dir)
-            .args(["/lib", "/machine:x64", &format!("/def:{def}"), &format!("/out:dism-{dll}.lib")])
-            .status().expect("linking package installer imports").success());
-        args.push(format!("dism-{dll}.lib"));
-    }
-    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
-               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
-               "-c", "win32/dism.c", "-o"])
-        .arg(dir.join("dism.obj"))
-        .status().expect("compiling package installer").success());
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
-               "/timestamp:0", "/out:dism.exe"])
-        .args(&args)
-        .status().expect("linking package installer").success());
-}
-
-fn build_powershell(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/powershell.c");
-    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    let mut args = vec![String::from("powershell.obj")];
-    for (dll, names) in [
-        ("kernel32", "GetCommandLineW GetStdHandle WriteFile GetFileAttributesW GetEnvironmentVariableW SetEnvironmentVariableW GetStartupInfoW CreateProcessW WaitForSingleObject GetExitCodeProcess CloseHandle ExitProcess"),
-        ("user32", "MessageBoxW"),
-    ] {
-        let def = format!("powershell-{dll}.def");
-        std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n"))).unwrap();
-        assert!(Command::new(&linker).current_dir(dir)
-            .args(["/lib", "/machine:x64", &format!("/def:{def}"), &format!("/out:powershell-{dll}.lib")])
-            .status().expect("linking the PowerShell starter imports").success());
-        args.push(format!("powershell-{dll}.lib"));
-    }
-    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
-               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
-               "-c", "win32/powershell.c", "-o"])
-        .arg(dir.join("powershell.obj"))
-        .status().expect("compiling the PowerShell starter").success());
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
-               "/timestamp:0", "/out:powershell.exe"])
-        .args(&args)
-        .status().expect("linking the PowerShell starter").success());
-}
-
-fn build_native_images(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/native_images.c");
-    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    for (name, library, exports) in [
-        ("images-advapi32", "advapi32", "RegOpenKeyExW\nRegQueryValueExW\nRegCloseKey\n"),
-        ("images-kernel32", "kernel32", "GetCurrentProcess\nSetPriorityClass\nGetWindowsDirectoryW\nGetFileAttributesW\nCreateProcessW\nWaitForSingleObject\nGetExitCodeProcess\nCloseHandle\nExitProcess\n"),
-    ] {
-        std::fs::write(dir.join(format!("{name}.def")), format!("LIBRARY {library}.dll\nEXPORTS\n{exports}")).unwrap();
-        assert!(Command::new(&linker).current_dir(dir)
-            .args(["/lib", "/machine:x64", &format!("/def:{name}.def"), &format!("/out:{name}.lib")])
-            .status().expect("linking the imports of nativeimages").success());
-    }
-    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
-               "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
-               "-c", "win32/native_images.c", "-o"])
-        .arg(dir.join("nativeimages.obj"))
-        .status().expect("compiling nativeimages").success());
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console", "/timestamp:0",
-               "/out:nativeimages.exe", "nativeimages.obj", "images-advapi32.lib", "images-kernel32.lib"])
-        .status().expect("linking nativeimages").success());
-}
-
-fn build_package_installer(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/appxdeploy.c");
-    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    std::fs::write(dir.join("appxdeploy.def"), "LIBRARY wxegdi.dll\nEXPORTS\nWxeDescribePackage\nWxeAddPackage\nWxeRemovePackage\n").unwrap();
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/lib", "/machine:x64", "/def:appxdeploy.def", "/out:appxdeploy.lib"])
-        .status().expect("linking MSIX installer imports").success());
-    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
-               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
-               "-c", "win32/appxdeploy.c", "-o"])
-        .arg(dir.join("appxdeploy.obj"))
-        .status().expect("compiling MSIX installer").success());
-    assert!(Command::new(&linker).current_dir(dir)
-        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
-               "/timestamp:0", "/out:appxdeploy.exe", "appxdeploy.obj", "appxdeploy.lib", "kernel32.lib"])
-        .status().expect("linking MSIX installer").success());
 }

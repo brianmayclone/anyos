@@ -946,7 +946,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         // The WXE runtime owns Windows handle semantics. Reuse the native
         // pipe and descriptor table, including their close-on-exec flags.
         0x02a3 if super::syscall_capability_allowed(super::SYS_PIPE2) => {
-            return super::handlers::sys_pipe2(a1, a2 as u32 & 0x10) as u64;
+            return super::handlers::pipe_of_size(a1, a2 as u32 & 0x10, (a2 as u32 >> 8) as usize * 4096) as u64;
         }
         0x02a4 if matches!(a2, 3..=5) && super::syscall_capability_allowed(super::SYS_FCNTL) => {
             return sharing::completion(a1, a2, a3).err().unwrap_or(0) as u64;

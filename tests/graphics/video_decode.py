@@ -72,6 +72,7 @@ def run(args, work):
             video_icd.check_guest(guest, args.output, diagnostic)
         model = guest.command("wxe run /system/bin/voutput.exe")
         (args.output / "output-model.log").write_bytes(model)
+        check(b"VIDEO11 adapter model PASS decoded=0" in model, "Missing DXGI identity model")
         check(b"VIDEO11 clear configuration model PASS decoded=0" in model, "Missing D3D11 config model")
         check(b"VIDEO11 submission model PASS decoded=0" in model, "Missing D3D11 submission model")
         check(b"VIDEO11 readback model PASS decoded=0" in model, "Missing D3D11 readback model")

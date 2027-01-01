@@ -25,6 +25,12 @@ API(int) GdipStringFormatGetGenericTypographic(void **);
 API(int) GdipSetStringFormatAlign(void *, int);
 API(int) GdipGetStringFormatAlign(void *, int *);
 API(int) GdipDeleteStringFormat(void *);
+API(int) GdipSetStringFormatMeasurableCharacterRanges(void *, int, const int (*)[2]);
+API(int) GdipGetStringFormatMeasurableCharacterRangeCount(void *, int *);
+API(int) GdipMeasureCharacterRanges(void *, const uint16_t *, int, void *, const RectF *, void *, int, void **);
+API(int) GdipCreateRegion(void **);
+API(int) GdipGetRegionBounds(void *, void *, RectF *);
+API(int) GdipDeleteRegion(void *);
 API(int) GdipMeasureString(void *, const uint16_t *, int, void *, const RectF *, void *, RectF *, int *, int *);
 API(int) GdipDrawString(void *, const uint16_t *, int, void *, const RectF *, void *, void *);
 API(int) GdipCreateFromHDC(uintptr_t, void **);
@@ -87,6 +93,21 @@ void mainCRTStartup(void) {
     CHECK(!GdipMeasureString(g, L"Hello world", 11, font, &narrow, format, &c, &fitted, &lines) && lines == 2 && fitted == 11);
     CHECK(c.h > a.h && c.w < a.w);
     CHECK(!GdipMeasureString(g, L"Hello world", 11, font, &flat, format, &c, &fitted, &lines) && lines == 1 && fitted < 11 && fitted >= 5);
+    // Where some of the characters are, also across two lines.
+    const int ranges[3][2] = {{0, 5}, {6, 5}, {0, 11}};
+    void *regions[3];
+    for (int i = 0; i < 3; ++i) CHECK(!GdipCreateRegion(regions + i));
+    CHECK(GdipSetStringFormatMeasurableCharacterRanges(format, 33, ranges) == 11);
+    CHECK(!GdipSetStringFormatMeasurableCharacterRanges(format, 3, ranges));
+    CHECK(!GdipGetStringFormatMeasurableCharacterRangeCount(format, &lines) && lines == 3);
+    CHECK(GdipMeasureCharacterRanges(g, L"Hello world", 11, font, &page, format, 2, regions) == 2);
+    CHECK(!GdipMeasureCharacterRanges(g, L"Hello world", 11, font, &page, format, 3, regions));
+    CHECK(!GdipGetRegionBounds(regions[0], g, &b) && !GdipGetRegionBounds(regions[1], g, &c));
+    CHECK(b.x > 0 && b.w > 10 && b.y == 0 && b.h == a.h && c.x > b.x + b.w && c.x + c.w < a.w);
+    CHECK(!GdipMeasureCharacterRanges(g, L"Hello world", 11, font, &narrow, format, 3, regions));
+    CHECK(!GdipGetRegionBounds(regions[1], g, &c) && c.y == a.h && c.x == b.x);
+    CHECK(!GdipGetRegionBounds(regions[2], g, &c) && c.y == 0 && c.h == 2 * a.h);
+    for (int i = 0; i < 3; ++i) CHECK(!GdipDeleteRegion(regions[i]));
     CHECK(GdipSetStringFormatAlign(format, 3) == 2 && !GdipSetStringFormatAlign(format, 2));
     CHECK(!GdipGetStringFormatAlign(format, &align) && align == 2);
 

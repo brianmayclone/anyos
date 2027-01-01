@@ -1279,6 +1279,7 @@ impl Controls {
                 let items = &mut child.items;
                 let mut selected = ctrl.get_state();
                 let index = b as usize;
+                let mut place = index;
                 match a {
                     TCM_GETROWCOUNT => return Some(u32::from(!items.is_empty())),
                     TCM_GETITEMRECT => {
@@ -1328,13 +1329,15 @@ impl Controls {
                             return Some(if a == TCM_INSERTITEMW { u32::MAX } else { 0 });
                         }
                         if a == TCM_INSERTITEMW {
-                            if index > items.len() || items.len() >= 256 {
+                            if items.len() >= 256 {
                                 return Some(u32::MAX);
                             }
-                            if !items.is_empty() && b <= selected {
+                            // A place behind the last one means the end.
+                            place = index.min(items.len());
+                            if !items.is_empty() && place <= selected as usize {
                                 selected += 1;
                             }
-                            items.insert(index, (String::from(text), d, e));
+                            items.insert(place, (String::from(text), d, e));
                         } else {
                             let item = items.get_mut(index)?;
                             if c & 1 != 0 { item.0 = String::from(text); }
@@ -1346,7 +1349,7 @@ impl Controls {
                 let labels = items.iter().map(|item| item.0.as_str()).collect::<Vec<_>>().join("|");
                 ctrl.set_text(&labels);
                 ctrl.set_state(selected);
-                return Some(if a == TCM_INSERTITEMW { b } else { 1 });
+                return Some(if a == TCM_INSERTITEMW { place as u32 } else { 1 });
             }
             SEND_W if child.kind == SYSLINK => {
                 let links = child.links.as_mut()?;

@@ -11,7 +11,9 @@ gdiplus=(GdiplusStartup:12 GdipCreateFontFamilyFromName:12 GdipGetGenericFontFam
     GdipCreateFontFromLogfontW:12 GdipGetLogFontW:12 GdipGetFamily:8 GdipGetFontSize:8 GdipGetFontStyle:8
     GdipGetFontHeightGivenDPI:12 GdipDeleteFont:4 GdipCreateStringFormat:12 GdipStringFormatGetGenericTypographic:4
     GdipSetStringFormatAlign:8 GdipGetStringFormatAlign:8 GdipDeleteStringFormat:4 GdipMeasureString:36
-    GdipDrawString:28 GdipCreateFromHDC:8 GdipDeleteGraphics:4 GdipCreateSolidFill:8)
+    GdipDrawString:28 GdipCreateFromHDC:8 GdipDeleteGraphics:4 GdipCreateSolidFill:8
+    GdipSetStringFormatMeasurableCharacterRanges:12 GdipGetStringFormatMeasurableCharacterRangeCount:8
+    GdipMeasureCharacterRanges:32 GdipCreateRegion:4 GdipGetRegionBounds:12 GdipDeleteRegion:4)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item
     for dll in kernel32 gdi32 gdiplus; do

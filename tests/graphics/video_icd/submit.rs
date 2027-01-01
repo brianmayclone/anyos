@@ -153,3 +153,50 @@ pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32) -> i3
     ));
     0
 }
+
+/// Check every transferred byte and retry the original picture after a gap.
+pub(super) fn check_chain(
+    record: &[u8],
+    samples: &[&[u8]; 19],
+    mut reference: &[u8],
+) -> Result<()> {
+    use libvideo_gpu::sequence::DxvaAvcChain;
+
+    let config = Config::avcc(record)?;
+    let (mut chain, mut frame) = DxvaAvcChain::start(&config, samples[0])?;
+    for (i, sample) in samples.iter().enumerate() {
+        if i == 15 && !matches!(chain.push(samples[16]), Err("unexpected AVC frame number")) {
+            return Err("DXVA AVC gap not rejected");
+        }
+        if i != 0 {
+            frame = chain.push(sample)?;
+        }
+        let (header, rest) = reference
+            .split_at_checked(1048)
+            .ok_or("short DXVA frame header")?;
+        let (picture, lengths) = header.split_at(1040);
+        let packet = &frame.packet;
+        if lengths[..4] != (packet.controls.len() as u32).to_le_bytes()
+            || lengths[4..] != (packet.bytes.len() as u32).to_le_bytes()
+        {
+            return Err("DXVA AVC buffer lengths differ");
+        }
+        let (controls, rest) = rest
+            .split_at_checked(packet.controls.len())
+            .ok_or("short DXVA slice controls")?;
+        let (bytes, tail) = rest
+            .split_at_checked(packet.bytes.len())
+            .ok_or("short DXVA bitstream")?;
+        check([
+            (0, &frame.picture.parameters, picture),
+            (4, &frame.picture.matrix, &[16; 224]),
+            (5, &packet.controls, controls),
+            (6, &packet.bytes, bytes),
+        ])?;
+        reference = tail;
+    }
+    if !reference.is_empty() {
+        return Err("extra DXVA frame data");
+    }
+    Ok(())
+}

@@ -19,6 +19,7 @@ IMPORT u64 API GetParent(u64);
 IMPORT int API GetClassNameW(u64, u16 *, int);
 IMPORT u64 API GetAncestor(u64, u32);
 IMPORT int API IsChild(u64, u64);
+IMPORT u64 API GetWindow(u64, u32);
 IMPORT int API IsWindow(u64);
 IMPORT int API IsWindowVisible(u64);
 IMPORT int API InvalidateRect(u64, const int *, int);
@@ -76,6 +77,17 @@ void mainCRTStartup(void) {
     CHECK(12, ClientToScreen(top, a) && ClientToScreen(child, b) && b[0] - a[0] == 20 && b[1] - a[1] == 30);
     CHECK(13, IsWindowVisible(child));
     CHECK(14, painted);
+#ifndef _M_IX86
+    // The moved child has its place among the others, as Windows Forms asks.
+    u64 first = CreateWindowExW(0, c.name, 0, 0x56000000, 0, 0, 10, 10, top, 0, instance, 0);
+    u64 last = CreateWindowExW(0, c.name, 0, 0x56000000, 0, 0, 10, 10, top, 0, instance, 0);
+    CHECK(44, first && last && SetWindowPos(first, 0, 0, 0, 0, 0, 0x13) && SetWindowPos(child, first, 0, 0, 0, 0, 0x13));
+    CHECK(45, GetWindow(first, 2) == child && GetWindow(child, 3) == first && GetWindow(child, 2) == last && GetWindow(last, 3) == child);
+    CHECK(46, SetWindowPos(last, child, 0, 0, 0, 0, 0x13) && GetWindow(child, 2) == last);
+    CHECK(47, SetWindowPos(child, 1, 0, 0, 0, 0, 0x13) && GetWindow(first, 1) == child && !GetWindow(child, 2));
+    CHECK(48, SetWindowPos(child, 0, 0, 0, 0, 0, 0x13) && GetWindow(top, 5) == child && !GetWindow(child, 3) && GetWindow(child, 2) == first);
+    CHECK(49, DestroyWindow(first) && DestroyWindow(last) && GetWindow(top, 5) == child && !GetWindow(child, 2));
+#endif
     // The destination controls painting of the whole subtree. Damage
     // remains pending until that window becomes visible again.
     ShowWindow(top, 0);

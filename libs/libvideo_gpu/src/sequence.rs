@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 mod avc_chain;
 pub(crate) use avc_chain::reference as avc_reference;
-pub use avc_chain::{AvcChain, AvcFrame};
+pub use avc_chain::{AvcChain, AvcFrame, DxvaAvcChain, DxvaAvcFrame};
 mod avc_picture;
 mod dxva_avc;
 mod dxva_hevc;

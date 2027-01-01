@@ -1488,6 +1488,7 @@ void wxe_focus_follow(uintptr_t); // focus64.h, dialog.c
 #include "sibling_layer.h"
 #include "mouse_target32.h"
 #endif
+#include "moved_child.h"
 #include "app_activation.h"
 // Called with the queue lock held. All top-level windows of the thread hear it.
 static void tell_activation(int active, u32 other) {
@@ -1562,6 +1563,12 @@ static int poll_native(uintptr_t painting, int mail) {
             event[0] = control->info.parent;
         leave();
     }
+    if (status == 1 && carrier_event(event)) {
+        enter();
+        --reserved;
+        leave();
+        return POLL_STAGED;
+    }
     if (status == 1) {
         relative = wxe_relative_mouse(event, motion);
         if (!relative) wxe_capture_clipped(event);
@@ -1583,6 +1590,12 @@ static int poll_native(uintptr_t painting, int mail) {
 #else
     (void)mail; // see dispatch_sent
     int status = WxeTryMessage(event);
+    if (status == 1 && carrier_event(event)) {
+        enter();
+        --reserved;
+        leave();
+        return POLL_STAGED;
+    }
     if (status == 1) {
         target_key(event);
         u32 message = event[1];

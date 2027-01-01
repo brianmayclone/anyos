@@ -38,11 +38,12 @@ def dxva_reference(annex_b):
     return data, controls
 
 
-def avc_picture_reference(clip):
+def avc_picture_reference(clip, poc_type=0):
     """Pack DXVA_PicParams_H264 from the generated progressive IDR's trace."""
     field = header_reader(clip)
     if (field("frame_mbs_only_flag") != 1 or field("slice_type") % 5 != 2
-            or field("pic_order_cnt_type") != 0 or field("pic_order_cnt_lsb") != 0
+            or field("pic_order_cnt_type") != poc_type or poc_type not in (0, 2)
+            or (poc_type == 0 and field("pic_order_cnt_lsb") != 0)
             or field("bottom_field_pic_order_in_frame_present_flag")
             or field("num_slice_groups_minus1") or field("seq_scaling_matrix_present_flag")
             or field("pic_scaling_matrix_present_flag")):
@@ -66,9 +67,11 @@ def avc_picture_reference(clip):
                         field("num_ref_idx_l0_default_active_minus1"),
                         field("num_ref_idx_l1_default_active_minus1"))
     data += bytes(32 + 4 + 2)  # FrameNumList, UsedForReferenceFlags, NonExistingFrameFlags
-    # POC type 0 omits delta_pic_order_always_zero_flag. No slice group map.
+    # Neither type signals delta_pic_order_always_zero_flag. Type 2 also
+    # omits log2_max_pic_order_cnt_lsb_minus4 and derives POC from frame_num.
+    poc_bits = field("log2_max_pic_order_cnt_lsb_minus4") if poc_type == 0 else 0
     data += struct.pack("<H11B", field("frame_num"), field("log2_max_frame_num_minus4"),
-                        field("pic_order_cnt_type"), field("log2_max_pic_order_cnt_lsb_minus4"),
+                        poc_type, poc_bits,
                         0, field("direct_8x8_inference_flag"), field("entropy_coding_mode_flag"),
                         field("bottom_field_pic_order_in_frame_present_flag"),
                         field("num_slice_groups_minus1"), 0,
@@ -78,6 +81,57 @@ def avc_picture_reference(clip):
     if len(data) != 1040:
         raise ValueError("Unexpected DXVA_PicParams_H264 size")
     return data
+
+
+def avc_chain_reference(clip):
+    """Build per-picture DXVA bytes from the trace and length-prefixed samples."""
+    # avc_chain() checked the trace of all 19 slices against i % 16, one
+    # active reference and I followed by P. SPS and PPS stay unchanged.
+    template = avc_picture_reference(clip, poc_type=2)
+    if template[5] != 1 or template[216] != 0:
+        raise ValueError("Expected one AVC reference and four-bit frame numbers")
+    gop = clip.with_suffix(".gop").read_bytes()
+    result = bytearray()
+    for i in range(19):
+        if len(gop) < 4:
+            raise ValueError("Missing AVC chain sample")
+        size = int.from_bytes(gop[:4], "little")
+        if not size or size > len(gop) - 4:
+            raise ValueError("Truncated AVC chain sample")
+        sample, gop = gop[4:4 + size], gop[4 + size:]
+        annex_b = bytearray()
+        while sample:
+            n = int.from_bytes(sample[:4], "big")
+            if not n or n > len(sample) - 4:
+                raise ValueError("Truncated AVC NAL")
+            nal, sample = sample[4:4 + n], sample[4 + n:]
+            if nal[0] & 31 == 6:  # skip SEI
+                continue
+            if nal[0] & 0x9f != (5 if i == 0 else 1) or not nal[0] & 0x60:
+                raise ValueError("Expected a reference IDR or P slice")
+            annex_b.extend(b"\x00\x00\x00\x01")
+            annex_b.extend(nal)
+        data, controls = dxva_reference(annex_b)
+
+        picture = bytearray(template)
+        picture[4] = i % 2  # CurrPic alternates between two surfaces.
+        struct.pack_into("<I", picture, 12, i + 1)
+        struct.pack_into("<ii", picture, 32, 2 * i, 2 * i)
+        struct.pack_into("<H", picture, 214, i % 16)
+        if i:
+            prev = i - 1
+            picture[7] &= 0x7f  # clear IntraPicFlag
+            picture[16] = prev % 2
+            struct.pack_into("<ii", picture, 40, 2 * prev, 2 * prev)
+            struct.pack_into("<H", picture, 176, prev % 16)
+            struct.pack_into("<I", picture, 208, 3)  # both reference fields
+        result.extend(picture)
+        result.extend(struct.pack("<II", len(controls), len(data)))
+        result.extend(controls)
+        result.extend(data)
+    if gop:
+        raise ValueError("Unexpected trailing AVC chain samples")
+    return result
 
 
 def hevc_picture_reference(clip):
@@ -143,6 +197,7 @@ def hevc_picture_reference(clip):
 
 def build(work, fixtures):
     work.mkdir()
+    (fixtures / "avcp.dxchain").write_bytes(avc_chain_reference(fixtures / "avcp.mp4"))
     for name in ("hevc", "main10"):
         (fixtures / f"{name}.picture").write_bytes(hevc_picture_reference(fixtures / f"{name}.mp4"))
     (fixtures / "avc.picture").write_bytes(avc_picture_reference(fixtures / "avc.mp4"))
@@ -225,6 +280,8 @@ def check_guest(guest, output, exe):
         check(marker.encode() in model, f"Missing HEVC DXVA picture comparison for {name}")
     check(b"ICD model avc DXVA picture=1040 matrix=224 matched decoded=0" in model,
           "Missing AVC DXVA picture and flat matrix comparison")
+    check(b"ICD model avcp DXVA frames=19 wrap=1 gap=rejected decoded=0" in model,
+          "Missing AVC DXVA chain and gap comparison")
     check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
     for name in ("avc", "hevc", "main10"):

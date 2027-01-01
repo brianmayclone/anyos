@@ -62,3 +62,18 @@ GdipGetStringFormatDigitSubstitution(const StringFormat *format, u16 *language, 
     if (digits) *digits = format->digits;
     return OK;
 }
+int WIN(GdipSetStringFormatMeasurableCharacterRanges, 12)
+GdipSetStringFormatMeasurableCharacterRanges(StringFormat *format, int count, const CharacterRange *ranges) {
+    enum { VALUE_OVERFLOW = 11 };
+    if (!format || !ranges || count < 0) return INVALID;
+    if (count > MOST_RANGES) return VALUE_OVERFLOW;
+    for (int i = 0; i < count; ++i) format->ranges[i] = ranges[i];
+    format->range_count = count;
+    return OK;
+}
+int WIN(GdipGetStringFormatMeasurableCharacterRangeCount, 8)
+GdipGetStringFormatMeasurableCharacterRangeCount(const StringFormat *format, int *count) {
+    if (!format || !count) return INVALID;
+    *count = format->range_count;
+    return OK;
+}

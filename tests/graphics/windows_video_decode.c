@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Win64 DXGI 1.1 + D3D11 Video probe. Only the diagnostic service can submit a picture.
-#include "windows_video_output.h"
+#include "windows_video_adapter.h"
 
 static const Guid factory1 = {0x770aae78,0xf26f,0x4dba,{0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87}};
 static const Guid adapter1 = {0x29038f61,0x3839,0x4626,{0x91,0xfd,0x08,0x68,0x79,0x01,0x1a,0x05}};
@@ -43,10 +43,8 @@ static int describe(Obj *adapter,Adapter *a) {
     VALUE("device",a->device);
     VALUE("LUID high",a->luid>>32);
     VALUE("LUID low",a->luid);
-    if (a->flags & 3) { LOG("remote or software adapter skipped"); return 0; }
-    if (!a->vendor || !a->device || !a->luid ||
-        (a->vendor==0x1414 && a->device==0x8c)) {
-        LOG("unidentified or basic renderer skipped");
+    if (!hardware_adapter(a)) {
+        LOG((a->flags&3) ? "remote or software adapter skipped" : "unidentified or basic renderer skipped");
         return 0;
     }
     return 1;
@@ -62,7 +60,10 @@ static int probe(CreateDevice create,Obj *adapter,const Request *request) {
     Adapter wanted,actual;
     if (!describe(adapter,&wanted)) return 0;
 #ifdef ANYOS_D3D11_IDR
-    if (wanted.vendor!=request->vendor || wanted.device!=request->device) return 0;
+    if (!same_adapter(&wanted,request->vendor,request->device,request->luid)) {
+        LOG("adapter changed since enumeration");
+        return 0;
+    }
 #else
     (void)request;
 #endif
@@ -77,7 +78,7 @@ static int probe(CreateDevice create,Obj *adapter,const Request *request) {
     hr=FN(dx,7,Obj **)(dx,&own);
     if (hr || !own) { VALUE("GetAdapter unavailable hr",hr); goto end; }
     if (!query(own,&adapter1,&one,"IDXGIAdapter1 unavailable hr") || !describe(one,&actual)) goto end;
-    if (wanted.luid!=actual.luid || wanted.vendor!=actual.vendor || wanted.device!=actual.device) {
+    if (!same_adapter(&actual,wanted.vendor,wanted.device,wanted.luid)) {
         LOG("adapter changed");
         goto end;
     }
@@ -108,7 +109,7 @@ int anyos_d3d11_test(U profile,U vendor,U device,const Payload *input,U count,
                      const unsigned char *reference,U size) {
     if (profile>=3 || !vendor || !device || count!=(profile ? 3u : 4u) ||
         !reference || !input || size!=17766u*(profile==2 ? 2u : 1u)) return 0;
-    Request request={profile,vendor,device,input,count,reference,size};
+    Request request={profile,vendor,device,input,count,reference,size,0};
 #else
 static int run(void) {
 #endif
@@ -122,7 +123,7 @@ static int run(void) {
     if (hr || !f) { VALUE("CreateDXGIFactory1 unavailable hr",hr); return 0; }
     int made=0;
 #ifdef ANYOS_D3D11_IDR
-    Obj *selected=select_adapter(f,&request);
+    Obj *selected=select_adapter(f,vendor,device,&request.luid);
     if (selected) made=probe(create,selected,&request);
     else LOG("no unique hardware adapter");
     release(selected);
