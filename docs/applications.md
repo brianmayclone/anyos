@@ -752,6 +752,7 @@ Simple, lightweight text editor:
 - Toolbar with New, Open, Save, Save As
 - Status bar showing filename, cursor position (Ln/Col), encoding
 - File open/save dialogs
+- Reads UTF-8, UTF-16 and Windows-1252. Saving keeps the encoding and the line ends
 - Unsaved changes detection
 - Keyboard shortcuts (Ctrl+N, Ctrl+O, Ctrl+S)
 

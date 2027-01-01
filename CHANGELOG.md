@@ -22,6 +22,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Saving a PDF file appends your changes, so the rest of the file stays as it was. anyPage warns before you change a signed file. (#3093)
 - A double click on DOCX, DOC, ODT, RTF, Pages and PDF files opens anyPage. Settings can choose another program. (#3108)
 
+### Notepad
+
+- Text files from Windows show their umlauts and other special letters, and UTF-16 files can be read. Saving keeps the encoding and the line ends of the file. The status bar names the encoding. (#3094)
+- Notepad no longer opens files that are not text, because saving would damage them. A file that it may not read is no longer shown as an empty text. (#3094)
+
 ### anyCal
 
 - anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)

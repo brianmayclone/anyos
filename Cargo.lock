@@ -3376,6 +3376,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libprint",
+ "librtf",
 ]
 
 [[package]]
