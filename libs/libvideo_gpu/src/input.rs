@@ -5,7 +5,7 @@ use ash::vk;
 
 pub(super) struct Input<'a> {
     device: &'a ash::Device,
-    buffer: vk::Buffer,
+    pub(super) buffer: vk::Buffer,
     allocation: Option<vk::DeviceMemory>,
 }
 

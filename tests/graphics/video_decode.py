@@ -48,6 +48,10 @@ def run(args, work):
     with boot(args, disk, fresh=True, cpus=2) as guest:
         inventory = guest.command("videodecode --samples")
         (args.output / "native.log").write_bytes(inventory)
+        rejected = guest.command("videodecode --verify-avc 10005:0001", expected_status=1)
+        (args.output / "avc-negative.log").write_bytes(rejected)
+        check(b"VIDEO AVC failed no matching hardware adapter decoded=0" in rejected
+              and b"decoded=1" not in rejected, "AVC submission did not reject software")
         guest.command("wxe setup")
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
         (args.output / "wxe.log").write_bytes(d3d)
@@ -63,6 +67,10 @@ def run(args, work):
         check(any(line.endswith(expected.encode("ascii")) for line in inventory.splitlines()),
               f"Guest HEVC headers differ from FFmpeg trace_headers, expected {expected!r}")
     for name, (visible, depth) in geometry.items():
+        comparison = (f"VIDEO comparison {name} source=fixture samples=17766 "
+                      "corrupt=Y,U,V rejected decoded=0").encode("ascii")
+        check(any(line.endswith(comparison) for line in inventory.splitlines()),
+              f"Missing guest frame comparison for {name}")
         marker = f"VIDEO SPS {name} visible={visible} depth={depth}".encode("ascii")
         check(any(line.endswith(marker) for line in inventory.splitlines()),
               f"Guest SPS differs from ffprobe, expected {marker!r}")

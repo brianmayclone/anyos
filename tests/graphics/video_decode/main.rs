@@ -7,6 +7,7 @@ anyos_std::entry!(main);
 use libvideo_gpu::{
     config::Config,
     packet::Packet,
+    readback::{Error, Layout},
     sequence::{AvcParameters, HevcParameters, Sequence},
     Adapter, Profile,
 };
@@ -71,8 +72,10 @@ fn sample(
     }
     let idr = config.idr(&sample, 96)?;
     let seq = idr.sequence;
+    compare_fixture(name, &seq)?;
     if expected == Profile::AvcHigh {
         let pair = idr.avc_parameters()?;
+        idr.avc_picture(&pair)?;
         let vui = pair.vui().ok_or("missing sample VUI")?;
         pair.with_records(|sps, pps| {
             println!(
@@ -162,12 +165,70 @@ fn sample(
     Ok(seq)
 }
 
+// This tests the comparator, never the driver. Corrupt each component in
+// isolation, then restore it before trying the next one.
+fn compare_fixture(name: &str, seq: &Sequence) -> Result<(), &'static str> {
+    let reference = fs::read_to_vec(&format!("/System/bin/{name}.yuv"))
+        .map_err(|_| "missing planar reference")?;
+    let mut planes = fs::read_to_vec(&format!("/System/bin/{name}.planes"))
+        .map_err(|_| "missing plane fixture")?;
+    let layout = Layout::new(seq)?;
+    let count = layout
+        .compare(&planes, &reference)
+        .map_err(|_| "fixture mismatch")?;
+    let bytes = if seq.bit_depth == 10 { 2 } else { 1 };
+    let pitch = seq.coded_width as usize * bytes;
+    let y = seq.top as usize * pitch + seq.left as usize * bytes;
+    let u = layout.regions(0)[1].buffer_offset as usize
+        + seq.top as usize / 2 * pitch
+        + seq.left as usize * bytes;
+    let mask = if bytes == 2 { 64 } else { 1 };
+    for (plane, offset) in [('Y', y), ('U', u), ('V', u + bytes)] {
+        planes[offset] ^= mask;
+        let result = layout.compare(&planes, &reference);
+        planes[offset] ^= mask;
+        if !matches!(result,Err(Error::Mismatch{plane:p,x:0,y:0,..}) if p==plane) {
+            return Err("missed corrupt component");
+        }
+    }
+    println!(
+        "VIDEO comparison {} source=fixture samples={} corrupt=Y,U,V rejected decoded=0",
+        name, count
+    );
+    Ok(())
+}
+
+// Separate entry point. Never feed .planes to the hardware verification path.
+fn verify(target: &str) -> Result<usize, &'static str> {
+    let (vendor, device) = target.split_once(':').ok_or("expected vendor:device")?;
+    let vendor = u32::from_str_radix(vendor, 16).map_err(|_| "invalid vendor")?;
+    let device = u32::from_str_radix(device, 16).map_err(|_| "invalid device")?;
+    let cfg = fs::read_to_vec("/System/bin/avc.cfg").map_err(|_| "missing avcC")?;
+    let nal = fs::read_to_vec("/System/bin/avc.nal").map_err(|_| "missing IDR")?;
+    let reference =
+        fs::read_to_vec("/System/bin/avc.yuv").map_err(|_| "missing planar reference")?;
+    // SAFETY: this isolated test uses only the generated x264 fixture
+    // injected in the private overlay. The process exits on every result.
+    unsafe { libvideo_gpu::verify_native_avc(vendor, device, &cfg, &nal, &reference) }
+}
+
 fn main() {
     let mut sequences = Vec::new();
     let mut avc = None;
     let mut hevc = Vec::new();
     let mut args = [0; process::ARGS_MAX];
-    if process::args(&mut args).trim() == "--samples" {
+    let command = process::args(&mut args).trim();
+    if let Some(target) = command.strip_prefix("--verify-avc ") {
+        match verify(target) {
+            Ok(samples) => println!("VIDEO AVC adapter={} matched={} decoded=1", target, samples),
+            Err(reason) => {
+                println!("VIDEO AVC failed {} decoded=0", reason);
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if command == "--samples" {
         for (name, profile) in [
             ("avc", Profile::AvcHigh),
             ("hevc", Profile::HevcMain),

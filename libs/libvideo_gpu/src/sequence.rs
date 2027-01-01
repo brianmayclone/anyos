@@ -4,6 +4,7 @@
 use super::{config::Config, Profile, Result};
 use alloc::vec::Vec;
 
+mod avc_picture;
 mod avc_pps;
 mod avc_sps;
 mod avc_vui;

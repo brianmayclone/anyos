@@ -11,8 +11,8 @@ use core::ptr;
 pub(super) struct Session<'a> {
     device: &'a ash::Device,
     api: khr::video_queue::Device,
-    handle: vk::VideoSessionKHR,
-    parameters: Option<vk::VideoSessionParametersKHR>,
+    pub(super) handle: vk::VideoSessionKHR,
+    pub(super) parameters: Option<vk::VideoSessionParametersKHR>,
     allocations: Vec<vk::DeviceMemory>,
 }
 

@@ -72,6 +72,37 @@ def reference_slices(sample, avc):
     return expected
 
 
+def reference_frame(clip, stream):
+    """Two FFmpeg outputs from the first displayed picture, both CPU fixtures."""
+    def first_frame(fmt):
+        return subprocess.check_output([
+            "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
+            "-threads", "1", "-i", clip, "-map", "0:v:0", "-frames:v", "1",
+            "-pix_fmt", fmt, "-threads", "1", "-f", "rawvideo", "pipe:1",
+        ])
+
+    pixels = stream["pix_fmt"]
+    size = 2 if pixels == "yuv420p10le" else 1
+    planar = first_frame(pixels)
+    interleaved = first_frame("p010le" if size == 2 else "nv12")
+    width, height = stream["width"], stream["height"]
+    row = width * size
+    length = row * (height + height // 2)
+    if len(planar) != length or len(interleaved) != length:
+        raise ValueError(f"Unexpected raw picture size for {clip.name}")
+
+    # Pad the visible rows to the coded extent. Chroma begins immediately
+    # after all 96 luma rows, including the two rows outside the crop.
+    pitch = 128 * size
+    planes = bytearray([0xa5]) * (pitch * (96 + 48))
+    for src, dst, rows in ((0, 0, height), (row * height, pitch * 96, height // 2)):
+        for y in range(rows):
+            at = dst + y * pitch
+            start = src + y * row
+            planes[at:at + row] = interleaved[start:start + row]
+    return planar, planes
+
+
 def samples(work):
     files = []
     geometry = {}
@@ -122,7 +153,9 @@ def samples(work):
         if len(sample) != packet_size:
             raise ValueError(f"Truncated first sample in {clip.name}")
         expected = reference_slices(sample, avc)
-        for suffix, payload in (("cfg", cfg), ("nal", sample), ("idr", expected)):
+        planar, planes = reference_frame(clip, stream)
+        for suffix, payload in (("cfg", cfg), ("nal", sample), ("idr", expected),
+                                ("yuv", planar), ("planes", planes)):
             path = work / f"{name}.{suffix}"
             path.write_bytes(payload)
             files.append((path, "/System/bin/" + path.name))

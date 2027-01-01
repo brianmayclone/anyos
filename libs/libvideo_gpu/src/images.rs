@@ -151,7 +151,7 @@ struct Picture<'a> {
 
 impl Drop for Picture<'_> {
     fn drop(&mut self) {
-        // The probe never submits commands referencing these images.
+        // Submitted pictures are retained until completion.
         unsafe {
             if let Some(view) = self.view {
                 self.device.destroy_image_view(view, None);
@@ -161,5 +161,16 @@ impl Drop for Picture<'_> {
                 self.device.free_memory(block, None);
             }
         }
+    }
+}
+
+impl Pictures<'_> {
+    pub(super) fn handles(&self) -> Result<[(vk::Image, vk::ImageView); 2]> {
+        let dpb = &self._references;
+        let output = self._output.as_ref().unwrap_or(dpb);
+        Ok([
+            (dpb.image, dpb.view.ok_or("missing DPB view")?),
+            (output.image, output.view.ok_or("missing output view")?),
+        ])
     }
 }

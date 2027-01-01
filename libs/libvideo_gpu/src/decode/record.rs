@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: MIT
+//! One progressive AVC IDR and a two-plane readback on the same queue.
+use super::Job;
+use ash::{khr, vk};
+use vk::{AccessFlags2 as Access, ImageLayout, PipelineStageFlags2 as Stage};
+
+fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
+    // Layer zero holds the only reconstructed picture. COLOR transitions
+    // both planes of our non-disjoint image together.
+    vk::ImageMemoryBarrier2::default()
+        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .image(image)
+        .subresource_range(
+            vk::ImageSubresourceRange::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .level_count(1)
+                .layer_count(1),
+        )
+}
+
+fn buffer_barrier(buffer: vk::Buffer, size: u64) -> vk::BufferMemoryBarrier2<'static> {
+    vk::BufferMemoryBarrier2::default()
+        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .buffer(buffer)
+        .size(size)
+}
+
+/// # Safety
+/// The caller supplies a recording command buffer for a decode and transfer
+/// queue with synchronization2, fresh images, a flushed input and a matching
+/// session, parameters and IDR. Resources must stay live through completion.
+pub(super) unsafe fn record(
+    device: &ash::Device,
+    instance: &ash::Instance,
+    cmd: vk::CommandBuffer,
+    job: &Job<'_>,
+) {
+    let video = khr::video_queue::Device::new(instance, device);
+    let decode = khr::video_decode_queue::Device::new(instance, device);
+    let shared = job.output == job.dpb;
+    let dpb_layout = ImageLayout::VIDEO_DECODE_DPB_KHR;
+    let output_layout = if shared {
+        dpb_layout
+    } else {
+        ImageLayout::VIDEO_DECODE_DST_KHR
+    };
+
+    // Coincident output is the DPB picture itself. Transition it only once.
+    let prepare = |image, layout| {
+        image_barrier(image)
+            .old_layout(ImageLayout::UNDEFINED)
+            .new_layout(layout)
+            .dst_stage_mask(Stage::VIDEO_DECODE_KHR)
+            .dst_access_mask(Access::VIDEO_DECODE_WRITE_KHR)
+    };
+    let images = [
+        prepare(job.dpb, dpb_layout),
+        prepare(job.output, output_layout),
+    ];
+    let input = [buffer_barrier(job.input, job.range)
+        .src_stage_mask(Stage::HOST)
+        .src_access_mask(Access::HOST_WRITE)
+        .dst_stage_mask(Stage::VIDEO_DECODE_KHR)
+        .dst_access_mask(Access::VIDEO_DECODE_READ_KHR)];
+    device.cmd_pipeline_barrier2(
+        cmd,
+        &vk::DependencyInfo::default()
+            .buffer_memory_barriers(&input)
+            .image_memory_barriers(&images[..if shared { 1 } else { 2 }]),
+    );
+
+    let resource = |view| {
+        vk::VideoPictureResourceInfoKHR::default()
+            .coded_extent(job.extent)
+            .image_view_binding(view)
+    };
+    let dpb = resource(job.dpb_view);
+    // Bind the resource with no previous association. Reset initializes
+    // the session, then the IDR installs its reconstructed frame in slot 0.
+    let slots = [vk::VideoReferenceSlotInfoKHR::default()
+        .slot_index(-1)
+        .picture_resource(&dpb)];
+    let begin = vk::VideoBeginCodingInfoKHR::default()
+        .video_session(job.session)
+        .video_session_parameters(job.parameters)
+        .reference_slots(&slots);
+    device.cmd_reset_query_pool(cmd, job.query, 0, 1);
+    (video.fp().cmd_begin_video_coding_khr)(cmd, &begin);
+    let reset =
+        vk::VideoCodingControlInfoKHR::default().flags(vk::VideoCodingControlFlagsKHR::RESET);
+    (video.fp().cmd_control_video_coding_khr)(cmd, &reset);
+
+    // Both field flags clear denote a complete progressive frame.
+    let reference = vk::native::StdVideoDecodeH264ReferenceInfo {
+        flags: vk::native::StdVideoDecodeH264ReferenceInfoFlags {
+            _bitfield_align_1: [],
+            _bitfield_1: vk::native::__BindgenBitfieldUnit::new([0]),
+            __bindgen_padding_0: [0; 3],
+        },
+        FrameNum: job.picture.frame_num,
+        reserved: 0,
+        PicOrderCnt: job.picture.PicOrderCnt,
+    };
+    let mut slot_info = vk::VideoDecodeH264DpbSlotInfoKHR::default().std_reference_info(&reference);
+    let setup = vk::VideoReferenceSlotInfoKHR::default()
+        .slot_index(0)
+        .picture_resource(&dpb)
+        .push_next(&mut slot_info);
+    let mut picture = vk::VideoDecodeH264PictureInfoKHR::default()
+        .std_picture_info(job.picture)
+        .slice_offsets(job.offsets);
+    let info = vk::VideoDecodeInfoKHR::default()
+        .src_buffer(job.input)
+        .src_buffer_range(job.range)
+        .dst_picture_resource(resource(job.output_view))
+        .setup_reference_slot(&setup)
+        .push_next(&mut picture);
+    device.cmd_begin_query(cmd, job.query, 0, vk::QueryControlFlags::empty());
+    (decode.fp().cmd_decode_video_khr)(cmd, &info);
+    device.cmd_end_query(cmd, job.query, 0);
+    (video.fp().cmd_end_video_coding_khr)(cmd, &vk::VideoEndCodingInfoKHR::default());
+
+    let copy_layout = ImageLayout::TRANSFER_SRC_OPTIMAL;
+    let output = [image_barrier(job.output)
+        .old_layout(output_layout)
+        .new_layout(copy_layout)
+        .src_stage_mask(Stage::VIDEO_DECODE_KHR)
+        .src_access_mask(Access::VIDEO_DECODE_WRITE_KHR)
+        .dst_stage_mask(Stage::COPY)
+        .dst_access_mask(Access::TRANSFER_READ)];
+    device.cmd_pipeline_barrier2(
+        cmd,
+        &vk::DependencyInfo::default().image_memory_barriers(&output),
+    );
+    device.cmd_copy_image_to_buffer(
+        cmd,
+        job.output,
+        copy_layout,
+        job.staging,
+        &job.layout.regions(0),
+    );
+
+    let host = [buffer_barrier(job.staging, job.layout.len() as u64)
+        .src_stage_mask(Stage::COPY)
+        .src_access_mask(Access::TRANSFER_WRITE)
+        .dst_stage_mask(Stage::HOST)
+        .dst_access_mask(Access::HOST_READ)];
+    device.cmd_pipeline_barrier2(
+        cmd,
+        &vk::DependencyInfo::default().buffer_memory_barriers(&host),
+    );
+}

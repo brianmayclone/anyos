@@ -200,8 +200,7 @@ Ausgabebild sein, falls der Treiber diese Kombination einschließlich
 Kopieren zum Auslesen unterstützt. Andernfalls prüft die Probe ein
 separates Ausgabebild. Sie reserviert für jedes Bild eigenen Speicher,
 bindet ihn und erstellt die Bildansicht. Die Meldung `images=ready`
-belegt nur die Einrichtung. Es gibt noch keinen Dekodierauftrag und
-keine Rücklesung.
+belegt nur die Einrichtung. Die Geräteabfrage selbst dekodiert kein Bild.
 
 Die Eingabeprobe liest die Konfigurationsdaten aus `avcC` und `hvcC`
 nach der Trennung der MP4-Spuren. Sie ermittelt das angegebene Profil
@@ -258,7 +257,7 @@ die Freigabe nach einem fehlgeschlagenen Update.
 Die Übergabe unterstützt eine Bildschicht und eine zeitliche Ebene.
 HRD, Kacheln, Skalierungslisten, PCM, Referenzbildsätze im SPS,
 Halbbildfolgen und Parametersatzerweiterungen lehnt die Probe ab.
-Die Probe sendet weiterhin keinen Dekodierauftrag.
+Für HEVC fehlt der Dekodierauftrag noch.
 Die Probe lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
 
@@ -268,6 +267,33 @@ die vom Gerät verlangte [Ausrichtung](https://docs.vulkan.org/spec/latest/chapt
 Die Probe akzeptiert Werte von 1 bis 4096 Byte, auch 96 Byte. Bei nicht kohärentem Speicher macht
 die Probe die Schreibzugriffe vor dem Aufheben der Abbildung sichtbar.
 Sie reicht keinen dieser Testdatenblöcke zur Decodierung ein.
+
+### Einzelbildprüfung für AVC
+
+Nur `videodecode --verify-avc VENDOR:DEVICE` führt den separaten
+Einzelbildversuch aus. Die hexadezimalen Kennungen müssen genau eine
+integrierte oder diskrete GPU ergeben. Der Versuch läuft als eigener
+Prozess im privaten Testgast mit den erzeugten Dateien `avc.cfg`,
+`avc.nal` und `avc.yuv`. Nur vertrauenswürdige Testdaten verwenden.
+Der Parser prüft die Slice-Köpfe des ersten progressiven Referenz-IDR
+mit Bildnummer und Bildreihenfolge null. Er validiert keine Makroblockdaten.
+
+Die Probe verlangt Vulkan 1.3, Synchronization2 und eine gemeinsame
+Warteschlange für Videodekodierung und Transfer mit Statusabfragen.
+Sie lädt den echten IDR mit der vom Gerät verlangten Ausrichtung,
+setzt die Sitzung zurück und zeichnet einen Dekodierauftrag für Platz
+null auf. Nach dem Wechsel in das Transferlayout kopiert sie beide
+Ebenen in einen eigenen Puffer und synchronisiert den Hostzugriff.
+Die Fence-Frist beträgt zwei Sekunden. Bleibt der Abschluss unbestätigt,
+endet der Testprozess ohne Freigabe der möglicherweise noch benutzten
+Vulkan-Objekte. Eine solche Sitzung darf nicht weiterverwendet werden.
+Die Frist begrenzt das Warten auf die Fence, nicht blockierende
+Treiberaufrufe vor der Rückkehr aus der Einreichung.
+
+Nur bei erfolgreicher Statusabfrage und exakter Übereinstimmung aller
+sichtbaren Y-, U- und V-Werte mit der planaren FFmpeg-Referenz meldet
+der Versuch `decoded=1`. Ein solcher Lauf auf Hardware steht aus.
+Der normale Start und `--samples` reichen keine Aufträge ein.
 
 Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
 den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
@@ -299,8 +325,17 @@ Quantisierung und gewichteter Vorhersage.
 Der Gast vergleicht die aufbereiteten IDR-Slices byteweise mit
 den vom Host extrahierten Slices. Dieser Vergleich erfasst die komprimierten
 Daten vor dem Decodieren. Die Testdateien liegen nur im temporären Verzeichnis und
-im privaten Overlay. Die Ausgaben stehen in `native.log` und
-`wxe.log` im angegebenen Ausgabeordner.
+im privaten Overlay.
+
+Für den Vergleichstest erzeugt FFmpeg auf dem Host das erste Bild separat
+als planare Referenz und als NV12 bzw. P010LE. Das Skript ergänzt die
+Ränder auf die codierte Größe. Der Gast prüft die 17.766 sichtbaren
+Komponentenwerte und verändert Y, U und V einzeln. Er muss jeden Fehler
+in der richtigen Komponente finden. `source=fixture` bezeichnet diese
+Testdaten. Der Einzelbildversuch liest die Datei `.planes` nie.
+Die Standard-VGA-VM prüft außerdem, dass auch bei expliziter Auswahl
+des Softwareadapters kein Auftrag eingereicht wird. Die Ausgaben stehen
+in `native.log`, `avc-negative.log` und `wxe.log` im Ausgabeordner.
 
 Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
 einen Datenstrom verarbeiten. Das Warten auf den GPU-Auftrag muss zeitlich

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Vulkan Video session discovery. No bitstream is submitted and no decoder
-//! is advertised to applications on the strength of this probe.
+//! Vulkan Video session discovery and explicit single-frame diagnostics.
+//! Discovery never submits a bitstream or enables application playback.
 #![no_std]
 extern crate alloc;
 use alloc::{vec, vec::Vec};
@@ -8,9 +8,14 @@ use ash::{khr, vk};
 use core::{ffi::CStr, ptr};
 
 pub mod config;
+mod decode;
+pub use decode::verify_avc;
+#[cfg(target_os = "none")]
+pub use decode::verify_native_avc;
 mod images;
 mod input;
 pub mod packet;
+pub mod readback;
 pub mod sequence;
 mod session;
 
@@ -214,6 +219,7 @@ fn inspect_requests(
                             profile,
                             extent,
                             parameters,
+                            None,
                         )
                     } else {
                         Err("not an integrated or discrete GPU")
@@ -235,6 +241,7 @@ unsafe fn check(
     codec: Profile,
     extent: vk::Extent2D,
     parameters: Option<Parameters<'_>>,
+    frame: Option<&decode::Frame<'_>>,
 ) -> Result<u32> {
     if api < vk::API_VERSION_1_1 {
         return Err("Vulkan 1.1 required");
@@ -284,9 +291,19 @@ unsafe fn check(
     };
     let count = instance.get_physical_device_queue_family_properties2_len(card);
     let mut video = vec![vk::QueueFamilyVideoPropertiesKHR::default(); count];
+    let mut status = vec![vk::QueueFamilyQueryResultStatusPropertiesKHR::default(); count];
     let mut props: Vec<_> = video
         .iter_mut()
-        .map(|v| vk::QueueFamilyProperties2::default().push_next(v))
+        .zip(&mut status)
+        .map(|(v, s)| {
+            let base = vk::QueueFamilyProperties2::default();
+            let base = if frame.is_some() {
+                base.push_next(s)
+            } else {
+                base
+            };
+            base.push_next(v)
+        })
         .collect();
     instance.get_physical_device_queue_family_properties2(card, &mut props);
     let queues: Vec<_> = props
@@ -296,10 +313,18 @@ unsafe fn check(
     let family = queues
         .iter()
         .zip(video)
-        .position(|(q, v)| {
+        .zip(status)
+        .position(|((q, v), status)| {
             q.queue_count > 0
                 && q.queue_flags.contains(vk::QueueFlags::VIDEO_DECODE_KHR)
                 && v.video_codec_operations.contains(op)
+                && (frame.is_none()
+                    || (status.query_result_status_support == vk::TRUE
+                        && q.queue_flags.intersects(
+                            vk::QueueFlags::TRANSFER
+                                | vk::QueueFlags::GRAPHICS
+                                | vk::QueueFlags::COMPUTE,
+                        )))
         })
         .ok_or("no codec decode queue")? as u32;
 
@@ -374,8 +399,13 @@ unsafe fn check(
     } else {
         &[3, 0x26, 1, 0x80]
     };
-    let packet =
-        packet::Packet::from_mp4(codec, sample, 1, caps.min_bitstream_buffer_size_alignment)?;
+    let (sample, width) = frame.map_or((sample, 1), |f| (f.sample, f.length_size));
+    let packet = packet::Packet::from_mp4(
+        codec,
+        sample,
+        width,
+        caps.min_bitstream_buffer_size_alignment,
+    )?;
     let header = caps.std_header_version;
     match parameters {
         Some(Parameters::Avc(pair))
@@ -458,7 +488,7 @@ unsafe fn check(
         .max_active_reference_pictures(active)
         .std_header_version(&header);
     session(
-        instance, card, family, &names, &info, &pictures, &packet, parameters,
+        instance, card, family, &names, &info, &pictures, &packet, parameters, frame,
     )?;
     Ok(family)
 }
@@ -472,6 +502,7 @@ unsafe fn session(
     pictures: &images::Plan<'_>,
     packet: &packet::Packet,
     parameters: Option<Parameters<'_>>,
+    frame: Option<&decode::Frame<'_>>,
 ) -> Result<()> {
     let queues = [vk::DeviceQueueCreateInfo::default()
         .queue_family_index(family)
@@ -480,6 +511,12 @@ unsafe fn session(
     let create = vk::DeviceCreateInfo::default()
         .queue_create_infos(&queues)
         .enabled_extension_names(&names);
+    let mut sync = vk::PhysicalDeviceSynchronization2Features::default().synchronization2(true);
+    let create = if frame.is_some() {
+        create.push_next(&mut sync)
+    } else {
+        create
+    };
     let device = instance
         .create_device(card, &create, None)
         .map_err(|_| "vkCreateDevice failed")?;
@@ -490,7 +527,8 @@ unsafe fn session(
                 c"vkUpdateVideoSessionParametersKHR".as_ptr(),
             )
             .is_none();
-    let result = if missing_update
+    let result = if (frame.is_some() && !decode::available(instance, &device))
+        || missing_update
         || [
             c"vkCreateVideoSessionKHR",
             c"vkDestroyVideoSessionKHR",
@@ -534,11 +572,32 @@ unsafe fn session(
                 session.update(records)?;
             }
             let memory = instance.get_physical_device_memory_properties(card);
-            let _images = pictures.allocate(&device, &memory)?;
-            let _input = input::Input::upload(&device, &memory, pictures.profile, packet)?;
-            Ok(())
+            let images = pictures.allocate(&device, &memory)?;
+            let input = input::Input::upload(&device, &memory, pictures.profile, packet)?;
+            if let Some(frame) = frame {
+                let result = frame.execute(
+                    instance,
+                    &device,
+                    family,
+                    &memory,
+                    &session,
+                    &images,
+                    pictures.extent,
+                    input.buffer,
+                    packet,
+                );
+                if frame.pending.get() {
+                    // A fence timeout does not cancel the driver's work.
+                    core::mem::forget((input, images, session));
+                }
+                result
+            } else {
+                Ok(())
+            }
         })
     };
-    device.destroy_device(None);
+    if !frame.is_some_and(|f| f.pending.get()) {
+        device.destroy_device(None);
+    }
     result
 }
