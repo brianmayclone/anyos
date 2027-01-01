@@ -49,7 +49,10 @@ impl AvcFrame {
         let resource = |view, layer| {
             vk::VideoPictureResourceInfoKHR::default()
                 .image_view_binding(view)
-                .coded_extent(self.extent)
+                .coded_extent(vk::Extent2D {
+                    width: self.sequence.coded_width,
+                    height: self.sequence.coded_height,
+                })
                 .base_array_layer(layer)
         };
         let layer = u32::from(self.setup);

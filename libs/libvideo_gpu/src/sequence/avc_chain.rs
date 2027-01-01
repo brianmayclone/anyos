@@ -14,7 +14,8 @@ mod command;
 mod tests;
 
 pub struct AvcFrame {
-    extent: ash::vk::Extent2D,
+    pub(crate) sequence: super::Sequence,
+    pub(crate) modulus: u32,
     pub packet: Packet,
     pub picture: Picture,
     pub setup: u8,
@@ -25,6 +26,7 @@ pub struct AvcChain {
     parameters: AvcParameters,
     length_size: usize,
     last: Picture,
+    modulus: u32,
     slot: u8,
     ended: bool,
 }
@@ -94,22 +96,24 @@ impl AvcChain {
         }
         let idr = config.idr(sample, alignment)?;
         let parameters = idr.avc_parameters()?;
-        parameters.with_records(supported)?;
+        let modulus = parameters.with_records(|sps, pps| {
+            supported(sps, pps)?;
+            Ok(1u32 << (4 + sps.log2_max_frame_num_minus4))
+        })?;
         let picture = idr.avc_picture(&parameters)?;
         let chain = Self {
             parameters,
             length_size: config.length_size,
             last: picture,
+            modulus,
             slot: 0,
             ended: idr.packet.end_of_sequence || idr.packet.end_of_stream,
         };
         Ok((
             chain,
             AvcFrame {
-                extent: ash::vk::Extent2D {
-                    width: idr.sequence.coded_width,
-                    height: idr.sequence.coded_height,
-                },
+                sequence: idr.sequence,
+                modulus: modulus,
                 packet: idr.packet,
                 picture,
                 setup: 0,
@@ -131,8 +135,7 @@ impl AvcChain {
         let nal = &packet.bytes[4..packet.payload_len];
         let number = self.parameters.with_records(|sps, pps| {
             let number = parse_p(nal, sps, pps)?;
-            let modulus = 1u32 << (4 + sps.log2_max_frame_num_minus4);
-            if u32::from(number) != (u32::from(self.last.frame_num) + 1) % modulus {
+            if u32::from(number) != (u32::from(self.last.frame_num) + 1) % self.modulus {
                 return Err("unexpected AVC frame number");
             }
             Ok(number)
@@ -152,10 +155,8 @@ impl AvcChain {
         self.last = picture;
         self.ended = packet.end_of_sequence || packet.end_of_stream;
         Ok(AvcFrame {
-            extent: ash::vk::Extent2D {
-                width: self.parameters.sequence.coded_width,
-                height: self.parameters.sequence.coded_height,
-            },
+            sequence: self.parameters.sequence,
+            modulus: self.modulus,
             packet,
             picture,
             setup: self.slot,

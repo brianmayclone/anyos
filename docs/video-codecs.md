@@ -447,6 +447,14 @@ Ausgabe folgt die Zielebene der Rekonstruktion, bei getrennter Ausgabe
 bleibt sie null. Der Gast prüft beide Varianten für jedes Bild mit
 simulierten Vulkan-Handles. Er sendet keine AVC-Bildfolge an die Karte.
 
+`AvcRecorder` und `HevcRecorder` verwenden dieselbe Aufzeichnung für
+Speicherbarrieren, Statusabfrage und Bildkopie. Der AVC-Pfad prüft vor
+jedem P-Bild Platz, Bildnummer und beide POC-Werte des Vorgängers.
+Bei einem Fehler im Rückruf bleibt das letzte aufgezeichnete Bild erhalten.
+Der Gast prüft das am Umlauf auf Bildnummer null und lehnt dasselbe P-Bild
+ohne Vorgänger ab. Nach einem Fehler beim Einreichen oder Abschließen
+muss der Aufrufer den Recorder verwerfen.
+
 ### HEVC-Clipprüfung für Main und Main10
 
 `videodecode --verify-og8 VENDOR:DEVICE` und

@@ -3,8 +3,10 @@
 use anyos_std::{fs, println};
 use libvideo_gpu::{
     config::Config,
+    readback::Layout,
     sequence::{AvcChain, AvcFrame},
     vk::{self, Handle},
+    AvcRecorder, VideoResources,
 };
 
 type Result<T> = core::result::Result<T, &'static str>;
@@ -28,7 +30,9 @@ pub fn check() -> Result<()> {
     if first.previous.is_some() || first.setup != 0 || first.picture.flags.IdrPicFlag() != 1 {
         return Err("unexpected AVC IDR");
     }
-    check_scopes(&first, 0)?;
+    let layout = Layout::new(&config.sequence(0)?)?;
+    let mut recorders = [AvcRecorder::new(), AvcRecorder::new()];
+    check_scopes(&mut recorders, &layout, &first, 0)?;
     let mut wraps = 0;
     for i in 1..19u16 {
         let sample = take(&mut input)?;
@@ -40,7 +44,7 @@ pub fn check() -> Result<()> {
             }
         }
         let frame = chain.push(sample, 96)?;
-        check_scopes(&frame, i)?;
+        check_scopes(&mut recorders, &layout, &frame, i)?;
         let pic = frame.picture;
         let (slot, reference) = frame.previous.ok_or("missing AVC reference")?;
         if pic.frame_num != i % 16
@@ -70,7 +74,7 @@ const EXTENT: vk::Extent2D = vk::Extent2D {
     height: 96,
 };
 
-// The caller checks these temporary chains inside with_coding_scope only.
+// The caller checks these temporary chains inside with_frame only.
 unsafe fn check_slot(
     slot: &vk::VideoReferenceSlotInfoKHR,
     i: u16,
@@ -101,78 +105,196 @@ unsafe fn check_slot(
     Ok(())
 }
 
-fn check_scopes(frame: &AvcFrame, i: u16) -> Result<()> {
+fn check_barriers(
+    r: &VideoResources,
+    first: bool,
+    images: &[vk::ImageMemoryBarrier2],
+    input: &vk::BufferMemoryBarrier2,
+    size: u64,
+) -> Result<()> {
+    use vk::{AccessFlags2 as Access, ImageLayout as Image, PipelineStageFlags2 as Stage};
+    if input.buffer != r.input
+        || input.offset != 0
+        || input.size != size
+        || input.src_stage_mask != Stage::HOST
+        || input.src_access_mask != Access::HOST_WRITE
+        || input.dst_stage_mask != Stage::VIDEO_DECODE_KHR
+        || input.dst_access_mask != Access::VIDEO_DECODE_READ_KHR
+        || images.len() != 1 + usize::from(r.dpb != r.output)
+    {
+        return Err("wrong AVC input barrier or image count");
+    }
+    for (n, b) in images.iter().enumerate() {
+        let dpb = n == 0;
+        let (image, new, layers, access) = if dpb {
+            (
+                r.dpb,
+                Image::VIDEO_DECODE_DPB_KHR,
+                r.layers,
+                Access::VIDEO_DECODE_READ_KHR | Access::VIDEO_DECODE_WRITE_KHR,
+            )
+        } else {
+            (
+                r.output,
+                Image::VIDEO_DECODE_DST_KHR,
+                1,
+                Access::VIDEO_DECODE_WRITE_KHR,
+            )
+        };
+        let (old, stage, source) = if first {
+            (Image::UNDEFINED, Stage::NONE, Access::NONE)
+        } else if dpb {
+            (
+                Image::VIDEO_DECODE_DPB_KHR,
+                Stage::VIDEO_DECODE_KHR,
+                Access::VIDEO_DECODE_WRITE_KHR,
+            )
+        } else {
+            (
+                Image::TRANSFER_SRC_OPTIMAL,
+                Stage::COPY,
+                Access::TRANSFER_READ,
+            )
+        };
+        if b.image != image
+            || b.old_layout != old
+            || b.new_layout != new
+            || b.src_stage_mask != stage
+            || b.src_access_mask != source
+            || b.dst_stage_mask != Stage::VIDEO_DECODE_KHR
+            || b.dst_access_mask != access
+            || b.subresource_range.aspect_mask != vk::ImageAspectFlags::COLOR
+            || b.subresource_range.base_array_layer != 0
+            || b.subresource_range.layer_count != layers
+        {
+            return Err("wrong AVC image barrier");
+        }
+    }
+    Ok(())
+}
+
+fn check_scopes(
+    recorders: &mut [AvcRecorder; 2],
+    layout: &Layout,
+    frame: &AvcFrame,
+    i: u16,
+) -> Result<()> {
     let session = vk::VideoSessionKHR::from_raw(1);
     let params = vk::VideoSessionParametersKHR::from_raw(2);
     let input = vk::Buffer::from_raw(3);
     let dpb = vk::ImageView::from_raw(4);
     let active = u32::from(i != 0);
-    for output in [dpb, vk::ImageView::from_raw(5)] {
+    for (recorder, output) in recorders.iter_mut().zip([dpb, vk::ImageView::from_raw(5)]) {
         let layer = if output == dpb { u32::from(i % 2) } else { 0 };
-        frame.with_coding_scope(session, params, input, output, dpb, 2, |begin, decode| {
-            let dst = &decode.dst_picture_resource;
-            if begin.video_session != session
-                || begin.video_session_parameters != params
-                || begin.reference_slot_count != 1 + active
-                || begin.p_reference_slots.is_null()
-                || decode.reference_slot_count != active
-                || decode.src_buffer != input
-                || decode.src_buffer_offset != 0
-                || decode.src_buffer_range != frame.packet.bytes.len() as u64
-                || dst.image_view_binding != output
-                || dst.base_array_layer != layer
-                || dst.coded_extent != EXTENT
+        let resources = VideoResources {
+            query: vk::QueryPool::from_raw(6),
+            session,
+            parameters: params,
+            dpb: vk::Image::from_raw(7),
+            dpb_view: dpb,
+            output: vk::Image::from_raw(if output == dpb { 7 } else { 8 }),
+            output_view: output,
+            input,
+            staging: vk::Buffer::from_raw(9),
+            layers: 2,
+        };
+        if i == 16 {
+            // A wrapped frame_num of zero must never start a fresh recorder.
+            if AvcRecorder::new().with_frame(&resources, frame, layout, |_, _, _, _, _| Ok(()))
+                != Err("AVC reference was not recorded")
             {
-                return Err("wrong AVC coding scope");
+                return Err("accepted wrapped AVC P frame without a reference");
             }
-            // Nested descriptors remain live until this callback returns.
-            unsafe {
-                let setup = decode
-                    .p_setup_reference_slot
-                    .as_ref()
-                    .ok_or("missing AVC setup slot")?;
-                check_slot(setup, i, dpb)?;
-                let first = &*begin.p_reference_slots;
-                if first.slot_index != -1
-                    || !first.p_next.is_null()
-                    || first.p_picture_resource != setup.p_picture_resource
-                {
-                    return Err("wrong AVC reconstruction binding");
+            // Reject the first callback at frame_num wrap. The retry below
+            // must still find frame 15 as the preceding reference.
+            let mut called = false;
+            let failed = recorder.with_frame(&resources, frame, layout, |_, _, _, _, _| {
+                called = true;
+                Err("deliberate AVC callback failure")
+            });
+            if !called || failed != Err("deliberate AVC callback failure") {
+                return Err("AVC callback failure lost");
+            }
+        }
+        recorder.with_frame(
+            &resources,
+            frame,
+            layout,
+            |initial, images, barrier, begin, decode| {
+                if initial != (i == 0) {
+                    return Err("unexpected AVC reset");
                 }
-                if i != 0 {
-                    let bound = &*begin.p_reference_slots.add(1);
-                    let used = decode
-                        .p_reference_slots
+                check_barriers(
+                    &resources,
+                    initial,
+                    images,
+                    barrier,
+                    frame.packet.bytes.len() as u64,
+                )?;
+                let dst = &decode.dst_picture_resource;
+                if begin.video_session != session
+                    || begin.video_session_parameters != params
+                    || begin.reference_slot_count != 1 + active
+                    || begin.p_reference_slots.is_null()
+                    || decode.reference_slot_count != active
+                    || decode.src_buffer != input
+                    || decode.src_buffer_offset != 0
+                    || decode.src_buffer_range != frame.packet.bytes.len() as u64
+                    || dst.image_view_binding != output
+                    || dst.base_array_layer != layer
+                    || dst.coded_extent != EXTENT
+                {
+                    return Err("wrong AVC coding scope");
+                }
+                // Nested descriptors remain live until this callback returns.
+                unsafe {
+                    let setup = decode
+                        .p_setup_reference_slot
                         .as_ref()
-                        .ok_or("missing AVC previous slot")?;
-                    check_slot(bound, i - 1, dpb)?;
-                    check_slot(used, i - 1, dpb)?;
-                    if bound.p_picture_resource != used.p_picture_resource {
-                        return Err("inconsistent AVC previous resource");
+                        .ok_or("missing AVC setup slot")?;
+                    check_slot(setup, i, dpb)?;
+                    let first = &*begin.p_reference_slots;
+                    if first.slot_index != -1
+                        || !first.p_next.is_null()
+                        || first.p_picture_resource != setup.p_picture_resource
+                    {
+                        return Err("wrong AVC reconstruction binding");
+                    }
+                    if i != 0 {
+                        let bound = &*begin.p_reference_slots.add(1);
+                        let used = decode
+                            .p_reference_slots
+                            .as_ref()
+                            .ok_or("missing AVC previous slot")?;
+                        check_slot(bound, i - 1, dpb)?;
+                        check_slot(used, i - 1, dpb)?;
+                        if bound.p_picture_resource != used.p_picture_resource {
+                            return Err("inconsistent AVC previous resource");
+                        }
+                    }
+                    if decode.p_next.is_null()
+                        || (*decode.p_next.cast::<vk::BaseInStructure>()).s_type
+                            != vk::StructureType::VIDEO_DECODE_H264_PICTURE_INFO_KHR
+                    {
+                        return Err("missing AVC decode chain");
+                    }
+                    let codec = &*decode.p_next.cast::<vk::VideoDecodeH264PictureInfoKHR>();
+                    let pic = codec
+                        .p_std_picture_info
+                        .as_ref()
+                        .ok_or("missing AVC decode picture")?;
+                    if pic.frame_num != i % 16
+                        || pic.PicOrderCnt != [2 * i32::from(i); 2]
+                        || pic.flags.IdrPicFlag() != u32::from(i == 0)
+                        || codec.slice_count as usize != frame.packet.offsets.len()
+                        || codec.p_slice_offsets.as_ref() != Some(&0)
+                    {
+                        return Err("wrong AVC decode picture");
                     }
                 }
-                if decode.p_next.is_null()
-                    || (*decode.p_next.cast::<vk::BaseInStructure>()).s_type
-                        != vk::StructureType::VIDEO_DECODE_H264_PICTURE_INFO_KHR
-                {
-                    return Err("missing AVC decode chain");
-                }
-                let codec = &*decode.p_next.cast::<vk::VideoDecodeH264PictureInfoKHR>();
-                let pic = codec
-                    .p_std_picture_info
-                    .as_ref()
-                    .ok_or("missing AVC decode picture")?;
-                if pic.frame_num != i % 16
-                    || pic.PicOrderCnt != [2 * i32::from(i); 2]
-                    || pic.flags.IdrPicFlag() != u32::from(i == 0)
-                    || codec.slice_count as usize != frame.packet.offsets.len()
-                    || codec.p_slice_offsets.as_ref() != Some(&0)
-                {
-                    return Err("wrong AVC decode picture");
-                }
-            }
-            Ok(())
-        })??;
+                Ok(())
+            },
+        )?;
     }
     Ok(())
 }

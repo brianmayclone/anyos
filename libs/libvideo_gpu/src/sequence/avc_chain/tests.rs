@@ -126,10 +126,20 @@ fn rejects_missing_or_aliased_coding_slots_before_recording() {
     let mut picture: Picture = unsafe { core::mem::zeroed() };
     picture.flags.set_is_reference(1);
     let mut frame = AvcFrame {
-        extent: vk::Extent2D {
+        sequence: crate::sequence::Sequence {
+            profile: Profile::AvcHigh,
+            min_block_size: 16,
+            id: 0,
+            vps_id: None,
+            coded_width: 128,
+            coded_height: 96,
+            left: 0,
+            top: 0,
             width: 128,
             height: 96,
+            bit_depth: 8,
         },
+        modulus: 16,
         packet: Packet::from_mp4(Profile::AvcHigh, &[3, 0x41, 0xc9, 0x22], 1, 96).unwrap(),
         picture,
         setup: 1,
