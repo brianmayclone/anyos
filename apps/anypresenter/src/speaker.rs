@@ -74,6 +74,7 @@ impl Speaker {
         let below = top + CAPTION + high(small).min(room / 2) + MARGIN;
         label(win, 13, tc.text_secondary, [x, below, small, 20], ui::TEXT_ALIGN_LEFT).set_text(t("Notes"));
         let notes = ui::TextArea::new();
+        notes.set_state(crate::notes::WRAPS);
         notes.set_read_only(true);
         notes.set_position(x, below + CAPTION);
         notes.set_size(small.max(1) as u32, (h - below - CAPTION - MARGIN).max(40) as u32);

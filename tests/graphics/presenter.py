@@ -225,6 +225,44 @@ def builds(args):
         guest.key("esc")
 
 
+def speaker(args):
+    """The view for the speaker on a single display."""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("speaker-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        begin(guest)
+        time.sleep(5)
+        guest.key("right")
+        guest.key("ret")
+        time.sleep(1)
+        guest.key("tab")
+        guest.key("ret")
+        guest.text("Neue Wege")
+        guest.key("esc")
+        guest.key("esc")
+        mouse.drag(470, 620)
+        guest.text("Kurz begruessen, dann die drei Punkte nennen und am Ende Zeit fuer Fragen lassen, mindestens zehn Minuten")
+        shot("notes")
+        mouse.drag(600, 490)
+        guest.key("ctrl-m")
+        time.sleep(1)
+        guest.key("home")
+        mouse.drag(140, 196)
+        guest.key("alt-f5")
+        shot("first", 3)
+        mouse.drag(800, 600)
+        guest.key("right")
+        shot("second", 2)
+        guest.key("right")
+        shot("end")
+        guest.key("esc")
+        shot("back")
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
@@ -233,6 +271,7 @@ def main():
     parser.add_argument("--words", action="store_true", help="the texts of an image in another language, light")
     parser.add_argument("--moves", action="store_true", help="transitions")
     parser.add_argument("--builds", action="store_true", help="animations of shapes")
+    parser.add_argument("--speaker", action="store_true", help="the view for the speaker")
     parser.add_argument("--files", action="store_true", help="insert a picture, print and write a PDF file")
     parser.add_argument("--picture", default="/media/wallpapers/waves.png", help="a picture in the guest")
     args = parser.parse_args()
@@ -240,6 +279,8 @@ def main():
         return moves(args)
     if args.builds:
         return builds(args)
+    if args.speaker:
+        return speaker(args)
     if args.files:
         return files(args)
     if args.large:
