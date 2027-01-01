@@ -717,7 +717,7 @@ impl PreparedStylesheets {
         viewport_width: i32,
         viewport_height: i32,
     ) -> Self {
-        Self::prepare_for(cache, stylesheets, viewport_width, viewport_height, crate::css::Medium::Screen)
+        Self::prepare_for(cache, stylesheets, viewport_width, viewport_height, crate::css::Medium::Screen, 100)
     }
 
     pub(crate) fn prepare_for(
@@ -726,6 +726,7 @@ impl PreparedStylesheets {
         viewport_width: i32,
         viewport_height: i32,
         medium: crate::css::Medium,
+        scale_percent: u32,
     ) -> Self {
         let mut global_layer_order: Vec<String> = Vec::new();
         for sheet in stylesheets {
@@ -784,7 +785,7 @@ impl PreparedStylesheets {
         for sheet in stylesheets {
             applies.clear();
             applies.extend(sheet.media_rules.iter()
-                .map(|media| media.query.matches_for(medium, viewport_width, viewport_height)));
+                .map(|media| media.query.matches_at(medium, viewport_width, viewport_height, scale_percent)));
             let first = sheet.rules.first().or_else(|| sheet.media_rules.iter().find_map(|media| media.rules.first()));
             let Some(first) = first else { continue };
             let key = (

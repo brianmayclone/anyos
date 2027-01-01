@@ -1247,10 +1247,10 @@ impl WebView {
         sheets.push(self.default_sheet);
         sheets.extend(self.external_sheets.iter().map(|sheet| &**sheet).filter(|sheet| {
             let link = sheet.source_order.first();
-            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches_for(medium, vw, vh))
+            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches_at(medium, vw, vh, self.scale_percent))
         }));
         for (media, sheet) in &self.inline_sheets {
-            if media.matches_for(medium, vw, vh) {
+            if media.matches_at(medium, vw, vh, self.scale_percent) {
                 sheets.push(sheet);
             }
         }
@@ -1278,7 +1278,7 @@ impl WebView {
             let vh = if self.viewport_height > 0 { self.viewport_height as i32 } else { vw };
             let mut known = core::mem::take(&mut self.sheet_cache);
             let sheets = self.ordered_sheets(vw, vh);
-            let prepared = style::PreparedStylesheets::prepare_with(&mut known, &sheets, vw, vh);
+            let prepared = style::PreparedStylesheets::prepare_for(&mut known, &sheets, vw, vh, css::Medium::Screen, self.scale_percent);
             self.sheet_cache = known;
             self.prepared_stylesheets = Some(Arc::new(prepared));
         }

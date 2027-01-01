@@ -45,7 +45,7 @@ impl WebView {
             // The file itself comes from its later use. Only a script that
             // may listen needs to know about it now.
             .filter(|&link| dom.tag(link) == Some(Tag::Link) && self.js_runtime.link_is_watched(dom, link))
-            .filter(|&link| dom.attr(link, "media").is_none_or(|media| MediaList::parse(media).matches(width, height)))
+            .filter(|&link| dom.attr(link, "media").is_none_or(|media| MediaList::parse(media).matches_scaled(width, height, dom.scale_percent)))
             .filter_map(|link| wish(dom, link))
             .collect();
         self.late.preloads.asked.retain(|known| wishes.contains(known));

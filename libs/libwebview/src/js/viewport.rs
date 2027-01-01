@@ -45,6 +45,16 @@ impl JsRuntime {
     }
 }
 
+// A retained MediaQueryList observes the viewport at the time of each read.
+pub(super) fn media_list_matches(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let JsValue::String(q) = vm.current_this.get_property("media") else {
+        return JsValue::Bool(false);
+    };
+    let Some(bridge) = get_bridge(vm) else { return JsValue::Bool(false) };
+    let (w, h, scale) = bridge.media_viewport;
+    JsValue::Bool(crate::css::MediaQuery::parse(&q).matches_scaled(w as i32, h as i32, scale))
+}
+
 #[test]
 fn window_scale_is_available_on_first_script_and_after_reload() {
     let dom = crate::html::parse("<body></body>");
@@ -75,4 +85,25 @@ fn resize_preserves_the_scale_and_reports_scale_only_changes_once() {
     runtime.set_viewport(320, 240);
     runtime.tick(&dom, 16);
     assert_eq!(runtime.console.join("|"), "640 480 2 2|320 240 2 2");
+}
+
+#[test]
+fn match_media_follows_scale_at_constant_css_width() {
+    let dom = crate::html::parse("<body></body>");
+    let mut runtime = JsRuntime::new();
+    runtime.set_scaled_viewport(640, 480, 100);
+    runtime.execute_script_sources(&dom, "https://example.test/", &[
+        r#"const held = matchMedia('(width: 640px) and (min-resolution: 144dpi)');
+        function report() {
+            console.log(innerWidth, devicePixelRatio, held.matches, matchMedia('(resolution: 2dppx)').matches);
+        }
+        report();
+        window.addEventListener('resize', report);"#.into(),
+    ]);
+    for scale in [150, 200, 100] {
+        runtime.set_scaled_viewport(640, 480, scale);
+        runtime.tick(&dom, 16);
+    }
+    assert_eq!(runtime.console.join("|"),
+        "640 1 false false|640 1.5 true false|640 2 true true|640 1 false false");
 }

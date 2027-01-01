@@ -1003,7 +1003,7 @@ impl Dom {
 
     /// Width in CSS pixels that the page announces for an image.
     fn source_size(&self, id: NodeId) -> i32 {
-        crate::css::source_size(self.attr(id, "sizes").unwrap_or(""), self.viewport)
+        crate::css::source_size(self.attr(id, "sizes").unwrap_or(""), self.viewport, self.scale_percent)
     }
 
     pub(crate) fn requested_image_source(&self, id: NodeId) -> Option<ImageSource<'_>> {
@@ -1036,7 +1036,7 @@ impl Dom {
                         continue;
                     }
                     if self.attr(child_id, "media").is_some_and(|media| {
-                        !crate::css::MediaQuery::parse(media).matches(self.viewport.0, self.viewport.1)
+                        !crate::css::MediaQuery::parse(media).matches_scaled(self.viewport.0, self.viewport.1, self.scale_percent)
                     }) {
                         continue;
                     }

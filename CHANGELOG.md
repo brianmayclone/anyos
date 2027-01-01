@@ -86,6 +86,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Surf
 
+- CSS resolution queries, responsive pictures and JavaScript `matchMedia()` follow desktop scaling while the page is open. (#3193)
 - Embedded live pages now follow desktop scaling when choosing high-resolution images, including after a scale change. (#2763)
 - Text and high-resolution pictures on web pages stay sharp when you enlarge the desktop to 150% or 200%. (#3119)
 - On pages without a doctype, Surf drops the default top margin of the first body block. Margins set by the page still apply. (#2696)

@@ -37,7 +37,7 @@ impl WebView {
         view.skip_progressive_layout = true;
         view.inline_sheets_dirty = false;
         view.prepared_stylesheets = Some(Arc::new(style::PreparedStylesheets::prepare_for(
-            &mut view.sheet_cache, &self.sheets_for(Medium::Print, w, h), w, h, Medium::Print,
+            &mut view.sheet_cache, &self.sheets_for(Medium::Print, w, h), w, h, Medium::Print, 100,
         )));
         // As for child-frame layout, lend the decoded images for sizing only.
         core::mem::swap(&mut view.images, &mut self.images);

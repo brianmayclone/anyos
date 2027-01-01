@@ -108,3 +108,22 @@ fn frame_density_follows_parent_on_attachment_resize_and_worker_return() {
         }
     }
 }
+
+#[test]
+fn resolution_changes_at_constant_viewport_width() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html_no_js(r#"<style>#probe {width:100px}
+        @media (min-resolution: 144dpi) { #probe {width:150px} }</style>
+        <style media="(resolution: 2dppx)">#probe {width:200px}</style>
+        <body><div id="probe">density</div>
+        <picture><source media="(min-resolution: 1.5dppx)" srcset="high.png">
+        <img src="low.png"></picture></body>"#);
+    for scale in [100, 150, 200, 100] {
+        page.resize_scaled(400, 300, scale);
+        let dom = page.dom().unwrap();
+        let image = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(dom::Tag::Img)).unwrap();
+        assert_eq!(dom.picture_url(image).as_deref(), Some(if scale >= 150 { "high.png" } else { "low.png" }));
+        page.execute_js(&["console.log(document.getElementById('probe').getBoundingClientRect().width)".into()]);
+    }
+    assert_eq!(page.js_console().join("|"), "100|150|200|100");
+}
