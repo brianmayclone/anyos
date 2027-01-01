@@ -356,6 +356,25 @@ installer and a 35-byte text document matched their original SHA-256
 hashes at both checks. This covers the x64 EXE installation only
 ([#3065](https://github.com/brianmayclone/anyos/issues/3065)).
 
+### Removing SumatraPDF from Settings
+
+On a fresh 0.7.10701 personal desktop, the downloaded SumatraPDF 3.6.1
+x64 installer placed the program under the current user's local AppData.
+The reader opened from the application menu and displayed a one-page PDF.
+On a copy of that installation, Settings opened SumatraPDF's own removal
+dialog. Both uninstaller processes exited with status 0.
+
+After shutdown and again after a cold start, the app bundle, executable,
+three DLLs and settings file were absent. App search found no entry.
+The downloaded installer and PDF still matched their original SHA-256
+hashes ([#3065](https://github.com/brianmayclone/anyos/issues/3065)).
+
+The program folder was empty after the cold start. The temporary
+uninstaller executable was gone, but its 123-byte batch file remained.
+The command processor reported an unknown `timeout` command and exited
+with status 1. The script's final self-deletion command needs a separate
+check ([#3152](https://github.com/brianmayclone/anyos/issues/3152)).
+
 ### DirectX and other INF packages
 
 `setupapi.dll` reads INF files and installs their `CopyFiles`, `AddReg` and
