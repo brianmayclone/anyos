@@ -3,6 +3,7 @@
 #![no_std]
 extern crate alloc;
 use alloc::format;
+use libvideo_gpu::packet::DxvaPacket;
 use libvideo_gpu::{verify_avc_clip, verify_hevc_clip, verify_idr, Profile, Proof};
 use windows::print;
 mod model;
@@ -35,7 +36,10 @@ static _fltused: i32 = 0;
 
 #[derive(Clone, Copy)]
 enum Input {
-    Idr,
+    Idr {
+        bytes: &'static [u8],
+        controls: &'static [u8],
+    },
     Hevc(&'static [u8]),
     AvcChain,
 }
@@ -66,7 +70,16 @@ macro_rules! clip {
         }
     };
     ($name:literal, $profile:expr, idr) => {
-        clip!($name, $profile, ".nal", ".yuv", Input::Idr)
+        clip!(
+            $name,
+            $profile,
+            ".nal",
+            ".yuv",
+            Input::Idr {
+                bytes: fixture!($name, ".dxva"),
+                controls: fixture!($name, ".short"),
+            }
+        )
     };
     ($name:literal, $profile:expr, gop) => {
         clip!(
@@ -121,7 +134,7 @@ impl Clip {
 
     unsafe fn verify(&self, entry: &ash::Entry, vendor: u32, device: u32) -> Result<Proof> {
         match self.kind {
-            Input::Idr => verify_idr(
+            Input::Idr { .. } => verify_idr(
                 entry,
                 self.profile,
                 vendor,
@@ -161,6 +174,16 @@ unsafe fn run(
 ) -> Result<()> {
     if selector == 0 && get.is_none() {
         for clip in &CLIPS {
+            if let Input::Idr { bytes, controls } = clip.kind {
+                let packet = DxvaPacket::from_mp4(clip.profile, clip.input, 4)?;
+                if packet.bytes.as_slice() != bytes || packet.controls.as_slice() != controls {
+                    return Err("DXVA bitstream or short slice controls differ");
+                }
+                print(&format!(
+                    "ICD model {} DXVA bytes=matched controls=matched decoded=0\n",
+                    clip.name
+                ));
+            }
             if matches!(clip.kind, Input::AvcChain) {
                 // Remove frame 15 before the wrap. Even a loader with no
                 // adapters must see a framing error before enumeration.
@@ -196,7 +219,7 @@ unsafe fn run(
         .and_then(|i| CLIPS.get(i as usize))
         .ok_or("invalid clip")?;
     let (frames, samples) = match clip.kind {
-        Input::Idr => (1, 126 * 94 * 3 / 2),
+        Input::Idr { .. } => (1, 126 * 94 * 3 / 2),
         Input::Hevc(_) => (13, 13 * 128 * 96 * 3 / 2),
         Input::AvcChain => (19, 19 * 128 * 96 * 3 / 2),
     };

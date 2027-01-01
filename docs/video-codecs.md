@@ -589,6 +589,17 @@ Es simuliert Erfolg, Fehler und ausbleibende Objekte bei der Erstellung
 von Textur und Ansicht. Es prüft auch, dass zuerst die Ansicht und danach
 die Textur freigegeben wird. Das Protokoll liegt in `output-model.log`.
 
+Für kurze DXVA-Slice-Einträge nutzt `DxvaPacket` denselben MP4-Parser
+wie Vulkan. Die Aufbereitung folgt dem FFmpeg-Pfad für
+[AVC](https://ffmpeg.org/doxygen/trunk/dxva2__h264_8c_source.html)
+und [HEVC](https://ffmpeg.org/doxygen/trunk/dxva2__hevc_8c_source.html).
+Jeder Slice beginnt mit `00 00 01`. Der letzte enthält zusätzlich 1 bis
+128 Nullbytes bis zur nächsten 128-Byte-Grenze. Das gilt für AVC mit
+`ConfigBitstreamRaw=2` und HEVC mit `ConfigBitstreamRaw=1`. AVC mit
+langen Slice-Einträgen benötigt einen eigenen Pfad. Der Diagnosedienst
+vergleicht unter `/video-check` die Bitströme und die zehn Byte je Eintrag
+für alle drei Schlüsselbilder mit den auf dem Host erzeugten Referenzen.
+
 Das Modell prüft auch den Aufruf von `SubmitDecoderBuffers` für ein Bild.
 Es übergibt synthetische Bildparameter, optional eine Quantisierungsmatrix,
 Slice-Steuerdaten und einen Bitstrom. Nach jedem erfolgreichen

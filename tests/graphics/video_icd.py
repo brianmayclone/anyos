@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -15,8 +16,33 @@ import build_windows_graphics_service as service
 from run import check
 
 
+def dxva_reference(annex_b):
+    """Derive short-slice records from the host's four-byte Annex B reference."""
+    prefix = b"\x00\x00\x00\x01"
+    if not annex_b.startswith(prefix):
+        raise ValueError("Missing Annex B start code")
+    slices = annex_b[len(prefix):].split(prefix)
+    data = bytearray()
+    controls = bytearray()
+    for i, nal in enumerate(slices):
+        if not nal:
+            raise ValueError("Empty Annex B slice")
+        start = len(data)
+        data.extend(b"\x00\x00\x01")
+        data.extend(nal)
+        if i == len(slices) - 1:
+            # Even a packet ending on the boundary gets a full padding block.
+            data.extend(bytes(128 - len(data) % 128))
+        controls.extend(struct.pack("<IIH", start, len(data) - start, 0))
+    return data, controls
+
+
 def build(work, fixtures):
     work.mkdir()
+    for name in ("avc", "hevc", "main10"):
+        data, controls = dxva_reference((fixtures / f"{name}.idr").read_bytes())
+        (fixtures / f"{name}.dxva").write_bytes(data)
+        (fixtures / f"{name}.short").write_bytes(controls)
     (work / "Cargo.toml").write_text(f'''[workspace]
 [package]
 name="videoicd"
@@ -63,6 +89,9 @@ def check_guest(guest, output, exe):
     (output / "service-model.log").write_bytes(model)
     for name in ("avc", "hevc", "main10", "og8", "og10", "avcp"):
         check(f"ICD model {name} rejected decoded=0".encode() in model, "Missing model rejection")
+    for name in ("avc", "hevc", "main10"):
+        marker = f"ICD model {name} DXVA bytes=matched controls=matched decoded=0"
+        check(marker.encode() in model, f"Missing DXVA packet comparison for {name}")
     check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
     bad = guest.command(command + "/video og8 1234:5678 bad.json", expected_status=1)
