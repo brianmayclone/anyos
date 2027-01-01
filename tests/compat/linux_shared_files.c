@@ -58,10 +58,35 @@ static char *fresh(int *fd) {
     return map(*fd, 12288, PROT_READ | PROT_WRITE, 0);
 }
 
+// Two full storage batches and a short final page, starting one page in.
+// Exercise both a read-only descriptor and the file position across mmap.
+static void large_read(void) {
+    enum { page = 4096, length = 1024 * 1024 + 37 };
+    static unsigned char data[page + length];
+    for (size_t i = 0; i < sizeof data; ++i)
+        data[i] = (unsigned char)(i * 13 + (i >> 12) + (i >> 19));
+    int fd = open(f, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (fd < 0) { perror(f); exit(1); }
+    T("write large file", write(fd, data, sizeof data) == sizeof data);
+    T("close large file", close(fd) == 0);
+    fd = open(f, O_RDONLY);
+    T("position before mmap", fd >= 0 && lseek(fd, 17, SEEK_SET) == 17);
+    char *p = map(fd, length, PROT_READ, page);
+    T("position after mmap", lseek(fd, 0, SEEK_CUR) == 17);
+    T("close mapped file", close(fd) == 0);
+    T("large mapping contents", !memcmp(p, data + page, length));
+    static const char zero[page - 37];
+    T("large mapping tail", !memcmp(p + length, zero, sizeof zero));
+    T("unmap large file", munmap(p, length) == 0);
+    T("remove large file", unlink(f) == 0);
+}
+
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "/var/tmp";
     snprintf(f, sizeof f, "%s/lxe-shared-file", dir);
     snprintf(g, sizeof g, "%s/lxe-shared-moved", dir);
+    unlink(f);
+    large_read();
     int fd;
     volatile char *p = fresh(&fd);
     int ro = open(f, O_RDONLY);
