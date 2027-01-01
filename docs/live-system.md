@@ -8,7 +8,7 @@ a disc and on a USB stick, with UEFI and with an old BIOS.
 | --- | --- |
 | Install anyOS | The installer. Starts by itself after ten seconds. |
 | Try anyOS without installing | The desktop. Changes stay in memory until the computer is turned off. |
-| anyOS with saved data | The desktop. Changes stay on the stick or in a file on a disk. |
+| anyOS with saved data | The desktop. Changes stay on a confirmed USB stick when space permits. Otherwise they stay in memory. |
 
 **L** instead of Enter starts an entry with all messages on the serial port.
 
@@ -18,29 +18,20 @@ on the desktop leads back to the installer after a restart.
 
 ## Where changes stay
 
-Only **anyOS with saved data** keeps them. The kernel looks in this order:
+Choose **anyOS with saved data** to keep changes on the removable USB
+stick you booted from. On first use the kernel adds partition 2 (type
+`DA`) if there are at least 256 MiB available after the ISO and the
+remaining partition slots are empty. Another ISO can overwrite this data.
 
-1. **On the stick.** If the medium is a USB stick with at least 256 MiB after
-   the ISO, the kernel uses that part the first time and adds partition 2 (type
-   `DA`) for it. Other partitions are never changed: if there is one, the stick
-   is left alone.
-2. **In a file.** `anyos-live.img` in the main folder of an exFAT volume, on any
-   disk that is connected. An installed anyOS makes one:
+On optical media, internal drives and unconfirmed devices, changes stay
+in memory and disappear at shutdown. The same applies if the stick has
+no suitable space.
 
-   ```
-   sudo livedata create / 4G
-   sudo livedata create /Volumes/disk1 512M
-   ```
-
-   The size can be 64 MiB to 32 GiB. Deleting the file forgets the changes.
-
-If neither works, anyOS starts anyway, keeps the changes in memory, and the
-desktop says so and why.
-
-The saved data belongs to exactly one version of the medium, because it only
-contains what differs from it. Another ISO starts with a new place on the stick:
-writing an ISO to the stick removes the saved data. With the file, the desktop
-says that it belongs to another version.
+**Saving to a file is temporarily disabled.** The live system ignores
+`anyos-live.img` even when you select saved data. Keep existing files.
+The early boot reader cannot safely distinguish a current file from an
+archive after an interrupted rename. The `livedata` command can still
+prepare an image, but this release cannot use it to save changes.
 
 ## Limits
 
@@ -54,9 +45,6 @@ says that it belongs to another version.
 
 ## Security
 
-- The file `anyos-live.img` counts only if it belongs to root and nobody else has
-  rights on it. Otherwise another user of the computer could change the system
-  that somebody starts later. `livedata` creates it that way and needs root.
 - While the live system runs, the partition with its changes and the medium
   cannot be mounted, formatted or written by programs, not even as root.
 - Disks of the computer are not mounted by themselves. Whoever sits at the
@@ -89,7 +77,7 @@ installer refers to the same bytes, and everything is there only once.
 | 36 | 4 | Number of parts, at most 64 |
 | 40 | 12 each | First block in the volume, number of blocks, place on the medium in units of 2048 bytes |
 
-The store in a partition or file, in blocks of 4 KiB: a header (`ANYSTOR1`,
+The store in the USB partition, in blocks of 4 KiB: a header (`ANYSTOR1`,
 checksum, number of the volume, sizes), a map with the block that each slot
 contains, then the slots. The map goes to the disk with a flush, after the
 content. After a loss of power the volume is as of the last flush, plus what was

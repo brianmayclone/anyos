@@ -10,6 +10,8 @@ The [mixed desktop run](everyday-80.md) keeps one personal installation across a
 
 **Windows app removal on 0.7.10701** · In a separate [personal desktop test](wxe/README.md#removing-7-zip-from-settings), Settings opened the 7-Zip 26.07 x64 uninstaller. The launcher and program folder disappeared. The downloaded EXE and a saved document remained byte-for-byte identical after a cold start. A [separate SumatraPDF check](wxe/README.md#removing-sumatrapdf-from-settings) confirmed removal of the executable and DLLs. An empty folder and a temporary batch file remained ([#3152](https://github.com/brianmayclone/anyos/issues/3152)). A same-session retest with updated WXE cleared the batch file and both launchers. The program folder remained. The installer and PDF were unchanged ([#3164](https://github.com/brianmayclone/anyos/issues/3164)).
 
+**Live data preparation (#3205)** · The [livedata host test](../tests/livedata.rs) passed all four cases, including two creators competing for one name. [Live boot](live-system.md) currently ignores prepared files. USB persistence still needs a guest check on this revision.
+
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
 **751 app and platform combinations** · 241 Linux · 123 Windows · 335 Android · 52 macOS

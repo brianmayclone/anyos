@@ -4,7 +4,8 @@
 memory: from a disc, changes are gone after the next start, full memory is
         reported to programs, other disks stay as they are
 stick:  from a USB stick, changes are kept there and the ISO on it stays as it is
-file:   from a disc, changes are kept in a file that livedata made on a disk
+file:   a disc boot ignores even a prepared livedata file on another disk
+sata:   a raw ISO on an internal disk never acquires a partition
 bios, bios-stick: the menu and the desktop without UEFI
 """
 
@@ -164,16 +165,21 @@ def kept(guest):
     guest.command("ls /System/bin/jp2a", expected_status=2)
 
 
-def store_is_safe(guest):
-    """Nobody gets at the disk with the saved data, not even root"""
-    as_root(guest, "mkdir /tmp/other")
-    guest.command("mount -t fat 2 /tmp/other", expected_status=1)
-    for device in ("2", "/dev/sda2"):
-        as_root(guest, f"mount -t fat {device} /tmp/other", expected_status=1)
-    guest.command("ls /tmp/other/anyos-live.img", expected_status=2)
-    for device in ("/dev/sda", "/dev/sda2", "/dev/sdl"):
-        as_root(guest, f"dd if=/System/bin/ls of={device} bs=512 count=1", expected_status=1)
-    as_root(guest, "mkfs.exfat --device 2", expected_status=1)
+def unchanged(image, base):
+    """Compare visible sectors, ignoring qcow2 bookkeeping."""
+    subprocess.run(["qemu-img", "compare", "-f", "qcow2", "-F", "qcow2",
+                    str(image), str(base)], check=True)
+
+
+def sata(args, work):
+    base = overlay(args.iso, "raw", work / "internal-base.qcow2", "8G")
+    image = overlay(base, "qcow2", work / "internal.qcow2")
+    with Machine(args, work, "internal", disk(image, "qcow2")) as vm:
+        vm.start(2, "memory")
+        change(vm.guest)
+        vm.guest.command("sync")
+        vm.finish()
+    unchanged(image, base)
 
 
 def memory(args, work):
@@ -221,12 +227,13 @@ def file(args, work):
         vm.guest.command("livedata create / 300M", expected_status=1)
         vm.guest.command("sync")
         vm.finish()
-    with Machine(args, work, "file-2", disc(args.iso) + disk(image, "qcow2")) as vm:
-        vm.start(2, "saved")
+    trial = overlay(image, "qcow2", work / "file-trial.qcow2")
+    with Machine(args, work, "file-2", disc(args.iso) + disk(trial, "qcow2")) as vm:
+        vm.start(2, "memory")
         change(vm.guest)
-        store_is_safe(vm.guest)
         vm.guest.command("sync")
         vm.finish()
+    unchanged(trial, image)
     # Without saved data the disk is one like any other: not mounted, but root
     # can do it.
     with Machine(args, work, "file-memory", disc(args.iso) + disk(image, "qcow2")) as vm:
@@ -237,8 +244,8 @@ def file(args, work):
         as_root(vm.guest, "umount /tmp/other")
         vm.finish()
     with Machine(args, work, "file-3", disc(args.iso) + disk(image, "qcow2")) as vm:
-        vm.start(2, "saved")
-        kept(vm.guest)
+        vm.start(2, "memory")
+        vm.guest.command("ls /Users/live/note", expected_status=2)
         vm.finish()
     # The installed system still works and has its file.
     with Machine(args, work, "file-4", disk(image, "qcow2")) as vm:
@@ -262,7 +269,7 @@ def bios_stick(args, work):
         vm.finish()
 
 
-CASES = {"memory": memory, "stick": stick, "file": file, "bios": bios, "bios-stick": bios_stick}
+CASES = {"memory": memory, "sata": sata, "stick": stick, "file": file, "bios": bios, "bios-stick": bios_stick}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

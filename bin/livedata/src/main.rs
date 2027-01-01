@@ -1,6 +1,4 @@
-//! Make the file in which anyOS from an installer medium keeps what the user
-//! changes. The kernel finds it, see kernel/src/drivers/storage/live/place.rs
-//! and docs/live-system.md.
+//! Prepare a live data image. Boot-time file persistence is disabled.
 #![no_std]
 #![no_main]
 
@@ -28,8 +26,8 @@ fn usage() {
     println!("  livedata create / 4G");
     println!("  livedata create /Volumes/disk1 512M");
     println!("");
-    println!("The volume has to be exFAT. Start the computer from the installer medium");
-    println!("and choose \"anyOS with saved data\". Delete the file to forget everything.");
+    println!("The volume must be exFAT. Live boot currently ignores these files.");
+    println!("To keep changes, boot from a USB stick with space after the ISO.");
 }
 
 fn main() {
@@ -51,7 +49,7 @@ fn main() {
 }
 
 fn create(volume: &str, size: &str) -> Result<(), String> {
-    // The kernel starts a system from this file, so it belongs to root alone.
+    // Keep the image private even while boot-time file support is disabled.
     if process::getuid() != 0 {
         return Err("only the administrator can do this, try sudo".into());
     }
@@ -92,6 +90,7 @@ fn create(volume: &str, size: &str) -> Result<(), String> {
     fs::unlink(&folder);
     result?;
     fs::sync();
+    println!("Live boot currently ignores data files. Only USB stick persistence is available.");
     println!("Created {} ({} MiB)", path, size / MIB);
     Ok(())
 }
