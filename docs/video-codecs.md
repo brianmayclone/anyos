@@ -178,6 +178,15 @@ teilweise zugewiesenen Speicher auf. Sie zerstört zuerst die Sitzung,
 danach die Speicherblöcke und zuletzt das Gerät. Der Sitzungsspeicher
 enthält weder den Eingabestrom noch die Referenz- und Ausgabebilder.
 
+Die Vulkan-Probe prüft außerdem, ob ein Bild mit zwei Ebenen für die
+beiden Referenzplätze zulässig ist. Jede Ebene kann zugleich das
+Ausgabebild sein, falls der Treiber diese Kombination einschließlich
+Kopieren zum Auslesen unterstützt. Andernfalls prüft die Probe ein
+separates Ausgabebild. Sie reserviert für jedes Bild eigenen Speicher,
+bindet ihn und erstellt die Bildansicht. Die Meldung `images=ready`
+belegt nur die Einrichtung. Es gibt noch keinen Dekodierauftrag und
+keine Rücklesung.
+
 Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
 den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
 Decoderprofil, die Ausgabeformate und Konfigurationen für 1920 × 1080.
@@ -198,16 +207,24 @@ Clang, LLD und llvm-dlltool. Die Ausgaben stehen in `native.log` und
 `wxe.log` im angegebenen Ausgabeordner.
 
 Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
-einen Datenstrom verarbeiten. Nach Abschluss des GPU-Auftrags müssen die
-zurückgelesenen Bilder mit dem vorhandenen Decoder verglichen werden.
+einen Datenstrom verarbeiten. Das Warten auf den GPU-Auftrag muss zeitlich
+begrenzt sein. Bei Zeitüberschreitung darf der Decoder kein Bild als fertig
+melden. Speicher, den die GPU noch verwendet, darf erst nach bestätigtem
+Abschluss oder sicherem Zurücksetzen freigegeben werden. Nach erfolgreichem
+Abschluss müssen die zurückgelesenen Bilder mit der Ausgabe des vorhandenen
+Decoders verglichen werden.
 Auch Zeitstempel, verzögerte Bilder am Dateiende, Springen und Nachladen
 in Surf gehören zum Test. Erst danach soll `libvideo::Decoder` automatisch
 einen geeigneten Hardwarepfad wählen.
 
-Am 1. Januar 2027 bestand das Vulkan-Modell zwölf Fälle mit jeweils drei
+Am 1. Januar 2027 bestand das Vulkan-Modell 16 Fälle mit jeweils drei
 Profilen. Es prüft unter anderem die Bindungsindizes 3 und 11, fehlende
 oder unvereinbare Speicheranforderungen, doppelte Indizes, einen Abbruch
 bei der zweiten Zuweisung und einen fehlgeschlagenen Bindungsaufruf.
+Für die Bilder prüft es gemeinsame und getrennte Ausgabe, zu wenige
+Bildebenen, einen Fehler beim Binden des Bildspeichers und den Abbruch
+beim Erstellen der zweiten Bildansicht. Es kontrolliert die Reihenfolge
+der Freigaben auch auf diesen Fehlerpfaden.
 Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
 
 Die Standard-VGA-VM auf Basis `5647ae911dbe` meldete Vulkan

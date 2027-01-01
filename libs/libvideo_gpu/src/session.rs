@@ -105,7 +105,11 @@ impl<'a> Session<'a> {
     }
 }
 
-fn memory_type(memory: &vk::PhysicalDeviceMemoryProperties, bits: u32, size: u64) -> Option<u32> {
+pub(super) fn memory_type(
+    memory: &vk::PhysicalDeviceMemoryProperties,
+    bits: u32,
+    size: u64,
+) -> Option<u32> {
     use vk::MemoryPropertyFlags as Flags;
     // This probe enables no protected, lazy-image or AMD coherent memory features.
     let excluded = Flags::PROTECTED | Flags::LAZILY_ALLOCATED | Flags::DEVICE_COHERENT_AMD;

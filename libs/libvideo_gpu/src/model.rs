@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Host-only Vulkan dispatch. No driver, GPU or decoded picture is involved.
 extern crate std;
+mod images;
 use ash::vk::{self, Handle};
 use core::{
     cell::RefCell,
@@ -22,6 +23,10 @@ enum Case {
     Duplicate,
     Allocate,
     Bind,
+    Distinct,
+    Layers,
+    ImageBind,
+    SecondView,
     Ready,
 }
 
@@ -137,10 +142,12 @@ unsafe extern "system" fn queues(
 
 unsafe extern "system" fn capabilities(
     _: vk::PhysicalDevice,
-    _: *const vk::VideoProfileInfoKHR,
+    profile: *const vk::VideoProfileInfoKHR,
     out: *mut vk::VideoCapabilitiesKHR,
 ) -> vk::Result {
-    if event('C') == Case::Caps {
+    images::profile(&*profile);
+    let mode = event('C');
+    if mode == Case::Caps {
         return vk::Result::ERROR_FEATURE_NOT_PRESENT;
     }
     (*out).max_coded_extent = vk::Extent2D {
@@ -153,7 +160,11 @@ unsafe extern "system" fn capabilities(
     while !node.is_null() {
         if (*node).s_type == vk::StructureType::VIDEO_DECODE_CAPABILITIES_KHR {
             (*node.cast::<vk::VideoDecodeCapabilitiesKHR>()).flags =
-                vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE;
+                if matches!(mode, Case::Distinct | Case::SecondView) {
+                    vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_DISTINCT
+                } else {
+                    vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE
+                };
         }
         node = (*node).p_next;
     }
@@ -177,6 +188,7 @@ unsafe extern "system" fn formats(
         for (i, format) in choices.into_iter().take(*count as usize).enumerate() {
             let item = &mut *out.add(i);
             item.format = format;
+            item.image_create_flags = vk::ImageCreateFlags::MUTABLE_FORMAT;
             item.image_type = vk::ImageType::TYPE_2D;
             item.image_tiling = vk::ImageTiling::OPTIMAL;
             item.image_usage_flags = vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR
@@ -279,6 +291,9 @@ unsafe extern "system" fn allocate(
     _: Alloc,
     out: *mut vk::DeviceMemory,
 ) -> vk::Result {
+    if !(*info).p_next.is_null() {
+        return images::allocate(&*info, out);
+    }
     let handle = match ((*info).allocation_size, (*info).memory_type_index) {
         (4096, 1) => {
             event('A');
@@ -305,6 +320,8 @@ unsafe extern "system" fn free(_: vk::Device, memory: vk::DeviceMemory, _: Alloc
     event(match memory.as_raw() {
         5 => 'a',
         6 => 'b',
+        17 => 'm',
+        18 => 'n',
         _ => '!',
     });
 }
@@ -362,6 +379,13 @@ unsafe extern "system" fn proc(_: vk::Instance, name: *const c_char) -> vk::PFN_
         b"vkAllocateMemory" => allocate as *const (),
         b"vkFreeMemory" => free as *const (),
         b"vkBindVideoSessionMemoryKHR" => bind as *const (),
+        b"vkGetPhysicalDeviceImageFormatProperties2" => images::limits as *const (),
+        b"vkCreateImage" => images::create as *const (),
+        b"vkGetImageMemoryRequirements" => images::requirements as *const (),
+        b"vkBindImageMemory" => images::bind as *const (),
+        b"vkCreateImageView" => images::view as *const (),
+        b"vkDestroyImageView" => images::drop_view as *const (),
+        b"vkDestroyImage" => images::drop_image as *const (),
         b"vkCreateDevice" => device as *const (),
         b"vkGetDeviceProcAddr" => device_proc as *const (),
         b"vkDestroyDevice" => drop_device as *const (),
@@ -388,6 +412,10 @@ fn discovery_and_release() {
         Case::Duplicate,
         Case::Allocate,
         Case::Bind,
+        Case::Distinct,
+        Case::Layers,
+        Case::ImageBind,
+        Case::SecondView,
         Case::Ready,
     ] {
         STATE.with(|s| *s.borrow_mut() = (case, String::new()));
@@ -403,7 +431,7 @@ fn discovery_and_release() {
                 super::Profile::HevcMain => 1,
                 super::Profile::HevcMain10 => 2,
             }] += 1;
-            if matches!(case, Case::Ready | Case::Empty) {
+            if matches!(case, Case::Ready | Case::Empty | Case::Distinct) {
                 assert_eq!(result, Ok(1));
             } else {
                 assert!(result.is_err(), "{case:?}");
@@ -414,24 +442,31 @@ fn discovery_and_release() {
         let events = STATE.with(|s| s.borrow().1.clone());
         // A/B allocate, X fails the second allocation, L binds both.
         // Destroy the session (s) before freeing memory (b/a) and device (d).
+        // H/M/T/V create, allocate, bind and view the DPB. O/N/U/W do
+        // the same for separate output. Lowercase records destruction.
         let resources: String = events
             .chars()
-            .filter(|c| "IiDdSsRABXLab!".contains(*c))
+            .filter(|c| "IiDdSsRABXLab!HMTVvhmONUWwon".contains(*c))
             .collect();
         let per_profile = match case {
-            Case::Ready | Case::Bind => "DSRRABLsbad",
+            Case::Ready => "DSRRABL HMTV vhm sbad",
+            Case::Distinct => "DSRRABL HMTV ONUW won vhm sbad",
+            Case::SecondView => "DSRRABL HMTV ONUW on vhm sbad",
+            Case::ImageBind => "DSRRABL HMT hm sbad",
+            Case::Bind => "DSRRABLsbad",
             Case::Allocate => "DSRRAXsad",
             Case::Duplicate | Case::Incompatible => "DSRRsd",
-            Case::Empty => "DSRsd",
+            Case::Empty => "DSR HMTV vhm sd",
             Case::Session => "DSd",
             _ => "",
         };
-        let expected = std::format!("I{}i", per_profile.repeat(3));
+        let expected = std::format!("I{}i", per_profile.replace(' ', "").repeat(3));
         assert_eq!(resources, expected, "{case:?} {events}");
         match case {
             Case::Cpu | Case::Extension | Case::Queue => assert!(!events.contains('C')),
             Case::Caps => assert!(events.contains('C') && !events.contains('F')),
             Case::Format => assert!(events.contains('F')),
+            Case::Layers => assert_eq!(events.matches('G').count(), 3),
             _ => {}
         }
     }

@@ -7,6 +7,7 @@ use alloc::{vec, vec::Vec};
 use ash::{khr, vk};
 use core::{ffi::CStr, ptr};
 
+mod images;
 mod session;
 
 #[cfg(test)]
@@ -44,7 +45,7 @@ pub fn probe(report: impl FnMut(Adapter, Profile, Result<u32>)) -> Result<()> {
 }
 
 /// One diagnostic session per adapter and profile. Ok(family) only means
-/// that session setup, including any required memory bindings, succeeded.
+/// that session and picture allocation succeeded. No frame has been decoded.
 pub fn inspect(
     entry: &ash::Entry,
     mut report: impl FnMut(Adapter, Profile, Result<u32>),
@@ -122,6 +123,7 @@ unsafe fn check(
         }
     }
     for name in [
+        c"vkGetPhysicalDeviceImageFormatProperties2",
         c"vkGetPhysicalDeviceMemoryProperties",
         c"vkGetPhysicalDeviceQueueFamilyProperties2",
         c"vkGetPhysicalDeviceVideoCapabilitiesKHR",
@@ -216,7 +218,14 @@ unsafe fn check(
     use vk::{ImageUsageFlags as Usage, VideoDecodeCapabilityFlagsKHR as Mode};
     let dst = Usage::VIDEO_DECODE_DST_KHR | Usage::TRANSFER_SRC;
     let dpb = Usage::VIDEO_DECODE_DPB_KHR;
-    let supports = |usage| {
+    let pictures = images::Plan {
+        profile: &profile,
+        format,
+        extent,
+        references: dst | dpb,
+        output: None,
+    };
+    let supports = |usage, layers| {
         let mut list =
             vk::VideoProfileListInfoKHR::default().profiles(core::slice::from_ref(&profile));
         let info = vk::PhysicalDeviceVideoFormatInfoKHR::default()
@@ -236,13 +245,32 @@ unsafe fn check(
                     && p.image_type == vk::ImageType::TYPE_2D
                     && p.image_tiling == vk::ImageTiling::OPTIMAL
                     && p.image_usage_flags.contains(usage)
+                    && [
+                        p.component_mapping.r,
+                        p.component_mapping.g,
+                        p.component_mapping.b,
+                        p.component_mapping.a,
+                    ]
+                    .iter()
+                    .all(|&component| component == vk::ComponentSwizzle::IDENTITY)
             })
+            && pictures.supports(instance, card, usage, layers)
     };
-    if !(common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE) && supports(dst | dpb)
-        || common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT) && supports(dst) && supports(dpb))
+    let pictures = if common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE) && supports(dst | dpb, 2)
     {
+        pictures
+    } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
+        && supports(dpb, 2)
+        && supports(dst, 1)
+    {
+        images::Plan {
+            references: dpb,
+            output: Some(dst),
+            ..pictures
+        }
+    } else {
         return Err("no readable output and reference format");
-    }
+    };
     let info = vk::VideoSessionCreateInfoKHR::default()
         .queue_family_index(family)
         .video_profile(&profile)
@@ -252,7 +280,7 @@ unsafe fn check(
         .max_dpb_slots(2)
         .max_active_reference_pictures(1)
         .std_header_version(&header);
-    session(instance, card, family, &names, &info)?;
+    session(instance, card, family, &names, &info, &pictures)?;
     Ok(family)
 }
 
@@ -262,6 +290,7 @@ unsafe fn session(
     family: u32,
     names: &[&CStr],
     info: &vk::VideoSessionCreateInfoKHR<'_>,
+    pictures: &images::Plan<'_>,
 ) -> Result<()> {
     let queues = [vk::DeviceQueueCreateInfo::default()
         .queue_family_index(family)
@@ -280,6 +309,12 @@ unsafe fn session(
         c"vkBindVideoSessionMemoryKHR",
         c"vkAllocateMemory",
         c"vkFreeMemory",
+        c"vkCreateImage",
+        c"vkGetImageMemoryRequirements",
+        c"vkBindImageMemory",
+        c"vkCreateImageView",
+        c"vkDestroyImageView",
+        c"vkDestroyImage",
     ]
     .iter()
     .any(|n| {
@@ -289,7 +324,12 @@ unsafe fn session(
     }) {
         Err("missing video session command")
     } else {
-        session::Session::open(instance, card, &device, info).map(drop)
+        session::Session::open(instance, card, &device, info).and_then(|_session| {
+            pictures.probe(
+                &device,
+                &instance.get_physical_device_memory_properties(card),
+            )
+        })
     };
     device.destroy_device(None);
     result
