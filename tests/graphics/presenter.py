@@ -14,12 +14,17 @@ from compat.desktop import desktop, options
 
 
 def large(args):
-    with desktop(args, vga="none", extra_devices=["VGA,xres=1920,yres=1080,vgamem_mb=32"]) as (guest, _):
-        guest.enter("echo de > /System/settings/language.conf")
-        time.sleep(1)
+    with desktop(args, vga="none", extra_devices=["virtio-vga,xres=1920,yres=1080"]) as (guest, _):
         guest.enter("open /Applications/anyPresenter.app")
         guest.wait(rb"\[permdialog\] entering event loop", 30)
         guest.allow()
+        time.sleep(5)
+        guest.key("esc")
+        guest.key("ctrl-q")
+        time.sleep(2)
+        guest.open_terminal()
+        guest.enter("export LANG=de")
+        guest.enter("/Applications/anyPresenter.app")
         for name, keys in (("templates", []), ("night", ["right", "ret"]), ("title", ["tab", "ret"])):
             for key in keys:
                 guest.key(key)
@@ -136,9 +141,7 @@ def main():
         guest.key("ctrl-q")
         time.sleep(2)
         guest.open_terminal()
-        guest.enter("echo de > /System/settings/language.conf")
-        mouse.drag(13, 12)
-        mouse.drag(70, 65)
+        guest.enter("open /Applications/Settings.app")
         guest.wait(rb"first_present tid=\d+ win=\d+ size=960x626", 15)
         mouse.drag(100, 242)
         mouse.drag(914, 596)
@@ -150,6 +153,12 @@ def main():
         shot("32-files", 2)
         guest.enter("open /Users/root/Desktop/Untitled.pptx")
         shot("33-opened", 6)
+        guest.key("ctrl-q")
+        time.sleep(1)
+        guest.open_terminal()
+        guest.enter("export LANG=de")
+        guest.enter("/Applications/anyPresenter.app /Users/root/Desktop/Untitled.pptx")
+        time.sleep(5)
         mouse.drag(472, 347)
         shot("34-chosen")
         guest.key("ctrl-n")
