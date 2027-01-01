@@ -251,6 +251,35 @@ fn the_stick_moves_too() {
 }
 
 #[test]
+fn switched_off_only_the_stick_works() {
+    let mut b = Bench::new(true, true);
+    // The surface is held down while it is switched off.
+    b.send(&[(0, 800, 400)], 1);
+    assert_eq!(b.taken().3, [1]);
+    b.decoder.silent = true;
+    for i in 0..10 {
+        b.send(&[(0, 800 + 80 * i, 400)], 1);
+    }
+    assert_eq!(b.taken(), (0, 0, 0, vec![0]));
+    let mut stick = vec![0; 39];
+    (stick[2], stick[3]) = (0x5e, 1);
+    assert!(b.raw(&stick));
+    assert_eq!(b.taken().3, [1]);
+    // The button of the stick stays while a finger is on the surface.
+    b.send(&[(0, 800, 400)], 0);
+    assert_eq!(b.taken(), (0, 0, 0, vec![1]));
+    stick[3] = 0;
+    assert!(b.raw(&stick));
+    b.taken();
+    // Switched on again with the finger somewhere else: no jump.
+    b.decoder.silent = false;
+    b.send(&[(0, 2000, 1200)], 0);
+    assert_eq!(b.taken(), (0, 0, 0, vec![0]));
+    b.send(&[(0, 2400, 1200)], 0);
+    assert!(b.taken().0 > 100);
+}
+
+#[test]
 fn mistakes_move_nothing() {
     let mut b = Bench::new(true, true);
     b.send(&[(0, 1000, 500)], 0);

@@ -20,6 +20,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The Windows key works on USB keyboards, alone for the apps and in shortcuts such as Windows+L. (#3074)
 - Pasting a long line into a Windows text field with a character limit no longer slows down the window. (#3194)
+- The touchpad key of notebooks switches the touchpad off and on, and the screen shows which. This works for touchpads on I²C, most of those since about 2016. After a restart the touchpad is on. Checked with emulated touchpads only. (#3074)
 - What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, what follows is dropped until you pause for 0.6 seconds, so that the rest of a word does not end up in another window. (#3184)
 
 ### Files

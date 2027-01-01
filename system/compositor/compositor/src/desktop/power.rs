@@ -18,10 +18,12 @@ pub(crate) struct State {
     starting: Option<u32>,
     /// Level of the microphone before it was muted
     microphone: u8,
+    /// When the key of the touchpad was last pressed
+    touchpad_key: Option<u32>,
 }
 impl State {
     pub(crate) fn new() -> Self {
-        Self { last_input: sys::uptime_ms(), last_need: sys::uptime_ms(), last_check: 0, dark: false, starting: Some(sys::uptime_ms()), microphone: 80 }
+        Self { last_input: sys::uptime_ms(), last_need: sys::uptime_ms(), last_check: 0, dark: false, starting: Some(sys::uptime_ms()), microphone: 80, touchpad_key: None }
     }
 }
 
@@ -86,6 +88,7 @@ impl Desktop {
                 audio::input_gain(Some(new));
                 self.show_level(Symbol::Microphone, new, new == 0);
             }
+            event::TOUCHPAD => self.touchpad_key(),
             event::WIRELESS => {
                 crate::app::disk::ask(SETTINGS, "--network");
             }
@@ -115,6 +118,17 @@ impl Desktop {
             }
             _ => {}
         }
+    }
+
+    /// Some notebooks report one press as a key and by the firmware as well.
+    pub(crate) fn touchpad_key(&mut self) {
+        const SAME_PRESS_MS: u32 = 250;
+        let now = sys::uptime_ms();
+        if self.power.touchpad_key.replace(now).is_some_and(|last| now.wrapping_sub(last) < SAME_PRESS_MS) {
+            return;
+        }
+        let Some(on) = power::touchpad().and_then(|on| power::switch_touchpad(!on)) else { return };
+        self.show_level(Symbol::Touchpad, if on { 100 } else { 0 }, !on);
     }
 
     /// Neither a session nor the sign-in screen or the installer is there yet.

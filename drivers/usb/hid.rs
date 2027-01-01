@@ -663,6 +663,7 @@ fn hid_usage_to_scancode(usage: u8) -> Option<(u8, bool)> {
         0x43 => Some((0x44, false)), // F10
         0x44 => Some((0x57, false)), // F11
         0x45 => Some((0x58, false)), // F12
+        0x73 => Some((0x76, false)), // F24
 
         // ── Print Screen / Pause ─────────────────────
         0x46 => Some((0x37, true)), // Print Screen (E0 37)

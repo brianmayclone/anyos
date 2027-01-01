@@ -4,7 +4,7 @@ use crate::compositor::Rect;
 use crate::keys::{
     encode_scancode, KEY_DELETE, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_F1, KEY_F10, KEY_F11,
     KEY_F12, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_LEFT,
-    KEY_LEFT_SUPER, KEY_RIGHT, KEY_RIGHT_SUPER, KEY_TAB, KEY_UP, KEY_VOLUME_DOWN, KEY_VOLUME_MUTE,
+    KEY_F24, KEY_LEFT_SUPER, KEY_RIGHT, KEY_RIGHT_SUPER, KEY_TAB, KEY_UP, KEY_VOLUME_DOWN, KEY_VOLUME_MUTE,
     KEY_VOLUME_UP,
 };
 use crate::menu::MenuBarHit;
@@ -1653,6 +1653,14 @@ impl Desktop {
                     _ => {}
                 }
             }
+        }
+
+        // The key of a touchpad comes as Ctrl+Windows+F24.
+        if key_code == KEY_F24 && ctrl && self.super_held {
+            if down {
+                self.touchpad_key();
+            }
+            return;
         }
 
         // Volume keys: intercept globally, don't forward to apps

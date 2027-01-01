@@ -15,6 +15,7 @@ With -D ELAN_OWN and --elan-own both pads speak the protocol of ELAN instead
 of HID. They do not tell a palm from a finger, so that check is left out.
 With --sleep the computer suspends to RAM afterwards, and both pads have to
 move the pointer again. The emulated pads keep their power meanwhile.
+With --key the key of the touchpad (Ctrl+Windows+F24) switches both off and on.
 Use --held with --recover to keep contact ID 1 down across the abort.
 It proves nothing about real hardware. See i2c_pad.py for the emulation."""
 import argparse
@@ -96,6 +97,29 @@ def check_elan(trace):
     check(0 <= mode < switches, 'missing or misplaced ELAN mode or switches')
 
 
+def switch(guest, controls, home_again):
+    """Off, neither pad moves the pointer or clicks. On again, both do."""
+    home = corner(guest, 'switch-home')
+    for on in (False, True):
+        # QEMU has no F24 on PS/2. On USB this number becomes usage 0x73, F24.
+        guest.send('sendkey ctrl-meta_l-0x64')
+        time.sleep(.6)
+        guest.screenshot('touchpad-on' if on else 'touchpad-off')
+        for i, control in enumerate(controls):
+            order(control, 'finger-cycle', 'lift')
+            moved = corner(guest, 'switch-away') != home
+            check(moved == on, f'touchpad {i} {"does not move" if on else "moves"} the pointer')
+            if on:
+                order(control, *home_again)
+                check(corner(guest, 'switch-back') == home, f'touchpad {i} does not move the pointer back')
+    print('PASS the key switches both touchpads off and on', flush=True)
+    # The Windows key alone opens the apps and closes them again
+    for name in ('apps-open', 'apps-closed'):
+        guest.send('sendkey meta_l')
+        time.sleep(1)
+        guest.screenshot(name)
+
+
 def suspend(guest, log, controls, home_again, route, kind):
     """Suspend to RAM, wake up and move the pointer with each pad."""
     sys.path.insert(0, str(HERE.parent / 'power'))
@@ -166,6 +190,8 @@ def run(args, work, stack):
             if args.skylake and i == 0 and not end:
                 device['multifunction'] = True
             devices += ['-device', json.dumps(device)]
+    if args.key:
+        devices += ['-device', 'qemu-xhci,id=keys,addr=9.0', '-device', 'usb-kbd,bus=keys.0']
     monitor = work / 'monitor'
     serial = stack.enter_context(serial_log(log))
     cmd = [
@@ -266,6 +292,8 @@ def run(args, work, stack):
         print('PASS motion and return' if args.elan_own else 'PASS palm rejection, motion and return', flush=True)
         if args.idle:
             print(f'IDLE {idle_wakes(log):.0f} wakes per second', flush=True)
+        if args.key:
+            switch(guest, controls, back)
         if args.sleep:
             suspend(guest, log, controls, back, route, kind)
         if args.amd:
@@ -293,6 +321,7 @@ if __name__ == '__main__':
     parser.add_argument('--elan-own', action='store_true', help='both pads with the protocol of ELAN, SSDT built using -D ELAN_OWN')
     parser.add_argument('--sleep', action='store_true', help='suspend to RAM and try both pads again')
     parser.add_argument('--idle', action='store_true', help='measure how often an idle guest wakes, takes two minutes')
+    parser.add_argument('--key', action='store_true', help='switch both pads off and on with their key')
     parser.add_argument('--no-psp', action='store_true', help='AMDI0019 on the second bus without a PSP')
     platform = parser.add_mutually_exclusive_group()
     platform.add_argument('--amd', action='store_true', help='two AMDI0010 buses with SSDT built using -D AMD')

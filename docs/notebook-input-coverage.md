@@ -60,8 +60,11 @@ not told apart.
 | `cros_ec_keyb` | Chromebooks | None | Missing |
 | `gpio_keys`, `soc_button_array` | Buttons of tablets and 2-in-1 | None | Missing |
 
-Keys for the touchpad, camera, keyboard light and favourites arrive in the
-desktop, which does nothing with them yet.
+The key for the touchpad switches touchpads on I²C off and on, until the next
+start. It works as a key of the firmware and as Ctrl+Windows+F24, which many
+notebooks since Windows 10 send. A pointing stick on the same device goes on.
+Touchpads on PS/2 and SMBus are not switched. Keys for the camera, keyboard
+light and favourites arrive in the desktop, which does nothing with them yet.
 
 ## Pin controllers
 
