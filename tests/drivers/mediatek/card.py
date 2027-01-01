@@ -55,12 +55,17 @@ class MediaTek(Card):
     def answer(self, ring, data):
         self.waiting.append((ring, data))
 
-    def event(self, number, sequence, skip, body):
+    # The maker's Windows drivers only take the report that belongs to their command.
+    REPORTS = {0x1c: 0x10, 0x85: 0x21, 0x8a: 0xec, 0xc0: 5, 0xca: 0x44, 0xcd: 0xcd, 0xce: 0xce, 0xed: 0xed}
+
+    def event(self, number, sequence, skip, body, extended=0):
         head = bytearray(skip)
         length = skip + len(body)
         struct.pack_into("<I", head, 0, 7 << 27 | length)
         struct.pack_into("<H", head, 24, length - 24)
         head[28], head[29] = number, sequence
+        if number == 0xed:
+            head[32] = {0x4f: 0x4d}.get(extended, extended)
         self.answer(EVENTS, bytes(head) + body)
 
     def abilities(self):
@@ -95,7 +100,7 @@ class MediaTek(Card):
             body = self.abilities()
         elif legacy and number == 3 and self.started:
             scan = True
-        self.event(1, sequence, 36, body)
+        self.event(self.REPORTS.get(number, 1) if legacy else 1, sequence, 36, body, p[41])
         if scan:
             self.event(0x0d, 0, 36, bytes(64))
 

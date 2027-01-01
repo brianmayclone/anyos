@@ -21,6 +21,15 @@ FREE, USED, COUNT = 0x8000, 0x8100, 0x8200
 FH_CAUSES, FH_MASK, HW_CAUSES, HW_MASK, QUEUES, VECTORS = 0x2800, 0x2804, 0x2808, 0x280c, 0x2880, 0x2890
 
 
+# The card's own memory as iwlwifi reads it: version, channels, address, radio and abilities.
+SECTIONS = {
+    1: struct.pack("<H", 0x0a1d) + bytes(62),
+    3: struct.pack("<H", 0x0f09) * 51 + bytes(26),
+    11: bytes(2) + bytes.fromhex("000213000100") + bytes(8),
+    12: struct.pack("<4I", 0x33105100, 0, 0x0f, 1),
+}
+
+
 class Intel9260(Card):
     def __init__(self, trace=None):
         bars = {0: (1 << 14, 0x4)}
@@ -103,7 +112,14 @@ class Intel9260(Card):
         number, group, sequence = struct.unpack_from("<BBH", data)
         body = data[8 if group else 4:]
         self.log(f"COMMAND {group:02x}:{number:02x} sequence {sequence:04x}, {len(body)} bytes: {body[:48].hex()}")
+        if group < 2 and number == 0x88 and len(body) >= 8:  # read one section of the card's own memory
+            _, _, kind, offset, length = struct.unpack_from("<BBHHH", body)
+            data = SECTIONS.get(kind, b"")[offset:offset + length]
+            self.report(number, group, struct.pack("<4H", offset, len(data), kind, 0) + data, sequence)
+            return
         self.report(number, group, bytes(8), sequence)
+        if group < 2 and number == 0x6a:  # the radio is set up: its calibration is complete
+            self.report(4, 0, bytes(4), 0x8000)
 
     def report(self, number, group, body, sequence=0x8000):
         """A message of the firmware into the next free buffer of receive queue 0."""
