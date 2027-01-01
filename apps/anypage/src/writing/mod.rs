@@ -114,15 +114,24 @@ impl Writing {
         let (address, at) = self.chosen.as_ref()?;
         match self.editor.paragraph(address)?.object_at(*at)? {
             Object::Picture(picture) => Some(picture),
+            Object::Embedded(embedded) => Some(&embedded.picture),
             _ => None,
         }
+    }
+
+    /// A table of anyCal is selected.
+    pub fn is_spreadsheet(&self) -> bool {
+        let object = self.chosen.as_ref().and_then(|(address, at)| self.editor.paragraph(address)?.object_at(*at));
+        object.and_then(crate::tables::embedded).is_some()
     }
 
     pub fn change_picture(&mut self, change: impl FnOnce(&mut libdocument::Picture)) {
         let Some((address, at)) = self.chosen.clone() else { return };
         self.editor.change_object(&address, at, |object| {
-            if let Object::Picture(picture) = object {
-                change(alloc::rc::Rc::make_mut(picture));
+            match object {
+                Object::Picture(picture) => change(alloc::rc::Rc::make_mut(picture)),
+                Object::Embedded(embedded) => change(&mut alloc::rc::Rc::make_mut(embedded).picture),
+                _ => {}
             }
         });
     }

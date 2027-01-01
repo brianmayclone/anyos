@@ -70,6 +70,10 @@ fn ask(title: &str, question: &str, detail: &str, answers: &[&str], on_answer: i
 
 /// Goes on at once, or after the user has saved or given up the changes.
 pub fn unless_unsaved(then: impl FnOnce() + 'static) {
+    // What is saved there later would have no document.
+    if app().tables.is_open() {
+        return complain(t("A table of this document is still open in anyCal. Close it there first."));
+    }
     if !is_changed() {
         return then();
     }

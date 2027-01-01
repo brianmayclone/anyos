@@ -20,7 +20,7 @@ macro_rules! numbered { ($($name:ident)*) => { numbered!(@ 1u32, $($name)*); }; 
 numbered! {
     NEW OPEN SAVE SAVE_AS EXPORT PRINT QUIT
     UNDO REDO CUT COPY PASTE PASTE_PLAIN DELETE SELECT_ALL FIND REPLACE
-    PICTURE TABLE LINK PAGE_BREAK FOOTNOTE HEADER FOOTER PAGE_NUMBER
+    PICTURE TABLE SPREADSHEET EDIT_SPREADSHEET LINK PAGE_BREAK FOOTNOTE HEADER FOOTER PAGE_NUMBER
     BOLD ITALIC UNDERLINE STRIKE SUPER SUB PLAIN
     LEFT CENTRE RIGHT JUSTIFY INDENT OUTDENT BULLETS NUMBERS
     ROW_ABOVE ROW_BELOW COLUMN_LEFT COLUMN_RIGHT DELETE_ROW DELETE_COLUMN DELETE_TABLE
@@ -66,7 +66,7 @@ fn text_menu() -> MenuBarBuilder {
         ("Edit", &[(UNDO, "Undo", "Ctrl+Z"), (REDO, "Redo", "Ctrl+Y"), LINE, (CUT, "Cut", "Ctrl+X"), (COPY, "Copy", "Ctrl+C"), (PASTE, "Paste", "Ctrl+V"),
             (PASTE_PLAIN, "Paste without Formatting", "Ctrl+Shift+V"), (DELETE, "Delete", ""), LINE, (SELECT_ALL, "Select All", "Ctrl+A"), LINE,
             (FIND, "Find", "Ctrl+F"), (REPLACE, "Replace", "Ctrl+H")]),
-        ("Insert", &[(PICTURE, "Image...", ""), (TABLE, "Insert table", ""), (LINK, "Link...", "Ctrl+K"), LINE, (PAGE_BREAK, "Page Break", "Ctrl+Enter"),
+        ("Insert", &[(PICTURE, "Image...", ""), (TABLE, "Insert table", ""), (SPREADSHEET, "Spreadsheet from anyCal", ""), (LINK, "Link...", "Ctrl+K"), LINE, (PAGE_BREAK, "Page Break", "Ctrl+Enter"),
             (FOOTNOTE, "Footnote", ""), LINE, (HEADER, "Page header", ""), (FOOTER, "Page footer", ""), (PAGE_NUMBER, "Page Number", "")]),
         ("Format", &[(BOLD, "Bold", "Ctrl+B"), (ITALIC, "Italic", "Ctrl+I"), (UNDERLINE, "Underline", "Ctrl+U"), (STRIKE, "Strikethrough", ""),
             (SUPER, "Superscript", ""), (SUB, "Subscript", ""), LINE, (LEFT, "Align left", ""), (CENTRE, "Center", ""), (RIGHT, "Align right", ""),
@@ -148,6 +148,7 @@ pub fn run(id: u32) {
         REPLACE => return a.find.open(true),
         PICTURE => return dialogs::picture(),
         LINK => return dialogs::link(),
+        SPREADSHEET | EDIT_SPREADSHEET => return crate::tables::edit(id == SPREADSHEET),
         COPY => return copy(),
         INSPECTOR => return a.inspector.toggle(),
         THUMBS => {

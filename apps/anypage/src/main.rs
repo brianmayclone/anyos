@@ -18,6 +18,7 @@ mod keys;
 mod pdf;
 mod pictures;
 mod side;
+mod tables;
 mod writing;
 
 use alloc::rc::Rc;
@@ -47,6 +48,7 @@ pub struct App {
     pub view: PageView,
     pub side: side::Side,
     pub text: writing::Writing,
+    pub tables: tables::Tables,
     /// Shown in place of the text.
     pub pdf: Option<libpdfdesk::PdfPages>,
     pub pdf_bar: libpdfdesk::Bar,
@@ -145,6 +147,7 @@ fn main() {
             view,
             side,
             text: writing::Writing::new(libdocument::Document::new(), fonts),
+            tables: tables::Tables::default(),
             pdf: None,
             pdf_bar,
             file: files::File::default(),
@@ -250,6 +253,7 @@ fn tick() {
         }
     }
     let news = HOST.tick();
+    app().tables.tick();
     let a = app();
     if a.pdf.is_some() {
         if core::mem::take(&mut a.inspector.stale) || news.found {
