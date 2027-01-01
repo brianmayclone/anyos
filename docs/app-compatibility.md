@@ -806,7 +806,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Héméra 1.2.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Improvement Roll 1.5.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [LaunchTime Homescreen 0.8.6](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
-| [Lexica 3.13.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Lexica 3.13.1](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed from a local F-Droid APK on an offline root desktop. The main menu showed New Game, Sprint and English (US). |
 | [Libre Librivox listener 3.3.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
 | [LinCal 1.3.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
 | [MinLauncher 0.1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
@@ -822,12 +822,12 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Sound Center 1.3.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [TagMacro 1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Termux:Widget 0.15.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
-| [Time Clock 1.0.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [Time Clock 1.0.1](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed from a local F-Droid APK on an offline root desktop. The Clock tab showed a task field and a disabled Start button before text entry. |
 | [VaultPony 2.1.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [VitoshaPokerOdds 2.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [WallApp 1.1.3](../tests/axe/drive.c) | Android · AXE | ? | ? | Started and kept running in an automatic check, which could not tell whether its picture was complete. |
 | [whatIwatch 0.1.4](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
-| [WriteOn: Simple Notepad 1.8](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [WriteOn: Simple Notepad 1.8](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed from a local F-Droid APK on an offline root desktop. The terms of service appeared. The test stopped before acceptance, so note editing remains untested. |
 | [YooFree 1.1.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [SyncUp 1.1.20](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. Added a folder that Syncthing then managed, and it was still there after a second start. Exchanging files with another device was not tried. |
 | [NFC Radio 1.5.1-fdroid](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Created a folder for music. No sound was played, and there are no NFC tags in anyOS. |
