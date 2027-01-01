@@ -421,9 +421,11 @@ void main() {
     float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
     float snow = open * level * clamp((vShadow.w - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
     float wet = open * uGround.y * (1.0 - snow);
+    float soak = vSurface.y < -0.05 ? 0.0 : 0.9;
     // Waves keep the shore wet and dark, but no dry pit.
     float shore = min(open, 1.0 + vSurface.y * 250.0) * clamp(65.65 - vWorld.y, 0.0, 0.45);
-    albedo = mix(albedo * (1.0 - max(0.38 * wet, shore)), vec3(0.49, 0.53, 0.60), snow);
+    // Water in the pores makes a colour deeper, a dark one most of all.
+    albedo = mix(albedo * (1.0 - max((0.58 - 0.5 * albedo) * wet * soak, shore)), vec3(0.49, 0.53, 0.60), snow);
     bumped = normalize(mix(bumped, n, snow * 0.8));
 
     float facing = dot(n, uSunDir);
@@ -467,14 +469,12 @@ void main() {
     // Where no sky is left the sun never comes, whatever the map has seen.
     lit *= clamp(vSurface.x * 24.0, 0.0, 1.0);
     vec3 halfway = normalize(uSunDir - ray);
-    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish * (1.0 + wet * 3.0);
+    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish;
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
     vec3 light = sky + sun * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
-    // A wet floor mirrors a little of the sky, but not the porous black rock.
-    float slant = 1.0 + ray.y;
     // Only flames have a light value above that of the brightest leaf.
     light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
-    vec3 color = albedo * light + sun * lit * gloss * direct + uSkyLight * wet * level * polish * slant * slant * slant * 0.55;
+    vec3 color = albedo * light + sun * lit * gloss * direct;
 
     // Polished things have a negative value here: lacquer up to a half, then
     // bare metal. They mirror sky, horizon and ground.

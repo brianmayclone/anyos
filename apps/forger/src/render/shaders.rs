@@ -12,6 +12,7 @@ uniform float uSunBrightness;
 uniform vec3 uSunDir;
 uniform vec3 uWind;
 uniform vec3 uGale;
+uniform vec2 uGround;
 varying vec2 vTexCoord;
 varying float vLighting;
 varying float vDist;
@@ -58,6 +59,8 @@ void main() {
     // The waves keep the shore wet and dark, see `FS_TERRAIN`. Caves and
     // dry pits stay as they are, see mesh/damp.rs.
     light *= 1.0 - clamp(own * 6.0 - 3.6, 0.0, 1.0) * clamp(65.65 - aPosition.y, 0.0, 0.45) * clamp(1.0 + aTranslucency * 250.0, 0.0, 1.0);
+    // Rain darkens what lies open and is not polished.
+    light *= 1.0 - 0.34 * uGround.y * clamp(own * 6.0 - 3.6, 0.0, 1.0) * clamp(1.0 + aTranslucency * 20.0, 0.0, 1.0);
     vLighting = clamp((ambient + sunTerm + transmit) * light + fire * 0.0175, 0.12, 1.15);
     vDist = gl_Position.w;
     vShadowCoord = uLightMVP * worldPos;

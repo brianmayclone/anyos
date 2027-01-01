@@ -91,7 +91,8 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     if has(opts, "--wade") {
         s.demo = Some(demo::wade::wade(s));
     }
-    // --samples=0 to 3: materials from in front, along, from above and close.
+    // --samples=0 to 11: materials from in front, along, from above and the
+    // ground, for three walls one after another.
     if let Some(view) = value(opts, "--samples=") {
         s.demo = Some(demo::samples::samples(s, view.parse().unwrap_or(0)));
     }

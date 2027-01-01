@@ -923,6 +923,60 @@ fn shapes_reach_the_next_level_of_detail_step_by_step() {
     }
 }
 
+/// Water in the pores makes the land darker, never paler, from wherever it is
+/// seen. Lacquer and metal keep their colour.
+#[test]
+fn rain_darkens_what_soaks_it_up() {
+    thread_local!(static TILE: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([0.0; 3]) });
+    let p = compile(forger_gpu::FS_TERRAIN, GL_FRAGMENT_SHADER).unwrap();
+    let bright = |tile: [f32; 3], stuff: f32, wet: f32, away: f32| {
+        let mut uniforms = Vec::new();
+        for u in &p.uniforms {
+            match u.name.as_str() {
+                "uTexture" => uniforms.push([0.0; 4]),
+                "uNormalMap" => uniforms.push([1.0; 4]),
+                "uVariation" => uniforms.push([2.0; 4]),
+                "uGround" => uniforms.push([0.0, wet, 0.0, 0.0]),
+                "uEye" => uniforms.push([40.0 - away, 91.6, 40.0, 0.0]),
+                "uSunDir" => uniforms.push([0.3, 0.9, 0.3, 0.0]),
+                "uSunLight" => uniforms.push([0.5, 0.5, 0.5, 0.0]),
+                "uSkyLight" => uniforms.push([0.6, 0.7, 0.8, 0.0]),
+                "uBounce" => uniforms.push([0.2, 0.2, 0.2, 0.0]),
+                "uFog" => uniforms.push([0.0, 9000.0, 0.0, 0.0]),
+                _ => uniforms.push([0.0; 4]),
+            }
+        }
+        let inputs: Vec<[f32; 4]> = p.varyings.iter().map(|v| match v.name.as_str() {
+            "vTexCoord" => [-0.2, 0.2, 0.0, 0.0],
+            "vWorld" => [40.0, 90.0, 40.0, 0.0],
+            "vNormal" => [0.0, 1.0, 0.0, 0.0],
+            "vSurface" => [1.0, stuff, away, 1.0],
+            _ => [0.0; 4],
+        }).collect();
+        TILE.set(tile);
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, 0);
+        exec.execute(&p, &[], &uniforms, Some(&inputs), |unit, _, _| match unit {
+            0 => { let t = TILE.get(); [t[0], t[1], t[2], 0.5] }
+            1 => [0.5, 0.5, 1.0, 0.0],
+            _ => [0.43; 4],
+        });
+        let c = exec.frag_color;
+        c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1
+    };
+    for (name, tile, stuff) in [
+        ("grass", [0.33, 0.53, 0.17], 0.06), ("blade", [0.33, 0.53, 0.17], 0.35), ("leaves", [0.24, 0.49, 0.21], 0.65), ("earth", [0.47, 0.33, 0.22], 0.0),
+        ("sand", [0.86, 0.78, 0.56], 0.0), ("wood", [0.66, 0.48, 0.28], 0.0), ("brick", [0.6, 0.28, 0.22], 0.0), ("basalt", [0.2, 0.2, 0.22], 0.0),
+    ] {
+        // At the feet, and far away at a flat angle.
+        for away in [0.5, 4.0, 12.0, 60.0] {
+            let [dry, damp, wet] = [0.0, 0.5, 1.0].map(|w| bright(tile, stuff, w, away));
+            assert!(dry > 0.001 && wet < dry * 0.85 && wet > dry * 0.3 && damp < dry && damp > wet, "{name} at {away}: {dry} {damp} {wet}");
+        }
+    }
+    let [dry, wet] = [0.0, 1.0].map(|w| bright([0.6, 0.28, 0.22], -0.3, w, 4.0));
+    assert!((dry - wet).abs() < dry * 0.02, "lacquer: {dry} {wet}");
+}
+
 /// Boughs give way to the wind with and without a card for 3D, by the same
 /// amount sideways. Trunks, blocks and the land stay where they are.
 #[test]

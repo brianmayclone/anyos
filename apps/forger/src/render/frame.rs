@@ -349,7 +349,7 @@ impl Renderer {
             glows: self.traced.glows,
         });
         let traced = self.traced.light(self.block_program, view.as_ref(), width, height, now);
-        self.bind_terrain(eye, frame.shadows_ready);
+        self.bind_terrain(eye, frame.shadows_ready, now);
         self.phases.mark(3);
         // Snow buries the grass.
         let above = 0.4 * (1.0 - self.weather.snow * 1.4).max(0.0);
@@ -386,7 +386,7 @@ impl Renderer {
         Terrain { mvp, rich, view, traced }
     }
 
-    fn bind_terrain(&self, eye: [f32; 3], shadows_ready: bool) {
+    fn bind_terrain(&self, eye: [f32; 3], shadows_ready: bool, now: u32) {
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
         gl::uniform2f(
             self.u_shadow_texel_size,
@@ -446,6 +446,8 @@ impl Renderer {
             let near = eye.map(|v| gl::floor(v * 0.01) * 100.0);
             gl::uniform3f(self.u_near, near[0], near[1], near[2]);
             gl::uniform1f(gl::get_uniform_location(self.block_program, "uFine"), self.smoothing.finer());
+            let w = &self.weather;
+            gl::uniform3f(gl::get_uniform_location(self.block_program, "uRain"), turn(now) * 10.0, w.fall * (1.0 - w.flakes), w.wet);
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
         let morph = gl::get_uniform_location(self.block_program, "uMorph");

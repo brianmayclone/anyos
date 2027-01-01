@@ -165,7 +165,7 @@ pub(super) fn treads(program: u32, places: &[[f32; 4]; super::tread::COUNT]) {
 /// thaw has come. The snow that melts makes the land wet.
 pub(super) fn ground(ground: i32, gale: i32, w: &crate::weather::Weather) {
     let thaw = (1.0 - w.cold()) * (1.0 - w.fall * w.flakes);
-    gl::uniform2f(ground, w.snow, w.wet.max(0.3 * thaw * (w.snow * 5.0).min(1.0)));
+    gl::uniform2f(ground, w.snow, w.damp().max(0.3 * thaw * (w.snow * 5.0).min(1.0)));
     // A storm tears at the boughs, a breeze only rocks them.
     let [x, z] = w.wind().map(|v| v * (0.8 + 0.8 * w.fall));
     gl::uniform3f(gale, x, z, thaw);

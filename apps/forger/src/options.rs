@@ -132,6 +132,13 @@ pub fn begin(s: &mut GameState, opts: &str) {
         w.set(season, kind, falls, if season > 3.0 { 0.45 + falls * 0.4 } else { 0.0 });
         w.settle();
     }
+    // --wet=100 --snow=50: what lies on the land, whatever the sky is like.
+    if let Some(wet) = number(opts, "--wet=") {
+        s.sim.weather.wet = (wet as f32 * 0.01).min(1.0);
+    }
+    if let Some(snow) = number(opts, "--snow=") {
+        s.sim.weather.snow = (snow as f32 * 0.01).min(1.0);
+    }
     // --stage=100: high water, --stage=0: a drought, --stage=50: as usual.
     if let Some(n) = number(opts, "--stage=") {
         s.sim.weather.stage = n as f32 / 50.0 - 1.0;
