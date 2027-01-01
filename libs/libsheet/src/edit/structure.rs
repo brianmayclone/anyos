@@ -131,7 +131,8 @@ impl Document {
             }
         };
         let Some(s) = self.book.sheet_mut(id) else { return Err(Refused) };
-        let sizes: Vec<_> = s.pictures.iter().map(|p| (s.distance(&Corner::default(), &p.first), s.distance(&p.first, &p.last))).collect();
+        let free = s.pictures.iter().enumerate().filter(|(_, p)| p.stays != Stays::Cells);
+        let sizes: Vec<_> = free.map(|(n, p)| (n, s.distance(&Corner::default(), &p.first), s.distance(&p.first, &p.last))).collect();
         s.move_lines(rows, first, by > 0, count, &there);
         let area = |a: Area| step.area(id, a).map(|m| m.1);
         s.merged = s.merged.iter().filter_map(|m| area(*m)).filter(|m| m.count() > 1).collect();
@@ -167,12 +168,9 @@ impl Document {
             let line = if rows { &mut corner.at.row } else { &mut corner.at.column };
             *line = there(*line).unwrap_or(first).min(limit - 1);
         }
-        for (n, (place, size)) in sizes.into_iter().enumerate() {
-            let (stays, mut from) = (s.pictures[n].stays, s.pictures[n].first);
-            if stays == Stays::Cells {
-                continue;
-            }
-            if stays == Stays::Place {
+        for (n, place, size) in sizes {
+            let mut from = s.pictures[n].first;
+            if s.pictures[n].stays == Stays::Place {
                 from = s.moved(&Corner::default(), place);
             }
             let last = s.moved(&from, size);
