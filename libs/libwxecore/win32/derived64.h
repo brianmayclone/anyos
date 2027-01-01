@@ -15,11 +15,13 @@ typedef struct {
     u32 extra;
 } Derived;
 static Derived derived_class(uintptr_t cls, int wide, uintptr_t module, u32 style) {
-    enum { TOOLTIPS = CONTROL_NAMES - 1 }; // the only control that is no child
+    enum { LABEL = 2, TOOLTIPS = CONTROL_NAMES - 1 }; // the only control that is no child
     Derived d = {.base = -1};
     if (control_index(cls, wide) < 0)
         d.base = wxe_derived_class(cls, wide, module, &d.name, &d.proc, &d.extra);
     if (!(style & 0x40000000) && d.base != TOOLTIPS) d.base = -1;
+    // A label that the program draws is a window of the program.
+    if (d.base == LABEL && (style & 31) == 13) d.base = -1; // SS_OWNERDRAW
     return d;
 }
 
@@ -30,6 +32,11 @@ uintptr_t wxe_control_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wid
     case 1: case 2: case 0x82: case 0x46: return 0;
     case 0x47: window_placed(h, l); return 0;
     }
+    enter();
+    const Window64 *b = h ? binding(h) : NULL;
+    const int own = b && b->proc; // no native control is behind it
+    leave();
+    if (own) return wide ? DefWindowProcW(h, m, w, l) : DefWindowProcA(h, m, w, l);
     return native_message(h, m, w, l, wide);
 }
 static uintptr_t control_w(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { return wxe_control_proc(h, m, w, l, 1); }

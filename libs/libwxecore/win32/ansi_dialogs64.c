@@ -27,7 +27,7 @@ typedef struct {
 _Static_assert(sizeof(OpenName) == 152 && offsetof(OpenName, file) == 48 && offsetof(OpenName, flags) == 96, "OPENFILENAME");
 DISPATCH_IMPORT int GetOpenFileNameW(OpenName *);
 DISPATCH_IMPORT int GetSaveFileNameW(OpenName *);
-enum { MULTIPLE = 0x200, OLD_SIZE = offsetof(OpenName, reserved) };
+enum { MULTIPLE = 0x200, ENABLE_HOOK = 0x20, OLD_SIZE = offsetof(OpenName, reserved) };
 
 static int fail(u32 error) {
     SetLastError(error);
@@ -59,7 +59,7 @@ static void give_back(OpenName *n, const OpenName *w) {
     // With several names, the first text is only the folder.
     if (n->flags & MULTIPLE && i + 1 < n->capacity && file[i + 1]) name = i + 1, dot = 0;
     n->index = w->index;
-    n->flags = w->flags;
+    n->flags = w->flags | (n->flags & ENABLE_HOOK);
     n->offset = (u16)name;
     n->extension_offset = (u16)dot;
     char *title = n->title;
@@ -76,6 +76,7 @@ static int choose(OpenName *n, int (*dialog)(OpenName *)) {
     u16 *filters = wide(n->filters, list_length(n->filters), &ok), *folder = wide(n->folder, -1, &ok);
     u16 *caption = wide(n->caption, -1, &ok), *extension = wide(n->extension, -1, &ok);
     u16 *file = malloc(n->capacity * sizeof *file);
+    w.flags &= ~(u32)ENABLE_HOOK; // the procedure expects the narrow form
     w.custom = w.title = NULL;
     w.custom_capacity = w.title_capacity = 0;
     w.filters = filters, w.folder = folder, w.caption = caption, w.extension = extension, w.file = file;

@@ -135,6 +135,7 @@ static int choose_file_a(u32 *n, int(__stdcall *choose)(void *)) {
     __builtin_memcpy(w, n, n[0]);
     u16 *file = malloc(capacity * sizeof(u16)), *filter = n[FILTER] ? wide_list(PTR(n[FILTER])) : NULL;
     int fits = 1, result = 0;
+    w[13] &= ~0x20u; // OFN_ENABLEHOOK: the procedure expects the narrow form
     w[CUSTOM] = w[CUSTOM + 1] = w[TITLE] = w[TITLE_CAPACITY] = 0;
     w[FILE] = U(file);
     w[FILTER] = U(filter);
@@ -151,7 +152,7 @@ static int choose_file_a(u32 *n, int(__stdcall *choose)(void *)) {
         if (n[13] & 0x200 && units < capacity) ++units;
         if (WideCharToMultiByte(0, 0, file, units, out, capacity, NULL, NULL)) {
             n[INDEX] = w[INDEX];
-            n[13] = w[13];
+            n[13] = w[13] | (n[13] & 0x20);
             u32 name = 0, dot = 0;
             for (u32 i = 0; out[i]; ++i) {
                 if (out[i] == '\\') name = i + 1, dot = 0;

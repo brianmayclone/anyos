@@ -104,9 +104,9 @@ typedef struct {
   Point window_org, viewport_org, window_ext, viewport_ext;
   int mode, graphics;
   World world;
-  Rect window_bounds, app_clip;
+  Rect window_bounds, app_clip, paint_area;
   ClipHole hole; // in the clip
-  int shaped, clipped;
+  int shaped, clipped, painting; // between BeginPaint and EndPaint
   int bk_mode, rop, stretch, screen, window, dirty;
   int fill_mode; // zero is ALTERNATE
   Color text, background, dc_brush, dc_pen;
@@ -420,6 +420,8 @@ static Rect dc_bounds(const Context *dc, Rect box) {
     box = restrict_bounds(box, dc->window_bounds);
   if (dc->clipped)
     box = restrict_bounds(box, dc->app_clip);
+  if (dc->painting)
+    box = restrict_bounds(box, dc->paint_area);
   return box;
 }
 #ifndef WXE_HOST_TEST
@@ -611,37 +613,7 @@ void wxe_dc_fit(Handle id) {
   if (context(id) && GetClientRect(id, &bounds)) resize_display_dc(id, bounds, 0);
 }
 #include "gdi_kept.h"
-EXPORT int SaveDC(Handle);
-EXPORT int RestoreDC(Handle, int);
-EXPORT int IntersectClipRect(Handle, int, int, int, int);
-uintptr_t SendMessageW(Handle, unsigned, uintptr_t, uintptr_t);
-int wxe_take_erase(Handle);
-EXPORT Handle BeginPaint(Handle window, Paint *ps) {
-  if (!ps || !window)
-    return 0;
-  *ps = (Paint){0};
-  Handle id = WxeGetSurface(window);
-  if (!id || !context(id) || !GetClientRect(window, &ps->rect))
-    return 0;
-  if (!resize_display_dc(id, ps->rect, 0))
-    return 0;
-  GetUpdateRect(window, &ps->rect, 0);
-  ValidateRect(window, NULL);
-#ifndef WXE_HOST_TEST
-  if (wxe_take_erase(window)) {
-    // Only the invalid area may lose its content.
-    int saved = SaveDC(id);
-    IntersectClipRect(id, ps->rect.left, ps->rect.top, ps->rect.right, ps->rect.bottom);
-    ps->erase = !SendMessageW(window, 0x14, id, 0);
-    RestoreDC(id, saved);
-  }
-#endif
-  return ps->dc = id;
-}
-EXPORT int EndPaint(Handle window, const Paint *ps) {
-  return ps && window && ps->dc && find_surface(ps->dc) && WxeGetSurface(window) == ps->dc &&
-         wxe_dc_present(ps->dc);
-}
+#include "gdi_paint.h"
 EXPORT int ReleaseDC(Handle window, Handle id) {
   unsigned i = id % DCS;
   if (id && contexts[i].id == id && display_thread[i]) {
@@ -1832,6 +1804,8 @@ EXPORT int RestoreDC(Handle id, int index) {
   frame->state.dirty = d->dirty;
   frame->state.window_bounds = d->window_bounds;
   frame->state.shaped = d->shaped;
+  frame->state.painting = d->painting;
+  frame->state.paint_area = d->paint_area;
   release_selection(d);
   *d = frame->state;
   HeapFree(GetProcessHeap(), 0, frame);
