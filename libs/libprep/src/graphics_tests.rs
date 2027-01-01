@@ -103,6 +103,16 @@ fn nothing_without_a_signature() {
     assert!(pick(&Memory::new(&[("a.inf", INF), ("a.sys", b"MZ")]), &CARD).is_none());
     assert!(pick(&Memory::new(&[("a.inf", INF), ("a.sys", b"MZ"), ("a.cat", b"0")]), &CARD).is_none());
 }
+/// Intel writes `"Intel(R) HD Graphics" "530"`.
+#[test]
+fn a_name_in_several_parts_is_stored_without_quotes() {
+    let text = String::from_utf8_lossy(INF).replace("\"Card\"=", "%Name%=") + "[Strings]\nName=\"HD Graphics\" \"530\"\n";
+    let inf = Inf::parse(text.as_bytes()).unwrap();
+    let fit = inf.find(&CARD.hardware()).unwrap();
+    assert!(fit.name.contains('"'));
+    let notes = libwindrivers::package::notes("a.inf", ["X", "1", "0"], &fit, &inf.setup(&fit).unwrap());
+    assert!(notes.contains("\nname=HD Graphics 530\n"), "{notes}");
+}
 
 /// A real package: `ANYOS_GRAPHICS=folder ANYOS_CARD=8086:1912 cargo test -- --ignored`
 struct Disk(PathBuf, Vec<(String, u64)>, Option<String>);

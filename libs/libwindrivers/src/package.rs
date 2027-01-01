@@ -32,7 +32,9 @@ pub fn device(id: [u16; 2]) -> String {
 pub fn notes(inf: &str, about: [&str; 3], fit: &Match, setup: &Setup) -> String {
     let plain = |s: &str| s.replace(['\r', '\n', '|'], " ");
     let [provider, version, date] = about;
-    let fields = [("inf", inf), ("name", &fit.name), ("provider", provider), ("version", version), ("date", date)];
+    // Some names are written in several parts, `"Name" "530"`.
+    let name = fit.name.replace('"', "");
+    let fields = [("inf", inf), ("name", &name), ("provider", provider), ("version", version), ("date", date)];
     let mut text = String::new();
     for (key, value) in fields {
         text.push_str(&format!("{key}={}\n", plain(value)));
