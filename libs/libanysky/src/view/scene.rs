@@ -141,7 +141,7 @@ pub struct Painter {
     plate_page: u32,
     icons: Vec<u8>,
     signs_page: u32,
-    clouds_page: u32,
+    clouds_page: Option<u32>,
     skin_page: Option<u32>,
     puffs_page: u32,
     shade_page: Option<u32>,
@@ -238,7 +238,7 @@ impl Painter {
             plate_page: gl.texture(None, plates::ATLAS, &plates::atlas(&mut letters, &icons), false),
             icons,
             signs_page: gl.texture(None, [signs; 2], &letters::signs(), true),
-            clouds_page: gl.texture(None, [skin::CLOUDS as i32; 2], &skin::clouds(), true),
+            clouds_page: None,
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
@@ -260,14 +260,25 @@ impl Painter {
         }
     }
 
+    /// The simple sky also uses the full cloud texture at the horizon.
+    fn cloud_page(&mut self, gl: &mut dyn Gl) -> u32 {
+        if let Some(page) = self.clouds_page {
+            if !self.simple || self.swift_clouds.is_some() {
+                return page;
+            }
+        }
+        let clouds = skin::clouds();
+        if self.simple {
+            let swift = skin::swift_clouds(&clouds);
+            self.swift_clouds = Some(gl.texture(None, [skin::SWIFT_CLOUDS as i32; 2], &swift, true));
+        }
+        *self.clouds_page.get_or_insert_with(|| gl.texture(None, [skin::CLOUDS as i32; 2], &clouds, true))
+    }
+
     /// Whatever was built since the last picture.
     fn refresh(&mut self, gl: &mut dyn Gl, world: &World) {
         if self.skin_page.is_none() && !self.simple {
             self.skin_page = Some(models::skins(gl));
-        }
-        if self.swift_clouds.is_none() && self.simple {
-            let page = skin::swift_clouds(&skin::clouds());
-            self.swift_clouds = Some(gl.texture(None, [skin::SWIFT_CLOUDS as i32; 2], &page, true));
         }
         let Some(part) = self.models.refresh(gl, world) else { return };
         let Some(shade) = &self.models.shade else { return };
@@ -288,6 +299,7 @@ impl Painter {
             self.front(gl,front);
             return;
         }
+        let clouds = self.cloud_page(gl);
         self.refresh(gl, world);
         self.models.begin();
         let by = Looker::new(cam, self.simple);
@@ -334,7 +346,7 @@ impl Painter {
             gl.set(program, "uNight", &[smooth(0.25, 0.8, night)]);
             gl.set(program, "uDim", &[1.0]);
             if !self.simple {
-                for (unit, name, page) in [(1, "uSkin", self.skin_page.unwrap_or(self.signs_page)), (2, "uCloud", self.clouds_page), (3, "uSigns", self.signs_page)] {
+                for (unit, name, page) in [(1, "uSkin", self.skin_page.unwrap_or(self.signs_page)), (2, "uCloud", clouds), (3, "uSigns", self.signs_page)] {
                     gl.bind(unit, page);
                     gl.set(program, name, &[unit as f32]);
                 }
@@ -537,9 +549,9 @@ impl Painter {
         // The sky behind all that, only where it can be seen.
         gl.state(Blend::Off, true, true, false);
         if !self.simple {
-            self.sky(gl, cam, [top, fog, sun_color], t, if signs { 1.0 } else { 0.0 });
+            self.sky(gl, cam, clouds, [top, fog, sun_color], t, if signs { 1.0 } else { 0.0 });
         } else if !signs {
-            self.haze(gl, cam, [top, fog], t);
+            self.haze(gl, cam, clouds, [top, fog], t);
         }
         gl.bind(0, if signs { self.signs_page } else { self.shade_page.unwrap_or(self.signs_page) });
 
@@ -639,7 +651,7 @@ impl Painter {
     }
 
     /// The sky with little work for each pixel.
-    fn haze(&mut self, gl: &mut dyn Gl, cam: &Camera, [top, fog]: [V3; 2], t: f32) {
+    fn haze(&mut self, gl: &mut dyn Gl, cam: &Camera, clouds: u32, [top, fog]: [V3; 2], t: f32) {
         const W: usize = 18;
         const H: usize = 14;
         let eye = cam.eye();
@@ -672,7 +684,7 @@ impl Painter {
                 }
             }
         }
-        for (v, program, page, name) in [(&v[0], self.swift_sky, self.swift_clouds, "uPicture"), (&v[1], self.haze, Some(self.clouds_page), "uCloud")] {
+        for (v, program, page, name) in [(&v[0], self.swift_sky, self.swift_clouds, "uPicture"), (&v[1], self.haze, Some(clouds), "uCloud")] {
             if let Some(page) = page.filter(|_| !v.is_empty()) {
                 let id = gl.mesh(self.back, v, true);
                 self.back = Some(id);
@@ -683,7 +695,7 @@ impl Painter {
         }
     }
 
-    fn sky(&mut self, gl: &mut dyn Gl, cam: &Camera, [top, fog, sun]: [V3; 3], t: f32, signal: f32) {
+    fn sky(&mut self, gl: &mut dyn Gl, cam: &Camera, clouds: u32, [top, fog, sun]: [V3; 3], t: f32, signal: f32) {
         let mut v = Vec::new();
         for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let r = cam.ray(x, y);
@@ -692,7 +704,7 @@ impl Painter {
         let id = gl.mesh(self.back, &v, true);
         self.back = Some(id);
         let p = self.sky;
-        gl.bind(0, self.clouds_page);
+        gl.bind(0, clouds);
         gl.set(p, "uCloud", &[0.0]);
         gl.set(p, "uTop", &top);
         gl.set(p, "uFog", &fog);

@@ -56,6 +56,12 @@ pub fn layers(u: f32, v: f32, cx: i32, cy: i32, count: u32, seed: u32) -> f32 {
     }
     sum / all
 }
+/// Position and identity of a scattered point in the repeating grid.
+fn cell_point(ix: i32, iy: i32, n: i32, wild: f32, seed: u32) -> ([f32; 2], u32) {
+    let h = hash2(ix.rem_euclid(n), iy.rem_euclid(n), seed);
+    let (px, py) = (0.5 + (unit(h) - 0.5) * wild, 0.5 + (unit(hash(h)) - 0.5) * wild);
+    ([ix as f32 + px, iy as f32 + py], h)
+}
 /// Distance to the nearest and second nearest of scattered points, and which.
 pub fn cells(u: f32, v: f32, n: i32, wild: f32, seed: u32) -> (f32, f32, u32) {
     let (x, y) = (u * n as f32, v * n as f32);
@@ -63,9 +69,8 @@ pub fn cells(u: f32, v: f32, n: i32, wild: f32, seed: u32) -> (f32, f32, u32) {
     let (mut one, mut two, mut who) = (9.0f32, 9.0f32, 0);
     for a in -1..=1 {
         for b in -1..=1 {
-            let h = hash2((ix + a).rem_euclid(n), (iy + b).rem_euclid(n), seed);
-            let (px, py) = (0.5 + (unit(h) - 0.5) * wild, 0.5 + (unit(hash(h)) - 0.5) * wild);
-            let (dx, dy) = ((ix + a) as f32 + px - x, (iy + b) as f32 + py - y);
+            let ([px, py], h) = cell_point(ix + a, iy + b, n, wild, seed);
+            let (dx, dy) = (px - x, py - y);
             let d = dx * dx + dy * dy;
             if d < one {
                 (two, one, who) = (one, d, h);
@@ -310,16 +315,39 @@ pub fn swift_clouds(from: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Adjacent cloud texels usually sample the same nine scattered points.
+fn cloud_distance(n: i32, seed: u32) -> impl FnMut(f32, f32) -> f32 {
+    let mut cell = None;
+    let mut points = [[0.0; 2]; 9];
+    move |u, v| {
+        let (x, y) = (u * n as f32, v * n as f32);
+        let here = [floor(x) as i32, floor(y) as i32];
+        if cell != Some(here) {
+            cell = Some(here);
+            points = core::array::from_fn(|i| {
+                cell_point(here[0] + i as i32 / 3 - 1, here[1] + i as i32 % 3 - 1, n, 1.0, seed).0
+            });
+        }
+        let best = points.iter().fold(9.0f32, |best, &[px, py]| {
+            let (dx, dy) = (px - x, py - y);
+            best.min(dx * dx + dy * dy)
+        });
+        sqrt(best)
+    }
+}
+
 pub const CLOUDS: usize = 512;
 /// Red: heaps like cauliflower, green: soft veils. Both repeat.
 pub fn clouds() -> Vec<u8> {
+    let [mut large, mut medium, mut small, mut fine] = [(5, 330), (11, 331), (24, 332), (50, 333)]
+        .map(|(n, seed)| cloud_distance(n, seed));
     let mut out = Vec::with_capacity(CLOUDS * CLOUDS * 4);
     for y in 0..CLOUDS {
         for x in 0..CLOUDS {
             let (u, v) = (x as f32 / CLOUDS as f32, y as f32 / CLOUDS as f32);
             let veil = layers(u, v, 5, 5, 6, 300);
             let (a, b) = (u + (layers(u, v, 6, 6, 3, 310) - 0.5) * 0.10, v + (layers(u, v, 6, 6, 3, 320) - 0.5) * 0.10);
-            let heap = 1.0 - (cells(a, b, 5, 1.0, 330).0 * 0.52 + cells(a, b, 11, 1.0, 331).0 * 0.27 + cells(a, b, 24, 1.0, 332).0 * 0.14 + cells(a, b, 50, 1.0, 333).0 * 0.07);
+            let heap = 1.0 - (large(a, b) * 0.52 + medium(a, b) * 0.27 + small(a, b) * 0.14 + fine(a, b) * 0.07);
             let heap = heap * 0.62 + veil * 0.38;
             out.extend_from_slice(&[(smooth(0.25, 0.85, heap) * 255.0) as u8, (smooth(0.2, 0.8, veil) * 255.0) as u8, 0, 255]);
         }

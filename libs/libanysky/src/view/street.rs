@@ -192,9 +192,14 @@ impl Grid {
         }
         Ok(())
     }
+    /// Check the steps in order: the first obstacle decides how to react.
+    fn free_way(&self, m: &Mover, path: &Path, from: usize, to: usize) -> Result<(), u16> {
+        (from..=to).try_for_each(|i| self.free(m, path.cells(i)))
+    }
     /// Give `m` exactly the cells from its place to `m.upto`.
     fn hold(&mut self, m: &mut Mover) {
-        let mut cells = Vec::with_capacity(m.held.len() + 8);
+        self.release(m);
+        let cells = &mut m.held;
         if let Some(path) = &m.path {
             for i in (m.way / GAP) as usize..=m.upto {
                 cells.extend_from_slice(path.cells(i));
@@ -202,14 +207,12 @@ impl Grid {
         }
         cells.sort_unstable();
         cells.dedup();
-        self.release(m);
-        for &c in &cells {
+        for &c in cells.iter() {
             match m.who {
                 Who::Walker(..) => self.feet[c as usize] += 1,
                 _ => self.cars[c as usize] = m.id,
             }
         }
-        m.held = cells;
     }
     fn release(&mut self, m: &mut Mover) {
         for c in m.held.drain(..) {
@@ -253,14 +256,14 @@ impl Grid {
     }
 }
 
-/// The next step where one may wait, and the cells of all up to there.
-fn stretch(path: &Path, from: usize) -> (usize, Vec<u16>) {
+/// The next step where one may wait.
+fn stretch(path: &Path, from: usize) -> usize {
     let last = if path.round { usize::MAX } else { path.len() - 1 };
     let mut to = from.min(last);
     while !path.waits(to) && to < last && to - from < MOST {
         to += 1;
     }
-    (to, (from..=to).flat_map(|i| path.cells(i).iter().copied()).collect())
+    to
 }
 
 /// Where cart `c` waits, clear of the next one.
@@ -292,12 +295,14 @@ impl Mover {
 
     /// Start on `path` at this step, if there is room.
     fn enter(&mut self, grid: &mut Grid, path: Rc<Path>, at: usize) -> bool {
-        let (to, cells) = stretch(&path, at);
+        let mut to = stretch(&path, at);
         // It may stand between two steps.
-        let (to, cells) = if to == at { let (t, more) = stretch(&path, at + 1); (t, [cells, more].concat()) } else { (to, cells) };
-        let to = match grid.free(self, &cells) {
+        if to == at {
+            to = stretch(&path, at + 1);
+        }
+        let to = match grid.free_way(self, &path, at, to) {
             Ok(()) => to,
-            Err(WORKS) if at + 1 < path.len() && grid.free(self, path.cells(at)).is_ok() && grid.free(self, path.cells(at + 1)).is_ok() => at + 1,
+            Err(WORKS) if at + 1 < path.len() && grid.free_way(self, &path, at, at + 1).is_ok() => at + 1,
             _ => return false,
         };
         (self.path, self.way, self.upto, self.out, self.speed, self.wait) = (Some(path), at as f32 * GAP, to, true, 0.0, 0.0);
@@ -408,14 +413,14 @@ impl Mover {
         let last = if path.round { usize::MAX } else { path.len() - 1 };
         let (mut blocked, mut behind) = (false, false);
         while (self.upto as f32) * GAP < want && self.upto < last {
-            let (mut to, mut cells) = stretch(&path, self.upto + 1);
+            let from = self.upto + 1;
+            let mut to = stretch(&path, from);
             // The bypass may be nothing but junctions. Reserve up to the
             // unloading bay first so the next driver can still turn.
             if !grid.closed.is_empty() && self.errand.is_some() && self.upto < path.stop && to > path.stop {
                 to = path.stop;
-                cells = (self.upto + 1..=to).flat_map(|i| path.cells(i).iter().copied()).collect();
             }
-            match grid.free(self, &cells) {
+            match grid.free_way(self, &path, from, to) {
                 Ok(()) => {
                     self.upto = to;
                     grid.hold(self);
@@ -428,8 +433,7 @@ impl Mover {
                         let from = (self.way / GAP) as usize + 2;
                         let found = [50, 60].into_iter().find_map(|n| {
                             let new = path.around(world, from, n, self.body)?;
-                            let cells: Vec<u16> = (from - 2..=from + n).flat_map(|i| new.cells(i).iter().copied()).collect();
-                            grid.free(self, &cells).ok().map(|()| (new, from + n))
+                            grid.free_way(self, &new, from - 2, from + n).ok().map(|()| (new, from + n))
                         });
                         if let Some((new, to)) = found {
                             path = Rc::new(new);
@@ -451,7 +455,9 @@ impl Mover {
                     // may have to leave through here.
                     let patience = if walks { 2.5 } else { 1.0 };
                     if self.wait > patience && fract((self.wait - patience) / 8.0) < 0.85 {
-                        grid.claim(self.name(), &cells);
+                        for i in from..=to {
+                            grid.claim(self.name(), path.cells(i));
+                        }
                     }
                     break;
                 }
