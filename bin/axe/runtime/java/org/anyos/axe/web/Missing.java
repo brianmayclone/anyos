@@ -423,7 +423,13 @@ public final class Missing {
                 case "setWebChromeClient": chrome = (WebChromeClient) args[0]; break;
                 case "getWebChromeClient": return chrome;
 
-                case "loadUrl": load((String) args[0], "GET", !"about:blank".equals(args[0])); break;
+                case "loadUrl": {
+                    String address = (String) args[0];
+                    String data = Text.dataUrl(address);
+                    if (data == null) load(address, "GET", !"about:blank".equals(address));
+                    else show(data, address, "text/html");
+                    break;
+                }
                 case "postUrl": load((String) args[0], "POST", true); break;
                 case "loadData": {
                     String data = (String) args[0], address = "data:" + (args[1] == null ? "text/html" : args[1]);

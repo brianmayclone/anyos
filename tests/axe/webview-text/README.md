@@ -10,3 +10,9 @@ Install the APK with `axe install-local` as a normal user and wait for
 `WEBTEXT_DONE PASS` and, from a second process of the app,
 `WEBTEXT_SECOND PASS`. Before this change every view showed the notice of
 [webview-missing](../webview-missing).
+
+For `loadUrl`, the test replaces a green page with a blue HTML data URL.
+Check for `WEBTEXT_OK local data URL`. The app sees the original address
+including the fragment in both `getUrl()` and `onPageFinished`. The renderer
+receives only the decoded document. Host cases in `webview-host/Texts.java`
+also exercise Base64, unsupported media types and the size limits.
