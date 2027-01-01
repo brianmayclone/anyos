@@ -111,6 +111,7 @@ pub struct GameState {
     /// Its pages as a picture, made when they are first seen.
     pub paper: core::cell::RefCell<crate::ui::tome::Paper>,
     pub caverns: crate::caverns::Caverns,
+    pub treesnow: crate::treesnow::Treesnow,
     /// Fades from one after a blow.
     pub struck: f32,
     /// Until the next click of the reel.
@@ -256,6 +257,7 @@ impl GameState {
             reader: Default::default(),
             paper: Default::default(),
             caverns: Default::default(),
+            treesnow: Default::default(),
             struck: 0.0,
             rattle: 0.0,
             hit_at: 0,

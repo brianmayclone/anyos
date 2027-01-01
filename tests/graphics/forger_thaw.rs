@@ -283,3 +283,22 @@ fn materials_meet_in_smooth_lines_without_a_card() {
     let one = shown(&w, textures::face_block_id(block::GRAVEL, textures::Face::Top)).0;
     assert!((0.2..0.9).contains(&one), "{one}");
 }
+
+#[test]
+fn snow_slides_off_trees_and_nothing_else() {
+    let w = meadow(&oak());
+    // The top of the crown carries it, its lowest leaves drip.
+    assert_eq!(w.laden(7, 7), Some(Y + 7));
+    assert_eq!(w.drips(7, 7), Some(Y + 5));
+    // Nothing on the meadow beside it.
+    assert_eq!((w.laden(2, 2), w.drips(2, 2)), (None, None));
+    // The whole crown feels a blow at the trunk.
+    let crown = w.shaken([8, Y + 2, 8]);
+    assert_eq!(crown.len(), 25, "{crown:?}");
+    // A roof over the tree keeps the snow away, and a beam is no tree.
+    let roof = (0..16 * 16).map(|i| ([i % 16, Y + 12, i / 16], block::WOOD_PLANKS));
+    let covered = meadow(&oak().into_iter().chain(roof).collect::<Vec<_>>());
+    assert!(covered.laden(7, 7).is_none() && covered.shaken([8, Y + 2, 8]).is_empty());
+    let beams = meadow(&(1..=5).map(|k| ([8, Y + k, 8], block::WOOD_LOG)).collect::<Vec<_>>());
+    assert!(beams.shaken([8, Y + 2, 8]).is_empty() && w.shaken([7, Y + 2, 7]).is_empty());
+}

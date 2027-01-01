@@ -57,6 +57,7 @@ mod surface;
 #[allow(dead_code)] // The tool that paints them uses more of it.
 mod textures;
 mod terminal;
+mod treesnow;
 mod reader;
 mod tome;
 mod theatre;

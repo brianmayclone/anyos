@@ -20,6 +20,8 @@ pub mod flood;
 pub mod ice;
 #[path = "world/lay.rs"]
 mod lay;
+#[path = "world/load.rs"]
+mod load;
 #[path = "world/rain.rs"]
 pub mod rain;
 #[path = "world/sea.rs"]
