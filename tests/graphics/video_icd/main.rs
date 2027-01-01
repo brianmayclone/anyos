@@ -241,8 +241,13 @@ unsafe fn run(
                 ));
             }
             if let Input::Hevc(order, planes) = clip.kind {
-                submit::hevc::run(clip, order, planes, false, None)?;
-                submit::hevc::run(clip, order, planes, true, None)?;
+                submit::hevc::run(clip, order, planes, 0, None)?;
+                submit::hevc::run(clip, order, planes, 1, None)?;
+                submit::hevc::run(clip, order, planes, 2, None)?;
+                print(&format!(
+                    "ICD model {} replay frames=18 feedback=continuous decoded=0\n",
+                    clip.name
+                ));
                 print(&format!(
                     "ICD model {} CRA frames=5 skipped=3 eos=drained decoded=0\n",
                     clip.name

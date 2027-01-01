@@ -245,8 +245,15 @@ static int video_d3d11(const char *args)
       return 1;
    }
    size_t length = (size_t)(space - args);
-   unsigned seek = length > 5 && !strncmp(space - 5, "-seek", 5);
-   unsigned selector = anyos_video_select(args, length - (seek ? 5 : 0));
+   unsigned seek = 0;
+   if (length > 5 && !strncmp(space - 5, "-seek", 5)) {
+      seek = 1;
+      length -= 5;
+   } else if (length > 7 && !strncmp(space - 7, "-replay", 7)) {
+      seek = 2;
+      length -= 7;
+   }
+   unsigned selector = anyos_video_select(args, length);
    return anyos_d3d11_idr(selector, strtoul(id, NULL, 16), strtoul(id + 5, NULL, 16), seek);
 }
 

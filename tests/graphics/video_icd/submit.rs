@@ -209,15 +209,13 @@ fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32) -> Result
 pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek: u32) -> i32 {
     let selected = selector.checked_sub(1).and_then(|i| CLIPS.get(i as usize));
     let Some(clip) =
-        selected.filter(|c| seek == 0 || (seek == 1 && matches!(c.kind, Input::Hevc(..))))
+        selected.filter(|c| seek == 0 || (seek <= 2 && matches!(c.kind, Input::Hevc(..))))
     else {
         print("D3D11 invalid fixture\nD3D11 FAIL decoded=0\n");
         return 1;
     };
     let result = match clip.kind {
-        Input::Hevc(order, planes) => {
-            hevc::run(clip, order, planes, seek == 1, Some((vendor, device)))
-        }
+        Input::Hevc(order, planes) => hevc::run(clip, order, planes, seek, Some((vendor, device))),
         Input::AvcChain(reference) => test_chain(clip, reference, vendor, device),
         Input::Idr { .. } => test(clip, vendor, device),
     };
@@ -225,23 +223,20 @@ pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek:
         print(&format!("D3D11 error={}\nD3D11 FAIL decoded=0\n", reason));
         return 1;
     }
-    if seek == 1 {
+    if matches!(clip.kind, Input::Hevc(..)) {
+        let (suffix, frames) = match seek {
+            1 => ("-seek", hevc::TAIL),
+            2 => ("-replay", hevc::FRAMES + hevc::TAIL),
+            _ => ("", hevc::FRAMES),
+        };
         print(&format!(
-            "D3D11 PROOF {}-seek {:04x}:{:04x} frames={} matched={} decoded=1\n",
+            "D3D11 PROOF {}{} {:04x}:{:04x} frames={} matched={} decoded=1\n",
             clip.name,
+            suffix,
             vendor,
             device,
-            hevc::TAIL,
-            hevc::TAIL * hevc::FRAME_SAMPLES
-        ));
-    } else if matches!(clip.kind, Input::Hevc(..)) {
-        print(&format!(
-            "D3D11 PROOF {} {:04x}:{:04x} frames={} matched={} decoded=1\n",
-            clip.name,
-            vendor,
-            device,
-            hevc::FRAMES,
-            hevc::SAMPLES
+            frames,
+            frames * hevc::FRAME_SAMPLES
         ));
     } else if matches!(clip.kind, Input::AvcChain(_)) {
         print(&format!(

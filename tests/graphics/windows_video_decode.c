@@ -112,6 +112,7 @@ int anyos_d3d11_test(U profile,U vendor,U device,const Payload *input,U count,
     U frames=1;
     if (count!=buffers) {
         if (!profile) frames=AVC_FRAMES;
+        else if (count==HEVC_RESTART_FRAMES*HEVC_BUFFERS) frames=HEVC_RESTART_FRAMES;
         else frames=count==HEVC_CRA_FRAMES*HEVC_BUFFERS ? HEVC_CRA_FRAMES : HEVC_FRAMES;
     }
     U frame_size=(frames==1 ? 17766u : NV12_FRAME)*(profile==2 ? 2u : 1u);

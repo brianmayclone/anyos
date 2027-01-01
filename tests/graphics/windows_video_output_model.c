@@ -273,26 +273,28 @@ static int hevc_payload_model(void) {
 // Feed the layer validator packed picture descriptors only. A compact
 // reference-set index of zero can point at any previously written layer.
 static int hevc_reference_model(void) {
-    static unsigned char pictures[13][232];
-    static Payload input[13*3];
+    static unsigned char pictures[18][232];
+    static Payload input[18*HEVC_BUFFERS];
     static const unsigned char layer[13]={0,3,1,2,0,2,3,1,2,3,0,1,3};
     U count=0;
-    for (U i=0;i<13;i++) {
+    for (U i=0;i<18;i++) {
+        U index=i<13 ? i : i-5; // Replay POCs 8..12 after the continuous clip.
         unsigned char *p=pictures[i];
-        p[6]=layer[i];
+        p[6]=layer[index];
         p[7]=3;
-        p[30]=i ? 0 : 7;
-        p[120]=(unsigned char)i;
+        p[30]=i==0 ? 7 : i==13 ? 5 : 0;
+        p[120]=(unsigned char)index;
+        p[228]=(unsigned char)(i+1);
         for (U j=124;j<139;j++) p[j]=0xff;
         for (U j=200;j<224;j++) p[j]=0xff;
-        if (i) {
-            p[124]=layer[i-1];
-            p[140]=(unsigned char)(i-1);
+        if (i && i!=13) {
+            p[124]=layer[index-1];
+            p[140]=(unsigned char)(index-1);
             p[200]=0;
         }
-        input[3*i].type=0;
-        input[3*i].size=232;
-        input[3*i].data=p;
+        input[HEVC_BUFFERS*i].type=0;
+        input[HEVC_BUFFERS*i].size=232;
+        input[HEVC_BUFFERS*i].data=p;
     }
     if (!hevc_layers(input,13,&count) || count!=4) return 0;
     if (hevc_layers(input,5,&count) || hevc_layers(input,12,&count) ||
@@ -302,27 +304,46 @@ static int hevc_reference_model(void) {
         hevc_layers(input,6,&count)) return 0;
     pictures[0][30]=7;
 
-    // Seek to POC 8. The previous POC 7 must not be visible in a new run,
-    // even if its surface and POC matched in the continuous sequence.
-    const Payload *seek=input+8*HEVC_BUFFERS;
-    unsigned char *cra=pictures[8];
+    if (!hevc_layers(input,18,&count) || count!=4) return 0;
+    unsigned char *cra=pictures[13];
+    // Layer 3 really holds POC 12 immediately before the seek. Even an
+    // inactive entry for this exact picture must fail at the CRA boundary.
+    cra[124]=layer[12];
+    cra[140]=12;
+    if (hevc_layers(input,18,&count)) return 0;
+    cra[200]=0;
+    if (hevc_layers(input,18,&count)) return 0;
+    cra[124]=cra[200]=0xff;
+    cra[140]=0;
+
+    // Change the whole suffix so the only count mismatch is at the seek.
+    for (U i=13;i<18;i++) pictures[i][7]=4;
+    if (hevc_layers(input,18,&count)) return 0;
+    for (U i=13;i<18;i++) pictures[i][7]=3;
+    cra[30]=7;
+    if (hevc_layers(input,18,&count)) return 0;
     cra[30]=5;
+    pictures[17][231]=1;
+    if (hevc_layers(input,18,&count)) return 0;
+    pictures[17][231]=0;
+    for (U i=13;i<18;i++) pictures[i][228]=(unsigned char)(i-12);
+    if (hevc_layers(input,18,&count)) return 0;
+
+    // Feedback 1..5 is valid only for a standalone CRA run.
+    const Payload *seek=input+13*HEVC_BUFFERS;
+    if (!hevc_layers(seek,5,&count) || count!=4) return 0;
+    cra[124]=layer[7];
+    cra[140]=7;
     if (hevc_layers(seek,5,&count)) return 0;
-    cra[200]=0xff;
-    if (hevc_layers(seek,5,&count)) return 0; // inactive but stale
     cra[124]=0xff;
     cra[140]=0;
-    if (!hevc_layers(seek,5,&count) || count!=4) return 0;
     cra[208]=0;
-    if (hevc_layers(seek,5,&count)) return 0; // no reference for this set
+    if (hevc_layers(seek,5,&count)) return 0;
     cra[208]=0xff;
     cra[30]=7;
     if (hevc_layers(seek,5,&count)) return 0;
     cra[30]=0;
     if (hevc_layers(seek,5,&count)) return 0;
-    cra[124]=layer[7];
-    cra[140]=7;
-    cra[200]=0;
 
     // Keep POC 0 inactive in the second picture, then use it from index 1.
     pictures[1][200]=0xff;

@@ -6,7 +6,7 @@
 DLL void Sleep(U);
 enum {
     AVC_FRAMES=19, AVC_BUFFERS=4, HEVC_FRAMES=13, HEVC_CRA_FRAMES=5,
-    HEVC_BUFFERS=3, NV12_FRAME=128*96*3/2
+    HEVC_RESTART_FRAMES=HEVC_FRAMES+HEVC_CRA_FRAMES, HEVC_BUFFERS=3, NV12_FRAME=128*96*3/2
 };
 typedef struct {
     U profile,vendor,device;
@@ -26,14 +26,19 @@ static U read_le32(const unsigned char *p) {
 // retained for a later frame need not appear in either active set.
 static int hevc_layers(const Payload *input,U frames,U *layers) {
     U count=0,available=0,poc[MAX_VIDEO_LAYERS];
-    if (!input || !layers || (frames!=HEVC_FRAMES && frames!=HEVC_CRA_FRAMES)) return 0;
+    if (!input || !layers || (frames!=HEVC_FRAMES && frames!=HEVC_CRA_FRAMES &&
+        frames!=HEVC_RESTART_FRAMES)) return 0;
     for (U i=0;i<frames;i++,input+=HEVC_BUFFERS) {
         const unsigned char *p=input->data;
         if (input->type || !p || input->size!=232) return 0;
-        if (!i) {
-            // Both starts have an empty DPB. CRA lacks the IDR flag.
-            if (p[30]!=(frames==HEVC_CRA_FRAMES ? 5 : 7)) return 0;
-            count=1u+p[7];
+        if (frames==HEVC_RESTART_FRAMES && read_le32(p+228)!=i+1) return 0;
+        if (!i) count=1u+p[7];
+        if (!i || i==HEVC_FRAMES) {
+            // Restart with an empty logical DPB but keep the decoder, its
+            // surface array and feedback numbering for both segments.
+            int cra=frames==HEVC_CRA_FRAMES || i==HEVC_FRAMES;
+            if (p[30]!=(cra ? 5 : 7)) return 0;
+            available=0;
         }
         if (count>MAX_VIDEO_LAYERS || count!=1u+p[7] || p[6]>=count) return 0;
         U next=1u<<p[6];

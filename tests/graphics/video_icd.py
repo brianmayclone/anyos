@@ -289,13 +289,16 @@ def check_guest(guest, output, exe):
         check(marker.encode() in model, f"Missing HEVC sequence transfer for {name}")
         seek = f"ICD model {name} CRA frames=5 skipped=3 eos=drained decoded=0"
         check(seek.encode() in model, f"Missing CRA and end-of-stream check for {name}")
-    for name in ("avc", "hevc", "main10", "avcp", "og8", "og10", "og8-seek", "og10-seek"):
+        replay = f"ICD model {name} replay frames=18 feedback=continuous decoded=0"
+        check(replay.encode() in model, f"Missing HEVC in-session restart for {name}")
+    for name in ("avc", "hevc", "main10", "avcp", "og8", "og10", "og8-seek", "og10-seek",
+                 "og8-replay", "og10-replay"):
         negative = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
         (output / f"d3d11-{name}.log").write_bytes(negative)
         check(b"D3D11 FAIL decoded=0" in negative and b"decoded=1" not in negative
               and b"VIDEO11 no unique hardware adapter" in negative,
               f"D3D11 {name} did not reject standard VGA")
-    for name in ("og8x", "avcp-seek", "og10-seek-seek"):
+    for name in ("og8x", "avcp-seek", "og10-seek-seek", "avc-replay", "og8-seek-replay"):
         wrong = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
         check(b"D3D11 invalid fixture" in wrong and b"VIDEO11" not in wrong,
               f"D3D11 accepted invalid selector {name}")

@@ -697,8 +697,19 @@ FFmpeg-Referenzen wie im vollständigen Lauf. Am letzten Paket ergänzt
 die Diagnose EOS und EOB. Der Parser muss alle verzögerten Bilder freigeben
 und ein weiteres Paket ablehnen. Die Endmarken gelangen nicht in die
 DXVA-Slice-Daten. Erfolg erfordert Rückgabewert 0 und
-`frames=5 matched=92160 decoded=1`. Ein Sprung in einer bereits laufenden
-D3D11-Sitzung bleibt separat zu prüfen.
+`frames=5 matched=92160 decoded=1`.
+
+Für den Rücksprung in derselben D3D11-Sitzung dienen
+`/video-d3d11 og8-replay 10de:2b85` und `/video-d3d11 og10-replay 10de:2b85`.
+Der Decoder und die Textur bleiben nach den ersten 13 Bildern bestehen.
+Die nächsten fünf Bilder beginnen wieder am CRA mit leerer Referenzliste.
+Die Feedbacknummern laufen von 1 bis 18 weiter. Beim zweiten Durchlauf
+wählt die Diagnose für jedes Bild eine freie Ebene, auf der noch keine
+identische Referenzkopie liegt. Sie passt die Ebenennummern der folgenden
+Referenzen entsprechend an. Erfolg erfordert Rückgabewert 0 und
+`frames=18 matched=331776 decoded=1`. Das Modell prüft die vorbereiteten
+Aufträge und lehnt alte Referenzen und zurückgesetzte Feedbacknummern ab.
+Nur der Kartenlauf kann die tatsächliche Wiederverwendung des Decoders belegen.
 
 Der Einzelbildvergleich liest die 128 × 96 große Textur über eine Staging-Textur
 zurück. Er vergleicht alle 17 766 sichtbaren Y-, U- und V-Werte im
