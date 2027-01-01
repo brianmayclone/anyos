@@ -196,6 +196,22 @@ by anyOS behind that interface.
 | [Graphics interface of anyOS](../graphics-api.md) with Mesa's Venus, for all cards | Works in virtual machines that share a card of the host, tried with a GeForce RTX 5090. Real cards are planned there. |
 | Lavapipe on the processor, if there is nothing else | Works in MXE, also [used by AXE](../axe/graphics.md) |
 
+MXE tries the devices reported by Venus in order. It skips CPU devices and
+releases each unsuitable device before trying the next one. If none works,
+MXE releases the Vulkan instance and tries local Lavapipe.
+The first successful choice lasts for the process. Set `MXE_METAL=trace` to
+print the selected driver and Vulkan device name once.
+
+For the Windows graphics service test, pass `--macos DIR` to
+`tests/compat/windows_graphics_service.py`. Put `metal` (built from
+`tests/mxe/metal.m`), `test.metallib` and the matching `mxe-host` in DIR.
+On older images, use `--kernel` and `--wxe` to supply a matching kernel and
+WXE with `WxeGraphicsWorker` in the overlay. With `--as-card` the test
+requires a new service worker and a Venus device.
+Without it the test expects local rendering. Both runs compare the device
+reported by Metal with the host trace and check rendered pixels and compute
+results. The model runs on the CPU and cannot establish hardware support.
+
 - Compiled shaders (`.metallib`) hold LLVM bitcode. The LLVM in `mxe-host` reads
   it, and a translator of MXE writes SPIR-V for Vulkan.
 - Programs may also bring shaders as text. Metal is a kind of C++, so Clang reads

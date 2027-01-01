@@ -35,6 +35,22 @@ def workers(guest):
     return guest.log.read_bytes().count(b"wxe spawn: '/System/bin/graphics-service.exe'")
 
 
+def check_metal(output, as_card):
+    """Match the Vulkan entry in the host to the Metal device used by the program."""
+    devices = re.findall(rb'MXE Metal: (Venus|local) device "([^"\r\n]+)"', output)
+    check(len(devices) == 1, "Metal: expected one device report from mxe-host (MXE_METAL=trace)")
+    route, name = devices[0]
+    check(name in output.splitlines(), "Metal: program did not report the same device")
+    if as_card:
+        check(route == b"Venus" and b"Venus" in name, "Metal: expected the card through Venus")
+    else:
+        check(route == b"local", "Metal: expected local fallback without a card")
+    # metal.m checks both rendered pixels and the results of compute kernels.
+    result = re.search(rb"(?m)^(\d+) checks, 0 failures\r?$", output)
+    check(result and int(result[1]) >= 156, "Metal: incomplete test or failures")
+    print("PASS Metal", route.decode(), name.decode(errors="replace"), result[1].decode(), "checks")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("disk", "service", "driver", "output"):
@@ -45,8 +61,8 @@ def main():
                         help="tests/graphics/windows_d3d11_card.c, for 64 or 32 bits")
     parser.add_argument("--windows", type=Path, metavar="PROGRAM",
                         help="tests/graphics/vulkan_probe/build-windows.sh: uses the driver itself, without the service")
-    parser.add_argument("--macos", type=Path, metavar="DIR", help="with --as-card and an image with MXE: folder with the "
-                        "program tests/mxe/metal.m and test.metallib of tests/mxe/metal/library.py, and with an "
+    parser.add_argument("--macos", type=Path, metavar="DIR", help="with --as-card test Venus, otherwise local fallback. "
+                        "DIR contains metal, test.metallib and a trace-enabled (MXE_METAL=trace) "
                         "mxe-host for an image built without ANYOS_MXE_OPENGL")
     parser.add_argument("--android", type=Path, metavar="APK", help="on an image with AXE, defaults to a processor driver: "
                         "tests/graphics/vulkan_probe/build-android.sh")
@@ -139,13 +155,14 @@ def main():
                 guest.command("wxe run /system/bin/graphics-service.exe /work 0 c:/anyos-test/driver.json", expected_status=1)
             drawn = [(p.stem, guest.command(f"wxe run /system/bin/d3d{i}.exe", expected_status=0)) for i, p in enumerate(args.direct3d)]
             if args.macos:
-                before = workers(guest)
-                guest.enter("export MXE_METAL=1")
+                if args.as_card:
+                    before = workers(guest)
+                guest.enter("export MXE_METAL=trace")
                 output = guest.command(f"mxe run {MACOS}/metal {MACOS}/test.metallib", 180, expected_status=0)
                 (args.output / "macos.log").write_bytes(output)
-                check(re.search(rb"[1-9]\d* checks, 0 failures", output), "Metal: not all checks passed")
-                check(workers(guest) > before, "Metal: not through the service")
-                print("PASS Metal of a macOS program")
+                if args.as_card:
+                    check(workers(guest) > before, "Metal: no worker of the Windows graphics service")
+                check_metal(output, args.as_card is not None)
             if args.android:
                 # The first start unpacks Android. Orbit itself draws with the processor.
                 axe_guest.play(guest, socket)
