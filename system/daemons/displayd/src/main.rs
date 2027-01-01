@@ -8,6 +8,7 @@
 #![no_main]
 
 mod density;
+mod keys;
 mod protocol;
 mod schema;
 
