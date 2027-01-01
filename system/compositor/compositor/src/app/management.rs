@@ -228,6 +228,7 @@ pub(crate) fn management_loop(
             last_display_poll_ms = now_ms;
             let mut remap = false;
             let mut primary_scale = None;
+            let (mut hotplug, mut mode) = (false, false);
             loop {
                 match anyos_std::display::poll_event() {
                     DisplayEvent::None => break,
@@ -238,10 +239,22 @@ pub(crate) fn management_loop(
                         primary_scale = Some(scale);
                         remap |= changed;
                     }
-                    DisplayEvent::HotplugChanged | DisplayEvent::PreferredModeChanged { .. } => {
+                    DisplayEvent::HotplugChanged => {
                         remap = true;
+                        hotplug = true;
+                    }
+                    DisplayEvent::PreferredModeChanged { .. } => {
+                        remap = true;
+                        mode = true;
                     }
                 }
+            }
+            // Only this loop reads the kernel's events, so it tells the
+            // owner of the layout. Neither call waits for an answer.
+            if hotplug {
+                libdisplay_client::notify_hotplug();
+            } else if mode {
+                libdisplay_client::notify_mode_change();
             }
             if remap || primary_scale.is_some() {
                 acquire_lock();
