@@ -114,6 +114,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - More 32-bit programs built with MinGW start, such as MPlayer. (#3101)
 - Programs that import `DwmEnableComposition` by its number start, such as Outcast 1.1 after its start window. (#3059)
 - 32-bit programs can ask for a crash report without being ended. (#3055)
+- A 64-bit Windows program that brings its own `dbghelp.dll` gets that one, and it writes crash reports with names and the list of calls. x64dbg starts with its own. (#3113)
 
 ### Devices
 

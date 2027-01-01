@@ -985,3 +985,4 @@ CreateDirectoryExW=forward:wxegdi.dll!CreateDirectoryExW
 ReadFileScatter=forward:wxegdi.dll!ReadFileScatter
 WriteFileGather=forward:wxegdi.dll!WriteFileGather
 GetBinaryTypeA=forward:wxegdi.dll!GetBinaryTypeA
+__chkstk=forward:wxegdi.dll!__chkstk
