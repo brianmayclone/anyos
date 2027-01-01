@@ -957,7 +957,7 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 <a id="driver-gpu-nvidia-gb202"></a>
 ### NVIDIA GeForce RTX 5090 firmware checks
 
-Inventory and optional firmware preparation. Host shader and queue tests do not establish native anyOS acceleration. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Inventory and optional firmware preparation. Host shader and queue tests do not establish native anyOS acceleration. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. NVIDIA's unmodified Windows driver 621.47 started on this card in a VM (#3105). No work, no picture and no restart yet. It never starts by itself.
 
 - **Models** `GeForce RTX 5090`, `GB202`
 - **Device IDs** `10DE:2B85`
