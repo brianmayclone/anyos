@@ -13,6 +13,49 @@ below. Record the build, account role, package ID, source, version and full
 digest. Keep the system prompt and final Store state in separate screenshots.
 Do not include account details or credentials in reports.
 
+## First Windows menu sync in a new account (#3104)
+
+Use a fresh private overlay with the offline Windows runtime and a personal
+account that has never launched a Windows program. Place synthetic executables
+under `Tools` on drive C and local shortcuts targeting them under
+`ProgramData/Microsoft/Windows/Start Menu/Programs`. Use a text product
+version, a numeric product version and an executable without version data.
+
+1. Run `wxe apps` as the account's first WXE command. Check exit status 0
+   and the saved list in the account's `AppData/Local/anyOS/start-menu`.
+2. Read each new launcher's `Info.conf`. Compare the first two versions
+   with the executable metadata and check for an empty third version.
+3. Repeat the command. Require exit status 0 again, the same version
+   fields and no duplicate launchers.
+
+Check the exit status of each sync independently of the metadata reader.
+The first command can publish all shortcuts yet fail to save the list.
+
+### Check the visible version in Settings
+
+In a fresh snapshot, point the first test shortcut at the 64-bit PuTTY 0.85
+executable. Verify the file against the [publisher's SHA-256 list](https://the.earth.li/~sgtatham/putty/0.85/sha256sums)
+before staging it. Keep the executable outside the repository. No program
+launch is needed. Use the other two shortcuts as controls.
+
+After the sync, open Settings and search for Apps. Compare the three rows
+with their respective `Info.conf` files. PuTTY supplies the text
+`Release 0.85` and a numeric product version of 0.85. The list should show
+`v0.85`, the numeric control should show its own version, and the entry
+without version data should have neither a placeholder nor a lone `v`.
+
+### Refresh existing shortcuts (#3078)
+
+In the same account, create three shortcuts to programs with product version
+1.0 in the personal Windows start menu. Publish them with `wxe apps`. Keep the
+shortcuts in place and replace only their targets with the three files above.
+Run `wxe apps` twice, checking exit status and metadata after **each** run.
+The two known versions must change on the first run and stay the same on the
+second. The third launcher loses its stale version. A legacy 1.0 without a
+`version_source` is hidden in Settings. A real 1.0 from the executable
+remains visible. Compare all fields other than `version` and
+`version_source` byte for byte.
+
 ## External removal of a Windows shortcut (#3078)
 
 In a disposable guest with a Windows application installed, open its

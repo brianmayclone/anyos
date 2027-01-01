@@ -217,7 +217,9 @@ fn build_app_row(panel: &ui::View, app: &AppInfo, rows: &rows::Rows) {
     name_lbl.set_margin(0, 6, 0, 0);
     info.add(&name_lbl);
 
-    let sub_text = if app.category.is_empty() {
+    let sub_text = if app.version.is_empty() {
+        String::from(i18n::t(&app.category))
+    } else if app.category.is_empty() {
         format!("v{}", app.version)
     } else {
         format!("v{} — {}", app.version, i18n::t(&app.category))
@@ -266,7 +268,9 @@ fn open_details_window(
 
     build_detail_row(&info_card, i18n::t("Name"), name, true);
     build_detail_row(&info_card, i18n::t("ID"), app_id, false);
-    build_detail_row(&info_card, i18n::t("Version"), version, false);
+    if !version.is_empty() {
+        build_detail_row(&info_card, i18n::t("Version"), version, false);
+    }
     if !category.is_empty() {
         build_detail_row(&info_card, i18n::t("Category"), i18n::t(category), false);
     }
@@ -439,7 +443,7 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
 
     let mut name = String::new();
     let mut id = String::new();
-    let mut version = String::from("1.0");
+    let mut version = String::new();
     let mut category = String::new();
     let mut capabilities = String::new();
     let mut icon = String::new();
@@ -483,11 +487,12 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
         icon_path
     };
 
+    let entry_only = ownership::windows_launcher(&id, conf_str);
     Some(AppInfo {
-        entry_only: ownership::windows_launcher(&id, conf_str),
+        entry_only,
         name,
         id,
-        version,
+        version: ownership::launcher_version(entry_only, conf_str, version),
         category,
         capabilities,
         icon_path: resolved_icon,

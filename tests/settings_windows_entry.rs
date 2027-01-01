@@ -10,6 +10,8 @@ mod hashmap {
 mod json;
 #[path = "../system/compositor/settings/src/page_apps/ownership.rs"]
 mod ownership;
+#[path = "../libs/libwxecore/src/start_menu/version.rs"]
+mod version;
 
 use ownership::{owning_package, windows_launcher};
 
@@ -74,4 +76,21 @@ fn a_new_owner_cannot_turn_a_menu_confirmation_into_package_removal() {
     assert_eq!(confirmed_owner(true, None), Ok(None));
     assert_eq!(confirmed_owner(false, Some("app".into())), Ok(Some("app".into())));
     assert_eq!(confirmed_owner(false, None), Ok(None));
+}
+
+#[test]
+fn legacy_windows_version_is_not_a_product_version() {
+    use ownership::launcher_version;
+    assert_eq!(launcher_version(true, "", "1.0".into()), "");
+    assert_eq!(launcher_version(true, "version_source=ProductVersion\r\n", "1.0".into()), "1.0");
+    assert_eq!(launcher_version(false, "", "1.0".into()), "1.0");
+    assert_eq!(launcher_version(true, "", "0.85".into()), "0.85");
+}
+
+#[test]
+fn refresh_marks_an_actual_one_point_zero_for_settings() {
+    let info = format!("id={}\nexec=Launch\nversion=1.0\nwxe_link={LINK}\n", version::launcher_id(LINK));
+    let refreshed = version::revised(&info, LINK, "1.0").unwrap();
+    assert_eq!(ownership::launcher_version(true, &info, "1.0".into()), "");
+    assert_eq!(ownership::launcher_version(true, &refreshed, "1.0".into()), "1.0");
 }

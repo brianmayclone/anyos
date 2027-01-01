@@ -124,6 +124,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - VLC for 64-bit Windows no longer cuts off the bottom of letters in menus and settings (#3083).
 - The setup of Everything no longer stands still for a minute, and services that report a combined type are seen as running. (#3141)
 - Installer pages show all choices inside a group box. (#3142)
+- Settings shows the product version of new Windows shortcuts when the program supplies one. Run `wxe apps` to update existing shortcuts. The command also works before the first Windows program starts in a new account. (#3078, #3104)
+
 - The 64-bit setups of Notepad++, VLC and others suggest and use `C:\Program Files` instead of `C:\Program Files (x86)`. (#3082)
 - A Windows program that asks a window of another program gets its early answer at once instead of waiting until the window has finished its work. (#2815)
 - SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field places the cursor there, and Enter in both fields searches or opens the page (#3022).

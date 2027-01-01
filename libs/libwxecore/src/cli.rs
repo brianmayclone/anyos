@@ -206,7 +206,9 @@ pub fn run_cli(raw: &str) {
             process::exit(code.map_or(1, reported));
         }
         Some("apps") => {
-            if !crate::start_menu::sync(&config, true) {
+            // The first sync already needs the account's AppData folders
+            // to remember which shortcuts were published.
+            if !crate::profile::ensure(&config) || !crate::start_menu::sync(&config, true) {
                 process::exit(1);
             }
         }

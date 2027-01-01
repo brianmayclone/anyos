@@ -301,6 +301,14 @@ with the shortcut. `wxe apps` does the same on request. Shortcuts to documents
 and web pages, and those in `Startup`, are left out. A `.lnk` file also opens
 from the Finder.
 
+Settings reads the product version from the launcher. WXE takes it from the
+target executable when it creates a launcher. New entries without a usable
+product version show no version. Run `wxe apps` to refresh your existing launchers
+after an upgrade. A readable replacement without a version clears the old
+number. A missing or unreadable target leaves the launcher alone.
+Settings hides the old 1.0 placeholder. A genuine 1.0 carries
+`version_source=ProductVersion` and remains visible.
+
 Shortcuts on the Windows desktop appear the same way on the desktop of the
 signed-in user. One that the user deletes there stays away until `wxe apps`.
 
