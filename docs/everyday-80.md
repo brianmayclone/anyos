@@ -250,6 +250,14 @@ nach dem vierten und achten Sendebefehl. Die Probe vergleicht den in
 Notepad gespeicherten Text nach dem Abschalten. Die gleichzeitigen
 Arbeiten in Finder und Store fehlen in diesem Versuch.
 
+Am 1. Januar 2027 lief dieselbe Probe mit `--copy-load` auf derselben
+Basis und Firefox-Version. Ein separates Shellskript kopierte im Gast
+wiederholt 1 MiB mit `cp`. Zwischen Beginn und Ende der Tasteneingabe
+enthielt das serielle Protokoll jeweils fünf, fünf und sechs vollständige
+Kopiervorgänge mit Exit 0. Die gespeicherten drei Adressen und die letzte
+Dateikopie stimmten bytegenau. Der Vergleich mit Finder und Store unter
+Installationslast sowie die Eingabe über eine physische Tastatur bleiben offen.
+
 Beim parallelen Schreiben dauerte es vom Start des Activity Monitor bis
 zum ersten Fenster rund 31 Sekunden. Im Gast wurden 4,3 von 5,9 GiB RAM
 belegt. Die IO-Wartezeit des Hosts war gleichzeitig hoch. Aus diesem

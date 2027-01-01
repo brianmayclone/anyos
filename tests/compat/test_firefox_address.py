@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
-from firefox_address import ADDRESS, Keyboard, verify
+from firefox_address import ADDRESS, Keyboard, verify, verify_overlap
 
 
 class FirefoxAddress(TestCase):
@@ -48,3 +48,46 @@ class FirefoxAddress(TestCase):
                 verify(document.replace(ADDRESS.encode(), bad, 1))
         with self.assertRaises(RuntimeError):
             verify(document.rsplit(b"\n", 1)[0])
+
+
+class CopyOverlap(TestCase):
+    start = b"spawn: '/System/bin/cp' -> T42 (flat, 1 pages)\n"
+    end = b"lxe exit: tid=42 parent=123 code=0 waiter=123\n"
+
+    def trace(self, middle):
+        pair = self.start + self.end
+        log = b"boot\n"
+        windows = {}
+        for case, data in (("fixed", pair.replace(b"42", b"41")),
+                           ("weighted", middle),
+                           ("frames", pair.replace(b"42", b"44"))):
+            windows[case] = (len(log), len(log) + len(data))
+            log += data + b"pause\n"
+        return log, windows
+
+    def test_completed_copies_per_window(self):
+        pair = self.start + self.end
+        log, windows = self.trace(pair + pair.replace(b"42", b"43"))
+        self.assertEqual(verify_overlap(log, windows, b"123"),
+                         {"fixed": 1, "weighted": 2, "frames": 1})
+
+    def test_requires_matching_successful_child(self):
+        pair = self.start + self.end
+        for bad in (b"no copies\n", self.start, self.end, self.end + self.start,
+                    pair + self.end, pair.replace(b"/cp'", b"/cp2'"),
+                    pair.replace(b"parent=123", b"parent=1234"),
+                    pair.replace(b"tid=42", b"tid=420"), pair.replace(b"code=0", b"code=1")):
+            log, windows = self.trace(bad)
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                verify_overlap(log, windows, b"123")
+
+    def test_both_events_must_be_inside_the_window(self):
+        log, windows = self.trace(self.start + self.end)
+        begin, end = windows["weighted"]
+        split = begin + len(self.start)
+        for bounds in ((begin, split), (split, end)):
+            with self.subTest(bounds=bounds), self.assertRaises(RuntimeError):
+                verify_overlap(log, dict(windows, weighted=bounds), b"123")
+        del windows["weighted"]
+        with self.assertRaises(RuntimeError):
+            verify_overlap(log, windows, b"123")

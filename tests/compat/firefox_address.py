@@ -7,6 +7,8 @@ boot installs Debian Firefox from the network. The second runs offline.
 Review the startup, address and saved frames for focus. Prefix images
 sample the display after HMP dispatch, before all keys necessarily render.
 Each JSON event records key, host monotonic start and HMP duration in ns.
+With --copy-load, also require a complete native cp during each key stream.
+This is a bounded I/O control for the Finder and Store workload.
 """
 import json
 import re
@@ -23,6 +25,33 @@ from run import Guest, check
 ADDRESS = "https://calibre-ebook.com/download_osx"
 RESULT = "/Users/brian/Documents/addresses.txt"
 CASES = ("fixed", "weighted", "frames")
+SOURCE = "/System/bin/address-input.bin"
+TARGET = "/Users/brian/Documents/address-copy.bin"
+SCRIPT = "/System/bin/address-load.sh"
+
+
+def verify_overlap(log, windows, parent):
+    """Count complete cp lifetimes inside the serial offsets of each key stream."""
+    check(set(windows) == set(CASES), "missing typing interval")
+    counts = {}
+    previous = 0
+    for case in CASES:
+        start, end = windows[case]
+        check(previous <= start < end <= len(log), f"invalid interval for {case}")
+        previous = end
+        launches = re.compile(rb"spawn: '/System/bin/cp' -> T(\d+) ").finditer(log, start, end)
+        count = 0
+        for launch in launches:
+            exits = list(re.finditer(rb"lxe exit: tid=" + launch[1] + rb" parent=(\d+) code=(-?\d+) ", log))
+            check(len(exits) == 1, f"ambiguous cp exit for {case}")
+            result = exits[0]
+            check(result.start() >= launch.end() and result.groups() == (parent, b"0"),
+                  f"unexpected cp result for {case}")
+            if result.end() <= end:
+                count += 1
+        check(count, f"no complete copy during {case}")
+        counts[case] = count
+    return counts
 
 
 class Keyboard:
@@ -46,7 +75,7 @@ class Keyboard:
         time.sleep(.07 * (1 + key.count("-") if self.case == "weighted" else 1))
 
 
-def exercise(guest, mouse):
+def exercise(guest, mouse, copy_load):
     def keys(*names):
         for name in names:
             guest.key(name)
@@ -62,6 +91,12 @@ def exercise(guest, mouse):
     guest.screenshot("startup")
     keys("esc")
     guest.open_terminal()
+    windows = {}
+    if copy_load:
+        guest.enter("sh " + SCRIPT + " &")
+        shell = rb"spawn: '/System/bin/sh' -> T(\d+) "
+        parent = re.search(shell, guest.wait(shell, 30))[1]
+        guest.wait(rb"spawn: '/System/bin/cp' -> T\d+ ", 30)
     guest.enter("/Applications/Notepad.app/Notepad " + RESULT)
     spawn = rb"spawn: '/Applications/Notepad\.app/Notepad' -> T(\d+) "
     tid = re.search(spawn, guest.wait(spawn, 30))[1]
@@ -76,7 +111,9 @@ def exercise(guest, mouse):
     for case in CASES:
         keys("ctrl-l", "backspace")
         keyboard = Keyboard(guest, case)
+        start = guest.log.stat().st_size
         keyboard.text(ADDRESS)
+        windows[case] = (start, guest.log.stat().st_size)
         guest.log.with_name(case + ".json").write_text(json.dumps(keyboard.events))
         time.sleep(4)
         guest.screenshot(case)
@@ -86,6 +123,15 @@ def exercise(guest, mouse):
         # A missing copy must not look like the preceding successful copy.
         if case != CASES[-1]:
             keys("ctrl-a", "ctrl-c", "alt-tab")
+    if copy_load:
+        # The load shell may have exited while the last document was saved.
+        done = rb"lxe exit: tid=" + parent + rb" parent=\d+ code=(-?\d+) "
+        guest.wait(done, 180)
+        log = guest.log.read_bytes()
+        check(re.findall(done, log) == [b"0"], "copy script failed")
+        guest.log.with_name("copy-windows.json").write_text(json.dumps(
+            {"parent": int(parent), "windows": windows}))
+        print("Copies during typing", verify_overlap(log, windows, parent))
     guest.open_terminal()
     guest.command("sync", expected_status=0)
 
@@ -99,7 +145,15 @@ def verify(data):
 def install(args, disk):
     base = (ROOT / "current").resolve(strict=True)
     print(json.loads((base / "manifest.json").read_text())["commit"])
-    overlay(base, disk, [])
+    files = []
+    if args.copy_load:
+        source = args.output / "input.bin"
+        source.write_bytes(bytes(range(256)) * 4096)
+        script = args.output / "load.sh"
+        script.write_text((f"/System/bin/cp {SOURCE} {TARGET} || exit 1\n"
+                           "/System/bin/sleep 0.5\n") * 150)
+        files = [(source, SOURCE), (script, SCRIPT)]
+    overlay(base, disk, files)
     with boot(args, disk, install=True, cpus=3) as guest:
         guest.command("lxe apt install -y firefox-esr", timeout=1200, expected_status=0)
         guest.command("lxe ldconfig", timeout=120, expected_status=0)
@@ -112,13 +166,16 @@ def install(args, disk):
 
 
 def main():
-    args = parser().parse_args()
+    cli = parser()
+    cli.add_argument("--copy-load", action="store_true", help="copy 1 MiB repeatedly while typing")
+    args = cli.parse_args()
     args.output = args.output.resolve()
     check(SCREEN == (1024, 768), "requires the default desktop")
     args.output.mkdir(parents=True)
     disk = args.output / "linux.qcow2"
     install(args, disk)
-    check(entry_types(disk, [RESULT])[RESULT] is None, "output file already exists")
+    outputs = [RESULT, TARGET] if args.copy_load else [RESULT]
+    check(all(kind is None for kind in entry_types(disk, outputs).values()), "output file already exists")
     args.persistent_overlay = True
     args.adjust_qemu = lambda cmd: cmd + ["-device", "qemu-xhci", "-device", "usb-tablet"]
     ready = Guest.wait_login_ready
@@ -137,10 +194,12 @@ def main():
         qmp = work + "/qmp"
         with boot(args, disk, fresh=False, standard_user=True, cpus=3, qmp=qmp) as guest:
             with pointer(guest, qmp) as mouse:
-                exercise(guest, mouse)
-    data = read(disk, [RESULT])[RESULT]
+                exercise(guest, mouse, args.copy_load)
+    data = read(disk, outputs)
     disk.unlink()
-    verify(data)
+    if args.copy_load:
+        check(data.get(TARGET) == (args.output / "input.bin").read_bytes(), "copy mismatch")
+    verify(data[RESULT])
 
 
 if __name__ == "__main__":
