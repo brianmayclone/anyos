@@ -66,6 +66,9 @@ def run(args, work):
     for name in ("og8", "og10"):
         marker = f"VIDEO GOP {name} continuous=0 seek=3 eos=3 decoded=0".encode("ascii")
         check(marker in inventory, f"Missing open GOP output check for {name}")
+        order = f"VIDEO order {name} continuous=13 seek=5 eos=10 decoded=0".encode("ascii")
+        check(any(line.endswith(order) for line in inventory.splitlines()),
+              f"Missing open GOP presentation order check for {name}")
     for name in ("wpp8", "wpp10"):
         marker = f"VIDEO WPP {name} 320x256 slices=1 parsed decoded=0".encode("ascii")
         check(any(line.endswith(marker) for line in inventory.splitlines()),

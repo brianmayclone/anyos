@@ -237,7 +237,7 @@ def open_gop(work):
             "-show_entries", "packet=pos,size,pts,dts", "-of", "json", clip,
         ]))["packets"]
         gop = bytearray()
-        cra_pts = last_dts = None
+        cra_pts = cra_index = last_dts = None
         suppressed = 0
         with clip.open("rb") as source:
             for index, packet in enumerate(packets):
@@ -256,7 +256,7 @@ def open_gop(work):
                 if kind == 21:
                     if cra_pts is not None:
                         break
-                    cra_pts = pts
+                    cra_pts, cra_index = pts, index
                 # Use timestamps as an independent oracle for random access.
                 skip = cra_pts is not None and pts < cra_pts
                 if skip != (kind in (8, 9)):
@@ -269,8 +269,23 @@ def open_gop(work):
                 raise ValueError(f"Missing second CRA in {clip.name}")
         if not suppressed:
             raise ValueError(f"Missing RASL after CRA in {clip.name}")
-        print(f"{name} open GOP packets={index} suppressed={suppressed}", flush=True)
-        for suffix, payload in (("cfg", cfg), ("gop", gop)):
+        # Match decoded frames to packets by file position, independently
+        # of the PTS-based suppression check. Ignore the second CRA onward.
+        frames = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-threads", "1", "-select_streams", "v:0",
+            "-show_frames", "-show_entries", "frame=pkt_pos", "-of", "json", clip,
+        ]))["frames"]
+        positions = {int(p["pos"]): i for i, p in enumerate(packets[:index])}
+        order = bytes(positions[pos] for frame in frames
+                      if (pos := int(frame["pkt_pos"])) in positions)
+        if (index != 13 or sorted(order) != list(range(index))
+                or order == bytes(range(index))):
+            raise ValueError(f"Expected 13 reordered frames in {clip.name}, got {list(order)}")
+        seek = index - order.index(cra_index)
+        if seek != index - cra_index - suppressed or seek != 5 or index - suppressed != 10:
+            raise ValueError(f"Unexpected CRA presentation order in {clip.name}")
+        print(f"{name} open GOP packets={index} suppressed={suppressed} seek={seek}", flush=True)
+        for suffix, payload in (("cfg", cfg), ("gop", gop), ("order", order)):
             path = work / f"{name}.{suffix}"
             path.write_bytes(payload)
             files.append((path, "/System/bin/" + path.name))

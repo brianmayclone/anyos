@@ -283,14 +283,27 @@ zum Abbruch.
 Nach einem Sprung oder Sequenzende beginnt ein CRA-Bild eine neue Folge.
 Die zugehörigen RASL-Bilder markiert die Bibliothek mit `suppress_rasl`.
 Bei einem CRA innerhalb der laufenden Folge entfällt diese Einschränkung.
-Nach dem Stromende ist ein Neustart mit `reset` erforderlich. Der Gasttest
-vergleicht diese Entscheidung für Main und Main10 mit den Zeitstempeln
+Nach dem Stromende (Typ 37) muss der Aufrufer bei aneinandergereihten
+Dateien vor dem nächsten Anfang selbst `reset` aufrufen. Ändert sich
+die Konfiguration, muss er die Objekte neu erstellen. Der Gasttest
+vergleicht das Auslassen der RASL-Bilder für beide Profile mit den Zeitstempeln
 von `ffprobe`. Bei beiden Profilen enthielt die Probe je 13 Pakete.
 Im durchgehenden Lauf markierte der Gast kein Bild zum Auslassen.
 Nach dem Sprung und nach einem eingefügten Sequenzende markierte er
 jeweils dieselben drei RASL-Bilder. Der Test wertete die Paketköpfe aus.
-Referenzverwaltung, Sortierung und tatsächliche Ausgabe
-mehrerer GPU-Bilder fehlen weiterhin.
+
+`HevcOrder` berechnet für Bilder mit einem Slice und einer zeitlichen
+Ebene den vorzeichenbehafteten Picture Order Count aus dem Slice-Kopf.
+Die Bibliothek sortiert die Paketnummern mit der im SPS angegebenen
+Obergrenze für verzögerte Bilder. Beim Springen verwirft `reset` die
+zurückgehaltenen Nummern. Am Dateiende gibt `finish` die restlichen
+Nummern auch ohne Endmarkierung aus. Der Gast vergleicht die Reihenfolge
+mit den von `ffprobe -show_frames` ermittelten Dateipositionen.
+Bei Main und Main10 stimmten jeweils alle 13 Paketnummern im durchgehenden
+Lauf, die fünf ab dem Sprungziel und die zehn bei eingefügtem Sequenzende
+mit der Referenz überein.
+Die Referenzverwaltung und die tatsächliche Ausgabe mehrerer GPU-Bilder
+fehlen weiterhin.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge

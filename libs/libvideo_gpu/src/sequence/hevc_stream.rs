@@ -25,6 +25,8 @@ pub struct HevcAccessUnit {
     pub pps_id: u32,
     /// Suppress this picture at output even if its own output flag is set.
     pub suppress_rasl: bool,
+    pub(super) starts_sequence: bool,
+    pub(super) profile: Profile,
 }
 
 impl HevcStream {
@@ -114,6 +116,8 @@ impl HevcStream {
             nal_type: kind,
             pps_id,
             suppress_rasl,
+            starts_sequence: kind >= 16 && matches!(next, State::Leading { no_rasl: true, .. }),
+            profile: self.profile,
         })
     }
 }

@@ -8,7 +8,7 @@ use libvideo_gpu::{
     config::Config,
     packet::Packet,
     readback::{Error, Layout},
-    sequence::{AvcParameters, HevcParameters, HevcStream, Sequence},
+    sequence::{AvcParameters, HevcOrder, HevcParameters, HevcStream, Sequence},
     Adapter, Profile,
 };
 
@@ -58,6 +58,20 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     if config.profile != profile || config.length_size != 4 {
         return Err("unexpected HEVC configuration");
     }
+    let reference =
+        fs::read_to_vec(&format!("/System/bin/{name}.order")).map_err(|_| "missing frame order")?;
+    let first = data.get(2..6).ok_or("missing first sample length")?;
+    let len = u32::from_le_bytes(first.try_into().unwrap()) as usize;
+    let first = data[6..].get(..len).ok_or("missing first sample")?;
+    let params = config.idr(first, 96)?.hevc_parameters()?;
+    let mut full_order = HevcOrder::new(&params);
+    let mut seek_order = HevcOrder::new(&params);
+    let mut eos_order = HevcOrder::new(&params);
+    let mut full_tags = Vec::new();
+    let mut seek_tags = Vec::new();
+    let mut eos_tags = Vec::new();
+    let mut cra = None;
+    let mut tag = 0u64;
     let mut continuous = HevcStream::new(&config)?;
     let mut seek = HevcStream::new(&config)?;
     let mut boundary = HevcStream::new(&config)?;
@@ -75,6 +89,9 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         }
         if *kind == 21 {
             seek.reset();
+            seek_order.reset();
+            seek_tags.clear();
+            cra = Some(tag);
         }
         let after_seek = seek.push(sample, 96)?;
         let after_eos = if tail.first() == Some(&21) {
@@ -90,9 +107,33 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         {
             return Err("random access differs from presentation order");
         }
+        full_order.push(&picture, tag, |t| full_tags.push(t))?;
+        seek_order.push(&after_seek, tag, |t| seek_tags.push(t))?;
+        eos_order.push(&after_eos, tag, |t| eos_tags.push(t))?;
+        tag += 1;
         suppressed += usize::from(after_seek.suppress_rasl);
         input = tail;
     }
+    full_order.finish(|t| full_tags.push(t));
+    seek_order.finish(|t| seek_tags.push(t));
+    eos_order.finish(|t| eos_tags.push(t));
+    let cra = cra.ok_or("missing CRA")?;
+    let order = reference.iter().copied().map(u64::from);
+    let suffix = order.clone().skip_while(|&t| t != cra);
+    let joined = order.clone().filter(|&t| t < cra).chain(suffix.clone());
+    if !full_tags.iter().copied().eq(order)
+        || !seek_tags.iter().copied().eq(suffix)
+        || !eos_tags.iter().copied().eq(joined)
+    {
+        return Err("HEVC order differs from ffprobe");
+    }
+    println!(
+        "VIDEO order {} continuous={} seek={} eos={} decoded=0",
+        name,
+        full_tags.len(),
+        seek_tags.len(),
+        eos_tags.len()
+    );
     if suppressed == 0 {
         return Err("missing HEVC leading pictures");
     }
