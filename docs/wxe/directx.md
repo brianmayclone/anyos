@@ -273,6 +273,9 @@ python3 tests/drivers/nt/card.py ... --vulkan probe64.exe --service graphics-ser
     --file build/proof/proof-d3d11.exe=/System/bin/proof-d3d11.exe --run "wxe run /system/bin/proof-d3d11.exe 5 2"
 ```
 
+A third number lets the scene turn for that many seconds after the test, to be watched on
+a screen. Godot fills the whole screen for it (`-- SECONDS HOLD DRIVER SHOW`).
+
 With `--expect VENDOR:DEVICE` the test fails if another card has drawn. Direct3D 12 chooses
 its card on its own, so that program reads the notes of vkd3d about it. That case, a card
 that DXGI names and vkd3d does not find, has not occurred in a test yet. Godot begins to count
