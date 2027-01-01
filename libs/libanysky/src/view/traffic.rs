@@ -42,13 +42,13 @@ impl Painter {
                         s.within(place, |s| vehicles::cart(s, load, m.roll));
                         below.below(at, turn, [0.95, 0.5], 0.65);
                     }
-                    if signs {
+                    if signs && !self.hide_green {
                         if let Some(good) = load {
                             for k in 0..4 {
                                 signals.sign(face, [at[0], at[1] + 0.53 + k as f32 * 0.26, at[2]], 0.28, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.22]);
                             }
                         }
-                    } else if !self.simple {
+                    } else if !signs && !self.simple {
                         let pipe = point(&place, if large { [0.50 * TRUCK, 0.70 * TRUCK, 0.0] } else { [0.27, 0.48, 0.0] });
                         smoke.puffs(face, pipe, t * 1.7 + f32::from(c) * 0.4 + f32::from(d), large, 0.3, light);
                     }
@@ -70,9 +70,9 @@ impl Painter {
                         let pose = Pose { deed: Deed::Sit(1.0), time: t, ..Pose::STILL };
                         s.within(mul(&place, &mul(&moved(at), &sized([0.78; 3]))), |s| actors::act(s, level, h.look, &pose));
                     }
-                    if signs {
+                    if signs && !self.hide_green {
                         signals.sign(face, [at[0], at[1] + 1.03, at[2]], 0.3, 88, [0.45, 1.0, 0.6, 1.0]);
-                    } else {
+                    } else if !signs {
                         below.below(at, turn, [1.5, 0.6], 0.7);
                         if !self.simple {
                             smoke.puffs(face, point(&place, [0.52, 0.74, 0.0]), t * 1.6, true, 0.35, light);
@@ -107,8 +107,8 @@ impl Painter {
                         lamps.push(point(&place, flame(tall)));
                     }
                     s.within(place, |s| actors::act(s, house.level, h, &pose));
-                    if signs {
-                        let need = house.mood < crate::rules::mood::LIFT;
+                    let need = house.mood < crate::rules::mood::LIFT;
+                    if signs && (need || !self.hide_green) {
                         signals.sign(face, [at[0], at[1] + 0.56, at[2]], 0.2, h, if need { [1.0, 0.62, 0.12, 1.0] } else { [0.6, 1.0, 0.7, 0.9] });
                     }
                 }
@@ -132,11 +132,11 @@ impl Painter {
                     Craft::Tram => (1.5, &loco::SMALL_VENTS),
                     _ => (1.1, &[]),
                 };
-                if signs {
+                if signs && !self.hide_green {
                     for (k, good) in p.good.iter().flat_map(|g| (0..3).map(move |k| (k, *g))) {
                         signals.sign(face, [p.at[0], p.at[1] + 0.7 + k as f32 * 0.28, p.at[2]], 0.30, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.28]);
                     }
-                } else if !self.simple {
+                } else if !signs && !self.simple {
                     below.below(point(&m, [0.0, 0.02, 0.0]), p.turn, [long, 0.62], 0.7);
                     for (v, dark, k) in vents {
                         smoke.puffs(face, point(&m, scale(*v, rail::SIZE)), t * if train.stands { 1.0 } else { 2.2 } + v[0], *dark, k * 0.8, light);

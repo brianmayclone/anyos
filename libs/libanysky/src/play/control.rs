@@ -96,6 +96,7 @@ impl Session {
             Act::Close => self.close_window(),
             Act::Speed(n) => self.speed = n,
             Act::View => self.signal = !self.signal,
+            Act::HideGreen => self.hide_green = !self.hide_green,
             Act::Do(command) => {
                 if let Command::SellShip { ship } = command {
                     self.ship = self.ship.filter(|n| *n != ship);

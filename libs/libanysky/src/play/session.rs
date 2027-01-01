@@ -68,6 +68,8 @@ pub struct Session {
     pub sought: Option<Lack>,
     pub speed: u32,
     pub signal: bool,
+    /// Keep the filter when leaving and returning to the signal view.
+    pub hide_green: bool,
     /// Without the plates in front, for pictures.
     pub bare: bool,
     /// 1 is the works, 0 the signal view; in between one fades into the other.
@@ -186,7 +188,7 @@ impl Session {
         cam.size = size;
         Session {
             bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, naming_paper: false, filter: 0, row_at: 0, chosen: None, sought: None,
-            speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
+            speed: 1, signal: false, hide_green: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, spelled: 0, tongue: Tongue::German,
             press: Press::default(), page: 0, plan_at: [0.0; 2], slides: false, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
@@ -757,6 +759,7 @@ impl Session {
         self.spots = spots;
         let shown = self.title && self.window.is_none() && !self.bare;
         self.painter.sign_at = super::panels::sign_place(self.cam.size, self.scale).filter(|_| shown).map(|a| (a, self.clock));
+        self.painter.hide_green = !self.title && self.hide_green;
         self.painter.draw(gl, &self.world, &self.cam, dt * speed, 1.0 - self.fade, self.chosen, &marked, ghost.as_ref(), &plates);
     }
 }

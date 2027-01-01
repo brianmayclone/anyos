@@ -59,7 +59,7 @@ impl Painter {
             }
         }
         // Without a graphics card the veil in front has to do.
-        if !v.clouds || self.simple {
+        if !v.clouds || self.simple || (signs && self.hide_green) {
             return;
         }
         let across = normalize(cross(v.dir, if v.dir[1].abs() > 0.5 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }));

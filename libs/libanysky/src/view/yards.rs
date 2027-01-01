@@ -103,7 +103,7 @@ impl Painter {
                         s.dot = dot;
                         // Their front is towards +z.
                         s.within(mul(&moved(p), &turned(1, turn + PI / 2.0)), |s| works::synth(s, t * 6.0 + k as f32));
-                        if signs {
+                        if signs && !self.hide_green {
                             signals.sign(face, [p[0], p[1] + 0.56, p[2]], 0.2, k * 77, [0.3, 1.0, 0.5, 0.9]);
                         }
                     }

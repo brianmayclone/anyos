@@ -153,6 +153,8 @@ pub struct Painter {
     pub shown: Vec<(Craft, V3, f32, f32)>,
     /// The ship the camera follows to another isle.
     pub passage: Option<super::voyage::Passage>,
+    /// In signal view, keep only dim outlines for things running normally.
+    pub hide_green: bool,
     wet: f32,
     /// Time each machine has been running, for its wheels.
     phases: Vec<f32>,
@@ -224,6 +226,7 @@ impl Painter {
         let icons = plates::icons();
         let signs = letters::SIGN_PAGE as i32;
         Painter {
+            hide_green: false,
             solid: gl.program(WORKS_VS, WORKS_FS, SOLID),
             plain: gl.program(PLAIN_VS, PLAIN_FS, SOLID),
             swift: gl.program(SWIFT_VS, SWIFT_FS, SOLID),
@@ -312,6 +315,7 @@ impl Painter {
             }
         }
         let signs = signal > 0.5;
+        let filtered = signs && self.hide_green;
         let view = cam.view();
         let eye = cam.eye();
 
@@ -362,7 +366,7 @@ impl Painter {
         gl.set(program, "uTurn", &[1.0, 0.0]);
         gl.set(program, "uRise", &[0.0]);
         const CALM: [f32; 4] = [0.05, 0.55, 0.25, 0.25];
-        gl.set(program, "uTint", &CALM);
+        gl.set(program, "uTint", if filtered { &OUTLINE } else { &CALM });
         let mut glows: Vec<(V3, V3, f32)> = Vec::new();
         let simple = self.simple;
         self.models.ground(gl, world, &by, |gl, mesh| {
@@ -387,7 +391,7 @@ impl Painter {
                 f32::from(b.people.min(1)) * (0.25 + 0.75 * f32::from(b.mood) / 100.0)
             } else if b.on { 1.0 } else { 0.0 };
             if signs {
-                gl.set(program, "uTint", &tint(world, n, b));
+                gl.set(program, "uTint", &tint(world, n, b, filtered));
             } else {
                 gl.set(program, "uDim", &[bright]);
                 if !self.simple {
@@ -450,7 +454,7 @@ impl Painter {
                     smoke.puffs(face, point(&m, *v), t + f32::from(n) * 0.37, *dark, k, steam);
                 }
             }
-            if signs && b.kind != Kind::House && !b.kind.decoration() && light > 0.0 {
+            if signs && !filtered && b.kind != Kind::House && !b.kind.decoration() && light > 0.0 {
                 // What it makes rises from it.
                 let c = middle(world, b);
                 for k in 0..3 {
@@ -492,6 +496,7 @@ impl Painter {
         self.show(&by, &mut s, &mut smoke, &mut below, &mut crafts, face, t, signs, steam);
         self.voyage(eye, &mut s, [&mut smoke, &mut signals], &mut crafts, face, signs, steam);
         s.dot = 0.0;
+        let frames = s.count();
         for b in marked.iter().filter(|n| Some(**n) != chosen).filter_map(|n| world.building(*n)) {
             frame(&mut s, high(world.floor(b)), [b.x, b.y], b.size(), [1.0, 0.36, 0.16, 1.9]);
         }
@@ -516,10 +521,20 @@ impl Painter {
         gl.set(program, "uTurn", &[1.0, 0.0]);
         gl.set(program, "uDim", &[1.0]);
         gl.set(program, "uFoot", &[0.0]);
-        gl.set(program, "uTint", &[0.12, 1.0, 0.45, 1.0]);
+        const MOVING: [f32; 4] = [0.12, 1.0, 0.45, 1.0];
+        let moving = if filtered { &OUTLINE } else { &MOVING };
+        gl.set(program, "uTint", moving);
         let id = gl.mesh(self.moving, &s.v, true);
         self.moving = Some(id);
-        gl.draw(program, id, 0, s.count());
+        // Keep selection and construction frames visible above the quiet machines.
+        if filtered && frames < s.count() {
+            gl.draw(program, id, 0, frames);
+            gl.set(program, "uTint", &MOVING);
+            gl.draw(program, id, frames, s.count() - frames);
+            gl.set(program, "uTint", moving);
+        } else {
+            gl.draw(program, id, 0, s.count());
+        }
         (self.corners, self.parts) = (s.v, s.parts);
         for (craft, at, turn) in crafts {
             let Some(dot) = by.dot(at, REACH) else { continue };
@@ -548,7 +563,7 @@ impl Painter {
 
         // The sky behind all that, only where it can be seen.
         gl.state(Blend::Off, true, true, false);
-        if !self.simple {
+        if !self.simple && !filtered {
             self.sky(gl, cam, clouds, [top, fog, sun_color], t, if signs { 1.0 } else { 0.0 });
         } else if !signs {
             self.haze(gl, cam, clouds, [top, fog], t);
@@ -782,7 +797,7 @@ impl Painter {
             let Some(dot) = looker.dot(p, 0.4) else { continue };
             s.dot = dot;
             s.within(moved(p), |s| vehicles::piece(s, item.good));
-            if signs {
+            if signs && (item.stuck || !self.hide_green) {
                 let c = if item.stuck { [1.0, 0.62, 0.12, 1.0] } else { [0.45, 1.0, 0.6, 1.0] };
                 signals.sign(face, [p[0], p[1] + 0.35, p[2]], 0.34, item.good as u32 * 31, c);
             }
@@ -818,6 +833,7 @@ impl Painter {
                 let k = fract(t * 1.4 - (x + y) as f32 * 0.17);
                 let c = match (live, line, voltage) {
                     (false, _, _) => [1.0, 0.25, 0.12, 0.7],
+                    (_, PIPE, _) if self.hide_green => continue,
                     (_, PIPE, _) => [0.85, 1.0, 0.80, 1.0 - k],
                     (_, _, MEDIUM) => [1.0, 0.78, 0.23, 1.0 - k],
                     (_, _, HIGH) => [0.92, 0.55, 1.0, 1.0 - k],
@@ -830,12 +846,16 @@ impl Painter {
 
 }
 
+/// Zero speed also silences the signs on the surface in the signal shader.
+const OUTLINE: [f32; 4] = [0.28, 0.31, 0.34, 0.0];
+
 /// How a machine feels, as a colour, and how lively it is.
-fn tint(world: &World, n: u16, b: &Building) -> [f32; 4] {
+fn tint(world: &World, n: u16, b: &Building, hide_green: bool) -> [f32; 4] {
     if !b.on {
         return [0.35, 0.40, 0.42, 0.1];
     }
     match goals::trouble(world, n) {
+        None if hide_green && (b.kind != Kind::House || b.mood >= 80) => OUTLINE,
         None if b.kind == Kind::House => {
             // From amber to green.
             let k = ((f32::from(b.mood) - 40.0) / 40.0).clamp(0.0, 1.0);

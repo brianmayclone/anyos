@@ -3,11 +3,16 @@
 use super::*;
 
 /// From the right to the left.
-const SWITCHES: [(&str, Act); 14] = [
-    ("Menü", Act::Open(Window::Menu)), ("?", Act::Open(Window::Help)), ("Signal", Act::View), ("Logbuch", Act::Open(Window::Log)), ("LOTSE", Act::Open(Window::Lotse)),
+const SWITCHES: [(&str, Act); 15] = [
+    ("Menü", Act::Open(Window::Menu)), ("?", Act::Open(Window::Help)), ("Signal", Act::View), ("Grün ausblenden", Act::HideGreen),
+    ("Logbuch", Act::Open(Window::Log)), ("LOTSE", Act::Open(Window::Lotse)),
     ("Karte", Act::Open(Window::Isles)), ("Handel", Act::Open(Window::Trade)), ("Gebäude", Act::Open(Window::Plants)), ("Bewohner", Act::Open(Window::Homes)), ("Forschung", Act::Open(Window::Research)),
     ("×4", Act::Speed(4)), ("×2", Act::Speed(2)), ("×1", Act::Speed(1)), ("II", Act::Speed(0)),
 ];
+
+fn switches(signal: bool) -> impl Iterator<Item = (&'static str, Act)> {
+    SWITCHES.into_iter().filter(move |(_, act)| signal || *act != Act::HideGreen)
+}
 
 impl Draw<'_> {
     pub(super) fn top(&mut self) {
@@ -76,12 +81,15 @@ impl Draw<'_> {
         let by = if narrow { h + 3.0 * k } else { 8.0 * k };
         let mut x = self.width() - 10.0 * k;
         let bh = 28.0 * k;
-        for (text, act) in SWITCHES {
-            let w = self.l.width(Font::Text, text) + 16.0 * k;
+        // In the smallest windows make room for the filter by trimming the margins.
+        let trim = (self.switches() + 5.0 * k - self.width()).max(0.0) / switches(self.s.signal).count() as f32;
+        for (text, act) in switches(self.s.signal) {
+            let w = self.l.width(Font::Text, text) + 16.0 * k - trim;
             x -= w;
             let on = match act {
                 Act::Open(w) => self.s.window == Some(w) || (w == Window::Isles && matches!(self.s.window, Some(Window::Ships | Window::Space))) || (w == Window::Lotse && self.s.window == Some(Window::Rules)),
                 Act::View => self.s.signal,
+                Act::HideGreen => self.s.hide_green,
                 Act::Speed(n) => self.s.speed == n,
                 _ => false,
             };
@@ -119,7 +127,7 @@ impl Draw<'_> {
 
     /// How wide all switches at the right are.
     pub(super) fn switches(&self) -> f32 {
-        SWITCHES.iter().map(|s| self.l.width(Font::Text, s.0) + 21.0 * self.k).sum::<f32>() + 10.0 * self.k
+        switches(self.s.signal).map(|s| self.l.width(Font::Text, s.0) + 21.0 * self.k).sum::<f32>() + 10.0 * self.k
     }
     /// How high the bar above is. In narrow windows the switches get a row of their own.
     pub(super) fn head(&self) -> f32 {

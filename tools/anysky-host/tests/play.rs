@@ -16,6 +16,7 @@ struct Blind {
     programs: Vec<i32>,
     pages: u32,
     draws: usize,
+    tints: Vec<[f32; 4]>,
     /// Only the atlas test needs a copy of the texture behind the last draw.
     atlas: Option<Vec<u8>>,
     atlas_id: u32,
@@ -26,6 +27,7 @@ struct Blind {
 impl Gl for Blind {
     fn begin(&mut self, _: i32, _: i32) {
         self.draws = 0;
+        self.tints.clear();
     }
     fn program(&mut self, _: &str, _: &str, inputs: &'static [(&'static str, i32)]) -> u32 {
         self.programs.push(inputs.iter().map(|i| i.1).sum());
@@ -59,8 +61,11 @@ impl Gl for Blind {
         assert!((1..=self.pages).contains(&texture));
         self.bound = texture;
     }
-    fn set(&mut self, _: u32, _: &'static str, value: &[f32]) {
+    fn set(&mut self, _: u32, name: &'static str, value: &[f32]) {
         assert!(matches!(value.len(), 1..=4 | 16) && value.iter().all(|f| f.is_finite()));
+        if name == "uTint" {
+            self.tints.push(value.try_into().unwrap());
+        }
     }
     fn state(&mut self, _: Blend, _: bool, _: bool, _: bool) {}
     fn draw(&mut self, program: u32, mesh: u32, first: i32, count: i32) {
@@ -118,6 +123,52 @@ impl Table {
         self.over(to[0], to[1]);
         self.s.input(Input::Release(Button::Left));
         self.frame();
+    }
+}
+
+#[test]
+fn hiding_green_keeps_the_warnings_and_survives_tab() {
+    use libanysky::rules::Command;
+    let tab = |t: &mut Table, dt| {
+        t.s.input(Input::Key(Key::Tab, true));
+        t.s.input(Input::Key(Key::Tab, false));
+        t.s.frame(&mut t.gl, &mut Blank, dt);
+    };
+    let button = |t: &Table, act| t.s.spots.iter().find(|s| s.1 == act).map(|s| s.0);
+    for size in [[800.0, 600.0], [1500.0, 800.0], [1920.0, 900.0]] {
+        let mut t = Table::new(size);
+        t.s.speed = 0;
+        t.s.world.anywhere = true;
+        t.s.world.stock = [100; libanysky::rules::goods::COUNT];
+        // A boiler waiting for fuel and a battery without a cable, next to the healthy heart.
+        for (x, kind) in [(28, Kind::Boiler), (35, Kind::Battery)] {
+            t.s.world.run(Command::Build { kind, x, y: 32, turn: 0 }).unwrap();
+        }
+        assert!(button(&t, Act::HideGreen).is_none());
+        tab(&mut t, 0.25);
+        let signal = button(&t, Act::View).unwrap();
+        let filter = button(&t, Act::HideGreen).unwrap();
+        assert!(filter.x + filter.w <= signal.x && filter.y == signal.y);
+        assert_eq!(filter.y > 46.0, size[0] <= 1500.0);
+        all_inside(&t, size, "signal view");
+        let before = t.gl.tints.clone();
+        let green = |[r, g, _, _]: &[f32; 4]| *g > 0.9 && *r < 0.5;
+        assert!(before.iter().any(green));
+        let warnings: Vec<_> = before.iter().filter(|c| c[0] > 1.0).collect();
+        assert_eq!(warnings.len(), 2);
+        t.press(Act::HideGreen);
+        assert!(!t.gl.tints.iter().any(green));
+        assert!(warnings.iter().all(|c| t.gl.tints.contains(c)));
+        assert!(t.s.chosen.is_none());
+        // The button disappears immediately, but the signal view is still fading out.
+        tab(&mut t, 0.02);
+        assert!(button(&t, Act::HideGreen).is_none());
+        assert!(!t.gl.tints.iter().any(green));
+        t.s.frame(&mut t.gl, &mut Blank, 0.25);
+        tab(&mut t, 0.25);
+        assert!(!t.gl.tints.iter().any(green));
+        t.press(Act::HideGreen);
+        assert_eq!(t.gl.tints, before);
     }
 }
 

@@ -143,7 +143,7 @@ impl Painter {
                 if goal.is_some() && !signs && !self.simple {
                     smoke.puffs(face, point(&mul(&moved(p), &turned(1, turn)), bodies::PIPES[c % 2]), t * 1.4 + c as f32, false, 0.12, light);
                 }
-                if let Some(good) = load.filter(|_| signs) {
+                if let Some(good) = load.filter(|_| signs && !self.hide_green) {
                     signals.sign(face, [p[0], p[1] + 0.4, p[2]], 0.3, good as u32 * 31 + u32::from(n), [0.45, 1.0, 0.6, 1.0]);
                 }
             }

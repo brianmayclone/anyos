@@ -1,6 +1,6 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 515] = [
+pub static WORDS: [(&str, &str); 516] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 8", "1 to 8"),
@@ -177,6 +177,7 @@ pub static WORDS: [(&str, &str); 515] = [
     ("Gruppen der Werkzeuge", "Groups of tools"),
     ("Größe der Tafeln", "Size of the panels"),
     ("Grün", "Green"),
+    ("Grün ausblenden", "Hide green"),
     ("Guter Standort: Algen gedeihen doppelt", "Good place: algae thrive twice as well"),
     ("Guter Standort: {} fache Leistung", "Good place: {} times the output"),
     ("Handel", "Trade"),

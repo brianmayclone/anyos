@@ -233,7 +233,8 @@ void main() {
     float ring = uLie * (1.0 - clamp(gap * 14.0, 0.0, 1.0)) * clamp((1.0 - n.y) * 30.0, 0.0, 1.0) * (vPos.y >= -1.6 ? 1.0 : 0.0);
     vec3 color = uTint.rgb * (0.035 + rim * rim * 0.30) + uTint.rgb * mark * (0.08 + trail * 1.3) * quiet * min(uTint.a, 1.0);
     color = color + vec3(0.7, 1.0, 0.8) * mark * clamp(trail * 14.3 - 13.3, 0.0, 1.0) * quiet * min(uTint.a, 1.0);
-    color = color + vec3(0.05, 0.42, 0.18) * ring;
+    vec3 contour = uTint.a > 0.0 ? vec3(0.05, 0.42, 0.18) : vec3(0.09, 0.10, 0.11);
+    color = color + contour * ring;
     gl_FragColor = vec4(color * clamp(1.43 - far * 0.0071, 0.0, 1.0), 1.0);
 }
 ";

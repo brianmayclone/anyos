@@ -119,6 +119,7 @@ pub enum Act {
     Close,
     Speed(u32),
     View,
+    HideGreen,
     /// Anything the rules know.
     Do(Command),
     /// The chosen building.

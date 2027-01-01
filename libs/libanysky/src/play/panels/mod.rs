@@ -140,7 +140,8 @@ impl Draw<'_> {
     }
 
     fn narrow(&self) -> bool {
-        self.width() < 1500.0 * self.k
+        let filter_width = if self.s.signal { self.l.width(Font::Text, "Grün ausblenden") + 21.0 * self.k } else { 0.0 };
+        self.width() < 1500.0 * self.k + filter_width
     }
 
     fn high(&self, font: Font) -> f32 {
