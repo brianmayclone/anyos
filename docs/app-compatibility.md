@@ -1,11 +1,16 @@
 # App compatibility on anyOS
 
-**Finder and `versions` (#3203)** · Host checks cover the shared file version API,
-[copy failures and single-version operations](../tests/file_versions.rs), [preview pages](../tests/version_page.rs)
-and [command arguments](../bin/versions/src/command.rs). The filesystem tests use simulated calls.
-Opening a version in Finder reads text or hex pages. Saving a copy requires a free name on the home exFAT volume.
-Restore requires the file owner or root. A simulated busy restore returns status 3 so Finder can ask
-the user to close the file and retry. Guest verification with file versions enabled is pending.
+**Finder and `versions` (#3203)** · The [guest probe](../tests/storage/version_client.py)
+ran all five commands as root on a disposable exFAT overlay with versioning enabled.
+Saving to an occupied name preserved the destination. Restoring while a 17 MiB file was open
+returned status 3 and left its contents and history intact. After close, restore succeeded
+and the previous 17 MiB remained readable as a version. Deleting ID zero failed and deleting
+a single valid ID kept the other version. A stopped-disk check confirmed the restored bytes
+and the occupied destination. [Copy failures](../tests/file_versions.rs) and
+[preview page boundaries](../tests/version_page.rs) also have host tests.
+Finder opened both text pages and hex view. After confirmation it restored all 8,230 bytes
+and offered the prior 16 bytes as a version. Properties still showed the old size (#3210).
+This run does not cover permissions across accounts or system update snapshots.
 
 **Native video playback ([#3124](https://github.com/brianmayclone/anyos/issues/3124))** · On standard VGA with the [model provider](video-codecs.md) declining playback, Video Player showed all 25 frames of each AVC and HEVC clip through FFmpeg. The final timestamp was 960 ms. The shared decoder tests cover Surf’s input path. Browser playback and GPU acceleration remain unverified in this run. These checks are separate from the app totals.
 

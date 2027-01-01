@@ -79,3 +79,17 @@ its output:
   says so if the load allows no answer. Use an output folder on a memory disk:
   it takes about 4 GB. The disk of the
   guest does not wait for flushes, so their cost is not part of the result.
+
+## Terminal client
+
+Build the matching kernel and `versions` command, then choose a new output
+directory. The command creates a private overlay and enables versioning
+only in that guest. It needs a root session and a writable exFAT home volume.
+
+    python3 tests/storage/version_client.py --base build/common-base/current --kernel build/kernel.bin --versions build/sysroot/System/bin/versions --output build/client-test
+
+The guest checks list, cat, save, restore and delete, including a Unicode
+file name, an occupied destination and an open 17 MiB file. Check for
+`VC3203 COMMANDS_OK` and `VC3203 READBACK_OK`. The latter compares two
+files after sync and shutdown. `VC3203 PREVIEW_READY` only indicates that
+a separate fixture for manual Finder checks was prepared.
