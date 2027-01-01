@@ -1626,3 +1626,26 @@ fn a_pit_far_from_water_stays_dry() {
     assert!(dry.len() > 20 && dry.iter().all(|v| v.1 == DRY), "{:?}", &dry[..8]);
     assert!(wet.len() > 20 && wet.iter().all(|v| v.1 == 0.0), "{:?}", &wet[..8]);
 }
+
+#[test]
+fn the_whole_trunk_of_a_tall_tree_sees_the_sky() {
+    use mesh::FLOATS_PER_VERTEX;
+    for leaves in [block::LEAVES, block::NEEDLES] {
+        let mut world = world::World::new(1);
+        for (cx, cz) in (0..9).map(|i| (i % 3 - 1, i / 3 - 1)) {
+            let mut chunk = world::Chunk::new();
+            (0..256).for_each(|i| (50..=70).for_each(|y| chunk.set(i % 16, y, i / 16, if y == 70 { block::GRASS } else { block::STONE })));
+            chunk.survey();
+            world.chunks.insert((cx, cz), chunk);
+        }
+        let tall = 9;
+        (71..71 + tall).for_each(|y| world.set_block(8, y, 8, block::WOOD_LOG));
+        (71 + tall..73 + tall).for_each(|y| world.set_block(8, y, 8, leaves));
+        let mesh = mesh::build_chunk_mesh(&world, 0, 0);
+        let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX];
+        // The bark between foot and crown. Above the light stands the horizon.
+        let bark = |v: &&[f32]| (v[0] - 8.5).abs() < 0.8 && (v[2] - 8.5).abs() < 0.8 && (71.0..71.0 + tall as f32).contains(&v[1]) && v[9] == 0.0 && v[7] == 0.0;
+        let light: Vec<_> = solid.chunks_exact(FLOATS_PER_VERTEX).filter(bark).map(|v| v[5].rem_euclid(8.0)).collect();
+        assert!(light.len() > 200 && light.iter().all(|l| *l > 0.9), "{} {:?}", light.len(), light.iter().cloned().fold(9.0, f32::min));
+    }
+}

@@ -131,6 +131,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Forger
 
+- Tall trees no longer have a dark band around their trunk. (#2303)
 - At high water, ice ends in a soft edge instead of a zigzag along the old shore. (#2303)
 - Forger: whoever digs into a hillside no longer sees through the rock when standing close to it. The head now keeps its distance from sloping ground too. (#3079)
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
