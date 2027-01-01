@@ -138,6 +138,7 @@ pub enum Act {
     SellTrain,
     /// Turn pages in the window.
     Page(i8),
+    StockPage(usize),
     PaperCrank,
     PaperLens(u8),
     PaperTitle,

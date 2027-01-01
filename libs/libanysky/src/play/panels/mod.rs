@@ -76,11 +76,11 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         }
         d.repair_marks();
         d.top();
-        d.stock();
+        let stock_width = d.stock();
         if let Some(lack) = s.sought {
-            d.sought(lack);
+            d.sought(lack, stock_width);
         } else if s.settings.get(Setting::Goals) == 1 {
-            d.goal();
+            d.goal(stock_width);
         }
         d.tools();
         d.chosen();

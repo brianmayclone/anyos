@@ -100,15 +100,15 @@ impl Draw<'_> {
     }
 
     /// What is sought, where the next goal stands otherwise.
-    pub(super) fn sought(&mut self, lack: Lack) {
+    pub(super) fn sought(&mut self, lack: Lack, stock_width: f32) {
         let k = self.k;
         let count = self.s.world.lacking(lack).len();
-        let wide = (self.width() - self.stock_width() - 330.0 * k).clamp(200.0 * k, 300.0 * k);
+        let wide = (self.width() - stock_width - 330.0 * k).clamp(200.0 * k, 300.0 * k);
         let text = if count > 0 { "Klick auf ein Haus zeigt, woran es liegt." } else { "Es fehlt in keinem Haus mehr." };
         let mut probe = Plates::new(self.p.size, k);
         let high = probe.block(self.l, Font::Small, [0.0; 2], wide - 34.0 * k, INK, text);
         let line = self.high(Font::Text);
-        let a = Area::new(14.0 * k + self.stock_width(), self.head() + 8.0 * k, wide, 2.0 * line + high + 64.0 * k);
+        let a = Area::new(14.0 * k + stock_width, self.head() + 8.0 * k, wide, 2.0 * line + high + 64.0 * k);
         self.plate(a);
         let x = a.x + 18.0 * k;
         self.text(Font::Text, x, a.y + 12.0 * k, GOLD, &say!("Es fehlt: {}", lack.name()));

@@ -1,6 +1,6 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 516] = [
+pub static WORDS: [(&str, &str); 520] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 8", "1 to 8"),
@@ -242,6 +242,7 @@ pub static WORDS: [(&str, &str); 516] = [
     ("LOTSE und das Logbuch", "LOTSE and the journal"),
     ("Laden", "Load"),
     ("Ladung: {} von {}", "Cargo: {} of {}"),
+    ("Lageranzeige", "Stock display"),
     ("Last", "Load"),
     ("Leer fliegen: {}", "Fly empty to: {}"),
     ("Leertaste", "Space bar"),
@@ -385,6 +386,7 @@ pub static WORDS: [(&str, &str); 516] = [
     ("W A S D, Pfeile", "W A S D, arrows"),
     ("Wappen: {}", "Crest: {}"),
     ("Waren", "goods"),
+    ("Waren mit oder ohne Namen", "Goods with or without names"),
     ("Wartet", "Waiting"),
     ("Was am meisten fehlt", "What is missing most"),
     ("Wege", "Ways"),
@@ -425,6 +427,7 @@ pub static WORDS: [(&str, &str); 516] = [
     ("angeschaltet", "started"),
     ("anhalten", "stop"),
     ("aus", "off"),
+    ("ausführlich", "detailed"),
     ("automatisch", "automatic"),
     ("dann", "then"),
     ("dann {} {}", "then {} {}"),
@@ -443,6 +446,7 @@ pub static WORDS: [(&str, &str); 516] = [
     ("kW Dampf", "kW of steam"),
     ("kW Strom", "kW of power"),
     ("kein Sturm", "no storm"),
+    ("kompakt", "compact"),
     ("kostenlos", "free"),
     ("langsam", "slow"),
     ("läuft gerade", "running now"),

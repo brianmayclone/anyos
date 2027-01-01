@@ -399,6 +399,55 @@ fn full(size: [f32; 2]) -> Table {
 }
 
 #[test]
+fn the_stock_can_keep_its_names_and_turn_pages_on_a_small_screen() {
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    t.s.speed = 0;
+    let stock = |t: &Table| t.s.spots.iter().find(|(a, act)| *act == Act::Nothing && a.has([30.0, 110.0])).unwrap().0;
+    let pages = |t: &Table| t.s.spots.iter().filter_map(|(_, act)| match act {
+        Act::StockPage(n) => Some(*n),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let named = stock(&t);
+    assert!(pages(&t).is_empty());
+    t.s.act(Act::Set(Setting::Stock, 1));
+    t.frame();
+    let compact = stock(&t);
+    assert!(compact.w < named.w && compact.h < named.h);
+    t.s.world.stock.fill(100);
+    t.frame();
+    let full = stock(&t);
+    assert!(pages(&t).is_empty());
+    t.s.act(Act::Set(Setting::Stock, -1));
+    t.frame();
+    assert_eq!(stock(&t), full, "automatic uses two columns when names would not fit");
+
+    t.s.act(Act::Set(Setting::Stock, -1));
+    t.frame();
+    assert_eq!(stock(&t).w, named.w);
+    assert_eq!(pages(&t), [1]);
+    all_inside(&t, size, "stock");
+    let arrow_y = |t: &Table| t.s.spots.iter().find(|(_, act)| matches!(act, Act::StockPage(_))).unwrap().0.y;
+    let y = arrow_y(&t);
+    t.press(Act::StockPage(1));
+    assert_eq!((t.s.stock_page, t.s.page), (1, 0));
+    assert_eq!(pages(&t), [0, 2]);
+    t.press(Act::StockPage(2));
+    assert_eq!(pages(&t), [1]);
+    assert_eq!(arrow_y(&t), y);
+    t.press(Act::StockPage(1));
+    t.press(Act::StockPage(0));
+    assert_eq!(t.s.stock_page, 0);
+    t.press(Act::StockPage(1));
+
+    // After leaving an island rich in goods, the first rows must be visible again.
+    t.s.world = World::plain(2);
+    t.frame();
+    assert_eq!(stock(&t), named);
+    assert!(pages(&t).is_empty());
+}
+
+#[test]
 fn every_plate_fits_into_every_window() {
     for size in [[800.0, 600.0], [1024.0, 768.0], [1920.0, 1080.0], [3840.0, 2160.0]] {
         let mut t = full(size);
@@ -814,6 +863,11 @@ fn settings_stay_and_strange_ones_do_no_harm() {
     let mut t = open(&d);
     t.press(Act::Open(Window::Settings));
     t.press(Act::Set(Setting::Music, 1));
+    assert_eq!(t.s.settings.get(Setting::Stock), 0);
+    t.press(Act::Set(Setting::Stock, 1));
+    assert_eq!(t.s.settings.get(Setting::Stock), 1);
+    t.press(Act::Set(Setting::Stock, 1));
+    assert_eq!(t.s.settings.get(Setting::Stock), 2);
     t.s.act(Act::Set(Setting::Size, 2));
     t.frame();
     assert_eq!(t.s.scale, 1.25);

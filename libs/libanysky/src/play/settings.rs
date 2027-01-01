@@ -9,9 +9,9 @@ use crate::words::Tongue;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Setting {
-    Sound, Music, Picture, Size, Speed, Wheel, Keep, Goals, Rate, Tongue,
+    Sound, Music, Picture, Size, Stock, Speed, Wheel, Keep, Goals, Rate, Tongue,
 }
-pub const ALL: [Setting; 10] = [Setting::Sound, Setting::Music, Setting::Picture, Setting::Size, Setting::Speed, Setting::Wheel, Setting::Keep, Setting::Goals, Setting::Rate, Setting::Tongue];
+pub const ALL: [Setting; 11] = [Setting::Sound, Setting::Music, Setting::Picture, Setting::Size, Setting::Stock, Setting::Speed, Setting::Wheel, Setting::Keep, Setting::Goals, Setting::Rate, Setting::Tongue];
 
 /// Name in the file, name for the player, what it is about, all values and the usual one.
 struct Entry {
@@ -22,11 +22,12 @@ struct Entry {
     usual: u8,
 }
 const LOUD: [&str; 11] = ["aus", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
-static TABLE: [Entry; 10] = [
+static TABLE: [Entry; ALL.len()] = [
     Entry { key: "sound", name: "Klänge", text: "Dampf, Räder, Wind und Glocken", values: &LOUD, usual: 6 },
     Entry { key: "music", name: "Musik", text: "Entsteht beim Spielen, jedes Mal anders", values: &LOUD, usual: 4 },
     Entry { key: "picture", name: "Darstellung", text: "Einfach hilft Rechnern ohne Grafikkarte", values: &["automatisch", "voll", "einfach"], usual: 0 },
     Entry { key: "size", name: "Größe der Tafeln", text: "Schrift und Knöpfe", values: &["automatisch", "100 %", "125 %", "150 %", "200 %", "250 %"], usual: 0 },
+    Entry { key: "stock", name: "Lageranzeige", text: "Waren mit oder ohne Namen", values: &["automatisch", "kompakt", "ausführlich"], usual: 0 },
     Entry { key: "speed", name: "Tempo der Kamera", text: "Mit den Tasten über die Insel", values: &["langsam", "normal", "schnell", "sehr schnell"], usual: 1 },
     Entry { key: "wheel", name: "Mausrad", text: "Drehen zum Spieler hin", values: &["entfernt", "nähert"], usual: 0 },
     Entry { key: "keep", name: "Von selbst sichern", text: "Beim Verlassen immer", values: &["nur beim Verlassen", "jede Minute", "alle 5 Minuten", "alle 10 Minuten"], usual: 1 },
@@ -37,7 +38,7 @@ static TABLE: [Entry; 10] = [
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Settings {
-    values: [u8; 10],
+    values: [u8; ALL.len()],
     /// The island of the first version was already taken over.
     pub moved: bool,
 }

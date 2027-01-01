@@ -128,6 +128,7 @@ impl Session {
                     *col = (*col as i16 + d as i16).rem_euclid(3) as u8;
                 }
             }
+            Act::StockPage(page) => self.stock_page = page,
             Act::Page(d) => self.page = self.page.saturating_add_signed(d.into()),
             Act::PaperPress => self.world.paper.press_on = !self.world.paper.press_on,
             Act::PaperTitle => {
@@ -225,6 +226,9 @@ impl Session {
             Act::Sure(Sure::Leave(l)) => self.go(l),
             Act::Set(s, by) => {
                 self.settings.turn(s, by);
+                if s == Setting::Stock {
+                    self.stock_page = 0;
+                }
                 if s == Setting::Rate && self.window != Some(Window::Settings) {
                     // Only a look, not worth a file.
                     return;

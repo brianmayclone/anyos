@@ -114,6 +114,8 @@ pub struct Session {
 
     // What the windows show.
     pub page: usize,
+    /// The stock panel pages independently of the open window.
+    pub stock_page: usize,
     /// What of the plan of all research is at the upper left, and whether the
     /// mouse holds it.
     pub plan_at: [f32; 2],
@@ -191,7 +193,7 @@ impl Session {
             speed: 1, signal: false, hide_green: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, spelled: 0, tongue: Tongue::German,
-            press: Press::default(), page: 0, plan_at: [0.0; 2], slides: false, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
+            press: Press::default(), page: 0, stock_page: 0, plan_at: [0.0; 2], slides: false, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, heard_for: (None, false), rolled: true,
         }
     }
@@ -219,6 +221,7 @@ impl Session {
         world.changed = self.world.changed.wrapping_add(1);
         world.notes.clear();
         self.world = world;
+        self.stock_page = 0;
         (self.tool, self.chosen, self.window, self.report, self.pulled) = (None, None, None, None, None);
         (self.speed, self.signal, self.rest, self.unsaved) = (1, false, 0.0, 0.0);
         (self.page, self.place, self.ship, self.entry) = (0, Site::Home, None, 0);

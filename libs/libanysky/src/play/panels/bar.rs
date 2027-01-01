@@ -149,24 +149,39 @@ impl Draw<'_> {
         }
     }
 
-    /// What is in stock. With names as long as there is room for all rows.
-    pub(super) fn stock(&mut self) {
+    /// Draw the goods on the current island and return the width for the adjacent panel.
+    pub(super) fn stock(&mut self) -> f32 {
         let k = self.k;
         let w = &self.s.world;
         let show = self.shown();
         let room = w.room();
         let row = 22.0 * k;
-        let small = self.small_stock();
-        let columns = if small { 2 } else { 1 };
-        let a = Area::new(8.0 * k, self.head() + 8.0 * k, self.stock_width(), row * show.len().div_ceil(columns) as f32 + 26.0 * k);
+        let top = self.head() + 8.0 * k;
+        // Leave room for the building tools below the stock.
+        let available = self.p.size[1] - top - (140.0 + 26.0) * k;
+        let columns = match self.s.settings.get(Setting::Stock) {
+            1 => 2,
+            2 => 1,
+            _ if show.len() as f32 * row > available => 2,
+            _ => 1,
+        };
+        let rows = show.len().div_ceil(columns);
+        let paged = rows > 1 && rows as f32 * row > available;
+        let footer = if paged { 30.0 * k } else { 0.0 };
+        let visible_rows = if paged { ((available - footer) / row).max(1.0) as usize } else { rows };
+        let per_page = (visible_rows * columns).max(1);
+        let pages = show.len().div_ceil(per_page).max(1);
+        let page = self.s.stock_page.min(pages - 1);
+        let width = self.stock_width(columns);
+        let a = Area::new(8.0 * k, top, width, visible_rows as f32 * row + footer + 26.0 * k);
         self.plate(a);
-        for (i, good) in show.into_iter().enumerate() {
-            let wide = (a.w - 22.0 * k) / columns as f32;
+        let wide = (a.w - 22.0 * k) / columns as f32;
+        for (i, good) in show.into_iter().skip(page * per_page).take(per_page).enumerate() {
             let line = Area::new(a.x + 11.0 * k + (i % columns) as f32 * wide, a.y + 13.0 * k + (i / columns) as f32 * row, wide, row);
             let n = w.stock[good as usize];
             self.p.icon(good_icon(good), Area::new(line.x + 3.0 * k, line.y, 20.0 * k, 20.0 * k), 1.0);
             let c = if n == 0 { RED } else if n >= room { GOLD } else { INK };
-            if !small {
+            if columns == 1 {
                 self.text(Font::Text, line.x + 28.0 * k, line.y + 1.0 * k, if n == 0 { PALE } else { INK }, good.name());
             }
             let count = format!("{}", n);
@@ -175,6 +190,15 @@ impl Draw<'_> {
                 self.late = Some((a.x + a.w + 6.0 * k, line.y, say!("{}: {} von {}", good.name(), n, room)));
             }
         }
+        if pages > 1 {
+            let y = a.y + a.h - 38.0 * k;
+            let x = a.x + 11.0 * k;
+            let button = 30.0 * k;
+            self.button(Area::new(x, y, button, 25.0 * k), if page > 0 { Act::StockPage(page - 1) } else { Act::Nothing }, false, "<");
+            self.centered(Font::Text, Area::new(x + button, y, a.w - 22.0 * k - 2.0 * button, 25.0 * k), INK, &format!("{} / {}", page + 1, pages));
+            self.button(Area::new(a.x + a.w - 11.0 * k - button, y, button, 25.0 * k), if page + 1 < pages { Act::StockPage(page + 1) } else { Act::Nothing }, false, ">");
+        }
+        width
     }
     fn shown(&self) -> Vec<Good> {
         // What was only ever made elsewhere is of no interest here.
@@ -182,23 +206,19 @@ impl Draw<'_> {
         let used = |g: Good| w.all().any(|(n, _)| w.recipe(n).as_ref().is_some_and(|r| r.takes.iter().chain(r.gives).any(|t| t.0 == g)));
         goods::ALL.into_iter().filter(|g| w.stock[*g as usize] > 0 || (w.made[*g as usize] > 0 && used(*g))).collect()
     }
-    fn small_stock(&self) -> bool {
-        self.shown().len() as f32 * 22.0 * self.k + self.head() + 34.0 * self.k > self.p.size[1] - 140.0 * self.k
-    }
-    /// Wide enough for every name and a number beside it.
-    pub(super) fn stock_width(&self) -> f32 {
-        if self.small_stock() {
+    fn stock_width(&self, columns: usize) -> f32 {
+        if columns == 2 {
             return 2.0 * (self.l.width(Font::Text, "0000") + 32.0 * self.k) + 22.0 * self.k;
         }
         let name = goods::ALL.iter().map(|g| self.l.width(Font::Text, g.name())).fold(0.0f32, f32::max);
         name + self.l.width(Font::Text, "0000") + 64.0 * self.k
     }
 
-    pub(super) fn goal(&mut self) {
+    pub(super) fn goal(&mut self, stock_width: f32) {
         let k = self.k;
         let Some((n, goal)) = goals::next(&self.s.world) else { return };
         // The chosen building needs room at the other side.
-        let a = Area::new(14.0 * k + self.stock_width(), self.head() + 8.0 * k, (self.width() - self.stock_width() - 330.0 * k).clamp(200.0 * k, 300.0 * k), 0.0);
+        let a = Area::new(14.0 * k + stock_width, self.head() + 8.0 * k, (self.width() - stock_width - 330.0 * k).clamp(200.0 * k, 300.0 * k), 0.0);
         // Measure first: the plate must lie below its text.
         let mut probe = Plates::new(self.p.size, k);
         let high = probe.block(self.l, Font::Small, [0.0; 2], a.w - 34.0 * k, INK, goal.text);
