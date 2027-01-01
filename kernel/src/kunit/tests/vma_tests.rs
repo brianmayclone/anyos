@@ -17,6 +17,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_shared_file_fork_and_hole,
         },
         TestCase {
+            name: "shared_file_snapshot_after_unmap",
+            run: test_shared_file_snapshot_after_unmap,
+        },
+        TestCase {
             name: "many_fixed_remaps",
             run: test_many_remaps,
         },
@@ -358,6 +362,36 @@ fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
     );
     ctx.expect_eq(shared_files::any(), active, "last backing reference released");
     vma::destroy_process(child);
+}
+
+/// The write-back works with a snapshot. What is mapped at the same address
+/// afterwards must not get into the old file.
+fn test_shared_file_snapshot_after_unmap(ctx: &mut TestContext) {
+    use crate::memory::vma::shared_files;
+    let pd = fake_pd(0x73);
+    let page = PAGE as u64;
+    let map = |at, pages, name: &str, offset| {
+        vma::alloc_fixed_region64(pd, at, pages * page)
+            && shared_files::register(pd, at, pages * page, (name.into(), 1), offset * page, None, None)
+    };
+    vma::init_process(pd, 0x7000_0000);
+    let start = vma::alloc_region64(pd, 4 * page).unwrap();
+    vma::free_region64(pd, start, 4 * page);
+    ctx.expect_true(map(start, 4, "/tmp/old", 0), "first file");
+    let old = shared_files::snapshot(pd, start, start + 1).pop().unwrap();
+    let has = |n: u64| old.with_page(pd, start + n * page, || ()).is_some();
+    ctx.expect_true((0..4).all(has) && !has(4), "every page of the mapping, and no more");
+    vma::free_region64(pd, start + page, page);
+    ctx.expect_true(has(0) && !has(1) && has(2) && has(3), "a hole, the rest stays");
+    ctx.expect_true(map(start + page, 1, "/tmp/new", 1), "another file in the hole");
+    ctx.expect_true(!has(1), "the page of another file");
+    vma::free_region64(pd, start, 4 * page);
+    ctx.expect_true(map(start, 4, "/tmp/old", 0), "the same file mapped again");
+    ctx.expect_true(!(0..4).any(has), "a new mapping of the same file writes its own pages");
+    shared_files::relocate(pd, start, start + 8 * page, 4 * page);
+    let moved = shared_files::snapshot(pd, start + 8 * page, start + 9 * page).pop().unwrap();
+    ctx.expect_true(moved.with_page(pd, start, || ()).is_none(), "nothing stays behind after a move");
+    vma::destroy_process(pd);
 }
 
 fn test_pe32_window(ctx: &mut TestContext) {

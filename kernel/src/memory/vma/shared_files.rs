@@ -56,7 +56,7 @@ impl Mapping {
 
     /// Call `f` while `page` belongs to this mapping. None if it has left,
     /// whatever is at the address now.
-    fn with_page<T>(&self, pd: PhysAddr, page: u64, f: impl FnOnce() -> T) -> Option<T> {
+    pub fn with_page<T>(&self, pd: PhysAddr, page: u64, f: impl FnOnce() -> T) -> Option<T> {
         let reg = VMA_REGISTRY.lock();
         let proc = reg.iter().find(|p| p.pd == pd)?;
         proc.files.iter().any(|m| m.holds(self, page)).then(f)
