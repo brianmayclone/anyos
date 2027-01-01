@@ -739,7 +739,10 @@ read the INF files of a folder and offer the drivers that fit the card
 driver runs has the interfaces `GUID_DISPLAY_DEVICE_ARRIVAL` and
 `GUID_DEVINTERFACE_DISPLAY_ADAPTER`. The unified properties of a card are those
 that WXE writes to its keys
-([test](../../tests/compat/device_interfaces_host.c)). The event log functions of
+([test](../../tests/compat/device_interfaces_host.c)). Programs that
+read the registry themselves find the same card in `Control\DeviceClasses` and
+`Control\Video`. `D3DKMTOpenAdapterFromDeviceName` opens it by the name of an
+interface ([test](../../tests/compat/display_names.c)). The event log functions of
 `wevtapi.dll` report no channels.
 
 ## Direct3D 11

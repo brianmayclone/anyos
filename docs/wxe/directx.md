@@ -257,6 +257,30 @@ python3 tests/compat/windows_display_driver.py --disk build/anyos-uefi.img --out
 # the same with --driver viogpudo.sys: a second, virtual card with its Windows driver
 ```
 
+### Which card draws for a program
+
+`tests/graphics/card_proof` has one program each for Direct3D 11, Direct3D 12 and Vulkan.
+They draw the same 3D scene in a window and compare every pixel with rays that are
+calculated on the processor, then let the card calculate a chain of whole numbers.
+Each names its card and its speed. `PASS` only says that everything was right. Whether a
+real card did it is in the line `card`. The folder also has a scene for
+[Godot 4](https://godotengine.org), as a program that others have written.
+
+```sh
+tests/graphics/card_proof/build.sh VULKAN_HEADERS build/proof
+# on a card, or on the model of one, see tests/drivers/nt/card.py
+python3 tests/drivers/nt/card.py ... --vulkan probe64.exe --service graphics-service.exe \
+    --file build/proof/proof-d3d11.exe=/System/bin/proof-d3d11.exe --run "wxe run /system/bin/proof-d3d11.exe 5 2"
+```
+
+With `--expect VENDOR:DEVICE` the test fails if another card has drawn. Direct3D 12 chooses
+its card on its own, so that program reads the notes of vkd3d about it. That case, a card
+that DXGI names and vkd3d does not find, has not occurred in a test yet. Godot begins to count
+after three pictures, so its speed is without the translation of the shaders.
+
+On 2027-01-01 the three programs and Godot 4.8 with Vulkan and Direct3D 12 passed on the
+model of a card, with lavapipe as its Vulkan driver. That was the processor, not a card.
+
 ## Direct3D 11 for PE32+
 
 `D3D11CreateDevice` loads a provider on first use: DXVK translates Direct3D 11

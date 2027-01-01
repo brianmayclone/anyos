@@ -9,6 +9,7 @@ It does not tell you which processor rendered the scene.
 |---|---|---|
 | `lxe gui /path/to/client` | Automatic Mesa selection in the Linux process | X11 PutImage and the native compositor |
 | `lxe gui /path/to/client` with a graphics card that a [driver module](../gpu-initialisierung.md) runs | Mesa's driver for the card in the Linux process | The card's buffers through DRI3 and Present, copied by the processor |
+| `lxe gui /path/to/client` with a graphics card that runs with [a driver made for Windows](../windows-drivers.md) | Mesa translates to Vulkan (Zink) in the Linux process, the [graphics service](../graphics-api.md) draws on the card | X11 and the native compositor |
 | `lxe gui --indirect /path/to/client` | LXE sends a legacy GLX subset to an isolated anyOS graphics driver or the native libgl software rasterizer | Buffer readback to the X11 window and the native compositor |
 | `lxe gui --virgl /path/to/client` | Mesa virpipe in the Linux process sends Gallium commands to a native VirGL context | DMA readback, X11 PutImage and the native compositor |
 
@@ -28,6 +29,15 @@ uses llvmpipe. To request software GL explicitly, use
 reports initialization failures. The selection applies before the program
 starts. LXE does not restart an application that fails to create its own
 context. Vulkan uses the installed [ICD manifests](vulkan.md) independently.
+
+LXE has no OpenGL driver for a card that runs with a driver made for Windows.
+Mesa translates to Vulkan there, if `zink_dri.so` and the Vulkan library of
+anyOS are in place. If `/usr/lib/i386-linux-gnu/dri` exists, the library for 32
+bits must be there too (`lxe apt install mesa-vulkan-drivers:i386`), since a
+program can start others. `--software` turns this off. `glxinfo -B` names
+`zink Vulkan` and the card. The [test](../../tests/compat/linux_graphics_card.py)
+covers vulkaninfo, vkcube and glxgears, so far with the processor in place of a
+card.
 
 Use absolute **Linux** paths for programs outside the usual binary directories. The `--indirect` switch sets
 `LIBGL_ALWAYS_INDIRECT=1` for the launched application only. A program

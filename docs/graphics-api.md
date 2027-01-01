@@ -118,24 +118,34 @@ a real card yet.
 | Choice between both | `kernel/src/drivers/gpu/service_start.rs` |
 | Build, with MinGW or clang in `MINGW_CC` | `scripts/build_windows_graphics_service.py` |
 | Test in a virtual machine | `tests/compat/windows_graphics_service.py` |
+| Test with libgl and Forger, compared with the service for the processor | `tests/graphics/forger_service.py` |
 
 The line `vulkan=` in `/System/Drivers/nt.running` names the JSON file of the
 Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
 may write to it. The driver manager writes it at every start, once the driver in
-the kernel works.
+the kernel works. With several cards, `card=` begins the lines of each. Programs
+draw on the card that the user has chosen in Settings, else on the faster one. In a
+notebook that is the separate card, and the other one shows the picture. If the
+service does not work with one card, the next one gets its turn. After another
+choice the service starts anew once no program uses it.
 
 Only the process that the kernel has started can become the service, and only
 programs that it has started itself can join as workers. Until its first job a
 worker, and with it the Vulkan driver, has the rights of the system, because the
 driver still reads its files. Before that job the kernel takes all rights from a
-worker: files, network, other programs and new processes. It still reaches the
+worker: files, network, other programs and new processes. NVIDIA's
+driver asks for `nvcuda64.dll` only for some devices, so the worker loads such libraries
+before. It may still read the public files of driver packages, because the driver reads
+them again for each such device. It cannot change them. It still reaches the
 graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
 
 Programs of Android and macOS, 64-bit Direct3D 11 and libgl bring a renderer for the
 processor along, so they use the service only with such a driver.
 
-If the driver does not load or has no card, the service for the processor starts,
-and stays until the next start of the computer.
+If no driver loads or finds its card, the service for the processor starts.
+It makes room as soon as a card is there and no program uses it.
+The driver in the service sees only the card that was chosen, also if two cards
+share one driver package. If one of them fails, the other one still draws.
 
 ## Kernel calls
 
@@ -390,6 +400,10 @@ Two passes over all pixels are gone since 2026-12-26. The driver for Vulkan hand
 picture where the device put it (`drv_picture_v1`) instead of filling the memory of libgl. The
 window has no alpha on the device, so libgl need not make it opaque afterwards. And the canvas checks
 rows for transparent pixels in wide steps.
+
+`drv_card_v1` names the card that the open device really belongs to, as in `AdapterInfo::bdf`. It
+answers 1 and writes the place, which may be 0. It answers 0 and writes nothing if the processor
+draws, or if the driver, the list of cards and the virtual machine do not agree.
 
 On the very busy build computer, without a card, three starts of a VM each way in turn, medians in ms:
 
