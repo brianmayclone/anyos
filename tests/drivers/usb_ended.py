@@ -196,10 +196,11 @@ class Opening(usb_camera.Camera):
         start = guest.log.stat().st_size
         guest.key("ret")
         skip = start - guest.offset
-        output = guest.wait(guest.done, 15)[skip:]
+        # killall itself returns only once the camera is off, so its start counts.
+        output = guest.wait(rb"spawn: '/System/bin/killall' -> T", 15)
         if not self.switching.is_set():
             raise RuntimeError("the camera was set up before the program ended")
-        return output
+        return (output + guest.wait(guest.done, 15))[skip:]
 
 
 class Wire(threading.Thread):
