@@ -469,6 +469,9 @@ Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren, Omnibus und Fußgäng
 
 ## Ideen
 
+Für Jahreszeiten, öffentliche Verwaltung, Kinder, Spielplätze, Schulen und Ausbildung gibt es einen
+[eigenen Stufenplan zum Stadtleben](anysky-stadtleben.md).
+
 Gesammelt am 2026-12-30, noch nicht entschieden und ohne Spielwerte. Auch hier gilt: Nichts wird zerstört,
 es gibt keine Sackgassen und keine Spielfigur.
 
