@@ -1809,6 +1809,8 @@ dependencies = [
  "brotli-decompressor",
  "libheap",
  "libsyscall",
+ "rustybuzz",
+ "unicode-segmentation",
 ]
 
 [[package]]

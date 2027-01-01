@@ -4,6 +4,8 @@
 //! Opaque targets use division-free source-over, with an alpha-aware
 //! fallback for transparent layers. Filtered LCD coverage is cached.
 
+mod shaping;
+
 use crate::emoji::{is_emoji_by_default, may_have_emoji};
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -100,6 +102,7 @@ struct LoadedFont {
     kerning: Option<Kerning>,
     /// Icon fonts have them, and often one width for all glyphs.
     ligatures: Option<Ligatures>,
+    arabic_plan: Option<Box<rustybuzz::ShapePlan>>,
 }
 
 /// Stands for the letters of a ligature where their kerning is looked up.
@@ -112,7 +115,7 @@ const MAX_PHASED_SIZE: u16 = 40;
 #[inline]
 fn scale_units(units: i64, scale: i64) -> i32 { ((units * scale + 0x8000) >> 16) as i32 }
 
-fn round_pen(pen: i32) -> i32 { (pen + PEN_ONE / 2) >> 8 }
+fn round_pen(pen: i32) -> i32 { pen.saturating_add(PEN_ONE / 2) >> 8 }
 
 impl LoadedFont {
     fn new(ttf: TtfFont) -> Self {
@@ -122,6 +125,7 @@ impl LoadedFont {
             heights: FaceHeights::measure(&ttf),
             kerning: if fixed_pitch { None } else { Kerning::parse(&ttf.data) },
             ligatures: Ligatures::parse(&ttf.data),
+            arabic_plan: None,
             ttf,
             ascii_glyph_cache: [0xFFFF; 128],
         }
@@ -1006,12 +1010,20 @@ fn drawable_chars(text: &str) -> impl Iterator<Item = (char, bool)> + Clone + '_
 
 /// Measure the pixel dimensions of a text string.
 pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
-    let (pen, height) = measure_pen(text, font_id, size);
+    measure_ordered(text, font_id, size, true)
+}
+
+pub fn measure_ordered(text: &str, font_id: u16, size: u16, logical_arabic: bool) -> (u32, u32) {
+    let (pen, height) = pen_ordered(text, font_id, size, logical_arabic);
     (round_pen(pen).max(0) as u32, height)
 }
 
 /// Width in 1/256 of a pixel and height in pixels.
 pub fn measure_pen(text: &str, font_id: u16, size: u16) -> (i32, u32) {
+    pen_ordered(text, font_id, size, true)
+}
+
+pub fn pen_ordered(text: &str, font_id: u16, size: u16, logical_arabic: bool) -> (i32, u32) {
     let mut guard = ManagerLock::acquire();
     let mgr = guard.manager();
 
@@ -1023,47 +1035,7 @@ pub fn measure_pen(text: &str, font_id: u16, size: u16) -> (i32, u32) {
         return (w as i32 * PEN_ONE, whole_size(size));
     };
 
-    let mut pen = 0i32;
-    let mut max_pen = 0i32;
-    let mut lines = 1u32;
-    let mut last = None;
-    let mut chars = drawable_chars(text);
-    while let Some((mut ch, emoji)) = chars.next() {
-        if ch == '\n' {
-            max_pen = max_pen.max(pen);
-            pen = 0;
-            last = None;
-            lines += 1;
-            continue;
-        }
-        if ch == '\t' {
-            pen += mgr.tab_advance(actual_font_id, size);
-            last = None;
-            continue;
-        }
-        // Nearly all text stays within one face.
-        if let Some(FontSlot::Loaded(font)) = mgr.fonts.get_mut(actual_font_id as usize).filter(|_| !emoji) {
-            let mut gid = font.char_to_glyph_cached(ch as u32);
-            if gid != 0 {
-                if let Some(joined) = font.ligature(gid, &mut chars) { (ch, gid) = (LIGATURE, joined); }
-                if let Some((left, left_gid, face)) = last {
-                    if face == actual_font_id { pen += font.kern((left, left_gid), (ch, gid), scale); }
-                }
-                pen += font.advance(gid, size, scale);
-                last = Some((ch, gid, actual_font_id));
-                continue;
-            }
-        }
-        let (gid, face) = mgr.resolve(actual_font_id, ch, emoji);
-        pen += mgr.kern(last, ch, gid, face, size);
-        pen += mgr.get_font_mut(face).map_or(0, |f| f.advance(gid, size, f.pen_scale(size)));
-        last = Some((ch, gid, face));
-    }
-    let lh = match mgr.get_font(actual_font_id) {
-        Some(ttf) => line_height_internal(ttf, size),
-        None => whole_size(size),
-    };
-    (max_pen.max(pen), lines * lh)
+    shaping::walk::<false>(mgr, actual_font_id, size, scale, logical_arabic, text, |_, _, _, _, _| None)
 }
 
 /// Draw a string into an ARGB pixel buffer.
@@ -1084,6 +1056,15 @@ pub fn draw_string_buf_clipped(
     font_id: u16, size: u16, text: &str,
     clip_x: i32, clip_y: i32, clip_r: i32, clip_b: i32,
 ) {
+    draw_ordered(buf, buf_w, buf_h, x, y, color, font_id, size, text, clip_x, clip_y, clip_r, clip_b, true);
+}
+
+pub fn draw_ordered(
+    buf: *mut u32, buf_w: u32, buf_h: u32,
+    x: i32, y: i32, color: u32,
+    font_id: u16, size: u16, text: &str,
+    clip_x: i32, clip_y: i32, clip_r: i32, clip_b: i32, logical_arabic: bool,
+) {
     let mut guard = ManagerLock::acquire();
     let mgr = guard.manager();
 
@@ -1098,72 +1079,30 @@ pub fn draw_string_buf_clipped(
     let smoothing = mgr.smoothing_override.unwrap_or_else(read_font_smoothing);
     let subpixel = smoothing == 2;
     let actual_font_id = if mgr.get_font(font_id).is_some() { font_id } else { SYSTEM_FONT_ID };
-    let (ascent_px, lh) = {
-        let ttf = match mgr.get_font(actual_font_id) {
-            Some(t) => t,
-            None => return,
-        };
-        let upm = (ttf.units_per_em as u32).max(1);
-        // Avoid losing a full row of accents at fractional DPI scales.
-        let ascent_px = scale_height(ttf.ascent.unsigned_abs() as u32, size, upm);
-        let lh = line_height_internal(ttf, size) as i32;
-        (ascent_px, lh)
-    };
-    let tab_advance = mgr.tab_advance(actual_font_id, size);
-
-    // Pen position relative to x in 1/256 pixel. It is never rounded, so
-    // the distances between letters follow the design of the font.
-    let mut pen = 0i32;
-    let mut last = None;
-    let mut cy = y;
+    let Some(font) = mgr.get_font_mut(actual_font_id) else { return };
+    let scale = font.pen_scale(size);
+    let upm = (font.ttf.units_per_em as u32).max(1);
+    let ascent_px = scale_height(font.ttf.ascent.unsigned_abs() as u32, size, upm);
 
     let col_a = ((color >> 24) & 0xFF) as u32;
     let col_r = ((color >> 16) & 0xFF) as u8;
     let col_g = ((color >> 8) & 0xFF) as u8;
     let col_b = (color & 0xFF) as u8;
 
-    let mut chars = drawable_chars(text);
-    while let Some((mut ch, emoji)) = chars.next() {
-        if ch == '\n' {
-            pen = 0;
-            last = None;
-            cy += lh;
-            continue;
-        }
-        if x.saturating_add(pen >> 8) >= clip_r { continue; }
-        if ch == '\t' {
-            pen += tab_advance;
-            last = None;
-            continue;
-        }
-
-        let (mut gid, render_font_id) = mgr.resolve(actual_font_id, ch, emoji);
-        if !emoji && render_font_id == actual_font_id && gid != 0 {
-            if let Some(joined) = mgr.get_font_mut(render_font_id).and_then(|font| font.ligature(gid, &mut chars)) {
-                (ch, gid) = (LIGATURE, joined);
-            }
-        }
-        pen += mgr.kern(last, ch, gid, render_font_id, size);
-        last = Some((ch, gid, render_font_id));
+    shaping::walk::<true>(mgr, actual_font_id, size, scale, logical_arabic, text, |mgr, render_font_id, gid, pen, top| {
+        if x.saturating_add(pen >> 8) >= clip_r { return None; }
+        let cy = y.saturating_add(top);
         // Nearest quarter pixel. Cells of fixed-pitch fonts are whole pixels.
         let (cx, phase) = if whole_size(size) <= MAX_PHASED_SIZE as u32 {
-            let quarters = (pen + PEN_ONE / 8) >> 6;
+            let quarters = pen.saturating_add(PEN_ONE / 8) >> 6;
             (x + (quarters >> 2), (quarters & 3) as u8)
         } else {
             (x + round_pen(pen), 0)
         };
 
         // The cached glyph includes the advance of the face that drew it.
-        let idx = match mgr.find_cached(render_font_id, gid, size, subpixel, phase)
-            .or_else(|| mgr.rasterize_and_cache(render_font_id, gid, size, subpixel, phase))
-        {
-            Some(i) => i,
-            None => {
-                // Spaces and other empty outlines can still move the pen.
-                pen += mgr.get_font_mut(render_font_id).map_or(0, |f| f.advance(gid, size, f.pen_scale(size)));
-                continue;
-            }
-        };
+        let idx = mgr.find_cached(render_font_id, gid, size, subpixel, phase)
+            .or_else(|| mgr.rasterize_and_cache(render_font_id, gid, size, subpixel, phase))?;
 
         let glyph = &mgr.cache[idx];
         if glyph.width > 0 && glyph.height > 0 {
@@ -1187,8 +1126,8 @@ pub fn draw_string_buf_clipped(
             }
         }
 
-        pen += glyph.advance;
-    }
+        Some(glyph.advance)
+    });
 }
 
 // ─── Internal rendering ──────────────────────────────────────────────────
