@@ -2,6 +2,7 @@
 """Generate short MP4s and return guest files and ffprobe reference geometry."""
 import json
 import re
+import struct
 import subprocess
 
 
@@ -217,6 +218,45 @@ def first_hevc_vcl(sample):
     return first
 
 
+def reference_pocs(clip, order):
+    """Read one explicit short-term reference set per single-slice picture."""
+    trace = subprocess.run([
+        "ffmpeg", "-nostdin", "-nostats", "-v", "info", "-i", clip,
+        "-map", "0:v:0", "-frames:v", str(len(order)), "-c:v", "copy",
+        "-bsf:v", "trace_headers", "-f", "null", "-",
+    ], check=True, stderr=subprocess.PIPE, text=True).stderr
+    slices = trace.split("] Slice Segment Header")[1:]
+    if len(slices) != len(order):
+        raise ValueError(f"Expected one slice per packet in {clip.name}")
+    result = bytearray()
+    seen = set()
+    for index, header in enumerate(slices):
+        fields = {key: int(value) for key, value in re.findall(
+            r"\b([a-z0-9_]+(?:\[\d+\])?)\s+[01]+\s*=\s*(\d+)\s*$", header, re.MULTILINE)}
+        refs = []
+        if fields["nal_unit_type"] in (19, 20):
+            poc = 0
+        else:
+            poc = fields["slice_pic_order_cnt_lsb"]
+            if fields["short_term_ref_pic_set_sps_flag"]:
+                raise ValueError(f"Expected slice-local references in {clip.name}")
+            # Each group starts at the current POC. Even unused entries
+            # contribute to the cumulative offset of subsequent pictures.
+            for group, sign, count in (("s0", -1, fields["num_negative_pics"]),
+                                       ("s1", 1, fields["num_positive_pics"])):
+                ref = poc
+                for i in range(count):
+                    ref += sign * (fields[f"delta_poc_{group}_minus1[{i}]"] + 1)
+                    if fields[f"used_by_curr_pic_{group}_flag[{i}]"]:
+                        refs.append(ref)
+        # These fixtures have consecutive POCs from zero without wrap.
+        if poc != order.index(index) or not seen.issuperset(refs):
+            raise ValueError(f"Unexpected POC or references in {clip.name} packet {index}")
+        seen.add(poc)
+        result.extend(struct.pack(f"<iB{len(refs)}i", poc, len(refs), *refs))
+    return result
+
+
 def open_gop(work):
     """IDR through the packet preceding the second CRA, in decode order."""
     files = []
@@ -285,7 +325,8 @@ def open_gop(work):
         if seek != index - cra_index - suppressed or seek != 5 or index - suppressed != 10:
             raise ValueError(f"Unexpected CRA presentation order in {clip.name}")
         print(f"{name} open GOP packets={index} suppressed={suppressed} seek={seek}", flush=True)
-        for suffix, payload in (("cfg", cfg), ("gop", gop), ("order", order)):
+        refs = reference_pocs(clip, order)
+        for suffix, payload in (("cfg", cfg), ("gop", gop), ("order", order), ("refs", refs)):
             path = work / f"{name}.{suffix}"
             path.write_bytes(payload)
             files.append((path, "/System/bin/" + path.name))

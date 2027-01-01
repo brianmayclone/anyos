@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Presentation order for single-slice, single-temporal-layer HEVC.
 //! Tags identify pictures, not reference slots. No GPU memory is owned here.
-use super::{Bits, HevcAccessUnit, HevcParameters, Result};
+use super::{hevc_refs::Dpb, Bits, HevcAccessUnit, HevcParameters, HevcReferences, Result};
 
 pub struct HevcOrder<'a> {
     parameters: &'a HevcParameters,
     previous: Option<i32>,
     queue: Queue,
+    references: Dpb,
 }
 
 struct Queue {
@@ -72,6 +73,7 @@ impl<'a> HevcOrder<'a> {
         Self {
             parameters,
             previous: None,
+            references: Dpb::default(),
             queue: Queue::new(parameters.dpb().max_num_reorder_pics[0] as usize),
         }
     }
@@ -81,6 +83,7 @@ impl<'a> HevcOrder<'a> {
         self.queue.len = 0;
         self.queue.emitted = None;
         self.previous = None;
+        self.references = Dpb::default();
     }
 
     /// Emit the delayed tail at demux EOF, even without an explicit end NAL.
@@ -97,8 +100,19 @@ impl<'a> HevcOrder<'a> {
         &mut self,
         unit: &HevcAccessUnit,
         tag: u64,
-        mut output: impl FnMut(u64),
+        output: impl FnMut(u64),
     ) -> Result<i32> {
+        self.plan(unit, tag, output).map(|refs| refs.poc)
+    }
+
+    /// Advance the logical reference slots and display order together.
+    /// On a failed hardware submission discard this speculative state.
+    pub fn plan(
+        &mut self,
+        unit: &HevcAccessUnit,
+        tag: u64,
+        mut output: impl FnMut(u64),
+    ) -> Result<HevcReferences> {
         let packet = &unit.packet;
         if packet.offsets.as_slice() != [0] || unit.profile != self.parameters.sequence().profile {
             return Err("expected one HEVC slice in the configured profile");
@@ -112,7 +126,8 @@ impl<'a> HevcOrder<'a> {
             return Err("expected HEVC temporal layer zero");
         };
         let kind = unit.nal_type;
-        let mut b = Bits::prefix(payload, 8)?;
+        // Single layer, at most 15 explicit deltas of up to 31 bits each.
+        let mut b = Bits::prefix(payload, 80)?;
         if *header != kind << 1 || b.take(1)? != 1 {
             return Err("unexpected HEVC slice header");
         }
@@ -137,11 +152,6 @@ impl<'a> HevcOrder<'a> {
             Ok((lsb, 1i32 << bits, display))
         })?;
         let poc = if unit.starts_sequence {
-            if discard || kind == 21 {
-                self.reset();
-            } else {
-                self.finish(&mut output);
-            }
             lsb
         } else {
             picture_order(
@@ -150,9 +160,29 @@ impl<'a> HevcOrder<'a> {
                 range,
             )?
         };
+        let dpb = if unit.starts_sequence {
+            Dpb::default()
+        } else {
+            self.references
+        };
+        let (next, refs) = dpb.plan(
+            &mut b,
+            poc,
+            kind,
+            self.parameters.dpb().max_dec_pic_buffering_minus1[0],
+            unit.suppress_rasl,
+        )?;
+        if unit.starts_sequence {
+            if discard || kind == 21 {
+                self.reset();
+            } else {
+                self.finish(&mut output);
+            }
+        }
         if display && !unit.suppress_rasl {
             self.queue.insert(poc, tag, &mut output)?;
         }
+        self.references = next;
         // Exclude leading pictures and sub-layer non-reference pictures
         // from the previous temporal-layer-zero reference used for wrap.
         if !matches!(kind, 0 | 2 | 4 | 6..=9) {
@@ -161,7 +191,7 @@ impl<'a> HevcOrder<'a> {
         if packet.end_of_sequence || packet.end_of_stream {
             self.finish(output);
         }
-        Ok(poc)
+        Ok(refs)
     }
 }
 

@@ -64,6 +64,10 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     let len = u32::from_le_bytes(first.try_into().unwrap()) as usize;
     let first = data[6..].get(..len).ok_or("missing first sample")?;
     let params = config.idr(first, 96)?.hevc_parameters()?;
+    let reference_bytes = fs::read_to_vec(&format!("/System/bin/{name}.refs"))
+        .map_err(|_| "missing HEVC reference sets")?;
+    let mut refs = reference_bytes.as_slice();
+    let mut slots = [None; 16];
     let mut full_order = HevcOrder::new(&params);
     let mut seek_order = HevcOrder::new(&params);
     let mut eos_order = HevcOrder::new(&params);
@@ -107,13 +111,51 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         {
             return Err("random access differs from presentation order");
         }
-        full_order.push(&picture, tag, |t| full_tags.push(t))?;
+        let plan = full_order.plan(&picture, tag, |t| full_tags.push(t))?;
+        let [a, b, c, d, count, rest @ ..] = refs else {
+            return Err("missing HEVC reference record");
+        };
+        if plan.poc != i32::from_le_bytes([*a, *b, *c, *d]) {
+            return Err("HEVC picture order count mismatch");
+        }
+        let (expected_refs, remaining) = rest
+            .split_at_checked(usize::from(*count) * 4)
+            .ok_or("truncated HEVC reference record")?;
+        refs = remaining;
+        let mut targets = expected_refs.chunks_exact(4);
+        for slot in plan
+            .before
+            .into_iter()
+            .chain(plan.after)
+            .filter(|&s| s != 0xff)
+        {
+            let bytes = targets.next().ok_or("extra HEVC reference")?;
+            let target = i32::from_le_bytes(bytes.try_into().unwrap());
+            if Some(slot) == plan.setup || slots.get(usize::from(slot)) != Some(&Some(target)) {
+                return Err("HEVC reference slot mismatch");
+            }
+        }
+        if targets.next().is_some() {
+            return Err("missing active HEVC reference");
+        }
+        if let Some(slot) = plan.setup {
+            *slots
+                .get_mut(usize::from(slot))
+                .ok_or("invalid HEVC setup slot")? = Some(plan.poc);
+        }
         seek_order.push(&after_seek, tag, |t| seek_tags.push(t))?;
         eos_order.push(&after_eos, tag, |t| eos_tags.push(t))?;
         tag += 1;
         suppressed += usize::from(after_seek.suppress_rasl);
         input = tail;
     }
+    if !refs.is_empty() {
+        return Err("unused HEVC reference records");
+    }
+    println!(
+        "VIDEO references {} pictures={} matched decoded=0",
+        name, tag
+    );
     full_order.finish(|t| full_tags.push(t));
     seek_order.finish(|t| seek_tags.push(t));
     eos_order.finish(|t| eos_tags.push(t));

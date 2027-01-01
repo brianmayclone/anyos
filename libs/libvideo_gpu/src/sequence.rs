@@ -10,6 +10,8 @@ mod avc_sps;
 mod avc_vui;
 pub use avc_sps::AvcParameters;
 mod hevc;
+mod hevc_refs;
+pub use hevc_refs::HevcReferences;
 mod hevc_order;
 pub use hevc_order::HevcOrder;
 mod hevc_stream;

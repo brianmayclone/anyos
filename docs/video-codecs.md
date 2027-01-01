@@ -302,8 +302,18 @@ mit den von `ffprobe -show_frames` ermittelten Dateipositionen.
 Bei Main und Main10 stimmten jeweils alle 13 Paketnummern im durchgehenden
 Lauf, die fünf ab dem Sprungziel und die zehn bei eingefügtem Sequenzende
 mit der Referenz überein.
-Die Referenzverwaltung und die tatsächliche Ausgabe mehrerer GPU-Bilder
-fehlen weiterhin.
+`HevcOrder::plan` liest die im Slice angegebenen kurzfristigen Referenzen.
+Die Zuordnung behält Bilder für spätere Zugriffe und trennt die aktuell
+benötigten Referenzen vor und nach dem Bild in Anzeigereihenfolge.
+Eine fehlende aktive Referenz führt zum Abbruch. Der Gast prüft jede
+benutzte Platznummer gegen die Bildnummer aus FFmpegs `trace_headers`.
+Bei Main und Main10 stimmten die aktiven Referenzen aller 13 Bilder je
+Profil im fortlaufenden Test mit der Referenz überein.
+Das Modell setzt getrennte Ausgabebilder und eine serielle Verarbeitung
+voraus. Bei einem Sprung oder dem Verwerfen früherer Bilder muss der
+Aufrufer die zugehörigen Ausgabepuffer selbst freigeben. Die Bindung
+der Plätze an GPU-Bilder, Synchronisation und die tatsächliche Ausgabe
+mehrerer GPU-Bilder fehlen weiterhin.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge
