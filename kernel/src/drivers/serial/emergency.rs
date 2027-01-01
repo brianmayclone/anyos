@@ -139,6 +139,47 @@ pub fn flush_blocking() {
     OUTPUT_LOCK.store(false, Ordering::Release);
 }
 
+/// Before the computer switches off or restarts: send what still waits. A port that
+/// takes nothing must not keep the computer on.
+#[cfg(target_arch = "x86_64")]
+pub fn finish() {
+    const MOST_BYTES: usize = 8 * 1024;
+    const MOST_POLLS: u32 = 100_000;
+    let (mut sent, mut polls) = (0, 0);
+    while sent < MOST_BYTES && polls < MOST_POLLS {
+        let tail = TX_TAIL.load(Ordering::Acquire);
+        if !ASYNC_TX.load(Ordering::Acquire) || tail == TX_HEAD.load(Ordering::Acquire) {
+            return;
+        }
+        try_drain(256);
+        let more = TX_TAIL.load(Ordering::Acquire).wrapping_sub(tail) & (TX_BUF_SIZE - 1);
+        sent += more;
+        polls = if more == 0 { polls + 1 } else { 0 };
+    }
+}
+
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) fn kunit_finish() -> bool {
+    if !ASYNC_TX.load(Ordering::Acquire) {
+        return false;
+    }
+    // Without interrupts nothing but finish() sends here.
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    // Lines of other tests, more of them than one call may send
+    for _ in 0..16 {
+        finish();
+    }
+    for _ in 0..40 {
+        for byte in *b"serial: this line goes out before the power does\r\n" {
+            let _ = tx_push(byte);
+        }
+    }
+    finish();
+    let good = TX_HEAD.load(Ordering::Acquire) == TX_TAIL.load(Ordering::Acquire);
+    crate::arch::hal::restore_interrupt_state(flags);
+    good
+}
+
 /// What waits goes out before a report from inside the kernel, also when the
 /// consumer stands still, and the queue can be used again.
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]

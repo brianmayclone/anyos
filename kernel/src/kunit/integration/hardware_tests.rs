@@ -47,6 +47,13 @@ pub static SUITE: TestSuite = TestSuite {
                 );
             },
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "waiting_output_goes_out_before_the_power_does",
+            run: |ctx| {
+                ctx.expect_true(crate::drivers::serial::kunit_finish(), "nothing waits when the power goes off");
+            },
+        },
         TestCase {
             name: "power_button_without_a_desktop",
             run: test_power_button_without_a_desktop,

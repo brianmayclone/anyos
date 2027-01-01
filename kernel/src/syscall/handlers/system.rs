@@ -1227,6 +1227,7 @@ pub(super) fn leave(is_reboot: bool) -> ! {
 ///   5. Triple fault (load empty IDT, trigger #UD → CPU reset)
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn reboot_now() -> ! {
+    crate::drivers::serial::finish();
     // Spin helper: brief delay to let the hardware react
     fn spin_brief() {
         for _ in 0..1_000_000u32 {

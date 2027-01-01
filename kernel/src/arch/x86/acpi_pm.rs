@@ -799,6 +799,7 @@ pub fn get_perf_ratio_mhz(ratio: u8) -> u32 {
 /// 2. Bochs ACPI shutdown port 0xB004.
 /// 3. Spin-loop halt.
 pub fn shutdown() {
+    crate::drivers::serial::finish();
     crate::serial_verbose_println!("  ACPI PM: shutdown() initiated");
 
     if get_fadt().is_some() {

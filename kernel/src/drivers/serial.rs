@@ -509,7 +509,7 @@ fn write_byte(byte: u8) {
 #[cfg(target_arch = "x86_64")]
 fn serial_irq_handler(_irq: u8) {
     if ASYNC_TX.load(Ordering::Acquire) {
-        if crate::task::scheduler::cpu_idle(crate::arch::hal::cpu_id()) {
+        if UNLIMITED || crate::task::scheduler::cpu_idle(crate::arch::hal::cpu_id()) {
             try_drain(64);
         } else {
             // A virtual port is ready again at once. Its next interrupt would come before
@@ -530,6 +530,10 @@ fn serial_irq_handler(_irq: u8) {
 /// sends fewer.
 #[cfg(target_arch = "x86_64")]
 const SHARE: usize = 16;
+/// A test with a real graphics card reads its log here, and a card that hangs the
+/// machine must not take the last lines with it.
+#[cfg(target_arch = "x86_64")]
+const UNLIMITED: bool = cfg!(feature = "display-real-card-test");
 /// The rest waits for the timer.
 #[cfg(target_arch = "x86_64")]
 static HELD: AtomicBool = AtomicBool::new(false);
@@ -572,8 +576,8 @@ pub(crate) fn kunit_share() -> bool {
         scheduler::exit_current(0);
     }
     // Only after the start the port has its interrupt.
-    if !ASYNC_TX.load(Ordering::Acquire) {
-        return false;
+    if UNLIMITED || !ASYNC_TX.load(Ordering::Acquire) {
+        return UNLIMITED;
     }
     DONE.store(0, Ordering::Release);
     scheduler::spawn(compute, 100, "kunit-serial");
