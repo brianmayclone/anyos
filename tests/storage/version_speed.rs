@@ -32,7 +32,7 @@ fn workload(small: bool, generation: u8, op: Operation) {
         let path = format!("{}/{}{}.txt", ROOT, kind, i);
         let mut file = if op == Operation::History {
             let history = versions::list(&path).unwrap();
-            assert_eq!(history.len(), 1);
+            assert_eq!(history.len(), 1, "cold history for {}", path);
             assert_eq!(history[0].size, (blocks * data.len()) as u64);
             versions::open(&path, history[0].id).unwrap()
         } else if verify {
@@ -50,7 +50,13 @@ fn workload(small: bool, generation: u8, op: Operation) {
                     assert!(n > 0 && n <= read.len() - pos);
                     pos += n;
                 }
-                assert!(read == data);
+                assert!(
+                    read == data,
+                    "wrong generation {} in {} block {}",
+                    generation,
+                    path,
+                    block
+                );
             } else {
                 file.write_all(&data).unwrap();
             }
@@ -103,6 +109,25 @@ fn main() {
             workload(small, generation, Operation::Write);
             workload(small, generation, Operation::Read);
         }
+    }
+    if enabled {
+        // Diagnose missing versions independently of the subsequent remount.
+        // Leave the actual open and byte verification to the second boot.
+        let mut present = 0;
+        for i in 0..=SMALL {
+            let path = if i == SMALL {
+                format!("{}/large0.txt", ROOT)
+            } else {
+                format!("{}/small{}.txt", ROOT, i)
+            };
+            let count = versions::list(&path).unwrap().len();
+            if count == 1 {
+                present += 1;
+            } else if i == present || i == SMALL {
+                println!("VS3203 unexpected count={} path={}", count, path);
+            }
+        }
+        println!("VS3203 WARM files={}", present);
     }
     println!("VS3203 WRITE_OK");
 }

@@ -10,6 +10,7 @@ from version_speed import KEYS, measure, parse, ratios
 
 WRITE = (b"VS3203 large 1 ms=97\r\nVS3203 small 1 ms=97\n"
          b"VS3203 large 2 ms=97\nVS3203 small 2 ms=97\nVS3203 WRITE_OK\n")
+WARM = WRITE.replace(b"VS3203 WRITE_OK", b"VS3203 WARM files=1025\nVS3203 WRITE_OK")
 COLD = b"VS3203 COLD_OK\n"
 
 
@@ -41,6 +42,8 @@ class Speed(unittest.TestCase):
                 (options.output / "verify.log").write_bytes(b"Found kernel: test (0x4 bytes)")
                 def command(name, **kwargs):
                     calls.append(name)
+                    if name == "versionspeed enabled":
+                        return WARM
                     if name == "versionspeed history":
                         return b"VS3203 HISTORY_OK files=1025\n" + COLD
                     return COLD if name == "versionspeed verify" else WRITE
@@ -69,10 +72,13 @@ class Speed(unittest.TestCase):
 
     def test_history_required_on_candidate(self):
         proof = b"VS3203 HISTORY_OK files=1025\r\n"
-        self.assertEqual(parse(WRITE, proof + COLD, "after"), dict.fromkeys(KEYS, 97))
+        self.assertEqual(parse(WARM, proof + COLD, "after"), dict.fromkeys(KEYS, 97))
+        for broken in (WRITE, WARM.replace(b"1025", b"1024"), WARM * 2):
+            with self.assertRaises(ValueError):
+                parse(broken, proof + COLD, "after")
         for marker in (b"", proof * 2, proof.replace(b"1025", b"1024")):
             with self.assertRaises(ValueError):
-                parse(WRITE, marker + COLD, "after")
+                parse(WARM, marker + COLD, "after")
         with self.assertRaises(ValueError):
             parse(WRITE, proof + COLD, "before")
         data = samples()

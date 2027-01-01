@@ -19,6 +19,9 @@ KEYS = ("large1", "small1", "large2", "small2")
 
 
 def parse(write, cold, role):
+    warm = [b"VS3203 WARM files=1025"] if role == "after" else []
+    if [line for line in write.splitlines() if line.startswith(b"VS3203 WARM")] != warm:
+        raise ValueError("unexpected or incomplete warm history proof")
     expected = [b"VS3203 HISTORY_OK files=1025"] if role == "after" else []
     if [line for line in cold.splitlines() if line.startswith(b"VS3203 HISTORY")] != expected:
         raise ValueError("unexpected or incomplete cold history proof")
