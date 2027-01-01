@@ -458,7 +458,9 @@ On 0.6.8375 [CRT searches by name and wildcard](wxe/dlls.md#crt-write-times-for-
 returned the expected write times in PE32 and −1 in PE32+ across three
 import routes. [Exact CRT lookups](wxe/dlls.md#crt-creation-and-access-times-for-exact-names)
 also lost the creation substitute and access times in PE32+ only.
-The Win32 controls passed in both widths (#2629).
+The Win32 controls passed in both widths (#2629). On 1 January 2027
+all twelve CRT probes passed with the updated kernel and WXE. Wildcard
+creation and access times remain unavailable (#2628).
 
 A [Win64 search handle probe](wxe/dlls.md#win64-search-handles-after-close) on 0.6.8213 returned 252 (#2574). All four functions reported normal search end correctly. Only `_wfindnext64` distinguished invalid handles from normal end through `errno`. All four distinguished them through the Windows error code. With WXE 0.6.8224 on the same kernel, the identical probe returned 0. All four Win64 functions distinguished both invalid handles from normal search end through both error codes (#2574). Separate builds using the CRT API sets, direct UCRT imports and direct MSVCRT imports all returned 0.
 

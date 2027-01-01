@@ -153,6 +153,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- File searches in 64-bit Windows C programs now report available modification times. (#2629)
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
 - Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
