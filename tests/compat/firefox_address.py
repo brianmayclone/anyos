@@ -8,7 +8,8 @@ Review the startup, address and saved frames for focus. Prefix images
 sample the display after HMP dispatch, before all keys necessarily render.
 Each JSON event records key, host monotonic start and HMP duration in ns.
 With --copy-load, check all 150 copies and at least one per key stream.
-This is a bounded I/O control for the Finder and Store workload.
+With --finder-load, paste a generated tree in Finder and type once at fixed
+speed. Both modes are separate controls and do not run Store.
 """
 import json
 import re
@@ -16,6 +17,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
+import firefox_finder
 from common_base import ROOT, overlay
 from guest_files import entry_types, read
 from linux_gui import boot, parser
@@ -97,7 +99,7 @@ class Keyboard:
         time.sleep(.07 * (1 + key.count("-") if self.case == "weighted" else 1))
 
 
-def exercise(guest, mouse, copy_load):
+def exercise(guest, mouse, copy_load, finder_load=False):
     def keys(*names):
         for name in names:
             guest.key(name)
@@ -113,6 +115,8 @@ def exercise(guest, mouse, copy_load):
     guest.screenshot("startup")
     keys("esc")
     guest.open_terminal()
+    if finder_load:
+        return firefox_finder.exercise(guest, mouse, Keyboard(guest, "fixed"), ADDRESS, RESULT)
     windows = {}
     if copy_load:
         guest.enter("sh " + SCRIPT + " &")
@@ -167,7 +171,7 @@ def verify(data):
 def install(args, disk):
     base = (ROOT / "current").resolve(strict=True)
     print(json.loads((base / "manifest.json").read_text())["commit"])
-    files = []
+    files = firefox_finder.fixtures(args.output) if args.finder_load else []
     if args.copy_load:
         source = args.output / "input.bin"
         source.write_bytes(bytes(range(256)) * 4096)
@@ -189,7 +193,9 @@ def install(args, disk):
 
 def main():
     cli = parser()
-    cli.add_argument("--copy-load", action="store_true", help="copy 1 MiB repeatedly while typing")
+    load = cli.add_mutually_exclusive_group()
+    load.add_argument("--finder-load", action="store_true", help="paste a generated tree with Finder while typing once")
+    load.add_argument("--copy-load", action="store_true", help="copy 1 MiB repeatedly while typing")
     args = cli.parse_args()
     args.output = args.output.resolve()
     check(SCREEN == (1024, 768), "requires the default desktop")
@@ -216,12 +222,18 @@ def main():
         qmp = work + "/qmp"
         with boot(args, disk, fresh=False, standard_user=True, cpus=3, qmp=qmp) as guest:
             with pointer(guest, qmp) as mouse:
-                exercise(guest, mouse, args.copy_load)
+                paths = exercise(guest, mouse, args.copy_load, args.finder_load)
+    if args.finder_load:
+        firefox_finder.verify(disk, args.output, paths)
     data = read(disk, outputs)
     disk.unlink()
     if args.copy_load:
         check(data.get(TARGET) == (args.output / "input.bin").read_bytes(), "copy mismatch")
-    verify(data[RESULT])
+    if args.finder_load:
+        check(data.get(RESULT) == ADDRESS.encode(), "unexpected Firefox address")
+        print("PASS exact address during Finder copy")
+    else:
+        verify(data[RESULT])
 
 
 if __name__ == "__main__":
