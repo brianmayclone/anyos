@@ -40,7 +40,7 @@ pub struct Grasp {
     pub broke: bool,
     /// Part of the work on the cell that is done, and the cracks it has.
     pub progress: f32,
-    cracked: Option<([i32; 3], Option<Surface>)>,
+    cracked: Option<(([i32; 3], block::Id), Option<Surface>)>,
     /// An open hand and a fist, made for the first picture.
     limbs: Vec<Limb>,
     chips: Vec<Chip>,
@@ -131,14 +131,14 @@ impl Movers {
     /// Cracks in what is hard, from soon after the first blow on.
     fn cracks(&mut self, own: &mut Grasp, world: &World) {
         let hard = matches!(block::material_kind(own.id), block::MaterialKind::Stone | block::MaterialKind::Metal | block::MaterialKind::Wood) || block::is_glass(own.id);
-        if own.progress <= 0.0 || own.cracked.as_ref().is_some_and(|c| c.0 != own.cell) {
+        if own.progress <= 0.0 || own.cracked.as_ref().is_some_and(|c| c.0 != (own.cell, own.id)) {
             own.cracked = None;
         }
         let Some(look) = own.look.filter(|_| hard && own.progress > SOON) else { return };
         // The mesh of the chunk is made once more, as only the card has it.
         let (_, on) = own.cracked.get_or_insert_with(|| {
             let mesh = crate::mesh::build_chunk_mesh(world, own.cell[0] >> 4, own.cell[2] >> 4);
-            (own.cell, Surface::new(&mesh.vertices, own.cell, self.eye, look))
+            ((own.cell, own.id), Surface::new(&mesh.vertices, own.cell, self.eye, look))
         });
         let (u0, v0, u1, v1) = textures::block_uv(DARK);
         let uv = [-(u0 + u1) * 0.5, (v0 + v1) * 0.5];
