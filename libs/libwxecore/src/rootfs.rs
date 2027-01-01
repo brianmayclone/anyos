@@ -499,7 +499,7 @@ fn expected_files(config: &WxeConfig) -> Vec<Expected> {
         (dll("wxegdi.dll"), WXEGDI),
     ]);
     files.extend(XINPUT.into_iter().map(|(name, image)| (dll(name), image)));
-    files.extend(MSCOREE.into_iter().chain(PROGRAMS).map(|(path, image)| (drive(path), image)));
+    files.extend(MSCOREE.into_iter().chain(PROGRAMS).chain(tools::FILES.iter().copied()).map(|(path, image)| (drive(path), image)));
     files.extend(METADATA_PATHS.iter().map(|path| (drive(path), METADATA)));
     files.extend(DISM_PATHS.iter().map(|path| (drive(path), DISM)));
     files.extend(AOS_PATHS.iter().map(|path| (drive(path), AOS)));
@@ -738,6 +738,7 @@ static MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/System32/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree64.dll"))),
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
+mod tools;
 /// System programs for each width.
 static PROGRAMS: [(&str, &[u8]); 9] = [
     ("Windows/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer64.exe"))),
@@ -822,7 +823,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok &= fs::write_bytes(&join(&config.system32(), "nativeimages.exe"), NATIVE_IMAGES).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
-    for (path, image) in MSCOREE.into_iter().chain(PROGRAMS) {
+    for (path, image) in MSCOREE.into_iter().chain(PROGRAMS).chain(tools::FILES.iter().copied()) {
         ok &= fs::write_bytes(&join(&config.drive_c, path), image).is_ok();
     }
     for (path, image) in COMMAND {

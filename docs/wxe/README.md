@@ -6,6 +6,8 @@
 Windows PE/COFF compatibility path and runs selected Windows x86_64
 applications on the anyOS kernel without starting a Windows VM.
 
+See [console utilities](console-utilities.md) for batch commands and supported switches.
+
 ## Running a program
 
 On x86-64, anyOS prepares the standard WXE drive and bundled libraries
