@@ -1972,6 +1972,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libfiles",
  "libgpu",
  "libini_client",
  "libpixel",
