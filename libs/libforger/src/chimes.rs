@@ -80,7 +80,7 @@ impl Chimes {
 
     /// All around ring one after the other, from the lowest to the highest.
     pub fn reply(&mut self, mut all: Vec<Cell>) {
-        all.sort_by_key(|c| (note(*c), *c));
+        all.sort_by_key(|c| (note(*c), c[0], c[2], c[1]));
         all.dedup_by_key(|c| (c[0], c[2]));
         let skip = all.len().div_ceil(MOST).max(1);
         self.answer = all.into_iter().step_by(skip).enumerate().map(|(i, c)| (0.9 + i as f32 * PACE, c)).collect();
@@ -110,13 +110,17 @@ mod tests {
             assert!(c.step(&[*at], middle(*at), 0.1).is_empty());
             assert_eq!(c.sung(), i + 1 == SONG);
         }
-        c.reply(row.clone());
+        // More of the same shoots, they do not ring twice.
+        let more = row.iter().flat_map(|c| [*c, [c[0], 1, 0], [c[0], 2, 0]]);
+        let beside = row.iter().map(|c| [c[0], 1, 7]).filter(|c| note(*c) == note([c[0], 0, 0]));
+        let twins = beside.clone().count();
+        c.reply(more.chain(beside).collect());
         assert!(!c.sung() && c.answers());
         let far = [0.5, 90.0, 0.5];
         let heard: Vec<Cell> = (0..100).flat_map(|_| c.step(&[], far, 0.05)).collect();
         assert!(!c.answers());
-        assert_eq!(heard.len(), row.len());
-        assert!(heard.windows(2).all(|w| note(w[0]) < note(w[1])));
+        assert_eq!(heard.len(), row.len() + twins);
+        assert!(heard.windows(2).all(|w| note(w[0]) <= note(w[1]) && (w[0][0], w[0][2]) != (w[1][0], w[1][2])));
         assert!((pitch(5) - 2.0).abs() < 0.001 && pitch(0) == 1.0);
     }
 
