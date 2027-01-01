@@ -177,6 +177,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
 - Without a card for 3D, torches, lamps, candles, camp fires and lava light up what is around them. Caves there are no longer almost black. (#2303)
+- Lakes in caves have a curved shore instead of square corners. (#2303)
 - Caves have rounded, uneven walls and ceilings of rock instead of cubes. What players dig or build keeps its edges. (#2303)
 - On land that somebody levelled, thawing snow no longer stays in straight strips, and near sea level grass has fewer dark patches. (#2303)
 - Tall trees no longer have a dark band around their trunk. (#2303)

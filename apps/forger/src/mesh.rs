@@ -459,6 +459,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
         }
         if let Some(rock) = &rock {
             layers.iter_mut().for_each(|part| rock.wear(part));
+            rock.carry(&mut water_vertices);
         }
         if let Some(waters) = &plants.waters {
             layers.iter_mut().chain([&mut plants.trees]).for_each(|part| waters.mark(part));

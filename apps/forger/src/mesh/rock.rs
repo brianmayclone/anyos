@@ -23,6 +23,8 @@ const ROUGH: f32 = 0.16;
 const MOST: f32 = 0.28;
 const OUT: f32 = 0.12;
 const DOWN: f32 = 0.0;
+/// How far water reaches into the rock beside it.
+const UNDER: f32 = 0.06;
 /// Part of a tile at its edge that is left out, as in `FS_BLOCK`. Without it the
 /// tile next to it shows.
 const EDGE: f32 = 1.0 / 128.0;
@@ -116,9 +118,9 @@ impl Rock {
                 let above = layer(y);
                 let (low, upper) = (core::mem::replace(&mut below, above), above);
                 let full = low.full | upper.full << 2;
-                // The surface of water ends at the rock as it was.
+                // Rock goes to the side there and takes the surface of the water along.
                 let shore = (low.wet || upper.wet) && (low.air || upper.air);
-                if full == 0 || full == 255 || low.other || upper.other || shore || table[full as usize].1 == [0.0; 3] || bored.as_ref().is_some_and(|b| b.contains(&y)) || dug(y - 1) || dug(y) {
+                if full == 0 || full == 255 || low.other || upper.other || table[full as usize].1 == [0.0; 3] || bored.as_ref().is_some_and(|b| b.contains(&y)) || dug(y - 1) || dug(y) {
                     continue;
                 }
                 let (mut way, out) = table[full as usize];
@@ -127,7 +129,7 @@ impl Rock {
                     let own = hash(x, y, z);
                     way = core::array::from_fn(|k| kept(k, out[k], way[k] + (unit(own, k as u32 * 8) - 0.5) * 2.0 * ROUGH));
                 }
-                if low.small || upper.small {
+                if low.small || upper.small || shore {
                     way[1] = 0.0;
                 }
                 let bend = (way, out);
@@ -160,6 +162,18 @@ impl Rock {
             let on = (0..3).all(|k| n[k] == 0.0 || (n[k] > 0.0) == (d[k] == 1));
             on && self.corner([x + d[0], y + d[1], z + d[2]]).is_some_and(|b| b.0 != [0.0; 3])
         })
+    }
+
+    /// Take the corners of water along with those of the rock around it, and a
+    /// little further, so that no gap is ever seen.
+    pub fn carry(&self, water: &mut [f32]) {
+        for v in water.chunks_exact_mut(N) {
+            let at = [v[0], v[1], v[2]].map(|v| floor(v + 0.5));
+            if let Some((way, out)) = self.corner(at).filter(|_| (0..3).all(|k| (v[k] - at[k] as f32).abs() < 0.001)) {
+                v[0] += way[0] - out[0] * UNDER;
+                v[2] += way[2] - out[2] * UNDER;
+            }
+        }
     }
 
     /// Move the corners, once the light of all faces is known.
@@ -215,7 +229,7 @@ fn worn_rock_has_no_cracks() {
     };
     let moved = |rock: &Option<Rock>, at: [i32; 3]| rock.as_ref().and_then(|r| r.corner(at)).copied();
     let keys: Vec<(i32, i32)> = world.chunks.keys().copied().filter(|k| world.enclosed(k.0, k.1)).collect();
-    let (mut bent, mut whole, mut shared) = (0, 0, 0);
+    let (mut bent, mut whole, mut shared, mut wet) = (0, 0, 0, 0);
     for &(cx, cz) in &keys {
         let rock = make(cx, cz);
         let Some(some) = &rock else { continue };
@@ -242,6 +256,28 @@ fn worn_rock_has_no_cracks() {
                 }
             }
         }
+        // Water ends where the rock begins, and not before.
+        let (first, count) = mesh.ranges.all(super::Kind::Water);
+        let water = &mesh.vertices[first as usize * N..(first + count) as usize * N];
+        for t in water.chunks_exact(3 * N).filter(|t| t[7] > 0.9 && t[1] < 60.0) {
+            let p: [V3; 3] = core::array::from_fn(|i| [t[i * N], t[i * N + 1], t[i * N + 2]]);
+            let on = p.map(|p| p.map(|v| floor(v + 0.5)));
+            for (p, at) in p.iter().zip(on) {
+                let Some((way, out)) = some.corner(at) else { continue };
+                // Seen from the water the rock begins before the water ends.
+                let over = (0..3).step_by(2).map(|k| (at[k] as f32 + way[k] - p[k]) * out[k]).sum::<f32>();
+                assert!(way[1] == 0.0 && over >= 0.0, "{at:?} {way:?} {p:?}");
+                wet += (over > 0.0) as u32;
+            }
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let way: [i32; 3] = core::array::from_fn(|k| on[b][k] - on[a][k]);
+                let steps = way.iter().fold(0, |m, v| m.max(v.abs()));
+                for k in (1..steps).filter(|k| way.iter().all(|w| w * k % steps == 0)) {
+                    let at = core::array::from_fn(|i| on[a][i] + way[i] * k / steps);
+                    assert!(some.corner(at).is_none_or(|b| b.0 == [0.0; 3]), "water passes {at:?}");
+                }
+            }
+        }
         // Both chunks at a border agree.
         for (next, x, z) in [((cx + 1, cz), 16, 0), ((cx, cz + 1), 0, 16)] {
             if !keys.contains(&next) {
@@ -255,7 +291,7 @@ fn worn_rock_has_no_cracks() {
             }
         }
     }
-    assert!(bent > 1000 && whole > 100 && shared > 50, "{bent} {whole} {shared}");
+    assert!(bent > 1000 && whole > 100 && shared > 50 && wet > 50, "{bent} {whole} {shared} {wet}");
 }
 
 #[test]
