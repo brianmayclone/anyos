@@ -293,14 +293,14 @@ impl Places {
         let preferred = if lost { self.promote(&mut roles) } else { None };
         found.then_some(Changed { preferred })
     }
-    /// Take a cable out of use, but keep its driver.
-    pub fn take(&self, goes: impl Fn(&Seen) -> bool) -> Option<(Driver, Changed)> {
+    /// Take a cable out of use, but keep its driver. Without one if somebody
+    /// starts or stops it at the moment, who finds its place given up then.
+    pub fn take(&self, goes: impl Fn(&Seen) -> bool) -> Option<(Option<Driver>, Changed)> {
         let mut roles = self.roles.lock();
         let at = (RADIO + 1..PLACES).find(|at| self.seen(*at).is_some_and(|s| goes(&s)))?;
         let driver = self.clear(at);
         let preferred = if roles.cable == Some(at) { self.promote(&mut roles) } else { None };
-        // None while it is started anew. `outside` hands it back then.
-        Some((driver?, Changed { preferred }))
+        Some((driver, Changed { preferred }))
     }
 
     pub fn add_radio(&self, driver: Driver) -> bool {

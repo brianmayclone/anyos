@@ -194,15 +194,17 @@ pub(crate) fn retire_wired(name: &str) -> bool {
 pub(crate) fn take_wired(name: &str) -> Slot {
     let (driver, changed) = ADAPTERS.take(|s| s.name == name)?;
     follow(&changed);
-    Some(driver)
+    driver
 }
 /// The wired adapter in this place of the PCI bus was unplugged. Its driver
 /// is stopped, so that it can serve the next one. That can take a while and
 /// happens when nobody can reach the driver any more.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn unplug_wired(place: (u8, u8, u8)) {
-    let Some((mut driver, changed)) = ADAPTERS.take(|s| s.place == Some(place)) else { return };
+    let Some((driver, changed)) = ADAPTERS.take(|s| s.place == Some(place)) else { return };
     takes_over(&changed);
+    // Whoever has the driver at the moment stops it.
+    let Some(mut driver) = driver else { return };
     if !driver.retire() {
         crate::serial_println!("  Network: '{}' was not stopped", driver.name());
     }

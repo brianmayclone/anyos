@@ -211,6 +211,21 @@ fn one_that_is_replaced_while_it_stops_does_not_take_the_new_one_along() {
 }
 
 #[test]
+fn the_others_hear_of_one_that_is_unplugged_while_it_stops() {
+    // Not the preferred one, and it cannot be stopped.
+    let t = table();
+    add(&t, 3, true);
+    let w = add(&t, 102, true);
+    let changed = t.retire(|s| s.mac[5] == 102, |d| {
+        let (driver, changed) = t.take(|s| s.place == Some((102, 0, 0))).expect("nobody would hear of it");
+        assert!(driver.is_none() && changed.preferred.is_none());
+        d.retire()
+    });
+    assert!(changed.is_none() && !t.any(|s| s.mac[5] == 102));
+    assert_eq!((preferred(&t), w.dropped.load(SeqCst)), (Some(3), 0));
+}
+
+#[test]
 fn a_full_table_gives_the_driver_back() {
     let t = table();
     for mac in 1..PLACES as u8 { add(&t, mac, true); }
@@ -239,7 +254,7 @@ fn radio_and_cable_change_places() {
     assert_eq!(preferred(&t), Some(1));
     assert!(t.remove_radio("even") && !t.remove_radio("even"));
     let (driver, changed) = t.take(|s| s.place == Some((1, 0, 0))).unwrap();
-    assert_eq!((driver.get_mac()[5], changed.preferred.unwrap().mac[5]), (1, 2));
+    assert_eq!((driver.unwrap().get_mac()[5], changed.preferred.unwrap().mac[5]), (1, 2));
 }
 
 /// Like the driver of the USB adapters: one address for all its objects, the
@@ -291,13 +306,13 @@ fn an_adapter_that_is_unplugged_while_it_starts_anew_does_not_return() {
     add(&t, 2, true);
     add(&t, 3, true);
     let at = t.cable().unwrap();
-    let back = t.outside(at, |_| assert!(t.take(|s| s.name == "even").is_none()));
+    let back = t.outside(at, |_| assert!(t.take(|s| s.name == "even").unwrap().0.is_none()));
     assert_eq!(back.map(|d| d.get_mac()[5]), Some(2));
     assert_eq!(preferred(&t), Some(3), "the other one takes over");
     // Another one came into the place.
     let at = t.cable().unwrap();
     let back = t.outside(at, |_| {
-        assert!(t.take(|s| s.name == "odd").is_none());
+        assert!(t.take(|s| s.name == "odd").unwrap().0.is_none());
         add(&t, 5, true);
         add(&t, 7, true);
     });
