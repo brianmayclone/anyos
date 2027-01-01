@@ -39,6 +39,7 @@ add_custom_command(
     ${BUILDSYSTEM_DIR}/mkimage/src/fat16.c
     ${BUILDSYSTEM_DIR}/mkimage/src/fat16_populate.c
     ${BUILDSYSTEM_DIR}/mkimage/src/exfat.c
+    ${BUILDSYSTEM_DIR}/mkimage/src/exfat_layout.c
     ${BUILDSYSTEM_DIR}/mkimage/src/gpt.c
     ${BUILDSYSTEM_DIR}/mkimage/src/iso9660.c
     ${BUILDSYSTEM_DIR}/mkimage/src/live.c

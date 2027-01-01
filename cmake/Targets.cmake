@@ -434,6 +434,7 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/Cargo.toml
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/language.rs
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/screen.rs
+    ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/tables.rs
     ${CMAKE_SOURCE_DIR}/kernel/src/graphics/boot_font.bin
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/main.rs
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/mode.rs
