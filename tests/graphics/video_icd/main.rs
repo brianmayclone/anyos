@@ -197,6 +197,23 @@ unsafe fn run(
                 }
                 print("ICD model avc DXVA picture=1040 matrix=224 matched decoded=0\n");
             }
+            if clip.profile != Profile::AvcHigh && matches!(clip.kind, Input::Idr { .. }) {
+                let expected = match clip.profile {
+                    Profile::HevcMain => fixture!("hevc", ".picture"),
+                    Profile::HevcMain10 => fixture!("main10", ".picture"),
+                    _ => return Err("unsupported HEVC fixture"),
+                };
+                let picture = Config::hvcc(clip.config)?
+                    .idr(clip.input, 1)?
+                    .dxva_hevc_picture(0, 1)?;
+                if &picture != expected {
+                    return Err("DXVA HEVC picture differs from FFmpeg reference");
+                }
+                print(&format!(
+                    "ICD model {} DXVA picture=232 matched decoded=0\n",
+                    clip.name
+                ));
+            }
             if matches!(clip.kind, Input::AvcChain) {
                 // Remove frame 15 before the wrap. Even a loader with no
                 // adapters must see a framing error before enumeration.

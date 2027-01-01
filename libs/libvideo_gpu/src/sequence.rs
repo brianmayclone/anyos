@@ -9,6 +9,7 @@ pub(crate) use avc_chain::reference as avc_reference;
 pub use avc_chain::{AvcChain, AvcFrame};
 mod avc_picture;
 mod dxva_avc;
+mod dxva_hevc;
 pub use dxva_avc::DxvaAvcPicture;
 mod avc_pps;
 mod avc_sps;

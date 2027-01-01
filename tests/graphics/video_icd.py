@@ -80,8 +80,71 @@ def avc_picture_reference(clip):
     return data
 
 
+def hevc_picture_reference(clip):
+    """Pack DXVA_PicParams_HEVC for the x265 single-layer IDR fixtures."""
+    field = header_reader(clip)
+    if (field("chroma_format_idc") != 1 or field("slice_type") != 2
+            or field("sps_max_sub_layers_minus1") or field("pcm_enabled_flag")
+            or field("long_term_ref_pics_present_flag") or field("tiles_enabled_flag")
+            or field("deblocking_filter_control_present_flag")):
+        raise ValueError(f"Unexpected HEVC IDR settings in {clip.name}")
+    block = 8 << field("log2_min_luma_coding_block_size_minus3")
+    width, height = field("pic_width_in_luma_samples"), field("pic_height_in_luma_samples")
+    if width % block or height % block:
+        raise ValueError("Invalid HEVC minimum block dimensions")
+
+    # Separate colour planes are absent for 4:2:0. Leave NoPicReorderingFlag
+    # and NoBiPredFlag clear even though this particular picture is intra.
+    fmt = (field("chroma_format_idc") | (field("bit_depth_luma_minus8") << 3)
+           | (field("bit_depth_chroma_minus8") << 6)
+           | (field("log2_max_pic_order_cnt_lsb_minus4") << 9))
+    data = struct.pack("<HHHB", width // block, height // block, fmt, 0)
+    data += struct.pack("<11Bb5x", field("sps_max_dec_pic_buffering_minus1[0]"),
+                        field("log2_min_luma_coding_block_size_minus3"),
+                        field("log2_diff_max_min_luma_coding_block_size"),
+                        field("log2_min_luma_transform_block_size_minus2"),
+                        field("log2_diff_max_min_luma_transform_block_size"),
+                        field("max_transform_hierarchy_depth_inter"),
+                        field("max_transform_hierarchy_depth_intra"),
+                        field("num_short_term_ref_pic_sets"), 0,  # no long-term references
+                        field("num_ref_idx_l0_default_active_minus1"),
+                        field("num_ref_idx_l1_default_active_minus1"), field("init_qp_minus26"))
+
+    # No PCM syntax, tile grid or PPS deblocking overrides in these clips.
+    tools = (field("scaling_list_enabled_flag") | (field("amp_enabled_flag") << 1)
+             | (field("sample_adaptive_offset_enabled_flag") << 2)
+             | (field("sps_temporal_mvp_enabled_flag") << 18)
+             | (field("strong_intra_smoothing_enabled_flag") << 19)
+             | (field("dependent_slice_segments_enabled_flag") << 20)
+             | (field("output_flag_present_flag") << 21)
+             | (field("num_extra_slice_header_bits") << 22)
+             | (field("sign_data_hiding_enabled_flag") << 25)
+             | (field("cabac_init_present_flag") << 26))
+    flags = (field("constrained_intra_pred_flag") | (field("transform_skip_enabled_flag") << 1)
+             | (field("cu_qp_delta_enabled_flag") << 2)
+             | (field("pps_slice_chroma_qp_offsets_present_flag") << 3)
+             | (field("weighted_pred_flag") << 4) | (field("weighted_bipred_flag") << 5)
+             | (field("transquant_bypass_enabled_flag") << 6)
+             | (field("entropy_coding_sync_enabled_flag") << 8)
+             | (field("pps_loop_filter_across_slices_enabled_flag") << 11)
+             | (field("lists_modification_present_flag") << 14)
+             | (field("slice_segment_header_extension_present_flag") << 15)
+             | (7 << 16))  # IRAP, IDR and intra
+    data += struct.pack("<IIbb82x", tools, flags, field("pps_cb_qp_offset"), field("pps_cr_qp_offset"))
+    depth = field("diff_cu_qp_delta_depth") if field("cu_qp_delta_enabled_flag") else 0
+    data += struct.pack("<B2xB4x", depth, field("log2_parallel_merge_level_minus2"))
+    # Missing reference pictures and all three unused reference sets use 0xff.
+    data += bytes([0xff]) * 15 + bytes(1 + 15 * 4) + bytes([0xff]) * 24
+    data += struct.pack("<4xI", 1)  # status report feedback number
+    if len(data) != 232:
+        raise ValueError("Unexpected DXVA_PicParams_HEVC size")
+    return data
+
+
 def build(work, fixtures):
     work.mkdir()
+    for name in ("hevc", "main10"):
+        (fixtures / f"{name}.picture").write_bytes(hevc_picture_reference(fixtures / f"{name}.mp4"))
     (fixtures / "avc.picture").write_bytes(avc_picture_reference(fixtures / "avc.mp4"))
     for name in ("avc", "hevc", "main10"):
         data, controls = dxva_reference((fixtures / f"{name}.idr").read_bytes())
@@ -136,6 +199,9 @@ def check_guest(guest, output, exe):
     for name in ("avc", "hevc", "main10"):
         marker = f"ICD model {name} DXVA bytes=matched controls=matched decoded=0"
         check(marker.encode() in model, f"Missing DXVA packet comparison for {name}")
+    for name in ("hevc", "main10"):
+        marker = f"ICD model {name} DXVA picture=232 matched decoded=0"
+        check(marker.encode() in model, f"Missing HEVC DXVA picture comparison for {name}")
     check(b"ICD model avc DXVA picture=1040 matrix=224 matched decoded=0" in model,
           "Missing AVC DXVA picture and flat matrix comparison")
     check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")

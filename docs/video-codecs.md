@@ -615,8 +615,18 @@ Der Parser prüft alle Slice-Köpfe des Bildes. Unterstützt sind 8 Bit,
 4:2:0, Bildnummer und beide Bildordnungswerte null, ohne Langzeitreferenz,
 Transformationsumgehung oder eigene Skalierungsmatrizen. Der WXE-Selbsttest
 vergleicht die Parameter mit einer aus FFmpegs `trace_headers` abgeleiteten
-Referenz und prüft alle Matrixwerte auf 16. Die Übergabe dieses Bildes an
-einen D3D11-Treiber und die HEVC-Bildparameter stehen noch aus.
+Referenz und prüft alle Matrixwerte auf 16.
+
+Für das erste IDR in HEVC Main und Main10 erzeugt `dxva_hevc_picture`
+jeweils 232 Byte für `DXVA_PicParams_HEVC`. Die Feldbelegung folgt dem
+[HEVC-Pfad von FFmpeg](https://ffmpeg.org/doxygen/trunk/dxva2__hevc_8c_source.html).
+Die Abmessungen zählen die kleinsten Codierblöcke vor dem Zuschnitt.
+Die Referenzliste und alle drei Referenzmengen enthalten nur ungültige
+Indizes (`0xff`). Es gelten die Grenzen des HEVC-Parsers, darunter nur
+eine zeitliche Ebene, keine Tiles und keine Skalierungslisten. Das Modell
+vergleicht beide Parameterblöcke mit unabhängig aus `trace_headers`
+erzeugten Referenzen. Die Übergabe der Testbilder an einen D3D11-Treiber
+steht noch aus.
 
 Nur das Modell prüft bislang das Zurücklesen einer einzelnen Ausgabefläche
 über eine Staging-Textur. Es vergleicht Y und die verschachtelten U/V-Werte
