@@ -14,17 +14,9 @@ from compat.desktop import desktop, options
 
 
 def large(args):
+    """Keys only, because the mouse of the helper knows the stock size."""
     with desktop(args, vga="none", extra_devices=["virtio-vga,xres=1920,yres=1080"]) as (guest, _):
-        guest.enter("open /Applications/anyPresenter.app")
-        guest.wait(rb"\[permdialog\] entering event loop", 30)
-        guest.allow()
-        time.sleep(5)
-        guest.key("esc")
-        guest.key("ctrl-q")
-        time.sleep(2)
-        guest.open_terminal()
-        guest.enter("export LANG=de")
-        guest.enter("/Applications/anyPresenter.app")
+        begin(guest)
         for name, keys in (("templates", []), ("night", ["right", "ret"]), ("title", ["tab", "ret"])):
             for key in keys:
                 guest.key(key)
@@ -46,14 +38,62 @@ def large(args):
         guest.screenshot("large-unsaved")
 
 
+def begin(guest):
+    guest.enter("open /Applications/anyPresenter.app")
+    guest.wait(rb"\[permdialog\] entering event loop", 30)
+    guest.allow()
+
+
+def words(args):
+    """Light, for an image whose desktop has another language: do long words fit?"""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("words-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        guest.enter("open /Applications/Settings.app")
+        guest.wait(rb"first_present tid=\d+ win=\d+ size=960x626", 15)
+        mouse.drag(100, 242)
+        mouse.drag(914, 596)
+        shot("settings")
+        guest.key("alt-f4")
+        time.sleep(1)
+        guest.open_terminal()
+        begin(guest)
+        shot("templates", 5)
+        guest.key("esc")
+        shot("editor")
+        mouse.drag(905, 165)
+        shot("slide-panel")
+        mouse.drag(783, 165)
+        guest.key("tab")
+        mouse.drag(472, 347)
+        shot("title")
+        for number, x in enumerate((160, 215, 275, 330, 385, 445, 520, 600)):
+            mouse.drag(x, 12)
+            shot(f"menu-{number}", .4)
+            guest.key("esc")
+        guest.text("Neue Wege")
+        guest.key("ctrl-s")
+        shot("save", 2)
+        guest.key("esc")
+        guest.key("ctrl-q")
+        shot("unsaved")
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
     parser.add_argument("--crash", action="store_true", help="end the program hard and restore its copy")
-    parser.add_argument("--large", action="store_true", help="a display of 1920x1080, in German, with keys only")
+    parser.add_argument("--large", action="store_true", help="a display of 1920x1080, with keys only")
+    parser.add_argument("--words", action="store_true", help="the texts of an image in another language, light")
     args = parser.parse_args()
     if args.large:
         return large(args)
+    if args.words:
+        return words(args)
     with desktop(args) as (guest, mouse):
         def shot(name, pause=1.0):
             time.sleep(pause)
@@ -133,7 +173,7 @@ def main():
         guest.key("ctrl-y")
         shot("25-undone")
         guest.key("ctrl-z")
-        # Saving, and opening by the kind of the file, in German and light.
+        # Saving, and opening by the kind of the file, in light colours.
         guest.key("ctrl-s")
         time.sleep(2)
         guest.key("ret")
@@ -153,12 +193,6 @@ def main():
         shot("32-files", 2)
         guest.enter("open /Users/root/Desktop/Untitled.pptx")
         shot("33-opened", 6)
-        guest.key("ctrl-q")
-        time.sleep(1)
-        guest.open_terminal()
-        guest.enter("export LANG=de")
-        guest.enter("/Applications/anyPresenter.app /Users/root/Desktop/Untitled.pptx")
-        time.sleep(5)
         mouse.drag(472, 347)
         shot("34-chosen")
         guest.key("ctrl-n")
