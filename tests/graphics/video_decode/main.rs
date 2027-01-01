@@ -510,6 +510,47 @@ fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Pr
     let device = u32::from_str_radix(device, 16).map_err(|_| "invalid device")?;
     let load = |ext: &str| fs::read_to_vec(&format!("/System/bin/{name}.{ext}"));
     let cfg = load("cfg").map_err(|_| "missing configuration")?;
+    if matches!(name, "og8" | "og10") {
+        const FRAMES: usize = 13;
+        const SAMPLES: usize = FRAMES * 128 * 96 * 3 / 2;
+        let data = load("gop").map_err(|_| "missing GOP")?;
+        let order = load("order").map_err(|_| "missing frame order")?;
+        let planar = load("planar").map_err(|_| "missing planar clip")?;
+        let bytes = if profile == Profile::HevcMain10 { 2 } else { 1 };
+        if order.len() != FRAMES || planar.len() != SAMPLES * bytes {
+            return Err("wrong HEVC reference length");
+        }
+        let mut input = data.as_slice();
+        let mut samples = Vec::with_capacity(FRAMES);
+        for _ in 0..FRAMES {
+            // The first two bytes annotate NAL type and seek suppression
+            // for the model. Hardware receives only the encoded sample.
+            let [_, _, a, b, c, d, rest @ ..] = input else {
+                return Err("truncated GOP header");
+            };
+            let len = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+            let (sample, tail) = rest.split_at_checked(len).ok_or("truncated GOP sample")?;
+            if sample.is_empty() {
+                return Err("empty GOP sample");
+            }
+            samples.push(sample);
+            input = tail;
+        }
+        if !input.is_empty() {
+            return Err("trailing GOP data");
+        }
+        // SAFETY: explicit isolated hardware probe with generated inputs.
+        // Only the planar reference is available to the comparison path.
+        let proof = unsafe {
+            libvideo_gpu::verify_native_hevc_clip(
+                profile, vendor, device, &cfg, &samples, &order, &planar,
+            )?
+        };
+        if proof.samples != SAMPLES || (proof.vendor, proof.device) != (vendor, device) {
+            return Err("incomplete or mismatched HEVC clip proof");
+        }
+        return Ok(proof);
+    }
     let nal = load("nal").map_err(|_| "missing IDR")?;
     let reference = load("yuv").map_err(|_| "missing planar reference")?;
     // SAFETY: this isolated test uses only generated fixtures injected
@@ -529,8 +570,8 @@ fn main() {
         };
         let profile = match name {
             "avc" => Profile::AvcHigh,
-            "hevc" => Profile::HevcMain,
-            "main10" => Profile::HevcMain10,
+            "hevc" | "og8" => Profile::HevcMain,
+            "main10" | "og10" => Profile::HevcMain10,
             _ => process::exit(1),
         };
         match verify(name, profile, target) {
@@ -539,7 +580,8 @@ fn main() {
                     "PROOF {} card \"{}\" {:04x}:{:04x}",
                     name, p.name, p.vendor, p.device
                 );
-                println!("PROOF {} matched={} decoded=1", name, p.samples);
+                let frames = if matches!(name, "og8" | "og10") { 13 } else { 1 };
+                println!("PROOF {} matched={} decoded={}", name, p.samples, frames);
                 println!("PROOF {} PASS", name);
             }
             Err(reason) => {

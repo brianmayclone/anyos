@@ -35,7 +35,8 @@ def run(args, work):
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"
     files, geometry = samples(work)
-    parser_only = wpp_samples(work) + open_gop(work)
+    parser_only = wpp_samples(work)
+    clips = open_gop(work)
     pps, sps = reference_avc_headers(work / "avc.mp4")
     pps_line = "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}".format(*pps)
     sps_line = ("VIDEO AVC SPS level={} refs={} frame={} poc={} right={} bottom={} "
@@ -46,12 +47,12 @@ def run(args, work):
         for name in ("hevc", "main10")
     ]
     overlay(base, disk, [(native, "/System/bin/videodecode"), (windows, "/System/bin/video11.exe"),
-                         *files, *parser_only])
+                         *files, *parser_only, *clips])
     args.output.mkdir(parents=True, exist_ok=True)
     with boot(args, disk, fresh=True, cpus=2) as guest:
         inventory = guest.command("videodecode --samples")
         (args.output / "native.log").write_bytes(inventory)
-        for name in ("avc", "hevc", "main10"):
+        for name in ("avc", "hevc", "main10", "og8", "og10"):
             rejected = guest.command(f"videodecode --verify-{name} 10005:0001", expected_status=1)
             (args.output / f"{name}-negative.log").write_bytes(rejected)
             check(f"PROOF {name} error=no matching hardware adapter decoded=0".encode() in rejected
@@ -128,6 +129,7 @@ def run(args, work):
         folder = args.package
         folder.mkdir(parents=True, exist_ok=False)
         sources = [native] + [path for path, _ in files if path.suffix in (".cfg", ".nal", ".yuv")]
+        sources.extend(path for path, _ in clips if path.suffix in (".cfg", ".gop", ".order", ".planar"))
         hashes = []
         for source in sources:
             path = folder / source.name
@@ -141,7 +143,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("--package", type=Path, help="new directory for the tested native program and IDR fixtures")
+    cli.add_argument("--package", type=Path, help="new directory for the tested native program, IDR fixtures and HEVC clips")
     cli.add_argument("--qemu", default="qemu-system-x86_64")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     with tempfile.TemporaryDirectory() as tmp:

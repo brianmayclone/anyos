@@ -42,8 +42,8 @@ Bild kann deshalb länger als zehn Sekunden stehen bleiben, während der
 Ton weiterläuft. Für
 Aufrufer ohne Ereignisschleife bleibt `next_frame` blockierend verfügbar.
 
-Es wird kein GPU-Modul installiert. Der Einzelbildversuch mit
-`libvideo_gpu` bleibt wegen seiner Anforderungen an Eingabe und
+Es wird kein GPU-Modul installiert. Die Einzelbild- und Cliptests mit
+`libvideo_gpu` bleiben wegen ihrer Anforderungen an Eingabe und
 Prozessende vom Abspieler getrennt. Es fehlt ein für laufende Filme
 geeigneter Anbieter mit Demux, Referenzbildern und sicherer Behandlung
 ausstehender Aufträge. **Keine Hardwarewiedergabe belegt.**
@@ -428,6 +428,27 @@ Die Probe akzeptiert Werte von 1 bis 4096 Byte, auch 96 Byte. Bei nicht kohären
 die Probe die Schreibzugriffe vor dem Aufheben der Abbildung sichtbar.
 Sie reicht keinen dieser Testdatenblöcke zur Decodierung ein.
 
+### HEVC-Clipprüfung für Main und Main10
+
+`videodecode --verify-og8 VENDOR:DEVICE` und
+`videodecode --verify-og10 VENDOR:DEVICE` prüfen jeweils 13 Bilder in
+einer Sitzung. Die gleichen Auswahl- und Prozessregeln wie beim
+Einzelbildtest gelten. Zusätzlich müssen Referenzen und Ausgabe in
+getrennten Bildern liegen. Vor der Geräteauswahl prüft die Probe alle
+Pakete und die Anzeigereihenfolge. Sie verwendet einen Eingabepuffer
+für das größte ausgerichtete Paket. Nach jedem bestätigten Auftrag
+vergleicht sie die Ausgabe, bevor sie den Puffer erneut beschreibt.
+Nur wenn alle 239.616 Komponentenwerte übereinstimmen, meldet sie
+`matched=239616 decoded=13`. Die Fence-Frist gilt je Bild.
+
+`tests/graphics/video_decode.py --package` mit einem neuen Zielordner
+sichert das getestete Programm, die Einzelbilddaten, die Clipdateien
+`.cfg`, `.gop`, `.order` und `.planar` sowie SHA-256-Prüfsummen.
+Die Hardwareprobe liest keine `.planes`-Dateien. Nur die erzeugten,
+vertrauenswürdigen Testclips in einem isolierten Prozess verwenden.
+Der Standard-VGA-Gast prüft die Ablehnung des Softwareadapters. Ein
+positiver Durchlauf auf einem Herstellertreiber steht aus.
+
 ### Einzelbildprüfung für AVC High, HEVC Main und Main10
 
 Die Optionen `--verify-avc`, `--verify-hevc` und `--verify-main10` von
@@ -500,7 +521,7 @@ in der richtigen Komponente finden. `source=fixture` bezeichnet diese
 Testdaten. Der Einzelbildversuch liest die Datei `.planes` nie.
 Die Standard-VGA-VM prüft außerdem, dass auch bei expliziter Auswahl
 des Softwareadapters kein Auftrag eingereicht wird. Die Ausgaben stehen
-in `native.log`, den drei `*-negative.log` und `wxe.log` im Ausgabeordner.
+in `native.log`, den fünf `*-negative.log` und `wxe.log` im Ausgabeordner.
 
 Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
 einen Datenstrom verarbeiten. Das Warten auf den GPU-Auftrag muss zeitlich
