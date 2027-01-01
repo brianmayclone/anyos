@@ -53,6 +53,7 @@ import card_model
 import display
 import forger_service
 from display import DISK, inject_esp_kernel, linux_gui, overlay
+import mxe_graphics_card
 from linux_graphics_card import PROCESSOR, prove
 from overlay_files import inject
 from test_board import board
@@ -245,15 +246,16 @@ def draw(guest, args, end):
     ready = b"NT display: engine started"
     if ready not in guest.wait(b"|".join([ready, *ENDS]), left()):
         return ["PROBE not started, the card takes no work"]
-    if not args.linux_programs:
+    if not (args.linux_programs or args.macos_programs):
         guest.command("wxe setup", left())
     # The card began to run after the system had looked for such cards.
     # It writes nt.running anew, but only two files of the package are here, elsewhere.
     guest.command("wxe --refresh-graphics" + (
         "" if args.as_installed else "; cp /System/Drivers/nt.test /System/Drivers/nt.running"), left())
     guest.offset = guest.log.stat().st_size
-    if args.linux_programs:
-        told = prove(guest, guest.log.parent, left, model=args.rehearse, photos=not args.photo_at_end)
+    if args.linux_programs or args.macos_programs:
+        run_programs = mxe_graphics_card.prove if args.macos_programs else prove
+        told = run_programs(guest, guest.log.parent, left, model=args.rehearse, photos=not args.photo_at_end)
         text = guest.log.read_bytes()
         gone = [sign for sign in (card_stop.GONE, card_stop.STOPPED, card_stop.CUT_OFF) if sign in text]
         linux_gui.check(not gone, "the programs ended only after the card was taken away")
@@ -495,6 +497,7 @@ def main():
     cli.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE",
                      help="tell the driver this as well, for its messages, may be repeated")
     cli.add_argument("--vulkan", type=Path, metavar="PROGRAM", help="let this program compute and draw")
+    cli.add_argument("--macos-programs", type=Path, help="directory with Metal probes, traced MXE host, Shotcut.app and card.mp4")
     cli.add_argument("--linux-programs", action="store_true", help="programs of Debian draw through the graphics service")
     cli.add_argument("--photo-at-end", action="store_true",
                      help="no photo of the screen while programs draw: each one stops the guest and makes its waits look long")
@@ -528,9 +531,11 @@ def main():
     cli.add_argument("--cpu", help="processor of the VM for QEMU, if not that of the host")
     cli.add_argument("--dry", action="store_true", help="show the QEMU arguments for the card and stop")
     args = cli.parse_args()
-    programs = bool(args.vulkan or args.linux_programs)
+    programs = bool(args.vulkan or args.linux_programs or args.macos_programs)
     if programs and not (args.vulkan_driver and args.disk) or args.vulkan and args.service and not args.native:
-        cli.error("--vulkan and --linux-programs need --vulkan-driver and --disk, --service needs --native")
+        cli.error("graphics programs need --vulkan-driver and --disk, --service needs --native")
+    if args.macos_programs and (args.linux_programs or args.vulkan or not args.service or args.photo_at_end):
+        cli.error("--macos-programs needs --service and screen captures, and runs alone")
     if args.linux_programs and (args.vulkan or not args.service):
         cli.error("--linux-programs needs --service and goes without --vulkan")
     if args.as_installed and not (args.service and (args.rehearse or args.package)):
@@ -639,6 +644,8 @@ def main():
                       (args.service, "/System/bin/graphics-service.exe")]
             if args.native:
                 files += [(args.native, "/System/bin/probe-native")]
+    if args.macos_programs:
+        files += mxe_graphics_card.files(args.macos_programs)
     if args.disk:
         image = args.disk.resolve(strict=True)
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", image, disk], check=True)

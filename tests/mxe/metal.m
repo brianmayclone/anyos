@@ -6,6 +6,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 typedef struct { NSUInteger w, h, d; } Extent; typedef struct { NSUInteger x, y, z; Extent size; } Box; typedef struct { double r, g, b, a; } Clear;
 extern id MTLCreateSystemDefaultDevice(void);
@@ -73,7 +74,8 @@ kernel void chosen(device uint *out [[buffer(0)]], constant uint *extra [[buffer
 )";
 static int bad, all; static void check(bool y, const char *what) { all++; if (!y) { bad++; printf("FAIL %s\n", what); } }
 // metal --attribute: the location belongs to the link between the two stages.
-static void attribute(id<Metal> d) {
+typedef struct { uint32_t pixel, compute; uint64_t elapsed; } CardResult;
+static void attribute(id<Metal> d, CardResult *result) {
   NSString *source = @R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -89,6 +91,8 @@ fragment float4 paint(Tile t [[stage_in]]) {
 }
 )";
   NSError *error = nil;
+  // Keep the driver probe usable on hosts predating the annotated stage link.
+  if (result) source = [source stringByReplacingOccurrencesOfString:@"[[attribute(0)]]" withString:@""];
   id<Metal> library = [d newLibraryWithSource:source options:nil error:&error];
   check(library != nil, "attribute library");
   if (!library) { if (error) puts(error.localizedDescription.UTF8String); return; }
@@ -107,12 +111,47 @@ fragment float4 paint(Tile t [[stage_in]]) {
   MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
   MTLRenderPassAttachmentDescriptor *a = pass.colorAttachments[0];
   a.texture = texture; a.loadAction = 2; a.storeAction = 1; a.clearColor = (Clear){0, 0, 1, 1};
+  id<Metal> out = nil, more = nil;
+  id kernel = nil;
+  uint64_t start = 0;
+  if (result) {
+    id<Metal> math = [d newLibraryWithSource:text options:nil error:&error];
+    id squares = [math newFunctionWithName:@"squares"];
+    if (squares) kernel = [d newComputePipelineStateWithFunction:squares error:&error];
+    check(kernel != nil, "squares pipeline");
+    if (!kernel) { if (error) puts(error.localizedDescription.UTF8String); return; }
+    uint32_t five = 5;
+    more = [d newBufferWithBytes:&five length:sizeof five options:0];
+    out = [d newBufferWithLength:32 * sizeof(uint32_t) options:0];
+    check(more && out && [out contents], "squares buffers");
+    if (bad) return;
+    // Measure encoding, submission, completion and readback, not shader compilation.
+    start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+  }
   id<Metal> c = [queue commandBuffer], x = [c renderCommandEncoderWithDescriptor:pass];
+  if (!x) { check(false, "render encoder"); return; }
   [x setRenderPipelineState:state]; [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding];
+  if (result) {
+    x = [c computeCommandEncoder];
+    if (!x) { check(false, "compute encoder"); return; }
+    [x setComputePipelineState:kernel]; [x setBuffer:out offset:0 atIndex:0]; [x setBuffer:more offset:0 atIndex:1];
+    [x dispatchThreadgroups:(Extent){8, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding];
+  }
   [c commit]; [c waitUntilCompleted];
   check([c status] == 4 && ![c error], "attribute completion");
+  if (bad) return;
   uint32_t pixels[16][16] = {0};
   [texture getBytes:pixels bytesPerRow:sizeof pixels[0] fromRegion:(Box){0, 0, 0, {16, 16, 1}} mipmapLevel:0];
+  if (result) {
+    const uint32_t *values = [out contents];
+    if (!values) { check(false, "squares readback"); return; }
+    result->pixel = pixels[3][12];
+    result->compute = values[31];
+    uint64_t end = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    check(start && end > start, "card clock");
+    if (start && end > start) result->elapsed = (end - start) / 1000;
+    for (uint32_t i = 0; i < 32; ++i) check(values[i] == i * i + 5, "card squares");
+  }
   check(pixels[3][3] == 0xff000000 && pixels[3][12] == 0xff0000ff, "attribute upper row");
   check(pixels[12][3] == 0xff00ff00 && pixels[12][12] == 0xff00ffff, "attribute lower row");
 }
@@ -444,9 +483,19 @@ static void many_at_once(id<Metal> d) {
 }
 int main(int argc, char **argv) {
   @autoreleasepool {
-    id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); 
+    id<Metal, NSObject> d = MTLCreateSystemDefaultDevice();
+    if (argc == 2 && [@(argv[1]) isEqual:@"--card"]) {
+      CardResult result = {0};
+      NSString *name = [d name];
+      check(d && name.length, "named device");
+      if (d) attribute(d, &result);
+      printf("MXE_CARD name=\"%s\" pixel=%08x compute=%u elapsed_us=%llu failures=%d\n",
+             name.UTF8String ?: "", result.pixel, result.compute, (unsigned long long)result.elapsed, bad);
+      return bad != 0;
+    }
+    if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]);
     if (argc == 2 && [@(argv[1]) isEqual:@"--attribute"]) {
-      attribute(d);
+      attribute(d, NULL);
       printf("%d checks, %d failures\n", all, bad);
       return bad != 0;
     }

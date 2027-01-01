@@ -195,6 +195,10 @@ static bool work(struct order *order, int *fd)
    struct job *job = &order->job;
    switch (job->op) {
    case OPEN:
+#ifdef ANYOS_TRACE_SUBMITS
+      fprintf(stderr, "graphics open: worker=%lu\n", (unsigned long)GetCurrentProcessId());
+      fflush(stderr);
+#endif
       return vkr_renderer_create_context(job->instance, VENUS, 5, "anyos");
    case CONTROL:
       return job->count <= 35 && vkr_renderer_submit_cmd(job->instance, job->words, job->count * 4);
