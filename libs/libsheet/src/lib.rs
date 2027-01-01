@@ -13,6 +13,7 @@ pub mod formula;
 mod functions;
 pub mod loss;
 pub mod picture;
+pub mod pivot;
 pub mod place;
 pub mod rules;
 pub mod sheet;
