@@ -32,7 +32,7 @@ zählt getrennt und verwendet eine einzige fortlaufende Installation.
 | R016 | admin | Surf | Foxit PDF Reader | nein | ? | ? | ? | ? | Nach Cookie-Ablehnung und erneut nach Zurück erscheint statt der Downloadseite eine leere Facebook-Seite [#2887](https://github.com/brianmayclone/anyos/issues/2887). |
 | R017 | admin | Surf | CutePDF Writer 4.0, PE32 EXE | ja | nein | ? | ? | ? | CuteWriter.exe, 7813952 Bytes. ShellExecuteEx verweigert Zugriff mit Code 5 [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 | R021 | admin | Surf | VS Code User x64 1.151.1 | ja | ? | ? | ? | ? | 261851472 Bytes. Lizenzdialog zeigt RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). |
-| R027 | admin | Surf | PuTTY 0.85 x64 MSI | ja | ja | ja | ? | ja | 0.7.10701. Download über den direkten Herstellerlink. Beim schnellen Feldwechsel landete das letzte Zeichen des Hostnamens im Portfeld (#3189). Nach der Deinstallation zeigte die geöffnete App-Liste drei veraltete Einträge. |
+| R027 | admin | Surf | PuTTY 0.85 x64 MSI | ja | ja | ja | ? | ja | 0.7.10701. Download über den direkten Herstellerlink. Der Test klickte zu früh auf „Port“. Mit dem Standardtempo speicherte PuTTY beide Profile vollständig (#3189). Nach der Deinstallation zeigte die geöffnete App-Liste drei veraltete Einträge. |
 | R032 | admin | Surf | WinDirStat 2.9.3 x64 MSI | ja | nein | ? | ? | ? | 0.7.10701. Nach der Systemfreigabe scheiterte die Installation mit Status 1603. Kein Treffer im Appmenü (#2511). |
 | R038 | admin | Surf | gVim 9.2.1600 x64, PE32-Setup | ja | ? | ? | ? | ? | 0.7.10701, im Finder geöffnet. Englisch gewählt, am Lizenzdialog abgebrochen. ZIP separat geprüft. |
 | R050 | admin | Surf | SumatraPDF 3.6.1 x64 EXE | ja | ja | ja | ja | ja | 0.7.10701. Beim zweiten Start war die PDF wieder offen. Nach dem Entfernen blieben der Programmordner und eine temporäre Batchdatei. |
@@ -68,9 +68,18 @@ im Hostfeld und `22d` im Portfeld. Mit und ohne anschließende Änderung
 des Ports auf 2227 fehlte das `d` im gespeicherten Hostnamen. Wartete
 der Test vor dem Klick zwei Sekunden länger, enthielten beide Profile
 den vollständigen Namen. Die Registrierung bestätigte in beiden
-Varianten die Ports 22 und 2227. Ob der Klick die letzte Taste bereits
-in QEMU überholte, bleibt [offen](https://github.com/brianmayclone/anyos/issues/3189).
-Die Benutzung bleibt in der Tabelle ungeklärt.
+Varianten die Ports 22 und 2227.
+
+Ein Vergleich mit drei Starts auf derselben Testplatte klärte die
+[Reihenfolge der Eingaben](https://github.com/brianmayclone/anyos/issues/3189).
+Bei 70 ms meldete QEMU den Druck auf die linke Maustaste vor dem letzten
+`d`. Im Portfeld stand wieder `22d`. Der Test verwendet jetzt das
+Standardtempo des Gasts (hier 105 ms pro Taste). In beiden Kontrollläufen
+meldete QEMU Druck und Freigabe des `d` vor dem Mausklick. Ohne zusätzliche
+Pause speicherte PuTTY `example.invalid` mit Port 22 und mit Port 2227.
+Die Prüfung der Registrierung nach dem Herunterfahren bestätigte beide
+Wertepaare. Die Tabelle lässt „Benutzen“ offen, weil diese beiden Profile
+noch nicht wieder über „Load“ geladen wurden.
 
 **R032 auf 0.7.10701.** Surf lud das x64-Paket von der Herstellerseite
 (2 486 272 Bytes, SHA-256
