@@ -145,9 +145,9 @@ def exercise(guest, mouse):
     print("PASS omitted, blank, explicit zero, older, equal and newer versions")
 
 
-def main():
+def run_guest(description, fixture, exercise):
     cli = parser()
-    cli.description = __doc__
+    cli.description = description
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
     cli.add_argument("--store", type=Path)
     cli.add_argument("--libanyui", type=Path)
@@ -173,4 +173,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run_guest(__doc__, fixture, exercise)

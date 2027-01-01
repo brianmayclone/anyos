@@ -96,6 +96,18 @@ Inspect `verify-detail.png` and `verify-returned.png`. The first run should
 return to Installed. The second should stay on About anyOS. In both runs,
 `verify-list.png` should show one fewer app and no Aaa Probe.
 
+## Local shortcut icons (#2322)
+
+Use a clean English 1024×768 guest with Pillow on the host. The test puts
+four synthetic Windows shortcuts into a temporary overlay. Two use the
+Studio icon from this repository. For each category, check the neutral
+placeholder and local artwork in Installed and on the detail page. No
+Windows executable or network connection is required.
+
+```sh
+python3 tests/compat/store_shortcut_icons.py --base build/common-base/clean --nvme --output build/shortcut-icons
+```
+
 ## Offline retry and oversized product information (#3045)
 
 Use a fresh image containing the updated Store and an English 1024×768
