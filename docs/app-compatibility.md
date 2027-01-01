@@ -319,6 +319,12 @@ run on physical hardware.
 
 ## Windows apps
 
+On a light desktop at 100%, 150% and 200%, Notepad++ 8.9.9.1 portable
+x64 displayed both “Find All” labels in full after Ctrl+F. Each label
+wrapped onto two lines and retained its underlined keyboard cue. In the
+SumatraPDF 3.6.1 x64 installer, Options and Install SumatraPDF stayed on
+one line. The test stopped before installing SumatraPDF. (#3145)
+
 The [200-program browser test](wxe/popular-programs.md) tracks download,
 installation from Finder, launch, use and removal separately (#2863, #2412).
 On 9436-LXE with root and VGA, Surf reached a sign-in requirement before

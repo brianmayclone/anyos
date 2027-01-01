@@ -934,6 +934,11 @@ impl Controls {
                 }
                 BUTTON => {
                     let button = ui::Button::new(text);
+                    // BS_MULTILINE belongs to the class-specific high word of CREATE_CONTROL.
+                    // Keep the original display bytes for the mnemonic and GetWindowText.
+                    if matches!(button_type, 0 | 1) && (a >> 16) & 0x2000 != 0 {
+                        button.set_state(1);
+                    }
                     button.set_color(button_color(button_type, false));
                     button.on_click(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
                     *button
