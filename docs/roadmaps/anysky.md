@@ -1008,7 +1008,13 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
   in jedem Fenster etwas zu entscheiden. Satellit und Fernschiff stehen startbereit, zwei Forschungen sind offen. Der Stand liegt als `play/showcase.save` im Spiel
   und entsteht in `tools/anysky-host/src/showcase.rs`. Kommt ein Gebäude dazu, dort eintragen und ihn mit den Schritten
   `showcase` und `save showcase.save` neu erzeugen. `tests/showcase.rs` meldet, was fehlt.
-  Seine Inseln sind flach, nur die Quellinsel hat eine Stufe im Bach, für Stauwerk und Wasserschnecke.
+  Die acht Bodeninseln verwenden die Höhenprofile ihrer jeweiligen Landschaft. Von den Siedlungen führen
+  befestigte Zufahrten zu Windrädern oder Solarfeldern auf den Anhöhen. Die Orbitalstation liegt auf einem ebenen Deck.
+  Auf der Quellinsel liegen die Äcker bei den Wasserwerken. Auf der Sturmkante führt ein Tunnel zu den
+  Schrottfängern, auf der Wrackinsel ein Viadukt. Die Zahnradbahn der Wrackinsel fährt über zwei Steigungen.
+  Im alten Rechenzentrum führt ein Schrägaufzug zum Wohnhaus auf der Anhöhe. Neben den drei Sonderwegen
+  gibt es jeweils eine Zufahrt für die Werkstatt. Die drei Spannungsebenen und beide Arten von
+  Umspannstationen lassen sich an der Bahnstrecke der Werkstattinsel verfolgen.
 - **Bewohner ansehen:** `evening` ist die Stadt mit allen Orten für den Feierabend, `dusk` wartet bis zum Abend,
   `rebuild` wertet alle Häuser auf, die es können, `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
   `life` ist die Stadt mit Äckern und Denkmälern, `hour 250` wartet bis zu dieser Tageszeit (in Tausendsteln, 500 ist

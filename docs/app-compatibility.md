@@ -24,6 +24,8 @@ Local voltage tests cover research, staffing, interrupted repairs, 5/10/15-tile 
 
 Host tests for [individual drone upgrades](roadmaps/anysky.md#drohnen-im-drohnenturm) cover unlocking designs, choosing a drone at 800 × 600, mixed local and inter-island fleets, restoring pending refits from version 13 saves and moving equipped towers by crane. Guest verification is pending.
 
+The [Alt + `anysky` world](roadmaps/anysky.md#testen) has eight inhabited rocky islands and an orbital platform. Holding left Alt and typing `anysky` at the Linux desktop game's title screen created a new nine-island save. Host tests load the embedded world and check depot routes to buildings, repair crews for machines and network equipment, and open-sky approaches to the docks. They follow the rack railway, trace cart routes through the tunnel and over the viaduct and lift, and check the spring's drainage and powered waterworks. At both the one-hour and two-hour marks, all 181 homes had food and water.
+
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |
