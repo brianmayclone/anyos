@@ -37,7 +37,7 @@
 //! ## CMD_PROBE_HOTPLUG (0x7005)
 //!
 //! Reconcile the connected outputs after a compositor notification.
-//! A requester of u32::MAX needs no reply.
+//! A requester of u32::MAX reports an observed change and needs no reply.
 //!
 //!   evt[0] = 0x7005
 //!   evt[1] = requester_sub
@@ -141,7 +141,12 @@ pub fn handle_request(evt: &[u32; 5], active: &mut Active) -> [u32; 5] {
             [EVT_LAYOUT_CHANGED, r, count as u32, 0, 0]
         }
         CMD_PROBE_HOTPLUG => {
-            [EVT_HOTPLUG_DONE, refreshed.unwrap_or(0), 0, 0, 0]
+            let status = match refreshed {
+                Some(status) => status, // already applied the new topology
+                None if evt[1] == u32::MAX => active.reconnect(),
+                None => 0, // manual search with unchanged outputs
+            };
+            [EVT_HOTPLUG_DONE, status, 0, 0, 0]
         }
         CMD_SET_OUTPUT_CONFIG => {
             // SHM payload = OutputConfigBlob (#[repr(C)], 104 bytes,

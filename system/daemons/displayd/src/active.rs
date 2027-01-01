@@ -99,6 +99,18 @@ impl Active {
         Some(self.switch(ports))
     }
 
+    /// A disconnect and reconnect can leave the same ports and live keys.
+    /// The compositor saw a change, so the trial no longer belongs to them.
+    pub fn reconnect(&mut self) -> u32 {
+        if let Some(trial) = self.preview.take() {
+            self.rollback(trial.restore)
+        } else if self.ports.is_empty() {
+            0
+        } else {
+            self.apply()
+        }
+    }
+
     fn switch(&mut self, ports: Vec<Port>) -> u32 {
         self.load(ports, true);
         if self.ports.is_empty() && !self.retry {

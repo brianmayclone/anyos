@@ -512,3 +512,80 @@ fn retry_after_rejected_cancel_uses_the_pre_trial_mode() {
     assert_eq!(handle_request(&reapply, &mut active)[1], 0);
     APPLIED.with(|v| assert_eq!(v.borrow().last().unwrap().get(&width), None));
 }
+
+#[test]
+fn rapid_replug_invalidates_preview_only_on_a_hotplug_notification() {
+    use protocol::*;
+    let (mut active, mut keys, b) = remove_a();
+    assert_eq!(plug(&mut keys, true), b);
+    assert_eq!(active.refresh(), Some(0));
+    let before = registry();
+    let (status, token) = active.preview(
+        global(EDID),
+        vec![(EDID, edit(EDID, 200)), (b, edit(b, 150))],
+    );
+    assert_eq!(status, 0);
+    // The compositor drains both events before displayd sees either one.
+    assert_eq!(plug(&mut keys, false), b);
+    assert_eq!(plug(&mut keys, true), b);
+    let calls = APPLIED.with(|v| v.borrow().len());
+    let search = [CMD_PROBE_HOTPLUG, 7, 0, 0, 0];
+    assert_eq!(handle_request(&search, &mut active)[1], 0);
+    assert!(active.pending());
+    shown(b, 150);
+    assert_eq!(APPLIED.with(|v| v.borrow().len()), calls);
+
+    let notice = [CMD_PROBE_HOTPLUG, u32::MAX, 0, 0, 0];
+    assert_eq!(handle_request(&notice, &mut active)[1], 0);
+    assert!(!active.pending());
+    assert_ne!(
+        handle_request(&[CMD_KEEP, 7, token, 0, 0], &mut active)[1],
+        0
+    );
+    shown(EDID, 200);
+    shown(b, 100);
+    assert_eq!(APPLIED.with(|v| v.borrow().len()), calls + 1);
+    // A monitor can also need its confirmed layout without an open trial.
+    assert_eq!(handle_request(&notice, &mut active)[1], 0);
+    assert_eq!(APPLIED.with(|v| v.borrow().len()), calls + 2);
+    assert_eq!(registry(), before);
+}
+
+#[test]
+fn notified_topology_change_applies_the_survivor_once() {
+    use protocol::*;
+    let (mut active, mut keys, b) = remove_a();
+    plug(&mut keys, true);
+    active.refresh();
+    let calls = APPLIED.with(|v| v.borrow().len());
+    plug(&mut keys, false);
+    assert_eq!(
+        handle_request(&[CMD_PROBE_HOTPLUG, u32::MAX, 0, 0, 0], &mut active)[1],
+        0
+    );
+    assert_eq!(APPLIED.with(|v| v.borrow().len()), calls + 1);
+    shown(b, 100);
+}
+
+#[test]
+fn rejected_hotplug_rollback_consumes_token_but_reapply_can_retry() {
+    use protocol::*;
+    let (mut active, _, b) = remove_a();
+    let before = registry();
+    let token = preview(&mut active, b);
+    REJECT_NEXT_LAYOUT.set(true);
+    let notice = [CMD_PROBE_HOTPLUG, u32::MAX, 0, 0, 0];
+    assert_eq!(handle_request(&notice, &mut active)[1], 1);
+    assert!(!active.pending());
+    shown(b, 150);
+    assert_ne!(
+        handle_request(&[CMD_KEEP, 7, token, 0, 0], &mut active)[1],
+        0
+    );
+    assert_eq!(
+        handle_request(&[CMD_REAPPLY_LAYOUT, 7, 0, 0, 0], &mut active)[1],
+        0
+    );
+    shown(b, 100);
+    assert_eq!(registry(), before);
+}

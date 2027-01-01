@@ -211,7 +211,11 @@ calls — the only added work is the extra `RESOURCE_FLUSH` per mirror.
 5. Before handling a probe or client request, displayd compares the
    connected ports, live keys and original EDID hashes with its last
    snapshot. A change invalidates any pending trial and selects the
-   matching profile. A repeated probe leaves the running layout alone.
+   matching profile. When the snapshot is unchanged, a manual search
+   leaves the layout alone. A no-reply hotplug notification still
+   invalidates a trial and reapplies the confirmed layout once, since
+   unplugging and reconnecting can yield the same list. A delayed
+   notification can also cancel a trial started after the event.
 6. As the registered layout owner, displayd calls
    `SYS_DISPLAY_SET_LAYOUT`. Never schedule a new apply in response
    to `LayoutApplied`. A preferred mode change with unchanged keys
