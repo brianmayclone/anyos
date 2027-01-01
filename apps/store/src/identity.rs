@@ -393,6 +393,15 @@ mod tests {
     }
 
     #[test]
+    fn dolphin_launch_only_applies_to_the_tested_android_release() {
+        let id = "org.dolphinemu.dolphinemu";
+        assert_eq!(evidence(Android, id, "2603a"), Some(1));
+        assert_eq!(evidence(Android, id, "2603"), None);
+        assert_eq!(evidence(Android, id, "2603b"), None);
+        assert_eq!(evidence(Linux, "dolphin-emu", "LXE"), None);
+    }
+
+    #[test]
     fn joplin_note_failure_is_scoped_to_the_android_release() {
         let id = "net.cozic.joplin";
         assert_eq!(evidence(Android, id, "3.7.14"), Some(0));
