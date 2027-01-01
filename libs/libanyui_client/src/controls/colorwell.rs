@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use anyos_std::i18n::t;
 
 use crate::events::ColorSelectedEvent;
-use crate::{events, lib, theme, Button, Canvas, ColorPickerDialog, Control, View, Widget, Window, KIND_COLOR_WELL};
+use crate::{events, lib, theme, Button, ColorPickerDialog, Control, View, Widget, Window, KIND_COLOR_WELL};
 use crate::{KEY_ESCAPE, WIN_FLAG_NOT_RESIZABLE, WIN_FLAG_NO_MAXIMIZE, WIN_FLAG_NO_MINIMIZE};
 
 leaf_control!(ColorWell, KIND_COLOR_WELL);
@@ -87,26 +87,34 @@ fn choose(title: &str, palette: Palette, well: ColorWell, chosen: Rc<dyn Fn(u32)
     win.set_color(tc.window_bg);
     (lib().set_modal)(win.id(), well.id());
     let now = well.get_selected_color();
+    let mut first = None;
     for (n, color) in colors.iter().enumerate() {
         let color = 0xFF00_0000 | color;
         let (x, y) = (MARGIN + (n % COLUMNS) as i32 * 44, 18 + (n / COLUMNS) as i32 * 38);
+        // Arrow keys lead from cell to cell, which shows the focus around the ring.
+        let cell = View::new();
+        cell.set_position(x - 4, y - 4);
+        cell.set_size(44, 36);
         // The ring shows the color of now, and light colors on white.
         let ring = View::new();
-        ring.set_position(x - 2, y - 2);
+        ring.set_position(2, 2);
         ring.set_size(40, 32);
         ring.set_color(if color == now { tc.accent } else { tc.separator });
-        win.add(&ring);
-        let swatch = Canvas::new(36, 28);
-        swatch.set_position(x, y);
+        cell.add(&ring);
+        let swatch = View::new();
+        swatch.set_position(2, 2);
         swatch.set_size(36, 28);
-        swatch.clear(color);
-        swatch.set_interactive(true);
+        swatch.set_color(color);
+        ring.add(&swatch);
         let chosen = chosen.clone();
-        swatch.on_click(move |_| {
+        cell.on_click(move |_| {
             win.destroy();
             chosen(color);
         });
-        win.add(&swatch);
+        win.add(&cell);
+        if n == 0 || color == now {
+            first = Some(cell);
+        }
     }
     let other = Button::new(t("Other Color..."));
     other.set_position(MARGIN, height);
@@ -121,6 +129,9 @@ fn choose(title: &str, palette: Palette, well: ColorWell, chosen: Rc<dyn Fn(u32)
             true
         });
     });
+    if let Some(cell) = first {
+        cell.focus();
+    }
     win.on_key_down(move |key| {
         if key.keycode == KEY_ESCAPE {
             win.destroy();
