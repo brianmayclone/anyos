@@ -1,9 +1,9 @@
 //! `workbook.xml`: which sheets there are, names, and the order of reading.
-use super::{colour::Palette, sheet::{self, keep, Common}, strings, styles, tag::{flag, number}, text, NAMES};
+use super::{colour::Palette, sheet::{self, keep, Common}, strings, styles, tag::{finite, flag, number}, text, NAMES};
 use crate::{own, FORMAT};
 use alloc::{borrow::ToOwned, collections::BTreeSet, format, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader}, Copies, Error, Limits, Package};
-use libsheet::{formula, sheet::Kept, workbook::Name, Area, Grammar, Loss, SheetId, Workbook};
+use libsheet::{formula, sheet::Kept, workbook::{Name, Repeats}, Area, Grammar, Loss, SheetId, Workbook};
 
 /// A workbook from a file.
 #[derive(Debug)]
@@ -112,6 +112,11 @@ fn outline(xml: &str, book: &mut Workbook) -> Result<(Vec<Entry>, Vec<Defined>),
                 if let Some(name) = tag.attr("", "codeName") {
                     book.kept.push(keep(own::CODE_NAME, name));
                 }
+            }
+            ("x", "calcPr") if flag(&tag, "iterate", false) => {
+                let usual = Repeats::default();
+                let change = finite(&tag, "iterateDelta").filter(|c| *c >= 0.0).unwrap_or(usual.change);
+                book.repeats = Some(Repeats { most: number(&tag, "iterateCount").unwrap_or(usual.most), change });
             }
             ("x", "workbookView") if sheets.is_empty() => book.active = number(&tag, "activeTab").unwrap_or(0),
             ("x", "workbookProtection") => {

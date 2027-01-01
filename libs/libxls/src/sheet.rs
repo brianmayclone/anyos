@@ -1,7 +1,7 @@
 //! One sheet.
 use crate::{chart::{self, Reading}, condition::{self, Place}, formula, link, record::{Data, Records}, text, workbook::{lose, Common}, Error};
 use alloc::{collections::BTreeMap, string::{String, ToString}, vec::Vec};
-use libsheet::{formula::{read_or_keep, Body}, place::{COLUMNS, ROWS}, sheet::{Column, Sheet}, style::Font, Area, At, Error as Wrong, Grammar, SheetId, StyleId, Value, Workbook};
+use libsheet::{formula::{read_or_keep, Body}, place::{COLUMNS, ROWS}, sheet::{Column, Sheet}, style::Font, Area, At, Error as Wrong, Grammar, SheetId, StyleId, Value, Workbook, workbook::Repeats};
 use libxlsx::common::{column_width, paper, parts};
 
 /// 1/20 points in EMU
@@ -41,6 +41,8 @@ pub fn read(book: &mut Workbook, id: SheetId, mut records: Records, common: &mut
     let mut later = Later::default();
     let (mut depth, mut object, mut areas, mut order) = (0u32, 0, Vec::new(), 0);
     // The box of the next chart, and the chart that is open. `None` after something wrong in it
+    // Every sheet has the same settings for circles of formulas
+    let (mut repeats, mut wanted) = (Repeats::default(), false);
     let (mut drawing, mut chart): (&[u8], Option<Reading>) = (&[], None);
     while let Some(mut record) = records.next() {
         let data = &mut record.data;
@@ -78,6 +80,9 @@ pub fn read(book: &mut Workbook, id: SheetId, mut records: Records, common: &mut
                     }
                 }
             }
+            0x0C => repeats.most = data.u16()?.into(),
+            0x10 => repeats.change = Some(data.f64()?).filter(|c| c.is_finite() && *c >= 0.0).unwrap_or(repeats.change),
+            0x11 => wanted = data.u16()? != 0,
             0xEC => drawing = data.rest(),
             0x5D => object = self::object(data, &mut later)?,
             0x1B6 => {
@@ -113,6 +118,9 @@ pub fn read(book: &mut Workbook, id: SheetId, mut records: Records, common: &mut
                 }
             }
         }
+    }
+    if wanted {
+        book.repeats = Some(repeats);
     }
     finish(book, id, common, later)
 }

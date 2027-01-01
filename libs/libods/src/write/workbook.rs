@@ -1,7 +1,7 @@
 //! The parts of the file.
 use super::{cells::Table, chart, condition, extras, pivot, root, settings, styles::{self, Found, Once}};
 use crate::names::VERSION;
-use alloc::{format, string::String, sync::Arc, vec::Vec};
+use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use libopc::{Builder, Error, Limits};
 use libsheet::{picture, Area, Loss, Sheet, SheetId, Value, Workbook};
 
@@ -97,6 +97,9 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     }
     if book.from_1904 {
         body.empty("table:null-date", &[("table:date-value", "1904-01-01")]);
+    }
+    if let Some(repeats) = book.repeats {
+        body.empty("table:iteration", &[("table:status", "enable"), ("table:steps", &repeats.most.to_string()), ("table:maximum-difference", &repeats.change.to_string())]);
     }
     body.end();
     let mut validated: Vec<Vec<(Area, String)>> = Vec::new();

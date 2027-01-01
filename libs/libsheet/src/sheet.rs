@@ -24,9 +24,22 @@ pub(crate) enum State {
     Old,
     /// Being calculated, waits for others
     Busy,
+    /// Part of a circle that other programs repeat. It keeps its last result
+    Kept,
+}
+
+impl State {
+    pub(crate) fn is_due(self) -> bool {
+        matches!(self, State::Old | State::Busy)
+    }
 }
 
 impl Cell {
+    /// The result comes from the file or from before the last changes, because this program
+    /// cannot calculate the formula.
+    pub fn is_old(&self) -> bool {
+        self.state == State::Kept || self.formula.as_ref().is_some_and(|f| f.frozen)
+    }
     pub fn is_blank(&self) -> bool {
         self.value.is_empty() && self.formula.is_none()
     }

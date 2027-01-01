@@ -3,7 +3,7 @@ use super::{condition, extras, kept::{self, Links, Used}, sheet::{self, Common},
 use crate::{own, read, FOREIGN, FORMAT};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use libopc::{xml::Writer, Builder, Error, Limits, Package};
-use libsheet::{formula::{Body, File}, loss::key, sheet::Kept, Loss, Workbook};
+use libsheet::{formula::{Body, File}, loss::key, sheet::Kept, Area, Loss, Workbook};
 
 /// What the name of the new file says. Excel refuses a file whose name and content disagree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +168,18 @@ fn outline(book: &Workbook, sheets: &[String], caches: &[(u32, String)], macros:
         out.raw(&xml);
     }
     names(&mut out, book);
-    out.empty("calcPr", &[("calcId", "191029")]);
+    out.start("calcPr");
+    out.attr("calcId", "191029");
+    if let Some(repeats) = book.repeats {
+        out.attr("iterate", "1");
+        out.attr("iterateCount", &repeats.most.to_string());
+        out.attr("iterateDelta", &repeats.change.to_string());
+        // Only Excel can bring these results up to date
+        if book.sheets().iter().any(|s| s.cells(Area::all()).any(|c| c.1.is_old())) {
+            out.attr("fullCalcOnLoad", "1");
+        }
+    }
+    out.end();
     for name in ["pivotCaches", "extLst", own::SETTINGS] {
         let xml = carried(name, to)?;
         if name == "pivotCaches" && !caches.is_empty() {

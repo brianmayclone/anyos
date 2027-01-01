@@ -77,6 +77,11 @@ shows that this result was not calculated here. The formula goes back into a fil
 If rows or columns are inserted or deleted, such a formula cannot follow. Then its last result
 stays as a value, and anyCal says so. Undo brings the formula back.
 
+Some workbooks have formulas that depend on themselves and are repeated until the result hardly
+changes. anyCal does not repeat them: they keep their last result, with the same mark after a
+change. Saving keeps the setting, and Excel calculates an XLSX file again when it opens it. In all
+other workbooks such a formula shows `#REF!`.
+
 ## Not there yet
 
 - Pivot tables with filters, groups of dates, calculated fields or another order cannot be changed.

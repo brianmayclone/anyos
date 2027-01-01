@@ -101,7 +101,7 @@ impl Workbook {
         let mut old = 0usize;
         for &(id, at) in &places {
             if let Some(cell) = self.sheet_mut(id).and_then(|s| s.existing(at)) {
-                if cell.formula.as_ref().is_some_and(|f| !f.frozen) && cell.state == State::Right {
+                if cell.formula.as_ref().is_some_and(|f| !f.frozen) && !cell.state.is_due() {
                     cell.state = State::Old;
                     old += 1;
                 }
@@ -127,7 +127,7 @@ impl Workbook {
                     waiting.pop();
                     continue;
                 };
-                if cell.state == State::Right {
+                if !cell.state.is_due() {
                     waiting.pop();
                     continue;
                 }
@@ -146,7 +146,7 @@ impl Workbook {
                             for asked in waiting.split_off(start) {
                                 let member = self.owner(asked);
                                 if self.state(member) == State::Busy {
-                                    old -= self.store(member, Arg::One(Value::Error(Error::Circle)));
+                                    old -= if self.repeats.is_some() && self.has_result(member) { self.keep(member) } else { self.store(member, Arg::One(Value::Error(Error::Circle))) };
                                 }
                             }
                         } else {
@@ -166,7 +166,7 @@ impl Workbook {
     /// The cell with the formula, if another one fills this cell.
     fn owner(&self, place: Place) -> Place {
         let Some(cell) = self.sheet(place.0).and_then(|s| s.cell(place.1)) else { return place };
-        if cell.formula.is_some() || cell.state == State::Right {
+        if cell.formula.is_some() || !cell.state.is_due() {
             return place;
         }
         self.links.arrays.iter().find(|((sheet, _), area)| *sheet == place.0 && area.contains(place.1)).map_or(place, |(owner, _)| *owner)
@@ -188,6 +188,25 @@ impl Workbook {
         }
     }
 
+    /// Whether a cell has a result that the steps of another program could have given.
+    fn has_result(&self, place: Place) -> bool {
+        self.sheet(place.0).is_some_and(|s| !matches!(s.value(place.1), Value::Empty | Value::Error(Error::Circle)))
+    }
+
+    /// Leaves the last result. The steps to a better one depend on the order of the cells,
+    /// and a guess would look like a result. Returns how many cells are done now.
+    fn keep(&mut self, place: Place) -> usize {
+        let Some(sheet) = self.sheet_mut(place.0) else { return 0 };
+        let area = sheet.cell(place.1).and_then(|c| c.formula.as_ref()).and_then(|f| f.array).unwrap_or(Area::cell(place.1));
+        let mut done = 0;
+        for at in area.cells() {
+            let cell = sheet.cell_mut(at);
+            done += cell.state.is_due() as usize;
+            cell.state = State::Kept;
+        }
+        done
+    }
+
     /// Returns how many cells are right now.
     fn store(&mut self, place: Place, result: Arg) -> usize {
         let Some(sheet) = self.sheet_mut(place.0) else { return 0 };
@@ -204,7 +223,7 @@ impl Workbook {
             };
             let cell = sheet.cell_mut(at);
             cell.value = shown(value);
-            done += (cell.state != State::Right) as usize;
+            done += cell.state.is_due() as usize;
             cell.state = State::Right;
         }
         done

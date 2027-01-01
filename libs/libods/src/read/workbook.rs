@@ -3,7 +3,7 @@ use super::{cells::Table, condition::{self, Home}, extras::{self, Papers}, pivot
 use crate::names::NAMES;
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use libopc::{xml::{self, Event, Reader}, Copies, Error, Limits, Package};
-use libsheet::{sheet::{Kept, Validation}, Area, Loss, SheetId, Workbook};
+use libsheet::{sheet::{Kept, Validation}, Area, Loss, SheetId, workbook::Repeats, Workbook};
 
 /// A workbook from a file.
 #[derive(Debug)]
@@ -106,6 +106,11 @@ fn outline(xml: &str, book: &mut Workbook, losses: &mut Losses) -> Result<Vec<Sh
                 let outside = reader.depth() - 1;
                 while reader.depth() > outside {
                     if let Event::Start(tag) = reader.next()? {
+                        if tag.key() == ("table", "iteration") && tag.attr("table", "status") == Some("enable") {
+                            let usual = Repeats::default();
+                            let number = |name: &str| tag.attr("table", name)?.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+                            book.repeats = Some(Repeats { most: number("steps").map_or(usual.most, |n| n as u32), change: number("maximum-difference").unwrap_or(usual.change) });
+                        }
                         if tag.key() == ("table", "null-date") {
                             book.from_1904 = tag.attr("table", "date-value").is_some_and(|date| date.starts_with("1904"));
                         }
