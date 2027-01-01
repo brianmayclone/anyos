@@ -37,13 +37,13 @@ fn main() {
     // Initialize libzip for archive operations
     if !libzip_client::init() {
         println!("apkg: failed to load libzip.so");
-        return;
+        anyos_std::process::exit(1);
     }
 
     // Initialize libhttp for HTTP/HTTPS downloads
     if !libhttp_client::init() {
         println!("apkg: failed to load libhttp.so");
-        return;
+        anyos_std::process::exit(1);
     }
 
     // Ensure directories exist

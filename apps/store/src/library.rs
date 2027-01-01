@@ -349,6 +349,29 @@ impl AppState {
         }))
     }
 
+    pub(super) fn finish_refresh(&mut self, success: bool) {
+        self.refresh_pid = None;
+        self.refresh_failed = !success;
+        self.refresh_pending = true;
+        // An installation started during refresh owns the status bar.
+        if !self.installing.is_empty() {
+            return;
+        }
+        if success {
+            self.status.set_text("");
+        } else {
+            let message = t("Failed to update index");
+            let full = if connected() {
+                String::from(message)
+            } else {
+                format!("{} · {message}", t("No network connection"))
+            };
+            self.status.set_text(message);
+            self.status.set_mark(anyui::Mark::Error);
+            self.outcome = Some(Outcome { full, message, short: t("Failed") });
+        }
+    }
+
     pub(super) fn clear_outcome(&mut self) {
         if self.outcome.take().is_some() {
             self.status.set_tooltip("");
