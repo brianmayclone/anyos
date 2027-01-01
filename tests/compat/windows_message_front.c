@@ -5,6 +5,7 @@
 // The message must remain visible and clicking Yes must still exit with 42.
 // With MB_TASKMODAL, Tab then Enter must choose No (exit 7).
 // With MB_DEFBUTTON2, Enter alone exits 7 and Tab then Enter exits 42.
+// Right then Enter from Yes exits 7. Left then Enter from No exits 42.
 #include <stddef.h>
 #include <stdint.h>
 
