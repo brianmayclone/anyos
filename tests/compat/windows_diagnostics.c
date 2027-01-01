@@ -5,6 +5,7 @@
 #include <dbghelp.h>
 #include <dhcpcsdk.h>
 #include <iphlpapi.h>
+#include <stddef.h>
 
 static struct {
     SYMBOL_INFO info;
