@@ -12493,7 +12493,7 @@
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker.",
+    "scope": "Where Microsoft lists several packages for a card, anyOS takes one that speaks WDI. Checked with the packages only, not with a card. No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker.",
     "source": "",
     "evidence": [],
     "basis": "windows",

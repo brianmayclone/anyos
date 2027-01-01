@@ -368,9 +368,13 @@ registration function and the class extensions that a driver names:
 
 | Model | Found in |
 | --- | --- |
-| WDI (`NdisMRegisterWdiMiniportDriver`) | Intel 7265, AX201, AX210, BE200 (`NETwtw*`). MediaTek MT7921, MT7922. Qualcomm QCA6174, QCA9377. Realtek 8723BE, 8812AU, 8821CE, 8822CE, 8852BE |
+| WDI (`NdisMRegisterWdiMiniportDriver`) | Intel 7265, AX201, AX210, BE200 (`NETwtw*`). MediaTek MT7921, MT7922. Qualcomm QCA6174, QCA9377. Realtek 8723BE, 8812AU, 8821CE, 8822CE, 8852BE. Broadcom BCM4352, BCM4360 (packages of 2015 and 2016) |
 | WiFiCx on NetAdapterCx | Intel AX201, AX210, BE200 (`NETwaw*`). MediaTek MT7925. Qualcomm WCN6855, WCN7850. Realtek 8922AE |
-| Older NDIS miniport without either, presumably native 802.11 | Atheros AR9485. Broadcom BCM4352, BCM4360 |
+| Older NDIS miniport without either, native 802.11 | Atheros AR9485. The newest package for Broadcom BCM4352, BCM4360 (2020) |
+
+anyOS cannot run native 802.11 drivers. Where a maker has both kinds for a card,
+`image::before_wdi` makes the search skip the older kind, even if it is newer by
+date. No Broadcom card has been available to test this.
 
 This is a sample of packages from the Microsoft Update Catalog, not a complete
 list. Only the RTL8922AE driver has been run on hardware. All of them also
