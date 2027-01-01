@@ -340,7 +340,7 @@ impl Player {
 
     // Decode and trim without sending PCM or exposing intermediate pictures.
     // Once either track reaches the target, keep it parked for the other.
-    fn prime_track(&mut self, track: preroll::Track, now: u32) -> Result<bool, ()> {
+    fn prime_track(&mut self, track: preroll::Track, now: u32, video_pending: &mut bool) -> Result<bool, ()> {
         match track {
             preroll::Track::Audio => {
                 if self.audio.is_none() { return Ok(true); }
@@ -355,9 +355,13 @@ impl Player {
                 Ok(self.audio_eof || self.consumed < self.available)
             }
             preroll::Track::Video => {
-                if !self.clock.visible() {
+                if !self.clock.visible() && !*video_pending {
                     let dropped = self.clock.dropped;
-                    self.clock.tick(now, |i| self.decoder.next_frame(&mut self.frame[i]))?;
+                    self.clock.tick_poll(now, |i| {
+                        let frame = self.decoder.poll_frame(&mut self.frame[i])?;
+                        *video_pending = frame.is_pending();
+                        Ok(frame)
+                    })?;
                     self.clock.dropped = dropped;
                 }
                 Ok(self.clock.visible())
@@ -419,7 +423,10 @@ impl Player {
             return Ok(());
         }
         let change = if self.seeking {
-            if !preroll::step(uptime_ms, |track| self.prime_track(track, now))? {
+            // Preroll can run several batches. Retry a pending video request
+            // only on the next UI tick while still allowing audio to advance.
+            let mut video_pending = false;
+            if !preroll::step(uptime_ms, |track| self.prime_track(track, now, &mut video_pending))? {
                 return Ok(());
             }
             self.clock.set_playing(uptime_ms(), !self.paused);
@@ -434,7 +441,7 @@ impl Player {
             }
             Update::Present
         } else {
-            self.clock.tick(now, |i| self.decoder.next_frame(&mut self.frame[i]))?
+            self.clock.tick_poll(now, |i| self.decoder.poll_frame(&mut self.frame[i]))?
         };
         if self.pump().is_err() {
             self.audio = None;

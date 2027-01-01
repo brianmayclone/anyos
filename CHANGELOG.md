@@ -18,10 +18,15 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Graphics drivers
 
+- Mac programs using Metal now release an unsuitable Vulkan device before switching to software rendering. (#2324)
+- Programs that ask specifically for a graphics card can now use their own fallback when the Windows Vulkan driver reports only a single CPU device. General Vulkan requests still work with that driver. (#3105)
+- Direct3D 11 on 64-bit Windows now picks the first registered Vulkan graphics adapter even when a processor comes first in the Vulkan list. Existing devices keep their adapter identity. (#2446)
 - When Device Manager looks for a driver at Microsoft, the question for an administrator says so and no longer speaks of installing. The notices about an incomplete update and damaged settings are shorter, so that nothing is cut off. (#3105)
 - Windows drivers for disks and network cards keep their speed while programs compute. Before, a disk could be more than ten times slower then. (#3105)
 - anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. The display changes to such a driver while anyOS runs, and your windows stay open. A new driver starts right away, without a question and without a restart; Device Manager switches it off. A driver that does not work is reset, and anyOS goes back to its standard display, at the latest at the next start. (#3105)
 - Device Manager, Settings, About anyOS and Activity Monitor name the manufacturer's driver and its version, and count the work that the card itself has reported as finished. As long as it has finished nothing, they say so. (#3105)
+- With a manufacturer's Windows driver, the desktop takes the resolution that fits the monitor, and new pictures appear in step with it. (#3105)
+- Windows programs whose window is slightly larger than the screen are shown as full screen, without the menu bar and the Dock. (#3105)
 
 ### anyPage
 
@@ -126,6 +131,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Linux, Mac and Android programs
 
 - Blender 3.6 for Mac can save and reopen a scene in background mode. Its window gets past Metal pipeline creation but still stops when drawing the viewport. (#3191, #3190, #3195)
+- Linux worker threads can keep running when the main thread exits with `SYS_exit` (#3185).
 - Mac programs can query the character set of an explicit locale with nl_langinfo_l. Blender now gets past this startup check. (#3186)
 - In Zotero for Mac, choosing Book or Journal Article from the New Item toolbar menu now creates the entry. (#2985)
 - Linux programs can collect a child’s exit status with waitid using a process descriptor (#3171).

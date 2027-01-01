@@ -134,6 +134,8 @@ pub struct Scanout {
     /// As the driver counts, and the address there
     pub segment: SegmentId,
     pub address: u64,
+    /// The driver's name of the context that draws the picture
+    pub context: u64,
 }
 
 /// A picture with known rows that the processor sees
@@ -157,8 +159,13 @@ pub struct Screen<P> {
     pub(super) program: u32,
     context: u32,
     pub(super) mode: Mode,
+    /// The card draws here. With `second` this is the one that is not seen.
     pub(super) primary: (u32, u64),
-    shadow: Linear,
+    /// The output shows this one meanwhile.
+    second: Option<(u32, u64)>,
+    /// What `primary` has not got yet from the picture before
+    behind: Vec<Rect>,
+    pub(super) shadow: Linear,
     commands: P,
     commands_at: u64,
     commands_bytes: u32,
@@ -168,6 +175,12 @@ pub struct Screen<P> {
 impl<P> Screen<P> {
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+    /// The output has got the picture of `scanout`.
+    pub fn turn(&mut self) {
+        if let Some(second) = &mut self.second {
+            core::mem::swap(&mut self.primary, second);
+        }
     }
 }
 
@@ -201,13 +214,50 @@ impl<G: Ground> Engine<G> {
         let (commands, commands_at) = self.lend_pages(program, bytes.into(), |_| {})?;
         match self.add_linear(program, (width, height)) {
             Ok(shadow) => Ok(Screen {
-                program, context, mode, primary, shadow, commands, commands_at, commands_bytes: bytes, job: None,
+                program, context, mode, primary, second: None, behind: Vec::new(), shadow, commands, commands_at, commands_bytes: bytes, job: None,
             }),
             Err(why) => {
                 self.take_pages(program, commands, commands_at, bytes.into());
                 Err(why)
             }
         }
+    }
+
+    /// From now on nobody sees how the card draws: it draws into another picture than the
+    /// output shows. `turn` after every picture that the output has got.
+    pub fn take_turns(&mut self, screen: &mut Screen<G::Pages>) -> Result<()> {
+        self.program(screen.program)?;
+        let Mode { width, height, refresh, source, .. } = screen.mode;
+        let mut data = Primary { width, height, format: FORMAT, refresh, source };
+        let id = self.standard(screen.program, PRIMARY, &raw mut data as u64)?;
+        if let Some(a) = self.books.allocations.get_mut(&id) {
+            a.physical = true;
+        }
+        let at = self.bring_picture(screen.program, id)?;
+        screen.second = Some(core::mem::replace(&mut screen.primary, (id, at)));
+        screen.behind = vec![[0, 0, width as i32, height as i32]];
+        Ok(())
+    }
+    /// The card has done all that `draw_screen` gave it.
+    pub fn drawn(&self, screen: &Screen<G::Pages>) -> bool {
+        !screen.job.is_some_and(|job| self.jobs.contains_key(&job))
+    }
+
+    /// The card has failed at the last picture, so nobody may see it: it draws all of it once
+    /// more. True if it does. `drawn` has to hold. `last`: it gives up instead.
+    pub fn draw_again(&mut self, screen: &mut Screen<G::Pages>, last: bool) -> Result<bool> {
+        self.program(screen.program)?;
+        if self.books.programs.get_mut(&screen.program).and_then(|p| p.trouble.take()).is_none() {
+            return Ok(false);
+        }
+        if last {
+            return Err(Error::Lost);
+        }
+        screen.behind = vec![[0, 0, screen.mode.width as i32, screen.mode.height as i32]];
+        let parts = screen.behind.clone();
+        // `behind` stays whole, because the picture after this one needs it as well.
+        self.copy_over(screen, screen.shadow.place(), screen.primary, &parts)?;
+        Ok(true)
     }
 
     fn bring_picture(&mut self, program: u32, id: u32) -> Result<u64> {
@@ -273,7 +323,8 @@ impl<G: Ground> Engine<G> {
     }
 
     pub fn scanout(&self, screen: &Screen<G::Pages>) -> Result<Scanout> {
-        self.program(screen.program)?;
+        let contexts = &self.program(screen.program)?.contexts;
+        let context = contexts.get(&screen.context).ok_or(INVALID)?.handle;
         let id = screen.primary.0;
         let place = self.memory.place(id).ok_or(INVALID)?;
         let base = self.books.card.segments[place.segment as usize].base;
@@ -281,6 +332,7 @@ impl<G: Ground> Engine<G> {
             allocation: self.books.allocations.get(&id).ok_or(INVALID)?.handle,
             segment: SegmentId::card(place.segment).ok_or(INVALID)?,
             address: base.checked_add(place.offset).ok_or(INVALID)?,
+            context,
         })
     }
 
@@ -309,7 +361,17 @@ impl<G: Ground> Engine<G> {
                 self.write(&screen.shadow, (left, y), &points[start + left..start + right])?;
             }
         }
-        self.copy_over(screen, screen.shadow.place(), screen.primary, changed)?;
+        let mut parts = changed.to_vec();
+        if screen.second.is_some() {
+            parts.append(&mut screen.behind);
+        }
+        if let Err(why) = self.copy_over(screen, screen.shadow.place(), screen.primary, &parts) {
+            screen.behind = parts;
+            return Err(why);
+        }
+        if screen.second.is_some() {
+            screen.behind = changed.to_vec();
+        }
         Ok(true)
     }
 

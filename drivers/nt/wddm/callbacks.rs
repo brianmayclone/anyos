@@ -42,6 +42,14 @@ unsafe extern "win64" fn device_information(handle: u64, out: *mut u8) -> u32 {
     set(out, 0x30, crate::memory::physmap::limit() - 1);
     OK
 }
+/// Microsoft's documentation allows only version 1. Another one has to show in the log.
+unsafe extern "win64" fn query_vidpn(network: u64, version: u32, out: *mut *const vidpn::Interface) -> u32 {
+    let status = vidpn::query(network, version, out);
+    if status != OK {
+        crate::serial_println!("NT display: modes in version {} are refused with {:#x}", version, status);
+    }
+    status
+}
 /// A monitor was connected or removed.
 unsafe extern "win64" fn child_status(handle: u64, status: *const u8) -> u32 {
     let a = adapter(handle);
@@ -205,7 +213,7 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     place(at::WRITE_DEVICE_SPACE, write_space as *const ());
     place(at::NOTIFY_INTERRUPT, notify_interrupt as *const ());
     place(at::NOTIFY_DPC, notify_dpc as *const ());
-    place(at::QUERY_VIDPN, vidpn::query as *const ());
+    place(at::QUERY_VIDPN, query_vidpn as *const ());
     place(at::ACQUIRE_POST_DISPLAY_2, acquire_post_display_2 as *const ());
     place(at::ACQUIRE_POST_DISPLAY, acquire_post_display as *const ());
     super::services::fill(&place);

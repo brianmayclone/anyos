@@ -898,6 +898,7 @@ dependencies = [
  "libpixel",
  "librender_client",
  "libsvg_client",
+ "png_write",
 ]
 
 [[package]]
@@ -3578,6 +3579,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "png_write"
+version = "0.1.0"
+
+[[package]]
 name = "poly1305"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3900,6 +3905,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "png_write",
 ]
 
 [[package]]

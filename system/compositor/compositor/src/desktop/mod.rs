@@ -1002,6 +1002,9 @@ impl Desktop {
 
         self.compositor.finish_scanout();
 
+        #[cfg(all(feature = "desktop-proof", not(test)))]
+        self.compositor.finish_photo(self.session && !self.locked() && self.approval.is_none());
+
         // Collect frame ACKs for windows that presented content in this frame.
         // The render thread emits these via evt_chan_emit_to AFTER releasing the lock
         // (see render.rs) so that a full event-channel queue cannot block the render thread.

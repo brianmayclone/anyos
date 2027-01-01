@@ -37,7 +37,23 @@ def compiler():
     raise SystemExit("no compiler for Windows, install gcc-mingw-w64-x86-64-posix")
 
 
-def program(cc, jobs, work, out):
+def trace_submits(source):
+    """Instrument the pinned renderer in the disposable build tree only."""
+    queue = source / "src/venus/vkr_queue.c"
+    code = queue.read_text()
+    for function in ("QueueSubmit", "QueueSubmit2"):
+        call = f"vk->{function}(args->queue, args->submitCount, args->pSubmits, args->fence);"
+        if code.count(call) != 1:
+            raise RuntimeError(f"expected a single {function} dispatch")
+        code = code.replace(call, call + f"""
+   if (args->ret == VK_SUCCESS && args->submitCount) {{
+      extern void trace_submit(const void *);
+      trace_submit((const void *)vk->{function});
+   }}""")
+    queue.write_text(code)
+
+
+def program(cc, jobs, work, out, trace=None):
     source, made = work / "virglrenderer", work / "made"
     address, tag, commit = VIRGL
     run("git", "-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", tag, address, source)
@@ -71,6 +87,10 @@ def program(cc, jobs, work, out):
         return made / f"{number}.o"
 
     files = (*sorted((src / "venus").glob("*.c")), *(src / name for name in SHARED), OWN / "posix.c", OWN / "main.c")
+    if trace:
+        flags.append("-DANYOS_TRACE_SUBMITS")
+        trace_submits(source)
+        files += (trace,)
     with ThreadPoolExecutor(jobs) as pool:
         objects = list(pool.map(one, enumerate(files)))
     run(*cc, "-static", "-s", "-Wl,--gc-sections", "-Wl,--no-insert-timestamp", "-o", out / "graphics-service.exe", *objects)
@@ -82,17 +102,21 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path, default=os.getenv("ANYOS_AXE_CACHE", Path.home() / ".cache/anyos/axe"))
     parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--trace-submits", action="store_true", help="test only: report the module handling Vulkan submissions")
     args = parser.parse_args()
+    trace = ROOT / "tests/compat/trace_submit.c" if args.trace_submits else None
     os.umask(0o022)
     cc = compiler()
     args.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     cache = args.cache.resolve()
     version = subprocess.run([*cc, "--version"], check=True, capture_output=True, text=True).stdout
     parts = sorted(p for p in OWN.rglob("*") if p.is_file())
+    if trace:
+        parts.append(trace)
     name = "graphics-service-windows-" + key(Path(__file__), SERVICE / "virglrenderer.patch", DEFINES, *VIRGL, *cc, version, *parts)
     with (cache / "graphics-service-windows.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        kept = keep(cache, name, lambda work, out: program(cc, args.jobs, work, out))
+        kept = keep(cache, name, lambda work, out: program(cc, args.jobs, work, out, trace))
     shutil.rmtree(args.output, ignore_errors=True)
     link(kept, args.output)
 

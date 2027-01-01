@@ -499,8 +499,9 @@ class Builder:
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *shown]), "-o", out / name)
         kit = self.root / f"{FRAMEWORKS}/MetalKit.framework/MetalKit".lstrip("/")
-        parts = self.objects("test", [source / "metalview.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-        run("ld64.lld", *common, *parts, kit, appkit, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, kit, appkit, *shown]), "-o", out / "metalview")
+        for name in ("metalview", "metalshow"):
+            parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+            run("ld64.lld", *common, *parts, kit, appkit, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, kit, appkit, *shown]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
         accelerate = self.root / f"{FRAMEWORKS}/Accelerate.framework/Accelerate".lstrip("/")
         parts = self.objects("test", [source / "arrays.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])

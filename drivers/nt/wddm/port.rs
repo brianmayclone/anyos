@@ -59,6 +59,9 @@ impl Table {
             Self::Display(_) => 0,
         }
     }
+    pub(super) fn has(&self, place: Place) -> bool {
+        matches!(self, Self::Full(all) if all.get(place).is_some())
+    }
     pub(super) fn full(&self) -> bool {
         matches!(self, Self::Full(_))
     }

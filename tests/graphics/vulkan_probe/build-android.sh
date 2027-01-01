@@ -10,5 +10,5 @@ ndk=${2:?folder of the Android NDK}
 out=$(realpath -m "${3:?folder for the result}")
 mkdir -p "$out"
 "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --target=x86_64-linux-android34 -O2 -fPIC -shared -Wall \
-    -I "$shaders" -Wl,-soname,liborbit.so -s "$here/android.c" -o "$out/liborbit.so" -landroid -llog -lvulkan
+    -I "$shaders" -Wl,-soname,liborbit.so -s "$here/android.c" "$here/android_gles.c" -o "$out/liborbit.so" -landroid -llog -lvulkan -lEGL -lGLESv2
 python3 "$here/../../../bin/axe/orbit/package.py" "$out"

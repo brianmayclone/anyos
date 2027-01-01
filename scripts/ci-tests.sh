@@ -79,6 +79,7 @@ python3 tests/drivers/nt/test_card_name.py
 python3 tests/drivers/nt/test_needs.py
 python3 tests/drivers/nt/test_card_stop.py
 python3 tests/drivers/nt/test_card_end.py
+python3 tests/drivers/nt/test_card_show.py
 python3 tests/drivers/nt/test_card_model.py
 clang -fshort-wchar -fdeclspec -fms-extensions -Wall -Wextra -Werror -Wno-ignored-attributes \
     tests/compat/display_registry.c -o build/ci-tests/display_registry

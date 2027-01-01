@@ -110,6 +110,10 @@ pub trait Pages {
 
 pub trait Ground: Clone {
     type Pages: Pages;
+    /// See Engine::picture_node. Every card has part 0, which draws.
+    fn picture_node(&self, _adapter: u64, _nodes: u32) -> u32 {
+        0
+    }
     /// Functions without a result give anything back.
     fn call(&self, function: Function, handle: u64, argument: u64) -> u32;
     fn pages(&self, bytes: u64) -> Option<Self::Pages>;
@@ -329,7 +333,10 @@ impl<G: Ground> Engine<G> {
         let bits = self.books.card.mmu.address_bits;
         // The driver chose first, and may insist on certain addresses.
         let room = Pager::room(copy, buffers);
-        let start = self.system_space.find(room, 1 << 21, 1 << 30, 0).or_else(|_| self.system_space.find(room, PAGE, 0, 0))?;
+        // AMD's driver keeps addresses at the start and enters its own tables for them as soon
+        // as there is a table above. So these lie beside them, and share that one.
+        let low = if self.books.card.mmu.update_mode == mode::CARD_VIRTUAL { PAGE } else { 1 << 30 };
+        let start = self.system_space.find(room, 1 << 21, low, 0).or_else(|_| self.system_space.find(room, PAGE, 0, 0))?;
         self.system_space.reserve(start, room)?;
         let (pager, _) = Pager::new(levels, bits, root, start, (copy, buffers), |b| self.table(b), |p, b| self.give(p, b))?;
         self.books.pager = Some(pager);
@@ -641,6 +648,10 @@ impl<G: Ground> Engine<G> {
     pub fn tables_seen(&self, bytes: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let bytes = bytes.min(self.books.tables.system().size());
         (0..bytes / 8).map(|i| (i * 8, self.books.tables.system().read(i * 8).unwrap_or(0))).filter(|(_, value)| *value != 0)
+    }
+    /// The part of the card that copies the picture of an output
+    pub fn picture_node(&self) -> u32 {
+        self.ground.picture_node(self.adapter, self.books.card.nodes.into())
     }
     pub fn card(&self) -> &Card {
         &self.books.card

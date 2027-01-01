@@ -191,3 +191,76 @@ fn scaled_image_is_centered_and_leaves_borders_intact() {
         }
     }
 }
+
+#[test]
+fn pending_first_frame_yields_without_starting_clock_or_consuming_slot() {
+    use core::task::Poll::*;
+    let mut p = Playback::new(25_000, 120);
+    let mut calls = 0;
+    for now in [10, 1000] {
+        assert_eq!(
+            p.tick_poll(now, |slot| {
+                calls += 1;
+                assert_eq!(slot, 1);
+                Ok(Pending)
+            }),
+            Ok(Wait)
+        );
+        assert!(!p.visible() && !p.ended);
+        assert_eq!((p.position, p.front, p.pts, p.displayed), (0, 0, None, 0));
+    }
+    assert_eq!(calls, 2);
+    assert_eq!(p.tick_poll(2000, |_| Ok(Ready(Some(540)))), Ok(Present));
+    assert_eq!((p.origin(), p.front, p.pts), (540, 1, Some(0)));
+    assert_eq!(p.tick_poll(2010, |_| Ok(Pending)), Ok(Wait));
+    assert_eq!((p.position, p.front, p.displayed), (10, 1, 1));
+    assert_eq!(p.tick_poll(2040, |_| Ok(Ready(Some(580)))), Ok(Present));
+    assert_eq!(p.pts, Some(40));
+}
+
+#[test]
+fn pending_during_catch_up_presents_the_last_ready_frame() {
+    use core::task::Poll::*;
+    let mut p = Playback::new(25_000, 120);
+    p.tick(0, |_| Ok(Some(0))).unwrap();
+    let mut slots = [0; 2];
+    let mut frames = [Ready(Some(40)), Ready(Some(80)), Pending].into_iter();
+    assert_eq!(
+        p.tick_poll(200, |slot| {
+            let frame = frames.next().unwrap();
+            slots[slot] = match frame {
+                Ready(Some(pts)) => pts,
+                _ => u64::MAX,
+            };
+            Ok(frame)
+        }),
+        Ok(Present)
+    );
+    assert_eq!(slots[p.front], 80);
+    assert_eq!((p.displayed, p.dropped, p.pts), (2, 1, Some(80)));
+    assert_eq!(p.tick_poll(201, |_| Ok(Pending)), Ok(Wait));
+    assert_eq!(slots[p.front], 80);
+    assert_eq!(p.tick_poll(202, |_| Ok(Ready(None))), Ok(Wait));
+    assert_eq!(p.tick_poll(240, |_| panic!()), Ok(End));
+}
+
+#[test]
+fn paused_seek_keeps_preroll_hidden_across_pending() {
+    use core::task::Poll::*;
+    let mut p = Playback::new(25_000, 200);
+    p.tick(0, |_| Ok(Some(0))).unwrap();
+    p.set_playing(5, false);
+    p.seek(95);
+    let mut frames = [Ready(Some(80)), Pending].into_iter();
+    assert_eq!(p.tick_poll(20, |_| Ok(frames.next().unwrap())), Ok(Wait));
+    assert!(!p.visible());
+    let slot = p.front;
+    assert_eq!(p.tick_poll(500, |_| Ok(Pending)), Ok(Wait));
+    assert_eq!((p.position, p.front, p.displayed), (95, slot, 1));
+    assert_eq!(p.tick_poll(800, |_| Ok(Ready(Some(120)))), Ok(Present));
+    assert!(p.visible() && !p.playing);
+    assert_eq!((p.front, p.pts, p.displayed), (slot, Some(80), 2));
+    p.set_playing(900, true);
+    assert_eq!(p.tick_poll(925, |_| panic!()), Ok(Present));
+    assert_eq!(p.pts, Some(120));
+}

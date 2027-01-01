@@ -30,14 +30,56 @@ reports initialization failures. The selection applies before the program
 starts. LXE does not restart an application that fails to create its own
 context. Vulkan uses the installed [ICD manifests](vulkan.md) independently.
 
-LXE has no OpenGL driver for a card that runs with a driver made for Windows.
-Mesa translates to Vulkan there, if `zink_dri.so` and the Vulkan library of
-anyOS are in place. If `/usr/lib/i386-linux-gnu/dri` exists, the library for 32
-bits must be there too (`lxe apt install mesa-vulkan-drivers:i386`), since a
-program can start others. `--software` turns this off. `glxinfo -B` names
-`zink Vulkan` and the card. The [test](../../tests/compat/linux_graphics_card.py)
-covers vulkaninfo, vkcube and glxgears, so far with the processor in place of a
-card.
+For the graphics service, Mesa needs both `zink_dri.so` and the anyOS
+Vulkan manifest. When the Linux root also has an i386 DRI directory, LXE
+checks both files for that architecture as well. A 64-bit application can
+start a 32-bit process. The session helper tries a GLX context on a
+one-pixel offscreen surface in a separate process. If the context fails,
+the probe crashes or it times out, the helper selects software OpenGL
+before starting the application once. Explicit renderer settings take
+precedence. Vulkan applications still choose their own device.
+
+For each user and Linux root the session helper remembers the result in
+`/dev/shm` until the graphics service registers again or the machine
+reboots. Even a temporary failure under load can therefore keep OpenGL on
+the CPU until the next registration. Kernels without a registration number
+and sessions with alternate Vulkan driver lists, library paths or preloaded
+libraries skip this cache. Concurrent first launches may both probe.
+
+With automatic selection, the first session without a cached result runs
+the probe even when the executable is a script or only starts another
+program. The choice applies to the whole session, including plugins and
+child processes. The parent polls the probe for up to ten seconds, sends
+SIGKILL on timeout and allows up to 200 ms to collect its exit status.
+
+In an earlier CPU model run, the first glxinfo launch took 856 ms with
+the probe. Six warm starts per mode in alternating order had a median of
+133 ms with the cached choice and 113 ms with explicit software GL.
+This measured lxegui startup to program exec, excluding the first frame.
+Individual launches varied. These figures predate the change to probe
+on the first session regardless of the executable.
+
+The probe uses the session helper's 64-bit libraries. It cannot catch
+a later error in the application, including an incompatible 32-bit library.
+Launch paths without the session helper keep Mesa's default selection.
+Use `glxinfo -B` to check the actual renderer for each architecture.
+
+The [model test](../../tests/compat/linux_graphics_card.py) runs vulkaninfo,
+vkcube and glxgears. It first runs a shell script that starts glxinfo,
+then glxinfo directly and then the script again. All three must select
+the same Zink renderer. Add `--i386` for a multiarch image with Debian's
+`glxgears.i386-linux-gnu`, `glxinfo.i386-linux-gnu`, 32-bit Mesa, the Vulkan
+loader and the i686 anyOS ICD. With `--apps`, the test also checks the
+renderer of `es2_info` and runs the `glmark2` build scene twice. Mesa uses
+24 depth bits with zero stencil bits by default for this scene and eight
+stencil bits when requested. Indirect contexts accept the same request using their fixed
+buffer. The model presents a software Vulkan driver
+as a card. Frame rates from this run only describe that model.
+
+For a separate lifetime test, build `tests/compat/linux_zink_stall.c` with
+`cc -fPIC -shared` as `libGL.so.1` and pass its path to `--stall` on a fresh
+model boot. This exercises an ignored alarm, software fallback, idle
+retirement and a new probe on the next service registration.
 
 Use absolute **Linux** paths for programs outside the usual binary directories. The `--indirect` switch sets
 `LIBGL_ALWAYS_INDIRECT=1` for the launched application only. A program

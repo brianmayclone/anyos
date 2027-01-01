@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,3 +46,18 @@ with tempfile.TemporaryDirectory(prefix="built ") as folder:
     os.utime(program, (10, 10))
     assert ["sysroot/System/Desktop is older than" in w for w in check_built.check(build)[1]] == [True]
 print("old programs are found before a release")
+
+# Switches for tests save pictures of the desktop, or let a driver do what a release does not.
+switches = 0
+builds = [ROOT / "CMakeLists.txt", *sorted((ROOT / "cmake").glob("*.cmake"))]
+for name in ("kernel", "system/compositor/compositor"):
+    features = tomllib.loads((ROOT / name / "Cargo.toml").read_text())["features"]
+    tests = [f for f in features if f.endswith(("-test", "-proof")) or f == "serial-unlimited"]
+    switches += len(tests)
+    for switch in tests:
+        users = [f for f, needs in features.items() if switch in needs and f not in tests]
+        assert not users, f"{name}: {users} turns on {switch}"
+        for build in builds:
+            assert switch not in build.read_text(), f"{build.name} turns on {switch} of {name}"
+assert switches >= 11, f"only {switches} switches found"
+print(f"{switches} switches for tests are off in a build")

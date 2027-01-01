@@ -51,14 +51,16 @@ void STD mainCRTStartup(void) {
     CHECK(GetWindowRect(h, before) && GetClientRect(h, inside) && inside[2] < 500 && inside[3] < 300);
     const U framed = size;
     CHECK(framed == ((U)inside[2] | (U)inside[3] << 16));
+    // The second time two points too high, as Godot does it. The program sees what it asked for.
     for (int round = 0; round < 2; ++round) {
+        const int high = sh + 2 * round;
         SetWindowLongPtrA(h, -16, 0x96000000);
-        CHECK(SetWindowPos(h, 0, 0, 0, sw, sh, 0x230));
-        CHECK(GetClientRect(h, inside) && inside[2] == sw && inside[3] == sh);
+        CHECK(SetWindowPos(h, 0, 0, 0, sw, high, 0x230));
+        CHECK(GetClientRect(h, inside) && inside[2] == sw && inside[3] == high);
         settle();
-        CHECK(GetWindowRect(h, r) && !r[0] && !r[1] && r[2] == sw && r[3] == sh);
-        CHECK(GetClientRect(h, inside) && inside[2] == sw && inside[3] == sh);
-        CHECK(size == ((U)sw | (U)sh << 16));
+        CHECK(GetWindowRect(h, r) && !r[0] && !r[1] && r[2] == sw && r[3] == high);
+        CHECK(GetClientRect(h, inside) && inside[2] == sw && inside[3] == high);
+        CHECK(size == ((U)sw | (U)high << 16));
         SetWindowLongPtrA(h, -16, 0x16cf0000);
         CHECK(SetWindowPos(h, 0, before[0], before[1], before[2] - before[0], before[3] - before[1], 0x230));
         settle();

@@ -605,5 +605,30 @@
     "evidence": [
       "docs/windows-drivers.md"
     ]
+  },
+  {
+    "id": "rtx5090-mxe-metal-20270101",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-01",
+    "version": "0.7.11604",
+    "commit": "2d7537b7b739f884e1a7b93b308e91bb1856a331",
+    "results": {
+      "start": "works",
+      "3d": "works",
+      "compute": "works"
+    },
+    "notes": "MXE Metal on a physical RTX 5090 (subsystem 1458:4199) assigned to a VM. A diagnostic build of the graphics service recorded nvoglv64.dll on the first successful nonempty Vulkan submission for each of three clients. The x86_64 and ARM64 probes each read back four correct pixels and 32 correct compute results. Shotcut played a local clip. The Windows driver failed to stop within 46.8 seconds and the run ended with status 1 (#3105, #2224).",
+    "evidence": [
+      "docs/mxe/README.md",
+      "tests/compat/mxe_graphics_card.py",
+      "tests/mxe/metal.m"
+    ]
   }
 ]

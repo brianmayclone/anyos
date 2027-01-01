@@ -23,7 +23,15 @@
 }
 - (void)_send {
   BOOL sent = CALL(COMMIT, handle, 0, 0, 0) != 0; _status = 3; for (void (^h)(id) in _scheduled) h(self);
-  dispatch_async(_queue->_after, ^{ NSAutoreleasePool *p = [NSAutoreleasePool new]; uint64_t r = sent ? CALL(WAIT, handle, UINT64_MAX, 0, 0) : 2; if (_surfaces) MXESurfacesEnd(_surfaces); for (id d in _shown) [d present]; for (NSArray *w in _signals) [(MXEEvent *)[w objectAtIndex:0] setSignaledValue:[[w objectAtIndex:1] unsignedLongLongValue]]; _status = r == 1 ? 4 : 5; for (void (^h)(id) in _completed) h(self); [_completed removeAllObjects]; dispatch_group_leave(_done); [p release]; [self release]; });
+  dispatch_async(_queue->_after, ^{ NSAutoreleasePool *p = [NSAutoreleasePool new]; uint64_t r = sent ? CALL(WAIT, handle, UINT64_MAX, 0, 0) : 2; if (_surfaces) MXESurfacesEnd(_surfaces);
+    if (r == 1) {
+      for (id d in _shown) [d present];
+    } else if (_shown.count) {
+      [_shown removeAllObjects];
+      const char *mode = getenv("MXE_METAL");
+      if (mode && !strcmp(mode, "trace")) fprintf(stderr, "MXE Metal FAIL: command buffer for presentation failed\n");
+    }
+    for (NSArray *w in _signals) [(MXEEvent *)[w objectAtIndex:0] setSignaledValue:[[w objectAtIndex:1] unsignedLongLongValue]]; _status = r == 1 ? 4 : 5; for (void (^h)(id) in _completed) h(self); [_completed removeAllObjects]; dispatch_group_leave(_done); [p release]; [self release]; });
 }
 - (void)encodeSignalEvent:(id)e value:(uint64_t)v { if (!e) return; if (!_signals) _signals = [NSMutableArray new]; [_signals addObject:@[e, @(v)]]; }
 - (void)encodeWaitForEvent:(id)e value:(uint64_t)v { if (!e) return; for (NSArray *s in _signals) if ([s objectAtIndex:0] == e && [[s objectAtIndex:1] unsignedLongLongValue] >= v) return; if (!_waits) _waits = [NSMutableArray new]; [_waits addObject:@[e, @(v)]]; }

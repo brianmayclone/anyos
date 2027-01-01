@@ -30,6 +30,23 @@ impl<G: Ground> Engine<G> {
         result
     }
 
+    /// How many points of the picture on the monitor are not as `draw_screen` got them. For
+    /// two pictures that take turns, while none is on its way.
+    pub fn wrong_points(&mut self, screen: &mut Screen<G::Pages>) -> Result<usize> {
+        let (width, height) = (screen.mode.width as usize, screen.mode.height as usize);
+        let mut seen = vec![0; width * height];
+        screen.turn();
+        let read = self.read_screen(screen, &mut seen);
+        screen.turn();
+        read?;
+        let (mut wrong, mut row) = (0, vec![0; width]);
+        for (y, seen) in seen.chunks_exact(width).enumerate() {
+            self.read(&screen.shadow, (0, y), &mut row)?;
+            wrong += seen.iter().zip(&row).filter(|(a, b)| (*a ^ *b) & 0xff_ffff != 0).count();
+        }
+        Ok(wrong)
+    }
+
     /// Waits until the card has done all that `draw_screen` gave it.
     pub fn finish_screen(&mut self, screen: &Screen<G::Pages>) -> Result<()> {
         if let Some(job) = screen.job.filter(|job| self.jobs.contains_key(job)) {

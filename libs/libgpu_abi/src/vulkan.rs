@@ -15,6 +15,9 @@ pub const MEMORY: u64 = 4;
 pub const CAPS: u64 = 7;
 /// For CAPS: only if a card does the work. Starts the service only for a card.
 pub const ONLY_A_CARD: u64 = 1;
+/// CAPS with a=b=0. Current card service registration in this boot, or zero.
+/// Does not start the service or return a device handle.
+pub const CARD_GENERATION: u64 = 2;
 /// a: address of the memory, b: number of its resource, 0 for the page of WATCH.
 pub const FREE: u64 = 8;
 /// a: bytes, b: a number that this program does not use yet, c: object or zero.

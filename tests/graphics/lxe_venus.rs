@@ -32,7 +32,9 @@ thread_local! {
     static CARD: Cell<bool> = const { Cell::new(true) };
     /// Whether the graphics service can be started.
     static STARTS: Cell<bool> = const { Cell::new(true) };
-    /// Whether the service has a card with a Windows driver.
+    /// Whether the Windows driver reports a CPU.
+    static CPU_DRIVER: Cell<bool> = const { Cell::new(false) };
+    /// Whether a Windows service started.
     static WINDOWS: Cell<bool> = const { Cell::new(false) };
     /// Whether there is memory for one more worker.
     static ROOM: Cell<bool> = const { Cell::new(true) };
@@ -124,7 +126,14 @@ mod drivers {
         pub mod service {
             pub const MARK: u32 = 1 << 31;
             pub const CAPS_BYTES: usize = 256;
-            pub fn caps() -> Option<[u8; 256]> { Some([7; 256]) }
+            pub fn card_generation() -> u64 {
+                if crate::WINDOWS.get() { 0x1_0000_0007 } else { 0 }
+            }
+            pub fn caps() -> Option<[u8; 256]> {
+                let mut caps = [7; 256];
+                caps[164..168].copy_from_slice(&u32::from(crate::CPU_DRIVER.get()).to_le_bytes());
+                Some(caps)
+            }
             pub fn open() -> Option<u32> { Some(MARK | 5) }
             pub fn close(instance: u32) -> bool { instance == MARK | 5 }
             pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<std::num::NonZeroU32>) -> Option<(&'static str, u32)> {
@@ -198,7 +207,8 @@ mod handlers {
         }
         pub fn copy_to_user_bytes(at: u64, b: &[u8], limit: usize) -> bool {
             if limit == 256 {
-                return at == 4096 && b == [7; 256];
+                assert_eq!(b, crate::drivers::gpu::service::caps().unwrap());
+                return at == 4096;
             }
             assert_eq!(b, 0x1234u32.to_le_bytes());
             at == 4096 && limit == 4
@@ -285,6 +295,20 @@ fn deny_before_renderer_access() {
 }
 
 #[test]
+fn registration_number_only_observes_an_existing_card_service() {
+    let query = [0, 0, 2, 0, 7, 0];
+    CARD.set(false);
+    assert_eq!(dispatch(query), 0);
+    WINDOWS.set(true);
+    assert_eq!(dispatch(query), 0x1_0000_0007);
+    assert_eq!(dispatch([4096, 0, 2, 0, 7, 0]), 0);
+    assert_eq!(dispatch([0, 256, 2, 0, 7, 0]), 0);
+    CARD.set(true);
+    assert_eq!(dispatch(query), 0);
+    assert_eq!(READY.get(), 0);
+}
+
+#[test]
 fn asking_for_a_card_starts_no_service() {
     CARD.set(false);
     assert_eq!(dispatch([4096, 256, 1, 0, 7, 0]), 0);
@@ -294,6 +318,16 @@ fn asking_for_a_card_starts_no_service() {
     // The service with the Windows driver of a card is a card.
     WINDOWS.set(true);
     assert_eq!(dispatch([4096, 256, 1, 0, 7, 0]), 256);
+}
+
+#[test]
+fn windows_processor_stays_available_for_general_queries_only() {
+    CARD.set(false);
+    WINDOWS.set(true);
+    CPU_DRIVER.set(true);
+    assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 256);
+    assert_eq!(dispatch([4096, 256, 1, 0, 7, 0]), 0);
+    assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 256);
 }
 
 #[test]

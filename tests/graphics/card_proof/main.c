@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Which card draws for a Windows program, does it draw right, and how fast?
-//   proof-d3d11.exe [seconds] [hold]   also -d3d12, -vulkan and -opengl, built by build.sh
+//   proof-d3d11.exe [seconds] [hold] [show]   also -d3d12, -vulkan and -opengl, built by build.sh
 //
 // 1. One picture of a 3D scene is read back and compared with rays calculated here.
 // 2. The same picture is read from the window, so it also got there.
 // 3. The card works off a long chain of numbers for each pixel, compared as well.
 // 4. Both are repeated for so many seconds each, which gives the two speeds.
-// The last picture stays for so many seconds, for a picture of the screen.
+// The last picture stays for "hold" seconds, for a picture of the screen. After that the
+// scene turns for "show" seconds, for people who watch, or until the window is closed.
 //
 // "PROOF name PASS" is the last line of a good run. It does not say that a real card
 // has drawn: that is in the line "card", which must name it.
@@ -138,8 +139,25 @@ static int prove(HWND window, double seconds) {
     return 1;
 }
 
+// At most about 60 pictures per second: this is to be looked at, not measured.
+static int turn(HWND window, double seconds) {
+    const double from = now();
+    unsigned frames = 0;
+    for (double t = 0; t < seconds; t = now() - from) {
+        messages();
+        if (!IsWindow(window)) break;
+        NEED(api_scene(0.7f + (float)t, NULL, 1));
+        frames++;
+        const double left = from + t + 1.0 / 60 - now();
+        if (left > 0) Sleep((DWORD)(left * 1e3));
+    }
+    say("shown: %u pictures in %.1f s", frames, now() - from);
+    return 1;
+}
+
 int main(int count, char **words) {
-    const double seconds = count > 1 ? atof(words[1]) : 5, hold = count > 2 ? atof(words[2]) : 0;
+    const double seconds = count > 1 ? atof(words[1]) : 5, hold = count > 2 ? atof(words[2]) : 0,
+                 show = count > 3 ? atof(words[3]) : 0;
     WNDCLASSA class = {.lpfnWndProc = handle, .hInstance = GetModuleHandleA(NULL), .lpszClassName = "Proof",
                        .hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW)};
     RegisterClassA(&class);
@@ -149,10 +167,11 @@ int main(int count, char **words) {
     HWND window = CreateWindowA("Proof", API, style | WS_VISIBLE, 40, 60, area.right - area.left, area.bottom - area.top,
                                 NULL, NULL, class.hInstance, NULL);
     messages();
-    const int good = window && prove(window, seconds);
+    int good = window && prove(window, seconds);
     if (good) say("%s", card_line); // once more, as other lines of the log can cut through the first
     say("%s", good ? "PASS" : "FAIL"); // before the wait, which the test uses for its picture
     for (double until = now() + hold; now() < until; Sleep(20)) messages();
+    if (good && show > 0) good = turn(window, show);
     api_end();
     return !good;
 }

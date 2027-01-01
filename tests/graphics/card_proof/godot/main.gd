@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # A lit scene with shadows, reflections and fog for the free engine Godot 4.
-#   godot.exe --path FOLDER --rendering-driver vulkan|d3d12 -- SECONDS HOLD DRIVER
+#   godot.exe --path FOLDER --rendering-driver vulkan|d3d12 -- SECONDS HOLD DRIVER SHOW
 # Godot takes another driver if the wanted one fails. DRIVER makes that a failure.
+# After the test the scene turns on the whole screen for SHOW seconds, for people who watch.
 # Says which card draws and how fast, and looks at its own last picture.
 extends Node3D
 
@@ -10,6 +11,8 @@ const WARM_UP := 3
 var seconds := 6.0
 var hold := 3.0
 var wanted := ""
+var show := 0.0
+var showing := false
 var start := 0
 var frames := 0
 var ring := Node3D.new()
@@ -34,6 +37,7 @@ func _ready() -> void:
 	if words.size() > 0: seconds = float(words[0])
 	if words.size() > 1: hold = float(words[1])
 	if words.size() > 2: wanted = words[2]
+	if words.size() > 3: show = float(words[3])
 	say("card \"%s\" of %s, %s" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_vendor(),
 		RenderingServer.get_video_adapter_api_version()])
 	var camera := Camera3D.new()
@@ -70,7 +74,10 @@ func _ready() -> void:
 		box.size = Vector3(0.35, 0.35 + 0.3 * (i % 5), 0.35)
 		thing(box, Vector3(cos(turn) * (4.0 + i % 3), 0.8, sin(turn) * (4.0 + i % 3)), Color.from_hsv(i / 60.0, 0.8, 0.9), 0.3, 0.7, ring)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if showing:
+		frames += 1
+		ring.rotation.y += delta * 0.6
 	if done: return
 	frames += 1
 	# The first pictures translate the shaders. They do not count.
@@ -96,4 +103,11 @@ func _process(_delta: float) -> void:
 		say("FAIL wanted the driver %s" % wanted)
 	say("PASS" if good else "FAIL")
 	await get_tree().create_timer(hold).timeout
+	if good and show > 0:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		frames = 0
+		showing = true
+		await get_tree().create_timer(show).timeout
+		say("shown: %d pictures in %.1f s, %s" % [frames, show, get_viewport().get_visible_rect().size])
 	get_tree().quit(0 if good else 1)

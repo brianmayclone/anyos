@@ -97,6 +97,13 @@ Linux installation. [One script](../scripts/build_graphics_service.py) builds it
 * If it ends, programs in it lose the graphics, and the next one that asks
   starts it again. If it could not start at all, programs hear at once for ten
   seconds that there is no Vulkan.
+* The watchdog allows the Windows service 30 seconds to register. If it
+  stalls, the kernel requests termination. After the process exits, it tries
+  the next eligible card and uses the processor if none remain. Each caller
+  waits at most 15 seconds for readiness. To test the timeout, compile `tests/compat/windows_graphics_sleep.c`
+  as a Windows x64 console program with kernel32 and entry point
+  `mainCRTStartup`. Pass that executable as `--service` together with
+  `--sleeping-service` to `tests/compat/linux_graphics_card.py` in the model.
 * After two minutes without a program it ends. It occupies about 60 MB, which
   its workers share until they compute.
 
@@ -124,6 +131,17 @@ a real card yet.
 | Build, with MinGW or clang in `MINGW_CC` | `scripts/build_windows_graphics_service.py` |
 | Test in a virtual machine | `tests/compat/windows_graphics_service.py` |
 | Test with libgl and Forger, compared with the service for the processor | `tests/graphics/forger_service.py` |
+
+Before advertising a Windows renderer, the service tries to create a device on
+the first physical device returned by the Vulkan driver. It asks for one queue
+from a nonempty family supporting graphics, preferring graphics and compute
+together. This test releases the temporary device and instance. It does not
+choose the queues of later Venus clients. If it fails, the existing service
+fallback to the processor remains available.
+
+The [host model](../tests/graphics/windows_service_probe.c) checks the queue
+choice and failure paths without a driver. It cannot establish that a specific
+card creates a device or draws.
 
 The line `vulkan=` in `/System/Drivers/nt.running` names the JSON file of the
 Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
@@ -166,6 +184,7 @@ capability get access. A result of zero means unavailable or rejected.
 | 3 control | packet | 16, 24 or 140 bytes | 0 | instance | 1 |
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
 | 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card, which never starts the service for the processor | 0 | bytes written |
+| 7 card service generation | 0 | 0 | 2 | 0 | boot-local registration number, zero if absent. This query never starts a service. |
 | 8 free | address | resource number, 0 for the progress page | 0 | instance | 1 |
 | 9 numbered | bytes, up to 64 MiB, or 256 MiB with an object | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
 | 10 watch | event channel | 0 | 0 | instance | address of the progress page |
@@ -457,6 +476,11 @@ Both are requirements, not extras.
 * Every step is measured with the same program and the same driver, once with
   and once without the interface. A step that slows programs down is not done.
 * Without a usable card the processor computes, behind the same calls.
+  The Windows service marks a single CPU device in word 41
+  of the 256-byte capabilities block (word 40 is reserved for wakeups).
+  The kernel withholds that snapshot only for `ONLY_A_CARD`. Older services
+  leave the word zero. A truncated enumeration also leaves it zero because
+  a later device might be a GPU.
 * A program whose renderer ends gets `VK_ERROR_DEVICE_LOST` from the next call
   that can report errors, about a second later. Nothing waits after that. It may
   destroy everything and open Vulkan again. This is

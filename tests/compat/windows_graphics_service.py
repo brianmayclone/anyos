@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import time
 
+import axe_graphics
 import axe_guest
 from linux_gui import boot
 from overlay_files import inject, inject_esp_kernel
@@ -34,27 +35,56 @@ def workers(guest):
     return guest.log.read_bytes().count(b"wxe spawn: '/System/bin/graphics-service.exe'")
 
 
+def check_metal(output, as_card):
+    """Match the Vulkan entry in the host to the Metal device used by the program."""
+    devices = re.findall(rb'MXE Metal: (Venus|local) device "([^"\r\n]+)"', output)
+    check(len(devices) == 1, "Metal: expected one device report from mxe-host (MXE_METAL=trace)")
+    route, name = devices[0]
+    if as_card:
+        wrapped = re.fullmatch(rb"Virtio-GPU Venus \((.+)\)", name)
+        check(route == b"Venus" and wrapped, "Metal: expected the card through Venus")
+        name = wrapped[1]
+    else:
+        check(route == b"local", "Metal: expected local fallback without a card")
+    check(name in output.splitlines(), "Metal: program did not report the same device")
+    # metal.m checks both rendered pixels and the results of compute kernels.
+    result = re.search(rb"(?m)^(\d+) checks, 0 failures\r?$", output)
+    check(result and int(result[1]) >= 156, "Metal: incomplete test or failures")
+    print("PASS Metal", route.decode(), name.decode(errors="replace"), result[1].decode(), "checks")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("disk", "service", "driver", "native", "linux", "output"):
+    for name in ("disk", "service", "driver", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--native", type=Path, help="native probe (omit both probes for Android alone)")
+    parser.add_argument("--linux", type=Path, help="Linux probe")
     parser.add_argument("--direct3d", type=Path, action="append", default=[], metavar="PROGRAM",
                         help="tests/graphics/windows_d3d11_card.c, for 64 or 32 bits")
     parser.add_argument("--windows", type=Path, metavar="PROGRAM",
                         help="tests/graphics/vulkan_probe/build-windows.sh: uses the driver itself, without the service")
-    parser.add_argument("--macos", type=Path, metavar="DIR", help="with --as-card and an image with MXE: folder with the "
-                        "program tests/mxe/metal.m and test.metallib of tests/mxe/metal/library.py, and with an "
+    parser.add_argument("--macos", type=Path, metavar="DIR", help="with --as-card test Venus, otherwise local fallback. "
+                        "DIR contains metal, test.metallib and a trace-enabled (MXE_METAL=trace) "
                         "mxe-host for an image built without ANYOS_MXE_OPENGL")
-    parser.add_argument("--android", type=Path, metavar="APK", help="with --as-card and an image with AXE: "
+    parser.add_argument("--android", type=Path, metavar="APK", help="on an image with AXE, defaults to a processor driver: "
                         "tests/graphics/vulkan_probe/build-android.sh")
+    parser.add_argument("--android-venus", type=Path, help="replace vulkan.venus.so in the Android test overlay")
     parser.add_argument("--as-card", type=Path, metavar="DLL",
                         help="windows_vulkan_as_card.c: --driver claims to be a card, so 64-bit Direct3D takes it as well")
+    parser.add_argument("--wxe", type=Path, help="WXE with graphics worker support for an older image")
     parser.add_argument("--kernel", type=Path, help="instead of the one in the image")
     parser.add_argument("--broken", action="store_true", help="a driver that does not load: the processor has to step in")
     parser.add_argument("--show", action="store_true", help="open a window for the guest")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     args = parser.parse_args()
+    if args.as_card and args.broken:
+        parser.error("--as-card and --broken select different drivers")
+    if args.android_venus and not args.android:
+        parser.error("--android-venus needs --android")
+    if not (args.native and args.linux) and (not args.android or args.native or args.linux or
+                                             args.macos or args.windows or args.direct3d):
+        parser.error("supply both --native and --linux unless testing Android alone")
     disk = args.disk.resolve(strict=True)
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)
@@ -77,10 +107,12 @@ def main():
             (args.service, "/System/bin/graphics-service.exe"),
             (broken if args.broken else args.driver, FOLDER + "driver.dll"),
             (about, FOLDER + "driver.json"),
-            (running, "/System/Drivers/nt.running"),
-            (args.native, "/System/bin/probe-native"),
-            (args.linux, "/System/bin/probe-linux"),
+            (running, "/System/Drivers/nt.model"),
         ]
+        if args.wxe:
+            files.append((args.wxe, "/System/bin/wxe"))
+        if args.native:
+            files += [(args.native, "/System/bin/probe-native"), (args.linux, "/System/bin/probe-linux")]
         if args.as_card:
             files[1:2] = [(args.as_card, FOLDER + "driver.dll"), (args.driver, FOLDER + "real.dll")]
         if args.windows:
@@ -91,6 +123,8 @@ def main():
                 files.append((args.macos / "mxe-host", "/System/mxe/bin/mxe-host"))
         if args.android:
             files.append((args.android, f"{MACOS}/probe.apk"))
+        if args.android_venus:
+            files.append((args.android_venus, f"{MACOS}/vulkan.venus.so"))
         files += [(program, f"/System/bin/d3d{i}.exe") for i, program in enumerate(args.direct3d)]
         if args.kernel:
             flat = work / "kernel.bin"
@@ -102,12 +136,16 @@ def main():
         socket = str(work / "q")
         with boot(args, guest_disk, fresh=True, qmp=socket) as guest:
             guest.command("wxe setup", expected_status=0)
+            # Boot refreshes nt.running from real cards. Install the fixture only afterwards.
+            guest.command("cp /System/Drivers/nt.model /System/Drivers/nt.running", expected_status=0)
+            guest.command("chmod 600 /System/Drivers/nt.running", expected_status=0)
             results = []
-            for name, line in (
+            probes = (
                 ("native", "/System/bin/probe-native 20"),
                 ("linux", "lxe run /System/bin/probe-linux 20"),
                 ("native again", "/System/bin/probe-native 20"),
-            ):
+            )
+            for name, line in probes if args.native else ():
                 # A native program leaves no line about its end.
                 guest.enter(line)
                 results.append((name, guest.wait(rb"PROBE (PASS|FAIL)[^\r\n]*", 60)))
@@ -119,29 +157,33 @@ def main():
                 guest.command("wxe run /system/bin/graphics-service.exe /work 0 c:/anyos-test/driver.json", expected_status=1)
             drawn = [(p.stem, guest.command(f"wxe run /system/bin/d3d{i}.exe", expected_status=0)) for i, p in enumerate(args.direct3d)]
             if args.macos:
-                before = workers(guest)
-                guest.enter("export MXE_METAL=1")
+                if args.as_card:
+                    before = workers(guest)
+                guest.enter("export MXE_METAL=trace")
                 output = guest.command(f"mxe run {MACOS}/metal {MACOS}/test.metallib", 180, expected_status=0)
                 (args.output / "macos.log").write_bytes(output)
-                check(re.search(rb"[1-9]\d* checks, 0 failures", output), "Metal: not all checks passed")
-                check(workers(guest) > before, "Metal: not through the service")
-                print("PASS Metal of a macOS program")
+                if args.as_card:
+                    check(workers(guest) > before, "Metal: no worker of the Windows graphics service")
+                check_metal(output, args.as_card is not None)
             if args.android:
                 # The first start unpacks Android. Orbit itself draws with the processor.
                 axe_guest.play(guest, socket)
-                before = workers(guest)
+                if args.android_venus:
+                    vendor = "/System/var/lxe/rootfs/opt/axe/tree/vendor/lib64/hw"
+                    guest.command(f"cp {MACOS}/vulkan.venus.so {vendor}/vulkan.venus.so", 30, expected_status=0)
                 guest.command(f"cp {MACOS}/probe.apk {ORBIT}", 30, expected_status=0)
+                before = workers(guest)
                 guest.enter("axe play")
-                output = guest.wait(rb"PROBE (PASS|FAIL)[^\r\n]*", 120)
+                output = guest.wait(rb"AXE_WINDOW_CLOSED -?\d+\s", 120)
                 (args.output / "android.log").write_bytes(output)
-                check(b"PROBE PASS" in output, "Android: no correct picture")
-                check(workers(guest) > before, "Android: not through the service")
-                device = re.search(rb'PROBE\s+device "([^"\r\n]+)"|PROBE device "([^"\r\n]+)"', output)
-                print("PASS Vulkan of an Android app on", (device[1] or device[2]).decode() if device else "an unnamed device")
+                renderer, device = axe_graphics.verify(output, local=not args.as_card, spawned=workers(guest) - before)
     log = (args.output / "verify.log").read_bytes()
     check(b"Graphics service: starts with the Windows driver" in log, "the service for Windows was not started")
     check((b"the Windows driver does not work" in log) == args.broken, "wrong service in use")
     check(args.broken or b"graphics service: no worker" in log, "a program of somebody else became a worker")
+    if args.android:
+        axe_graphics.verify_startup(log, broken=args.broken, cpu=not (args.as_card or args.broken))
+        print("PASS Android GLES on", renderer, "and Vulkan on", device)
     for name, output in results:
         (args.output / f"{name.replace(' ', '-')}.log").write_bytes(output)
         check(b"PROBE PASS" in output, f"{name}: no correct picture")

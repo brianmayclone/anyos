@@ -19,6 +19,7 @@
 #include <windows.h>
 
 #include "venus-protocol/vulkan.h"
+#include "device_probe.h"
 
 #include "virglrenderer.h"
 #include "venus_hw.h"
@@ -121,7 +122,7 @@ static void load_early(const char *driver)
 }
 
 /* Opens the driver and a device of it, so that it has read all its files. */
-static bool load(const char *description, bool early)
+static bool load(const char *description, bool early, bool *cpu)
 {
    char path[2 * MAX_PATH];
    if (!library(description, path, sizeof path)) {
@@ -158,35 +159,13 @@ static bool load(const char *description, bool early)
       fprintf(stderr, "graphics service: the driver makes no instance, %d\n", result);
       return false;
    }
-   GET(vkEnumeratePhysicalDevices);
-   GET(vkGetPhysicalDeviceProperties);
-   GET(vkCreateDevice);
-   GET(vkDestroyDevice);
-   uint32_t count = 1;
-   VkPhysicalDevice card;
-   result = vkEnumeratePhysicalDevices(instance, &count, &card);
-   if ((result && result != VK_INCOMPLETE) || !count) {
-      fprintf(stderr, "graphics service: the driver has no card, %d\n", result);
+   GET(vkDestroyInstance);
+#undef GET
+   if (!vkDestroyInstance)
       return false;
-   }
-   VkPhysicalDeviceProperties about;
-   vkGetPhysicalDeviceProperties(card, &about);
-   const float priority = 1;
-   const VkDeviceQueueCreateInfo queue = {
-      .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &priority,
-   };
-   const VkDeviceCreateInfo wanted = {
-      .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue,
-   };
-   VkDevice device;
-   result = vkCreateDevice(card, &wanted, NULL, &device);
-   if (result) {
-      fprintf(stderr, "graphics service: %s makes no device, %d\n", about.deviceName, result);
-      return false;
-   }
-   vkDestroyDevice(device, NULL);
-   fprintf(stderr, "graphics service: %s is ready\n", about.deviceName);
-   return true;
+   bool ready = probe_device(driver, instance, cpu);
+   vkDestroyInstance(instance, NULL);
+   return ready;
 }
 
 /* Returns success and, for memory, the descriptor of its pages. */
@@ -195,6 +174,10 @@ static bool work(struct order *order, int *fd)
    struct job *job = &order->job;
    switch (job->op) {
    case OPEN:
+#ifdef ANYOS_TRACE_SUBMITS
+      fprintf(stderr, "graphics open: worker=%lu\n", (unsigned long)GetCurrentProcessId());
+      fflush(stderr);
+#endif
       return vkr_renderer_create_context(job->instance, VENUS, 5, "anyos");
    case CONTROL:
       return job->count <= 35 && vkr_renderer_submit_cmd(job->instance, job->words, job->count * 4);
@@ -237,7 +220,7 @@ static int worker(HANDLE taken, const char *description)
       say("no worker");
       return 1;
    }
-   if (!load(description, true) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks) ||
+   if (!load(description, true, NULL) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks) ||
        !CreateThread(NULL, 0, watch, NULL, 0, NULL))
       return 1;
    static struct order order;
@@ -308,7 +291,12 @@ static bool ask(const char *description, union caps *caps)
 static int capabilities(HANDLE section, const char *description)
 {
    union caps *caps = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
-   return !(caps && load(description, false) && vkr_get_capset(caps, 0));
+   bool cpu = false;
+   if (!caps || !load(description, false, &cpu) || !vkr_get_capset(caps, 0))
+      return 1;
+   /* The kernel filters card-only queries. Word 40 is for ring wakeups. */
+   caps->words[41] = cpu;
+   return 0;
 }
 
 static int service(const char *description)

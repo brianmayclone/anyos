@@ -496,10 +496,16 @@ pub fn load_vulkan() -> Option<GpuDrv> {
 }
 
 /// Starts the graphics service only if it finds a card.
-fn card_with_vulkan() -> bool {
+pub fn card_with_vulkan() -> bool {
     use libsyscall::vulkan::{CAPS, ONLY_A_CARD};
     let mut caps = [0u8; 256];
     libsyscall::gpu_vulkan(CAPS, 0, caps.as_mut_ptr() as u64, caps.len() as u64, ONLY_A_CARD) != 0
+}
+
+/// Changes on every registration. Zero on older kernels and virtual cards.
+pub fn card_generation() -> u64 {
+    use libsyscall::vulkan::{CAPS, CARD_GENERATION};
+    libsyscall::gpu_vulkan(CAPS, 0, 0, 0, CARD_GENERATION)
 }
 
 /// The way that the user wants. Apps do not get the environment of a

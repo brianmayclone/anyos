@@ -11,7 +11,7 @@
 //! | `abi_full.rs` | Table of a driver with 3D |
 //! | `trial.rs` | The order for a single start |
 //! | `desktop.rs` | The desktop on such a card, switched while anyOS runs |
-//! | `vidpn.rs`, `present.rs`, `output.rs` | Modes and pictures |
+//! | `vidpn.rs`, `present.rs`, `planes.rs`, `output.rs` | Modes and pictures |
 //! | `user.rs`, `client.rs`, `programs.rs` | Calls of programs: checks, handles, way to the card |
 //! | `render.rs`, `rendering.rs` | The same for 3D: checks, way to the engine |
 //! | `facts.rs` | Questions of programs about their devices and memory, and hints |
@@ -51,10 +51,12 @@ pub(super) mod keys;
 #[allow(dead_code)] // for programs, #3105
 mod memory;
 mod methods;
+mod monitors;
 mod objects;
 mod output;
 mod pcilist;
 pub(super) use pcilist::pci_name;
+mod planes;
 mod port;
 pub(super) mod relations;
 pub(super) mod stack;

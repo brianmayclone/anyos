@@ -136,7 +136,7 @@ pub(super) fn command(s: WindowState, surface: &Surface, nr: u32, regs: &Syscall
             let complete = s.fullscreen || flags & 3 == 0;
             let fullscreen = flags & 0x8000_0000 != 0 && complete && x as u32 == 0 && y as u32 == 0
                 && screen_size().is_some()
-                && current_process_pd().is_some_and(|pd| (w as u32, h as u32) == display_for(pd, &s).size());
+                && current_process_pd().is_some_and(|pd| fills_screen((w as u32, h as u32), display_for(pd, &s).size()));
             let (w, h) = if fullscreen {
                 (w as u32, h as u32)
             } else if flags & 1 == 0 {

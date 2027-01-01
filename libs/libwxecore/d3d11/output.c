@@ -3,7 +3,6 @@
 // EnumDisplaySettings. Reading the screen is not offered here: only programs
 // that ask the user get pictures of it.
 #include "output.h"
-#include "card.h"
 #include "cpu_surface.h"
 #include "device.h"
 #include "swap_fullscreen.h"
@@ -212,7 +211,8 @@ Hr dx_output_of(DxBackend *backend, unsigned index, void **out) {
     return 0;
 }
 Hr dx_output(void **out) {
-    DxBackend *backend = (DxBackend *)card_adapter();
-    if (!backend->venus) backend = &dx_backends[d3d_gpu_available() ? 1 : 0];
+    // A renderer fallback changes the device, not the owner of the monitor.
+    DxBackend *backend = dx_first_venus();
+    if (!backend) backend = &dx_backends[d3d_gpu_available() ? 1 : 0];
     return dx_output_of(backend, 0, out);
 }
