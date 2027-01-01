@@ -1,23 +1,32 @@
 //! Attribute changes for live Unix98 slave names.
 use super::*;
 
-fn change_slave(path: &str, id: u32, change: impl FnOnce(Owner, u16) -> Result<(u16, u16, u16), i32>) -> u64 {
+fn change_slave(path: &str, id: u32, change: impl Fn(Owner, u16) -> Result<(u16, u16, u16), i32>) -> u64 {
     use crate::ipc::pty::Endpoint;
-    if mounts::readonly(path) {
-        return linux_err(30); // EROFS
-    }
-    let Some((uid, gid, instance, _)) = Endpoint::owner(id, true) else {
-        return linux_err(ENOENT);
-    };
-    let old = (uid, gid, instance.mode);
-    let new = match change(Owner { uid, gid }, instance.mode) {
-        Ok(new) => new,
-        Err(errno) => return linux_err(errno),
-    };
-    match Endpoint::update_slave(id, old, new) {
-        Some(true) => 0,
-        Some(false) => linux_err(EAGAIN),
-        None => linux_err(ENOENT),
+    loop {
+        if mounts::readonly(path) {
+            return linux_err(30); // EROFS
+        }
+        let Some((uid, gid, instance, _)) = Endpoint::owner(id, true) else {
+            return linux_err(ENOENT);
+        };
+        let old = (uid, gid, instance.mode);
+        let new = match change(Owner { uid, gid }, instance.mode) {
+            Ok(new) => new,
+            Err(errno) => return linux_err(errno),
+        };
+        match Endpoint::update_slave(id, old, new) {
+            Some(true) => return 0,
+            Some(false) => {}
+            None => return linux_err(ENOENT),
+        }
+        // The metadata changed while permissions were checked. Keep the
+        // original endpoint ID, but recompute both the rights and the change.
+        // No PTY lock is held while giving another task a turn.
+        if crate::task::scheduler::current_signal_interrupts_io() {
+            return linux_err(EINTR);
+        }
+        crate::task::scheduler::schedule();
     }
 }
 

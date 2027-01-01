@@ -60,6 +60,55 @@ static int other_user(const struct terminal *t) {
     return 0;
 }
 
+// Start both writers together. chown must preserve the latest mode, even
+// when it observed a different one before the update. Never retry in userland.
+static int concurrent(const struct terminal *a, const struct terminal *b) {
+    enum { CHANGES = 255 };
+    int ready[2], go[2], status;
+    char token;
+    CHECK(!pipe(ready) && !pipe(go));
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        close(ready[0]);
+        close(go[1]);
+        if (write(ready[1], "r", 1) != 1 || read(go[0], &token, 1) != 1)
+            _exit(1);
+        for (int i = 0; i < CHANGES; ++i) {
+            if (chown(a->path, (uid_t)-1, (gid_t)-1)) {
+                perror("concurrent PTY chown");
+                _exit(2);
+            }
+        }
+        _exit(0);
+    }
+    close(ready[1]);
+    close(go[0]);
+    CHECK(read(ready[0], &token, 1) == 1 && write(go[1], "g", 1) == 1);
+    int failed = 0;
+    for (int i = 0; i < CHANGES; ++i) {
+        mode_t mode = i % 2 ? 0600 : 0400;
+        struct stat st;
+        if (chmod(a->path, mode) || fstat(a->slave, &st)) {
+            perror("concurrent PTY chmod/fstat");
+            failed = 1;
+            break;
+        }
+        if ((st.st_mode & 0777) != mode) {
+            failed = 1;
+            break;
+        }
+    }
+    close(ready[0]);
+    close(go[1]);
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(!failed);
+    CHECK(!attributes(a, geteuid(), getegid(), 0400));
+    CHECK(!attributes(b, b->initial.st_uid, b->initial.st_gid, b->initial.st_mode & 0777));
+    CHECK(!chmod(a->path, 0600) && !attributes(a, geteuid(), getegid(), 0600));
+    return 0;
+}
+
 static int finish(const struct terminal *t) {
     struct stat st;
     CHECK(!close(t->master));
@@ -91,6 +140,7 @@ int main(void) {
     CHECK(!chmod(a.path, 0600) && !attributes(&a, uid, gid, 0600));
     int reopened = open(a.path, FLAGS);
     CHECK(reopened >= 0 && !close(reopened));
+    CHECK(!concurrent(&a, &b));
     if (uid == 0) {
         CHECK(!chown(a.path, 0, 5));
         CHECK(!chmod(a.path, 0620) && !attributes(&a, 0, 5, 0620));
