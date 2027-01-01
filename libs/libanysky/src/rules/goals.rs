@@ -139,7 +139,7 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
                 Kind::Boiler => return Some(("Niemand braucht Dampf", None)),
                 Kind::Fusion => return Some(("Kein Kabel oder kein Verbraucher", None)),
                 Kind::Paver => return Some(("Alle Straßen sind fest", None)),
-                k if k.digs() && world.digs.iter().any(|d| d.task.machine() == k) => return Some(("Zum Aufschütten fehlt", Some(Good::Spoil))),
+                k if k.digs() && world.dig_lacks(k).is_some() => return Some(("Zum Aufschütten fehlt", world.dig_lacks(k))),
                 k if k.digs() => return Some(("Kein Auftrag im Gelände", None)),
                 Kind::TractorYard => return Some(("Kein Acker im Umkreis von 10 Feldern", None)),
                 _ => {}

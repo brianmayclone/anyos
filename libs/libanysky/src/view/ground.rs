@@ -260,10 +260,15 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
             let k = unit(hash2(x + side as i32 * 99, y, 6)) * 0.08;
             let (ma, mb) = (at(a, ha - 0.16), at(b, hb - 0.16));
             s.paint([0.30, 0.29, 0.17, 0.0]).of(GRASS).quad([ma, mb, at(b, hb), at(a, ha)]);
-            s.paint([0.44 + k, 0.40 + k, 0.36 + k, 0.0]).of(ROCK);
+            // What was filled in is held by a wall, straight down to its foot.
+            let (la, lb) = if f.made { (at(a, la[1]), at(b, lb[1])) } else { (la, lb) };
+            let size = if f.made { s.paint([0.50 + k, 0.48 + k, 0.44 + k, 0.0]).of(ASHLAR); SIZES[9] } else { s.paint([0.44 + k, 0.40 + k, 0.36 + k, 0.0]).of(ROCK); SIZES[12] };
             for i in [0, 1, 2, 0, 2, 3] {
                 let p = [la, lb, mb, ma][i];
-                s.corner(p, [out[0], -0.35, out[2]], [(p[0] + p[2]) / SIZES[12], p[1] / SIZES[12]], run);
+                s.corner(p, if f.made { out } else { [out[0], -0.35, out[2]] }, [(p[0] + p[2]) / size, p[1] / size], run);
+            }
+            if f.made {
+                buttress(s, [fx + 0.5 + out[0] * 0.5, ha.min(hb) - 0.16, fz + 0.5 + out[2] * 0.5], out, (x + y) % 3 == 0, la[1].max(lb[1]));
             }
         }
         if f.ground == Ground::Rock && f.building == 0 && f.top == Top::Free && f.above == 0 && !world.overbuilt(x, y) {
@@ -282,6 +287,16 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
         }
     }
     shape
+}
+
+/// The ledge of a wall at the rim, and now and then a pillar below it.
+fn buttress(s: &mut Shape, [x, y, z]: V3, out: V3, pillar: bool, foot: f32) {
+    let (w, d) = (0.08 + out[2].abs() * 0.92, 0.08 + out[0].abs() * 0.92);
+    s.paint([0.56, 0.54, 0.50, 0.0]).of(ASHLAR).block([x, y - 0.02, z], [w, 0.08, d]);
+    if pillar {
+        s.taper([x, foot, z], [0.20 + out[0].abs() * 0.10, (y - foot).max(0.1), 0.20 + out[2].abs() * 0.10], 0.72);
+        s.paint(BRASS).block([x, y - 0.14, z], [0.24, 0.05, 0.24]);
+    }
 }
 
 /// What grows and lies on a free field.

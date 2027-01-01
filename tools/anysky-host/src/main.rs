@@ -38,7 +38,7 @@
 //!   simple             as on computers without a graphics card
 //!   english            all texts in English
 //!   icons              all icons as one picture
-//!   map | tell         the island as text
+//!   map | tell         the island as text       grow: new land as far as there is room
 //!   shot name          writes name.png             time
 
 mod courier;
@@ -245,6 +245,8 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "Raise" => Tool::Shape(Shaping::Raise),
                     "Lower" => Tool::Shape(Shaping::Lower),
                     "Canal" => Tool::Canal,
+                    "Reclaim" => Tool::Reclaim,
+                    "Strip" => Tool::Strip,
                     "Lift" => Tool::Span(Span::Lift),
                     "Viaduct" => Tool::Span(Span::Viaduct),
                     "Tunnel" => Tool::Span(Span::Tunnel),
@@ -364,6 +366,17 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let ship = w.crane_here(false).expect("no crane ship");
                 let building = w.all().find(|(_, b)| format!("{:?}", b.kind) == word(1)).expect("no such building").0;
                 w.run(Command::Hoist { ship, building }).unwrap();
+            }
+            // New land over all of the sky, to see how long a large isle takes to draw.
+            "grow" => {
+                let w = &mut stage.session.world;
+                for i in 0..w.fields.len() {
+                    let (x, y) = (i % 64, i / 64);
+                    if (4..60).contains(&x) && (4..60).contains(&y) && w.fields[i].ground == Ground::Sky {
+                        (w.fields[i].ground, w.fields[i].made) = (Ground::Rock, true);
+                    }
+                }
+                w.changed += 1;
             }
             "map" => map(&stage.session.world),
             "tell" => tell(&stage.session.world),

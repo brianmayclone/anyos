@@ -7,11 +7,12 @@ use alloc::vec::Vec;
 use super::act::Tool;
 use super::session::Session;
 use crate::math::V3;
-use crate::rules::earth::{Shaping, WIDE};
+use crate::rules::earth::{Shaping, JOBS, WIDE};
 use crate::rules::goods::Good;
 use crate::rules::island::{index, place, Ground};
-use crate::rules::land::{high, BASE};
+use crate::rules::land::{corner, high, BASE, TOP};
 use crate::rules::links::{between, Link, Span};
+use crate::rules::reclaim::{SOIL, STONE};
 use crate::rules::{Command, Kind, Refused};
 use crate::view::shape::Paint;
 
@@ -41,6 +42,8 @@ impl Session {
         match tool {
             Tool::Shape(how) => Some(self.shaping(how, from, to)),
             Tool::Canal => Some(self.bed(from, to)),
+            Tool::Reclaim => Some(self.filling(from, to)),
+            Tool::Strip => Some(self.peeling(from, to)),
             Tool::Span(span) => Some(self.spanning(span, from, to)),
             _ => None,
         }
@@ -50,6 +53,85 @@ impl Session {
         if let Some(s) = self.sketch() {
             self.run(s.command);
         }
+    }
+
+    /// New land higher or lower. At the limit the wheel stops at once.
+    pub(super) fn lift(&mut self, by: i8) {
+        let at = self.below().map(|to| (self.pulled.unwrap_or(to), to));
+        let level = |rise: i8| at.and_then(|(from, to)| self.world.reclaiming(from, to, rise).ok()).map(|p| p.level);
+        let next = (self.rise + by).clamp(-(TOP as i8), TOP as i8);
+        if level(next).is_none_or(|l| level(self.rise) != Some(l)) {
+            self.rise = next;
+        }
+    }
+
+    fn filling(&self, from: [i32; 2], to: [i32; 2]) -> Sketch {
+        let w = &self.world;
+        let mut s = Sketch { command: Command::Reclaim { from, to, rise: self.rise }, at: to, size: [1, 1], level: BASE, marks: Vec::new(), words: Vec::new(), price: None, why: None };
+        let plan = match w.reclaiming(from, to, self.rise) {
+            Ok(plan) => plan,
+            Err(why) => {
+                s.why = Some(why);
+                return s;
+            }
+        };
+        s.size = [0, 0];
+        let fill = &plan.fill;
+        let goal = |x: i32, y: i32| fill.corners.iter().find(|c| usize::from(c.0) == corner(x, y)).map_or(plan.level, |c| c.1);
+        let point = |x: i32, y: i32| [x as f32, high(goal(x, y)) + 0.05, y as f32];
+        let has = |x: i32, y: i32| fill.plots.iter().any(|p| place(usize::from(p.0)) == [x, y]);
+        for (i, bed) in &fill.plots {
+            let [x, y] = place(usize::from(*i));
+            s.marks.push((point(x, y), point(x + 1, y), FILL));
+            s.marks.push((point(x, y), point(x, y + 1), FILL));
+            if !has(x + 1, y) {
+                s.marks.push((point(x + 1, y), point(x + 1, y + 1), FILL));
+            }
+            if !has(x, y + 1) {
+                s.marks.push((point(x, y + 1), point(x + 1, y + 1), FILL));
+            }
+            if let Some(level) = bed {
+                let h = high(*level) + 0.08;
+                s.marks.push(([x as f32 + 0.15, h, y as f32 + 0.5], [x as f32 + 0.85, h, y as f32 + 0.5], FLOW));
+                s.marks.push(([x as f32 + 0.5, h, y as f32 + 0.15], [x as f32 + 0.5, h, y as f32 + 0.85], FLOW));
+            }
+        }
+        let steps = i32::from(plan.level) - i32::from(fill.shore);
+        s.words.push(match steps {
+            0 => say!("{} Felder, so hoch wie das Ufer", fill.plots.len()),
+            1.. => say!("{} Felder, {} Stufen über dem Ufer", fill.plots.len(), steps),
+            _ => say!("{} Felder, {} Stufen unter dem Ufer", fill.plots.len(), -steps),
+        });
+        let [stone, spoil, soil] = fill.needs().map(|n| n.1);
+        s.words.push(say!("Braucht {} Stein, {} Erde und {} Abraum", stone, soil, spoil));
+        let there = |good: Good| w.stock[good as usize];
+        s.words.push(say!("Im Lager: {} Stein, {} Erde und {} Abraum", there(Good::Stone), there(Good::Soil), there(Good::Spoil)));
+        s.words.push(say!("Die Insel wiegt dann {} von {} t", plan.tons[0], plan.tons[1]));
+        s.words.push(self.duration(w.digging_time(Kind::Digger, fill.steps())));
+        s.why = if plan.tons[0] > plan.tons[1] { Some(Refused::Weight) } else if w.count(Kind::Digger) == 0 { Some(Refused::NoDigger) } else if w.digs.len() >= JOBS { Some(Refused::Swamped) } else { None };
+        if s.why.is_some() {
+            s.marks.iter_mut().for_each(|m| m.2 = HELD);
+        }
+        s
+    }
+
+    fn peeling(&self, from: [i32; 2], to: [i32; 2]) -> Sketch {
+        let w = &self.world;
+        let mut s = Sketch { command: Command::Strip { from, to }, at: to, size: [1, 1], level: BASE, marks: Vec::new(), words: Vec::new(), price: None, why: None };
+        let list = w.stripping(from, to);
+        if list.is_empty() {
+            s.why = Some(Refused::Native);
+            return s;
+        }
+        s.size = [0, 0];
+        for [x, y] in &list {
+            let [a, b, c, d] = w.corners(*x, *y).map(|l| high(l) + 0.05);
+            let p = [[*x as f32, a, *y as f32], [*x as f32 + 1.0, b, *y as f32], [*x as f32 + 1.0, c, *y as f32 + 1.0], [*x as f32, d, *y as f32 + 1.0]];
+            (0..4).for_each(|i| s.marks.push((p[i], p[(i + 1) % 4], DIG)));
+        }
+        let n = list.len();
+        s.words.push(say!("{} Felder geben {} Stein und {} Erde zurück", n, n * usize::from(STONE), n * usize::from(SOIL)));
+        s
     }
 
     fn shaping(&self, how: Shaping, from: [i32; 2], to: [i32; 2]) -> Sketch {

@@ -91,3 +91,18 @@ fn a_scaffold_outlives_the_coming_of_hills() {
         assert!(b.raise.is_none() && b.level == level + 1);
     }
 }
+
+/// `v16.save` is an isle with a viaduct, a lift, a tunnel and work for all three
+/// excavators, from before new land.
+#[test]
+fn earthworks_outlive_the_coming_of_new_land() {
+    let mut w = save::read(include_bytes!("saves/v16.save")).expect("version 16");
+    assert!(w.links.len() == 3 && !w.digs.is_empty() && w.fields.iter().all(|f| !f.made));
+    assert!(w.stock[libanysky::rules::Good::Stone as usize] == 0 && !w.knows(libanysky::rules::research::Topic::Reclaim));
+    let new = save::write(&mut w);
+    let mut again = save::read(&new).expect("readable");
+    assert!(new == save::write(&mut again) && again.digs == w.digs);
+    w.advance(3_600_000);
+    again.advance(3_600_000);
+    assert!(save::write(&mut w) == save::write(&mut again));
+}

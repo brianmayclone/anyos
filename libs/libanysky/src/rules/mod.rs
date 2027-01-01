@@ -34,6 +34,7 @@ pub mod pleas;
 pub mod rails;
 pub mod relay;
 pub mod relief;
+pub mod reclaim;
 pub mod research;
 pub mod save;
 pub mod ships;

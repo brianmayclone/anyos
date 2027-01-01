@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 71;
+pub const COUNT: usize = 74;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -21,6 +21,7 @@ pub enum Kind {
     ElectricBoiler, RepairShop,
     Digger, Miller, Dredger, Weir, Screw,
     Printworks, ReadingBox,
+    Grabber, Crusher, Composter,
 }
 
 /// What a machine does over and over again.
@@ -139,6 +140,9 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { stream: true, upkeep: 2, needs: Some(Topic::Hydraulics), ..spec("Wasserschnecke", "Speichert Strom als Wasser: Steht sie neben einer Stufe im Bach, füllt sie den See darüber.", [2, 2], 18, 600, &[(Steel, 12), (Brass, 10), (Gear, 6)]) },
     Spec { steam: 10, workers: 2, upkeep: 2, needs: Some(Topic::Mechanics), ..spec("Druckerei", "Druckt morgens die Zeitung. Schalte die Presse im Lesegerät (N) ein. Verbinde die Lesekästen über Straßen.", [3, 2], 20, 300, &[(Steel, 10), (Gear, 4), (Brass, 2)]) },
     Spec { needs: Some(Topic::Mechanics), ..spec("Lesekasten", "Hier hält der Zeitungsbote. Im Wohnviertel zeigt der Kasten ein offenes Gesuch an.", [1, 1], 2, 40, &[(Steel, 2), (Brass, 1)]) },
+    Spec { recipe: makes(4000, &[], &[(Spoil, 1)]), workers: 3, upkeep: 2, edge: true, needs: Some(Topic::Reclaim), ..spec("Brockenfänger", "Sein Greifer angelt treibende Felsbrocken und macht Abraum daraus. Braucht den Inselrand, aber keine Energie.", [2, 2], 14, 120, &[(Steel, 8), (Gear, 2)]) },
+    Spec { recipe: makes(8000, &[(Spoil, 2)], &[(Stone, 1)]), steam: 20, workers: 4, upkeep: 4, needs: Some(Topic::Reclaim), ..spec("Steinbrecher", "Bricht Abraum zu Steinen für neues Land.", [3, 2], 26, 260, &[(Steel, 14), (Gear, 4)]) },
+    Spec { recipe: makes(16000, &[(Algae, 2), (Water, 1)], &[(Soil, 1)]), workers: 3, upkeep: 2, needs: Some(Topic::Reclaim), ..spec("Kompostwerk", "Lässt Algen zu Erde reifen. Läuft ohne Energie.", [3, 2], 18, 160, &[(Steel, 8), (Gear, 2)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -155,6 +159,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::ElectricBoiler, Kind::RepairShop,
     Kind::Digger, Kind::Miller, Kind::Dredger, Kind::Weir, Kind::Screw,
     Kind::Printworks, Kind::ReadingBox,
+    Kind::Grabber, Kind::Crusher, Kind::Composter,
 ];
 
 impl Kind {
@@ -179,7 +184,7 @@ impl Kind {
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

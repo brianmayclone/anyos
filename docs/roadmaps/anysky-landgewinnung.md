@@ -1,6 +1,6 @@
 # anySky: Neues Land, Quellen und Müllabfuhr
 
-Stand: 2027-01-01. Fertig: Nummer 0. Der Rest ist geplant. Ergänzt [anysky.md](anysky.md) und baut auf [anysky-gelaende.md](anysky-gelaende.md) auf.
+Stand: 2027-01-01. Fertig: Nummer 0 und 1. Der Rest ist geplant. Ergänzt [anysky.md](anysky.md) und baut auf [anysky-gelaende.md](anysky-gelaende.md) auf.
 Spielwerte sind Startwerte für Spieltests. Gemessenes ist als gemessen gekennzeichnet.
 
 ## Ziel
@@ -57,6 +57,19 @@ Abtragen gibt Stein und Erde vollständig zurück.
 
 Plattformen prüften beides vorher nicht. Gemessen: Auf 87 von 100 Werkstattinseln blieb der Bach ohne Abfluss, nachdem
 die Mündungen überbaut waren, und jeder von 50 Häfen ließ sich ganz einschließen. **Behoben am 1. Januar 2027**, geprüft auf 500 Inseln.
+
+### So ist es gebaut (Nummer 1)
+
+- Thema **Landgewinnung** nach Erdbau: 800 Kronen, 30 Stahl, 6 Werkzeug, 150 Sekunden.
+- Werkzeuge **Land anschütten** und **Land abtragen** unter Gelände. Abtragen nimmt freies, angeschüttetes Land vom Rand her weg,
+  solange kein Stück der Insel abgetrennt wird.
+- Stein, Erde und Abraum werden nicht gehandelt. Wer Land will, muss das Material herstellen oder mit Schiffen holen.
+- Die Höhe ist auf zwei Stufen über oder unter dem Tal begrenzt. Ein höheres oder tieferes Ufer darf in seiner Höhe weitergehen.
+  Vom Ufer steigt das Land eine Stufe je Feld an, so kommt man ohne Aufzug hinauf.
+- Anschütten muss am vorhandenen Boden beginnen, nicht an einer Fläche, die erst bestellt ist. Bestelltes Land zählt schon beim Gewicht.
+- Beim Abtragen kommen Stein und Erde zurück, der Abraum für die Höhe nicht.
+- Bis es Lastwagen gibt (Nummer 2), nimmt der Bagger das Material direkt aus dem Lager.
+- Tempo (gemessen, Software-Grafik auf dem Entwicklungsrechner, ganze Insel im Bild): 34 ms je Bild vorher, 41 ms mit voll ausgebautem Raster.
 
 ## Das Bauunternehmen
 
@@ -238,7 +251,7 @@ Nicht Teil der Schritte unten, nach erwartetem Nutzen sortiert:
 
 | Bereich | Änderung |
 | --- | --- |
-| `rules/shore.rs` (neu) | Land anschütten: Prüfung, Vorschau, Schutz von Rand und Mündungen. Auch Plattformen benutzen den Schutz |
+| `rules/shore.rs`, `rules/reclaim.rs` (neu) | Schutz von Rand und Mündungen, auch für Plattformen. Land anschütten und abtragen: Prüfung, Vorschau, Arbeit |
 | `rules/earth.rs` | Neue Aufgabe neben Boden, Bachbett und Tunnel. Gemeinsame Warteschlange |
 | `rules/haul.rs` (neu) | Lastwagen und Müllwagen mit Wegen aus `carts.rs`. Material wird beim Beladen genau einmal abgebucht |
 | `rules/springs.rs` (neu) | Wasseradern aus dem Startwert, Suche, Fördermenge, welcher Bach gerade fließt |
@@ -258,7 +271,7 @@ Neues Land ist für alle übrigen Regeln gewöhnlicher Fels mit Eckhöhen. Gebä
 | Nr. | Inhalt | Fertig, wenn |
 | --- | --- | --- |
 | 0 | **Schutz am Rand** für Plattformen (fertig) | Auf 100 Startwerten bleibt kein Bach ohne Abfluss und kein Hafen ohne Himmel |
-| 1 | **Neues Land:** Werkzeug, drei Gebäude, Höhen, vorhandener Bagger ohne Lastwagen | Ein Acker und ein Haus stehen auf neuem Land zwei Stufen über dem Ufer. **Hier entscheiden wir, ob es Spaß macht** |
+| 1 | **Neues Land** (fertig, Spieltest steht aus): Werkzeug, drei Gebäude, Höhen, vorhandener Bagger ohne Lastwagen | Ein Acker und ein Haus stehen auf neuem Land zwei Stufen über dem Ufer. **Hier entscheiden wir, ob es Spaß macht** |
 | 2 | **Bauunternehmen:** Lastwagen und Stufen II bis IV | Abbrechen und Laden während einer Fahrt verdoppelt oder verliert keine Ware |
 | 3 | **Quellen:** Wünschelrute, Balancierpumpe, versiegender Bach, Bewässerung | Auf 100 Startwerten führt die Suche auf jeder Insel zu mindestens drei Adern. Auf der Glasbank wächst Getreide an einem gepumpten Bach. Pumpe und Räder erzeugen zusammen nie Strom |
 | 4 | **Müllabfuhr:** Müllhof, Müllkraftwerk, Bioabfall | 300 Bewohner liefern 60 kW und 7,5 Erde pro Minute |
@@ -270,7 +283,7 @@ Den Abzug gibt es erst in Nummer 5, zusammen mit der Abhilfe. Jede Nummer ist f�
 
 | Risiko | Gegenmittel |
 | --- | --- |
-| Tempo ohne 3D-Karte: Große Städte liegen schon unter 30 Bildern je Sekunde, doppelt so viel Land kostet mehr | In Nummer 1 mit voll ausgebauter Insel messen. Ausweg: weniger Gras und Steine in der Ferne |
+| Tempo ohne 3D-Karte: Große Städte liegen schon unter 30 Bildern je Sekunde, doppelt so viel Land kostet mehr | Gemessen: ein Bild dauert rund ein Fünftel länger. In anyOS selbst noch nicht gemessen. Ausweg: weniger Gras und Steine in der Ferne |
 | Land ist zu teuer, alle bauen nur Plattformen | In Nummer 1 Preis und Dauer vergleichen, vor den Lastwagen |
 | Noch mehr Fahrzeuge verstopfen das Bild | Im Bild höchstens so viele Lastwagen wie in der Tabelle, Müllwagen einer je Hof |
 | Müll wird zur lästigen Pflicht | Abzug begrenzt, Gemeindebüro ohne Forschung, alles läuft nach dem Bau von selbst |

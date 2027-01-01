@@ -10,9 +10,9 @@ impl Draw<'_> {
         let hint = if w.site == Site::Orbit { "Kein Händler fliegt so hoch. Die Raketenfähre bringt, was hier fehlt." } else if w.count(Kind::Dock) == 0 { "Ohne Lufthafen kommt niemand." } else { "Alle 3 Minuten legt ein Luftschiff an und nimmt oder bringt bis zu 40 Stück je Ware." };
         self.text(Font::Small, a.x, a.y - 2.0 * k, if w.count(Kind::Dock) == 0 { RED } else { PALE }, hint);
         const PAGE: usize = 13;
-        let page = self.pages(a, (goods::COUNT - 1).div_ceil(PAGE));
+        let page = self.pages(a, goods::ALL.into_iter().filter(|g| g.traded()).count().div_ceil(PAGE));
         let row = 28.0 * k;
-        for (i, good) in goods::ALL.into_iter().filter(|g| *g != Good::Spoil).skip(page * PAGE).take(PAGE).enumerate() {
+        for (i, good) in goods::ALL.into_iter().filter(|g| g.traded()).skip(page * PAGE).take(PAGE).enumerate() {
             let y = a.y + 20.0 * k + i as f32 * row;
             let o = w.orders[good as usize];
             self.p.icon(good_icon(good), Area::new(a.x, y, 22.0 * k, 22.0 * k), 1.0);

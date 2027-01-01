@@ -57,6 +57,8 @@ pub struct Session {
     pub painter: Painter,
     pub tool: Option<Tool>,
     pub turn: u8,
+    /// How far above the shore new land shall be.
+    pub rise: i8,
     pub group: Option<usize>,
     pub window: Option<Window>,
     pub naming_paper: bool,
@@ -189,7 +191,7 @@ impl Session {
         let mut cam = Camera::new();
         cam.size = size;
         Session {
-            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, naming_paper: false, filter: 0, row_at: 0, chosen: None, sought: None,
+            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, rise: 0, group: Some(1), window: None, naming_paper: false, filter: 0, row_at: 0, chosen: None, sought: None,
             speed: 1, signal: false, hide_green: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, spelled: 0, tongue: Tongue::German,
@@ -405,6 +407,7 @@ impl Session {
             Input::Wheel(d) if self.window == Some(Window::Research) => self.roll(if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { -1.0 } else { 1.0 }),
             Input::Wheel(d) if self.window == Some(Window::Paper) => self.act(Act::Page(if d > 0.0 { -1 } else { 1 })),
             Input::Wheel(d) if self.scrolls() => self.scroll(if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { -2 } else { 2 }),
+            Input::Wheel(d) if !self.title && self.tool == Some(Tool::Reclaim) => self.lift(if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { 1 } else { -1 }),
             Input::Wheel(d) if !self.title => self.cam.goal.3 *= if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { 0.87 } else { 1.15 },
             Input::Wheel(_) => {}
             Input::Text(c) => {
@@ -466,6 +469,7 @@ impl Session {
             Key::Space => self.act(Act::Speed(if self.speed == 0 { 1 } else { 0 })),
             Key::Delete => self.act(Act::Pick(Tool::Clear)),
             Key::Char(c) => match c {
+                '+' | '-' if self.tool == Some(Tool::Reclaim) => self.lift(if c == '+' { 1 } else { -1 }),
                 'r' => self.turn = (self.turn + 1) % 4,
                 'x' => self.act(Act::Pick(Tool::Clear)),
                 'f' => self.act(Act::Open(Window::Research)),
@@ -579,7 +583,7 @@ impl Session {
             Tool::Platform => Command::Platform { x, y },
             Tool::Clear => Command::Clear { x, y },
             Tool::Rail => Command::Rail { x, y },
-            Tool::Build(_) | Tool::Plan(..) | Tool::Splitter | Tool::Unload(..) | Tool::Shape(_) | Tool::Canal | Tool::Span(_) => return,
+            Tool::Build(_) | Tool::Plan(..) | Tool::Splitter | Tool::Unload(..) | Tool::Shape(_) | Tool::Canal | Tool::Reclaim | Tool::Strip | Tool::Span(_) => return,
         };
         // Lines often begin where another one ends.
         let f = self.world.field(x, y);

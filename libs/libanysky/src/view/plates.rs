@@ -304,13 +304,13 @@ pub fn kind_icon(kind: Kind) -> usize {
 /// Pictures for tools, behind those of goods and buildings.
 pub const TOOL_ICONS: usize = goods::COUNT + kinds::COUNT;
 
-const ICON: usize = 128;
+const ICON: usize = 112;
 /// Pictures in a row, and width and height of them all.
-const ROW: usize = 16;
-pub const ICON_PAGE: [usize; 2] = [ROW * ICON, 8 * ICON];
+const ROW: usize = 18;
+pub const ICON_PAGE: [usize; 2] = [2048, 1024];
 
 fn icon_place(n: usize) -> [f32; 4] {
-    let (w, h) = (1.0 / ROW as f32, ICON as f32 / ICON_PAGE[1] as f32);
+    let [w, h] = ICON_PAGE.map(|side| ICON as f32 / side as f32);
     let (x, y) = ((n % ROW) as f32 * w, (n / ROW) as f32 * h);
     [x, y, x + w, y + h]
 }
@@ -352,7 +352,7 @@ pub fn icons() -> Vec<u8> {
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
-    for tool in 0..22 {
+    for tool in 0..24 {
         add(&tool_shape(tool));
     }
     page
@@ -460,6 +460,16 @@ fn tool_shape(tool: usize) -> Shape {
             s.paint([0.40, 0.38, 0.34, 0.0]).ball([0.0, 0.1, -0.25], [0.72, 0.75, 0.45], 10);
             s.within(turned(0, PI / 2.0), |s| { s.paint(STONE).ring([0.0, 0.25, -0.35], 0.36, 0.09, 16); });
             s.paint([0.02, 0.02, 0.02, 0.0]).tube([0.0, 0.35, 0.10], [0.0, 0.35, 0.27], 0.34, 0.34, 16);
+        }
+        22 | 23 => {
+            // Turf on a wall at the rim, and what comes or goes there.
+            s.paint(STONE).of(super::skin::ASHLAR).block([-0.20, 0.0, 0.0], [0.85, 0.50, 0.95]);
+            s.paint([0.33, 0.38, 0.20, 0.0]).of(super::skin::PLAIN).block([-0.20, 0.50, 0.0], [0.89, 0.07, 0.99]);
+            s.paint([0.44, 0.42, 0.39, 0.0]).of(super::skin::ASHLAR).block([0.50, if tool == 22 { 0.0 } else { -0.28 }, 0.18], [0.36, 0.24, 0.40]);
+            s.paint(BRASS).of(super::skin::PLAIN);
+            let (from, to) = if tool == 22 { ([-0.45, 0.85, 0.0], [0.38, 0.85, 0.0]) } else { ([0.55, 0.85, 0.0], [-0.28, 0.85, 0.0]) };
+            let d = normalize(sub(to, from));
+            s.tube(from, to, 0.05, 0.05, 8).tube(to, add(to, scale(d, 0.26)), 0.15, 0.0, 10);
         }
         _ => {
             s.within(turned(2, 0.7), |s| { s.paint(WOOD).block([0.0, -0.5, 0.0], [0.1, 0.95, 0.1]).paint(IRON).block([0.0, 0.4, 0.0], [0.6, 0.22, 0.2]); });

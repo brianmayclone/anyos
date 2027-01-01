@@ -9,6 +9,7 @@ use super::island::{index, inside, place, Ground, Top};
 use super::kinds::Kind;
 use super::land::{corner, BASE, ROW, TOP};
 use super::links::{between, Link, Span};
+use super::reclaim::Fill;
 use super::world::{Note, World};
 use super::Refused;
 
@@ -40,6 +41,8 @@ pub enum Task {
     Canal(Vec<(u16, u8)>),
     /// So many steps are left.
     Tunnel(Link, u16),
+    /// New land over the sky.
+    Fill(Fill),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -73,7 +76,7 @@ impl Task {
     /// Who can do it.
     pub fn machine(&self) -> Kind {
         match self {
-            Task::Ground { rock: false, .. } => Kind::Digger,
+            Task::Ground { rock: false, .. } | Task::Fill(_) => Kind::Digger,
             Task::Ground { .. } | Task::Tunnel(..) => Kind::Miller,
             Task::Canal(_) => Kind::Dredger,
         }
@@ -84,6 +87,7 @@ impl Task {
             Task::Ground { .. } => "Fels fräsen",
             Task::Canal(_) => "Bachbett",
             Task::Tunnel(..) => "Tunnel",
+            Task::Fill(_) => "Neues Land",
         }
     }
 }
@@ -249,8 +253,10 @@ impl World {
             return Err(Refused::Nothing);
         }
         let dig = self.digs.remove(usize::from(n));
-        if let Task::Tunnel(link, _) = dig.task {
-            self.refund_link(&link);
+        match dig.task {
+            Task::Tunnel(link, _) => self.refund_link(&link),
+            Task::Fill(mut fill) => self.take_back(&mut fill),
+            _ => {}
         }
         self.lay_out();
         Ok(())
@@ -262,6 +268,7 @@ impl World {
             Task::Ground { corners, .. } => corners.iter().map(|(c, h)| u32::from(self.land[usize::from(*c)].abs_diff(*h))).sum(),
             Task::Canal(fields) => fields.len() as u32,
             Task::Tunnel(_, left) => u32::from(*left),
+            Task::Fill(fill) => fill.steps(),
         }
     }
 
@@ -277,8 +284,20 @@ impl World {
                 }
                 Task::Canal(fields) => fields.last()?.0,
                 Task::Tunnel(link, _) => link.from,
+                Task::Fill(fill) => self.next_load(fill).filter(|(_, good)| self.stock[*good as usize] > 0)?.0,
             };
             Some((n, at))
+        })
+    }
+    /// What the machines of this kind wait for.
+    pub fn dig_lacks(&self, kind: Kind) -> Option<Good> {
+        if self.next_dig(kind).is_some() {
+            return None;
+        }
+        self.digs.iter().filter(|d| d.task.machine() == kind).find_map(|d| match &d.task {
+            Task::Ground { .. } => Some(Good::Spoil),
+            Task::Fill(fill) => self.next_load(fill).map(|l| l.1),
+            _ => None,
         })
     }
 
@@ -292,6 +311,13 @@ impl World {
             Task::Tunnel(link, _) => {
                 let [a, b] = link.ends();
                 (a.map(|v| v as f32 + 0.5), between(a, b).map(|b| b.1))
+            }
+            Task::Fill(_) => {
+                // From firm ground, best from where nothing stands.
+                let [x, y] = place(usize::from(at));
+                let side = (0..4u8).filter(|s| { let [a, b] = World::neighbour(x, y, *s); self.field(a, b).ground != Ground::Sky })
+                    .min_by_key(|s| { let [a, b] = World::neighbour(x, y, *s); let f = self.field(a, b); (f.building > 0, f.ground == Ground::Water, f.top != Top::Free) })?;
+                (World::neighbour(x, y, side).map(|v| v as f32 + 0.5), Some((side + 2) % 4))
             }
         })
     }
@@ -341,6 +367,7 @@ impl World {
                     }
                     self.heap();
                 }
+                Task::Fill(fill) => laid = self.fill_up(fill),
             }
             self.digs.insert(n, dig);
             self.changed = self.changed.wrapping_add(1);
@@ -391,6 +418,7 @@ impl World {
                 }
                 *left > 0
             }
+            Task::Fill(fill) => self.tidy_fill(fill),
         });
         self.digs = digs;
         if self.digs.is_empty() && self.here == self.looks {

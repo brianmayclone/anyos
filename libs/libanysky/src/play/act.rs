@@ -28,6 +28,9 @@ pub enum Tool {
     /// Drawn from one field to another: ground, a bed for the stream, a link.
     Shape(Shaping),
     Canal,
+    /// New land over the sky, and taking it away.
+    Reclaim,
+    Strip,
     Span(Span),
     /// Set down what this crane ship brought.
     Unload(u16, Kind),
@@ -193,7 +196,7 @@ pub static GROUPS: [Group; 8] = [
     Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable, Mast(0), Substation(MEDIUM), Mast(MEDIUM), Substation(HIGH), Mast(HIGH)] },
     Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage), Build(Kind::Puncher), Build(Kind::Reader), Build(Kind::SmallReader)] },
     Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },
-    Group { name: "Gelände", icon: TOOL_ICONS + 17, tools: &[Shape(Shaping::Level), Shape(Shaping::Ramp), Shape(Shaping::Raise), Shape(Shaping::Lower), Canal, Tool::Span(Span::Lift), Tool::Span(Span::Viaduct), Tool::Span(Span::Tunnel), Build(Kind::Digger), Build(Kind::Miller), Build(Kind::Dredger), Build(Kind::Weir), Build(Kind::Screw)] },
+    Group { name: "Gelände", icon: TOOL_ICONS + 17, tools: &[Reclaim, Strip, Shape(Shaping::Level), Shape(Shaping::Ramp), Shape(Shaping::Raise), Shape(Shaping::Lower), Canal, Tool::Span(Span::Lift), Tool::Span(Span::Viaduct), Tool::Span(Span::Tunnel), Build(Kind::Grabber), Build(Kind::Crusher), Build(Kind::Composter), Build(Kind::Digger), Build(Kind::Miller), Build(Kind::Dredger), Build(Kind::Weir), Build(Kind::Screw)] },
 ];
 
 impl Tool {
@@ -203,7 +206,7 @@ impl Tool {
     }
     /// Drawn from the field where the button goes down to where it comes up.
     pub fn draws(self) -> bool {
-        matches!(self, Shape(_) | Canal | Tool::Span(_))
+        matches!(self, Shape(_) | Canal | Reclaim | Strip | Tool::Span(_))
     }
     pub fn icon(self) -> usize {
         match self {
@@ -224,6 +227,8 @@ impl Tool {
             Rail => TOOL_ICONS + 7,
             Shape(how) => TOOL_ICONS + 14 + how as usize,
             Canal => TOOL_ICONS + 18,
+            Reclaim => TOOL_ICONS + 22,
+            Strip => TOOL_ICONS + 23,
             Tool::Span(span) => TOOL_ICONS + 19 + span as usize,
         }
     }
@@ -246,6 +251,8 @@ impl Tool {
             Shape(Shaping::Raise) => "Anheben",
             Shape(Shaping::Lower) => "Absenken",
             Canal => "Bachbett",
+            Reclaim => "Land anschütten",
+            Strip => "Land abtragen",
             Tool::Span(Span::Lift) => "Schrägaufzug",
             Tool::Span(Span::Viaduct) => "Viadukt",
             Tool::Span(Span::Tunnel) => "Tunnel",
@@ -272,6 +279,8 @@ impl Tool {
             Shape(Shaping::Ramp) => "Vom ersten zum letzten Feld ziehen: Dazwischen entsteht eine gerade Rampe für Straßen und Gleise.",
             Shape(Shaping::Raise) => "Fläche aufziehen: Sie wird um eine Stufe höher. Dafür braucht es Abraum.",
             Shape(Shaping::Lower) => "Fläche aufziehen: Sie wird um eine Stufe tiefer. Der Abraum kommt ins Lager.",
+            Reclaim => "Vom Ufer aus eine Fläche über dem Himmel aufziehen. Das Mausrad stellt die Höhe ein. Der Dampfbagger füllt sie mit Stein und Erde.",
+            Strip => "Fläche aufziehen: Freies, angeschüttetes Land am Rand verschwindet wieder. Stein und Erde kommen ins Lager.",
             Canal => "Vom Wasser bis zum Rand oder zu anderem Wasser ziehen. Der Kanalbagger gräbt immer bergab. Mit Abreißen wird ein Bett wieder zugeschüttet.",
             Tool::Span(Span::Lift) => "Zieht Karren über jeden Hang und jede Felswand. Bis zu 12 Felder in gerader Linie.",
             Tool::Span(Span::Viaduct) => "Eine Straße über Täler, Bäche, Himmel und andere Wege. Bis zu 16 Felder in gerader Linie.",
@@ -291,6 +300,7 @@ impl Tool {
             Rail => Some(Topic::Rails),
             Shape(_) => Some(Topic::Earth),
             Canal => Some(Topic::Hydraulics),
+            Reclaim | Strip => Some(Topic::Reclaim),
             Tool::Span(span) => Some(span.topic()),
             _ => None,
         }

@@ -15,6 +15,7 @@ mod depot;
 mod diggers;
 pub mod dress;
 mod earthworks;
+mod quarry;
 pub mod gl;
 pub mod ground;
 mod heart;

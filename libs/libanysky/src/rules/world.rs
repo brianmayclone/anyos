@@ -311,9 +311,10 @@ impl World {
             return (heat, 100 + 150 * self.count(Kind::Radiator) as i32);
         }
         let decks = self.fields.iter().filter(|f| f.ground == Ground::Deck).count() as i32;
+        let made = self.fields.iter().filter(|f| f.made).count() as i32 * super::reclaim::TONS;
         let tons: i32 = self.all().map(|(_, b)| b.kind.spec().tons).sum();
         let lifters: i32 = self.all().filter(|(_, b)| b.kind == Kind::Lifter).map(|(_, b)| 400 * i32::from(b.rate) / 1000).sum();
-        (tons + decks / 2, 700 + lifters)
+        (tons + decks / 2 + made, 700 + lifters)
     }
 
     /// Tons the island may carry with one more of this kind. What feeds the

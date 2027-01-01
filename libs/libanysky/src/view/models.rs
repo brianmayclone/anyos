@@ -260,7 +260,7 @@ impl Models {
                 for x in at[0] * TILE - 1..=(at[0] + 1) * TILE {
                     let f = world.field(x, y);
                     let lies = u32::from_le_bytes(world.corners(x, y)) ^ u32::from_le_bytes(world.soil(x, y)).rotate_left(3);
-                    below = hash(hash(below ^ f.ground as u32) ^ lies);
+                    below = hash(hash(below ^ f.ground as u32 ^ u32::from(f.made) << 4) ^ lies);
                     above = hash(above ^ lies);
                     let links = world.links.iter().filter(|l| l.covers(index(x, y)) || l.ends().contains(&[x, y])).fold(0u32, |h, l| hash(h ^ (l.span as u32 + 1) << 28 ^ u32::from(l.from) << 13 ^ u32::from(l.to)));
                     above = hash(above ^ links);

@@ -5,7 +5,7 @@ use super::time::Event;
 use super::world::World;
 use super::{Kind, Refused};
 
-pub const COUNT: usize = 43;
+pub const COUNT: usize = 44;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -15,7 +15,7 @@ pub enum Topic {
     Cards, SmallCards,
     LowVoltage, MediumVoltage, HighVoltage,
     DroneLift, DroneRotor, DroneNav,
-    Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad,
+    Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim,
 }
 
 pub struct Entry {
@@ -75,11 +75,12 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Brückenbau", "Viadukte über Täler, Bäche und Straßen", 900, &[(Steel, 40), (Brass, 12)], 150, Some(Topic::Rails)),
     entry("Zahnradbahn", "Züge klettern auch Rampen ohne Absatz hinauf", 1400, &[(Gear, 24), (Tool, 10)], 180, Some(Topic::LargeEngine)),
     entry("Dampfstraße", "Dampfrohre unter neuen und bestehenden Straßen verlegen", 400, &[(Brass, 12), (Gear, 4)], 90, Some(Topic::Paving)),
+    entry("Landgewinnung", "Neues Land aus Stein und Erde, so hoch du willst", 800, &[(Steel, 30), (Tool, 6)], 150, Some(Topic::Earth)),
 ];
 
 pub fn topic(n: u8) -> Option<Topic> {
     use Topic::*;
-    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, LowVoltage, MediumVoltage, HighVoltage, DroneLift, DroneRotor, DroneNav, Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad].get(n as usize).copied()
+    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, LowVoltage, MediumVoltage, HighVoltage, DroneLift, DroneRotor, DroneNav, Earth, Mining, Hydraulics, Lifts, Bridges, Rack, SteamRoad, Reclaim].get(n as usize).copied()
 }
 
 impl World {

@@ -27,7 +27,7 @@ pub const PLACES: [([u8; 2], usize); COUNT] = [
     ([2, 13], TOOL_ICONS + 10), ([3, 13], TOOL_ICONS + 11), ([4, 13], TOOL_ICONS + 9),
     ([5, 10], of(Drones)), ([6, 10], of(Drones)), ([7, 10], of(Drones)),
     ([2, 3], of(Digger)), ([3, 3], of(Miller)), ([3, 7], of(Dredger)), ([3, 2], TOOL_ICONS + 19), ([2, 2], TOOL_ICONS + 20), ([3, 1], Good::Gear as usize),
-    ([2, 4], TOOL_ICONS + 8),
+    ([2, 4], TOOL_ICONS + 8), ([3, 4], TOOL_ICONS + 22),
 ];
 
 /// How large the whole plan is.

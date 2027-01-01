@@ -582,7 +582,7 @@ fn trade(w: &mut World) {
         let recipes: Vec<_> = w.all().filter_map(|(n, _)| w.recipe(n)).collect();
         for good in ALL {
             // Iridium and crystals come from space. Spoil belongs to earthworks.
-            if matches!(good, Iridium | Crystal | Spoil) {
+            if matches!(good, Iridium | Crystal | Spoil | Stone | Soil) {
                 continue;
             }
             let makes = recipes.iter().any(|r| r.gives.iter().any(|t| t.0 == good));

@@ -21,6 +21,7 @@ use super::memory;
 use super::people::NEED;
 use super::pleas::{Feast, Plea, WISHES};
 use super::rails::Train;
+use super::reclaim::Fill;
 use super::research;
 use super::ships::{clean_name, Class, Ship, CLASSES, CRESTS, MOST as SHIPS, NAME, PAINTS};
 use super::sites::{self, Isle, Site};
@@ -30,7 +31,9 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 16;
+pub const VERSION: u16 = 17;
+/// Land that was filled in.
+const RECLAIM: u16 = 17;
 /// Printworks, reading boxes and their delivery schedule.
 const DELIVERY: u16 = 16;
 /// Steam roads acquired their own research topic.
@@ -70,6 +73,7 @@ const TWELFTH: [usize; 5] = [29, 9, 64, 33, 9];
 const THIRTEENTH: [usize; 5] = [29, 9, 64, 36, 9];
 const FOURTEENTH: [usize; 5] = [30, 9, 69, 42, 9];
 const FIFTEENTH: [usize; 5] = [30, 9, 69, 43, 9];
+const SIXTEENTH: [usize; 5] = [30, 9, 71, 43, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -219,7 +223,7 @@ fn write_isle(o: &mut Out, w: &World) {
     }
     write_runs(o, w.land.iter().copied());
     write_runs(o, w.fields.iter().map(|f| f.level | u8::from(f.posts) << 7));
-    write_runs(o, w.fields.iter().map(|f| u8::from(f.dug) | u8::from(f.pond) << 1));
+    write_runs(o, w.fields.iter().map(|f| u8::from(f.dug) | u8::from(f.pond) << 1 | u8::from(f.made) << 2));
     o.num(w.links.len() as u64);
     w.links.iter().for_each(|l| write_link(o, l));
     o.num(w.digs.len() as u64);
@@ -232,6 +236,11 @@ fn write_isle(o: &mut Out, w: &World) {
                 o.num(3);
                 write_link(o, link);
                 o.num(u64::from(*left));
+                continue;
+            }
+            Task::Fill(fill) => {
+                o.num(4);
+                write_fill(o, fill);
                 continue;
             }
         };
@@ -509,7 +518,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -779,16 +788,40 @@ fn read_fields(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     }
     let water = read_runs(i, w.fields.len())?;
     for (f, v) in w.fields.iter_mut().zip(water) {
-        (f.dug, f.pond) = (v & 1 != 0, v & 2 != 0);
-        if v > 3 || (v > 0 && f.ground != Ground::Water) {
+        (f.dug, f.pond, f.made) = (v & 1 != 0, v & 2 != 0, v & 4 != 0);
+        if v > if version < RECLAIM { 3 } else { 7 } || (v & 3 > 0 && f.ground != Ground::Water) || (f.made && f.ground == Ground::Sky) {
             return None;
         }
     }
-    read_digs(i, w)
+    read_digs(i, w, version)
+}
+
+fn write_fill(o: &mut Out, f: &Fill) {
+    [u64::from(f.shore), u64::from(f.spent), f.plots.len() as u64].iter().for_each(|v| o.num(*v));
+    for (at, bed) in &f.plots {
+        o.num(u64::from(*at));
+        o.num(bed.map_or(0, |l| u64::from(l) + 1));
+    }
+    o.num(f.corners.len() as u64);
+    for (at, level) in &f.corners {
+        o.num(u64::from(*at));
+        o.num(u64::from(*level));
+    }
+}
+fn read_fill(i: &mut In, w: &World) -> Option<Fill> {
+    let (fields, corners, top) = (w.fields.len() as u64, w.land.len() as u64, u64::from(land::TOP));
+    let mut f = Fill { shore: i.upto(top)? as u8, spent: i.upto(255)? as u8, ..Fill::default() };
+    for _ in 0..i.upto(fields)? {
+        f.plots.push((i.small(fields - 1)?, i.upto(top + 1)?.checked_sub(1).map(|l| l as u8)));
+    }
+    for _ in 0..i.upto(corners)? {
+        f.corners.push((i.small(corners - 1)?, i.upto(top)? as u8));
+    }
+    f.sound().then_some(f)
 }
 
 /// Links and what the excavators still have to do.
-fn read_digs(i: &mut In, w: &mut World) -> Option<()> {
+fn read_digs(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     for _ in 0..i.upto(1000)? {
         let link = read_link(i, w)?;
         if ![link.from, link.to].iter().all(|n| w.fields[usize::from(*n)].top.road()) {
@@ -798,7 +831,8 @@ fn read_digs(i: &mut In, w: &mut World) -> Option<()> {
     }
     for _ in 0..i.upto(earth::JOBS as u64)? {
         let whole = i.upto(u64::from(u16::MAX))? as u32;
-        let task = match i.upto(3)? {
+        let task = match i.upto(if version < RECLAIM { 3 } else { 4 })? {
+            4 => Task::Fill(read_fill(i, w)?),
             3 => Task::Tunnel(read_link(i, w)?, i.small(1000)?),
             kind => {
                 let most = if kind == 2 { w.fields.len() } else { w.land.len() } as u64;

@@ -106,6 +106,8 @@ pub struct Field {
     /// Water in a bed that was dug, and in the lake of a weir.
     pub dug: bool,
     pub pond: bool,
+    /// Land that was filled in, it weighs something and can be taken away.
+    pub made: bool,
     /// Number of the building plus one.
     pub building: u16,
     /// Flat and hard after the steam roller was here.

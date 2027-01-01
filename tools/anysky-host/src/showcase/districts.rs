@@ -67,10 +67,10 @@ pub(super) fn industry(w: &mut World, p: &Plan) {
         Site::Spring => &[(Dredger, 1), (TractorYard, 1), (Acre, 4), (Bakery, 2), (Drones, 2), (Lab, 1), (Computer, 2)],
         Site::Glass => &[(DustTrap, 4), (GlassWorks, 4), (TubeShop, 2), (Foundry, 1), (Computer, 2), (Observatory, 1)],
         Site::Storm => &[(Catcher, 4), (Miller, 1), (Sorter, 2), (Foundry, 1), (Battery, 2), (SteamTank, 2), (ElectricBoiler, 1), (Drones, 1), (Press, 4)],
-        Site::Growth => &[(TractorYard, 1), (Acre, 2), (Greenhouse, 3), (Pharmacy, 2), (Weaver, 2)],
+        Site::Growth => &[(TractorYard, 1), (Acre, 2), (Greenhouse, 3), (Pharmacy, 2), (Weaver, 2), (Composter, 1)],
         Site::Archive => &[(Salvage, 2), (Computer, 4), (Smith, 1), (Digger, 1), (Puncher, 1), (Reader, 1), (Lab, 2)],
         Site::Launch => &[(Pad, 1), (HullShop, 2), (FuelShop, 2), (SuitShop, 2), (Computer, 1), (SynthHall, 1), (DustTrap, 1)],
-        Site::Wreck => &[(Catcher, 4), (Digger, 1), (Sorter, 4), (Foundry, 2), (GearShop, 1), (Smith, 1)],
+        Site::Wreck => &[(Catcher, 4), (Grabber, 1), (Crusher, 1), (Digger, 1), (Sorter, 4), (Foundry, 2), (GearShop, 1), (Smith, 1)],
         Site::Home | Site::Orbit => unreachable!(),
     };
     p.put(w, works);

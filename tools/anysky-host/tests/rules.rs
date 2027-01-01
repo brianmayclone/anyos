@@ -54,10 +54,12 @@ fn every_good_has_a_source_and_a_use() {
     let recipes = || kinds::KINDS.iter().filter_map(|k| k.recipe.as_ref())
         .chain(kinds::ALL.iter().flat_map(|&kind| libanysky::rules::crops::alternatives(kind)));
     for good in goods::ALL {
-        // Iridium only comes from the asteroids, spoil from the diggers, who fill with it.
-        if good == Good::Spoil {
+        // New land is made of these.
+        if matches!(good, Good::Spoil | Good::Stone | Good::Soil) {
+            assert!(!good.traded() && recipes().any(|r| r.gives.iter().any(|t| t.0 == good)));
             continue;
         }
+        // Iridium only comes from the asteroids.
         assert!(good == Good::Iridium || recipes().any(|r| r.gives.iter().any(|t| t.0 == good)), "nobody makes {good:?}");
         // Protection is applied by the tractor to the field between harvests.
         let used = good == Good::Spray || recipes().any(|r| r.takes.iter().any(|t| t.0 == good))

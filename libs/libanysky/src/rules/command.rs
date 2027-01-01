@@ -41,6 +41,10 @@ pub enum Command {
     Clear { x: i32, y: i32 },
     /// Earthworks on the fields between these two.
     Shape { how: Shaping, from: [i32; 2], to: [i32; 2] },
+    /// New land over the sky between these two, so many steps above the shore.
+    Reclaim { from: [i32; 2], to: [i32; 2], rise: i8 },
+    /// Take new land away again.
+    Strip { from: [i32; 2], to: [i32; 2] },
     /// A new bed for the stream.
     Canal { from: [i32; 2], to: [i32; 2] },
     /// Call off a job of the excavators.
@@ -103,7 +107,7 @@ pub enum Refused {
     Steep, Slope, Level,
     NoDigger, NoMiller, NoDredger, Swamped, Held, Even, Sheer, Source, Mouth, Flows,
     Straight, Long, Low, Bare, Basin,
-    Berth, Falls,
+    Berth, Falls, Native,
 }
 
 impl Refused {
@@ -123,7 +127,7 @@ impl Refused {
             Refused::FusionRevision => "Revision auf 100 % erforderlich",
             Refused::Busy => "Das geht gerade nicht",
             Refused::Unhappy => "Erst muss das Haus voll und zufrieden sein",
-            Refused::Apart => "Plattformen müssen an die Insel anschließen",
+            Refused::Apart => "Das muss an die Insel anschließen",
             Refused::Nothing => "Hier ist nichts",
             Refused::NoTrack => "Hier liegt kein Gleis",
             Refused::Short => "Das Gleis ist zu kurz für diesen Zug",
@@ -171,6 +175,7 @@ impl Refused {
             Refused::Mouth => "Das Wasser muss bis zum Rand oder in anderes Wasser fließen können",
             Refused::Berth => "Hafen und Werft brauchen hier freien Himmel",
             Refused::Falls => "Hier stürzt der Bach über den Rand",
+            Refused::Native => "Abtragen lässt sich nur freies, angeschüttetes Land am Rand",
             Refused::Flows => "Das Wasser fände keinen Weg mehr",
             Refused::Straight => "Das geht nur in gerader Linie zwischen zwei Feldern",
             Refused::Long => "So weit reicht das nicht",
@@ -231,10 +236,12 @@ impl World {
             Command::Platform { x, y } => self.platform(x, y)?,
             Command::Clear { x, y } => self.clear(x, y)?,
             Command::Shape { how, from, to } => self.shape(how, from, to)?,
+            Command::Reclaim { from, to, rise } => self.reclaim(from, to, rise)?,
+            Command::Strip { from, to } => self.strip(from, to)?,
             Command::Canal { from, to } => self.canal(from, to)?,
             Command::DropDig(n) => self.drop_dig(n)?,
             Command::Span { span, from, to } => self.span(span, from, to)?,
-            Command::Trade { good: Good::Spoil, .. } => return Err(Refused::Nothing),
+            Command::Trade { good, .. } if !good.traded() => return Err(Refused::Nothing),
             Command::Switch { building } => {
                 if self.fusion_locked(building) { return Err(Refused::FusionRevision); }
                 let b = self.building_mut(building).filter(|b| b.kind.switched()).ok_or(Refused::Nothing)?;
@@ -547,6 +554,7 @@ impl World {
                 (f.ground, f.level) = (Ground::Deck, level);
             }
         }
+        self.tidy_digs();
         self.lay_out();
         Ok(())
     }
