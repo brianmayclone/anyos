@@ -143,6 +143,8 @@ impl Movers {
         self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
+            let pose = c.shown_in(world);
+            let c = pose.as_ref();
             self.mark(Whose::Creature(c.id));
             if let Some(at) = crate::life::errand::lantern(c) {
                 let turn = Turn::facing(c.ahead);

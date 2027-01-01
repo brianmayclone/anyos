@@ -143,7 +143,7 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
             let taken = c.mind.taken.iter().any(|t| (t[0], t[2]) == (at[0], at[2]) && (t[1] - at[1]).abs() < 2);
             let barred = c.mind.barred.iter().any(|b| (b[0], b[2]) == (at[0], at[2]) && (b[1] - at[1]).abs() < 2);
             let dread = c.species == Species::Husk && c.mind.dread.shuns(world, at);
-            places::price(&c.mind.shuns, at) + if taken { 80 } else { 0 } + if barred { 2000 } else { 0 } + if dread { 2000 } else { 0 }
+            places::price(&c.mind.shuns, at) + c.narrow(world, at) + if taken { 80 } else { 0 } + if barred { 2000 } else { 0 } + if dread { 2000 } else { 0 }
         }, super::latch::has_hands(c.species));
         c.mind.way.reverse();
         c.mind.goal = to;

@@ -43,6 +43,8 @@ pub mod trail;
 pub mod wolf;
 #[path = "life/wild.rs"]
 pub mod wild;
+#[path = "life/clearance.rs"]
+mod clearance;
 #[path = "life/cave.rs"]
 pub mod cave;
 #[path = "life/spider.rs"]
@@ -336,9 +338,11 @@ impl Life {
                 c.pose(dt);
                 continue;
             }
+            let (last, facing) = (c.pos, c.ahead);
             if c.species.is_adrift() {
                 c.drift(world, people, dark, &mut self.random, dt);
                 c.pose(dt);
+                c.settle(world, last, facing);
                 continue;
             }
             if c.is_animal() {
@@ -371,6 +375,9 @@ impl Life {
             c.give_way(world, &self.cars, dt);
             c.tug(world, people, &mut deeds, dt);
             c.pose(dt);
+            if c.is_animal() {
+                c.settle(world, last, facing);
+            }
         }
         for (id, damage, from) in fights {
             self.hit(id, damage, from, &mut deeds);
