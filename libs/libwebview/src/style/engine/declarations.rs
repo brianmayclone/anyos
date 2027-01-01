@@ -110,6 +110,18 @@ pub fn apply_declaration(
     parent_fs: FontSize,
     root_fs: FontSize,
 ) {
+    // Direct writes from scripts and animations have author origin.
+    apply_from_origin(style, decl, parent_style, parent_fs, root_fs, false);
+}
+
+fn apply_from_origin(
+    style: &mut ComputedStyle,
+    decl: &Declaration,
+    parent_style: Option<&ComputedStyle>,
+    parent_fs: FontSize,
+    root_fs: FontSize,
+    user_agent: bool,
+) {
     // Relative to the parent's font size for font-size itself, and to the
     // element's own for everything else (CSS Values §6.1.1).
     let parent_fs = if matches!(decl.property, Property::FontSize) { parent_fs } else { style.font_size };
@@ -677,7 +689,10 @@ pub fn apply_declaration(
                 style.margin_left_auto = false;
                 style.margin_bottom_auto = false;
                 style.margin_right_auto = false;
+            } else {
+                return;
             }
+            style.ua_margin_top = user_agent;
         }
         Property::MarginTop => {
             if matches!(decl.value, CssValue::Auto) {
@@ -692,7 +707,10 @@ pub fn apply_declaration(
                 style.margin_top = px;
                 set_rare!(style, mixed, margin_top_calc, Option::None);
                 style.margin_top_auto = false;
+            } else {
+                return;
             }
+            style.ua_margin_top = user_agent;
         }
         Property::MarginRight => {
             if matches!(decl.value, CssValue::Auto) {
@@ -2475,6 +2493,8 @@ pub fn apply_declaration(
         }
         Property::MarginBlock => {
             if matches!(decl.value, CssValue::Auto) {
+                style.margin_top = 0;
+                style.margin_bottom = 0;
                 style.margin_top_auto = true;
                 style.margin_bottom_auto = true;
                 set_rare!(style, mixed, margin_top_calc, Option::None);
@@ -2494,7 +2514,10 @@ pub fn apply_declaration(
                 set_rare!(style, mixed, margin_bottom_calc, Option::None);
                 style.margin_top_auto = false;
                 style.margin_bottom_auto = false;
+            } else {
+                return;
             }
+            style.ua_margin_top = user_agent;
         }
         // Parsed but not visually applied (accepted to prevent "unknown property" skips)
         Property::Resize => {}

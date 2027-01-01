@@ -1297,7 +1297,8 @@ fn resolve_pseudo_matches(
                 cascade_layer_key(all_rules[idx].0.layer_index, important, layer_count),
             ), &ps, flags);
             apply_decls(
-                &mut ps, &all_rules[idx].0.declarations, important, basis, Some(base), dom,
+                &mut ps, &all_rules[idx].0.declarations, rule_scopes[idx] == RuleScope::UserAgent,
+                important, basis, Some(base), dom,
                 node_id, vars, custom_props, base.font_size, root_fs, &mut flags, below.get(),
             );
         }
@@ -1352,6 +1353,7 @@ pub(crate) fn pick_scheme(mut text: String, dark: bool) -> String {
 fn apply_decl_with_vars(
     style: &mut ComputedStyle,
     decl: &Declaration,
+    user_agent: bool,
     parent_style: Option<&ComputedStyle>,
     dom: &Dom,
     node_id: usize,
@@ -1378,7 +1380,7 @@ fn apply_decl_with_vars(
         {
             for part in &parts {
                 apply_decl_with_vars(
-                    style, part, parent_style, dom, node_id, node_cp, ancestors_cp, parent_fs, root_fs, set_flags,
+                    style, part, user_agent, parent_style, dom, node_id, node_cp, ancestors_cp, parent_fs, root_fs, set_flags,
                     below,
                 );
             }
@@ -1405,7 +1407,7 @@ fn apply_decl_with_vars(
         return;
     }
     *set_flags |= decl_set_flag(&decl.property);
-    apply_declaration(style, decl, parent_style, parent_fs, root_fs);
+    apply_from_origin(style, decl, parent_style, parent_fs, root_fs, user_agent);
 }
 
 fn apply_wide_keyword(
@@ -1435,6 +1437,9 @@ fn apply_wide_keyword(
             EARLY_FLAGS
         } else {
             copy_property(style, below, property);
+            if matches!(property, Property::Margin | Property::MarginTop | Property::MarginBlock) {
+                style.ua_margin_top = below.ua_margin_top;
+            }
             !decl_set_flag(property)
         };
         *set_flags = *set_flags & kept | flags & !kept;
@@ -1451,9 +1456,14 @@ fn apply_wide_keyword(
     };
     if *property == Property::All {
         reset_all(style, keyword, parent, &origin);
+        style.ua_margin_top = false;
         let set = if keyword == WideKeyword::Initial { !0 } else { origin_flags | SET_TEXT_DECO };
         *set_flags = *set_flags & EARLY_FLAGS | set & !EARLY_FLAGS;
         return;
+    }
+    // Explicit inheritance takes the length, not the parent's origin.
+    if matches!(property, Property::Margin | Property::MarginTop | Property::MarginBlock) {
+        style.ua_margin_top = false;
     }
     let flag = decl_set_flag(property);
     let inherits = match keyword {
@@ -1539,7 +1549,7 @@ fn coming_font_basis<'a>(
         if decl.important == important && matches!(decl.property, Property::LineHeight | Property::FontDetails) {
             // Its own `lh` refers to the lines of the parent.
             apply_decl_with_vars(
-                &mut trial, decl, parent_style, dom, node_id, node_cp, ancestors_cp, style.font_size, root_fs, &mut flags, None,
+                &mut trial, decl, false, parent_style, dom, node_id, node_cp, ancestors_cp, style.font_size, root_fs, &mut flags, None,
             );
         }
     }
@@ -1565,6 +1575,7 @@ fn coming_font_basis<'a>(
 fn apply_decls(
     style: &mut ComputedStyle,
     declarations: &[Declaration],
+    user_agent: bool,
     important: bool,
     basis: bool,
     parent_style: Option<&ComputedStyle>,
@@ -1585,6 +1596,7 @@ fn apply_decls(
             apply_decl_with_vars(
                 style,
                 decl,
+                user_agent,
                 parent_style,
                 dom,
                 node_id,
