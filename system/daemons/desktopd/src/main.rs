@@ -138,6 +138,11 @@ impl Desktop {
         }
     }
 
+    /// The screen has another size or scale than the symbols were placed for.
+    fn outdated(&self) -> bool {
+        self.screen != ui::screen_size() || self.scale != ui::theme::get_scale_factor()
+    }
+
     fn refresh(&mut self, force: bool) {
         let items = self.list();
         let screen = ui::screen_size();
@@ -512,7 +517,8 @@ fn main() {
             desktop.refresh(true);
         }
         ticks += 1;
-        if (volumes::mounts_changed(subscription) || ticks >= 6) && !ui::drag_is_active() {
+        let due = volumes::mounts_changed(subscription) || ticks >= 6 || desktop().outdated();
+        if due && !ui::drag_is_active() {
             ticks = 0;
             desktop().refresh(false);
         }
