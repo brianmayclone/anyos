@@ -301,6 +301,7 @@ impl World {
 
     /// Existing roads, crossings and pipes can be reused. Only missing parts cost money.
     pub fn steam_road_price(&self, x: i32, y: i32) -> Result<i64, Refused> {
+        if !self.knows(Topic::SteamRoad) { return Err(Refused::Unknown); }
         let f = self.field(x, y);
         if f.ground == Ground::Sky { return Err(Refused::Sky); }
         if f.building != 0 || f.above & (PYLON | STATION | BURIED) != 0 ||

@@ -1,9 +1,10 @@
 //! Low-voltage spans and traffic during underground steam repairs.
 
+use libanysky::play::act::{Closed, Tool};
 use libanysky::rules::goods;
-use libanysky::rules::island::{index, Ground, BURIED, CABLE, PIPE, PYLON};
-use libanysky::rules::research::TOPICS;
-use libanysky::rules::{save, Command, Kind, World};
+use libanysky::rules::island::{index, place, Ground, BURIED, CABLE, PIPE, PYLON};
+use libanysky::rules::research::{Topic, TOPICS};
+use libanysky::rules::{save, Command, Kind, Refused, World};
 use libanysky::view::street::{Street, Who};
 
 const MINUTE: u64 = 60_000;
@@ -82,6 +83,62 @@ fn ordinary_cables_do_not_bridge_gaps_until_both_ends_have_masts() {
     assert!(w.run(Command::SteamRoad { x: 3, y: 2 }).is_err());
     w.run(Command::Mast { voltage: 0, x: 8, y: 2 }).unwrap();
     assert_eq!(w.spans(3, 2).collect::<Vec<_>>(), [[8, 2]]);
+}
+
+#[test]
+fn steam_roads_need_completed_research_for_new_builds_and_upgrades() {
+    let mut w = island();
+    build(&mut w, Kind::Lab, 10, 5);
+    w.known = 1 << Topic::Belts as u32;
+    assert_eq!(w.run(Command::Study(Topic::SteamRoad)), Err(Refused::Unknown));
+    w.run(Command::Road { x: 5, y: 5 }).unwrap();
+    w.run(Command::Pipe { x: 4, y: 5 }).unwrap();
+    w.run(Command::Study(Topic::Paving)).unwrap();
+    w.advance(w.studying.unwrap().2 - w.now);
+
+    let locked = |w: &mut World| {
+        assert_eq!(Tool::SteamRoad.closed(w), Some(Closed::Unknown(Topic::SteamRoad)));
+        let before = (w.crowns, w.stock);
+        for x in [5, 6] {
+            assert_eq!(w.steam_road_price(x, 5), Err(Refused::Unknown));
+            assert_eq!(w.run(Command::SteamRoad { x, y: 5 }), Err(Refused::Unknown));
+            assert_eq!(w.field(x, 5).above, 0);
+            assert_eq!(w.field(x, 5).top.road(), x == 5);
+        }
+        assert_eq!((w.crowns, w.stock), before);
+    };
+    locked(&mut w);
+    w.run(Command::Study(Topic::SteamRoad)).unwrap();
+    let until = w.studying.unwrap().2;
+    w = save::read(&save::write(&mut w)).unwrap();
+    w.advance(until - w.now - 1);
+    locked(&mut w);
+    w.advance(1);
+    w = save::read(&save::write(&mut w)).unwrap();
+    assert_eq!(Tool::SteamRoad.closed(&w), None);
+    for (x, price) in [(5, 2), (6, 3)] {
+        assert_eq!(w.steam_road_price(x, 5), Ok(price));
+        w.run(Command::SteamRoad { x, y: 5 }).unwrap();
+        assert!(w.field(x, 5).top.road());
+        assert_eq!(w.field(x, 5).above, PIPE | BURIED);
+    }
+}
+
+#[test]
+fn old_steam_roads_survive_without_unlocking_new_ones() {
+    let mut w = save::read(include_bytes!("saves/v12.save")).unwrap();
+    let roads: Vec<_> = w.fields.iter().enumerate().filter(|(_, f)| f.above & BURIED != 0).map(|(i, _)| place(i)).collect();
+    assert_eq!(roads.len(), 6);
+    w = save::read(&save::write(&mut w)).unwrap();
+    assert!(!w.knows(Topic::SteamRoad));
+    for [x, y] in roads {
+        let f = w.field(x, y);
+        assert!(f.top.road() && f.above & (PIPE | BURIED) == PIPE | BURIED);
+        w.run(Command::Clear { x, y }).unwrap();
+        assert!(w.field(x, y).top.road());
+        assert_eq!(w.field(x, y).above, 0);
+        assert_eq!(w.run(Command::SteamRoad { x, y }), Err(Refused::Unknown));
+    }
 }
 
 #[test]

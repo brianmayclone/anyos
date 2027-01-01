@@ -30,7 +30,9 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 14;
+pub const VERSION: u16 = 15;
+/// Steam roads acquired their own research topic.
+const STEAM_ROAD_RESEARCH: u16 = 15;
 /// Drones that are refitted one by one, and their research.
 const DRONE_MODELS: u16 = 13;
 /// Grades of voltage, each with its own masts and its own research.
@@ -64,6 +66,7 @@ const NINTH: [usize; 5] = [25, 9, 63, 30, 9];
 const TENTH: [usize; 5] = [29, 9, 64, 30, 9];
 const TWELFTH: [usize; 5] = [29, 9, 64, 33, 9];
 const THIRTEENTH: [usize; 5] = [29, 9, 64, 36, 9];
+const FOURTEENTH: [usize; 5] = [30, 9, 69, 42, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -421,7 +424,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);

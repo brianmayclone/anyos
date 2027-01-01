@@ -19,14 +19,15 @@ const fn of(kind: Kind) -> usize {
 /// Column, row and picture of every topic, in their order. Each one stands one
 /// column behind what it needs, and pipes of different topics never cross.
 pub const PLACES: [([u8; 2], usize); COUNT] = [
-    ([0, 1], TOOL_ICONS + 1), ([0, 8], of(Weaver)), ([1, 8], Good::Tool as usize), ([0, 10], of(Lifter)), ([1, 0], of(Depot)), ([2, 0], of(Dock)),
-    ([2, 4], of(Turbine)), ([2, 5], of(Wind)), ([2, 8], of(TubeShop)), ([3, 9], of(Solar)), ([3, 4], of(Battery)), ([2, 10], of(GearShop)), ([3, 7], Good::Core as usize),
-    ([1, 1], TOOL_ICONS + 7), ([2, 1], of(Station)), ([3, 5], of(SteamTank)), ([2, 6], of(WaterWheel)), ([2, 7], of(TractorYard)), ([1, 3], of(Paver)),
-    ([2, 9], of(Yard)), ([3, 8], of(RadioShop)), ([4, 9], of(Drones)), ([4, 7], of(Computer)), ([4, 10], Good::Medicine as usize), ([4, 8], of(Pad)),
-    ([5, 8], Good::Suit as usize), ([5, 7], of(SynthHall)), ([6, 8], of(Fusion)), ([2, 11], of(Reader)), ([4, 11], of(SmallReader)),
-    ([2, 12], TOOL_ICONS + 10), ([3, 12], TOOL_ICONS + 11), ([4, 12], TOOL_ICONS + 9),
-    ([5, 9], of(Drones)), ([6, 9], of(Drones)), ([7, 9], of(Drones)),
-    ([2, 3], of(Digger)), ([3, 3], of(Miller)), ([3, 6], of(Dredger)), ([3, 2], TOOL_ICONS + 19), ([2, 2], TOOL_ICONS + 20), ([3, 1], Good::Gear as usize),
+    ([0, 1], TOOL_ICONS + 1), ([0, 9], of(Weaver)), ([1, 9], Good::Tool as usize), ([0, 11], of(Lifter)), ([1, 0], of(Depot)), ([2, 0], of(Dock)),
+    ([2, 5], of(Turbine)), ([2, 6], of(Wind)), ([2, 9], of(TubeShop)), ([3, 10], of(Solar)), ([3, 5], of(Battery)), ([2, 11], of(GearShop)), ([3, 8], Good::Core as usize),
+    ([1, 1], TOOL_ICONS + 7), ([2, 1], of(Station)), ([3, 6], of(SteamTank)), ([2, 7], of(WaterWheel)), ([2, 8], of(TractorYard)), ([1, 3], of(Paver)),
+    ([2, 10], of(Yard)), ([3, 9], of(RadioShop)), ([4, 10], of(Drones)), ([4, 8], of(Computer)), ([4, 11], Good::Medicine as usize), ([4, 9], of(Pad)),
+    ([5, 9], Good::Suit as usize), ([5, 8], of(SynthHall)), ([6, 9], of(Fusion)), ([2, 12], of(Reader)), ([4, 12], of(SmallReader)),
+    ([2, 13], TOOL_ICONS + 10), ([3, 13], TOOL_ICONS + 11), ([4, 13], TOOL_ICONS + 9),
+    ([5, 10], of(Drones)), ([6, 10], of(Drones)), ([7, 10], of(Drones)),
+    ([2, 3], of(Digger)), ([3, 3], of(Miller)), ([3, 7], of(Dredger)), ([3, 2], TOOL_ICONS + 19), ([2, 2], TOOL_ICONS + 20), ([3, 1], Good::Gear as usize),
+    ([2, 4], TOOL_ICONS + 8),
 ];
 
 /// How large the whole plan is.

@@ -279,6 +279,7 @@ impl Tool {
     pub fn topic(self) -> Option<Topic> {
         match self {
             Build(k) | Plan(_, k) => k.spec().needs,
+            SteamRoad => Some(Topic::SteamRoad),
             Belt | Splitter => Some(Topic::Belts),
             Cable => Some(Topic::Wind),
             Mast(HIGH) | Substation(HIGH) => Some(Topic::HighVoltage),

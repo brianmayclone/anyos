@@ -1,7 +1,7 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 547] = [
+pub static WORDS: [(&str, &str); 548] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
     ("10 Felder und Umspannwerke für Signaltechniker", "10 fields and substations for signal technicians"),
     ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
@@ -97,6 +97,7 @@ pub static WORDS: [(&str, &str); 547] = [
     ("Dampfkarren fahren 5 % schneller", "Steam carts move 5 % faster"),
     ("Dampfkarren holen und bringen Waren über Straßen.", "Steam carts fetch and bring goods along the roads."),
     ("Dampfkessel", "Steam boiler"),
+    ("Dampfrohre unter neuen und bestehenden Straßen verlegen", "Lay steam pipes beneath new and existing roads"),
     ("Dampfschänke", "Steam tavern"),
     ("Dampfturbine", "Steam turbine"),
     ("Dampfturbinen", "Steam turbines"),
