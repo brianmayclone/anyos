@@ -385,6 +385,8 @@ unsafe fn session(
     let result = if [
         c"vkCreateVideoSessionKHR",
         c"vkDestroyVideoSessionKHR",
+        c"vkCreateVideoSessionParametersKHR",
+        c"vkDestroyVideoSessionParametersKHR",
         c"vkGetVideoSessionMemoryRequirementsKHR",
         c"vkBindVideoSessionMemoryKHR",
         c"vkAllocateMemory",
@@ -411,7 +413,14 @@ unsafe fn session(
     }) {
         Err("missing video session command")
     } else {
-        session::Session::open(instance, card, &device, info).and_then(|_session| {
+        session::Session::open(
+            instance,
+            card,
+            &device,
+            info,
+            pictures.profile.video_codec_operation,
+        )
+        .and_then(|_session| {
             let memory = instance.get_physical_device_memory_properties(card);
             let _images = pictures.allocate(&device, &memory)?;
             let _input = input::Input::upload(&device, &memory, pictures.profile, packet)?;

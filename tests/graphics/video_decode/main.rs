@@ -163,7 +163,7 @@ fn main() {
             Ok(queue) => {
                 created = true;
                 println!(
-                    "VIDEO session=created memory=ready images=ready upload=ready queue={} decoded=0",
+                    "VIDEO session=created memory=ready parameters=empty images=ready upload=ready queue={} decoded=0",
                     queue
                 );
             }

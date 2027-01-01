@@ -3,6 +3,7 @@
 extern crate std;
 mod images;
 mod input;
+mod parameters;
 use ash::vk::{self, Handle};
 use core::{
     cell::RefCell,
@@ -19,6 +20,9 @@ enum Case {
     Caps,
     Format,
     Session,
+    MissingParameterDestroy,
+    ParameterFailure,
+    NullParameters,
     Empty,
     Incompatible,
     Duplicate,
@@ -286,6 +290,7 @@ unsafe extern "system" fn session(
     {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     }
+    parameters::select((*(*info).p_video_profile).video_codec_operation);
     *out = vk::VideoSessionKHR::from_raw(4);
     vk::Result::SUCCESS
 }
@@ -459,6 +464,13 @@ unsafe extern "system" fn proc(_: vk::Instance, name: *const c_char) -> vk::PFN_
         b"vkCreateDevice" => device as *const (),
         b"vkGetDeviceProcAddr" => device_proc as *const (),
         b"vkDestroyDevice" => drop_device as *const (),
+        b"vkCreateVideoSessionParametersKHR" => parameters::create as *const (),
+        b"vkDestroyVideoSessionParametersKHR" => {
+            if STATE.with(|s| s.borrow().0 == Case::MissingParameterDestroy) {
+                return None;
+            }
+            parameters::destroy as *const ()
+        }
         b"vkCreateVideoSessionKHR" => session as *const (),
         b"vkDestroyVideoSessionKHR" => drop_session as *const (),
         _ => return None,
@@ -477,6 +489,9 @@ fn discovery_and_release() {
         Case::Caps,
         Case::Format,
         Case::Session,
+        Case::MissingParameterDestroy,
+        Case::ParameterFailure,
+        Case::NullParameters,
         Case::Empty,
         Case::Incompatible,
         Case::Duplicate,
@@ -505,10 +520,18 @@ fn discovery_and_release() {
                 super::Profile::HevcMain => 1,
                 super::Profile::HevcMain10 => 2,
             }] += 1;
-            if matches!(case, Case::Ready | Case::Empty | Case::Distinct) {
-                assert_eq!(result, Ok(1));
-            } else {
-                assert!(result.is_err(), "{case:?}");
+            match case {
+                Case::Ready | Case::Empty | Case::Distinct => assert_eq!(result, Ok(1)),
+                Case::MissingParameterDestroy => {
+                    assert_eq!(result, Err("missing video session command"))
+                }
+                Case::ParameterFailure => {
+                    assert_eq!(result, Err("vkCreateVideoSessionParametersKHR failed"))
+                }
+                Case::NullParameters => {
+                    assert_eq!(result, Err("missing video session parameters handle"))
+                }
+                _ => assert!(result.is_err(), "{case:?}"),
             }
         })
         .unwrap();
@@ -516,25 +539,28 @@ fn discovery_and_release() {
         let events = STATE.with(|s| s.borrow().1.clone());
         // A/B allocate, X fails the second allocation, L binds both.
         // Destroy the session (s) before freeing memory (b/a) and device (d).
+        // < and > record parameter creation and destruction around the images.
         // H/M/T/V create, allocate, bind and view the DPB. O/N/U/W do
         // the same for separate output. Lowercase records destruction.
         // Y/J/Z create, allocate and bind the input. K/f/k map, flush and unmap.
         let resources: String = events
             .chars()
-            .filter(|c| "IiDdSsRABXLab!HMTVvhmONUWwonYJZKfkyj".contains(*c))
+            .filter(|c| "IiDdSs<>RABXLab!HMTVvhmONUWwonYJZKfkyj".contains(*c))
             .collect();
         let per_profile = match case {
-            Case::Ready => "DSRRABL HMTV YJZKfkyj vhm sbad",
-            Case::Map => "DSRRABL HMTV YJZKyj vhm sbad",
-            Case::Flush => "DSRRABL HMTV YJZKfkyj vhm sbad",
-            Case::Distinct => "DSRRABL HMTV ONUW YJZKfkyj won vhm sbad",
-            Case::SecondView => "DSRRABL HMTV ONUW on vhm sbad",
-            Case::ImageBind => "DSRRABL HMT hm sbad",
+            Case::Ready => "DSRRABL < HMTV YJZKfkyj vhm > sbad",
+            Case::Map => "DSRRABL < HMTV YJZKyj vhm > sbad",
+            Case::Flush => "DSRRABL < HMTV YJZKfkyj vhm > sbad",
+            Case::Distinct => "DSRRABL < HMTV ONUW YJZKfkyj won vhm > sbad",
+            Case::SecondView => "DSRRABL < HMTV ONUW on vhm > sbad",
+            Case::ImageBind => "DSRRABL < HMT hm > sbad",
             Case::Bind => "DSRRABLsbad",
             Case::Allocate => "DSRRAXsad",
             Case::Duplicate | Case::Incompatible => "DSRRsd",
-            Case::Empty => "DSR HMTV YJZKfkyj vhm sd",
+            Case::Empty => "DSR < HMTV YJZKfkyj vhm > sd",
             Case::Session => "DSd",
+            Case::MissingParameterDestroy => "Dd",
+            Case::ParameterFailure | Case::NullParameters => "DSRRABL < sbad",
             _ => "",
         };
         let expected = std::format!("I{}i", per_profile.replace(' ', "").repeat(3));
@@ -602,11 +628,11 @@ fn single_sequence_uses_coded_extent_and_profile_before_allocating() {
             assert_eq!(events.matches('C').count(), 1);
             let resources: String = events
                 .chars()
-                .filter(|c| "IiDdSsHh!".contains(*c))
+                .filter(|c| "IiDdSs<>Hh!".contains(*c))
                 .collect();
             assert_eq!(
                 resources,
-                if success { "IDSHhsdi" } else { "Ii" },
+                if success { "IDS<Hh>sdi" } else { "Ii" },
                 "{case:?} {events}"
             );
         }

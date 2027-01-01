@@ -25,7 +25,10 @@ def run(args, work):
     print("Baseline", commit, flush=True)
     native = build_probe(work, base / "buildsystem/anyelf", HERE / "video_decode/main.rs",
                          "videodecode", libraries=("libvideo_gpu",))
-    check(b"upload=ready" in native.read_bytes(), "Native probe lacks the input upload path")
+    binary = native.read_bytes()
+    check(b"upload=ready" in binary, "Native probe lacks the input upload path")
+    check(b"parameters=empty" in binary and b"vkCreateVideoSessionParametersKHR" in binary,
+          "Native probe lacks session parameter setup")
     windows = work / "video11.exe"
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"

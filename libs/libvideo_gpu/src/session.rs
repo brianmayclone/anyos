@@ -12,6 +12,7 @@ pub(super) struct Session<'a> {
     device: &'a ash::Device,
     api: khr::video_queue::Device,
     handle: vk::VideoSessionKHR,
+    parameters: Option<vk::VideoSessionParametersKHR>,
     allocations: Vec<vk::DeviceMemory>,
 }
 
@@ -21,6 +22,7 @@ impl<'a> Session<'a> {
         card: vk::PhysicalDevice,
         device: &'a ash::Device,
         info: &vk::VideoSessionCreateInfoKHR<'_>,
+        codec: vk::VideoCodecOperationFlagsKHR,
     ) -> Result<Self> {
         let api = khr::video_queue::Device::new(instance, device);
         let mut handle = vk::VideoSessionKHR::null();
@@ -31,10 +33,44 @@ impl<'a> Session<'a> {
             device,
             api,
             handle,
+            parameters: None,
             allocations: Vec::new(),
         };
         session.bind(&instance.get_physical_device_memory_properties(card))?;
+        session.create_parameters(codec)?;
         Ok(session)
+    }
+
+    // Reserve room for one IDR's parameter sets. No template or initial
+    // contents: the parsed prefixes alone are not complete StdVideo records.
+    unsafe fn create_parameters(&mut self, codec: vk::VideoCodecOperationFlagsKHR) -> Result<()> {
+        let mut avc = vk::VideoDecodeH264SessionParametersCreateInfoKHR::default()
+            .max_std_sps_count(1)
+            .max_std_pps_count(1);
+        let mut hevc = vk::VideoDecodeH265SessionParametersCreateInfoKHR::default()
+            .max_std_vps_count(1)
+            .max_std_sps_count(1)
+            .max_std_pps_count(1);
+        let info = vk::VideoSessionParametersCreateInfoKHR::default().video_session(self.handle);
+        let info = match codec {
+            vk::VideoCodecOperationFlagsKHR::DECODE_H264 => info.push_next(&mut avc),
+            vk::VideoCodecOperationFlagsKHR::DECODE_H265 => info.push_next(&mut hevc),
+            _ => return Err("unsupported parameter codec"),
+        };
+        let mut handle = vk::VideoSessionParametersKHR::null();
+        (self.api.fp().create_video_session_parameters_khr)(
+            self.device.handle(),
+            &info,
+            ptr::null(),
+            &mut handle,
+        )
+        .result()
+        .map_err(|_| "vkCreateVideoSessionParametersKHR failed")?;
+        if handle == vk::VideoSessionParametersKHR::null() {
+            return Err("missing video session parameters handle");
+        }
+        self.parameters = Some(handle);
+        Ok(())
     }
 
     unsafe fn bind(&mut self, memory: &vk::PhysicalDeviceMemoryProperties) -> Result<()> {
@@ -143,6 +179,13 @@ pub(super) fn memory_type_with_flags(
 impl Drop for Session<'_> {
     fn drop(&mut self) {
         unsafe {
+            if let Some(parameters) = self.parameters.take() {
+                (self.api.fp().destroy_video_session_parameters_khr)(
+                    self.device.handle(),
+                    parameters,
+                    ptr::null(),
+                );
+            }
             (self.api.fp().destroy_video_session_khr)(
                 self.device.handle(),
                 self.handle,

@@ -177,9 +177,18 @@ Größe aus dem referenzierten SPS. Sie prüft beide Achsen gegen
 anlegt. Die Probe ermittelt die Speicheranforderungen, bevorzugt lokalen
 Gerätespeicher und [bindet die angeforderten Blöcke](https://docs.vulkan.org/refpages/latest/refpages/source/vkBindVideoSessionMemoryKHR.html)
 mit den vom Treiber vergebenen Indizes. Bei einem Fehler räumt sie auch
-teilweise zugewiesenen Speicher auf. Sie zerstört zuerst die Sitzung,
+teilweise zugewiesenen Speicher auf. Sie zerstört das Parameterobjekt vor der Sitzung,
 danach die Speicherblöcke und zuletzt das Gerät. Der Sitzungsspeicher
 enthält weder den Eingabestrom noch die Referenz- und Ausgabebilder.
+
+Nach der Speicherbindung legt die Probe ein leeres Parameterobjekt für
+[H.264](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH264SessionParametersCreateInfoKHR.html)
+oder [HEVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH265SessionParametersCreateInfoKHR.html)
+an. Es bietet Platz für je einen SPS und PPS sowie bei HEVC für einen VPS.
+`parameters=empty` bedeutet, dass die Probe das Objekt anlegen konnte.
+Die gelesenen Präfixe reichen noch nicht für die vollständigen
+`StdVideo`-Strukturen. Scheitert die Erstellung, legt die Probe keine
+Bilder an. Fehlt der Aufruf zur Freigabe, öffnet sie keine Sitzung.
 
 Die Vulkan-Probe prüft außerdem, ob ein Bild mit zwei Ebenen für die
 beiden Referenzplätze zulässig ist. Jede Ebene kann zugleich das
@@ -268,8 +277,9 @@ Auch Zeitstempel, verzögerte Bilder am Dateiende, Springen und Nachladen
 in Surf gehören zum Test. Erst danach soll `libvideo::Decoder` automatisch
 einen geeigneten Hardwarepfad wählen.
 
-Am 1. Januar 2027 bestand das Vulkan-Modell 20 Fälle mit jeweils drei
-Profilen. Es prüft unter anderem die Bindungsindizes 3 und 11, fehlende
+Das Vulkan-Modell prüft 23 Fälle mit jeweils drei Profilen.
+Für das Parameterobjekt simuliert es eine fehlende Freigabefunktion,
+einen Speicherfehler und eine Erfolgsmeldung mit ungültigem Null-Handle. Es prüft unter anderem die Bindungsindizes 3 und 11, fehlende
 oder unvereinbare Speicheranforderungen, doppelte Indizes, einen Abbruch
 bei der zweiten Zuweisung und einen fehlgeschlagenen Bindungsaufruf.
 Für die Bilder prüft es gemeinsame und getrennte Ausgabe, zu wenige

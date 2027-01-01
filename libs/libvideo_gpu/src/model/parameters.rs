@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+//! Empty session parameter storage for the codec used to create the session.
+use super::{event, std, Alloc, Case};
+use ash::vk::{self, Handle};
+use core::cell::Cell;
+
+std::thread_local! {
+    static CODEC: Cell<u32> = const { Cell::new(0) };
+}
+
+pub(super) fn select(op: vk::VideoCodecOperationFlagsKHR) {
+    CODEC.with(|codec| codec.set(op.as_raw()));
+}
+
+unsafe fn valid(info: &vk::VideoSessionParametersCreateInfoKHR) -> bool {
+    if info.video_session.as_raw() != 4
+        || !info.video_session_parameters_template.is_null()
+        || !info.flags.is_empty()
+        || info.p_next.is_null()
+    {
+        return false;
+    }
+    let ty = (*info.p_next.cast::<vk::BaseInStructure>()).s_type;
+    let codec = CODEC.with(Cell::get);
+    if codec == vk::VideoCodecOperationFlagsKHR::DECODE_H264.as_raw()
+        && ty == vk::StructureType::VIDEO_DECODE_H264_SESSION_PARAMETERS_CREATE_INFO_KHR
+    {
+        let p = &*info
+            .p_next
+            .cast::<vk::VideoDecodeH264SessionParametersCreateInfoKHR>();
+        p.max_std_sps_count == 1
+            && p.max_std_pps_count == 1
+            && p.p_parameters_add_info.is_null()
+            && p.p_next.is_null()
+    } else if codec == vk::VideoCodecOperationFlagsKHR::DECODE_H265.as_raw()
+        && ty == vk::StructureType::VIDEO_DECODE_H265_SESSION_PARAMETERS_CREATE_INFO_KHR
+    {
+        let p = &*info
+            .p_next
+            .cast::<vk::VideoDecodeH265SessionParametersCreateInfoKHR>();
+        p.max_std_vps_count == 1
+            && p.max_std_sps_count == 1
+            && p.max_std_pps_count == 1
+            && p.p_parameters_add_info.is_null()
+            && p.p_next.is_null()
+    } else {
+        false
+    }
+}
+
+pub(super) unsafe extern "system" fn create(
+    device: vk::Device,
+    info: *const vk::VideoSessionParametersCreateInfoKHR,
+    _: Alloc,
+    out: *mut vk::VideoSessionParametersKHR,
+) -> vk::Result {
+    if device.as_raw() != 3 || !valid(&*info) {
+        event('!');
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    }
+    *out = match event('<') {
+        Case::ParameterFailure => return vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+        Case::NullParameters => vk::VideoSessionParametersKHR::null(),
+        _ => vk::VideoSessionParametersKHR::from_raw(30),
+    };
+    vk::Result::SUCCESS
+}
+
+pub(super) unsafe extern "system" fn destroy(
+    device: vk::Device,
+    parameters: vk::VideoSessionParametersKHR,
+    _: Alloc,
+) {
+    event(if device.as_raw() == 3 && parameters.as_raw() == 30 {
+        '>'
+    } else {
+        '!'
+    });
+}
