@@ -64,7 +64,7 @@ _BLOCKS = {"for", "while", "until", "if", "case"}
 
 # Match quoted parts and redirections before looking for actual separators.
 # shlex with punctuation_chars alone also splits 2>&1 and x="a&b".
-_PARTS = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|>&[12]|&>|(&&|\|\||[;&|])""")
+_PARTS = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(>&[12]|&>|[<>])|(&&|\|\||[;&|])""")
 
 
 def launcher(command):
@@ -72,15 +72,18 @@ def launcher(command):
     stages = []
     start, end = 0, len(command)
     for part in _PARTS.finditer(command):
-        if not part[1]:
+        if part[1]:
+            end = min(end, part.start())  # Redirects can touch the program name.
             continue
-        if part[1] == "&":
+        if not part[2]:
+            continue
+        if part[2] == "&":
             if stages or command[part.end():].strip():
                 raise ValueError("ambiguous background command: submit each command separately")
-            end = part.start()  # A lone background program has its own TID.
+            end = min(end, part.start())  # A lone background program has its own TID.
             break
-        stages.append(command[start:part.start()])
-        start = part.end()
+        stages.append(command[start:min(end, part.start())])
+        start, end = part.end(), len(command)
     stages.append(command[start:end])
     names = [shlex.split(stage)[0] for stage in stages if stage.strip()]
     if not names:
@@ -92,7 +95,7 @@ def launcher(command):
         # A shell stage could be mistaken for our status reporter. Wrapping
         # the chain in another shell would lose Terminal's cd and exports.
         for stage in names:
-            program = re.split("[<>]", stage, 1)[0].lower().rsplit("/", 1)[-1]
+            program = stage.lower().rsplit("/", 1)[-1]
             if program == "sh" or program.endswith(".sh") or stage in _BLOCKS:
                 raise ValueError("ambiguous shell chain: submit each command separately")
     elif name not in _BUILTINS and not re.match(r"^[A-Za-z_]\w*=", name):

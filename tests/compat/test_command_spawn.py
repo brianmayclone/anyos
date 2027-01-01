@@ -117,6 +117,13 @@ class CommandSpawn(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.reject_before_enter(cmd)
 
+    def test_adjacent_redirects_do_not_change_launch_name(self):
+        for cmd in ("live_start>out&", "live_start&>out", "live_start<in",
+                    "live_start>>out", '"live_start">out', "live_start>out 2>&1"):
+            with self.subTest(cmd=cmd):
+                self.replay(SPAWN + EXIT, command=cmd)
+        self.replay(SPAWN.replace(b"live_start", b"live>start") + EXIT, command='"live>start"')
+
     def test_redirect_and_quoted_operators_preserve_input(self):
         for cmd in ("live_start 2>&1", 'live_start "&"', "live_start '&'",
                     'live_start --label="a & b"', "live_start --label='a && b'",
