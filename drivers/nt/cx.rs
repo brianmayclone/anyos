@@ -403,6 +403,9 @@ unsafe extern "win64" fn request_complete(_: u64, handle: u64, status: u32, byte
 /// bytes. An answer may name an error of its own.
 pub(super) unsafe fn command(h: &'static Host, id: u16, device: bool, body: &[u8]) -> Result<Vec<u8>, u32> {
     let s = h.state();
+    if s.native.present() {
+        return super::native::command(h, id, body);
+    }
     if 16 + body.len() > 64 * 1024 {
         return Err(INVALID);
     }
@@ -626,6 +629,9 @@ const WRAP: u32 = RING - 1;
 
 /// Nothing handed to the driver for sending is unfinished.
 pub(super) fn sent(h: &Host) -> bool {
+    if h.state().native.present() {
+        return h.state().native.sent == 0;
+    }
     if h.state().wdi.present() {
         return h.state().wdi.idle();
     }
@@ -784,9 +790,15 @@ impl State {
 /// Version of the messages the driver speaks
 pub(super) fn version(h: &Host) -> u32 {
     let s = h.state();
+    if s.native.present() {
+        return super::native::version();
+    }
     if s.wdi.present() { s.wdi.version() } else { s.cx.wifi.map_or(0, |w| w[0] as u32) }
 }
 pub(super) fn mac(h: &Host) -> [u8; 6] {
     let s = h.state();
+    if s.native.present() {
+        return s.native.mac;
+    }
     if s.wdi.present() { s.wdi.mac } else { adapter(s.cx.adapter).mac }
 }

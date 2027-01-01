@@ -267,6 +267,7 @@ on the physical card, passed through to a VM:
 | --- | --- | --- |
 | KMDF 1.x | `wdf.rs` | Objects, device start, interrupts, timers, work items, DMA buffers |
 | NetAdapterCx 2.x, WiFiCx 1.x | `cx.rs` | Adapter, packet rings, settings, message requests |
+| Native 802.11 miniports | `native.rs` | Messages of `wdi.rs` as older requests, packets with an 802.11 header |
 | WDI miniports | `wdinic.rs` | Start sequence, messages as NDIS requests, packet path |
 | Wi-Fi messages | `wdi.rs` | Scan, connect, keys, link to the anyOS Wi-Fi interface |
 | C library, lists, time | `library.rs` | Tested on the host by `tests/drivers/nt/library.rs` |
@@ -372,9 +373,18 @@ registration function and the class extensions that a driver names:
 | WiFiCx on NetAdapterCx | Intel AX201, AX210, BE200 (`NETwaw*`). MediaTek MT7925. Qualcomm WCN6855, WCN7850. Realtek 8922AE |
 | Older NDIS miniport without either, native 802.11 | Atheros AR9485. The newest package for Broadcom BCM4352, BCM4360 (2020) |
 
-anyOS cannot run native 802.11 drivers. Where a maker has both kinds for a card,
-`image::before_wdi` makes the search skip the older kind, even if it is newer by
-date. No Broadcom card has been available to test this.
+Where a maker has both kinds for a card, `image::before_wdi` makes the search
+take the older kind last, even if it is newer by date. No Broadcom card has been
+available to test this.
+
+`native.rs` runs native 802.11 drivers. It translates the messages of `wdi.rs`
+into requests of that time (`OID_DOT11_*`) and its reports back. Packets travel as
+with Ethernet drivers, with an 802.11 header. It offers WPA2 and open networks,
+no WPA3 and no protected management frames. `tests/drivers/nt/nativesim.c` is such
+a driver without hardware. It plays an access point with the whole WPA2 handshake,
+compares the installed keys and stops with a bug check on a wrong structure. Scan,
+an open network, WPA2, a wrong password and connecting again passed in a VM. No
+real card has been tested.
 
 This is a sample of packages from the Microsoft Update Catalog, not a complete
 list. Only the RTL8922AE driver has been run on hardware. All of them also

@@ -141,6 +141,12 @@ fn fitting(all: Vec<catalog::Entry>, d: &Device) -> Result<Vec<catalog::Entry>> 
 /// Get the best signed package for a device into a folder, newer than a
 /// version if there is one.
 fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str) -> Result<Option<Package>> {
+    fetch_kind(device, above, to, None)
+}
+/// Wi-Fi drivers from before WDI come last, when no package has another one.
+/// `older` is the archive of such a driver to take after all.
+fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<[u8; 32]>) -> Result<Option<Package>> {
+    let mut outdated = None;
     let mut seen: Vec<[u8; 32]> = Vec::new();
     // False if the catalog did not tell where an entry is
     let mut whole = true;
@@ -159,7 +165,7 @@ fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str) -> Result<Option<Pa
             continue;
         };
         let Some(archive) = catalog::archive(&answer) else { continue };
-        if seen.contains(&archive.sha256) {
+        if seen.contains(&archive.sha256) || older.is_some_and(|only| only != archive.sha256) {
             continue;
         }
         seen.push(archive.sha256);
@@ -191,15 +197,22 @@ fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str) -> Result<Option<Pa
             continue;
         }
         let found = windows::search(to, device.hw, &device.board).into_iter().find_map(|c| match c {
-            Candidate::Windows(p) if p.trust == Trust::Signed && !p.outdated() && (device.graphics() || !p.display()) => Some(p),
+            Candidate::Windows(p) if p.trust == Trust::Signed && (device.graphics() || !p.display()) => Some(p),
             _ => None,
         });
         let newer = |p: &Package| above.is_none_or(|old| catalog::numbers(p.version()) > Some(old));
         if let Some(package) = found.filter(newer) {
+            if package.outdated() && older.is_none() {
+                outdated = outdated.or(Some(archive.sha256));
+                continue;
+            }
             return Ok(Some(package));
         }
     }
     clear(to);
+    if outdated.is_some() {
+        return fetch_kind(device, above, to, outdated);
+    }
     // A driver that could not be looked at must not count as unsuitable.
     if whole { Ok(None) } else { Err("network") }
 }
