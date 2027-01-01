@@ -1,7 +1,8 @@
 """Decline macOS changes in an offline 1024x768 English guest.
 
 Use --nvme --base build/common-base/clean --output build/mxe-decline.
-The fixture is a synthetic bundle in the temporary overlay.
+The fixture is a synthetic bundle in the temporary overlay. Set TEST_MXE
+to the candidate command and TEST_MXE_EXPIRY=1 for the 90-second timeout.
 """
 import os
 from pathlib import Path
@@ -69,7 +70,29 @@ def exercise(guest, mouse):
     check(len(re.findall(SPAWN, log)) == 1, "unexpected retry")
     check(b"Removed /Applications/" not in log and b"size=500x" not in log,
           "unexpected removal or error dialog")
-    print("PASS declined macOS removal keeps the page without an alert")
+    print("PASS declined macOS removal keeps the page without an alert", flush=True)
+
+    if os.environ.get("TEST_MXE_EXPIRY") != "1":
+        return
+    # Leave the second prompt unanswered. Use guest time to distinguish
+    # expiry from an immediate refusal, even on a busy host.
+    status = (245, 643, 830, 675)
+    check(restored.crop(status) != detail.crop(status), "missing refusal status")
+    start = guest.log.stat().st_size
+    click(760, label_y(restored, 728, 66, 13, REMOVE) + 6)
+    spawned = rb"\[(\d+)\] " + SPAWN
+    begin, tid = re.search(spawned, guest.wait(spawned, 20)).groups()
+    capture("pending")
+    exited = rb"\[(\d+)\] lxe exit: tid=" + tid + rb" parent=\d+ code=77 "
+    end = re.search(exited, guest.wait(exited, 140))[1]
+    check(int(end) - int(begin) >= 90000, "approval ended before expiry")
+    expired = capture("expired")
+    check(expired.crop(status) == restored.crop(status), "different outcome after expiry")
+    check(has_label(expired, 728, 66, 13, REMOVE), "Remove missing after expiry")
+    log = guest.log.read_bytes()[start:]
+    check(len(re.findall(SPAWN, log)) == 1 and b"size=500x" not in log,
+          "unexpected retry or alert after expiry")
+    print("PASS unanswered removal expired after", int(end) - int(begin), "guest ms")
 
 
 if __name__ == "__main__":
