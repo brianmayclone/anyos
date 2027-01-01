@@ -33,7 +33,8 @@ def run(args, work):
     check(b"vkUpdateVideoSessionParametersKHR" in binary and b"vkCreateVideoSessionParametersKHR" in binary,
           "Native probe lacks session parameter setup")
     windows = work / "video11.exe"
-    subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
+    output_model = work / "voutput.exe"
+    subprocess.run(["bash", HERE / "build-windows-video.sh", windows, output_model], check=True, cwd=HERE)
     disk = work / "video.qcow2"
     files, geometry = samples(work)
     parser_only = wpp_samples(work)
@@ -47,7 +48,7 @@ def run(args, work):
          "tick={} scale={} qp={} weighted={}").format(name, *reference_hevc_headers(work / f"{name}.mp4"))
         for name in ("hevc", "main10")
     ]
-    extra = []
+    extra = [(output_model, "/System/bin/voutput.exe")]
     if args.service:
         import video_icd
         diagnostic = video_icd.build(work / "service", work)
@@ -69,6 +70,9 @@ def run(args, work):
         guest.command("wxe setup")
         if args.service:
             video_icd.check_guest(guest, args.output, diagnostic)
+        model = guest.command("wxe run /system/bin/voutput.exe")
+        (args.output / "output-model.log").write_bytes(model)
+        check(b"VIDEO11 output model PASS decoded=0" in model, "Missing D3D11 output view model")
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
         (args.output / "wxe.log").write_bytes(d3d)
     check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2" in inventory,

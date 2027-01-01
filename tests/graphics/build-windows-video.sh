@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-windows-video.sh OUTPUT.exe
+# build-windows-video.sh OUTPUT.exe [MODEL.exe]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -20,3 +20,10 @@ clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$here/windows_video_decode.c" -o "$tmp/video.obj"
 lld-link /subsystem:console /entry:mainCRTStartup /nodefaultlib /dynamicbase \
     /out:"${1:?output exe}" "$tmp/video.obj" "$tmp/kernel32.lib"
+if [[ -n ${2:-} ]]; then
+    clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
+        -Wall -Wextra -Werror \
+        -c "$here/windows_video_output_model.c" -o "$tmp/model.obj"
+    lld-link /subsystem:console /entry:mainCRTStartup /nodefaultlib /dynamicbase \
+        /out:"$2" "$tmp/model.obj" "$tmp/kernel32.lib"
+fi

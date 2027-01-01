@@ -569,7 +569,16 @@ Der normale Start und `--samples` reichen keine Aufträge ein.
 Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
 den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
 Decoderprofil, die Ausgabeformate und Konfigurationen für 1920 × 1080.
-`CreateVideoDecoder` allein weist keine decodierten Bilder nach.
+Zusätzlich fordert sie am unmittelbaren Kontext `ID3D11VideoContext` an.
+Nach `CreateVideoDecoder` prüft sie eine Textur mit `D3D11_BIND_DECODER`
+und eine Ausgabeansicht für dasselbe Profil. AVC High und HEVC Main
+verwenden NV12, HEVC Main10 verwendet P010. Der Test legt nur eine
+Ausgabefläche an. Er übermittelt keinen Bitstrom und meldet `decoded=0`.
+
+Das separate WXE-Modell `voutput.exe` prüft je Profil fünf Fälle.
+Es simuliert Erfolg, Fehler und ausbleibende Objekte bei der Erstellung
+von Textur und Ansicht. Es prüft auch, dass zuerst die Ansicht und danach
+die Textur freigegeben wird. Das Protokoll liegt in `output-model.log`.
 
 ### Tests
 
