@@ -106,7 +106,9 @@ impl Waves {
         }
         let r = (body.wide * 0.5).max(0.14);
         let [dx, dz] = [body.vel[0] / fast, body.vel[2] / fast];
-        let force = fast.min(7.0) * body.deep.min(1.2) * 15.0 * dt / r.max(0.25);
+        // Something wide takes longer to pass a place, so it pushes less hard.
+        let ease = (0.42 / r).min(1.0);
+        let force = fast.min(7.0) * body.deep.min(1.2) * 15.0 * dt / r.max(0.25) * ease * ease;
         for (i, [x, z]) in self.around(body.at[0], body.at[2], r * 2.6) {
             if self.water[i] {
                 let (ahead, off) = ((x * dx + z * dz) / r, (x * x + z * z) / (r * r));
@@ -230,6 +232,18 @@ fn a_walker_pushes_water_up_ahead_and_leaves_a_hollow() {
     for (x, z) in [(0.5, 0.8), (-0.5, 1.6), (1.5, 0.5)] {
         assert!((w.at(x, z)[0] - w.at(x, -z)[0]).abs() < 1e-3);
     }
+}
+
+#[test]
+fn a_ship_makes_a_large_wave_but_no_wall() {
+    let mut w = pool(|_, _| true);
+    let mut most = 0.0f32;
+    for i in 0..90 {
+        w.push(&Body { at: [-5.0 + i as f32 / 60.0 * 5.0, 4.0, 0.0], vel: [5.0, 0.0, 0.0], wide: 4.0, deep: 1.0 }, 1.0 / 60.0);
+        w.step(1.0 / 60.0);
+        most = w.height.iter().fold(most, |m, h| m.max(h.abs()));
+    }
+    assert!(most > 0.08 && most < HIGH * 0.95, "{most}");
 }
 
 #[test]
