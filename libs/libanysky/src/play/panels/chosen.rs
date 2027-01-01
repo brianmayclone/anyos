@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Jobs in the ground that are listed, the first of them.
+const JOBS: usize = 6;
+
 impl Draw<'_> {
     pub(super) fn chosen(&mut self) {
         let k = self.k;
@@ -37,7 +40,7 @@ impl Draw<'_> {
             _ if w.condition(n) < 100 => Some((Window::Maintenance(n), "Wartung")),
             _ => None,
         };
-        let store = energy::store(b.kind);
+        let store = energy::store(b);
         let bonus = w.site.bonus(b.kind);
         let mut notes: Vec<String> = Vec::new();
         if bonus != 1000 && b.kind != Kind::Tank {
@@ -74,6 +77,18 @@ impl Draw<'_> {
         if let Some(deck) = crate::rules::cards::READERS.iter().position(|k| *k == b.kind) {
             notes.push(say!("Karten im Stapel: {} von {}", w.decks[deck].cards.len(), crate::rules::cards::MOST[deck]));
         }
+        if b.kind == Kind::Wind && w.breeze(b) > 100 {
+            notes.push(say!("Höhenwind: +{} %", w.breeze(b) - 100));
+        }
+        if b.kind == Kind::WaterWheel {
+            notes.push(if b.fall > 0 { say!("Gefälle: {} Stufen, +{} kW", b.fall, i32::from(b.fall) * crate::rules::energy::FALL) } else { String::from("Gefälle: keines") });
+        }
+        if b.kind == Kind::Screw {
+            notes.push(say!("Oberer See: {} Felder", b.pool));
+        }
+        if w.view(b) > 0 {
+            notes.push(say!("Aussicht: +{} Zufriedenheit", w.view(b)));
+        }
         if b.kind.dynamo() {
             notes.push(say!("Leistung: {} %", b.rate / 10));
         }
@@ -81,7 +96,12 @@ impl Draw<'_> {
         let crane = w.crane_here(false).filter(|_| b.kind.lifts());
         let over = crane.and_then(|c| w.ship(c)).map(|s| w.site_of(s.ends[usize::from(1 - s.at)]).place().name);
         let more = f32::from(u8::from(crane.is_some())) * 1.3 + if b.kind == Kind::Drones { 2.6 } else { 0.0 };
-        let rows = rows + more + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 } + f32::from(u8::from(plan.is_some()));
+        // What the player has drawn for machines like this one.
+        let jobs: Vec<(usize, &str, u32)> = w.digs.iter().enumerate().filter(|(_, d)| d.task.machine() == b.kind).map(|(i, d)| (i, d.task.name(), 100 - (w.steps_left(d) * 100 / d.whole.max(1)).min(100))).collect();
+        if b.kind.digs() && !jobs.is_empty() {
+            notes.push(say!("Aufträge: {}", jobs.len()));
+        }
+        let rows = rows + jobs.len().min(JOBS) as f32 * 1.2 + more + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 } + f32::from(u8::from(plan.is_some()));
         let better = if house { upgrade(b.level) } else { None };
         let h = self.high(Font::Title) + rows * line + 72.0 * k + if better.is_some() { line * 2.0 } else { 0.0 };
         let a = Area::new(self.width() - wide - 8.0 * k, self.head() + if house { 38.0 } else { 64.0 } * k, wide, h);
@@ -138,11 +158,16 @@ impl Draw<'_> {
             self.text(Font::Text, x, y, INK, note);
             y += line;
         }
+        for (i, name, done) in jobs.into_iter().take(JOBS) {
+            self.text(Font::Text, x, y + 3.0 * k, PALE, &say!("{}: {} %", name, done));
+            self.button(Area::new(x + wide - 132.0 * k, y, 92.0 * k, line), Act::Do(Command::DropDig(i as u8)), false, "Absagen");
+            y += line * 1.2;
+        }
         if let Some((most, _)) = store {
-            let flow = w.net_of(n, b.kind == Kind::Battery).map_or(0, |t| t.flow);
+            let flow = w.net_of(n, matches!(b.kind, Kind::Battery | Kind::Screw)).map_or(0, |t| t.flow);
             self.text(Font::Text, x, y, INK, &say!("Gespeichert: {} von {} kJ", b.charge, most));
             y += line;
-            self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), b.charge as f32 / most as f32, GREEN);
+            self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), b.charge as f32 / most.max(1) as f32, GREEN);
             y += line;
             let text = if flow > 0 { say!("Das Netz lädt mit {} kW", flow) } else if flow < 0 { say!("Das Netz entnimmt {} kW", -flow) } else { String::from("In Ruhe") };
             self.text(Font::Text, x, y, PALE, &text);

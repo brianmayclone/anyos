@@ -7,12 +7,15 @@ use alloc::vec::Vec;
 use super::bench::{Design, Plan, LIMIT};
 use super::cards::{self, Card, Sign, What};
 use super::carts::{Cart, Trip};
+use super::earth::{self, Dig, Task};
 use super::errands::Kit;
 use super::goods::{self, Good};
 use super::ideas;
 use super::island::{self, Ground, Item, Top};
 use super::kinds::Kind;
+use super::land;
 use super::people::beds;
+use super::links::{between, Link, SPANS};
 use super::lotse::{self, Mode, Rule};
 use super::memory;
 use super::people::NEED;
@@ -27,7 +30,8 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 10;
+pub const VERSION: u16 = 11;
+/// Without seasons, crops, repairs, the telescope and the newspaper.
 const PRE_SEASONS: u16 = 9;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
@@ -44,10 +48,14 @@ const SHORT_SIGHT: u16 = 6;
 const UNPUNCHED: u16 = 7;
 /// Houses became better at once.
 const HASTY: u16 = 8;
+/// All ground at one height.
+const LEVEL: u16 = 10;
 /// Goods, needs, kinds, topics and places there were at that time.
 const OLD: [usize; 5] = [15, 5, 25, 15, 1];
 const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
 const FOURTH: [usize; 5] = [25, 9, 49, 28, 9];
+const NINTH: [usize; 5] = [25, 9, 63, 30, 9];
+const TENTH: [usize; 5] = [29, 9, 64, 30, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -120,6 +128,44 @@ fn write_orders(o: &mut Out, w: &World) {
     }
 }
 
+/// Equal neighbours together: how many and what.
+fn write_runs(o: &mut Out, mut list: impl Iterator<Item = u8>) {
+    let Some(mut last) = list.next() else { return };
+    let mut count = 1;
+    for v in list {
+        if v == last {
+            count += 1;
+            continue;
+        }
+        o.num(count);
+        o.0.push(last);
+        (last, count) = (v, 1);
+    }
+    o.num(count);
+    o.0.push(last);
+}
+fn read_runs(i: &mut In, count: usize) -> Option<Vec<u8>> {
+    let mut list = Vec::with_capacity(count);
+    while list.len() < count {
+        let n = i.upto((count - list.len()) as u64).filter(|n| *n > 0)? as usize;
+        let (&v, rest) = i.0.split_first()?;
+        i.0 = rest;
+        list.resize(list.len() + n, v);
+    }
+    Some(list)
+}
+
+fn write_link(o: &mut Out, l: &Link) {
+    [l.span as u64, u64::from(l.from), u64::from(l.to)].iter().for_each(|v| o.num(*v));
+}
+fn read_link(i: &mut In, w: &World) -> Option<Link> {
+    let last = w.fields.len() as u64 - 1;
+    let link = Link { span: SPANS[i.upto(2)? as usize], from: i.small(last)?, to: i.small(last)? };
+    let [a, b] = link.ends();
+    let long = between(a, b)?.0.len() as i32;
+    (1..=link.span.long()).contains(&long).then_some(link)
+}
+
 fn write_isle(o: &mut Out, w: &World) {
     o.num(w.site as u64);
     o.num(u64::from(w.storm));
@@ -141,6 +187,31 @@ fn write_isle(o: &mut Out, w: &World) {
             o.good(f.item.map(|t| (t.good, u16::from(t.stuck) | u16::from(t.from) << 1)));
             o.num(f.item.map_or(0, |t| t.since));
             o.num(u64::from(f.turn));
+        }
+    }
+    write_runs(o, w.land.iter().copied());
+    write_runs(o, w.fields.iter().map(|f| f.level | u8::from(f.posts) << 7));
+    write_runs(o, w.fields.iter().map(|f| u8::from(f.dug) | u8::from(f.pond) << 1));
+    o.num(w.links.len() as u64);
+    w.links.iter().for_each(|l| write_link(o, l));
+    o.num(w.digs.len() as u64);
+    for d in &w.digs {
+        o.num(u64::from(d.whole));
+        let (kind, list) = match &d.task {
+            Task::Ground { rock, corners } => (u64::from(*rock), corners),
+            Task::Canal(fields) => (2, fields),
+            Task::Tunnel(link, left) => {
+                o.num(3);
+                write_link(o, link);
+                o.num(u64::from(*left));
+                continue;
+            }
+        };
+        o.num(kind);
+        o.num(list.len() as u64);
+        for (at, level) in list {
+            o.num(u64::from(*at));
+            o.num(u64::from(*level));
         }
     }
     o.num(w.buildings.len() as u64);
@@ -226,7 +297,7 @@ pub fn write(w: &mut World) -> Vec<u8> {
     let mut o = Out(Vec::new());
     o.0.extend_from_slice(MAGIC);
     o.0.extend_from_slice(&VERSION.to_le_bytes());
-    for v in [u64::from(w.seed), w.now, w.crowns as u64, w.earned as u64, u64::from(w.known)] {
+    for v in [u64::from(w.seed), w.now, w.crowns as u64, w.earned as u64, w.known] {
         o.num(v);
     }
     o.num(w.season_origin);
@@ -316,11 +387,11 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { [25, NEED, 63, research::COUNT, sites::COUNT] } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version <= LEVEL { TENTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
-    w.known = i.upto((1 << i.1[3]) - 1)? as u32;
+    w.known = i.upto((1 << i.1[3]) - 1)?;
     if version > PRE_SEASONS {
         w.season_origin = i.upto(w.now)?;
         w.farming = super::crops::decode(i.section()?)?;
@@ -335,7 +406,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         read_made(&mut i, &mut w)?;
         read_orders(&mut i, &mut w)?;
         read_study(&mut i, &mut w)?;
-        read_fields(&mut i, &mut w)?;
+        read_fields(&mut i, &mut w, version)?;
         read_buildings(&mut i, &mut w, version)?;
         read_calendar(&mut i, &mut w, true)?;
         read_trains(&mut i, &mut w, version == FIRST)?;
@@ -363,7 +434,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             }
             read_stock(&mut i, &mut w)?;
             read_orders(&mut i, &mut w)?;
-            read_fields(&mut i, &mut w)?;
+            read_fields(&mut i, &mut w, version)?;
             read_buildings(&mut i, &mut w, version)?;
             read_trains(&mut i, &mut w, false)?;
             w.rules.clear();
@@ -495,7 +566,7 @@ fn read_study(i: &mut In, w: &mut World) -> Option<()> {
     Some(())
 }
 
-fn read_fields(i: &mut In, w: &mut World) -> Option<()> {
+fn read_fields(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     for f in w.fields.iter_mut() {
         let (&b, rest) = i.0.split_first()?;
         i.0 = rest;
@@ -524,6 +595,53 @@ fn read_fields(i: &mut In, w: &mut World) -> Option<()> {
             f.item = item.map(|(good, m)| Item { good, since, stuck: m & 1 != 0, from: (m >> 1 & 3) as u8 });
             f.turn = i.upto(2)? as u8;
         }
+    }
+    w.land = land::flat();
+    if version <= LEVEL {
+        w.fields.iter_mut().for_each(|f| f.level = land::BASE);
+        return Some(());
+    }
+    w.land = read_runs(i, w.land.len())?;
+    let levels = read_runs(i, w.fields.len())?;
+    if w.land.iter().chain(&levels).any(|v| v & 127 > land::TOP) || w.land.iter().any(|v| *v > land::TOP) {
+        return None;
+    }
+    for (f, v) in w.fields.iter_mut().zip(levels) {
+        (f.level, f.posts) = (v & 127, v & 128 != 0);
+    }
+    let water = read_runs(i, w.fields.len())?;
+    for (f, v) in w.fields.iter_mut().zip(water) {
+        (f.dug, f.pond) = (v & 1 != 0, v & 2 != 0);
+        if v > 3 || (v > 0 && f.ground != Ground::Water) {
+            return None;
+        }
+    }
+    read_digs(i, w)
+}
+
+/// Links and what the excavators still have to do.
+fn read_digs(i: &mut In, w: &mut World) -> Option<()> {
+    for _ in 0..i.upto(1000)? {
+        let link = read_link(i, w)?;
+        if ![link.from, link.to].iter().all(|n| w.fields[usize::from(*n)].top.road()) {
+            return None;
+        }
+        w.links.push(link);
+    }
+    for _ in 0..i.upto(earth::JOBS as u64)? {
+        let whole = i.upto(u64::from(u16::MAX))? as u32;
+        let task = match i.upto(3)? {
+            3 => Task::Tunnel(read_link(i, w)?, i.small(1000)?),
+            kind => {
+                let most = if kind == 2 { w.fields.len() } else { w.land.len() } as u64;
+                let mut list = Vec::new();
+                for _ in 0..i.upto(most)? {
+                    list.push((i.small(most - 1)?, i.upto(u64::from(land::TOP))? as u8));
+                }
+                if kind == 2 { Task::Canal(list) } else { Task::Ground { rock: kind == 1, corners: list } }
+            }
+        };
+        w.digs.push(Dig { task, whole });
     }
     Some(())
 }
@@ -563,7 +681,13 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             b.carts.push(Cart { trip, other, load, since, until });
         }
         if version > SINGLE {
-            b.charge = i.upto(super::energy::store(b.kind).map_or(0, |s| u64::from(s.0)))? as u32;
+            b.charge = {
+                // How large the lake of a screw is turns out later.
+                b.pool = u16::MAX;
+                let most = super::energy::store(&b).map_or(0, |s| u64::from(s.0));
+                b.pool = 0;
+                i.upto(most)? as u32
+            };
             b.paused = i.upto(u64::from(cards::STOPPED))? as u8;
         }
         if version > PLAIN {
@@ -582,9 +706,10 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
                 return None;
             }
         }
+        let floor = w.field(b.x, b.y).level;
         for [x, y] in b.fields() {
             let f = w.fields.get_mut(if island::inside(x, y) { island::index(x, y) } else { usize::MAX })?;
-            if f.building != 0 || matches!(f.ground, Ground::Sky | Ground::Water) || f.top != Top::Free || f.above != 0 {
+            if f.building != 0 || f.level != floor || matches!(f.ground, Ground::Sky | Ground::Water) || f.top != Top::Free || f.above != 0 {
                 return None;
             }
             f.building = n as u16 + 1;

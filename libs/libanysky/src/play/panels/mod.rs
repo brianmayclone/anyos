@@ -45,6 +45,7 @@ mod homes;
 mod isles;
 mod mind;
 mod plants;
+pub mod research;
 mod start;
 mod tools;
 

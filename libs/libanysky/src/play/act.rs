@@ -2,6 +2,8 @@
 
 use super::settings::Setting;
 use crate::rules::cards::Card;
+use crate::rules::earth::Shaping;
+use crate::rules::links::Span;
 use crate::rules::mood::Lack;
 use crate::rules::research::Topic;
 use crate::rules::sites::Site;
@@ -19,6 +21,10 @@ pub enum Tool {
     Platform,
     Clear,
     Rail,
+    /// Drawn from one field to another: ground, a bed for the stream, a link.
+    Shape(Shaping),
+    Canal,
+    Span(Span),
     /// Set down what this crane ship brought.
     Unload(u16, Kind),
 }
@@ -86,6 +92,8 @@ pub enum Act {
     Repair(u16,u8),
     /// Only keeps the click from reaching the island.
     Nothing,
+    /// Take hold of the plan of all research, to pull it.
+    Slide,
     Group(usize),
     /// Change the machine or one of its four parts.
     Part(usize, i8),
@@ -168,7 +176,7 @@ use Tool::*;
 /// The group with the makerspace and its plans.
 pub const WORKSHOP: usize = 2;
 
-pub static GROUPS: [Group; 7] = [
+pub static GROUPS: [Group; 8] = [
     Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
     Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Pump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Feierabend", icon: GOODS + Kind::Tavern as usize, tools: &[Build(Kind::Tavern), Build(Kind::Bath), Build(Kind::Makerspace), Build(Kind::Cinema), Build(Kind::Observatory), Build(Kind::BrassLamp), Build(Kind::SteamFountain), Build(Kind::ClockColumn), Build(Kind::AviatorStatue), Build(Kind::AutomatonStatue)] },
@@ -176,12 +184,17 @@ pub static GROUPS: [Group; 7] = [
     Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable] },
     Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage), Build(Kind::Puncher), Build(Kind::Reader), Build(Kind::SmallReader)] },
     Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },
+    Group { name: "Gelände", icon: TOOL_ICONS + 11, tools: &[Shape(Shaping::Level), Shape(Shaping::Ramp), Shape(Shaping::Raise), Shape(Shaping::Lower), Canal, Tool::Span(Span::Lift), Tool::Span(Span::Viaduct), Tool::Span(Span::Tunnel), Build(Kind::Digger), Build(Kind::Miller), Build(Kind::Dredger), Build(Kind::Weir), Build(Kind::Screw)] },
 ];
 
 impl Tool {
     /// Laid by pulling the mouse over the ground.
     pub fn pulls(self) -> bool {
-        !matches!(self, Build(_) | Plan(..) | Splitter | Unload(..))
+        !matches!(self, Build(_) | Plan(..) | Splitter | Unload(..)) && !self.draws()
+    }
+    /// Drawn from the field where the button goes down to where it comes up.
+    pub fn draws(self) -> bool {
+        matches!(self, Shape(_) | Canal | Tool::Span(_))
     }
     pub fn icon(self) -> usize {
         match self {
@@ -194,6 +207,9 @@ impl Tool {
             Platform => TOOL_ICONS + 5,
             Clear => TOOL_ICONS + 6,
             Rail => TOOL_ICONS + 7,
+            Shape(how) => TOOL_ICONS + 8 + how as usize,
+            Canal => TOOL_ICONS + 12,
+            Tool::Span(span) => TOOL_ICONS + 13 + span as usize,
         }
     }
     pub fn name(self) -> &'static str {
@@ -207,6 +223,14 @@ impl Tool {
             Platform => "Plattform",
             Clear => "Abreißen",
             Rail => "Gleis",
+            Shape(Shaping::Level) => "Ebnen",
+            Shape(Shaping::Ramp) => "Rampe",
+            Shape(Shaping::Raise) => "Anheben",
+            Shape(Shaping::Lower) => "Absenken",
+            Canal => "Bachbett",
+            Tool::Span(Span::Lift) => "Schrägaufzug",
+            Tool::Span(Span::Viaduct) => "Viadukt",
+            Tool::Span(Span::Tunnel) => "Tunnel",
         }
     }
     pub fn text(self) -> &'static str {
@@ -220,6 +244,14 @@ impl Tool {
             Cable => "Verbindet Stromquellen und Verbraucher. 2 Kronen je Feld.",
             Platform => "Vergrößert die Insel um 4 × 4 Felder. 20 Kronen und 4 Stahl.",
             Clear => "Nimmt zuerst Leitungen, dann den Rest. Alles wird erstattet.",
+            Shape(Shaping::Level) => "Fläche aufziehen: Alles wird so hoch wie das erste Feld. Der Dampfbagger braucht dafür Zeit, aber keine Kronen.",
+            Shape(Shaping::Ramp) => "Vom ersten zum letzten Feld ziehen: Dazwischen entsteht eine gerade Rampe für Straßen und Gleise.",
+            Shape(Shaping::Raise) => "Fläche aufziehen: Sie wird um eine Stufe höher. Dafür braucht es Abraum.",
+            Shape(Shaping::Lower) => "Fläche aufziehen: Sie wird um eine Stufe tiefer. Der Abraum kommt ins Lager.",
+            Canal => "Vom Wasser bis zum Rand oder zu anderem Wasser ziehen. Der Kanalbagger gräbt immer bergab. Mit Abreißen wird ein Bett wieder zugeschüttet.",
+            Tool::Span(Span::Lift) => "Zieht Karren über jeden Hang und jede Felswand. Bis zu 12 Felder in gerader Linie.",
+            Tool::Span(Span::Viaduct) => "Eine Straße über Täler, Bäche, Himmel und andere Wege. Bis zu 16 Felder in gerader Linie.",
+            Tool::Span(Span::Tunnel) => "Eine Straße unter dem Berg hindurch, bis zu 20 Felder. Die Felsfräse bohrt sie, oben bleibt der Boden frei.",
             Rail => "Hier fahren Züge, auch quer über Straßen. Ein Zug je Gleis. 3 Kronen und 1 Stahl je Feld.",
         }
     }
@@ -229,6 +261,9 @@ impl Tool {
             Belt | Splitter => Some(Topic::Belts),
             Cable => Some(Topic::Wind),
             Rail => Some(Topic::Rails),
+            Shape(_) => Some(Topic::Earth),
+            Canal => Some(Topic::Hydraulics),
+            Tool::Span(span) => Some(span.topic()),
             _ => None,
         }
     }

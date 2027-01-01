@@ -78,7 +78,7 @@ fn piece(s: &mut Shape, from: u8, to: u8, seed: u32, bed: bool) {
 /// The track on one field, as its neighbours want it.
 pub fn field(s: &mut Shape, world: &World, x: i32, y: i32) {
     let here = world.field(x, y).top;
-    let links = [0u8, 1, 2, 3].map(|side| { let [a, b] = World::neighbour(x, y, side); world.field(a, b).top.rail() });
+    let links = [0u8, 1, 2, 3].map(|side| { let [a, b] = World::neighbour(x, y, side); world.field(a, b).top.rail() && world.joins(x, y, side) });
     let sides: Vec<u8> = (0..4).filter(|s| links[*s as usize]).collect();
     let seed = hash2(x, y, 41);
     let bed = here == Top::Rail;
@@ -234,7 +234,7 @@ pub struct Part {
 }
 
 /// All parts of a train, the engine first.
-pub fn parts(t: &Train, now: u64) -> Vec<Part> {
+pub fn parts(world: &World, t: &Train, now: u64) -> Vec<Part> {
     // How long each part is, and where its middle is in its own shape.
     let engine: &[(Craft, f32, f32)] = if t.large { &[(Craft::Engine, 1.93, 0.15), (Craft::Tender, 0.72, 0.0)] } else { &[(Craft::Tram, 1.30, 0.03)] };
     let count = if t.large { 3 } else { 2 };
@@ -250,7 +250,8 @@ pub fn parts(t: &Train, now: u64) -> Vec<Part> {
         let (a, b) = (on(&t.way, mid + step * long * 0.28), on(&t.way, mid - step * long * 0.28));
         let turn = atan2(-(b[1] - a[1]), b[0] - a[0]);
         let (c, s) = (cos(turn), -sin(turn));
-        list.push(Part { craft, at: [(a[0] + b[0]) / 2.0 - c * middle, 0.0, (a[1] + b[1]) / 2.0 - s * middle], turn, good });
+        let high = (world.height_at(a[0], a[1]) + world.height_at(b[0], b[1])) / 2.0;
+        list.push(Part { craft, at: [(a[0] + b[0]) / 2.0 - c * middle, high, (a[1] + b[1]) / 2.0 - s * middle], turn, good });
         at += step * long;
     };
     for (craft, long, middle) in engine {

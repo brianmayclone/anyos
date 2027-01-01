@@ -53,7 +53,7 @@ impl Kit {
 impl Kind {
     /// Whether a crane can lift it at all.
     pub fn lifts(self) -> bool {
-        !matches!(self, Kind::Heart | Kind::Acre | Kind::Station | Kind::Pad | Kind::Radiator | Kind::CrystalOven)
+        !matches!(self, Kind::Heart | Kind::Acre | Kind::Station | Kind::Pad | Kind::Radiator | Kind::CrystalOven | Kind::Weir | Kind::Screw)
     }
 }
 
@@ -162,6 +162,9 @@ impl World {
         // The last depot stays, or nothing could ever be moved again.
         if b.kind == Kind::Depot && self.count(Kind::Depot) == 1 {
             return Err(Refused::Busy);
+        }
+        if b.kind == Kind::Weir {
+            self.open_weir(n)?;
         }
         let recipe = self.recipe(n);
         let mut back = |good: Good, n: u16| self.stock[good as usize] += i32::from(n);

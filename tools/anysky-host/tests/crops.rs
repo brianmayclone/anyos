@@ -7,7 +7,7 @@ use libanysky::rules::research::TOPICS;
 use libanysky::rules::{save, Command, Kind, World};
 
 fn plant(kind: Kind) -> (World, u16) {
-    let mut w = World::new(3);
+    let mut w = World::plain(3);
     for tile in &mut w.fields { tile.ground = Ground::Rock; }
     w.known = (1 << TOPICS.len()) - 1;
     w.crowns = 100_000;

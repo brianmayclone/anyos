@@ -16,7 +16,7 @@ fn build(w: &mut World, kind: Kind, x: i32, y: i32) -> u16 {
 
 #[test]
 fn each_boundary_belongs_to_the_new_season_even_across_new_year() {
-    let mut w = World::new(19);
+    let mut w = World::plain(19);
     for (i, speed) in [1150, 1000, 1100, 1000, 1150].into_iter().enumerate() {
         assert_eq!((w.season_index(), w.season_elapsed(), w.season_speed()), (i as u64, 0, speed));
         w.advance(SEASON - 1);
@@ -41,7 +41,7 @@ fn existing_towns_get_a_whole_first_spring_when_loaded() {
 
 #[test]
 fn summer_water_and_winter_fuel_are_charged_to_connected_households() {
-    let mut w = World::new(3);
+    let mut w = World::plain(3);
     w.stock = [400; goods::COUNT];
     let home = build(&mut w, Kind::House, SIDE / 2 - 5, SIDE / 2);
     let b = w.buildings[home as usize].as_mut().unwrap();
@@ -64,7 +64,7 @@ fn summer_water_and_winter_fuel_are_charged_to_connected_households() {
 /// Two working fields, fuel and water stored on site, no road to the depot.
 /// Clear the harvest after each sample so the store never blocks a new crop.
 fn farm() -> (World, u16, u16, u16) {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     for f in &mut w.fields {
         f.ground = Ground::Rock;
     }
@@ -146,8 +146,8 @@ fn rotation_wear_and_newspapers_survive_a_year_away() {
 #[test]
 fn loading_between_the_storm_front_and_the_weather_tick_does_not_cancel_damage() {
     use libanysky::rules::research::Topic;
-    let mut w = World::new(7);
-    w.known = ((1u32 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
+    let mut w = World::plain(7);
+    w.known = ((1u64 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
     w.fields[libanysky::rules::island::index(4, 5)].ground = Ground::Rock;
     w.run(Command::Cable { x: 4, y: 5 }).unwrap();
     let anchor = w.nets.iter().find(|net| net.power).unwrap().sections[0];

@@ -1,9 +1,14 @@
 //! Everything the player can do to the world, and why it may be refused.
 
+use alloc::vec::Vec;
+
 use super::cards::Card;
+use super::earth::Shaping;
 use super::goods::Good;
 use super::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE};
 use super::kinds::Kind;
+use super::land::{Lie, BASE, TOP};
+use super::links::Span;
 use super::lotse::{Mode, Rule, RULES};
 use super::memory::Order;
 use super::research::Topic;
@@ -30,6 +35,14 @@ pub enum Command {
     Platform { x: i32, y: i32 },
     /// Take away what is here, lines first. Worn parts lower the refund.
     Clear { x: i32, y: i32 },
+    /// Earthworks on the fields between these two.
+    Shape { how: Shaping, from: [i32; 2], to: [i32; 2] },
+    /// A new bed for the stream.
+    Canal { from: [i32; 2], to: [i32; 2] },
+    /// Call off a job of the excavators.
+    DropDig(u8),
+    /// A lift, a viaduct or a tunnel.
+    Span { span: Span, from: [i32; 2], to: [i32; 2] },
     Switch { building: u16 },
     Upgrade { building: u16 },
     Study(Topic),
@@ -81,6 +94,9 @@ pub enum Refused {
     NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy, Rebuilding,
     NoBench, Parts, PlanName, PlanFull, PlanTaken, PlanUsed,
     NoPuncher, NoReader, DeckFull, Jumbled,
+    Steep, Slope, Level,
+    NoDigger, NoMiller, NoDredger, Swamped, Held, Even, Sheer, Source, Mouth, Flows,
+    Straight, Long, Low, Bare, Basin,
 }
 
 impl Refused {
@@ -131,11 +147,31 @@ impl Refused {
             Refused::DeckFull => "In diesen Stapel passt keine Karte mehr",
             Refused::Jumbled => "Der Leser stockt: Die Reihenfolge stimmt noch nicht",
             Refused::Unseen => "Niemand kennt diesen Ort",
+            Refused::Steep => "Der Boden ist hier zu uneben",
+            Refused::Slope => "Das geht nur auf ebenem Boden und auf geraden Rampen",
+            Refused::NoDigger => "Dafür brauchst du auf dieser Insel einen Baggerhof",
+            Refused::NoMiller => "Hier ist Fels: Dafür brauchst du einen Fräsenschuppen",
+            Refused::NoDredger => "Dafür brauchst du auf dieser Insel einen Kanalbagger",
+            Refused::Swamped => "Die Bagger haben schon genug zu tun",
+            Refused::Held => "Hier trägt der Boden Straßen oder Gebäude",
+            Refused::Even => "Hier gibt es nichts zu tun",
+            Refused::Sheer => "Die Rampe wird zu steil: höchstens eine Stufe je Feld",
+            Refused::Source => "Ein Bachbett beginnt am Wasser",
+            Refused::Mouth => "Das Wasser muss bis zum Rand oder in anderes Wasser fließen können",
+            Refused::Flows => "Das Wasser fände keinen Weg mehr",
+            Refused::Straight => "Das geht nur in gerader Linie zwischen zwei Feldern",
+            Refused::Long => "So weit reicht das nicht",
+            Refused::Low => "Hier ist zu wenig Platz darunter",
+            Refused::Bare => "Über dem Tunnel fehlt Fels",
+            Refused::Basin => "Daneben ist kein ebener, freier Boden für einen See",
+            Refused::Level => "Gleise brauchen vor und nach jeder Rampe ein ebenes Feld",
         }
     }
 }
 
 const DECK_STEEL: u16 = 4;
+/// Room below nothing but the sky.
+pub(super) const OPEN: i32 = 99;
 
 impl World {
     pub fn run(&mut self, command: Command) -> Result<(), Refused> {
@@ -153,6 +189,7 @@ impl World {
                 self.can_build(kind, x, y, turn)?;
                 self.pay(kind.spec().crowns, kind.spec().goods)?;
                 self.found(kind, x, y, turn % 4);
+                self.tidy_digs();
                 self.lay_out();
             }
             Command::BuildPlan { plan, x, y, turn } => self.build_plan(plan, x, y, turn)?,
@@ -169,6 +206,11 @@ impl World {
             }
             Command::Platform { x, y } => self.platform(x, y)?,
             Command::Clear { x, y } => self.clear(x, y)?,
+            Command::Shape { how, from, to } => self.shape(how, from, to)?,
+            Command::Canal { from, to } => self.canal(from, to)?,
+            Command::DropDig(n) => self.drop_dig(n)?,
+            Command::Span { span, from, to } => self.span(span, from, to)?,
+            Command::Trade { good: Good::Spoil, .. } => return Err(Refused::Nothing),
             Command::Switch { building } => {
                 let b = self.building_mut(building).filter(|b| b.kind.switched()).ok_or(Refused::Nothing)?;
                 b.on = !b.on;
@@ -230,7 +272,7 @@ impl World {
         if f.ground == Ground::Sky {
             return Err(Refused::Sky);
         }
-        if f.building > 0 || f.top != Top::Free {
+        if f.building > 0 || f.top != Top::Free || self.room_below(x, y) == 0 {
             return Err(Refused::Taken);
         }
         Ok(())
@@ -259,15 +301,19 @@ impl World {
                 Ground::Deck if kind == Kind::Acre => return Err(Refused::Soil),
                 _ => {}
             }
-            if self.field(x, y).above != 0 {
+            if self.field(x, y).above != 0 || self.room_below(x, y) < OPEN {
                 return Err(Refused::Taken);
             }
         }
+        self.floor_for(kind, b.fields())?;
         if kind.spec().edge && !self.anywhere && !b.around().any(|([x, y], _)| self.field(x, y).ground == Ground::Sky) {
             return Err(Refused::Edge);
         }
         if kind.spec().stream && !b.around().any(|([x, y], _)| self.field(x, y).ground == Ground::Water) {
             return Err(Refused::Stream);
+        }
+        if kind == Kind::Weir && self.basin(&b).is_empty() {
+            return Err(Refused::Basin);
         }
         let (tons, most) = (self.weight().0, self.may_carry(kind));
         if tons + more > most && more > 0 && !self.anywhere {
@@ -287,6 +333,15 @@ impl World {
         let crosses = matches!((old, top), (Top::Road, Top::Rail) | (Top::Rail, Top::Road));
         if !turns && !crosses {
             self.free(x, y)?;
+        }
+        if matches!(self.lie(x, y), Lie::Rough | Lie::Cliff) {
+            return Err(Refused::Slope);
+        }
+        if self.room_below(x, y) < if top == Top::Rail { 3 } else { 2 } {
+            return Err(Refused::Low);
+        }
+        if top == Top::Rail && !self.gentle(x, y) {
+            return Err(Refused::Level);
         }
         if top == Top::Rail && self.joins_trains(x, y) {
             return Err(Refused::Trains);
@@ -325,6 +380,9 @@ impl World {
         if f.building > 0 || f.above & line != 0 {
             return Err(Refused::Taken);
         }
+        if self.room_below(x, y) < 3 {
+            return Err(Refused::Low);
+        }
         self.pay(2, &[])?;
         self.fields[index(x, y)].above |= line;
         self.lay_out();
@@ -336,6 +394,41 @@ impl World {
         [x.div_euclid(PIECE) * PIECE, y.div_euclid(PIECE) * PIECE]
     }
 
+    /// The height a platform would get: that of most ground around it. Where
+    /// there is no sky it stands on posts, as high as the highest rock below.
+    pub fn deck_level(&self, x: i32, y: i32) -> u8 {
+        let [px, py] = World::piece(x, y);
+        let mut votes = [0u8; TOP as usize + 1];
+        let mut most = 0;
+        for [x, y] in (0..PIECE * PIECE).map(|i| [px + i % PIECE, py + i / PIECE]) {
+            if self.field(x, y).ground != Ground::Sky {
+                most = most.max(self.corners(x, y).into_iter().max().unwrap_or(0));
+                continue;
+            }
+            for side in 0..4 {
+                let [a, b] = World::neighbour(x, y, side);
+                if self.field(a, b).ground != Ground::Sky {
+                    let [p, q] = self.rim(a, b, side + 2);
+                    votes[p.min(TOP) as usize] += 1 + u8::from(p == q) * 2;
+                    votes[q.min(TOP) as usize] += 1;
+                }
+            }
+        }
+        if self.over_rock(px, py) {
+            return most;
+        }
+        (0..=TOP).rev().max_by_key(|l| votes[*l as usize]).unwrap_or(BASE)
+    }
+    /// Whether a platform on this piece would only cover slopes.
+    fn over_rock(&self, px: i32, py: i32) -> bool {
+        let all = || (0..PIECE * PIECE).map(|i| [px + i % PIECE, py + i / PIECE]);
+        all().all(|[x, y]| self.field(x, y).ground != Ground::Sky) && all().any(|[x, y]| self.slopes(x, y))
+    }
+    /// Free rock that is not level.
+    fn slopes(&self, x: i32, y: i32) -> bool {
+        self.field(x, y).ground == Ground::Rock && self.free(x, y).is_ok() && self.field(x, y).above == 0 && self.lie(x, y) != Lie::Flat
+    }
+
     pub fn can_lay_platform(&self, x: i32, y: i32) -> Result<(), Refused> {
         let [px, py] = World::piece(x, y);
         // One field stays free around the map, so everything has an edge.
@@ -343,7 +436,7 @@ impl World {
             return Err(Refused::Apart);
         }
         let all = (0..PIECE * PIECE).map(|i| [px + i % PIECE, py + i / PIECE]);
-        if !all.clone().any(|[x, y]| self.field(x, y).ground == Ground::Sky) {
+        if !all.clone().any(|[x, y]| self.field(x, y).ground == Ground::Sky) && !self.over_rock(px, py) {
             return Err(Refused::Taken);
         }
         let near = all.clone().any(|[x, y]| {
@@ -351,6 +444,9 @@ impl World {
         });
         if !near {
             return Err(Refused::Apart);
+        }
+        if all.clone().any(|[x, y]| self.room_below(x, y) < OPEN) {
+            return Err(Refused::Taken);
         }
         // Room for the fire that is missing must not wait for that fire.
         let (tons, most) = (self.weight().0, self.may_carry(Kind::Boiler));
@@ -361,10 +457,17 @@ impl World {
         self.can_lay_platform(x, y)?;
         self.pay(20, &[(Good::Steel, DECK_STEEL)])?;
         let [px, py] = World::piece(x, y);
+        let (level, posts) = (self.deck_level(x, y), self.over_rock(px, py));
+        // Look at all of them before the first one changes.
+        let slopes: Vec<usize> = (0..PIECE * PIECE).map(|i| [px + i % PIECE, py + i / PIECE]).filter(|[x, y]| posts && self.slopes(*x, *y)).map(|[x, y]| index(x, y)).collect();
+        for i in slopes {
+            let f = &mut self.fields[i];
+            (f.ground, f.level, f.posts) = (Ground::Deck, level, true);
+        }
         for i in 0..PIECE * PIECE {
             let f = &mut self.fields[index(px + i % PIECE, py + i / PIECE)];
             if f.ground == Ground::Sky {
-                f.ground = Ground::Deck;
+                (f.ground, f.level) = (Ground::Deck, level);
             }
         }
         self.lay_out();
@@ -380,6 +483,8 @@ impl World {
         if f.above != 0 {
             self.crowns += self.line_return(x, y);
             self.fields[i].above = 0;
+        } else if self.cut_link(i) {
+            // The road at its end stays.
         } else if f.top.rail() {
             if self.under_train(i) {
                 return Err(Refused::Rolling);
@@ -395,9 +500,12 @@ impl World {
             (self.fields[i].top, self.fields[i].item, self.fields[i].paved) = (Top::Free, None, false);
         } else if f.building > 0 {
             self.demolish(f.building - 1)?;
-        } else {
+        } else if f.ground == Ground::Water {
+            self.close_bed(i)?;
+        } else if !self.cut_span(i) {
             return Err(Refused::Nothing);
         }
+        self.tidy_digs();
         self.lay_out();
         Ok(())
     }

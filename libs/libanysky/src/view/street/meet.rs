@@ -127,12 +127,12 @@ impl Mover {
                 continue;
             }
             let Some(b) = world.field(x + d[0], y + d[1]).building.checked_sub(1).and_then(|n| world.building(n)).filter(|b| b.kind.decoration()) else { continue };
-            let m = middle(b);
+            let m = middle(world, b);
             let half = b.size().map(|v| v as f32 / 2.0);
             let deep = if d[0] != 0 { half[0] } else { half[1] };
             let u = (p[0] - m[0]) * -dz + (p[2] - m[2]) * dx;
             let Some([a, k]) = places(b.size()[0]).iter().find(|q| (q[0] - u).abs() <= GAP / 2.0) else { continue };
-            let spot = [m[0] - dx * (deep - k) - dz * a, 0.1, m[2] - dz * (deep - k) + dx * a];
+            let spot = [m[0] - dx * (deep - k) - dz * a, m[1] + 0.1, m[2] - dz * (deep - k) + dx * a];
             if stands.iter().any(|s| apart(s.spot, spot) < 0.1) {
                 continue;
             }
@@ -208,7 +208,7 @@ impl Mover {
                 return;
             }
         }
-        self.at[1] = if road(world, below(self.at)) { 0.024 } else { 0.1 };
+        self.at[1] = world.height_at(self.at[0], self.at[2]) + if road(world, below(self.at)) { 0.024 } else { 0.1 };
         self.stop = Some(stop);
     }
 

@@ -9,7 +9,7 @@ use super::*;
 use crate::rules::island::index;
 use crate::rules::weather::DAY;
 use crate::view::life::door;
-use crate::view::scene::middle;
+use crate::view::scene::centre;
 
 /// Numbers of residents from here on belong to those who work on a field.
 pub const HIRED: u32 = 1 << 16;
@@ -121,7 +121,7 @@ fn hire(world: &World, acre: u16, count: u32) -> Vec<Hand> {
     if homes.iter().any(plain) {
         homes.retain(plain);
     }
-    let m = middle(b);
+    let m = centre(b);
     (0..count).filter_map(|n| {
         let h = hash(u32::from(acre) * 631 + n * 7 + 17);
         // Two are neighbours, the third one comes from further away.
@@ -155,9 +155,10 @@ impl Hand {
 
 impl Mover {
     /// A few steps into the omnibus or out of it.
-    fn tread(&mut self, a: [f32; 2], b: [f32; 2], k: f32, dt: f32) {
+    fn tread(&mut self, world: &World, a: [f32; 2], b: [f32; 2], k: f32, dt: f32) {
         // Down from the pavement in the middle of the way.
-        self.at = [mix(a[0], b[0], k), mix(self.at[1], 0.030, k * 0.2), mix(a[1], b[1], k)];
+        let (x, z) = (mix(a[0], b[0], k), mix(a[1], b[1], k));
+        self.at = [x, mix(self.at[1], world.height_at(x, z) + 0.030, k * 0.2), z];
         self.speed = if k > 0.0 && k < 1.0 { 0.3 } else { 0.0 };
         self.roll += self.speed * dt;
     }
@@ -395,7 +396,7 @@ impl Street {
             match h.state {
                 // Who waits looks at the road.
                 State::Wait { .. } => m.turn = turn_to(m.turn, on.turn() + PI, 4.0 * dt),
-                State::Off { since: t } => m.tread(off.door, off.stand, smooth(0.0, STEP_IN, since(world, t)), dt),
+                State::Off { since: t } => m.tread(world, off.door, off.stand, smooth(0.0, STEP_IN, since(world, t)), dt),
                 _ => {}
             }
         }
@@ -447,7 +448,7 @@ impl Street {
                         *board += dt;
                         let k = *board;
                         if let Some(m) = self.movers.iter_mut().find(|m| m.who == who) {
-                            m.tread(trip[0].stand, trip[0].door, smooth(0.4, STEP_IN, k), dt);
+                            m.tread(world, trip[0].stand, trip[0].door, smooth(0.4, STEP_IN, k), dt);
                         }
                         if k >= STEP_IN {
                             self.hands[i].state = State::Ride { bus: id, at };
@@ -457,7 +458,7 @@ impl Street {
                     State::Ride { .. } if rest > 0.8 => {
                         self.ids = if self.ids >= CROWD - 1 { 1 } else { self.ids + 1 };
                         let mut m = Mover::new(who, self.ids, PERSON);
-                        (m.at, m.turn, m.tool) = ([trip[1].door[0], 0.024, trip[1].door[1]], trip[1].turn(), self.hands[i].tool());
+                        (m.at, m.turn, m.tool) = ([trip[1].door[0], world.height_at(trip[1].door[0], trip[1].door[1]) + 0.024, trip[1].door[1]], trip[1].turn(), self.hands[i].tool());
                         self.movers.push(m);
                         self.hands[i].state = State::Off { since: world.now };
                     }

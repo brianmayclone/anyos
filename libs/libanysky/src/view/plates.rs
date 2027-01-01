@@ -49,6 +49,12 @@ impl Area {
     pub fn inner(&self, d: f32) -> Area {
         Area::new(self.x + d, self.y + d, self.w - 2.0 * d, self.h - 2.0 * d)
     }
+    /// What lies in both.
+    pub fn shared(&self, b: Area) -> Option<Area> {
+        let (x, y) = (self.x.max(b.x), self.y.max(b.y));
+        let (w, h) = ((self.x + self.w).min(b.x + b.w) - x, (self.y + self.h).min(b.y + b.h) - y);
+        (w > 0.0 && h > 0.0).then_some(Area { x, y, w, h })
+    }
 }
 
 impl Plates {
@@ -74,6 +80,43 @@ impl Plates {
     /// Let everything since this place in the list fade, 1 leaves it as it is.
     pub fn dim(&mut self, since: usize, much: f32) {
         self.v[since..].chunks_exact_mut(FLAT).for_each(|c| c[FLAT - 1] *= much);
+    }
+    /// Cut off what reaches out of this area, of everything since this place in
+    /// the list.
+    pub fn clip(&mut self, since: usize, a: Area) {
+        let x = [a.x, a.x + a.w].map(|x| x / self.size[0] * 2.0 - 1.0);
+        let y = [a.y + a.h, a.y].map(|y| 1.0 - y / self.size[1] * 2.0);
+        // Which number of a corner, its limit, and on which side it may be.
+        let borders = [(0, x[0], 1.0), (0, x[1], -1.0), (1, y[0], 1.0), (1, y[1], -1.0)];
+        let old = self.v.split_off(since);
+        let (mut shape, mut cut): (Vec<[f32; FLAT]>, Vec<[f32; FLAT]>) = (Vec::new(), Vec::new());
+        for three in old.chunks_exact(3 * FLAT) {
+            shape.clear();
+            shape.extend(three.chunks_exact(FLAT).map(|c| core::array::from_fn::<f32, FLAT, _>(|i| c[i])));
+            for (i, limit, side) in borders {
+                let depth = |c: &[f32; FLAT]| (c[i] - limit) * side;
+                if shape.iter().all(|c| depth(c) >= 0.0) {
+                    continue;
+                }
+                cut.clear();
+                for n in 0..shape.len() {
+                    let (a, b) = (shape[n], shape[(n + 1) % shape.len()]);
+                    let (da, db) = (depth(&a), depth(&b));
+                    if da >= 0.0 {
+                        cut.push(a);
+                    }
+                    if (da >= 0.0) != (db >= 0.0) {
+                        cut.push(core::array::from_fn(|i| mix(a[i], b[i], da / (da - db))));
+                    }
+                }
+                core::mem::swap(&mut shape, &mut cut);
+            }
+            for n in 2..shape.len() {
+                for c in [shape[0], shape[n - 1], shape[n]] {
+                    self.v.extend_from_slice(&c);
+                }
+            }
+        }
     }
     pub fn fill(&mut self, a: Area, c: Color) {
         self.sheet(0, a, WHITE, c, c);
@@ -284,7 +327,7 @@ pub fn icons() -> Vec<u8> {
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
-    for tool in 0..8 {
+    for tool in 0..16 {
         add(&tool_shape(tool));
     }
     page
@@ -331,6 +374,56 @@ fn tool_shape(tool: usize) -> Shape {
             for z in [-0.28, 0.28] {
                 s.paint(STEEL).block([0.0, 0.07, z], [1.3, 0.05, 0.05]).block([0.0, 0.12, z], [1.3, 0.04, 0.10]);
             }
+        }
+        8..=11 => {
+            // Ground before and after: level, ramp, higher, lower.
+            const EARTH: Paint = [0.36, 0.27, 0.19, 0.0];
+            const TURF: Paint = [0.33, 0.38, 0.20, 0.0];
+            let step = |s: &mut Shape, x: f32, h: f32| { s.paint(EARTH).block([x, 0.0, 0.0], [0.42, h, 0.95]).paint(TURF).block([x, h, 0.0], [0.42, 0.06, 0.95]); };
+            let heights = [[0.28, 0.28, 0.28], [0.12, 0.34, 0.56], [0.14, 0.52, 0.14], [0.50, 0.14, 0.50]][tool - 8];
+            for (i, h) in heights.into_iter().enumerate() {
+                step(s, i as f32 * 0.42 - 0.42, h);
+            }
+            s.paint(BRASS);
+            if tool == 8 {
+                s.block([0.0, 0.52, 0.0], [1.25, 0.09, 0.14]).paint([0.35, 0.95, 0.5, 1.6]).ball([0.0, 0.60, 0.0], [0.12, 0.07, 0.08], 8);
+            } else {
+                let (from, to) = [([-0.45, 0.55, 0.0], [0.30, 0.95, 0.0]), ([0.0, 0.62, 0.0], [0.0, 0.95, 0.0]), ([0.0, 0.95, 0.0], [0.0, 0.55, 0.0])][tool - 9];
+                let d = normalize(sub(to, from));
+                s.tube(from, to, 0.05, 0.05, 8).tube(to, add(to, scale(d, 0.26)), 0.15, 0.0, 10);
+            }
+        }
+        12 => {
+            s.paint([0.36, 0.27, 0.19, 0.0]).block([0.0, 0.0, -0.36], [1.2, 0.35, 0.34]).block([0.0, 0.0, 0.36], [1.2, 0.35, 0.34]);
+            s.paint([0.33, 0.38, 0.20, 0.0]).block([0.0, 0.35, -0.36], [1.2, 0.06, 0.34]).block([0.0, 0.35, 0.36], [1.2, 0.06, 0.34]);
+            s.paint([0.20, 0.45, 0.55, 0.7]).block([0.0, 0.0, 0.0], [1.2, 0.22, 0.4]);
+        }
+        13 => {
+            for z in [-0.25, 0.25] {
+                s.paint(STEEL).tube([-0.65, 0.05, z], [0.60, 0.75, z], 0.04, 0.04, 6);
+            }
+            for i in 0..5 {
+                let k = i as f32 / 4.0;
+                s.paint(DARK_WOOD).block([mix(-0.55, 0.5, k), mix(0.04, 0.63, k), 0.0], [0.09, 0.07, 0.75]);
+            }
+            s.paint(WOOD).block([-0.05, 0.42, 0.0], [0.5, 0.06, 0.55]).paint(BRASS).block([-0.05, 0.48, 0.0], [0.34, 0.24, 0.36]);
+            s.within(moved([0.62, 0.95, 0.0]), |s| { s.paint(IRON).wheel(0.24, 0.10, 6); });
+        }
+        14 => {
+            s.paint(STONE).block([0.0, 0.62, 0.0], [1.35, 0.12, 0.5]);
+            s.paint(BRICK);
+            for x in [-0.55, 0.0, 0.55] {
+                s.block([x, 0.0, 0.0], [0.16, 0.62, 0.42]);
+            }
+            for x in [-0.275, 0.275] {
+                s.block([x, 0.50, 0.0], [0.42, 0.12, 0.42]).block([x - 0.16, 0.38, 0.0], [0.10, 0.12, 0.42]).block([x + 0.16, 0.38, 0.0], [0.10, 0.12, 0.42]);
+            }
+            s.paint(IRON).block([0.0, 0.86, 0.23], [1.35, 0.04, 0.04]).block([-0.5, 0.74, 0.23], [0.04, 0.12, 0.04]).block([0.0, 0.74, 0.23], [0.04, 0.12, 0.04]).block([0.5, 0.74, 0.23], [0.04, 0.12, 0.04]);
+        }
+        15 => {
+            s.paint([0.40, 0.38, 0.34, 0.0]).ball([0.0, 0.1, -0.25], [0.72, 0.75, 0.45], 10);
+            s.within(turned(0, PI / 2.0), |s| { s.paint(STONE).ring([0.0, 0.25, -0.35], 0.36, 0.09, 16); });
+            s.paint([0.02, 0.02, 0.02, 0.0]).tube([0.0, 0.35, 0.10], [0.0, 0.35, 0.27], 0.34, 0.34, 16);
         }
         _ => {
             s.within(turned(2, 0.7), |s| { s.paint(WOOD).block([0.0, -0.5, 0.0], [0.1, 0.95, 0.1]).paint(IRON).block([0.0, 0.4, 0.0], [0.6, 0.22, 0.2]); });

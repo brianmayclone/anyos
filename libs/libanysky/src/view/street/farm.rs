@@ -9,7 +9,7 @@ use super::ways::{doorstep, flood, route, spread, FAR};
 use super::*;
 use crate::rules::island::index;
 use crate::rules::world::Building;
-use crate::view::scene::{middle, quarter_matrix};
+use crate::view::scene::{centre, middle, quarter_matrix};
 
 /// Where the outer furrows begin, from the middle of a field. There is a gap
 /// in the fence behind each of these corners.
@@ -99,7 +99,7 @@ pub(super) fn clear(tractors: &[Ahead], path: &Path, way: f32, end: f32, pace: f
 
 /// The furrows of a field from the corner where it gets in, to the middle of the last one.
 fn rows(b: &Building, corner: [f32; 2]) -> Vec<[f32; 2]> {
-    let m = middle(b);
+    let m = centre(b);
     let s = [if corner[0] < m[0] { -1.0 } else { 1.0 }, if corner[1] < m[2] { -1.0 } else { 1.0 }];
     let mut line = Vec::new();
     for row in 0..4 {
@@ -114,7 +114,7 @@ fn rows(b: &Building, corner: [f32; 2]) -> Vec<[f32; 2]> {
 /// From where it stands on a field to one of its corners. It cannot turn round
 /// on the spot. `ahead`: 1 if it looks to +x, else -1.
 fn off_row(b: &Building, at: V3, ahead: f32, corner: [f32; 2]) -> Vec<[f32; 2]> {
-    let m = middle(b);
+    let m = centre(b);
     let (x, z) = (m[0] + ahead * CORNER[0], at[2]);
     let mut line = vec![[at[0], z], [x, z]];
     if (corner[0] - m[0]) * ahead < 0.0 {
@@ -138,8 +138,8 @@ impl Tractor {
 
     fn parked(world: &World, yard: u16) -> Option<(V3, f32)> {
         let b = world.building(yard)?;
-        let (m, turn) = (middle(b), quarter_matrix(b.turn));
-        Some((add([m[0], 0.1, m[2]], direction(&turn, [PARK[0], 0.0, PARK[1]])), -f32::from(b.turn) * PI / 2.0))
+        let (m, turn) = (middle(world, b), quarter_matrix(b.turn));
+        Some((add([m[0], m[1] + 0.1, m[2]], direction(&turn, [PARK[0], 0.0, PARK[1]])), -f32::from(b.turn) * PI / 2.0))
     }
 
     /// The road beside the yard where it gets out.
@@ -214,7 +214,7 @@ impl Tractor {
             let (line, into) = match to {
                 Some(to) => {
                     let b = world.building(to)?;
-                    let m = middle(b);
+                    let m = centre(b);
                     let corner = [0, 2].map(|k| m[k] + CORNER[k / 2] * if self.at[k] < m[k] { -1.0 } else { 1.0 });
                     (rows(b, corner), vec![to])
                 }
@@ -284,8 +284,8 @@ impl Street {
             t.claims.clear();
             t.done.clear();
             if let Some((a, b)) = fields(world, t.yard).first().filter(|_| works(world, t.yard)).and_then(|a| Some((*a, world.building(*a)?))) {
-                let m = middle(b);
-                (t.at, t.turn, t.place) = ([m[0], 0.055, m[2] - 1.35], 0.0, Some(a));
+                let m = middle(world, b);
+                (t.at, t.turn, t.place) = ([m[0], m[1] + 0.055, m[2] - 1.35], 0.0, Some(a));
                 t.claims.push(a);
                 t.done.push(a);
             }

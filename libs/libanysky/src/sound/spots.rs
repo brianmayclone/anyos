@@ -50,7 +50,7 @@ pub struct Sheet {
 }
 
 pub const BEDS: usize = 4;
-pub const DEEDS: usize = 5;
+pub const DEEDS: usize = 6;
 /// Seconds to fade out and in.
 const OUT: f32 = 0.45;
 const IN: f32 = 0.8;

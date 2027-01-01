@@ -3,7 +3,7 @@
 use super::*;
 use crate::rules::island::{index, inside, SIDE};
 use crate::rules::world::Building;
-use crate::view::scene::{middle, quarter_matrix};
+use crate::view::scene::{centre, quarter_matrix};
 
 /// One end of a way: a field of road, and the line that leads there.
 #[derive(Clone)]
@@ -86,7 +86,7 @@ pub(super) fn beside<'a>(world: &'a World, b: &'a Building) -> impl Iterator<Ite
 
 /// From the middle of a building to the middle of a field.
 fn off(b: &Building, f: [i32; 2]) -> [f32; 2] {
-    let m = middle(b);
+    let m = centre(b);
     [f[0] as f32 + 0.5 - m[0], f[1] as f32 + 0.5 - m[2]]
 }
 
@@ -160,7 +160,7 @@ pub(super) fn spread(world: &World, acre: u16, corner: [f32; 2]) -> Net<'_> {
 
 impl Net<'_> {
     fn corner(&self, at: usize) -> [f32; 2] {
-        let (m, s) = (middle(self.fields[at / 4].1), side(at));
+        let (m, s) = (centre(self.fields[at / 4].1), side(at));
         [m[0] + s[0] * self.corner[0], m[2] + s[1] * self.corner[1]]
     }
 
@@ -212,7 +212,7 @@ pub(super) fn accesses(world: &World, acre: u16) -> Vec<Access> {
     let mut all = spread(world, acre, CORNER).accesses(world);
     for a in &mut all {
         let Some(b) = a.over.first().and_then(|n| world.building(*n)) else { continue };
-        let (m, last) = (middle(b), a.line[a.line.len() - 1]);
+        let (m, last) = (centre(b), a.line[a.line.len() - 1]);
         let s = [last[0] - m[0], last[1] - m[2]].map(|v| if v < 0.0 { -1.0 } else { 1.0 });
         let gap = if off(b, a.road)[1].abs() > b.size()[1] as f32 / 2.0 { [s[0] * CORNER[0], s[1] * 2.04] } else { [s[0] * 2.04, s[1] * CORNER[0]] };
         a.line.push([m[0] + gap[0], m[2] + gap[1]]);
@@ -223,7 +223,7 @@ pub(super) fn accesses(world: &World, acre: u16) -> Vec<Access> {
 /// From inside a house, behind its door at `[x, z]`, out to the pavement and
 /// along it to the road. `room`: how wide one is, in tenths of a field.
 pub(super) fn doorstep(b: &Building, [x, z]: [f32; 2], room: f32, f: [i32; 2]) -> Vec<[f32; 2]> {
-    let (m, turn) = (middle(b), quarter_matrix(b.turn));
+    let (m, turn) = (centre(b), quarter_matrix(b.turn));
     let put = |x: f32, z: f32| { let p = direction(&turn, [x, 0.0, z]); [p[0], p[2]] };
     let half = b.size().map(|v| v as f32 / 2.0 - 0.1 * room);
     // Onto the pavement in front, and where it is nearest to the road.

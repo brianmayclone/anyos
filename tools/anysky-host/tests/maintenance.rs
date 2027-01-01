@@ -9,8 +9,8 @@ use libanysky::rules::{save, Command, Kind, World};
 const MINUTE: u64 = 60_000;
 
 fn mill() -> (World, u16) {
-    let mut w = World::new(7);
-    w.known = (1u32 << TOPICS.len()) - 1;
+    let mut w = World::plain(7);
+    w.known = (1u64 << TOPICS.len()) - 1;
     w.crowns = 1_000_000;
     w.stock = [100; goods::COUNT];
     w.anywhere = true;
@@ -78,8 +78,8 @@ fn a_patch_is_available_on_a_stranded_island() {
 
 #[test]
 fn extending_a_line_keeps_the_worn_field_and_disconnected_parts_stay_separate() {
-    let mut w = World::new(7);
-    w.known = ((1u32 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
+    let mut w = World::plain(7);
+    w.known = ((1u64 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
     w.crowns = 100_000;
     for y in 1..10 {
         for x in 1..10 {

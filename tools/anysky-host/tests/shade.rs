@@ -8,6 +8,8 @@ mod demo;
 use std::collections::BTreeMap;
 
 use libanysky::play::Session;
+use libanysky::rules::island::{Ground, Top, SIDE};
+use libanysky::rules::land::BASE;
 use libanysky::rules::{save, Command, Kind, World};
 use libanysky::view::gl::{Blend, Gl};
 use libanysky::view::letters::Pen;
@@ -112,9 +114,15 @@ fn check(simple: bool, far: f32, name: &str) {
         assert!(gl.loaded < side * side / 2, "{command:?} loads {} pixels", gl.loaded);
     }
     assert!(done > 12, "only {done} commands");
+    compare(gl, s, simple, far, name);
+}
+
+/// The same world, painted at once, has the same shadows.
+fn compare(gl: Pages, mut s: Session, simple: bool, far: f32, name: &str) {
+    let side = if simple { 1024 } else { 2048 };
     let copy = save::read(&save::write(&mut s.world)).expect("a save");
     let (mut other, mut t) = start(copy, simple);
-    look(&mut t);
+    (t.cam.goal.3, t.cam.far) = (far, far);
     t.frame(&mut other, &mut Dots, 0.0);
     let (a, b) = (gl.page(name), other.page(name));
     assert_eq!(a.len(), side * side * 4);
@@ -132,14 +140,51 @@ fn parts_make_the_whole_without_a_graphics_card() {
     check(true, 10.0, "uShade");
 }
 
-/// A road that becomes hard throws no other shadow.
+/// Excavators at work: corners of the ground rise and sink, one at a time.
+fn dig(simple: bool, far: f32, name: &str) {
+    let (mut gl, mut s) = start(World::new(1), simple);
+    (s.cam.goal.3, s.cam.far) = (far, far);
+    let side = if simple { 1024 } else { 2048 };
+    let wide = SIDE as usize + 1;
+    let mut done = 0;
+    for i in (0..s.world.land.len()).step_by(97) {
+        let (x, y) = ((i % wide) as i32, (i / wide) as i32);
+        let bare = (0..4).all(|k| {
+            let f = s.world.field(x - k % 2, y - k / 2);
+            f.ground == Ground::Rock && f.building == 0 && f.top == Top::Free
+        });
+        if !bare {
+            continue;
+        }
+        let old = s.world.land[i];
+        s.world.land[i] = if old > BASE { old - 1 } else { old + 2 };
+        s.world.changed += 1;
+        done += 1;
+        gl.loaded = 0;
+        s.frame(&mut gl, &mut Dots, 0.0);
+        assert!(gl.loaded > 0 && gl.loaded < side * side / 2, "corner {x}, {y} loads {} pixels", gl.loaded);
+    }
+    assert!(done > 8, "only {done} corners");
+    compare(gl, s, simple, far, name);
+}
 #[test]
-fn paving_loads_no_shadows() {
+fn digging_makes_the_same_shadows() {
+    dig(false, 48.0, "uShade");
+}
+#[test]
+fn digging_makes_the_same_shadows_without_a_graphics_card() {
+    dig(true, 48.0, "uPicture");
+    dig(true, 10.0, "uShade");
+}
+
+/// A road that becomes hard is a little higher, which changes next to nothing.
+#[test]
+fn paving_loads_hardly_any_shadows() {
     let (mut gl, mut s) = start(demo::town(), false);
     let road = s.world.fields.iter().position(|f| f.top.road() && !f.paved).expect("a road");
     s.world.fields[road].paved = true;
     s.world.changed += 1;
     gl.loaded = 0;
     s.frame(&mut gl, &mut Dots, 0.0);
-    assert_eq!(gl.loaded, 0);
+    assert!(gl.loaded < 80 * 80, "{} pixels", gl.loaded);
 }

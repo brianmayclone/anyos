@@ -1,6 +1,7 @@
 //! What every spot is made of.
 
 use super::deeds::*;
+use super::people::*;
 use super::spots::{Bed::{self, *}, Deed, Sheet, Spot};
 use super::voice::{Dice, Voice};
 use alloc::vec::Vec;
@@ -93,7 +94,7 @@ static SHEETS: [Sheet; 43] = [
     // Fusion
     sheet_of(1.10, 0.5, &[Hum { pitch: 43.0, loud: 0.10, beat: 1.6, deep: 0.7 }, Hum { pitch: 129.5, loud: 0.05, beat: 3.2, deep: 0.7 }, Air { high: 0.06, low: 0.01, loud: 0.35, beat: 1.6, deep: 0.6 }, Hum { pitch: 1046.0, loud: 0.010, beat: 5.0, deep: 0.8 }], &[loose(2.6, far), loose(4.0, zap), loose(5.0, beeps)]),
     // Tavern
-    sheet_of(1.28, 0.0, &[Air { high: 0.09, low: 0.03, loud: 0.12, beat: 0.23, deep: 0.5 }], &[loose(0.75, chat), loose(1.4, glasses), loose(4.0, laugh), loose(2.2, table), even(0.175, dance)]),
+    sheet_of(1.28, 0.0, &[Air { high: 0.09, low: 0.03, loud: 0.12, beat: 0.23, deep: 0.5 }], &[loose(1.1, banter), loose(0.55, babble), loose(1.4, glasses), loose(6.0, mirth), loose(2.2, table), even(0.175, dance)]),
     // Bath
     sheet_of(0.77, 0.55, &[Air { high: 0.2, low: 0.05, loud: 0.13, beat: 0.3, deep: 0.5 }], &[loose(1.5, splash), loose(0.3, drip), loose(6.0, hum), loose(3.6, chat), loose(4.0, puff)]),
     // Makers
@@ -105,7 +106,7 @@ static SHEETS: [Sheet; 43] = [
     // Lamp
     sheet_of(0.69, 0.8, &[Air { high: 0.3, low: 0.08, loud: 0.09, beat: 6.0, deep: 0.35 }], &[loose(1.0, crackle), loose(4.5, steps), loose(1.6, cricket)]),
     // Fountain
-    sheet_of(0.56, 0.7, &[Air { high: 0.4, low: 0.08, loud: 0.17, beat: 0.35, deep: 0.4 }], &[loose(0.16, drip), loose(4.0, puff), loose(6.0, laugh), loose(5.0, bird)]),
+    sheet_of(0.56, 0.7, &[Air { high: 0.4, low: 0.08, loud: 0.17, beat: 0.35, deep: 0.4 }], &[loose(0.16, drip), loose(4.0, puff), loose(6.0, giggle), loose(5.0, bird)]),
     // Clock
     sheet_of(0.86, 0.7, &[air(0.05, 0.01, 0.06)], &[even(0.5, tick), Deed { every: 11.0, loose: 0.0, make: chime }, loose(5.0, ratchet), loose(6.0, steps)]),
     // Square

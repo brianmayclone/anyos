@@ -847,7 +847,7 @@ Gemessen am 2026-12-29:
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-**Gebaut** (2026-12-30), 25 Waren, 58 Gebäude, 5 Dekorationen, 30 Forschungen, 8 Inseln:
+**Gebaut** (2027-01-01), 26 Waren, 63 Gebäude, 5 Dekorationen, 36 Forschungen, 8 Inseln:
 
 - Energie: Dampf, Elektrokessel, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
 - Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, Omnibus, eigene Luftschiffe
@@ -870,13 +870,17 @@ Gemessen am 2026-12-29:
     hinüber oder über die Straße (`view/street/farm.rs`). Er biegt erst ein, wenn alle am Rand stehen. Nach jeder Runde,
     abends und ohne Brennstoff fährt er heim. Nur ohne Straße fährt er quer über die Wiese. Der Ertrag hängt davon nicht ab.
   - Nachts tragen manche eine Laterne, die den Boden beleuchtet. Bei Sturm sitzt niemand draußen, und vom Feld gehen alle heim.
-- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten, Version 9 laufende Umbauten von Häusern. `tests/saves.rs` prüft die Versionen 1 bis 8.
+- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten, Version 9 laufende Umbauten von Häusern, Version 10 Jahreszeiten, Fruchtfolge, Wartung, Sternwarte und Zeitung, Version 11 Höhen, Erdarbeiten und Verbindungen. `tests/saves.rs` prüft die Versionen 1 bis 10.
+- Hügel, Baumaschinen und Wasserbau: [anysky-gelaende.md](anysky-gelaende.md).
 - Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
   entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
   und über VirGL2 auf einer RTX 2060 geprüft.
 - Lochkarten mit 80 und 96 Spalten und sechs Stapel Erinnerungskarten (Taste C). Im Script zeigt sie `cards`.
 - LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
+- Forschung als Plan (Taste F, `play/panels/research.rs`): Rohre verbinden jede Karte mit dem, was darauf aufbaut. Messing ist erforscht,
+  Bernstein offen, dunkles Eisen noch verschlossen. Zeigt die Maus auf eine Karte, leuchtet der ganze Weg dorthin. Ziehen und
+  Mausrad bewegen den Plan. Neue Themen brauchen einen Platz in `PLACES`. Im Script legt `known Förder Werkst` fest, was erforscht ist.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
 - Schriftzug auf dem Startbildschirm als Maschine (`view/sign.rs`, Buchstaben aus `view/cast.rs`): Zahnräder, Ziffernröhren, Rauch und ein Luftschiff. Ist das Fenster zu schmal, steht der Name klein im Kasten.
 - Klang und Musik, vom Spiel selbst berechnet (`libanysky/src/sound`).
@@ -887,6 +891,8 @@ Gemessen am 2026-12-29:
   - Ein angeklicktes Gebäude ist von innen zu hören (`sound/spots.rs`, `sheets.rs`, `deeds.rs`), die Musik tritt solange
     zurück. Steht der Betrieb, bleibt nur der leise Raum. Neue Gebäude bekommen ihren Klang in `play/ears.rs`.
     Im Script wählt `choose Tavern` ein Gebäude, `record` nimmt es auf.
+  - Stimmen entstehen in einem nachgebildeten Kehlkopf und Mund (`sound/throat.rs`). `sound/people.rs` lässt feste Gäste
+    abwechselnd reden, murmeln, rufen, summen und lachen. Lachen steckt an, Nebentische sind dumpf zu hören.
 - Flug zwischen den Inseln (`play/voyage.rs`, `view/voyage.rs`): Die Kamera folgt knapp vier Sekunden einem Luftschiff durch
   eine Wolkenbank, zur Orbitalstation und zurück einer Rakete. Ein Klick, Leertaste, Eingabe oder Escape kürzt ab.
   Im Script zeigt ihn `fly Spring`.
@@ -962,6 +968,7 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
   in jedem Fenster etwas zu entscheiden. Satellit und Fernschiff stehen startbereit, zwei Forschungen sind offen. Der Stand liegt als `play/showcase.save` im Spiel
   und entsteht in `tools/anysky-host/src/showcase.rs`. Kommt ein Gebäude dazu, dort eintragen und ihn mit den Schritten
   `showcase` und `save showcase.save` neu erzeugen. `tests/showcase.rs` meldet, was fehlt.
+  Seine Inseln sind flach, nur die Quellinsel hat eine Stufe im Bach, für Stauwerk und Wasserschnecke.
 - **Bewohner ansehen:** `evening` ist die Stadt mit allen Orten für den Feierabend, `dusk` wartet bis zum Abend,
   `rebuild` wertet alle Häuser auf, die es können, `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
   `life` ist die Stadt mit Äckern und Denkmälern, `hour 250` wartet bis zu dieser Tageszeit (in Tausendsteln, 500 ist
@@ -977,6 +984,7 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
 
 Oberflächen, Himmel und Rauch werden beim Start berechnet (`view/skin.rs`), es gibt keine Bilddateien.
 Schatten fallen auf alles, was fest steht; Fahrzeuge und Personen werfen nur einen weichen Fleck.
+An den Flanschen der Dampfrohre zischt ab und zu für ein paar Sekunden Dampf heraus, wenn das Rohr welchen führt. Verloren geht dabei nichts (`view/leaks.rs`).
 Klares Glas wird nach allem anderen gezeichnet, das fernste zuerst (`view/tanks.rs`). Die Tafeln und
 Fenster sind Schilder aus Messing mit Zeigern und Zahnrädern (`view/dress.rs`). Der Glaskessel darin ist einmal
 gemalt, Sud, Blasen und Glühfäden werden in jedem Bild neu dahinter gezeichnet (`view/vessel.rs`). Vorlagen dafür:

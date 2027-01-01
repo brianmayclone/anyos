@@ -7,15 +7,18 @@
 //! A script has one step a line:
 //!   size 1280 800      demo | sky | new [seed] | load file | save file
 //!   visit Spring       look at another isle (after sky)
+//!   isle Spring [seed] this isle before anybody has built there
 //!   fly Spring         the same as a flight, `wait` shows it
 //!   wait 2.5           seconds of the game, drawn at 30 pictures a second
 //!   move x y           press left|right|middle     release left|right|middle
 //!   click x y          drag x y x y                wheel 1
 //!   key r              also tab, escape, space, delete
 //!   look x y turn tilt far                         camera at once
+//!   leak turn tilt far wait until a flange of a steam pipe leaks and look at it
 //!   near Heart turn tilt far high   the same at the first building of this kind
 //!   field x y          mouse over this field       at x y: click this field
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
+//!   known Auftrieb Wind   only these topics are researched, by how their names begin
 //!   study name         sell Gear 10              pass seconds: let time pass without pictures
 //!   noon               let time pass until it is bright and calm
 //!   storm 3            let time pass until a storm of this strength
@@ -49,6 +52,8 @@ mod sound;
 use std::path::Path;
 use std::time::Instant;
 
+use libanysky::rules::earth::Shaping;
+use libanysky::rules::links::Span;
 use libanysky::play::act::{Act, Leave, Tool, Window};
 use libanysky::play::shelf::Shelf;
 use libanysky::play::{Button, Input, Key, Pocket, Session};
@@ -126,7 +131,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
         let num = |i: usize| -> f32 { words.get(i).and_then(|w| w.parse().ok()).unwrap_or_else(|| panic!("line {}: number missing: {line}", n + 1)) };
         let word = |i: usize| -> &str { words.get(i).copied().unwrap_or_else(|| panic!("line {}: word missing: {line}", n + 1)) };
         let over = |s: &mut Stage, x: f32, y: f32| {
-            let at = s.session.cam.screen([x + 0.5, 0.0, y + 0.5]).expect("behind the camera");
+            let at = s.session.cam.screen([x + 0.5, s.session.world.height_at(x + 0.5, y + 0.5), y + 0.5]).expect("behind the camera");
             s.session.input(Input::Move(at[0], at[1]));
         };
         match what {
@@ -136,6 +141,8 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 stage.frame(0.0);
             }
             "demo" => stage.settle(demo::town()),
+            "slope" => stage.settle(demo::slope()),
+            "works" => stage.settle(demo::works()),
             "sky" => stage.settle(demo::sky()),
             "evening" => stage.settle(demo::evening()),
             "life" => stage.settle(demo::life()),
@@ -188,6 +195,11 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let k = w.isle_at(site).expect("nobody lives there");
                 w.visit(k);
             }
+            // An isle as the settlers find it.
+            "isle" => {
+                let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
+                stage.settle(World::wild(site, words.get(2).and_then(|w| w.parse().ok()).unwrap_or(1)));
+            }
             "fly" => {
                 let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
                 let k = stage.session.world.isle_at(site).expect("nobody lives there");
@@ -222,12 +234,31 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "Platform" => Tool::Platform,
                     "Clear" => Tool::Clear,
                     "Rail" => Tool::Rail,
+                    "Level" => Tool::Shape(Shaping::Level),
+                    "Ramp" => Tool::Shape(Shaping::Ramp),
+                    "Raise" => Tool::Shape(Shaping::Raise),
+                    "Lower" => Tool::Shape(Shaping::Lower),
+                    "Canal" => Tool::Canal,
+                    "Lift" => Tool::Span(Span::Lift),
+                    "Viaduct" => Tool::Span(Span::Viaduct),
+                    "Tunnel" => Tool::Span(Span::Tunnel),
                     name => Tool::Build(kinds::ALL.into_iter().find(|k| format!("{k:?}") == name).unwrap_or_else(|| panic!("line {}: no such tool: {name}", n + 1))),
                 };
                 stage.session.tool = None;
                 stage.session.act(Act::Pick(tool));
             }
+            // The button stays down, so that the preview can be seen.
+            "drag" => {
+                over(stage, num(1), num(2));
+                stage.frame(0.0);
+                stage.session.input(Input::Press(Button::Left));
+                over(stage, num(3), num(4));
+                stage.frame(0.0);
+            }
             "study" => stage.session.act(Act::Do(Command::Study(topic(TOPICS.iter().position(|t| t.name.starts_with(word(1))).expect("no such topic") as u8).unwrap()))),
+            "known" => {
+                stage.session.world.known = words[1..].iter().map(|n| 1u64 << TOPICS.iter().position(|t| t.name.starts_with(n)).expect("no such topic")).sum();
+            }
             "sell" => {
                 let good = *goods::ALL.iter().find(|g| format!("{g:?}") == word(1)).expect("no such good");
                 stage.session.world.orders[good as usize] = Order { deal: Deal::Sell, level: num(2) as u16 };
@@ -350,23 +381,35 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "look" => {
                 let c = &mut stage.session.cam;
-                c.goal = ([num(1), 0.0, num(2)], num(3), num(4), num(5));
+                c.goal = ([num(1), stage.session.world.height_at(num(1), num(2)), num(2)], num(3), num(4), num(5));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;
             }
+            // Wait until a flange leaks and look at it: turn, tilt, distance.
+            "leak" => loop {
+                let t = (stage.session.world.now % 3_600_000) as f32 / 1000.0;
+                let leak = libanysky::view::leaks::leaks(&stage.session.world, t).into_iter().find(|l| (1.2..1.5).contains(&l.since) && l.lasts > 2.5);
+                if let Some(l) = leak {
+                    let c = &mut stage.session.cam;
+                    c.goal = (l.at, num(1), num(2), num(3));
+                    (c.at, c.turn, c.tilt, c.far) = c.goal;
+                    break;
+                }
+                stage.session.world.advance(200);
+            },
             // Look at the first building of a kind: turn, tilt, distance, height.
             "near" => {
                 let w = &stage.session.world;
                 let p = w.all().find(|(_, b)| format!("{:?}", b.kind) == word(1)).map(|(_, b)| [b.x as f32 + b.size()[0] as f32 / 2.0, 0.0, b.y as f32 + b.size()[1] as f32 / 2.0]).expect("no such building");
                 let c = &mut stage.session.cam;
-                c.goal = ([p[0], num(5), p[2]], num(2), num(3), num(4));
+                c.goal = ([p[0], stage.session.world.height_at(p[0], p[2]) + num(5), p[2]], num(2), num(3), num(4));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;
             }
             // Look at the first train: turn, tilt, distance.
             "train" => {
                 let w = &stage.session.world;
-                let p = libanysky::view::rail::parts(w.trains.iter().flatten().next().expect("no train"), w.now)[1].at;
+                let p = libanysky::view::rail::parts(w, w.trains.iter().flatten().next().expect("no train"), w.now)[1].at;
                 let c = &mut stage.session.cam;
-                c.goal = ([p[0], 0.2, p[2]], num(1), num(2), num(3));
+                c.goal = ([p[0], p[1] + 0.2, p[2]], num(1), num(2), num(3));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;
             }
             // Look at somebody who does this: turn from the front, tilt, distance, the how manieth. On the roads they Walk, Meet or Gaze.
@@ -412,11 +455,16 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "time" => {
                 let begin = Instant::now();
-                for _ in 0..60 {
+                // More pictures on request: earthworks change the ground only now and then.
+                let count = if words.len() > 1 { num(1) as usize } else { 60 };
+                let mut worst = 0.0f64;
+                for _ in 0..count {
+                    let one = Instant::now();
                     stage.frame(1.0 / 60.0);
                     std::hint::black_box(stage.host.picture());
+                    worst = worst.max(one.elapsed().as_secs_f64() * 1000.0);
                 }
-                println!("{:.2} ms a picture, read back included, on {}", begin.elapsed().as_secs_f64() * 1000.0 / 60.0, stage.host.about());
+                println!("{:.2} ms a picture, read back included, the slowest {worst:.2}, on {}", begin.elapsed().as_secs_f64() * 1000.0 / count as f64, stage.host.about());
             }
             _ => panic!("line {}: unknown step: {line}", n + 1),
         }

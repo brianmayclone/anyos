@@ -7,7 +7,8 @@ use super::act::{Tool, Window, GROUPS};
 use super::session::Session;
 use crate::rules::mood::Lack;
 use crate::rules::world::Building;
-use crate::rules::{goals, Command, Kind};
+use crate::rules::land::high;
+use crate::rules::{goals, Command, Kind, World};
 use crate::view::camera::Camera;
 use crate::view::plates::{GREEN, INK};
 
@@ -38,9 +39,9 @@ fn rank(kind: Kind) -> (usize, usize) {
 pub(super) const SIGN: f32 = 2.6;
 
 /// The middle of a building on the ground.
-pub(super) fn middle(b: &Building) -> [f32; 3] {
+pub(super) fn middle(world: &World, b: &Building) -> [f32; 3] {
     let [w, h] = b.size();
-    [b.x as f32 + w as f32 / 2.0, 0.0, b.y as f32 + h as f32 / 2.0]
+    [b.x as f32 + w as f32 / 2.0, high(world.floor(b)), b.y as f32 + h as f32 / 2.0]
 }
 
 impl Session {
@@ -87,7 +88,7 @@ impl Session {
     /// Close the window and look at this building.
     pub(super) fn go_to(&mut self, n: u16) {
         let Some(b) = self.world.building(n) else { return };
-        self.cam.goal.0 = middle(b);
+        self.cam.goal.0 = middle(&self.world, b);
         self.cam.goal.3 = self.cam.goal.3.min(22.0);
         (self.chosen, self.window, self.tool) = (Some(n), None, None);
     }
@@ -97,7 +98,7 @@ impl Session {
         self.sought = lack;
         let Some(lack) = lack else { return };
         (self.chosen, self.window, self.tool) = (None, None, None);
-        let spots: Vec<_> = self.world.lacking(lack).into_iter().filter_map(|n| self.world.building(n)).map(middle).collect();
+        let spots: Vec<_> = self.world.lacking(lack).into_iter().filter_map(|n| self.world.building(n)).map(|b| middle(&self.world, b)).collect();
         let Some(first) = spots.first() else { return };
         let (lo, hi) = spots.iter().fold((*first, *first), |(lo, hi), p| ([0, 1, 2].map(|i| lo[i].min(p[i])), [0, 1, 2].map(|i| hi[i].max(p[i]))));
         let mut cam = Camera::new();
@@ -108,10 +109,10 @@ impl Session {
         // Back until the signs above all of them lie in there.
         loop {
             cam.at = mid;
-            if let Some(at) = cam.screen(mid).and_then(|[x, y]| cam.ground(x + (w - left - right) / 2.0, y + (h - top - low) / 2.0)) {
-                cam.at = [at[0], 0.0, at[1]];
+            if let Some(at) = cam.screen(mid).and_then(|[x, y]| cam.plane(mid[1], x + (w - left - right) / 2.0, y + (h - top - low) / 2.0)) {
+                cam.at = [at[0], mid[1], at[1]];
             }
-            let fits = spots.iter().all(|p| cam.screen([p[0], SIGN, p[2]]).is_some_and(|[x, y]| x > left && x < right && y > top && y < low));
+            let fits = spots.iter().all(|p| cam.screen([p[0], p[1] + SIGN, p[2]]).is_some_and(|[x, y]| x > left && x < right && y > top && y < low));
             if fits || cam.far > 90.0 {
                 break;
             }

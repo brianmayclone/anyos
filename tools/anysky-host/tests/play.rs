@@ -86,7 +86,7 @@ struct Table {
 impl Table {
     fn new(size: [f32; 2]) -> Table {
         let mut gl = Blind::default();
-        let mut w = World::new(1);
+        let mut w = World::plain(1);
         w.known = (1 << libanysky::rules::research::COUNT) - 1;
         w.crowns = 100_000;
         let s = Session::new(w, &mut gl, &mut Blank, size);
@@ -186,7 +186,7 @@ fn brass_letters_and_icons_share_one_draw_even_after_resizing() {
     let mut painter = Painter::new(&mut gl, letters(1.0));
     let mut cam = Camera::new();
     cam.size = [1280.0, 800.0];
-    let w = World::new(1);
+    let w = World::plain(1);
     let mut icons = Vec::new();
     for scale in [1.0, 2.0] {
         if scale != painter.letters.scale {
@@ -710,7 +710,7 @@ fn a_full_or_damaged_disk_loses_nothing() {
 
 #[test]
 fn the_first_island_moves_in_once() {
-    let mut w = World::new(9);
+    let mut w = World::plain(9);
     w.crowns = 999;
     let d = Drawer(Default::default(), Default::default(), Some(save::write(&mut w)));
     d.0.borrow_mut().time = 60;

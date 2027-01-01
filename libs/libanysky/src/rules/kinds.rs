@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 64;
+pub const COUNT: usize = 69;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -19,6 +19,7 @@ pub enum Kind {
     AviatorStatue, AutomatonStatue,
     Puncher, Reader, SmallReader,
     ElectricBoiler, RepairShop,
+    Digger, Miller, Dredger, Weir, Screw,
 }
 
 /// What a machine does over and over again.
@@ -82,7 +83,7 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(12000, &[(Steel, 1), (Briquette, 1)], &[(Tool, 1)]), steam: 10, workers: 5, upkeep: 4, needs: Some(Topic::Workshops), ..spec("Schmiede", "Schmiedet Werkzeug mit dem Dampfhammer.", [2, 2], 22, 260, &[(Steel, 8), (Gear, 2)]) },
     Spec { recipe: makes(8000, &[(Briquette, 1), (Water, 1)], &[]), workers: 3, upkeep: 3, ..spec("Dampfkessel", "Liefert 100 kW Dampf. Kein Sturm hält ihn auf.", [2, 2], 30, 200, &[(Steel, 10)]) },
     Spec { steam: 100, workers: 2, crew: 1, upkeep: 4, needs: Some(Topic::Turbines), ..spec("Dampfturbine", "Macht aus 100 kW Dampf 60 kW Strom.", [2, 2], 28, 500, &[(Brass, 12), (Gear, 6)]) },
-    Spec { workers: 1, crew: 1, upkeep: 2, needs: Some(Topic::Wind), ..spec("Windrad", "10 bis 60 kW Strom, je nach Wind.", [2, 2], 14, 350, &[(Steel, 10), (Gear, 4)]) },
+    Spec { workers: 1, crew: 1, upkeep: 2, needs: Some(Topic::Wind), ..spec("Windrad", "10 bis 60 kW Strom, je nach Wind. Jede Stufe über dem Tal bringt 5 % mehr.", [2, 2], 14, 350, &[(Steel, 10), (Gear, 4)]) },
     Spec { workers: 1, crew: 1, upkeep: 2, needs: Some(Topic::Solar), ..spec("Solarfeld", "40 kW Strom am Tag, nachts nichts.", [2, 2], 10, 450, &[(Glass, 6), (Brass, 4)]) },
     Spec { recipe: makes(4000, &[], &[(Quartz, 1)]), power: 10, workers: 2, upkeep: 2, needs: Some(Topic::Tubes), ..spec("Staubabscheider", "Zieht mit Hochspannung Quarz aus der Luft.", [2, 2], 14, 300, &[(Steel, 8), (Brass, 4)]) },
     Spec { recipe: makes(8000, &[(Quartz, 2)], &[(Glass, 1)]), steam: 20, workers: 5, upkeep: 4, needs: Some(Topic::Tubes), ..spec("Glashütte", "Bläst Glas aus Quarz.", [2, 2], 24, 350, &[(Steel, 10), (Brass, 4)]) },
@@ -93,7 +94,7 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { workers: 2, upkeep: 2, needs: Some(Topic::Rails), ..spec("Bahnhof", "Sein Kran versorgt alles im Umkreis von 3 Feldern per Zug. Gehört an ein Gleis.", [4, 2], 18, 200, &[(Steel, 10), (Gear, 2)]) },
     Spec { needs: Some(Topic::Storage), upkeep: 1, ..spec("Druckkessel", "Speichert Dampf: 100 kW für 80 Sekunden. An ein Rohr anschließen.", [2, 2], 24, 300, &[(Steel, 12), (Brass, 4)]) },
     Spec { needs: Some(Topic::Storage), upkeep: 1, ..spec("Batterie", "Speichert Strom: 100 kW für eine Minute. Hilft nachts und bei Flaute.", [2, 2], 20, 500, &[(Brass, 12), (Glass, 4)]) },
-    Spec { workers: 1, crew: 1, upkeep: 2, stream: true, needs: Some(Topic::Water), ..spec("Wasserrad", "50 kW Strom, Tag und Nacht. Gehört an den Bach der Quellinsel.", [2, 2], 14, 400, &[(Steel, 10), (Gear, 6)]) },
+    Spec { workers: 1, crew: 1, upkeep: 2, stream: true, needs: Some(Topic::Water), ..spec("Wasserrad", "50 kW Strom, Tag und Nacht. Gehört an einen Bach, an Gefälle bringt es bis zu 125 kW.", [2, 2], 14, 400, &[(Steel, 10), (Gear, 6)]) },
     Spec { recipe: makes(2000, &[], &[(Water, 1)]), workers: 2, upkeep: 1, stream: true, needs: Some(Topic::Water), ..spec("Pumpwerk", "Pumpt Wasser aus dem Bach, schneller als jeder Kondensator.", [2, 2], 12, 150, &[(Steel, 6), (Gear, 2)]) },
     Spec { recipe: makes(3000, &[(Scrap, 1)], &[]), workers: 2, upkeep: 2, needs: Some(Topic::Paving), ..spec("Walzenschuppen", "Die Dampfwalze walzt Schrott in alle Straßen. Dort fahren Karren fast doppelt so schnell.", [2, 2], 20, 250, &[(Steel, 12), (Gear, 4)]) },
     Spec { recipe: makes(15000, &[(Briquette, 1)], &[]), workers: 3, upkeep: 2, needs: Some(Topic::Farming), ..spec("Schlepperhof", "Sein Glühkopfschlepper bestellt bis zu 6 Äcker im Umkreis von 10 Feldern.", [3, 2], 22, 300, &[(Steel, 12), (Gear, 6)]) },
@@ -130,6 +131,11 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { steam: 15, workers: 1, crew: 2, upkeep: 4, needs: Some(Topic::SmallCards), ..spec("Kompaktleser", "Liest kleine Karten mit 96 Spalten, doppelt so schnell.", [2, 2], 16, 900, &[(Brass, 12), (Gear, 10), (Tube, 4)]) },
     Spec { recipe: makes(8000, &[(Water, 1)], &[]), power: 100, workers: 1, crew: 1, upkeep: 3, needs: Some(Topic::Turbines), ..spec("Elektrokessel", "Macht aus 100 kW Strom 80 kW Dampf, leise und ohne Briketts. Für Turbinen allein bleibt er kalt.", [2, 2], 26, 450, &[(Brass, 12), (Gear, 4)]) },
     Spec { workers: 2, upkeep: 3, needs: Some(Topic::Mechanics), ..spec("Reparaturwerkstatt", "Eine Kolonne wartet Maschinen und Leitungen. Braucht eine Straße zum Lager.", [3, 2], 20, 320, &[(Steel, 10), (Gear, 2)]) },
+    Spec { recipe: makes(8000, &[(Briquette, 1)], &[]), workers: 3, upkeep: 3, needs: Some(Topic::Earth), ..spec("Baggerhof", "Sein Dampfbagger formt das Gelände, wie du es mit den Werkzeugen unter Gelände zeichnest.", [3, 2], 24, 300, &[(Steel, 16), (Gear, 6)]) },
+    Spec { recipe: makes(12000, &[(Briquette, 1), (Water, 1)], &[]), steam: 30, workers: 4, crew: 1, upkeep: 6, needs: Some(Topic::Mining), ..spec("Fräsenschuppen", "Die Felsfräse schneidet steile Wände zurück und bohrt Tunnel.", [3, 2], 32, 900, &[(Steel, 24), (Gear, 12), (Tool, 8)]) },
+    Spec { recipe: makes(10000, &[(Briquette, 1)], &[]), workers: 3, upkeep: 3, needs: Some(Topic::Hydraulics), ..spec("Kanalbagger", "Seine Eimerkette gräbt neue Bachbetten, immer bergab.", [3, 2], 24, 400, &[(Steel, 16), (Gear, 8)]) },
+    Spec { workers: 1, upkeep: 1, stream: true, needs: Some(Topic::Hydraulics), ..spec("Stauwerk", "Staut den Bach auf dem ebenen Boden daneben zu einem See auf.", [2, 1], 12, 350, &[(Steel, 14), (Brass, 6)]) },
+    Spec { stream: true, upkeep: 2, needs: Some(Topic::Hydraulics), ..spec("Wasserschnecke", "Speichert Strom als Wasser: Steht sie neben einer Stufe im Bach, füllt sie den See darüber.", [2, 2], 18, 600, &[(Steel, 12), (Brass, 10), (Gear, 6)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -144,6 +150,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::AviatorStatue, Kind::AutomatonStatue,
     Kind::Puncher, Kind::Reader, Kind::SmallReader,
     Kind::ElectricBoiler, Kind::RepairShop,
+    Kind::Digger, Kind::Miller, Kind::Dredger, Kind::Weir, Kind::Screw,
 ];
 
 impl Kind {
@@ -164,11 +171,11 @@ impl Kind {
     /// Whether pipes or cables connect to it.
     pub fn joins(self, power: bool) -> bool {
         let s = self.spec();
-        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::ElectricBoiler | Kind::SteamTank | Kind::Computer) }
+        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion | Kind::Screw) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::ElectricBoiler | Kind::SteamTank | Kind::Computer) }
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

@@ -10,6 +10,7 @@ use libanysky::rules::research::Topic;
 use libanysky::rules::ships::Class;
 use libanysky::rules::sites::Site;
 use libanysky::rules::space::Mission;
+use libanysky::rules::World;
 
 fn plan() -> Vec<bot::Step> {
     use Site::*;
@@ -37,8 +38,8 @@ fn plan() -> Vec<bot::Step> {
 }
 
 /// How long it takes a player who thinks once in ten seconds.
-fn plays(seed: u32) {
-    let mut bot = Bot::new(seed, plan());
+fn plays(name: &str, w: World) {
+    let mut bot = Bot::new(w, plan());
     let done = bot.play(12);
     if std::env::var("LOG").is_ok() {
         bot.log.iter().for_each(|l| println!("{l}"));
@@ -47,7 +48,7 @@ fn plays(seed: u32) {
     for (n, t) in &bot.reached {
         println!("{:>3} h {:02} min  {}", t / 3600, t / 60 % 60, GOALS[*n].title);
     }
-    assert!(done, "world {seed} ends at step {} of {}: {:?}", bot.at, plan().len(), plan()[bot.at]);
+    assert!(done, "{name} ends at step {} of {}: {:?}", bot.at, plan().len(), plan()[bot.at]);
     // The beginning must not drag, and the end must not come too soon.
     assert!(when("Das erste Getriebe") < 30 && when("Mechaniker ausbilden") < 70 && when("Zu neuen Inseln") < 240);
     assert!((300..600).contains(&when("Das Fernschiff")), "{} min", when("Das Fernschiff"));
@@ -55,9 +56,18 @@ fn plays(seed: u32) {
 
 #[test]
 fn from_the_first_drop_to_the_farship() {
-    plays(1);
+    plays("flat world 1", World::plain(1));
 }
 #[test]
 fn the_same_in_another_world() {
-    plays(4);
+    plays("flat world 4", World::plain(4));
+}
+#[test]
+fn over_hills() {
+    plays("world 1", World::new(1));
+}
+#[test]
+fn over_other_hills() {
+    // Not every isle is kind to this player: with few level fields it runs out of money.
+    plays("world 5", World::new(5));
 }

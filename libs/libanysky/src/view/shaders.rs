@@ -22,7 +22,7 @@ macro_rules! skin {
 macro_rules! open {
     ($to:literal, $x:literal, $y:literal) => {
         concat!("    vec4 ", $to, "s = texture2D(uShade, spot + vec2(", $x, ", ", $y, "));
-    float ", $to, " = (", $to, "s.r + ", $to, "s.g * 0.0039216) * 16.0 <= y ? 1.0 : 0.0;
+    float ", $to, " = (", $to, "s.r + ", $to, "s.g * 0.0039216) * 16.0 - 1.6 <= y ? 1.0 : 0.0;
 ")
     };
 }
@@ -44,11 +44,12 @@ attribute vec4 aPaint;
 uniform mat4 uView;
 uniform vec4 uPlace;
 uniform vec2 uTurn;
+uniform float uRise;
 varying vec3 vPos;
 varying vec3 vNormal;
 varying vec4 vPaint;
 void main() {
-    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, aPos.y * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
+    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, (aPos.y + aPos.x * uRise) * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
     vPos = p;
     vNormal = vec3(aNormal.x * uTurn.x - aNormal.z * uTurn.y, aNormal.y, aNormal.x * uTurn.y + aNormal.z * uTurn.x);
     vPaint = aPaint;
@@ -64,13 +65,14 @@ attribute vec4 aSkin;
 uniform mat4 uView;
 uniform vec4 uPlace;
 uniform vec2 uTurn;
+uniform float uRise;
 varying vec3 vPos;
 varying vec3 vNormal;
 varying vec3 vAcross;
 varying vec4 vPaint;
 varying vec3 vSkin;
 void main() {
-    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, aPos.y * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
+    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, (aPos.y + aPos.x * uRise) * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
     vec3 a = abs(aNormal.y) <= 0.99 ? normalize(vec3(aNormal.z, 0.0, 0.0 - aNormal.x)) : vec3(1.0, 0.0, 0.0);
     a = a * cos(aSkin.w) + cross(aNormal, a) * sin(aSkin.w);
     vPos = p;
@@ -105,7 +107,10 @@ uniform sampler2D uShade;
 uniform sampler2D uSkin;
 uniform sampler2D uCloud;
 uniform sampler2D uSigns;
+uniform float uLie;
 void main() {
+    vec4 under = texture2D(uShade, vPos.xz * 0.015625);
+    float above = vPos.y + 1.6 - under.a * 8.0;
     vec3 n = normalize(vNormal);
     vec3 look = vPos - uEye;
     float far = length(look);
@@ -141,10 +146,10 @@ void main() {
     metal = metal * (1.0 - age * 0.8);
     float rough = mix(0.86, 0.24 + 0.30 * s.b, metal) + age * 0.2;
     float walls = 1.0 - abs(flat0.y);
-    base = base * mix(1.0, 0.55 + 0.45 * clamp(vPos.y * 2.2, 0.0, 1.0), walls * (vPos.y >= 0.0 ? 1.0 : 0.0));
+    base = base * mix(1.0, 0.55 + 0.45 * clamp(above * 2.2, 0.0, 1.0), walls * (above >= 0.0 ? 1.0 - uLie : 0.0));
     float wet = uWet * clamp(flat0.y * 1.4, 0.15, 1.0);
     base = base * (1.0 - 0.42 * wet * (1.0 - metal));
-    float pool = wet * clamp((broad - 0.42) * 5.0, 0.0, 1.0) * (flat0.y >= 0.9 ? 1.0 : 0.0) * (vPos.y <= 0.1 ? 1.0 : 0.0);
+    float pool = wet * clamp((broad - 0.42) * 5.0, 0.0, 1.0) * (flat0.y >= 0.9 ? 1.0 : 0.0) * (above <= 0.1 ? 1.0 : 0.0);
     rough = mix(rough, 0.30, wet * 0.65);
     rough = mix(rough, 0.10, max(glass, pool * 0.9));
     n = normalize(mix(n, flat0, max(pool * 0.85, glass)));
@@ -156,8 +161,7 @@ void main() {
     spot = (floor(spot) + 0.5) * 0.00048828;
     float y = lift.y + 0.03;
 ", open!("o0", "0.0", "0.0"), open!("o1", "0.00048828", "0.0"), open!("o2", "0.0", "0.00048828"), open!("o3", "0.00048828", "0.00048828"), "    float lit = mix(mix(o0, o1, part.x), mix(o2, o3, part.x), part.y);
-    float near = texture2D(uShade, vPos.xz * 0.015625).b;
-    near = mix(1.0, near, clamp(1.0 - vPos.y * 1.3, 0.0, 1.0) * (vPos.y >= -0.04 ? 1.0 : 0.0));
+    float near = mix(1.0, under.b, clamp(1.0 - above * 1.3, 0.0, 1.0) * (above >= -0.2 ? 1.0 : 0.0));
 
     float ndl = max(dot(n, uSun), 0.0) * lit * clamp(dot(flat0, uSun) * 6.0 + 0.6, 0.0, 1.0);
     float ndv = max(0.0 - dot(n, look), 0.03);
@@ -208,6 +212,7 @@ varying vec4 vPaint;
 uniform vec3 uEye;
 uniform vec4 uTint;
 uniform float uTime;
+uniform float uLie;
 uniform sampler2D uSigns;
 void main() {
     vec3 n = normalize(vNormal);
@@ -222,9 +227,13 @@ void main() {
     float mark = texture2D(uSigns, vec2(uv.x, uv.y - floor(run * 3.0)) * 0.0625).r;
     float trail = fract(uv.y * 0.07 - run * 0.21 + luck * 7.0);
     trail = trail * trail * trail;
-    float quiet = vPos.y <= 0.12 ? 1.0 - 0.75 * level : 1.0;
+    float quiet = 1.0 - 0.75 * level * uLie;
+    // Lines of the same height run around the hills.
+    float gap = abs(fract(vPos.y * 2.5) - 0.5);
+    float ring = uLie * (1.0 - clamp(gap * 14.0, 0.0, 1.0)) * clamp((1.0 - n.y) * 30.0, 0.0, 1.0) * (vPos.y >= -1.6 ? 1.0 : 0.0);
     vec3 color = uTint.rgb * (0.035 + rim * rim * 0.30) + uTint.rgb * mark * (0.08 + trail * 1.3) * quiet * min(uTint.a, 1.0);
     color = color + vec3(0.7, 1.0, 0.8) * mark * clamp(trail * 14.3 - 13.3, 0.0, 1.0) * quiet * min(uTint.a, 1.0);
+    color = color + vec3(0.05, 0.42, 0.18) * ring;
     gl_FragColor = vec4(color * clamp(1.43 - far * 0.0071, 0.0, 1.0), 1.0);
 }
 ";
@@ -341,21 +350,24 @@ attribute vec4 aPaint;
 uniform mat4 uView;
 uniform vec4 uPlace;
 uniform vec2 uTurn;
+uniform float uRise;
 uniform vec3 uSun;
 uniform vec3 uSunColor;
 uniform vec3 uSky;
 uniform float uNight;
 uniform float uDim;
+uniform float uLie;
+uniform float uFoot;
 varying vec3 vBase;
 varying vec3 vSun;
 varying vec3 vUv;
 void main() {
-    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, aPos.y * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
+    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, (aPos.y + aPos.x * uRise) * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
     vec3 n = vec3(aNormal.x * uTurn.x - aNormal.z * uTurn.y, aNormal.y, aNormal.x * uTurn.y + aNormal.z * uTurn.x);
     float glow = aPaint.a <= 1.0 ? 0.0 : (aPaint.a <= 2.0 ? aPaint.a - 1.0 : (aPaint.a - 2.0) * uNight * uDim);
     vBase = aPaint.rgb * mix(uSky * (0.675 + 0.325 * n.y), vec3(1.25, 1.25, 1.25), glow);
     vSun = aPaint.rgb * uSunColor * (max(dot(n, uSun), 0.0) * (1.0 - glow));
-    vUv = vec3(p.x * 0.015625, p.z * 0.015625, p.y >= -0.04 ? clamp(1.0 - p.y * 1.6, 0.0, 1.0) : 0.0);
+    vUv = vec3(p.x * 0.015625, p.z * 0.015625, max(uLie, uFoot * clamp(1.0 - (p.y - uPlace.y) * 1.6, 0.0, 1.0)));
     gl_Position = uView * vec4(p, 1.0);
 }
 ";
@@ -396,19 +408,21 @@ attribute vec4 aPaint;
 uniform mat4 uView;
 uniform vec4 uPlace;
 uniform vec2 uTurn;
+uniform float uRise;
 uniform vec3 uSun;
 uniform vec3 uSunColor;
 uniform vec3 uSky;
 uniform float uNight;
 uniform float uDim;
 uniform float uLie;
+uniform float uFoot;
 varying vec3 vLighting;
 varying vec2 vTexCoord;
 void main() {
-    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, aPos.y * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
+    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, (aPos.y + aPos.x * uRise) * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
     vec3 n = vec3(aNormal.x * uTurn.x - aNormal.z * uTurn.y, aNormal.y, aNormal.x * uTurn.y + aNormal.z * uTurn.x);
     float glow = aPaint.a <= 1.0 ? 0.0 : (aPaint.a <= 2.0 ? aPaint.a - 1.0 : (aPaint.a - 2.0) * uNight * uDim);
-    float foot = mix(clamp(0.62 + p.y * 0.9, 0.0, 1.0), 1.0, max(uLie, glow));
+    float foot = mix(clamp(0.62 + (p.y - uPlace.y) * 0.9, 0.0, 1.0), 1.0, max(max(uLie, 1.0 - uFoot), glow));
     vec3 light = uSky * (0.675 + 0.325 * n.y) + uSunColor * max(dot(n, uSun), 0.0);
     vLighting = aPaint.rgb * mix(light, vec3(1.25, 1.25, 1.25), glow) * foot;
     vTexCoord = uLie * vec2(clamp(p.x * 0.015625, 0.0, 0.999), clamp(p.z * 0.015625, 0.0, 0.999));

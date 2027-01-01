@@ -10,7 +10,7 @@ use libanysky::rules::{Command, Refused, World};
 /// be built, everything else has to wait.
 #[test]
 fn cold_lifters_can_be_warmed_again() {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     w.known = (1 << TOPICS.len()) - 1;
     for x in 1..SIDE - 1 {
         for y in 1..SIDE - 1 {

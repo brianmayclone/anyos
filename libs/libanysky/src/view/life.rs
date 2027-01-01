@@ -98,13 +98,13 @@ pub fn at(world: &World, hands: &[Hand], n: u16, b: &Building) -> Vec<Somebody> 
                 // A word, a sip, another word.
                 let sip = i == 2 || hash(u32::from(n) ^ floor(t / 9.1 + i as f32 * 0.37) as u32 * 31 + i as u32) % 5 < 2;
                 let deed = if sip { Deed::Drink } else { talk(i == 0, u32::from(n) * 77, t) };
-                put(&mut out, b, p, turn, level, who, Pose { deed, time: t, ..Pose::STILL });
+                put(world, &mut out, b, p, turn, level, who, Pose { deed, time: t, ..Pose::STILL });
             }
         }
         Kind::Makerspace => {
             let t = seconds(world);
-            put(&mut out, b, [-0.55, -0.15], IN, 2, 41, Pose { deed: Deed::Tinker, time: t, ..Pose::STILL });
-            put(&mut out, b, [0.22, 0.76], IN, 1, 12, Pose { deed: Deed::Tinker, time: t, ..Pose::STILL });
+            put(world, &mut out, b, [-0.55, -0.15], IN, 2, 41, Pose { deed: Deed::Tinker, time: t, ..Pose::STILL });
+            put(world, &mut out, b, [0.22, 0.76], IN, 1, 12, Pose { deed: Deed::Tinker, time: t, ..Pose::STILL });
         }
         Kind::Observatory if world.opened(n) => stars(world, n, b, &mut out),
         _ => {}
@@ -117,8 +117,8 @@ fn seconds(world: &World) -> f32 {
 }
 
 /// Put somebody on the plot of a building.
-fn put(out: &mut Vec<Somebody>, b: &Building, p: [f32; 2], turn: f32, level: u8, n: u32, pose: Pose) {
-    let m = mul(&moved(middle(b)), &quarter_matrix(b.turn));
+fn put(world: &World, out: &mut Vec<Somebody>, b: &Building, p: [f32; 2], turn: f32, level: u8, n: u32, pose: Pose) {
+    let m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
     out.push(Somebody { at: point(&m, [p[0], 0.1, p[1]]), turn: turn - f32::from(b.turn) * PI / 2.0, level, n, pose });
 }
 
@@ -167,7 +167,7 @@ fn home(world: &World, n: u16, b: &Building, out: &mut Vec<Somebody>) {
             // Backwards down to the seat, not round about.
             let (p, turn, step) = way.pose(u, OUT, tall);
             let turn = if u > 5.5 && u < rise + 1.5 { OUT } else { turn };
-            put(out, b, p, turn, b.level, n, Pose { deed: if down > 0.0 { Deed::Sit(down) } else { Deed::Free }, step, time: t, age: actors::age(n), lantern: false });
+            put(world, out, b, p, turn, b.level, n, Pose { deed: if down > 0.0 { Deed::Sit(down) } else { Deed::Free }, step, time: t, age: actors::age(n), lantern: false });
         }
     } else if (0.02..0.36).contains(&part) && chance < 0.30 {
         let n = who(0).0;
@@ -177,7 +177,7 @@ fn home(world: &World, n: u16, b: &Building, out: &mut Vec<Somebody>) {
         let (p, turn, step) = way.pose(u, if u < ALL / 2.0 { 0.0 } else { PI }, tall);
         let deed = if u > 2.4 && u < ALL - 2.8 { Deed::Sweep } else { Deed::Free };
         if u < ALL - 0.4 {
-            put(out, b, p, turn, b.level, n, Pose { deed, step, time: t, ..Pose::STILL });
+            put(world, out, b, p, turn, b.level, n, Pose { deed, step, time: t, ..Pose::STILL });
         }
     } else if (0.02..0.62).contains(&part) && chance < 0.55 {
         // Two people who live here have something to say at the door.
@@ -192,7 +192,7 @@ fn home(world: &World, n: u16, b: &Building, out: &mut Vec<Somebody>) {
             }
             let (p, turn, step) = way.pose(u, if k == 0 { PI } else { 0.0 }, tall);
             let deed = if u > 4.3 && u < end - 1.6 { talk(k == 0, h, t) } else { Deed::Free };
-            put(out, b, p, turn, b.level, n, Pose { deed, step, time: t, age: actors::age(n), lantern: false });
+            put(world, out, b, p, turn, b.level, n, Pose { deed, step, time: t, age: actors::age(n), lantern: false });
         }
     }
 }
@@ -208,7 +208,7 @@ fn stars(world: &World, n: u16, b: &Building, out: &mut Vec<Somebody>) {
     if u < 44.5 {
         let (p, turn, step) = way.pose(u, OUT - 0.5, actors::height(who, Age::Grown));
         let deed = if step == 0.0 { Deed::Look } else { Deed::Free };
-        put(out, b, p, turn, 2, who, Pose { deed, step, time: seconds(world), lantern: true, ..Pose::STILL });
+        put(world, out, b, p, turn, 2, who, Pose { deed, step, time: seconds(world), lantern: true, ..Pose::STILL });
     }
 }
 
@@ -217,7 +217,7 @@ fn stars(world: &World, n: u16, b: &Building, out: &mut Vec<Somebody>) {
 /// in `street/hands.rs`.
 fn field(world: &World, hands: &[Hand], n: u16, b: &Building, out: &mut Vec<Somebody>) {
     let t = seconds(world);
-    let m = middle(b);
+    let m = middle(world, b);
     let company = on_field(hands, n).filter(|h| h.n < 2 && h.aside >= 1.0).count() == 2;
     for h in on_field(hands, n) {
         let (i, who, trade, edge) = (h.n, h.look, h.trade, h.edge);
@@ -260,7 +260,7 @@ fn field(world: &World, hands: &[Hand], n: u16, b: &Building, out: &mut Vec<Some
         let part = (world.now % weather::DAY) as f32 / weather::DAY as f32;
         let level = world.building(h.house).map_or(1, |b| b.level);
         // The field is 0.05 high, its edge a little lower.
-        out.push(Somebody { at: [m[0] + p[0], 0.055, m[2] + p[1]], turn, level, n: who, pose: Pose { deed, step, time: t, lantern: part > 0.47 && !deed.busy(), ..Pose::STILL } });
+        out.push(Somebody { at: [m[0] + p[0], m[1] + 0.055, m[2] + p[1]], turn, level, n: who, pose: Pose { deed, step, time: t, lantern: part > 0.47 && !deed.busy(), ..Pose::STILL } });
     }
 }
 
@@ -268,7 +268,7 @@ impl Painter {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn life(&self, world: &World, by: &Looker, s: &mut Shape, below: &mut Sprites, lamps: &mut Vec<V3>, signs: bool) {
         for (n, b) in world.all() {
-            if by.dot(middle(b), REACH).is_none() {
+            if by.dot(middle(world, b), REACH).is_none() {
                 continue;
             }
             for one in at(world, &self.street.hands, n, b) {

@@ -1,50 +1,8 @@
-//! Windows to look things up: research, trade, report and help.
+//! Windows to look things up: trade, report and help.
 
 use super::*;
 
 impl Draw<'_> {
-    pub(super) fn research(&mut self) {
-        let k = self.k;
-        let w = &self.s.world;
-        let labs = w.everyone().filter(|b| b.kind == Kind::Lab).count();
-        let a = self.window(760.0, 424.0, "Forschung", if labs == 0 { "Dafür brauchst du ein Labor." } else { "" });
-        const PAGE: usize = 12;
-        let page = self.pages(a, TOPICS.len().div_ceil(PAGE));
-        let status = match w.studying {
-            Some((t, _, until)) => say!("{}: noch {}", TOPICS[t as usize].name, clock(until.saturating_sub(w.now))),
-            None => say!("{} von {} erforscht. Bis zu 4 Labore forschen gemeinsam.", w.known.count_ones(), TOPICS.len()),
-        };
-        self.text(Font::Text, a.x, a.y + a.h - 22.0 * k, PALE, &status);
-        let (cw, ch) = ((a.w - 20.0 * k) / 3.0, 90.0 * k);
-        for (i, t) in TOPICS.iter().enumerate().skip(page * PAGE).take(PAGE) {
-            let Some(id) = topic(i as u8) else { continue };
-            let i = i % PAGE;
-            let c = Area::new(a.x + (i % 3) as f32 * (cw + 10.0 * k), a.y + (i / 3) as f32 * (ch + 7.0 * k), cw, ch);
-            let known = w.knows(id);
-            let open = t.after.is_none_or(|t| w.knows(t));
-            let busy = w.studying.filter(|s| s.0 == id);
-            let hot = self.hot(c) && open && !known;
-            self.p.button(c, hot, false);
-            if known {
-                self.p.fade(c.inner(4.0 * k), [0.13, 0.22, 0.13, 1.0], [0.09, 0.15, 0.09, 1.0]);
-            }
-            let dim = if open || known { INK } else { [0.48, 0.43, 0.36, 1.0] };
-            let x = c.x + 11.0 * k;
-            self.text(Font::Text, x, c.y + 7.0 * k, if known { GREEN } else if open { GOLD } else { dim }, t.name);
-            self.p.block(self.l, Font::Small, [x, c.y + 26.0 * k], cw - 20.0 * k, dim, t.text);
-            if let Some((_, since, until)) = busy {
-                self.p.bar(Area::new(x, c.y + 68.0 * k, cw - 22.0 * k, 10.0 * k), (w.now - since) as f32 / (until - since).max(1) as f32, [0.45, 0.9, 0.5, 1.0]);
-            } else if known {
-                self.text(Font::Small, x, c.y + 66.0 * k, GREEN, "Erforscht");
-            } else if let Some(after) = t.after.filter(|_| !open) {
-                self.text(Font::Small, x, c.y + 66.0 * k, dim, &say!("Nach: {}", TOPICS[after as usize].name));
-            } else {
-                self.cost(x, c.y + 64.0 * k, t.crowns, t.goods, false);
-            }
-            self.spots.push((c, if open && !known { Act::Do(Command::Study(id)) } else { Act::Nothing }));
-        }
-    }
-
     pub(super) fn trade(&mut self) {
         let k = self.k;
         let w = &self.s.world;
@@ -52,9 +10,9 @@ impl Draw<'_> {
         let hint = if w.site == Site::Orbit { "Kein Händler fliegt so hoch. Die Raketenfähre bringt, was hier fehlt." } else if w.count(Kind::Dock) == 0 { "Ohne Lufthafen kommt niemand." } else { "Alle 3 Minuten legt ein Luftschiff an und nimmt oder bringt bis zu 40 Stück je Ware." };
         self.text(Font::Small, a.x, a.y - 2.0 * k, if w.count(Kind::Dock) == 0 { RED } else { PALE }, hint);
         const PAGE: usize = 13;
-        let page = self.pages(a, goods::COUNT.div_ceil(PAGE));
+        let page = self.pages(a, (goods::COUNT - 1).div_ceil(PAGE));
         let row = 28.0 * k;
-        for (i, good) in goods::ALL.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
+        for (i, good) in goods::ALL.into_iter().filter(|g| *g != Good::Spoil).skip(page * PAGE).take(PAGE).enumerate() {
             let y = a.y + 20.0 * k + i as f32 * row;
             let o = w.orders[good as usize];
             self.p.icon(good_icon(good), Area::new(a.x, y, 22.0 * k, 22.0 * k), 1.0);
@@ -128,7 +86,7 @@ impl Draw<'_> {
             ("Z", "Bewohner, ihre Wünsche und Erfindungen"),
             ("L und B", "LOTSE und das Logbuch"),
             ("C", "Lochkarten und alte Erinnerungen"),
-            ("1 bis 7", "Gruppen der Werkzeuge"),
+            ("1 bis 8", "Gruppen der Werkzeuge"),
             ("Leertaste", "Zeit anhalten"),
             ("Escape", "zurück, zuletzt ins Menü"),
         ];

@@ -12,10 +12,10 @@ impl Draw<'_> {
         for n in w.repair_list() {
             let [x, z] = w.repair_position(n);
             let at = if let Some(b) = w.building(n) {
-                let [x, _, z] = middle(b);
-                [x, SIGN, z]
+                let [x, y, z] = middle(w, b);
+                [x, y + SIGN, z]
             } else {
-                [x as f32 + 0.5, 0.9, z as f32 + 0.5]
+                [x as f32 + 0.5, w.height_at(x as f32 + 0.5, z as f32 + 0.5) + 0.9, z as f32 + 0.5]
             };
             let Some([x, y]) = self.s.cam.screen(at) else { continue };
             let r = 10.0 * k;

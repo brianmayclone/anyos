@@ -55,12 +55,12 @@ impl Painter {
             let Some((k, leaves)) = near(world, ship, GLIDE) else { continue };
             let side = dock.around().find(|([x, y], _)| world.field(*x, *y).ground == Ground::Sky).map_or(0, |a| a.1);
             let [ox, oy] = World::neighbour(0, 0, side).map(|v| v as f32);
-            let m = middle(dock);
+            let m = middle(world, dock);
             let away = 5.4 + 2.5 * (row / 3) as f32 + k * 10.0;
             let edge = [-oy, ox];
             // Leaves ahead, comes from behind.
             let far = (row % 3) as f32 * 4.6 - 1.0 + k * k * 80.0 * if leaves { 1.0 } else { -1.0 };
-            let p = [m[0] + ox * away + edge[0] * far, 0.35 + k * k * 16.0 + 0.07 * sin(t * 0.8 + n as f32), m[2] + oy * away + edge[1] * far];
+            let p = [m[0] + ox * away + edge[0] * far, m[1] + 0.35 + k * k * 16.0 + 0.07 * sin(t * 0.8 + n as f32), m[2] + oy * away + edge[1] * far];
             self.airship(by, s, smoke, crafts, face, t, signs, light, p, atan2(-edge[1], edge[0]), ship::look(ship));
             if ship.class == Class::Crane && by.dot(p, REACH).is_some() {
                 let turn = atan2(-edge[1], edge[0]);
@@ -112,23 +112,23 @@ impl Painter {
     #[allow(clippy::too_many_arguments)]
     fn drones(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals]: [&mut Sprites; 2], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
         for (n, tower) in world.all().filter(|(_, b)| b.kind == Kind::Drones) {
-            let home = middle(tower);
+            let home = middle(world, tower);
             for (c, d) in tower.carts.iter().enumerate() {
                 let a = c as f32 * PI / 2.0 + PI / 4.0;
-                let rest = [home[0] + cos(a) * 0.5, 1.98, home[2] + sin(a) * 0.5];
+                let rest = [home[0] + cos(a) * 0.5, home[1] + 1.98, home[2] + sin(a) * 0.5];
                 if d.other >= ISLE && d.trip != Trip::Idle {
                     self.leaps(world, by, s, crafts, d, rest, t + c as f32);
                     continue;
                 }
-                let goal = world.building(d.other).filter(|_| d.trip != Trip::Idle).map(middle);
+                let goal = world.building(d.other).filter(|_| d.trip != Trip::Idle).map(|b| middle(world, b));
                 let (p, turn) = match goal {
                     Some(goal) => {
                         let whole = (d.until - d.since).saturating_sub(LOADING).max(1) as f32;
                         let k = (((world.now - d.since) as f32 - LOADING as f32).max(0.0) / whole).min(1.0);
                         let out = d.trip == Trip::Out;
                         let k = smooth(0.0, 1.0, if out { k } else { 1.0 - k });
-                        let mut p = mix3(rest, [goal[0], 1.5, goal[2]], k);
-                        p[1] += 1.6 * sin(k * PI) + 0.05 * sin(t * 3.0 + c as f32);
+                        let mut p = mix3(rest, [goal[0], goal[1] + 1.5, goal[2]], k);
+                        p[1] += (1.6 + 0.5 * (goal[1] - home[1]).abs()) * sin(k * PI) + 0.05 * sin(t * 3.0 + c as f32);
                         let d = scale(sub(goal, home), if out { 1.0 } else { -1.0 });
                         (p, atan2(-d[2], d[0]))
                     }
@@ -188,8 +188,8 @@ impl Painter {
             return;
         }
         for (i, (_, pad)) in world.all().filter(|(_, b)| b.kind == Kind::Pad).enumerate() {
-            let m = middle(pad);
-            let base = [m[0], 0.42, m[2]];
+            let m = middle(world, pad);
+            let base = [m[0], m[1] + 0.42, m[2]];
             // One mission after the other leaves from the first tower.
             let gone = [Mission::Satellite, Mission::Station, Mission::Asteroid].into_iter().filter_map(started).fold(f32::MAX, f32::min);
             if i == 0 && gone < RISE {

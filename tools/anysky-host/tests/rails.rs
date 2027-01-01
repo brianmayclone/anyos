@@ -10,7 +10,7 @@ use libanysky::rules::{save, Command, Refused, World};
 const MINUTE: u64 = 60_000;
 
 fn rich() -> World {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     for (i, f) in w.fields.iter_mut().enumerate() {
         let [x, y] = place(i);
         if (1..SIDE - 1).contains(&x) && (1..SIDE - 1).contains(&y) {

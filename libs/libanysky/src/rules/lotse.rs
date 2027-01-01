@@ -259,7 +259,7 @@ impl World {
             return None;
         }
         let room = self.room();
-        goods::ALL.into_iter().find_map(|good| {
+        goods::ALL.into_iter().filter(|g| *g != Good::Spoil).find_map(|good| {
             let (n, o) = (self.stock[good as usize], self.orders[good as usize]);
             let need = NEEDS.iter().position(|k| k.0 == good).map_or(0, |k| self.kept[k]);
             let wanted = if n * 10 > room * 9 { Deal::Sell } else if n < need { Deal::Buy } else { return None };

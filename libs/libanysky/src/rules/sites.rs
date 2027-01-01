@@ -7,15 +7,18 @@ use alloc::vec::Vec;
 use core::mem::swap;
 
 use super::cards::Deck;
+use super::earth::Dig;
 use super::energy::Net;
 use super::goods::Good::{self, *};
 use super::goods;
 use super::island::{self, index, place, Field, Ground, Top, SIDE};
 use super::kinds::Kind;
+use super::links::Link;
 use super::lotse::Rule;
 use super::people::NEED;
 use super::pleas::{Feast, Plea};
 use super::rails::{Line, Train};
+use super::relief;
 use super::research::Topic;
 use super::time::Event;
 use super::trade::Order;
@@ -47,7 +50,7 @@ pub struct Place {
     pub goods: &'static [(Good, u16)],
     pub needs: Option<Topic>,
     /// How large it is, in fields from its middle.
-    size: f32,
+    pub(super) size: f32,
 }
 
 const fn site(name: &'static str, text: &'static str, at: [i32; 2], crowns: i64, goods: &'static [(Good, u16)], needs: Topic, size: f32) -> Place {
@@ -88,7 +91,7 @@ impl Site {
         }
     }
 
-    /// The ground before anybody has built here.
+    /// The flat ground this place had in old games.
     pub fn ground(self, seed: u32) -> Vec<Field> {
         if self == Site::Home {
             return island::home(seed);
@@ -109,7 +112,7 @@ impl Site {
                 } else {
                     Ground::Sky
                 };
-                Field { ground, ..Field::default() }
+                Field { ground, level: super::land::BASE, ..Field::default() }
             })
             .collect();
         let m = SIDE / 2;
@@ -118,6 +121,7 @@ impl Site {
             for x in m + 5..m + 18 {
                 let f = &mut fields[index(x, y)];
                 f.ground = if x >= m + 11 { Ground::Sky } else if f.ground == Ground::Sky { Ground::Deck } else { f.ground };
+                f.level = super::land::BASE;
             }
         }
         if self == Site::Spring {
@@ -141,6 +145,9 @@ pub struct Isle {
     pub maintenance: super::maintenance::Maintenance,
     pub site: Site,
     pub fields: Vec<Field>,
+    pub land: Vec<u8>,
+    pub digs: Vec<Dig>,
+    pub links: Vec<Link>,
     pub buildings: Vec<Option<Building>>,
     pub stock: [i32; goods::COUNT],
     pub orders: [Order; goods::COUNT],
@@ -164,6 +171,9 @@ impl World {
         let Some(i) = self.isles.get_mut(k as usize) else { return };
         swap(&mut self.site, &mut i.site);
         swap(&mut self.fields, &mut i.fields);
+        swap(&mut self.land, &mut i.land);
+        swap(&mut self.digs, &mut i.digs);
+        swap(&mut self.links, &mut i.links);
         swap(&mut self.buildings, &mut i.buildings);
         swap(&mut self.stock, &mut i.stock);
         swap(&mut self.orders, &mut i.orders);
@@ -277,6 +287,16 @@ impl World {
         Ok(())
     }
 
+    /// A world in which settlers live there already, for pictures and tests.
+    pub fn wild(site: Site, seed: u32) -> World {
+        let mut w = World::new(seed);
+        if site != Site::Home {
+            w.settle(site);
+            w.visit(1);
+        }
+        w
+    }
+
     /// The settlers have landed.
     pub(super) fn settle(&mut self, site: Site) {
         self.settling[site as usize] = None;
@@ -284,7 +304,8 @@ impl World {
             return;
         }
         let here = self.here;
-        self.isles.push(Isle { site, fields: site.ground(self.seed), hands: [250; 4], ..Isle::default() });
+        let (fields, land) = if self.plain { (site.ground(self.seed), super::land::flat()) } else { relief::isle(site, self.seed) };
+        self.isles.push(Isle { site, fields, land, hands: [250; 4], ..Isle::default() });
         self.enter(self.isles.len() as u8 - 1);
         for (good, n) in [(Steel, 60), (Water, 30), (Food, 30), (Briquette, 20), (Brass, 20), (Gear, 8)] {
             self.stock[good as usize] = n;
@@ -292,8 +313,9 @@ impl World {
         let m = SIDE / 2;
         self.found(Kind::Heart, m - 1, m - 1, 0);
         self.found(Kind::Depot, m - 1, m + 3, 0);
-        self.found(Kind::Dock, m + 8, m + 1, 0);
-        for x in m - 5..m + 8 {
+        let quay = if self.plain || site == Site::Orbit { relief::OLD_QUAY } else { relief::QUAY };
+        self.found(Kind::Dock, m + quay - 3, m + 1, 0);
+        for x in m - 5..m + quay - 3 {
             let f = &mut self.fields[index(x, m + 2)];
             if f.building == 0 && f.ground != Ground::Sky {
                 f.top = Top::Road;

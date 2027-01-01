@@ -1,7 +1,9 @@
 //! Looks down on the island from any side.
 
 use crate::math::*;
-use crate::rules::island::SIDE;
+use crate::rules::island::{Ground, SIDE};
+use crate::rules::land::{high, TOP};
+use crate::rules::World;
 
 pub struct Camera {
     pub at: V3,
@@ -32,6 +34,12 @@ impl Camera {
         self.turn = mix(self.turn, g.1, k);
         self.tilt = mix(self.tilt, g.2, k);
         self.far = mix(self.far, g.3, k);
+    }
+    /// Follow the ground, softly over steps and walls.
+    pub fn follow(&mut self, world: &World) {
+        let [x, _, z] = self.goal.0;
+        let around = [[0.0, 0.0], [1.5, 0.0], [-1.5, 0.0], [0.0, 1.5], [0.0, -1.5]];
+        self.goal.0[1] = around.iter().map(|d| world.height_at(x + d[0], z + d[1])).sum::<f32>() / 5.0;
     }
     /// Along the ground, as seen on the screen.
     pub fn slide(&mut self, right: f32, back: f32) {
@@ -66,14 +74,40 @@ impl Camera {
         let t = sin(FOV / 2.0) / cos(FOV / 2.0);
         add(f, add(scale(s, x * t * self.size[0] / self.size[1]), scale(u, y * t)))
     }
-    /// The place on the ground below a pixel.
+    /// The place on the isle below a pixel: where the look first meets the
+    /// ground, or else the sky as high as the valley.
+    pub fn below(&self, world: &World, px: f32, py: f32) -> Option<[f32; 2]> {
+        let end = self.ground(px, py)?;
+        let ray = self.ray(px / self.size[0] * 2.0 - 1.0, 1.0 - py / self.size[1] * 2.0);
+        let eye = self.eye();
+        let flat = sqrt(ray[0] * ray[0] + ray[2] * ray[2]);
+        let (top, low) = (high(TOP) + 0.1, high(0));
+        let (first, last) = (((eye[1] - top) / -ray[1]).max(0.0), (eye[1] - low) / -ray[1]);
+        // Small steps, so that no ridge is missed.
+        let step = 0.05 / flat.max(0.2);
+        let mut k = first;
+        while k <= last {
+            let p = [eye[0] + ray[0] * k, eye[1] + ray[1] * k, eye[2] + ray[2] * k];
+            let (x, y) = (floor(p[0]) as i32, floor(p[2]) as i32);
+            if world.field(x, y).ground != Ground::Sky && p[1] <= world.height_at(p[0], p[2]) {
+                return Some([p[0], p[2]]);
+            }
+            k += step;
+        }
+        Some(end)
+    }
+    /// The place below a pixel if all were as flat as the valley.
     pub fn ground(&self, px: f32, py: f32) -> Option<[f32; 2]> {
+        self.plane(0.0, px, py)
+    }
+    /// The same for a plane at another height.
+    pub fn plane(&self, high: f32, px: f32, py: f32) -> Option<[f32; 2]> {
         let ray = self.ray(px / self.size[0] * 2.0 - 1.0, 1.0 - py / self.size[1] * 2.0);
         let eye = self.eye();
         if ray[1] > -0.01 {
             return None;
         }
-        let k = -eye[1] / ray[1];
+        let k = (high - eye[1]) / ray[1];
         Some([eye[0] + ray[0] * k, eye[2] + ray[2] * k])
     }
     /// Pixel of a place in the world, if it is in front.

@@ -33,8 +33,8 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::Depot => Spot::Depot,
         Kind::Dock => Spot::Dock,
         Kind::House => Spot::Home,
-        Kind::Condenser | Kind::Pump => Spot::Water,
-        Kind::WaterWheel => Spot::Wheel,
+        Kind::Condenser | Kind::Pump | Kind::Weir => Spot::Water,
+        Kind::WaterWheel | Kind::Screw => Spot::Wheel,
         Kind::Tank | Kind::Pharmacy | Kind::FuelShop => Spot::Bubbles,
         Kind::Kitchen => Spot::Kitchen,
         Kind::Bakery => Spot::Bakery,
@@ -53,7 +53,7 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::SynthHall => Spot::Synths,
         Kind::Lab => Spot::Lab,
         Kind::Station => Spot::Station,
-        Kind::Paver | Kind::TractorYard | Kind::BusYard => Spot::Engine,
+        Kind::Paver | Kind::TractorYard | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger => Spot::Engine,
         Kind::Acre => Spot::Field,
         Kind::Greenhouse => Spot::Garden,
         Kind::Drones => Spot::Drones,
@@ -101,7 +101,7 @@ impl Session {
             Note::Studied(_) | Note::Stack(_) | Note::Idea | Note::Flown(_) | Note::Sighted(_) => Effect::Study,
             Note::Traded(_) | Note::Found(..) => Effect::Coin,
             Note::Storm(_) => Effect::Storm,
-            Note::Settled(_) | Note::Launched(_) => Effect::Horn,
+            Note::Settled(_) | Note::Launched(_) | Note::Dug => Effect::Horn,
             Note::Wish(_) | Note::Project(_) | Note::Plea(..) => Effect::Wish,
             Note::Calm => return,
             Note::Broke => Effect::Refuse,
@@ -153,13 +153,13 @@ impl Session {
                 s.steam += 0.4 * n;
             }
         }
-        if w.site == Site::Spring {
+        if w.site != Site::Orbit {
             let water = w.fields.iter().enumerate().filter(|(_, f)| f.ground == Ground::Water);
             s.stream += water.map(|(i, _)| { let [x, y] = place(i); near(x as f32, y as f32) * 0.12 }).sum::<f32>();
         }
         let mut pace = 0.0;
         for t in w.trains.iter().flatten().filter(|t| !t.stands && t.until > t.since) {
-            let part = crate::view::rail::parts(t, w.now);
+            let part = crate::view::rail::parts(w, t, w.now);
             let Some(p) = part.first() else { continue };
             let n = near(p.at[0], p.at[2]) * 2.0;
             if n > s.train {

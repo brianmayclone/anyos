@@ -14,7 +14,8 @@ use super::shade::{Area, Shade, Stand};
 use super::shape::{Detail, Shape, FLOATS};
 use super::{buildings, skin};
 use crate::math::*;
-use crate::rules::island::{Ground, Top, SIDE};
+use crate::rules::island::{index, Ground, Top, SIDE};
+use crate::rules::land::{high, TOP};
 use crate::rules::{Kind, World};
 
 /// How large a pixel is at least, for each grade.
@@ -22,7 +23,7 @@ const GRADES: [f32; 4] = [0.0, 0.012, 0.026, 0.055];
 /// The one that throws shadows, whose picture is no sharper.
 const CASTS: usize = 2;
 /// So many are built for one picture if there is another one to show.
-const HASTE: u32 = 2;
+const HASTE: u32 = 1;
 
 pub(super) struct Mesh {
     pub id: u32,
@@ -73,6 +74,8 @@ impl Model {
     fn get(&mut self, gl: &mut dyn Gl, grade: usize, haste: &mut u32, build: impl FnOnce(usize) -> Shape) -> &Mesh {
         let fresh = |g: &Option<(Mesh, u32)>| g.as_ref().is_some_and(|g| g.1 == self.state);
         let other = [grade, grade + 1, grade.wrapping_sub(1), grade + 2, grade.wrapping_sub(2), 3, 0].into_iter().find(|i| *i < 4 && fresh(&self.grades[*i]));
+        // Rather the old one for a moment than a picture that comes late.
+        let other = other.or_else(|| self.grades.iter().position(|g| *haste == 0 && g.is_some()));
         let show = match other {
             Some(i) if i == grade || *haste == 0 => i,
             _ => {
@@ -94,7 +97,7 @@ struct Tile {
 }
 
 /// Ground and lines lie where they are built.
-const HERE: Stand = Stand { at: [0.0; 2], turn: [1.0, 0.0] };
+const HERE: Stand = Stand { at: [0.0; 3], turn: [1.0, 0.0] };
 
 /// Where the shadow of a new shape differs from that of the old one. Both are
 /// built field by field, so most of them begins and ends in the same way.
@@ -111,7 +114,7 @@ fn differs(shade: &Shade, old: &[f32], new: &[f32]) -> Option<Area> {
 #[derive(Clone, Copy, PartialEq)]
 struct Stood {
     key: Key,
-    at: [i32; 2],
+    at: V3,
     turn: u8,
     reach: Area,
     below: Area,
@@ -131,6 +134,7 @@ pub(super) struct Models {
     land: Option<Land>,
     seen: (u32, u32),
     haste: u32,
+    renewed: bool,
     simple: bool,
 }
 
@@ -164,7 +168,7 @@ fn grade(dot: f32) -> usize {
 
 impl Models {
     pub fn new(simple: bool) -> Models {
-        Models { kinds: BTreeMap::new(), crafts: BTreeMap::new(), tiles: Vec::new(), keel: None, casts: BTreeMap::new(), stood: Vec::new(), shade: None, land: None, seen: (u32::MAX, u32::MAX), haste: 0, simple }
+        Models { kinds: BTreeMap::new(), crafts: BTreeMap::new(), tiles: Vec::new(), keel: None, casts: BTreeMap::new(), stood: Vec::new(), shade: None, land: None, seen: (u32::MAX, u32::MAX), haste: 0, renewed: false, simple }
     }
     fn detail(simple: bool, grade: usize) -> Detail {
         Detail { fine: !simple, dot: GRADES[grade] }
@@ -172,7 +176,8 @@ impl Models {
 
     /// A new picture begins.
     pub fn begin(&mut self) {
-        self.haste = HASTE;
+        // Nothing of the last isle may be seen on this one.
+        self.haste = if core::mem::take(&mut self.renewed) { u32::MAX } else { HASTE };
     }
     pub fn kind(&mut self, gl: &mut dyn Gl, key: Key, dot: f32) -> &Mesh {
         let simple = self.simple;
@@ -189,7 +194,7 @@ impl Models {
         for (i, t) in self.tiles.iter_mut().enumerate() {
             let at = [i as i32 % (SIDE / TILE), i as i32 / (SIDE / TILE)];
             let (x, z) = (at[0] as f32 * tile, at[1] as f32 * tile);
-            let Some(dot) = by.dot_box([x - 0.5, -land.deepest, z - 0.5], [x + tile + 0.5, 1.4, z + tile + 0.5]) else { continue };
+            let Some(dot) = by.dot_box([x - 0.5, -land.deepest - 1.6, z - 0.5], [x + tile + 0.5, high(TOP) + 1.4, z + tile + 0.5]) else { continue };
             for (model, lines) in [(&mut t.land, false), (&mut t.lines, true)] {
                 let mesh = model.get(gl, grade(dot), &mut self.haste, |g| {
                     let how = Models::detail(simple, g);
@@ -216,10 +221,12 @@ impl Models {
         // Ground and shadows need the most work, roads change neither.
         let mut rock = 17u32;
         for f in &world.fields {
-            rock = hash(rock ^ u32::from(matches!(f.ground, Ground::Rock | Ground::Water)));
+            rock = hash(rock ^ u32::from(matches!(f.ground, Ground::Rock | Ground::Water) || f.posts));
         }
         rock ^= world.site as u32;
-        if self.land.is_none() || self.seen.1 != rock {
+        let renewed = self.land.is_none() || self.seen.1 != rock;
+        if renewed {
+            self.renewed = true;
             self.land = Some(Land::new(world));
             let old = self.keel.take().map(|k| k.id);
             self.keel = Some(load(gl, old, ground::keel(world.site, Models::detail(simple, 1))));
@@ -229,6 +236,7 @@ impl Models {
         let mut changed = if self.shade.is_none() { Some(Shade::new(simple, SUN)) } else { None }.map(|s| self.shade.insert(s).whole());
         let shade = self.shade.as_mut()?;
         let more = |a: Option<Area>, b: Option<Area>| a.into_iter().chain(b).reduce(Area::with);
+        changed = more(changed, shade.lay(world));
         for i in 0..(SIDE / TILE) * (SIDE / TILE) {
             let at = [i % (SIDE / TILE), i / (SIDE / TILE)];
             if self.tiles.len() <= i as usize {
@@ -241,14 +249,18 @@ impl Models {
             for y in at[1] * TILE - 1..=(at[1] + 1) * TILE {
                 for x in at[0] * TILE - 1..=(at[0] + 1) * TILE {
                     let f = world.field(x, y);
-                    below = hash(below ^ f.ground as u32);
+                    let lies = u32::from_le_bytes(world.corners(x, y)) ^ u32::from_le_bytes(world.soil(x, y)).rotate_left(3);
+                    below = hash(hash(below ^ f.ground as u32) ^ lies);
+                    above = hash(above ^ lies);
+                    let links = world.links.iter().filter(|l| l.covers(index(x, y)) || l.ends().contains(&[x, y])).fold(0u32, |h, l| hash(h ^ (l.span as u32 + 1) << 28 ^ u32::from(l.from) << 13 ^ u32::from(l.to)));
+                    above = hash(above ^ links);
                     let inside = x >= at[0] * TILE && y >= at[1] * TILE && x < (at[0] + 1) * TILE && y < (at[1] + 1) * TILE;
                     if inside {
-                        let free = f.top == Top::Free && f.above == 0 && f.building == 0;
+                        let free = f.top == Top::Free && f.above == 0 && f.building == 0 && !world.overbuilt(x, y);
                         below = hash(below ^ u32::from(free));
                     }
                     let top = match f.top { Top::Free => 0, Top::Road => 1, Top::Rail => 2, Top::Crossing => 3, Top::Belt(n) => 4 + u32::from(n), Top::Splitter(n) => 8 + u32::from(n) };
-                    let kind = f.building.checked_sub(1).and_then(|n| world.building(n)).map_or(0, |b| b.kind as u32 + 1 + u32::from(b.level) * 64 + u32::from(b.turn) * 512);
+                    let kind = f.building.checked_sub(1).and_then(|n| world.building(n)).map_or(0, |b| b.kind as u32 + 1 + u32::from(b.level) * 128 + u32::from(b.turn) * 1024);
                     above = hash(above ^ (top | kind << 4 | u32::from(f.above) << 16 | (f.ground as u32) << 24 | u32::from(f.paved) << 28));
                 }
             }
@@ -272,15 +284,15 @@ impl Models {
         for (n, stood) in self.stood.iter_mut().enumerate() {
             let old = *stood;
             let b = world.building(n as u16);
-            if b.map(|b| ((b.kind, b.level, look_of(b)), [b.x, b.y], b.turn)) == old.map(|o| (o.key, o.at, o.turn)) {
+            if b.map(|b| ((b.kind, b.level, look_of(b)), middle(world, b), b.turn)) == old.map(|o| (o.key, o.at, o.turn)) {
                 continue;
             }
             *stood = b.map(|b| {
                 let key = (b.kind, b.level, look_of(b));
                 let model = self.casts.entry(key).or_insert_with(|| buildings::model(key.0, key.1, key.2, Detail { fine: true, ..casts }));
                 let below = shade.below([b.x, b.y], b.size());
-                let reach = shade.reach(&model.v, standing(b.turn, middle(b))).map_or(below, |r| r.with(below));
-                Stood { key, at: [b.x, b.y], turn: b.turn, reach, below }
+                let reach = shade.reach(&model.v, standing(b.turn, middle(world, b))).map_or(below, |r| r.with(below));
+                Stood { key, at: middle(world, b), turn: b.turn, reach, below }
             });
             changed = more(changed, more(old.map(|o| o.reach), stood.map(|o| o.reach)));
         }
@@ -291,7 +303,7 @@ impl Models {
         }
         for (b, stood) in self.stood.iter().enumerate().filter_map(|(n, s)| Some((world.building(n as u16)?, s.filter(|s| s.reach.meets(part))?))) {
             if let Some(model) = self.casts.get(&stood.key) {
-                shade.cast(&model.v, standing(b.turn, middle(b)), part);
+                shade.cast(&model.v, standing(b.turn, middle(world, b)), part);
             }
             shade.stand(stood.below, part);
         }
@@ -300,7 +312,7 @@ impl Models {
 }
 
 fn standing(turn: u8, m: V3) -> Stand {
-    Stand { at: [m[0], m[2]], turn: quarter(turn) }
+    Stand { at: m, turn: quarter(turn) }
 }
 
 /// The page of surfaces.

@@ -12,7 +12,7 @@ const MINUTE: u64 = 60_000;
 
 /// Rock from edge to edge with one road, everything known and paid.
 fn town() -> World {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     w.fields.iter_mut().enumerate().for_each(|(i, f)| {
         let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
         if (1..SIDE - 1).contains(&x) && (1..SIDE - 1).contains(&y) {

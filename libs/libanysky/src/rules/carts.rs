@@ -1,13 +1,16 @@
 //! Steam carts bring goods between the depot and what lies along the roads.
 
-use alloc::collections::VecDeque;
+use alloc::collections::BinaryHeap;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 
 use super::people::NEEDS;
 use super::goods::Good;
 use super::island::{index, inside, place};
 use super::kinds::{holds, wants, Kind};
+use super::land::Lie;
+use super::links::between;
 use super::relay::ISLE;
 use super::research::Topic;
 use super::space::Mission;
@@ -91,7 +94,15 @@ impl World {
         if drones {
             return u64::from(far) * GLIDE * if self.storm > 0 { 2 } else { 1 };
         }
-        let time: u64 = way.iter().map(|[x, y]| if self.field(*x, *y).paved { PAVED } else { PACE }).sum();
+        // The way back takes as long as the way there, so a ramp costs half more both ways.
+        let slow = |x: i32, y: i32| if matches!(self.lie(x, y), Lie::Ramp(_)) { 3 } else { 2 };
+        let on = if self.links.is_empty() { Vec::new() } else { self.on_links(way) };
+        let link = |i: usize| on.get(i).copied().flatten();
+        let time: u64 = way.iter().enumerate().map(|(i, p)| match (link(i), *p) {
+            // Getting on and off counts once.
+            (Some(l), _) => l.span.pace().0 + (if i > 0 && link(i - 1) == Some(l) { 0 } else { l.span.pace().1 }),
+            (None, [x, y]) => (if self.field(x, y).paved { PAVED } else { PACE }) * slow(x, y) / 2,
+        }).sum();
         if self.invented(super::ideas::CARTS) { time * 95 / 100 } else { time }
     }
 
@@ -105,21 +116,36 @@ impl World {
             }
             let Some(depot) = self.building(n).filter(|b| b.kind == Kind::Depot) else { continue };
             let mut from: Vec<Option<(u16, usize)>> = vec![None; self.fields.len()];
-            let mut open = VecDeque::new();
+            // The nearest first, among equals the one that was seen first.
+            let (mut open, mut seen) = (BinaryHeap::new(), 0u32);
             let mut reach: Vec<(u16, u16, Vec<[i32; 2]>)> = Vec::new();
-            for ([x, y], _) in depot.around() {
+            for ([x, y], side) in depot.around() {
                 let i = index(x, y);
+                if !self.touches(x, y, side + 2) {
+                    continue;
+                }
                 let f = &self.fields[i];
                 if f.top.road() {
                     from[i] = Some((1, i));
-                    open.push_back(i);
+                    seen += 1;
+                    open.push(Reverse((1, seen, i)));
                 } else if f.building > 0 && !reach.iter().any(|r| r.0 == f.building - 1) {
                     reach.push((f.building - 1, 1, vec![[x, y]]));
                 }
             }
-            while let Some(i) = open.pop_front() {
-                let far = from[i].map_or(0, |f| f.0);
+            while let Some(Reverse((far, _, i))) = open.pop() {
+                if from[i].is_some_and(|f| f.0 < far) {
+                    continue;
+                }
                 let [x, y] = place(i);
+                for (k, more) in self.bridges(i) {
+                    let far = far + more;
+                    if far <= FAR && self.fields[k].top.road() && from[k].is_none_or(|f| f.0 > far) {
+                        from[k] = Some((far, i));
+                        seen += 1;
+                        open.push(Reverse((far, seen, k)));
+                    }
+                }
                 for side in 0..4 {
                     let [nx, ny] = World::neighbour(x, y, side);
                     if !inside(nx, ny) {
@@ -127,18 +153,24 @@ impl World {
                     }
                     let k = index(nx, ny);
                     let f = &self.fields[k];
+                    if !(if f.building > 0 { self.touches(x, y, side) } else { self.joins(x, y, side) }) {
+                        continue;
+                    }
                     if f.building > 0 && f.building - 1 != n && !reach.iter().any(|r| r.0 == f.building - 1) {
                         let mut way = vec![[x, y]];
                         let mut at = i;
                         while let Some((_, back)) = from[at].filter(|f| f.1 != at) {
+                            // Over a link all that lies between.
+                            way.extend(between(place(at), place(back)).map_or(Vec::new(), |b| b.0));
                             way.push(place(back));
                             at = back;
                         }
                         way.reverse();
                         reach.push((f.building - 1, far + 1, way));
-                    } else if f.top.road() && from[k].is_none() && far < FAR {
+                    } else if f.top.road() && from[k].is_none_or(|f| f.0 > far + 1) && far < FAR {
                         from[k] = Some((far + 1, i));
-                        open.push_back(k);
+                        seen += 1;
+                        open.push(Reverse((far + 1, seen, k)));
                     }
                 }
             }

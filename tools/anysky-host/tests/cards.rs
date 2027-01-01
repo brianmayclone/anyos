@@ -14,7 +14,7 @@ const M: i32 = SIDE / 2;
 
 /// An isle with steam, people of all levels, the three machines and a gear shop.
 fn town() -> World {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     w.fields.iter_mut().for_each(|f| if f.ground == Ground::Sky { f.ground = Ground::Rock });
     w.known = (1 << TOPICS.len()) - 1;
     w.anywhere = true;

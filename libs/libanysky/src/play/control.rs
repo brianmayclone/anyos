@@ -16,6 +16,7 @@ impl Session {
         self.heard(act);
         match act {
             Act::Nothing => {}
+            Act::Slide => self.slides = true,
             Act::Crop(building, action) => { self.run(Command::Crop { building, action }); }
             Act::Repair(building, action) => { self.run(Command::Repair { building, action }); }
             Act::Group(n) => self.group = if self.group == Some(n) { None } else { Some(n) },
@@ -291,6 +292,7 @@ impl Session {
                 let new = (0..crate::rules::memory::COUNT).find(|n| self.world.stack_found(*n) && !self.world.remembers(*n));
                 self.take_stack(new.unwrap_or(self.stack));
             }
+            Window::Research => self.show_research(),
             Window::Isles => self.place = self.world.site,
             Window::Ships if self.ship.is_none_or(|n| self.world.ship(n).is_none()) => {
                 self.ship = (0..self.world.ships.len() as u16).find(|n| self.world.ship(*n).is_some());

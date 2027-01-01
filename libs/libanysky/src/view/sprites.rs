@@ -29,7 +29,7 @@ impl Sprites {
     /// The soft shadow below something small, turned like it.
     pub fn below(&mut self, p: V3, turn: f32, size: [f32; 2], dark: f32) {
         let (c, s) = (cos(turn), sin(turn));
-        self.card(([c, 0.0, -s], [-s, 0.0, -c]), [p[0], 0.03, p[2]], size, DOT, [0.0, 0.01, 0.01, dark]);
+        self.card(([c, 0.0, -s], [-s, 0.0, -c]), [p[0], p[1] + 0.02, p[2]], size, DOT, [0.0, 0.01, 0.01, dark]);
     }
     /// The same below somebody, on whatever they stand.
     pub fn shadow(&mut self, p: V3, size: f32) {

@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use super::bench::Plan;
 use super::cards::Deck;
 use super::carts::Cart;
+use super::earth::Dig;
 use super::energy::Net;
 use super::goods::{self, Good};
 use super::island::{self, Field, Ground, AROUND};
@@ -12,6 +13,7 @@ use super::kinds::{holds, wants, Kind};
 use super::rails::{Line, Train};
 use super::research::Topic;
 use super::time::{Calendar, Event};
+use super::links::Link;
 use super::lotse::{Lotse, Rule};
 use super::people::NEED;
 use super::pleas::{Feast, Plea};
@@ -65,6 +67,10 @@ pub struct Building {
     /// What the crane of a station reaches, the fields of a tractor and the
     /// tractor of a field. Not saved.
     pub near: Vec<u16>,
+    /// Steps the stream falls beside a water wheel, for this wheel alone. Not saved.
+    pub fall: u8,
+    /// Fields of the lake a screw fills. Not saved.
+    pub pool: u16,
     /// When the last trader came, only at docks.
     pub visit: Option<u64>,
     /// Kilojoules in a store.
@@ -79,7 +85,7 @@ impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
             kind, plan: None, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1, raise: None,
-            people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None, charge: 0, paused: 0, relay: None,
+            people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), fall: 0, pool: 0, visit: None, charge: 0, paused: 0, relay: None,
         }
     }
     pub fn size(&self) -> [i32; 2] {
@@ -111,7 +117,7 @@ impl Building {
     pub fn runs(&self) -> bool {
         match self.kind {
             Kind::Heart | Kind::Depot | Kind::Dock | Kind::House | Kind::Lab | Kind::Station | Kind::Radiator => true,
-            Kind::SteamTank | Kind::Battery => self.charge > 0,
+            Kind::SteamTank | Kind::Battery | Kind::Screw => self.charge > 0,
             _ if self.kind.spec().recipe.is_some() => self.work.is_some_and(|w| w.rate > 0),
             _ => self.rate > 0,
         }
@@ -139,6 +145,8 @@ pub enum Note {
     Project(bool),
     /// People somewhere ask for something, number in `WISHES`.
     Plea(Site, u8),
+    /// All earthworks are done.
+    Dug,
     /// The makerspaces have an idea.
     Idea,
 }
@@ -155,8 +163,13 @@ pub struct World {
     pub crowns: i64,
     pub stock: [i32; goods::COUNT],
     pub fields: Vec<Field>,
+    /// Heights of the corners between the fields.
+    pub land: Vec<u8>,
+    /// What the excavators still have to do, and ways that do not follow the ground.
+    pub digs: Vec<Dig>,
+    pub links: Vec<Link>,
     pub buildings: Vec<Option<Building>>,
-    pub known: u32,
+    pub known: u64,
     pub studying: Option<(Topic, u64, u64)>,
     pub orders: [Order; goods::COUNT],
     /// All that was ever made, for reports and goals.
@@ -204,17 +217,27 @@ pub struct World {
     /// How the story ended, 0 while it goes on.
     pub ending: u8,
     /// The isle the player looks at while time passes on the others too.
-    looks: u8,
+    pub(super) looks: u8,
+    /// For tests: flat isles as they were in old games.
+    pub plain: bool,
     /// For tests: build without regard to weight and edge.
     pub anywhere: bool,
 }
 
 impl World {
     pub fn new(seed: u32) -> World {
+        let (fields, land) = super::relief::isle(Site::Home, seed);
+        World::on(seed, fields, land, false)
+    }
+    /// A world whose isles are small and flat, for tests with fixed places.
+    pub fn plain(seed: u32) -> World {
+        World::on(seed, island::home(seed), super::land::flat(), true)
+    }
+    fn on(seed: u32, fields: Vec<Field>, land: Vec<u8>, plain: bool) -> World {
         let mut w = World {
             season_origin: 0, farming: Default::default(), maintenance: Default::default(),
             observatory: Default::default(), paper: Default::default(),
-            seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields: island::home(seed), buildings: Vec::new(), known: 0,
+            seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields, land, digs: Vec::new(), links: Vec::new(), plain, buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
             site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], plea: None, feast: None, rules: Vec::new(), decks: Default::default(), memories: 0, ships: Vec::new(), settling: [None; sites::COUNT],
@@ -308,6 +331,7 @@ impl World {
             self.buildings.push(None);
         }
         let b = Building::new(kind, x, y, turn);
+        self.level_floor(&b);
         for [x, y] in b.fields() {
             self.fields[island::index(x, y)].building = n as u16 + 1;
         }
@@ -316,6 +340,7 @@ impl World {
         match kind {
             Kind::House => self.at(self.now + 3000, Event::House(n)),
             Kind::Dock => self.at(self.now + 30_000, Event::Trader(n)),
+            Kind::Weir => self.dam(n),
             _ => {}
         }
         n
@@ -342,6 +367,8 @@ impl World {
         self.find_ways();
         self.find_lines();
         self.find_nets();
+        self.share_falls();
+        self.share_lakes();
         self.maintenance_lines();
         self.count_hands();
         self.share_energy();
@@ -416,6 +443,7 @@ impl World {
             self.storm = storm;
         }
         self.fill_stores();
+        self.wake_diggers();
         if self.all().any(|(_, b)| matches!(b.kind, Kind::SynthHall | Kind::BusYard)) {
             self.count_hands();
         }
@@ -515,6 +543,9 @@ impl World {
         }
         if kind == Kind::Makerspace {
             self.spark(n);
+        }
+        if kind.digs() {
+            self.dig(kind);
         }
         if refresh { self.share_energy(); }
         self.push_out(n);

@@ -8,9 +8,11 @@ pub mod panels;
 pub mod parcel;
 pub mod plants;
 pub mod session;
+mod sketch;
 pub mod settings;
 pub mod shelf;
 mod showcase;
+mod study;
 mod title;
 mod voyage;
 

@@ -6,6 +6,7 @@ use libanysky::rules::bench::Design;
 use libanysky::rules::cards::{Card, Sign, What};
 use libanysky::rules::goods::{Good, ALL};
 use libanysky::rules::island::{index, place, Ground, Top, CABLE, PIPE, SIDE};
+use libanysky::rules::land::{self, Lie, BASE};
 use libanysky::rules::lotse::{Mode, Rule};
 use libanysky::rules::people::beds;
 use libanysky::rules::pleas::{Feast, Plea, FEAST};
@@ -71,8 +72,32 @@ fn widen(w: &mut World, r: f32) {
         let f = &mut w.fields[i];
         if f.ground == Ground::Sky {
             f.ground = if orbit { Ground::Deck } else if first.is_some_and(|y0| y < y0) && source.contains(&x) { Ground::Water } else { Ground::Rock };
+            f.level = BASE;
         }
     }
+}
+
+/// The first row of fields below the step of an isle with a stream.
+const STEP: i32 = 24;
+
+/// The north lies one step higher, so that the stream falls.
+fn step(w: &mut World) {
+    for y in 0..=STEP {
+        for x in 0..land::ROW {
+            w.land[land::corner(x, y)] = BASE + 1;
+        }
+    }
+    w.fields.iter_mut().take((STEP * SIDE) as usize).for_each(|f| f.level = BASE + 1);
+}
+/// A screw beside the step, and a weir in the north whose lake it fills.
+fn waterworks(w: &mut World) {
+    let spots = || (2..SIDE - 2).flat_map(|y| (2..SIDE - 2).map(move |x| (x, y)));
+    let both = |w: &World, b: &Building| [BASE, BASE + 1].iter().all(|l| b.around().any(|([x, y], _)| { let f = w.field(x, y); f.ground == Ground::Water && f.level == *l }));
+    let wired = |w: &World, b: &Building| b.around().any(|([x, y], _)| w.field(x, y).above & CABLE != 0);
+    let screw = spots().map(|(x, y)| Building::new(Screw, x, y, 0)).find(|b| fits(w, b) && both(w, b) && wired(w, b)).expect("no room for a screw");
+    must(w, Command::Build { kind: Screw, x: screw.x, y: screw.y, turn: 0 });
+    let weir = spots().map(|(x, y)| Building::new(Weir, x, y, 0)).filter(|b| b.y < STEP && fits(w, b)).max_by_key(|b| w.basin(b).len()).expect("no room for a weir");
+    must(w, Command::Build { kind: Weir, x: weir.x, y: weir.y, turn: 0 });
 }
 
 /// Road, pipe and cable from field to field, over whatever track is there.
@@ -102,7 +127,7 @@ fn fits(w: &World, b: &Building) -> bool {
     }
     let free = b.fields().all(|[x, y]| {
         let f = w.field(x, y);
-        f.building == 0 && f.top == Top::Free && f.above == 0 && !matches!(f.ground, Ground::Sky | Ground::Water) && (b.kind != Acre || f.ground == Ground::Rock)
+        f.building == 0 && f.top == Top::Free && f.above == 0 && !matches!(f.ground, Ground::Sky | Ground::Water) && (b.kind != Acre || f.ground == Ground::Rock && w.lie(x, y) == Lie::Flat)
     });
     let beside = |ground| b.around().any(|([x, y], _)| w.field(x, y).ground == ground);
     free && (!b.kind.spec().edge || beside(Ground::Sky)) && (!b.kind.spec().stream || beside(Ground::Water))
@@ -295,17 +320,23 @@ fn colony(w: &mut World, site: Site) {
     if site == Site::Wreck {
         railway(w, 46, [18, 42], false);
     }
+    if site == Site::Spring {
+        step(w);
+    }
     grid(w, &[22, 28, 34, 40, 46], &[22, 38]);
+    if site == Site::Spring {
+        waterworks(w);
+    }
     let p = Plan { split: 27 };
     p.put(w, &[(Depot, 1), (Dock, 1)]);
     let special: &[(Kind, usize)] = match site {
-        Site::Spring => &[(WaterWheel, 4), (Pump, 2), (TractorYard, 1), (Acre, 4), (Bakery, 2), (Drones, 2), (Lab, 1), (Computer, 2)],
+        Site::Spring => &[(WaterWheel, 4), (Dredger, 1), (Pump, 2), (TractorYard, 1), (Acre, 4), (Bakery, 2), (Drones, 2), (Lab, 1), (Computer, 2)],
         Site::Glass => &[(DustTrap, 3), (GlassWorks, 3), (TubeShop, 1), (Foundry, 1), (Computer, 2)],
-        Site::Storm => &[(Catcher, 3), (Sorter, 1), (Foundry, 1), (Battery, 2), (SteamTank, 2), (Drones, 1)],
+        Site::Storm => &[(Catcher, 3), (Miller, 1), (Sorter, 1), (Foundry, 1), (Battery, 2), (SteamTank, 2), (Drones, 1)],
         Site::Growth => &[(Greenhouse, 2), (Pharmacy, 1), (Tank, 3), (Weaver, 2)],
         Site::Archive => &[(Salvage, 1), (Computer, 4), (Smith, 1), (RepairShop, 1)],
         Site::Launch => &[(Pad, 1), (HullShop, 2), (FuelShop, 2), (SuitShop, 1), (Computer, 1), (SynthHall, 1)],
-        _ => &[(Catcher, 2), (Sorter, 3), (Foundry, 1), (GearShop, 1)],
+        _ => &[(Catcher, 2), (Digger, 1), (Sorter, 3), (Foundry, 1), (GearShop, 1)],
     };
     p.put(w, special);
     p.put(w, &LEISURE);
@@ -414,7 +445,7 @@ fn trade(w: &mut World) {
 }
 
 pub fn world() -> World {
-    let mut w = World::new(7);
+    let mut w = World::plain(7);
     w.known = (1 << TOPICS.len()) - 1;
     // Weight is looked at when everything stands and the lifters are warm.
     w.anywhere = true;
