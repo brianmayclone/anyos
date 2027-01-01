@@ -72,6 +72,50 @@ kernel void chosen(device uint *out [[buffer(0)]], constant uint *extra [[buffer
 }
 )";
 static int bad, all; static void check(bool y, const char *what) { all++; if (!y) { bad++; printf("FAIL %s\n", what); } }
+// metal --attribute: the location belongs to the link between the two stages.
+static void attribute(id<Metal> d) {
+  NSString *source = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Tile { float4 point [[position]]; float2 uv [[attribute(0)]]; };
+vertex Tile tile(uint i [[vertex_id]]) {
+  Tile t;
+  t.point = float4(i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1);
+  t.uv = float2(i & 1 ? 1 : 0, i & 2 ? 0 : 1);
+  return t;
+}
+fragment float4 paint(Tile t [[stage_in]]) {
+  return float4(t.uv.x > .5f ? 1 : 0, t.uv.y > .5f ? 1 : 0, 0, 1);
+}
+)";
+  NSError *error = nil;
+  id<Metal> library = [d newLibraryWithSource:source options:nil error:&error];
+  check(library != nil, "attribute library");
+  if (!library) { if (error) puts(error.localizedDescription.UTF8String); return; }
+  MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
+  p.vertexFunction = [library newFunctionWithName:@"tile"];
+  p.fragmentFunction = [library newFunctionWithName:@"paint"];
+  ((MTLRenderPipelineColorAttachmentDescriptor *)p.colorAttachments[0]).pixelFormat = 70;
+  id state = [d newRenderPipelineStateWithDescriptor:p error:&error];
+  check(state != nil, "attribute pipeline");
+  if (!state) { if (error) puts(error.localizedDescription.UTF8String); return; }
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:16 height:16 mipmapped:NO];
+  desc.usage = 5;
+  id<Metal> texture = [d newTextureWithDescriptor:desc], queue = [d newCommandQueue];
+  check(texture && queue, "attribute resources");
+  if (!texture || !queue) return;
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  MTLRenderPassAttachmentDescriptor *a = pass.colorAttachments[0];
+  a.texture = texture; a.loadAction = 2; a.storeAction = 1; a.clearColor = (Clear){0, 0, 1, 1};
+  id<Metal> c = [queue commandBuffer], x = [c renderCommandEncoderWithDescriptor:pass];
+  [x setRenderPipelineState:state]; [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding];
+  [c commit]; [c waitUntilCompleted];
+  check([c status] == 4 && ![c error], "attribute completion");
+  uint32_t pixels[16][16] = {0};
+  [texture getBytes:pixels bytesPerRow:sizeof pixels[0] fromRegion:(Box){0, 0, 0, {16, 16, 1}} mipmapLevel:0];
+  check(pixels[3][3] == 0xff000000 && pixels[3][12] == 0xff0000ff, "attribute upper row");
+  check(pixels[12][3] == 0xff00ff00 && pixels[12][12] == 0xff00ffff, "attribute lower row");
+}
 // What programs for films use: numbers of 16 bits, numbers taken apart, the names of simd.h, sums of all threads.
 static NSString *const films = @R"(
 #include <metal_stdlib>
@@ -401,6 +445,11 @@ static void many_at_once(id<Metal> d) {
 int main(int argc, char **argv) {
   @autoreleasepool {
     id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); 
+    if (argc == 2 && [@(argv[1]) isEqual:@"--attribute"]) {
+      attribute(d);
+      printf("%d checks, %d failures\n", all, bad);
+      return bad != 0;
+    }
 #ifdef __aarch64__
     check([d supportsFamily:1001], "family");
 #else

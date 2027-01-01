@@ -39,6 +39,13 @@ struct List {
   void type(StringRef t, StringRef name) { word("air.arg_type_name"); word(t); word("air.arg_name"); word(name); }
   MDNode *done() { return MDNode::get(c, all); }
 };
+// Some shaders share an annotated structure between vertex output and
+// fragment input. Only vertex input reads an attribute from a buffer.
+// Between stages the same field links by name, like an unannotated field.
+bool varying(const Piece &p, bool allowAttribute) {
+  return p.what.empty() || p.what == "user" || (allowAttribute && p.what == "attribute");
+}
+
 /// The name by which a fragment function finds what a vertex function gave.
 std::string link(const Piece &p) { return p.what == "user" && !p.words.empty() ? "user(" + p.words[0] + ")" : "generated(" + p.name + ")"; }
 
@@ -64,7 +71,7 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
     case Form::Sampler: t = fixed; l.word("air.sampler"); l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.type("sampler", x.name); break;
     default:
       if (e.stage == "vertex" && x.what == "attribute") { l.word("air.vertex_input"); l.word("air.location_index"); l.number(first(x)); l.number(1); }
-      else if (e.stage == "fragment" && (x.what.empty() || x.what == "user")) { l.word("air.fragment_input"); l.word(link(x)); ways(l, x); }
+      else if (e.stage == "fragment" && varying(x, true)) { l.word("air.fragment_input"); l.word(link(x)); ways(l, x); }
       else if (x.what.empty()) { error = "nothing says where " + x.name + " comes from"; return; }
       else if (e.stage == "fragment" && x.what == "color") { l.word("air.render_target"); l.number(first(x)); l.number(0); }
       else l.word("air." + x.what);
@@ -78,7 +85,7 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
     if (x.absent) continue;
     List l{c}; gives.push_back(type(c, x));
     if (x.what == "color") { l.word("air.render_target"); l.number(first(x)); unsigned second = 0; for (const std::string &a : x.also) if (StringRef(a).starts_with("index")) StringRef(a).substr(5).getAsInteger(10, second); l.number(second); }
-    else if (x.what.empty() || x.what == "user") { l.word("air.vertex_output"); l.word(link(x)); }
+    else if (varying(x, e.stage == "vertex")) { l.word("air.vertex_output"); l.word(link(x)); }
     else l.word("air." + x.what);
     l.type(x.type, x.name); outputs.push_back(l.done());
   }
