@@ -101,6 +101,9 @@ they differ, it writes a copy, reads it back and exchanges both names by writing
 one sector. The former loader stays as `/boot/EFI/BOOT/bootx64.bak`. If the power
 fails at any point, one of the two complete loaders is in place.
 
+The firmware does not start the backup by itself. If a computer does not start
+with the new loader, upgrade it from the installation medium.
+
 ### Kernel
 
 The kernel is published last. A recognized anyOS EFI partition keeps
