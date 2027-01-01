@@ -324,9 +324,12 @@ pub fn add_image(from: usize, size: usize) {
     IMAGES.write().unwrap().push((from as u64, (from + size) as u64));
 }
 
-/// Code in this range is new.
+/// Code in this range is new. All threads have the same translations, so one of
+/// them is enough: this one if it runs code of the program, as it may go on there.
 pub fn discard(address: usize, length: usize) {
-    for &thread in THREADS.lock().unwrap().iter() {
+    let threads = THREADS.lock().unwrap();
+    let own = CURRENT.get() as usize;
+    if let Some(&thread) = threads.iter().find(|t| **t == own).or(threads.first()) {
         unsafe { a64_discard((*(thread as *const Thread)).cpu, address as u64, length) };
     }
 }
