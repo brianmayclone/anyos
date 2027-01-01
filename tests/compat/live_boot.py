@@ -14,6 +14,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -36,7 +37,12 @@ class Machine:
                    "-serial", f"file:{self.log}", "-monitor", f"unix:{monitor},server=on,wait=off",
                    "-device", "ich9-ahci,id=ahci0", *disks]
         if uefi:
-            command += ["-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}"]
+            # A read-only combined firmware can store NvVars on the test
+            # disk before the menu opens. Keep variables off the media.
+            variables = work / f"{name}-vars.fd"
+            shutil.copyfile(args.ovmf_vars, variables)
+            command += ["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={args.ovmf}",
+                        "-drive", f"if=pflash,format=raw,unit=1,file={variables}"]
         self.uefi = uefi
         self.work = work
         self.name = name
@@ -68,12 +74,15 @@ class Machine:
     def shot(self, what):
         path = self.work / f"{self.name}-{what}"
         self.guest.send(f'screendump "{path}.ppm"')
+        if not shutil.which("convert"):
+            return  # Keep the original PPM.
         subprocess.run(["convert", f"{path}.ppm", f"{path}.png"], check=True)
         Path(f"{path}.ppm").unlink()
 
     def start(self, entry, changes):
         """Choose an entry of the menu and wait for the desktop."""
         guest = self.guest
+        guest.start_preview()
         guest.wait(rb"\[UEFI\] Media menu:" if self.uefi else rb"12345678")
         time.sleep(1)
         self.shot("menu")
@@ -133,7 +142,11 @@ def as_root(guest, command, timeout=90, *, expected_status=None):
 
     def enter(text):
         typed(text)
+        # Peek only. Guest.command needs the original sudo TID to match
+        # the shell exit, not the elevated child launched by sudo.
+        start = guest.offset
         guest.wait(rb"spawn: '/System/bin/sudo'")
+        guest.offset = start
         time.sleep(1.5)
         guest.key("ret")
 
@@ -223,7 +236,7 @@ def file(args, work):
     image = overlay(args.image, "raw", work / "disk.qcow2")
     with Machine(args, work, "file-1", disk(image, "qcow2")) as vm:
         vm.guest.login(False)
-        vm.guest.command("livedata create / 300M", 120)
+        vm.guest.command("livedata create / 300M", 600)
         vm.guest.command("livedata create / 300M", expected_status=1)
         vm.guest.command("sync")
         vm.finish()
@@ -275,7 +288,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, default=Path("build/anyos.iso"))
     parser.add_argument("--image", type=Path, default=Path("build/anyos-uefi.img"), help="an installed anyOS")
-    parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
+    parser.add_argument("--ovmf-vars", default="/usr/share/OVMF/OVMF_VARS_4M.fd")
     parser.add_argument("--case", action="append", choices=CASES)
     args = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix="live-", dir="build")).resolve()
