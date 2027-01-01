@@ -266,8 +266,18 @@ Vier Stichproben der Finder-Kopie stimmten bytegenau und gehörten UID 1000.
 Auch die in Notepad gespeicherte Adresse enthielt alle 38 Zeichen.
 Der LXE-Installationsprozess endete mit Status 0. Die Probe auf
 `5647ae911dbe` verwendete ein frisch eingerichtetes Konto und simulierte
-Tasten. Die ursprüngliche GIMP-Kopie nach unvollständiger Einrichtung
-und der Vergleich mit einer physischen Tastatur bleiben offen.
+Tasten.
+
+Mit [`--gimp DMG`](../tests/compat/firefox_gimp.py) öffnete Finder das
+Originalabbild von GIMP 3.2.8 für ARM64. Während Firefox ESR die 38
+simulierten Tasteneingaben erhielt, meldete exFAT Schreibvorgänge für
+438 verschiedene Dateien im GIMP-Paket und 659 temporäre Dateien von
+Inkscape. Nach dem Abschalten stimmten alle 38 Bytes der in Notepad
+gespeicherten Adresse. Der Test prüft die zeitliche Überschneidung.
+Ob der Store die Installation abschloss, blieb ungeprüft. Der Lauf
+verwendete dieselbe Basis mit einem frisch eingerichteten Konto.
+Die Wiederholung nach unvollständiger Einrichtung und der Vergleich
+mit einer physischen Tastatur bleiben offen.
 
 Beim parallelen Schreiben dauerte es vom Start des Activity Monitor bis
 zum ersten Fenster rund 31 Sekunden. Im Gast wurden 4,3 von 5,9 GiB RAM

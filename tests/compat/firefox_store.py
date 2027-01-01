@@ -9,7 +9,7 @@ UNPACK = rb"Unpacking inkscape \("
 SETUP = rb"Setting up inkscape "
 
 
-def launch(guest, mouse):
+def launch(guest, mouse, *, open_terminal=True):
     """Use the English Store on the stock 1024x768 desktop with Linux first."""
     def click(x, y):
         mouse((x, y), "left-down", "left-up")
@@ -38,12 +38,22 @@ def launch(guest, mouse):
     guest.screenshot("store-request")
     click(620, 505)
     guest.wait(rb"LXE-PROGRESS fetch ", 180)
-    guest.open_terminal()
+    if open_terminal:
+        guest.open_terminal()
     return tid
 
 
 def exit_pattern(tid):
     return rb"lxe exit: tid=" + re.escape(tid) + rb" parent=\d+ code=(-?\d+) "
+
+
+def package_writes(window):
+    files = set(re.findall(
+        rb"\[exfat-commit\] path=(/System/var/lxe/rootfs/usr/[^\r\n\[]+?\.lxe-tmp) "
+        rb"size=[1-9]\d* entry_dirty=true durable=true\r?\n", window))
+    files = {path for path in files if re.search(rb"/(?:inkscape[./-]|org\.inkscape\.Inkscape[.-])", path)}
+    check(files, "no Inkscape package writes while typing")
+    return len(files)
 
 
 def verify(log, start, end, tid):
@@ -55,12 +65,8 @@ def verify(log, start, end, tid):
     check(len(unpack) == len(setup) == len(exits) == 1, "ambiguous Inkscape installation")
     check(setup[0].end() <= exits[0].start() and exits[0][1] == b"0", "Inkscape setup failed")
     common = log[max(start, unpack[0].end()):min(end, setup[0].start())]
-    files = set(re.findall(
-        rb"\[exfat-commit\] path=(/System/var/lxe/rootfs/usr/[^\r\n\[]+?\.lxe-tmp) "
-        rb"size=[1-9]\d* entry_dirty=true durable=true\r?\n", common))
-    files = {path for path in files if re.search(rb"/(?:inkscape[./-]|org\.inkscape\.Inkscape[.-])", path)}
-    check(files, "no Inkscape package writes while typing")
+    count = package_writes(common)
     check(re.search(rb"\[exfat-commit\] path=/users/brian/received/payload/[0-3]/(?:[0-2]\d|3[01])/"
                     rb"(?:[0-2]\d|3[01])\.bin size=131072 entry_dirty=true durable=true\r?\n",
                     common, re.I), "no Finder writes during the common interval")
-    return len(files)
+    return count

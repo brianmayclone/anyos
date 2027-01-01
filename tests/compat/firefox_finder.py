@@ -5,6 +5,7 @@ import re
 import time
 
 import firefox_store
+import firefox_gimp
 from guest_files import metadata, read
 from run import check
 
@@ -55,9 +56,14 @@ def paste(guest, mouse, store):
     time.sleep(.3)
 
 
-def exercise(guest, mouse, keyboard, address, result, store=False):
-    tid = firefox_store.launch(guest, mouse) if store else None
-    paste(guest, mouse, store)
+def exercise(guest, mouse, keyboard, address, result, store=False, gimp=False):
+    if gimp:
+        firefox_gimp.prepare(guest, mouse)
+        tid = firefox_store.launch(guest, mouse, open_terminal=False)
+        firefox_gimp.begin(guest, mouse, firefox_store.UNPACK)
+    else:
+        tid = firefox_store.launch(guest, mouse) if store else None
+        paste(guest, mouse, store)
     guest.key("ctrl-l")
     time.sleep(.3)
     guest.key("backspace")
@@ -73,9 +79,12 @@ def exercise(guest, mouse, keyboard, address, result, store=False):
     time.sleep(.5)
     guest.key("ctrl-c")
     time.sleep(1)
-    guest.wait(re.compile(re.escape((DEST + "/" + PATHS[-1]).encode()) +
+    if gimp:
+        guest.wait(firefox_gimp.SAVED, 400)
+    else:
+        guest.wait(re.compile(re.escape((DEST + "/" + PATHS[-1]).encode()) +
                           rb" size=131072 entry_dirty=true durable=true", re.I), 180)
-    if tid:
+    if tid and not gimp:
         # Either job can finish first. Finder's final marker may already
         # have advanced the serial cursor past the installer exit.
         finished = firefox_store.exit_pattern(tid)
@@ -97,6 +106,8 @@ def exercise(guest, mouse, keyboard, address, result, store=False):
     guest.screenshot("saved")
     guest.open_terminal()
     guest.command("sync", expected_status=0)
+    if gimp:
+        return (start, end)
     return verify_overlap(guest.log.read_bytes(), start, end)
 
 

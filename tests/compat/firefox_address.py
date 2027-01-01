@@ -12,14 +12,18 @@ With --finder-load, paste a generated tree in Finder and type once at fixed
 speed. With --store-load the second boot also needs Debian access. On the
 stock test image with a passwordless test administrator, install Inkscape
 from the Store and start the Finder paste when LXE begins unpacking it.
+--gimp DMG uses the original disk image instead of the generated tree.
+It checks concurrent bundle and package writes, not Store exit status.
 """
 import json
 import re
 import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 import firefox_finder
+import firefox_gimp
 from common_base import ROOT, overlay
 from guest_files import entry_types, read
 from linux_gui import boot, parser
@@ -101,7 +105,7 @@ class Keyboard:
         time.sleep(.07 * (1 + key.count("-") if self.case == "weighted" else 1))
 
 
-def exercise(guest, mouse, copy_load, finder_load=False, store_load=False):
+def exercise(guest, mouse, copy_load, finder_load=False, store_load=False, gimp=False):
     def keys(*names):
         for name in names:
             guest.key(name)
@@ -118,7 +122,7 @@ def exercise(guest, mouse, copy_load, finder_load=False, store_load=False):
     keys("esc")
     guest.open_terminal()
     if finder_load:
-        return firefox_finder.exercise(guest, mouse, Keyboard(guest, "fixed"), ADDRESS, RESULT, store_load)
+        return firefox_finder.exercise(guest, mouse, Keyboard(guest, "fixed"), ADDRESS, RESULT, store_load, gimp)
     windows = {}
     if copy_load:
         guest.enter("sh " + SCRIPT + " &")
@@ -173,7 +177,11 @@ def verify(data):
 def install(args, disk):
     base = (ROOT / "current").resolve(strict=True)
     print(json.loads((base / "manifest.json").read_text())["commit"])
-    files = firefox_finder.fixtures(args.output) if args.finder_load else []
+    files = []
+    if args.gimp:
+        files = firefox_gimp.fixture(args.gimp)
+    elif args.finder_load:
+        files = firefox_finder.fixtures(args.output)
     if args.copy_load:
         source = args.output / "input.bin"
         source.write_bytes(bytes(range(256)) * 4096)
@@ -199,7 +207,10 @@ def main():
     load.add_argument("--finder-load", action="store_true", help="paste a generated tree with Finder while typing once")
     load.add_argument("--copy-load", action="store_true", help="copy 1 MiB repeatedly while typing")
     load.add_argument("--store-load", action="store_true", help="install Inkscape via Store during Finder test")
+    load.add_argument("--gimp", metavar="DMG", type=Path,
+                      help="install GIMP 3.2.8 ARM64 from Finder while Store unpacks Inkscape")
     args = cli.parse_args()
+    args.store_load |= bool(args.gimp)
     args.finder_load |= args.store_load
     args.output = args.output.resolve()
     check(SCREEN == (1024, 768), "requires the default desktop")
@@ -226,13 +237,15 @@ def main():
         qmp = work + "/qmp"
         with boot(args, disk, fresh=False, standard_user=True, cpus=3, qmp=qmp, online=args.store_load) as guest:
             with pointer(guest, qmp) as mouse:
-                paths = exercise(guest, mouse, args.copy_load, args.finder_load, args.store_load)
-    if args.finder_load:
+                paths = exercise(guest, mouse, args.copy_load, args.finder_load, args.store_load, bool(args.gimp))
+    if args.finder_load and not args.gimp:
         firefox_finder.verify(disk, args.output, paths)
     data = read(disk, outputs)
     disk.unlink()
     if args.copy_load:
         check(data.get(TARGET) == (args.output / "input.bin").read_bytes(), "copy mismatch")
+    if args.gimp:
+        firefox_gimp.workload((args.output / "verify.log").read_bytes(), *paths)
     if args.finder_load:
         check(data.get(RESULT) == ADDRESS.encode(), "unexpected Firefox address")
         print("PASS exact address during Finder copy")
