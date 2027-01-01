@@ -5,6 +5,8 @@
 use super::{
     super::memory::PAGE,
     books::Fence,
+    changes,
+    history::History,
     Engine, Ground, Pages, Result, CONFLICT, INVALID, NO_SPACE,
 };
 use alloc::vec::Vec;
@@ -33,7 +35,7 @@ impl<G: Ground> Engine<G> {
         let (page, at) = self.lend_pages(program, PAGE, |page| number(page).store(value, Ordering::Release))?;
         match self.add_fence(value) {
             Ok(id) => {
-                self.fences.insert(id, Fence { owner: program, page, at });
+                self.fences.insert(id, Fence { owner: program, page, at, told: value });
                 Ok((id, at))
             }
             Err(why) => {
@@ -62,15 +64,35 @@ impl<G: Ground> Engine<G> {
         self.compare();
     }
 
-    /// Brings the values in memory and in the books together. None goes back, even
-    /// if the card writes at the same moment.
+    /// Brings the values in memory and in the books together. None goes back, even if the
+    /// card writes at the same moment, but for those that a program has set back.
     pub(super) fn compare(&mut self) {
-        for (&id, fence) in &self.fences {
+        for (&id, fence) in &mut self.fences {
             let Some(known) = self.scheduler.fence(id) else { continue };
-            let there = number(&fence.page).fetch_max(known, Ordering::AcqRel);
+            let page = number(&fence.page);
+            // A card that is gone stays gone.
+            if let Some(highest) = self.scheduler.went_back(id).filter(|_| known != u64::MAX) {
+                let highest = highest.max(fence.told);
+                changes::reached(&mut self.changes, id, highest, &self.scheduler);
+                // SAFETY: the page lives as long as the fence.
+                unsafe { History::of(fence.page.address() as u64) }.note(highest);
+                // What the card has written since the last look is the newer one.
+                let now = page.compare_exchange(fence.told, known, Ordering::AcqRel, Ordering::Acquire);
+                fence.told = now.map_or_else(|there| there, |_| known);
+                let _ = self.scheduler.set(id, fence.told);
+                let _ = self.scheduler.went_back(id);
+                self.ground.reached(id, highest);
+                continue;
+            }
+            let there = page.fetch_max(known, Ordering::AcqRel);
             if there > known {
                 let _ = self.scheduler.signal(id, there);
             }
+            let now = there.max(known);
+            if now > fence.told {
+                self.ground.reached(id, now);
+            }
+            fence.told = now;
         }
     }
 

@@ -264,6 +264,10 @@ impl SegmentId {
         Some(Self(index.checked_add(1)?))
     }
 
+    pub fn number(self) -> u32 {
+        self.0
+    }
+
     /// As `Place` counts, or None for memory of the computer
     pub fn index(self) -> Option<u32> {
         self.0.checked_sub(1)
@@ -325,13 +329,9 @@ impl Entry {
     /// Reads give zero.
     pub const EMPTY: Self = Self { flags: Self::ZERO, address: 0 };
 
-    /// A page there. The card has to see memory of the computer as the processor
-    /// left it. None for what an entry cannot say.
+    /// A page there. None for what an entry cannot say.
     pub fn page(at: Physical, write: bool, execute: bool) -> Option<Self> {
         let mut entry = Self::table(at)?;
-        if at.segment == SegmentId::COMPUTER {
-            entry.flags |= Self::COHERENT;
-        }
         if !write {
             entry.flags |= Self::READ_ONLY;
         }
@@ -357,12 +357,14 @@ impl Entry {
         self
     }
 
-    /// The table below, for the higher levels
+    /// The table below, for the higher levels. The card has to see memory of the
+    /// computer as the processor left it.
     pub fn table(at: Physical) -> Option<Self> {
         if at.segment.0 > 31 || at.offset % super::PAGE != 0 {
             return None;
         }
-        Some(Self { flags: Self::VALID | u64::from(at.segment.0) << 5, address: at.offset >> 12 })
+        let coherent = if at.segment == SegmentId::COMPUTER { Self::COHERENT } else { 0 };
+        Some(Self { flags: Self::VALID | coherent | u64::from(at.segment.0) << 5, address: at.offset >> 12 })
     }
 }
 
@@ -394,6 +396,10 @@ pub struct Transfer {
     pub target_table: u64,
 }
 
+/// CpuVisible and Protected in the flags of memory for a context. If only apertures
+/// are allowed for it, the processor sees it in one piece as long as it is there.
+pub const SEEN_WHOLE: u32 = 1 << 0 | 1 << 3;
+
 /// InitContextResource in DXGKARG_BUILDPAGINGBUFFER
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -401,7 +407,8 @@ pub struct InitContext {
     pub allocation: u64,
     pub segment: SegmentId,
     pub offset: u64,
-    /// Where the processor sees it. Only for memory in an aperture, and not used.
+    /// Where the processor sees it. Only for memory in an aperture, if the driver
+    /// has asked for it, see `SEEN_WHOLE`.
     pub seen: u64,
     pub address: u64,
 }

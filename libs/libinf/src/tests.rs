@@ -122,7 +122,7 @@ fn survives_damaged_files() {
     }
 }
 /// Vendor packages in the folder INF_FILES, one line per file and device:
-/// name of the file, vendor, device, subsystem vendor and device
+/// name of the file, vendor, device, subsystem vendor and device, and perhaps the revision
 #[test]
 fn finds_devices_in_vendor_packages() {
     let Ok(folder) = std::env::var("INF_FILES") else { return };
@@ -130,7 +130,7 @@ fn finds_devices_in_vendor_packages() {
     for line in list.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let n = |i: usize| u16::from_str_radix(f[i], 16).unwrap();
-        let hw = Hardware { usb: false, vendor: n(1), device: n(2), subsystem: Some([n(3), n(4)]), revision: 1 };
+        let hw = Hardware { usb: false, vendor: n(1), device: n(2), subsystem: Some([n(3), n(4)]), revision: if f.len() > 5 { n(5) } else { 1 } };
         let bytes = fs::read(Path::new(&folder).join(f[0])).unwrap();
         assert!(mentions(&bytes, &[hw]), "{line}");
         let inf = Inf::parse(&bytes).unwrap();

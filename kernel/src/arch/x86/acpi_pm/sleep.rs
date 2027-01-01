@@ -75,6 +75,10 @@ static OFF: AtomicU32 = AtomicU32::new(0);
 pub(super) fn serving() {
     OFF.store(1, Ordering::Release);
 }
+/// From then on the worker runs nothing more for others.
+pub(super) fn switching_off() -> bool {
+    OFF.load(Ordering::Acquire) > 1
+}
 /// The firmware prepares for switching off, for example its embedded
 /// controller. While other threads still run, because it may take a while.
 pub(crate) fn prepare_off() {
@@ -123,6 +127,8 @@ pub(super) fn work() {
     let mut calm = 0;
     while calm < 5 && pit::real_ms_since_boot().saturating_sub(start) < 1000 {
         scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 50));
+        // A graphics driver may wait for the firmware.
+        super::methods::work();
         calm = if frost::moving() { 0 } else { calm + 1 };
     }
     // Before timers of applications stop: one of them may sleep in a call

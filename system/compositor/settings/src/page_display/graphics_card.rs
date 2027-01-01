@@ -2,7 +2,7 @@
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{i18n, ipc, sys};
 use libanyui_client as ui;
-use libgpu::adapters::{self, FAILED, HAS_3D};
+use libgpu::adapters::{self, FAILED, HAS_3D, MAKER};
 use ui::Widget;
 
 use crate::layout;
@@ -29,7 +29,7 @@ fn name(bdf: u16, vendor: u16, device: u16) -> String {
 fn cards() -> Vec<Card> {
     let mut cards: Vec<Card> = (0..32)
         .map_while(adapters::get)
-        .filter(|c| c.flags & (HAS_3D | FAILED) != 0)
+        .filter(|c| c.flags & (HAS_3D | MAKER | FAILED) != 0)
         .map(|c| Card {
             wanted: adapters::pack(c.bdf, c.vendor, c.device),
             name: match name(c.bdf, c.vendor, c.device) {

@@ -145,7 +145,7 @@ pub(super) fn latest() {
     let tid = u64::from(crate::task::scheduler::current_tid());
     let next = NEXT.load(Ordering::Relaxed) as usize;
     let all = (1..=RECENT).map(|back| LATEST[next.wrapping_sub(back) % RECENT].each_ref().map(|v| v.load(Ordering::Relaxed)));
-    let own: Vec<[u64; 7]> = all.filter(|c| c[1] == tid && c[5] != 0).take(18).collect();
+    let own: Vec<[u64; 7]> = all.filter(|c| c[1] == tid && c[5] != 0).take(60).collect();
     for [number, _, a, b, c, from, stack] in own.into_iter().rev() {
         let name = IMPORTS.lock().get(number as usize).map(|i| i.name.clone()).unwrap_or_default();
         crate::serial_println!("NT before {} {:#x} {:#x} {:#x} from {:#x} stack {:#x}", name, a, b, c, from, stack);
@@ -161,6 +161,11 @@ struct Open {
 static OPEN: Spinlock<Vec<Open>> = Spinlock::new(Vec::new());
 static ANSWERS: AtomicU32 = AtomicU32::new(0);
 
+/// The calling thread does not come back from its calls.
+pub(super) fn forget_thread() {
+    let tid = crate::task::scheduler::current_tid();
+    OPEN.lock().retain(|c| c.tid != tid);
+}
 /// A function returns: name it if it failed, and say where the driver goes on.
 unsafe extern "win64" fn answer(value: u64) -> u64 {
     let tid = crate::task::scheduler::current_tid();

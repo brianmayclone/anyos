@@ -104,8 +104,24 @@ static bool library(const char *description, char *path, size_t room)
    return written > 0 && (size_t)written < room;
 }
 
+/* Libraries that a driver loads only for some devices. Without the first one NVIDIA's makes
+ * no device for Direct3D 12, without the second one it offers no ray tracing. By then the
+ * worker is locked in and can load nothing. later.dll is for the tests. */
+static void load_early(const char *driver)
+{
+   static const char *const names[] = { "nvcuda64.dll", "nvrtum64.dll", "later.dll" };
+   const char *end = strrchr(driver, '\\');
+   char path[2 * MAX_PATH];
+   for (size_t i = 0; end && i < sizeof names / sizeof *names; i++) {
+      const int written = snprintf(path, sizeof path, "%.*s%s", (int)(end - driver + 1), driver, names[i]);
+      if (written > 0 && (size_t)written < sizeof path && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES &&
+          !LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH))
+         fprintf(stderr, "graphics service: cannot load %s, %lu\n", names[i], GetLastError());
+   }
+}
+
 /* Opens the driver and a device of it, so that it has read all its files. */
-static bool load(const char *description)
+static bool load(const char *description, bool early)
 {
    char path[2 * MAX_PATH];
    if (!library(description, path, sizeof path)) {
@@ -117,6 +133,8 @@ static bool load(const char *description)
       say("cannot load the driver");
       return false;
    }
+   if (early)
+      load_early(path);
    typedef VkResult(VKAPI_CALL * Negotiate)(uint32_t *);
    Negotiate negotiate = (Negotiate)(void *)GetProcAddress(module, "vk_icdNegotiateLoaderICDInterfaceVersion");
    uint32_t version = 5;
@@ -219,7 +237,7 @@ static int worker(HANDLE taken, const char *description)
       say("no worker");
       return 1;
    }
-   if (!load(description) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks) ||
+   if (!load(description, true) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks) ||
        !CreateThread(NULL, 0, watch, NULL, 0, NULL))
       return 1;
    static struct order order;
@@ -290,7 +308,7 @@ static bool ask(const char *description, union caps *caps)
 static int capabilities(HANDLE section, const char *description)
 {
    union caps *caps = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
-   return !(caps && load(description) && vkr_get_capset(caps, 0));
+   return !(caps && load(description, false) && vkr_get_capset(caps, 0));
 }
 
 static int service(const char *description)

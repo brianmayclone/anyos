@@ -4,29 +4,35 @@
 //! a card, so it has one program of the engine, however many devices it makes.
 use super::{
     adapter::{find, Adapter as Running},
-    engine::{Engine, Error, Foreign, Protect, Seen, Wish},
+    engine::{history::History, Engine, Error, Foreign, Order, Protect, Seen, Trouble, Wish},
+    facts::{Facts, Fault},
     ground::Kernel,
-    memory,
-    programs::{Program, GONE},
-    render::{Fence, Made, Render, Result, View},
+    memory, objects::{How, Object},
+    programs::{drawing, Program, GONE},
+    render::{Fence, Made, Render, Result, View, Work},
     schedule::{self, Item},
+    sharing::Names,
+    sounds::Sounds,
     user::{Luid, INVALID_PARAMETER, NOT_SUPPORTED},
 };
 use super::super::context;
 use crate::{
     arch::x86::smp,
-    memory::{address::PhysAddr, physmap, virtual_mem},
+    memory::{address::PhysAddr, physical, physmap, virtual_mem},
     sync::spinlock::Spinlock,
     task::scheduler,
 };
 use alloc::{vec, vec::Vec};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 const NO_MEMORY: u32 = 0xc000_0017;
 /// STATUS_GRAPHICS_ALLOCATION_BUSY and others come from the driver itself.
 const BUSY: u32 = 0xc01e_0102;
 /// Things that one program may have
 const LIMIT: usize = 1 << 16;
+/// Pictures that wait if a program says nothing, and the most, as in Windows
+const PICTURES: u32 = 3;
+const MOST_PICTURES: u32 = 16;
 /// What a fence shows after its card is lost, as in Windows
 const NEVER: u64 = u64::MAX;
 
@@ -45,10 +51,23 @@ impl Window {
     fn take(&self, owner: u64) -> bool {
         virtual_mem::clear_device_pages(PhysAddr::new(owner), self.at, self.at + self.bytes())
     }
+    /// The same, with this page in its place
+    fn replace(&mut self, owner: u64, page: u64) -> bool {
+        let end = self.at + self.bytes();
+        // So that it is found when the program lets go of it.
+        self.pieces.iter_mut().for_each(|p| p.0 = page);
+        virtual_mem::replace_device_pages(PhysAddr::new(owner), self.at, end, PhysAddr::new(page))
+    }
 }
 
+mod objects;
+mod ranges;
+mod sharing;
+pub(super) mod waiting;
+
 enum Kind {
-    Device,
+    /// `pictures`: how many may wait to be shown
+    Device { pictures: u32 },
     Context(u32),
     /// `locks`: how often the program has locked it, `seen` if at all
     Allocation { id: u32, seen: Option<Window>, locks: u32 },
@@ -59,6 +78,15 @@ enum Kind {
     Queue { fence: u32 },
     /// `page`: its value for the kernel, None after the card has gone.
     Fence { id: u32, page: Option<u64>, seen: Window, of_queue: bool },
+    /// Without a value that the program sees
+    Object { id: u32, form: Form },
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    /// A mutex or a semaphore
+    Gate,
+    Fence,
+    Event,
 }
 struct Thing {
     number: u32,
@@ -74,27 +102,82 @@ struct Space {
     luid: Luid,
     program: u32,
     devices: u32,
+    /// Bytes that it wants to keep, on the card and in the computer
+    kept: [u64; 2],
 }
 struct State {
     things: Vec<Thing>,
     spaces: Vec<Space>,
     last: u32,
+    /// Cards and programs with a thread that is changing what they see of it, once for each
+    busy: Vec<(Luid, u64)>,
+    /// Cards whose driver is about to end. Nothing of them is shown or hidden any more.
+    leaving: Vec<Luid>,
+    /// Events that engines have, also those that have gone meanwhile
+    sounds: Sounds,
+    /// Of resources that other devices can open
+    names: Names,
 }
-static STATE: Spinlock<State> = Spinlock::new(State { things: Vec::new(), spaces: Vec::new(), last: 0 });
+static STATE: Spinlock<State> = Spinlock::new(State {
+    things: Vec::new(),
+    spaces: Vec::new(),
+    last: 0,
+    busy: Vec::new(),
+    leaving: Vec::new(),
+    sounds: Sounds::new(),
+    names: Names::new(),
+});
+
+/// While it lives, the engine of this card frees no memory because its driver ends.
+/// Otherwise a program could still see a page that already belongs to somebody else.
+/// Never dropped while `STATE` is held.
+struct Busy(Luid, u64);
+impl Busy {
+    fn with(luid: Luid, owner: u64) -> Result<Self> {
+        let mut state = STATE.lock();
+        if state.leaving.contains(&luid) {
+            return Err(GONE);
+        }
+        state.busy.try_reserve(1).map_err(|_| NO_MEMORY)?;
+        state.busy.push((luid, owner));
+        Ok(Self(luid, owner))
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut state = STATE.lock();
+        if let Some(i) = state.busy.iter().position(|b| *b == (self.0, self.1)) {
+            state.busy.swap_remove(i);
+        }
+    }
+}
+/// First step before the driver of a card ends. Then the card works until `quiet`, and
+/// `gone` takes its memory out of the programs, before the engine frees it.
+pub(super) fn leaving(luid: Luid) {
+    STATE.lock().leaving.push(luid);
+}
+pub(super) fn quiet(luid: Luid) -> bool {
+    !STATE.lock().busy.iter().any(|b| b.0 == luid)
+}
 
 impl State {
     fn add(&mut self, owner: u64, luid: Luid, device: u32, kind: Kind) -> Result<u32> {
         if self.things.iter().filter(|t| t.owner == owner).count() >= LIMIT || self.things.try_reserve(1).is_err() {
             return Err(NO_MEMORY);
         }
+        let number = self.fresh();
+        let device = if matches!(kind, Kind::Device { .. }) { number } else { device };
+        self.things.push(Thing { number, owner, luid, device, kind });
+        Ok(number)
+    }
+    /// A number that nothing has
+    fn fresh(&mut self) -> u32 {
         // Bit 30 keeps them apart from the handles of cards.
         loop {
             self.last = (self.last + 0x40) & 0x3fff_ffff;
             let number = self.last | 0x4000_0000;
-            if self.things.iter().all(|t| t.number != number) {
-                let device = if matches!(kind, Kind::Device) { number } else { device };
-                self.things.push(Thing { number, owner, luid, device, kind });
-                return Ok(number);
+            if self.things.iter().all(|t| t.number != number) && !self.names.has(number) {
+                return number;
             }
         }
     }
@@ -125,7 +208,15 @@ impl State {
 
 fn status(why: Error) -> u32 {
     match why {
-        Error::Driver(status) => status,
+        Error::Driver(status) => {
+            // Without this line before it, a refused call was refused by anyOS.
+            static LEFT: AtomicU32 = AtomicU32::new(60);
+            if let Ok(left) = LEFT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)) {
+                let end = if left == 1 { ", and more of this is not written" } else { "" };
+                crate::serial_println!("NT display: T{} the driver itself answers {:#x}{}", scheduler::current_tid(), status, end);
+            }
+            status
+        }
         Error::Lost | Error::Off | Error::Schedule(schedule::Error::Lost) => GONE,
         Error::Memory(memory::Error::NoSpace) => NO_MEMORY,
         Error::Schedule(schedule::Error::Full) => BUSY,
@@ -148,6 +239,11 @@ fn later(luid: Luid, work: impl FnOnce(&mut Own) + Send + 'static) {
     }
 }
 
+/// Only under `STATE`, as `value`
+fn history<'a>(page: Option<u64>) -> Option<History<'a>> {
+    // SAFETY: as in `value`.
+    page.and_then(|p| physmap::phys_to_virt(PhysAddr::new(p))).map(|at| unsafe { History::of(at as u64) })
+}
 /// The value of a fence. Only under `STATE`, which keeps the page.
 fn value(page: Option<u64>) -> u64 {
     let word = page.and_then(|p| physmap::phys_to_virt(PhysAddr::new(p)));
@@ -156,22 +252,49 @@ fn value(page: Option<u64>) -> u64 {
     word.map_or(NEVER, |at| unsafe { &*(at as *const AtomicU64) }.load(Ordering::Acquire))
 }
 
+/// A page full of `NEVER`. Programs see it, without the right to write, in the place of
+/// each fence of a card that is gone: those that look there instead of asking would
+/// otherwise wait for ever. There is one for all, and it stays.
+fn lost_page() -> Option<u64> {
+    static PAGE: Spinlock<Option<u64>> = Spinlock::new(None);
+    let mut page = PAGE.lock();
+    if page.is_none() {
+        let frame = physical::alloc_frame()?;
+        // SAFETY: a new frame, which nobody else has.
+        unsafe { physmap::phys_to_virt(frame)?.cast::<u8>().write_bytes(0xff, 4096) };
+        *page = Some(frame.as_u64());
+    }
+    *page
+}
+
 /// The card is gone. Nobody may wait for it or use its memory any longer.
 pub(super) fn gone(luid: Luid) {
-    let mut flush = false;
+    let lost = lost_page();
     for thing in STATE.lock().things.iter_mut().filter(|t| t.luid == luid) {
         match &mut thing.kind {
             Kind::Fence { page, seen, .. } => {
                 *page = None;
-                flush |= seen.take(thing.owner);
+                match lost {
+                    Some(lost) => seen.replace(thing.owner, lost),
+                    None => seen.take(thing.owner),
+                };
             }
-            Kind::Allocation { seen: Some(seen), .. } => flush |= seen.take(thing.owner),
+            Kind::Allocation { seen: Some(seen), .. } => {
+                seen.take(thing.owner);
+            }
             _ => {}
         }
     }
-    if flush {
-        smp::flush_every_address_space();
-    }
+    // Also without a find here: a program that ends at the same time has taken out its
+    // part, but perhaps the processors do not know that yet.
+    smp::flush_every_address_space();
+    let sounds = {
+        let mut state = STATE.lock();
+        state.leaving.retain(|l| *l != luid);
+        state.sounds.take(luid)
+    };
+    // After the fences, so that whoever wakes up sees that the card has gone.
+    sounds.into_iter().for_each(|s| s.ring());
 }
 
 /// The program has ended. Its page tables are still there.
@@ -179,6 +302,8 @@ pub(super) fn ended(owner: u64) {
     let (mut spaces, mut flush) = (Vec::new(), false);
     {
         let mut state = STATE.lock();
+        // A thread that was ended in the middle cannot do this itself.
+        state.busy.retain(|b| b.1 != owner);
         state.things.retain(|t| {
             if t.owner == owner {
                 match &t.kind {
@@ -188,6 +313,7 @@ pub(super) fn ended(owner: u64) {
             }
             t.owner != owner
         });
+        state.names.end(owner, None);
         state.spaces.retain(|s| {
             if s.owner == owner {
                 spaces.push((s.luid, s.program));
@@ -211,7 +337,7 @@ impl Program<'_> {
     }
     fn device(&self, number: u32) -> Result<(Luid, u32)> {
         match STATE.lock().get(self.owner, number)?.kind {
-            Kind::Device => {}
+            Kind::Device { .. } => {}
             _ => return Err(INVALID_PARAMETER),
         }
         self.space(number)
@@ -219,6 +345,15 @@ impl Program<'_> {
     fn context(&self, number: u32) -> Result<(Luid, u32, u32)> {
         let Kind::Context(id) = STATE.lock().get(self.owner, number)?.kind else { return Err(INVALID_PARAMETER) };
         self.space(number).map(|(luid, program)| (luid, program, id))
+    }
+    /// Several that belong to one card
+    fn contexts(&self, list: &[u32]) -> Result<(Luid, u32, Vec<u32>)> {
+        let (luid, program, _) = self.context(*list.first().ok_or(INVALID_PARAMETER)?)?;
+        let own = |number: &u32| match self.context(*number)? {
+            (other, _, id) if other == luid => Ok(id),
+            _ => Err(INVALID_PARAMETER),
+        };
+        Ok((luid, program, list.iter().map(own).collect::<Result<_>>()?))
     }
     fn allocations(&self, luid: Luid, list: &[u32]) -> Result<Vec<u32>> {
         let state = STATE.lock();
@@ -231,6 +366,7 @@ impl Program<'_> {
     /// A fence with its page in the program
     fn new_fence(&self, device: u32, value: u64, of_queue: bool) -> Result<Fence> {
         let (luid, program) = self.device(device)?;
+        let _busy = Busy::with(luid, self.owner)?;
         let (id, address, page) = on(luid, move |e| {
             let (id, address) = e.add_seen_fence(program, value)?;
             let page = e.fence_page(program, id).ok_or(Error::Lost)?;
@@ -253,6 +389,8 @@ impl Program<'_> {
     }
     fn drop_fence(&self, fence: u32, of_queue: bool) -> Result<()> {
         let fits = |k: &Kind| matches!(k, Kind::Fence { of_queue: q, .. } if *q == of_queue);
+        let luid = STATE.lock().get(self.owner, fence)?.luid;
+        let _busy = Busy::with(luid, self.owner)?;
         let thing = STATE.lock().take(self.owner, fence, fits)?;
         let Kind::Fence { id, seen, .. } = thing.kind else { return Err(INVALID_PARAMETER) };
         // If the program may still see it, the engine keeps it until the end.
@@ -273,7 +411,10 @@ impl Program<'_> {
                 }
                 later(luid, move |e| drop(e.unlock(program, id)));
             }
-            free.push(id);
+            // Other devices may still have it open.
+            if STATE.lock().names.release(self.owner, luid, id) {
+                free.push(id);
+            }
         }
         free
     }
@@ -300,19 +441,20 @@ impl Render for Program<'_> {
             }
             None if known.is_some() => return Err(BUSY),
             None => {
-                state.spaces.push(Space { owner: self.owner, luid, program, devices: 0 });
+                state.spaces.push(Space { owner: self.owner, luid, program, devices: 0, kept: [0; 2] });
                 state.spaces.len() - 1
             }
         };
         state.spaces[i].devices += 1;
-        let made = state.add(self.owner, luid, 0, Kind::Device);
+        let made = state.add(self.owner, luid, 0, Kind::Device { pictures: PICTURES });
         drop(state);
         made.inspect_err(|_| self.leave(luid))
     }
     fn destroy_device(&self, device: u32) -> Result<()> {
         let (luid, program) = self.device(device)?;
+        let _busy = Busy::with(luid, self.owner)?;
         let mut state = STATE.lock();
-        state.take(self.owner, device, |k| matches!(k, Kind::Device))?;
+        state.take(self.owner, device, |k| matches!(k, Kind::Device { .. }))?;
         let (mut own, mut i) = (Vec::new(), 0);
         while i < state.things.len() {
             if state.things[i].device == device && state.things[i].owner == self.owner {
@@ -322,11 +464,12 @@ impl Render for Program<'_> {
             }
         }
         drop(state);
-        let (mut contexts, mut fences, mut memory) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut contexts, mut fences, mut objects, mut memory) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for thing in own {
             match thing.kind {
                 Kind::Context(id) => contexts.push(id),
                 Kind::Fence { id, seen, .. } if self.user.hide(seen.at, &seen.pieces) => fences.push(id),
+                Kind::Object { id, .. } => objects.push(id),
                 Kind::Allocation { .. } => memory.push(thing),
                 _ => {}
             }
@@ -337,6 +480,7 @@ impl Render for Program<'_> {
             contexts.into_iter().for_each(|id| e.remove_context(program, id));
             memory.into_iter().for_each(|id| drop(e.remove_allocation(program, id)));
             fences.into_iter().for_each(|id| e.remove_fence(id));
+            objects.into_iter().for_each(|id| e.remove_object(id));
             Ok(())
         });
         self.leave(luid);
@@ -361,7 +505,7 @@ impl Render for Program<'_> {
                 // The program may write there, or the card could for it.
                 let (pages, keeper) = self.user.hold(m.memory).ok_or(INVALID_PARAMETER)?;
                 let wish = Wish { private: m.private.clone(), common };
-                on(luid, move |e| Ok(vec![e.add_foreign(program, wish, Foreign { pages, keeper })?]))?
+                on(luid, move |e| Ok(vec![e.add_foreign(program, wish, resource, Foreign { pages, keeper })?]))?
             }
             _ => {
                 let private = list.iter().map(|m| m.private.clone()).collect();
@@ -391,6 +535,7 @@ impl Render for Program<'_> {
     fn destroy_allocations(&self, device: u32, list: &[u32]) -> Result<()> {
         let (luid, program) = self.device(device)?;
         self.allocations(luid, list)?;
+        let _busy = Busy::with(luid, self.owner)?;
         let fits = |k: &Kind| matches!(k, Kind::Allocation { .. });
         let mut state = STATE.lock();
         // One that is named twice, or that another thread has just destroyed, is skipped.
@@ -472,9 +617,11 @@ impl Render for Program<'_> {
         let program = STATE.lock().space(self.owner, luid)?;
         on(luid, move |e| e.unmap(program, at, bytes))
     }
-    fn submit(&self, context: u32, commands: u64, bytes: u32, private: Vec<u8>) -> Result<()> {
-        let (luid, program, id) = self.context(context)?;
-        on(luid, move |e| e.submit(program, id, commands, bytes, private).map(|_| ()))
+    fn submit(&self, contexts: &[u32], work: Work) -> Result<()> {
+        let (luid, program, contexts) = self.contexts(contexts)?;
+        self.allocations(luid, &work.pictures)?;
+        let order = Order { address: work.commands, bytes: work.bytes, idle: work.idle };
+        on(luid, move |e| e.submit_all(program, &contexts, order, &work.private))
     }
     fn create_fence(&self, device: u32, value: u64) -> Result<Fence> {
         self.new_fence(device, value, false)
@@ -482,24 +629,43 @@ impl Render for Program<'_> {
     fn destroy_fence(&self, fence: u32) -> Result<()> {
         self.drop_fence(fence, false)
     }
-    fn signal(&self, device: u32, list: &[(u32, u64)]) -> Result<()> {
+    fn signal(&self, device: u32, list: &[(u32, u64)], back: bool) -> Result<()> {
         let (luid, _) = self.device(device)?;
         let list = self.fences(luid, list)?;
-        on(luid, move |e| list.into_iter().try_for_each(|(id, value)| e.signal(id, value)))
+        on(luid, move |e| list.into_iter().try_for_each(|(id, value)| if back { e.set_fence(id, value) } else { e.signal(id, value) }))
     }
-    fn wait(&self, device: u32, list: &[(u32, u64)], any: bool) -> Result<()> {
+    fn times(&self, device: u32, list: &[(u32, u64)]) -> Result<Vec<u64>> {
         self.device(device)?;
+        let state = STATE.lock();
+        list.iter().map(|(number, _)| match &state.get(self.owner, *number)?.kind {
+            Kind::Fence { page, .. } if value(*page) == NEVER => Err(GONE),
+            Kind::Fence { page, .. } => Ok(history(*page).map_or(0, |h| h.times())),
+            _ => Err(INVALID_PARAMETER),
+        }).collect()
+    }
+    fn wait(&self, device: u32, list: &[(u32, u64)], any: bool, mut first: Vec<u64>) -> Result<()> {
+        let (luid, _) = self.device(device)?;
+        // A fence may reach its value and be set back before this thread looks again.
+        let mut waiting = None;
         loop {
             {
                 let state = STATE.lock();
                 let mut reached = 0;
-                for (number, wanted) in list {
+                for (i, (number, wanted)) in list.iter().enumerate() {
                     let Kind::Fence { page, .. } = &state.get(self.owner, *number)?.kind else {
                         return Err(INVALID_PARAMETER);
                     };
+                    let history = history(*page);
+                    // Before the value, or what happens in between would be missed.
+                    if i == first.len() {
+                        first.push(history.as_ref().map_or(0, History::times));
+                    }
                     match value(*page) {
                         NEVER if *wanted != NEVER => return Err(GONE),
-                        now => reached += usize::from(now >= *wanted),
+                        now => {
+                            let had = || history.as_ref().is_some_and(|h| h.had(first[i], *wanted));
+                            reached += usize::from(now >= *wanted || had());
+                        }
                     }
                 }
                 if reached == list.len() || (any && reached != 0) {
@@ -510,21 +676,27 @@ impl Render for Program<'_> {
             if scheduler::user_retirement_requested() {
                 return Err(GONE);
             }
+            if waiting.is_none() {
+                waiting = Some(waiting::Waiting::new(self.fences(luid, list)?));
+                continue;
+            }
             context::pause(1);
         }
     }
-    fn queue(&self, context: u32, list: &[(u32, u64)], signal: bool) -> Result<()> {
+    fn queue(&self, context: u32, list: &[(u32, u64)], signal: Option<How>) -> Result<()> {
         let (luid, program, id) = self.context(context)?;
         let list = self.fences(luid, list)?;
         on(luid, move |e| {
-            list.into_iter().try_for_each(|(fence, value)| {
-                let item = if signal { Item::Signal { fence, value } } else { Item::Wait { fence, value } };
-                e.push(program, id, item)
-            })
+            let item = |(fence, value)| match signal {
+                Some(How { early, back }) => Item::SignalAs { fence, value, early, back },
+                None => Item::Wait { fence, value },
+            };
+            e.push_all(program, id, &list.into_iter().map(item).collect::<Vec<_>>())
         })
     }
     fn lock(&self, device: u32, allocation: u32) -> Result<u64> {
         let (luid, program) = self.device(device)?;
+        let _busy = Busy::with(luid, self.owner)?;
         // Again: the same address
         let again = |state: &mut State| match state.things.iter_mut().find(|t| t.number == allocation && t.owner == self.owner) {
             Some(Thing { luid: l, kind: Kind::Allocation { id, seen, locks }, .. }) if *l == luid => {
@@ -568,6 +740,7 @@ impl Render for Program<'_> {
     }
     fn unlock(&self, device: u32, allocation: u32) -> Result<()> {
         let (luid, program) = self.device(device)?;
+        let _busy = Busy::with(luid, self.owner)?;
         let (id, seen) = {
             let mut state = STATE.lock();
             let thing = state.things.iter_mut().find(|t| t.number == allocation && t.owner == self.owner);
@@ -586,6 +759,68 @@ impl Render for Program<'_> {
             return Ok(());
         }
         on(luid, move |e| e.unlock(program, id))
+    }
+}
+impl Facts for Program<'_> {
+    fn state(&self, device: u32) -> Result<u32> {
+        const ACTIVE: u32 = 1;
+        const RESET: u32 = 2;
+        const STOPPED: u32 = 4;
+        const FAILED: u32 = 6;
+        const PAGE_FAULT: u32 = 7;
+        let (luid, program) = self.device(device)?;
+        // A program asks this because something has failed, so it always gets an answer.
+        let state = on(luid, move |e| {
+            Ok(match e.trouble(program) {
+                _ if e.lost(program) => RESET,
+                Some(Trouble::Fault(_)) => PAGE_FAULT,
+                Some(Trouble::Failed) => FAILED,
+                None => ACTIVE,
+            })
+        });
+        Ok(state.unwrap_or(STOPPED))
+    }
+    fn fault(&self, device: u32) -> Result<Option<Fault>> {
+        let (luid, program) = self.device(device)?;
+        let Ok(Some(Trouble::Fault(f))) = on(luid, move |e| Ok(e.trouble(program))) else { return Ok(None) };
+        Ok(Some(Fault { draw: f.draw, stage: f.stage, slot: f.slot, flags: f.flags, address: f.address }))
+    }
+    fn waiting_pictures(&self, device: u32, limit: Option<u32>) -> Result<u32> {
+        let mut state = STATE.lock();
+        let thing = state.things.iter_mut().find(|t| t.number == device && t.owner == self.owner);
+        let Some(Thing { kind: Kind::Device { pictures }, .. }) = thing else { return Err(INVALID_PARAMETER) };
+        match limit {
+            // 0 is back to the usual.
+            Some(0) => *pictures = PICTURES,
+            Some(n) if n > MOST_PICTURES => return Err(INVALID_PARAMETER),
+            Some(n) => *pictures = n,
+            None => {}
+        }
+        Ok(*pictures)
+    }
+    fn memory(&self, adapter: u32, shared: bool) -> Result<[u64; 3]> {
+        let luid = self.luid(adapter)?;
+        // None without a device
+        let space = STATE.lock().spaces.iter().find(|s| s.owner == self.owner && s.luid == luid)
+            .map(|s| (s.program, s.kept[shared as usize]));
+        on(luid, move |e| {
+            let all = drawing(e.card());
+            Ok([if shared { all.shared } else { all.memory }, space.map_or(0, |s| e.used(s.0, shared)), space.map_or(0, |s| s.1)])
+        })
+    }
+    fn keep(&self, adapter: u32, shared: bool, bytes: u64) -> Result<()> {
+        let luid = self.luid(adapter)?;
+        let mut state = STATE.lock();
+        let space = state.spaces.iter_mut().find(|s| s.owner == self.owner && s.luid == luid).ok_or(INVALID_PARAMETER)?;
+        space.kept[shared as usize] = bytes;
+        Ok(())
+    }
+    fn known(&self, device: u32, allocations: &[u32]) -> Result<()> {
+        let (luid, _) = self.device(device)?;
+        self.allocations(luid, allocations).map(|_| ())
+    }
+    fn known_context(&self, context: u32) -> Result<()> {
+        self.context(context).map(|_| ())
     }
 }
 #[cfg(feature = "display-escape-test")]
@@ -609,11 +844,52 @@ impl Program<'_> {
         };
         let program = STATE.lock().space(self.owner, luid).ok();
         let (flags, mut copy) = (escape.flags, data.to_vec());
-        let result = on(luid, move |e| e.escape(program, has_device, context, flags, &mut copy).map(|_| copy));
+        let card: &'static Running = find(luid).ok_or(GONE)?;
+        let result = card.graphics_in(self, move |e| e.escape(program, has_device, context, flags, &mut copy).map(|_| copy))
+            .ok_or_else(|| if find(luid).is_some() { NOT_SUPPORTED } else { GONE })?.map_err(status);
         // The contents stay private to the driver.
-        crate::serial_println!("NT display: escape with {} bytes, flags {:#x}: {:#x}", data.len(), flags, result.as_ref().err().unwrap_or(&0));
-        data.copy_from_slice(&result?);
+        // A program can ask hundreds of times in a second.
+        static LEFT: [AtomicU64; 2] = [AtomicU64::new(200), AtomicU64::new(200)];
+        let left = &LEFT[result.is_err() as usize];
+        if left.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+            crate::serial_println!("NT display: escape with {} bytes, flags {:#x}: {:#x}", data.len(), flags, result.as_ref().err().unwrap_or(&0));
+        }
+        let answer = result?;
+        moved_on(&answer);
+        data.copy_from_slice(&answer);
         Ok(())
+    }
+}
+/// Whether a program that asks again and again gets the same answer each time. Only
+/// that is written, as numbers, and nothing of what the answers say.
+#[cfg(feature = "display-escape-test")]
+fn moved_on(answer: &[u8]) {
+    struct Kind {
+        bytes: usize,
+        last: u64,
+        asked: u64,
+        other: u64,
+    }
+    static KINDS: Spinlock<Vec<Kind>> = Spinlock::new(Vec::new());
+    let sum = answer.iter().fold(0xcbf2_9ce4_8422_2325, |sum: u64, b| (sum ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let told = {
+        let mut kinds = KINDS.lock();
+        let at = match kinds.iter().position(|k| k.bytes == answer.len()) {
+            Some(at) => at,
+            None if kinds.len() < 32 && kinds.try_reserve(1).is_ok() => {
+                kinds.push(Kind { bytes: answer.len(), last: sum, asked: 0, other: 0 });
+                kinds.len() - 1
+            }
+            None => return,
+        };
+        let kind = &mut kinds[at];
+        kind.asked += 1;
+        kind.other += u64::from(kind.last != sum);
+        kind.last = sum;
+        (kind.asked % 1000 == 0).then_some((kind.asked, kind.other))
+    };
+    if let Some((asked, other)) = told {
+        crate::serial_println!("NT display: {} escapes with {} bytes, {} times another answer than before", asked, answer.len(), other);
     }
 }
 impl Program<'_> {
@@ -624,6 +900,7 @@ impl Program<'_> {
         state.spaces[i].devices -= 1;
         if state.spaces[i].devices == 0 {
             let program = state.spaces.swap_remove(i).program;
+            state.names.end(self.owner, Some(luid));
             drop(state);
             later(luid, move |e| e.remove_program(program));
         }

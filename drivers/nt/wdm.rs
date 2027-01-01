@@ -313,9 +313,6 @@ unsafe extern "win64" fn request_power(
     call!(routine, device, minor, power, argument, block.as_mut_ptr() as u64);
     PENDING
 }
-extern "win64" fn power_state() -> u32 {
-    1 // D0 before
-}
 
 // ---- locks against removal ---------------------------------------------------------------------------
 unsafe extern "win64" fn guard_new(p: *mut u8) {
@@ -435,85 +432,6 @@ pub(super) unsafe fn show_value(
     }
     out.add(head).copy_from_nonoverlapping(data.as_ptr(), data.len());
     OK
-}
-
-unsafe fn wide_len(p: *const u16) -> usize {
-    (0..1024).find(|i| p.add(*i).read_unaligned() == 0).unwrap_or(1024)
-}
-/// Several settings at once, into variables or through a routine
-unsafe extern "win64" fn query_values(
-    _relative: u32, _path: u64, mut entry: *const u8, context: u64, _environment: u64,
-) -> u32 {
-    const TOP: u32 = 3; // changes the key only
-    const REQUIRED: u32 = 4;
-    const DIRECT: u32 = 0x20;
-    let values = &*host().values.get();
-    loop {
-        let (routine, name): (u64, *const u16) = (field(entry, 0), field(entry, 0x10));
-        let (flags, target): (u32, u64) = (field(entry, 8), field(entry, 0x18));
-        if routine == 0 && name.is_null() {
-            return OK;
-        }
-        let (default_kind, default, default_len): (u32, *const u8, u32) =
-            (field(entry, 0x20), field(entry, 0x28), field(entry, 0x30));
-        entry = entry.add(0x38);
-        if name.is_null() || flags & TOP != 0 {
-            continue;
-        }
-        let units = core::slice::from_raw_parts(name, wide_len(name));
-        let wanted = String::from_utf16_lossy(units);
-        let known = values.iter().find(|(k, _)| k.eq_ignore_ascii_case(&wanted));
-        let default_kind = default_kind & 0xff_ffff;
-        let (kind, data) = match known {
-            Some((_, text)) => wdf::setting(text),
-            None if default_kind != 0 && !default.is_null() => {
-                let len = match (default_len, default_kind) {
-                    (0, 1 | 2) => (wide_len(default.cast()) + 1) * 2,
-                    (0, 4) => 4,
-                    (len, _) => len as usize,
-                };
-                (default_kind, core::slice::from_raw_parts(default, len).to_vec())
-            }
-            None if flags & REQUIRED != 0 => return NOT_FOUND,
-            None => continue,
-        };
-        if flags & DIRECT == 0 {
-            if routine != 0 {
-                let status = call!(routine, name as u64, kind, data.as_ptr() as u64, data.len() as u32, context, target);
-                if (status as i32) < 0 {
-                    return status as u32;
-                }
-            }
-            continue;
-        }
-        let out = target as *mut u8;
-        if matches!(kind, 1 | 2) {
-            // A counted text, whose memory the caller may leave to us
-            let mut room = usize::from(field::<u16>(out, 2));
-            if field::<u64>(out, 8) == 0 {
-                let p = memory::allocate(data.len());
-                if p.is_null() {
-                    return 0xc000_009a;
-                }
-                room = data.len();
-                set(out, 2, room as u16);
-                set(out, 8, p as u64);
-            }
-            let len = data.len().min(room);
-            field::<*mut u8>(out, 8).copy_from_nonoverlapping(data.as_ptr(), len);
-            set(out, 0, len.saturating_sub(2) as u16);
-        } else if data.len() <= 4 {
-            out.copy_from_nonoverlapping(data.as_ptr(), data.len());
-        } else {
-            // A negative number at the target is the size of its memory.
-            let room = field::<i32>(out, 0);
-            if room < 0 && data.len() <= room.unsigned_abs() as usize {
-                out.copy_from_nonoverlapping(data.as_ptr(), data.len());
-            } else {
-                return SMALL;
-            }
-        }
-    }
 }
 
 // ---- small things -------------------------------------------------------------------------------------------
@@ -672,7 +590,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoGetLowerDeviceObject" => lower as *const () as usize,
         "IoGetDeviceProperty" => property as *const () as usize,
         "PoRequestPowerIrp" => request_power as *const () as usize,
-        "PoSetPowerState" => power_state as *const () as usize,
+        "PoSetPowerState" => super::support::devices::power_state as *const () as usize,
         "IoInitializeRemoveLockEx" => guard_new as *const () as usize,
         "IoAcquireRemoveLockEx" => guard_take as *const () as usize,
         "IoReleaseRemoveLockEx" => guard_drop as *const () as usize,
@@ -686,7 +604,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoOpenDriverRegistryKey" => open_driver_key as *const () as usize,
         "ZwOpenKey" => open_key as *const () as usize,
         "ZwQueryValueKey" => query_value as *const () as usize,
-        "RtlQueryRegistryValues" | "RtlQueryRegistryValuesEx" => query_values as *const () as usize,
+        "RtlQueryRegistryValues" | "RtlQueryRegistryValuesEx" => super::registry::query_values as *const () as usize,
         "IoCreateNotificationEvent" => named_event as *const () as usize,
         "KeReadStateSemaphore" => semaphore_state as *const () as usize,
         "KeQueryPriorityThread" => normal_priority as *const () as usize,

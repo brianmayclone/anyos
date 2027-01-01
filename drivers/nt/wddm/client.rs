@@ -71,6 +71,8 @@ const CAPS_2_0: u32 = 24;
 const COUNT: u32 = 30;
 const NAMES: u32 = 31;
 const TABLES: u32 = 34;
+/// The same as TYPE, of the card that draws if another one shows the picture
+const TYPE_DRAWING: u32 = 57;
 const CAPS_2_7: u32 = 70;
 
 /// `RenderSupported` and `DisplaySupported` of `D3DKMT_ADAPTERTYPE`
@@ -110,7 +112,7 @@ impl Card {
     pub fn answer(&self, kind: u32, data: &mut [u8]) -> Status {
         match kind {
             ADDRESS => fill(data, &self.place.map(u32::from)),
-            TYPE => fill(data, &[SHOWS_PICTURES | if self.draws.is_some() { DRAWS } else { 0 }]),
+            TYPE | TYPE_DRAWING => fill(data, &[SHOWS_PICTURES | if self.draws.is_some() { DRAWS } else { 0 }]),
             COUNT => fill(data, &[1]),
             NAMES => match data.get(..4) {
                 Some([0, 0, 0, 0]) => {
@@ -138,7 +140,11 @@ impl Drawing {
             CAPS_2_0 => fill(data, &[OWN_TABLES]),
             // No second card beside it, and no queues that the card plans itself.
             CAPS_1_3 | CAPS_2_7 => fill(data, &[0]),
-            TABLES => fill(data, &[self.tables, self.address_bits]),
+            // D3DKMT_QUERY_GPUMMU_CAPS starts with the number of the card in a chain.
+            TABLES => match data.get(..4) {
+                Some([0, 0, 0, 0]) => fill(data, &[0, self.tables, self.address_bits]),
+                _ => INVALID_PARAMETER,
+            },
             _ => NOT_SUPPORTED,
         }
     }

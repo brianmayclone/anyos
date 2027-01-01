@@ -290,7 +290,7 @@ pub fn view(
     let end = range.start + range.size;
     let mut mapped = None;
     let first = match (range.what, place) {
-        (What::Zero, _) => Entries::Same(Entry::EMPTY),
+        (What::Zero { .. }, _) => Entries::Same(Entry::EMPTY),
         (What::Computer { address }, _) => {
             Entries::Rising(Entry::page(Physical::computer(address), true, false).ok_or(Error::Invalid)?)
         }
@@ -311,6 +311,7 @@ pub fn view(
         };
         let (of, protection) = match range.what {
             What::Memory { allocation, offset, protection, .. } => (Some((allocation, offset + index * PAGE)), protection),
+            What::Zero { protection } | What::Nothing { protection } => (None, protection),
             _ => (None, 0),
         };
         list.push(change(book, space, &update, range.start + index * PAGE, entries, of, protection)?);

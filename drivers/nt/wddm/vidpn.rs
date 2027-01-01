@@ -165,6 +165,13 @@ impl VidPn {
             .filter(|c| c.width > 0 && c.height > 0)
             .collect()
     }
+    /// Pictures in a second of the pinned signal. 60 if the driver names none.
+    pub fn refresh(&self) -> (u32, u32) {
+        let mut state = STATE.lock();
+        let signal = state.assigned(self.0, Side::Target).and_then(|t| t.known.get(t.pinned?));
+        let refresh = signal.map_or((0, 0), |m| (word(&m[..], 28), word(&m[..], 32)));
+        if refresh.0 == 0 || refresh.1 == 0 { (60, 1) } else { refresh }
+    }
     /// Choose a picture, a signal for it, and show it as it is.
     pub fn pin(&self, picture: Choice) -> bool {
         let mut state = STATE.lock();

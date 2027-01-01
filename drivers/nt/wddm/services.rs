@@ -4,13 +4,13 @@
 //! Layouts and meaning from Microsoft's public documentation of dispmprt.h and
 //! d3dkmddi.h.
 use super::super::{
-    context, executive, kernel,
+    context, executive, firmware, kernel,
     storport::{field, set},
     system,
     wdf::call,
 };
-use super::{abi::interface as at, adapter};
-use crate::{arch::x86::pit, drivers::pci};
+use super::{abi::interface as at, adapter, cardlists::Marks};
+use crate::{arch::x86::{acpi_pm, pit}, drivers::pci, sync::spinlock::Spinlock};
 use core::sync::atomic::Ordering;
 
 const OK: u32 = 0;
@@ -96,26 +96,55 @@ extern "win64" fn report(_: u64, code: u32, a: u64, b: u64, c: u64, d: u64) -> u
     crate::serial_println!("NT display: driver reports {:#x} ({:#x} {:#x} {:#x} {:#x})", code, a, b, c, d);
     0
 }
+
+// ---- tables of the firmware --------------------------------------------------------------------
+unsafe fn firmware(provider: u32, name: Option<u32>, room: u32, out: *mut u8, needed: *mut u32) -> u32 {
+    let name = name.map(u32::to_le_bytes);
+    let found = firmware::find(provider, name, |name| acpi_pm::table(&name, 0));
+    let (status, bytes) = match &found {
+        Ok(data) if data.len() > room as usize || out.is_null() => (firmware::TOO_SMALL, data.len()),
+        Ok(data) => {
+            out.copy_from_nonoverlapping(data.as_ptr(), data.len());
+            (OK, data.len())
+        }
+        Err(status) => (*status, 0),
+    };
+    let asked = name.map(|n| alloc::format!("{}", n.escape_ascii()));
+    crate::serial_println!("NT display: firmware table {:?} of {:#x}: {:#x}, {} bytes", asked, provider, status, bytes);
+    if !needed.is_null() {
+        needed.write(bytes as u32);
+    }
+    status
+}
+unsafe extern "win64" fn firmware_list(_: u64, provider: u32, room: u32, out: *mut u8, needed: *mut u32) -> u32 {
+    firmware(provider, None, room, out, needed)
+}
+unsafe extern "win64" fn firmware_read(_: u64, provider: u32, name: u32, room: u32, out: *mut u8, needed: *mut u32) -> u32 {
+    firmware(provider, Some(name), room, out, needed)
+}
+
 unsafe extern "win64" fn query(handle: u64, kind: u32, out: *mut u8) -> u32 {
     const REPORTS: u32 = 1;
     const TIMED: u32 = 2;
+    const FIRMWARE: u32 = 5;
     if adapter::own(handle).is_none() || out.is_null() {
         return INVALID;
     }
-    let functions: [*const (); 3] = match kind {
-        REPORTS => [report as *const (), nothing as *const (), nothing as *const ()],
-        TIMED => [timed_start as *const (), timed_delay as *const (), timed_wait as *const ()],
+    let functions: &[*const ()] = match kind {
+        REPORTS => &[report as *const (), nothing as *const (), nothing as *const ()],
+        TIMED => &[timed_start as *const (), timed_delay as *const (), timed_wait as *const ()],
+        FIRMWARE => &[firmware_list as *const (), firmware_read as *const ()],
         _ => {
             crate::serial_println!("NT display: service {} is absent", kind);
             return UNSUPPORTED;
         }
     };
-    if field::<u16>(out, 0) < 0x38 {
+    if usize::from(field::<u16>(out, 0)) < 0x20 + functions.len() * 8 {
         return INVALID;
     }
     set(out, 0x08, handle);
-    for (i, f) in [nothing as *const (), nothing as *const ()].into_iter().chain(functions).enumerate() {
-        set(out, 0x10 + i * 8, f as u64);
+    for (i, f) in [nothing as *const (), nothing as *const ()].iter().chain(functions).enumerate() {
+        set(out, 0x10 + i * 8, *f as u64);
     }
     OK
 }
@@ -210,6 +239,33 @@ unsafe extern "win64" fn pages_free(_: u64, wish: *const u8) -> u32 {
     OK
 }
 
+/// DxgkCbMapMdlToIoMmu: a card may use the pages of this list. anyOS does not translate the
+/// addresses of a card, so it reaches them already, at the addresses in the list.
+/// If it ever does (IOMMU), this has to map the pages and the other one to take them away.
+unsafe extern "win64" fn map_for_card(handle: u64, wish: *mut u8) -> u32 {
+    let list = if wish.is_null() { 0 } else { field::<u64>(wish, 0) };
+    if list == 0 || adapter::own(handle).is_none() {
+        return INVALID;
+    }
+    let Some(mark) = MARKS.lock().name(handle) else { return NO_MEMORY };
+    set(wish, 8, mark);
+    OK
+}
+unsafe extern "win64" fn unmap_for_card(handle: u64, wish: *const u8) {
+    let mark = if wish.is_null() { 0 } else { field::<u64>(wish, 0) };
+    if adapter::own(handle).is_none() || !MARKS.lock().give_back(handle, mark) {
+        crate::serial_println!("NT display: a list that the card shall no longer use is not known");
+    }
+}
+static MARKS: Spinlock<Marks> = Spinlock::new(Marks::new());
+/// The driver of this card has ended.
+pub(super) fn gone(handle: u64) {
+    let left = MARKS.lock().end(handle);
+    if left != 0 {
+        crate::serial_println!("NT display: the driver has left {} lists that its card could use", left);
+    }
+}
+
 /// DxgkCbLogEtwEvent: what a driver tells about its card, such as the details of an error
 unsafe extern "win64" fn log_event(id: *const u8, kind: u8, bytes: u16, data: *const u8) {
     use core::sync::atomic::{AtomicU32, Ordering};
@@ -244,5 +300,7 @@ pub(super) fn fill(place: impl Fn(usize, *const ())) {
     place(at::FREE_PIECE, piece_free as *const ());
     place(at::NEW_PAGES, pages_new as *const ());
     place(at::FREE_PAGES, pages_free as *const ());
+    place(at::MAP_FOR_CARD, map_for_card as *const ());
+    place(at::UNMAP_FOR_CARD, unmap_for_card as *const ());
     place(at::IS_FEATURE_ENABLED, feature as *const ());
 }

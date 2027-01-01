@@ -21,17 +21,23 @@ impl<G: Ground> Engine<G> {
         if points.len() != width as usize * height as usize {
             return Err(INVALID);
         }
-        if let Some(job) = screen.job.filter(|job| self.jobs.contains_key(job)) {
-            self.wait_for(job)?;
-            // Whoever polls still learns of it.
-            self.ended.push((job, Outcome::Done));
-        }
+        self.finish_screen(screen)?;
         let copy = self.add_linear(screen.program, (width, height))?;
         let result = self.fetch(screen, &copy, points);
         self.quiet(screen.program);
         self.close_window(&copy);
         self.drop_allocation(copy.id);
         result
+    }
+
+    /// Waits until the card has done all that `draw_screen` gave it.
+    pub fn finish_screen(&mut self, screen: &Screen<G::Pages>) -> Result<()> {
+        if let Some(job) = screen.job.filter(|job| self.jobs.contains_key(job)) {
+            self.wait_for(job)?;
+            // Whoever polls still learns of it.
+            self.ended.push((job, Outcome::Done));
+        }
+        Ok(())
     }
 
     fn fetch(&mut self, screen: &mut Screen<G::Pages>, copy: &Linear, points: &mut [u32]) -> Result<()> {

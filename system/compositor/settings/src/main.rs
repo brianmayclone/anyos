@@ -116,8 +116,8 @@ fn main() {
     }
     // Behind it stands the place of the card.
     let mut words = command.split_whitespace().skip_while(|word| !word.starts_with("--graphics-"));
-    if let Some(word @ ("--graphics-driver" | "--graphics-question")) = words.next() {
-        return graphics_driver::run(words.next().unwrap_or(""), word == "--graphics-question");
+    if words.next() == Some("--graphics-driver") {
+        return graphics_driver::run(words.next().unwrap_or(""));
     }
     if mode == "--new-devices" {
         page_update::new_devices::run();

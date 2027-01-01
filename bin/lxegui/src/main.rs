@@ -76,6 +76,19 @@ fn open_page(address: &str) -> bool {
     tid != u32::MAX && process::detach(tid)
 }
 
+/// Whether a card draws for the Vulkan library of anyOS, and Mesa can translate
+/// OpenGL to it. Without a card Mesa's own renderer needs fewer steps.
+/// A program may be of 32 bits or start one, so that side needs the library too.
+fn opengl_through_vulkan(rootfs: &str) -> bool {
+    use libsyscall::vulkan::{CAPS, ONLY_A_CARD};
+    let exists = |path: &str| anyos_std::fs::stat(&alloc::format!("{rootfs}{path}"), &mut [0; 7]) == 0;
+    const LIBRARIES: &str = "/usr/local/share/vulkan/icd.d";
+    let wide = exists("/usr/lib/x86_64-linux-gnu/dri/zink_dri.so") && exists(&alloc::format!("{LIBRARIES}/anyos.x86_64.json"));
+    let narrow = !exists("/usr/lib/i386-linux-gnu/dri") || exists(&alloc::format!("{LIBRARIES}/anyos.i686.json"));
+    let mut caps = [0u8; 256];
+    wide && narrow && libsyscall::gpu_vulkan(CAPS, 0, caps.as_mut_ptr() as u64, caps.len() as u64, ONLY_A_CARD) != 0
+}
+
 fn launch(args: &str) -> Result<(), &'static str> {
     let (mode, args) = args.split_once(' ')
         .filter(|(mode, _)| matches!(*mode, "--virgl" | "--indirect" | "--software"))
@@ -149,6 +162,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
         "--software" => "LIBGL_ALWAYS_SOFTWARE=1 ",
         "--indirect" => "LIBGL_ALWAYS_INDIRECT=1 ",
         _ if mesa.is_some() => "GALLIUM_DRIVER=virpipe ",
+        "" if !direct && opengl_through_vulkan(&config.rootfs) => "MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink ",
         _ => "",
     };
     let program = args.strip_prefix("/usr/local/bin/lxe-user ").unwrap_or(args)

@@ -474,6 +474,8 @@ fn start_application_processors(acpi_info: Option<&arch::x86::acpi::AcpiInfo>) {
             arch::x86::smp::start_aps(&info.processors);
         }
     }
+    #[cfg(not(test))]
+    drivers::nt::start_cards();
 }
 
 fn load_boot_dlls() {

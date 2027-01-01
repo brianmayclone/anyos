@@ -544,8 +544,10 @@ fn load_pe_image_into_pd(
         None => map_own_image(data, pd_phys, info, image_start, image_pages)?,
     };
 
-    let stack_aslr_offset = random_page_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE;
-    let aslr_stack_top = USER_STACK_TOP - stack_aslr_offset;
+    // A kernel for tests always has the highest place: it is the one that can be too high.
+    let fixed = cfg!(feature = "display-escape-test");
+    let stack_aslr_offset = if fixed { 0 } else { random_page_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE };
+    let aslr_stack_top = crate::memory::user_vmap::WINDOWS_STACK_TOP - stack_aslr_offset;
     let stack_bottom = aslr_stack_top - USER_STACK_PAGES * PAGE_SIZE;
     let stack_mapped = virtual_mem::map_pages_range_in_pd(
         pd_phys,

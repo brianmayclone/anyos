@@ -2500,7 +2500,7 @@ pub(crate) fn open_readable(path: &str) -> Result<FileDescriptor, FsError> {
 fn open_routed(
     path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
-    confined::open(path, &flags)?;
+    let required = if confined::open(path, &flags)? { 0 } else { required };
     confinement::open(path, flags.write || flags.create || flags.truncate || flags.append)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {

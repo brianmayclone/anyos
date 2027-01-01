@@ -4,43 +4,106 @@
 //! watched, because nobody would see that its driver hangs. Who may start is
 //! decided by `libdevices`, see `attempts.rs` in libwindrivers.
 use super::{
-    choose, context, hardware_list, launch, packages, place, report, serves, unplugged, wddm, bound, Package, Place,
+    choose, context, hardware_list, images, launch, packages, place, report, serves, unplugged, wddm, bound, Package, Place,
     PACKAGES, READY, REPORTS, REVISION, RUNNING,
 };
 use crate::{
     drivers::pci::{self, PciDevice},
     fs::vfs,
-    sync::spinlock::Spinlock,
+    sync::{
+        mutex::{Mutex, MutexGuard},
+        spinlock::Spinlock,
+    },
     task::scheduler,
 };
 use alloc::{string::String, vec::Vec};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// Held while a graphics card changes its driver
-pub(super) static DISPLAYS: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(());
+static DISPLAYS: Mutex<()> = Mutex::new(());
+/// Cards whose driver stops them right now. That can take long, so it happens without
+/// `DISPLAYS`: another card that hangs with the desktop must not wait for it.
+static LEAVING: Spinlock<Vec<Place>> = Spinlock::new(Vec::new());
+static RETIRED: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
+/// In a thread of its own, because the program that asked may end meanwhile.
+extern "C" fn retire_card() {
+    retire_next();
+    scheduler::exit_current(0);
+}
+/// Called once for each card in `RETIRED`, no matter who takes which.
+fn retire_next() {
+    let job = RETIRED.lock().pop();
+    if let Some(p) = job {
+        retire(&p);
+        forget_report(place(&p));
+        LEAVING.lock().retain(|other| *other != place(&p));
+    }
+}
+/// It was stopped on purpose, so nothing went wrong.
+fn forget_report(at: Place) {
+    REPORTS.lock().retain(|(other, _)| *other != at);
+    REVISION.fetch_add(1, Ordering::Release);
+}
+/// `DISPLAYS` for a change of this card, once it is not stopping any more
+pub(super) fn changes(at: Place) -> MutexGuard<'static, ()> {
+    loop {
+        let one = DISPLAYS.lock();
+        if !LEAVING.lock().contains(&at) {
+            return one;
+        }
+        drop(one);
+        context::pause(10);
+    }
+}
 /// Longer than any driver needs to start and to draw its first pictures
 const START_MS: u32 = 120_000;
 /// A driver whose thread stands still for this long hangs.
 const STILL_MS: u32 = 10_000;
+/// A driver may need this long to stop its card and to unload itself. That of a large
+/// card took up to seven seconds although no program had used it, and one that is cut off
+/// leaves the card in the middle of something.
+const LEAVE_MS: u32 = 40_000;
 
-/// Maker of the one card that has changed its driver under the desktop so far
-const VIRTIO: u16 = 0x1af4;
-
-/// The driver brings libraries for programs, so it is one with 3D.
-fn is_full(package: &Package) -> bool {
-    let folder = package.path.rsplit_once('/').map_or("", |(f, _)| f);
-    let notes = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
-    notes.split(|b| *b == b'\n').any(|line| line.starts_with(b"user="))
+/// A driver that lost the picture twice within this time does not get a third start.
+const AGAIN_MS: u64 = 60_000;
+/// So many of these starts in one start of the computer
+const AGAIN_MOST: u32 = 5;
+/// Cards with a thread of an ended driver that did not come back. It may still use the
+/// card some day, so no other driver gets it before the computer starts again.
+static STUCK: Spinlock<Vec<Place>> = Spinlock::new(Vec::new());
+pub(super) const HELD: &str = "stored, the last driver did not let go of this card, restart the computer";
+pub(super) fn stuck(p: &PciDevice) -> bool {
+    STUCK.lock().contains(&place(p))
+}
+/// No thread of an earlier driver of this card is left, also of one that crashed and that
+/// nobody waited for.
+pub(super) fn empty(p: &PciDevice) -> bool {
+    while !stuck(p) {
+        let Some(domain) = context::remains(place(p)) else { return true };
+        emptied(p, Some(domain));
+    }
+    false
+}
+/// Wait for the threads of an ended driver. False if one stays.
+fn emptied(p: &PciDevice, domain: Option<&'static context::Domain>) -> bool {
+    if domain.is_none_or(context::end) {
+        return true;
+    }
+    crate::serial_println!("NT display: a thread stays in the driver, the card stays out of use");
+    STUCK.lock().push(place(p));
+    pci::bus_master(p, false);
+    false
 }
 /// Why no display driver can be used on this card, if so
-fn unusable(p: &PciDevice, full: bool) -> Option<&'static str> {
-    if crate::boot::NO_DISPLAY_DRIVERS.load(core::sync::atomic::Ordering::Relaxed) {
+fn unusable(p: &PciDevice) -> Option<&'static str> {
+    if crate::boot::NO_DISPLAY_DRIVERS.load(Ordering::Relaxed) {
         return Some("stored, this start is without drivers of graphics cards");
     }
+    if stuck(p) {
+        return Some(HELD);
+    }
     if wddm::desktop::on(p) {
-        // To show the desktop a driver with 3D needs the picture in the memory of
-        // the card, which does not exist yet. Taking the desktop from a real card
-        // was never proven, so only the card of virtual machines may do it.
-        return (full || p.vendor_id != VIRTIO).then_some("stored, anyOS cannot show the desktop with this driver yet");
+        return (!wddm::may_start(p.vendor_id)).then_some("stored, anyOS cannot show the desktop with this driver yet");
     }
     // The firmware's picture cannot come back once a driver had the card.
     // If nobody knows whose it is, only a desktop on another card proves that.
@@ -48,11 +111,18 @@ fn unusable(p: &PciDevice, full: bool) -> Option<&'static str> {
     let firmware = crate::drivers::framebuffer::carries(place(p), elsewhere);
     (firmware || bound(p)).then_some("stored, this card shows the picture in another way")
 }
+/// Name of a card that runs with the driver of its maker, and how much work of
+/// programs it has done
+pub(crate) fn at_work(at: Place) -> Option<(String, u64)> {
+    let done = wddm::done(at)?;
+    let text = super::status(at)?;
+    Some((text.lines().next().unwrap_or_default().into(), done))
+}
 pub(crate) fn usable(at: Place) -> u32 {
     const NONE: u32 = (-19i32) as u32;
     const KEPT: u32 = (-38i32) as u32;
     let Some(p) = hardware_list().into_iter().find(|p| place(p) == at && p.class_code == 3) else { return NONE };
-    if !READY.load(core::sync::atomic::Ordering::Acquire) {
+    if !READY.load(Ordering::Acquire) {
         return KEPT;
     }
     if serves(&p) {
@@ -63,26 +133,43 @@ pub(crate) fn usable(at: Place) -> u32 {
     let package = packages().into_iter().find(|k| k.class == "display" && k.ids.contains(&(p.vendor_id, p.device_id)));
     match package {
         None => NONE,
-        Some(k) if unusable(&p, is_full(&k)).is_some() => KEPT,
+        Some(_) if unusable(&p).is_some() => KEPT,
         Some(_) => 0,
     }
 }
+/// The device keeps its driver until the next start.
+const LATER: u32 = (-95i32) as u32;
 /// The user does not want the driver any more.
 pub(crate) fn stop(at: Place) -> u32 {
     let Some(p) = hardware_list().into_iter().find(|p| place(p) == at && p.class_code == 3) else {
         return (-19i32) as u32;
     };
-    let _one = DISPLAYS.lock();
+    // A driver in its start, or one that stops its card itself after a failed test, is not
+    // ready. It gets its time, and the watch still ends one that hangs, so nothing is
+    // locked or announced yet.
+    if !wddm::desktop::on(&p) {
+        context::within(START_MS + STILL_MS, || !serves(&p) || wddm::beat(at).is_some());
+    }
+    let one = changes(at);
     if !serves(&p) {
         return 0;
     }
-    if wddm::desktop::on(&p) {
-        return_desktop(&p);
-    } else {
-        halt(&p);
+    if !wddm::desktop::on(&p) {
+        LEAVING.lock().push(at);
+        RETIRED.lock().push(p.clone());
+        drop(one);
+        if scheduler::spawn_worker(retire_card, context::CARDS, "nt_card") == 0 {
+            retire_next();
+        }
+        drop(changes(at));
+        return 0;
     }
-    REPORTS.lock().retain(|(other, _)| *other != at);
-    REVISION.fetch_add(1, core::sync::atomic::Ordering::Release);
+    // Without this driver the screen would stay dark until the next start.
+    if wddm::desktop::from_firmware() {
+        return LATER;
+    }
+    return_desktop(&p);
+    forget_report(at);
     0
 }
 /// Start the ordered driver of a graphics card now. If the card shows the
@@ -91,9 +178,11 @@ pub(super) fn start(p: &PciDevice) -> u32 {
     const NONE: u32 = (-19i32) as u32;
     const FAILED: u32 = (-5i32) as u32;
     const KEPT: u32 = (-38i32) as u32;
+    // The package may be another one than at the last start.
+    *PACKAGES.lock() = None;
     wddm::take(true);
     let Some(package) = choose(p).filter(|k| k.class == "display") else { return NONE };
-    if let Some(why) = unusable(p, is_full(&package)) {
+    if let Some(why) = unusable(p) {
         wddm::forget();
         report(p, why.into());
         return KEPT;
@@ -129,7 +218,7 @@ static WATCHED: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
 /// reset of a card that does not come back. So the driver ends if it cannot be watched.
 pub(super) fn watch(p: &PciDevice) -> bool {
     WATCHED.lock().push(p.clone());
-    let watched = scheduler::spawn_worker(watch_card, 60, "nt_card") != 0;
+    let watched = scheduler::spawn_worker(watch_card, context::WATCHERS, "nt_card") != 0;
     if !watched {
         WATCHED.lock().retain(|w| place(w) != place(p));
         halt(p);
@@ -142,19 +231,35 @@ extern "C" fn watch_card() {
     const STEP: u32 = 250;
     let job = WATCHED.lock().pop();
     if let Some(p) = job {
+        // The start that is watched. Another driver on the card has its own watch.
+        let mut mine = None;
+        let mut ended = || {
+            let now = domain(&p);
+            mine = mine.or(now);
+            !serves(&p) || matches!((mine, now), (Some(a), Some(b)) if !core::ptr::eq(a, b)) || mine.is_some() && now.is_none()
+        };
         let (mut last, mut still, mut waited, mut longest) = (None, 0, 0, 0);
+        let (mut reset, mut resetting) = (0, 0);
+        let (mut routine, mut inside) = (0, 0);
         let why = loop {
-            if !serves(&p) {
+            if ended() {
                 break None;
             }
-            context::pause(STEP);
+            let passed = context::step(STEP);
             match wddm::beat(place(&p)) {
                 // Not started yet
-                None if last.is_none() => waited += STEP,
+                None if last.is_none() => waited += passed,
                 now if now.is_some() && now != last => (last, still) = (now, 0),
                 // None: it has stopped, but a thread is still in the driver.
-                _ => still += STEP,
+                _ => still += passed,
             }
+            // Also while it starts, when there is no beat yet
+            let now = wddm::reset_of(place(&p));
+            resetting = if now != 0 && now == reset { resetting + passed } else { 0 };
+            reset = now;
+            let now = wddm::routine_of(place(&p));
+            inside = if now != 0 && now == routine { inside + passed } else { 0 };
+            routine = now;
             if still > longest && still >= 1000 {
                 longest = still;
                 crate::serial_println!("NT display: the driver was busy for {} ms", still);
@@ -162,13 +267,13 @@ extern "C" fn watch_card() {
             if waited >= START_MS {
                 break Some("stopped, the driver did not start in time");
             }
-            if still >= STILL_MS {
+            if still >= STILL_MS || resetting >= STILL_MS || inside >= STILL_MS {
                 break Some("stopped, the driver does not answer");
             }
         };
         if let Some(why) = why {
-            let _one = DISPLAYS.lock();
-            if serves(&p) {
+            let _one = changes(place(&p));
+            if !ended() {
                 crate::serial_println!("NT display: {}", why);
                 halt(&p);
                 report(&p, why.into());
@@ -177,16 +282,45 @@ extern "C" fn watch_card() {
     }
     scheduler::exit_current(0);
 }
+fn domain(p: &PciDevice) -> Option<&'static context::Domain> {
+    RUNNING.lock().iter().find(|r| place(&r.device) == place(p)).and_then(|r| r.domain)
+}
+/// End a driver that works, so that it can start again. It stops its card itself.
+/// Only one that does not manage that is cut off.
+fn retire(p: &PciDevice) {
+    let domain = domain(p);
+    if !wddm::leave(place(p), LEAVE_MS) {
+        // It has just ended by itself. Its last thread is done, or it resets the card now.
+        if !serves(p) || domain.is_some_and(|d| d.dead()) && context::within(5000, || !serves(p)) {
+            emptied(p, domain);
+            *PACKAGES.lock() = None;
+            return;
+        }
+        crate::serial_println!("NT display: the driver did not stop its card, it is cut off");
+        return halt(p);
+    }
+    // Its last thread resets the card. Nobody may use it before that.
+    if !context::within(5000, || !serves(p)) {
+        return halt(p);
+    }
+    emptied(p, domain);
+    *PACKAGES.lock() = None;
+}
 /// End the driver of a card without the desktop. If one of its threads does not
 /// leave it, the card stays out of use, without access to the memory.
 fn halt(p: &PciDevice) {
-    let domain = RUNNING.lock().iter().find(|r| place(&r.device) == place(p)).and_then(|r| r.domain);
+    let domain = domain(p);
+    if let Some(domain) = domain {
+        domain.mark.breaks();
+    }
     if unplugged(p) {
-        if !domain.is_none_or(context::end) {
-            crate::serial_println!("NT display: a thread stays in the driver");
-        }
-        if !pci::reset(p, context::pause) {
+        let empty = emptied(p, domain);
+        let reset = pci::reset(p, context::pause);
+        if !reset || !empty {
             pci::bus_master(p, false);
+        }
+        if let Some(domain) = domain {
+            images::ended(domain, p, reset);
         }
     }
 }
@@ -198,6 +332,34 @@ pub(super) fn desktop_lost(p: &PciDevice, turn: u32) {
         return_desktop(p);
     }
 }
+/// The picture of the firmware is gone for good, so the driver gets one more start on the
+/// card, which was reset. True if it shows the desktop again.
+fn once_more(p: &PciDevice) -> bool {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let now = crate::arch::x86::pit::real_ms_since_boot().max(1);
+    let last = LAST.swap(now, Ordering::AcqRel);
+    let soon = last != 0 && now.saturating_sub(last) < AGAIN_MS;
+    if soon || COUNT.fetch_add(1, Ordering::AcqRel) >= AGAIN_MOST || !wddm::again(place(p)) {
+        return false;
+    }
+    crate::serial_println!("NT display: the driver starts once more, nothing else can show a picture");
+    *PACKAGES.lock() = None;
+    let Some(package) = choose(p).filter(|k| k.class == "display") else {
+        wddm::forget();
+        return false;
+    };
+    wddm::desktop::begin_again();
+    if launch(package, p) && wddm::desktop::wait(p) {
+        wddm::desktop::guard();
+        return true;
+    }
+    wddm::forget();
+    // This time there is no other start, however long it took.
+    LAST.store(crate::arch::x86::pit::real_ms_since_boot().max(1), Ordering::Release);
+    return_desktop(p);
+    true
+}
 /// The card with the desktop goes back to the driver of anyOS. The caller holds
 /// `DISPLAYS`.
 pub(super) fn return_desktop(p: &PciDevice) {
@@ -207,20 +369,23 @@ pub(super) fn return_desktop(p: &PciDevice) {
     let why = REPORTS.lock().iter().find(|(at, _)| *at == place(p)).map(|(_, text)| text.clone());
     // A driver that ends by itself resets the card. Not under the next one.
     let resets = || RUNNING.lock().iter().any(|r| r.leaving && place(&r.device) == place(p));
-    for _ in 0..500 {
-        if !resets() {
-            break;
-        }
-        context::pause(10);
-    }
-    let mut free = !resets();
-    let domain = RUNNING.lock().iter().find(|r| place(&r.device) == place(p)).and_then(|r| r.domain);
+    let mut free = context::within(5000, || !resets());
+    let domain = domain(p);
     if unplugged(p) {
         // Nobody may touch the card once the other driver has it.
-        free &= domain.is_none_or(context::end);
-        if !pci::reset(p, context::pause) {
+        let empty = emptied(p, domain);
+        free &= empty;
+        let kept = wddm::desktop::untouched(p);
+        let reset = !kept && pci::reset(p, context::pause);
+        if !kept && (!reset || !empty) {
             pci::bus_master(p, false);
         }
+        if let Some(domain) = domain {
+            images::ended(domain, p, reset);
+        }
+    }
+    if free && wddm::desktop::from_firmware() && !wddm::desktop::untouched(p) && once_more(p) {
+        return;
     }
     wddm::desktop::give_back(p, free);
     let why = why.filter(|w| w != "running" && w != "starting").unwrap_or_else(|| "no picture in time".into());

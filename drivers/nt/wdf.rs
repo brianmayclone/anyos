@@ -77,6 +77,8 @@ pub(super) struct Host {
     pub(super) radio: wdi::Adapter,
     state: UnsafeCell<State>,
     pub(super) values: UnsafeCell<Vec<(String, String)>>,
+    /// DriverEntry object and immutable parameters for this display domain.
+    pub(super) parameters: super::parameters::Parameters,
 }
 unsafe impl Sync for Host {}
 unsafe impl Send for Host {}
@@ -117,6 +119,7 @@ pub(super) fn prepare(
         radio: wdi::Adapter::new(),
         state: Default::default(),
         values: UnsafeCell::new(values.to_vec()),
+        parameters: super::parameters::Parameters::new(),
     }));
     HOSTS.lock().push(host);
     host
@@ -1033,7 +1036,7 @@ pub(super) fn control(h: &'static Host, driver: *mut u8) -> String {
 /// Start the thread for calls, timers and results of the device.
 pub(super) fn serve_with(h: &'static Host) -> Result<(), String> {
     SERVICE.lock().push(h);
-    if scheduler::spawn_worker(service, 60, "nt_wdf") == 0 {
+    if scheduler::spawn_worker(service, context::DRIVERS, "nt_wdf") == 0 {
         SERVICE.lock().retain(|s| !core::ptr::eq(*s, h));
         return Err("no thread for the device".into());
     }

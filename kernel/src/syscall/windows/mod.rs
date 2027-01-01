@@ -2420,7 +2420,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     let dll = normalize_module_name(name);
     let path = if name.contains(['/', '\\', ':']) {
         let path = dos_path_to_native(name)?;
-        if !places::editable(&path) {
+        if !places::loadable(&path) {
             return None;
         }
         pseudo_console::library(&dll, path)
@@ -2460,7 +2460,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     if let Some((mut imports, end, slot)) = pe32 {
         // PE32 system imports are supplied by the already mapped runtime.
         // Dynamic plug-ins must name an explicit application file on drive C.
-        if !places::editable(&path) || !dll.ends_with(".dll")
+        if !places::loadable(&path) || !dll.ends_with(".dll")
             || !name.contains(['/', '\\']) {
             return None;
         }
@@ -2817,18 +2817,28 @@ fn nt_open_file(
 }
 
 /// A restricted program does not learn whether a closed path exists, what it
-/// is, or whether somebody uses it.
-fn refuse_closed(native: &str) -> Result<(), u32> {
-    match crate::fs::vfs::confined::read(native) {
+/// is, or whether somebody uses it. The worker of the graphics service opens the
+/// files of its driver, but only to read them: a handle that may delete would
+/// let the kernel remove the file when the worker ends.
+fn refuse_closed(native: &str, desired_access: u64, creation: u64) -> Result<(), u32> {
+    use crate::fs::vfs::confined;
+    let found = if only_reads(desired_access, creation) { confined::query(native) } else { confined::read(native) };
+    match found {
         Err(crate::fs::vfs::FsError::PermissionDenied) => Err(STATUS_ACCESS_DENIED),
         _ => Ok(()),
     }
 }
 
+/// Reading, executing, attributes and waiting, in an existing file
+pub(crate) fn only_reads(desired_access: u64, creation: u64) -> bool {
+    const READING: u64 = 0x8000_0000 | 0x2000_0000 | 0x10_0000 | 0x2_0000 | 0x80 | 0x20 | 0x8 | 0x1;
+    desired_access & !READING == 0 && creation == OPEN_EXISTING
+}
+
 /// Whether the name is what FILE_DIRECTORY_FILE or FILE_NON_DIRECTORY_FILE
 /// asks for. A missing directory is made here. Returns how to open the name
 /// afterwards, and whether it is new.
-fn nt_open_kind(path: &str, creation: u64, options: u64) -> Result<(u64, bool), u32> {
+fn nt_open_kind(path: &str, desired_access: u64, creation: u64, options: u64) -> Result<(u64, bool), u32> {
     const DIRECTORY: u64 = 0x1;
     const NO_DIRECTORY: u64 = 0x40;
     let (wanted, unwanted) = (options & DIRECTORY != 0, options & NO_DIRECTORY != 0);
@@ -2840,7 +2850,7 @@ fn nt_open_kind(path: &str, creation: u64, options: u64) -> Result<(u64, bool), 
     }
     // Missing names and refused paths get their status from the open itself.
     let Some(native) = dos_path_to_native(path) else { return Ok((creation, false)) };
-    refuse_closed(&native)?;
+    refuse_closed(&native, desired_access, creation)?;
     match crate::fs::vfs::stat(&native) {
         Ok(_) if creation == CREATE_NEW => Err(STATUS_OBJECT_NAME_COLLISION),
         Ok(found) => match found.file_type == crate::fs::file::FileType::Directory {
@@ -2882,7 +2892,7 @@ fn nt_open_path(
         write_io_status(io_status, STATUS_INVALID_PARAMETER, 0);
         return STATUS_INVALID_PARAMETER;
     }
-    let opened = nt_open_kind(path, creation, options).and_then(|(creation, new)| {
+    let opened = nt_open_kind(path, desired_access, creation, options).and_then(|(creation, new)| {
         open_wxe_file_handle(path, desired_access, creation, share, false)
             .map(|(handle, info)| (handle, if new { FILE_CREATED } else { info }))
     });
@@ -3003,7 +3013,7 @@ fn open_wxe_file_handle(
         return Err(STATUS_OBJECT_NAME_INVALID);
     }
     let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
-    refuse_closed(&native)?;
+    refuse_closed(&native, desired_access, creation)?;
     let reservation = sharing::Reservation::acquire(&native, desired_access, share)?;
     let wants_write = (desired_access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA)) != 0;
     let append_only = !wants_write && (desired_access & FILE_APPEND_DATA) != 0;

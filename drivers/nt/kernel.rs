@@ -226,6 +226,12 @@ unsafe extern "win64" fn vsnprintf_s(
     }
     if n <= limit { n as i32 } else { -1 }
 }
+/// What a driver tells a debugger
+fn say(text: &str) {
+    if super::trace::on() || crate::drivers::serial::is_verbose() {
+        crate::serial_println!("NT driver: {}", text.trim_end());
+    }
+}
 /// Prints up to five arguments, the rest as zero.
 unsafe extern "win64" fn print(format: *const u8, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32 {
     let args = [a, b, c, d, e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -233,14 +239,14 @@ unsafe extern "win64" fn print(format: *const u8, a: u64, b: u64, c: u64, d: u64
     let n = vsnprintf_s(text.as_mut_ptr(), text.len(), text.len(), format, args.as_ptr());
     let n = if n < 0 { text.len() - 1 } else { n as usize };
     let text = core::str::from_utf8(&text[..n]).unwrap_or("?");
-    crate::serial_verbose_println!("NT driver: {}", text.trim_end());
+    say(text);
     0
 }
 unsafe extern "win64" fn print_list(_component: u32, _level: u32, format: *const u8, args: *const u64) -> u32 {
     let mut text = [0u8; 160];
     let n = vsnprintf_s(text.as_mut_ptr(), text.len(), text.len(), format, args);
     let n = if n < 0 { text.len() - 1 } else { n as usize };
-    crate::serial_verbose_println!("NT driver: {}", core::str::from_utf8(&text[..n]).unwrap_or("?").trim_end());
+    say(core::str::from_utf8(&text[..n]).unwrap_or("?"));
     0
 }
 /// A check in a driver built for tests failed. It goes on, as without a debugger.
@@ -418,6 +424,11 @@ struct Start {
 }
 /// Objects of running driver threads by thread number
 static OBJECTS: Spinlock<Vec<(u32, u64)>> = Spinlock::new(Vec::new());
+/// Only live threads created with a Windows thread object may change
+/// their own scheduling priority. Never interpret a handle as a TID.
+pub(super) fn own_thread(tid: u32) -> Option<u64> {
+    OBJECTS.lock().iter().find(|(t, _)| *t == tid).map(|(_, object)| *object)
+}
 fn signal_end() {
     let tid = scheduler::current_tid();
     let mut objects = OBJECTS.lock();
@@ -425,6 +436,11 @@ fn signal_end() {
         let (_, object) = objects.swap_remove(i);
         unsafe { set_event(object as *mut u8) };
     }
+}
+/// This thread ends without a word to those that wait for it: the driver has ended.
+pub(super) fn forget_thread() {
+    let tid = scheduler::current_tid();
+    OBJECTS.lock().retain(|(t, _)| *t != tid);
 }
 extern "win64" fn end_thread(_status: u32) -> ! {
     signal_end();
@@ -436,6 +452,7 @@ extern "C" fn thread() {
     if let Some(s) = start {
         if super::memory::leave_low_memory() {
             context::Context::join(s.domain);
+            s.domain.came();
             let run: extern "win64" fn(u64, u64) = unsafe { core::mem::transmute(s.routine) };
             if s.object != 0 {
                 if s.domain.apart.load(core::sync::atomic::Ordering::Relaxed) {
@@ -447,6 +464,8 @@ extern "C" fn thread() {
             signal_end();
             s.domain.exit();
             context::leave();
+        } else {
+            s.domain.came();
         }
     }
     scheduler::exit_current(0);
@@ -463,9 +482,13 @@ pub(super) fn spawn_in(domain: &'static context::Domain, routine: u64, argument:
     start(domain, routine, argument, 0, 0)
 }
 fn start(domain: &'static context::Domain, routine: u64, argument: u64, second: u64, object: u64) -> bool {
+    if !domain.comes() {
+        return false;
+    }
     STARTS.lock().push(Start { routine, argument, second, object, domain });
-    scheduler::spawn_worker(thread, 55, "nt_thread") != 0 || {
+    scheduler::spawn_worker(thread, domain.priority(context::DRIVERS), "nt_thread") != 0 || {
         STARTS.lock().retain(|s| s.argument != argument || s.routine != routine);
+        domain.came();
         false
     }
 }
@@ -525,9 +548,11 @@ pub(super) unsafe fn routine(name: *const u8, find: fn(&str) -> Option<u64>) -> 
     let Ok(name) = core::str::from_utf8(&ascii[..n]) else { return 0 };
     let found = find(name);
     if found.is_none() {
-        crate::serial_verbose_println!("NT driver: optional function {} absent", name);
+        if super::trace::on() || crate::drivers::serial::is_verbose() {
+            crate::serial_println!("NT driver: optional function {} absent", name);
+        }
     }
-    found.map_or(0, |f| super::calls::follow_found(name, f))
+    found.map_or(0, |f| super::calls::follow_found(name, super::border::through_found(name, f)))
 }
 extern "win64" fn pure_call() -> ! {
     context::abandon("driver called a missing method")
@@ -551,7 +576,12 @@ unsafe extern "win64" fn processor_from_index(index: u32, out: *mut u32) -> u32 
     out.write(index << 16);
     0
 }
-unsafe extern "win64" fn mapped_address(mdl: *const u8) -> u64 {
+unsafe extern "win64" fn mapped_address(mdl: *const u8, mode: u8) -> u64 {
+    // A program could not use an address of the kernel.
+    if mode != 0 {
+        crate::serial_println!("NT driver: a memory list for a program refused");
+        return 0;
+    }
     mdl.add(0x18).cast::<u64>().read()
 }
 extern "win64" fn not_found() -> u32 {
@@ -684,8 +714,9 @@ unsafe extern "win64" fn memcpy_s(out: *mut u8, size: usize, from: *const u8, n:
     context::moving(out, from, n, || core::ptr::copy(from, out, n));
     0
 }
-unsafe extern "win64" fn compare_memory(a: *const u8, b: *const u8, n: usize) -> usize {
-    context::moving(a, b, n, || (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count())
+super::seh::entry!(compare_memory => compare_for);
+unsafe extern "win64" fn compare_for(a: *const u8, b: *const u8, n: usize, trap: *mut super::seh::Trap) -> usize {
+    context::moving_for(trap, a, b, n, || (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count())
 }
 unsafe extern "win64" fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     for i in 0..n {

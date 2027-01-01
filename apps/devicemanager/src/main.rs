@@ -384,6 +384,9 @@ impl Manager {
         if let Some(field) = graphics {
             // Keep the selection visible below the device status or class count.
             fields.insert(1, field);
+            if let Some(field) = package::maker(self) {
+                fields.insert(2, field);
+            }
         }
         let (right, viewport_h) = self.scroll.get_size();
         self.online.set_visible(show_online);

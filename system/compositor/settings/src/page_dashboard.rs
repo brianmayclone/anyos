@@ -1,7 +1,7 @@
 //! Settings home. The summary rows double as shortcuts to the corresponding page.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use anyos_std::i18n::t;
 use anyos_std::ui::window;
 use anyos_std::{net, sys};
@@ -79,7 +79,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     let summary = format!("{} {}   ·   {} / {} MiB", sys::cpu_count(), t("cores"), total.saturating_sub(free), total);
     shortcut(&hardware, BuiltinId::Devices, "cpu", t("CPU and memory"), &summary);
     layout::build_separator(&hardware);
-    shortcut(&hardware, BuiltinId::Devices, "devices", t("Graphics"), &window::gpu_name());
+    shortcut(&hardware, BuiltinId::Devices, "devices", t("Graphics"), &graphics());
     layout::build_separator(&hardware);
     let secs = sys::uptime() / sys::tick_hz().max(1);
     layout::build_info_row(&hardware, t("Uptime"), &duration(secs as u64 / 60), false);
@@ -96,6 +96,14 @@ fn duration(minutes: u64) -> String {
         (0, _) => format!("{hours} h {minutes} min"),
         _ => format!("{days} {}, {hours} h", t(if days == 1 { "day" } else { "days" })),
     }
+}
+
+/// Cards that have really worked with the driver of their maker, otherwise what
+/// shows the desktop
+fn graphics() -> String {
+    let cards = libdevices::at_work::all();
+    let names: Vec<_> = cards.iter().filter(|c| c.done > 0).map(|c| c.name.as_str()).collect();
+    if names.is_empty() { window::gpu_name() } else { names.join(", ") }
 }
 
 fn shortcut(card: &ui::Card, page: BuiltinId, icon: &'static str, name: &str, detail: &str) {

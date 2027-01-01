@@ -6,7 +6,7 @@ use crate::memory::{
     physical, physmap, virtual_mem, FRAME_SIZE,
 };
 use crate::sync::spinlock::Spinlock;
-use alloc::{boxed::Box, collections::VecDeque, string::String};
+use alloc::{boxed::Box, collections::VecDeque, string::String, vec::Vec};
 use core::{
     alloc::Layout,
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
@@ -51,6 +51,18 @@ pub(super) fn in_image(address: u64) -> bool {
     (BASE..END).contains(&address)
 }
 
+/// Where the images begin and end
+static IMAGES: Spinlock<Vec<(u64, u64)>> = Spinlock::new(Vec::new());
+/// The image with this address
+pub(super) fn image_at(address: u64) -> Option<u64> {
+    IMAGES.lock().iter().find(|(from, to)| (*from..*to).contains(&address)).map(|(from, _)| *from)
+}
+/// Eight bytes of the kernel's half, or nothing where no memory is
+pub(super) fn look(at: u64) -> Option<u64> {
+    let there = |at: u64| at >= 0xffff_8000_0000_0000 && physical(at).is_some();
+    (there(at) && there(at.checked_add(7)?)).then(|| unsafe { (at as *const u64).read_unaligned() })
+}
+
 fn map(at: u64, flags: u64) -> Option<*mut u8> {
     // Not from the small area for old devices: one image can take 100 MiB.
     let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
@@ -69,6 +81,9 @@ fn map(at: u64, flags: u64) -> Option<*mut u8> {
 /// Windows build that drivers see. WXE reports the same one to programs by
 /// default (`child_nt_build` in the Windows syscalls); keep both equal.
 pub(super) const BUILD: u32 = 19041;
+/// One more in the tick count that drivers read, in 100 ns. They multiply the count by
+/// what `KeQueryTimeIncrement` gives, so both have to be the same.
+pub(super) const TICK: u32 = 156_250;
 
 /// Runs before the first process exists. Address spaces copy the top level
 /// of the kernel half once, so both windows have to be present by then.
@@ -159,9 +174,11 @@ pub(super) fn scarce() -> bool {
     END - *NEXT.lock() < (END - BASE) / 4
 }
 
-/// Pages stay for the lifetime of the system: a driver has no safe unload
-/// while an interrupt or a thread may still execute its code.
-pub(super) fn install(image: &Image, base: u64) -> Result<(), String> {
+/// Map the pages of an image and fill them. `frames` is memory that an earlier image
+/// left, and afterwards all that this one has, also after a failure. Nothing is mapped
+/// then. What becomes of the pages later: see `images`. Those of other drivers stay for
+/// the lifetime of the system.
+pub(super) fn install(image: &Image, base: u64, frames: &mut Vec<PhysAddr>) -> Result<(), String> {
     let nx = virtual_mem::page_nx_flag();
     for (i, page) in image.bytes.chunks_exact(FRAME_SIZE).enumerate() {
         let at = i * FRAME_SIZE;
@@ -170,20 +187,37 @@ pub(super) fn install(image: &Image, base: u64) -> Result<(), String> {
             None => nx,
             Some(s) => (if s.execute { 0 } else { nx }) | (u64::from(s.write) << 1),
         };
-        let Some(target) = map(base + at as u64, flags) else {
-            for page in 0..i {
-                let page = VirtAddr::new(base + (page * FRAME_SIZE) as u64);
-                let frame = virtual_mem::virt_to_phys(page);
-                virtual_mem::unmap_page(page);
-                if let Some(frame) = frame {
-                    physical::free_frame(PhysAddr::new(frame));
-                }
-            }
+        if i == frames.len() {
+            frames.extend(physical::alloc_frame_with(physical::FrameAllocPolicy::Any));
+        }
+        let frame = frames.get(i).copied();
+        let target = frame.and_then(physmap::phys_to_virt);
+        let (Some(frame), Some(target)) = (frame, target) else {
+            hide(base, at);
             return Err("no memory for the driver image".into());
         };
+        // First the content: nobody sees what was there before.
         unsafe { target.copy_from_nonoverlapping(page.as_ptr(), FRAME_SIZE) };
+        if !virtual_mem::map_page(VirtAddr::new(base + at as u64), frame, flags) {
+            hide(base, at);
+            return Err("no memory for the driver image".into());
+        }
     }
+    IMAGES.lock().push((base, base + image.bytes.len() as u64));
     Ok(())
+}
+/// Take pages of an image out of the address space, on all processors. Their memory
+/// stays with the caller.
+pub(super) fn hide(base: u64, bytes: usize) {
+    IMAGES.lock().retain(|(from, _)| *from != base);
+    for at in (0..bytes).step_by(FRAME_SIZE) {
+        virtual_mem::take_page(VirtAddr::new(base + at as u64));
+    }
+    crate::arch::x86::smp::flush_shared_kernel_mappings();
+}
+/// For a driver that did not start
+pub(super) fn release(frames: Vec<PhysAddr>) {
+    frames.into_iter().for_each(physical::free_frame);
 }
 
 /// Clocks on the shared page: interrupt time, system time and tick count.
@@ -202,7 +236,7 @@ pub(crate) fn tick() {
     };
     set(0x08, now);
     set(0x14, EPOCH.load(Ordering::Relaxed) + now);
-    set(0x320, now / 156_250);
+    set(0x320, now / u64::from(TICK));
 }
 static CLOCKS: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 static EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -256,6 +290,35 @@ pub(super) fn physical(address: u64) -> Option<u64> {
     virtual_mem::virt_to_phys(VirtAddr::new(address))
 }
 
+/// `MmCopyMemory`: what is there is copied, never registers of a device. An address of a
+/// program counts as one without memory.
+pub(super) unsafe extern "win64" fn copy_memory(
+    to: *mut u8, from: u64, bytes: usize, flags: u32, moved: *mut usize,
+) -> u32 {
+    const PHYSICAL: u32 = 1;
+    const VIRTUAL: u32 = 2;
+    if moved.is_null() || !matches!(flags, PHYSICAL | VIRTUAL) {
+        return 0xc000_000d; // STATUS_INVALID_PARAMETER
+    }
+    let mut done = 0;
+    while done < bytes {
+        let Some(at) = from.checked_add(done as u64) else { break };
+        let n = (FRAME_SIZE - at as usize % FRAME_SIZE).min(bytes - done);
+        let place = match flags {
+            PHYSICAL => Some(at),
+            _ if at < 0xffff_8000_0000_0000 => None,
+            _ => physical(at),
+        };
+        let memory = |p: &u64| !crate::arch::x86::pad_host::device_range(*p, *p + n as u64);
+        let ours = place.filter(|p| *p < physmap::limit()).filter(memory);
+        let Some(source) = ours.and_then(|p| physmap::phys_to_virt(PhysAddr::new(p))) else { break };
+        core::ptr::copy(source, to.add(done), n);
+        done += n;
+    }
+    moved.write(done);
+    if done == bytes { 0 } else { 0x8000_000d } // STATUS_PARTIAL_COPY
+}
+
 /// Physically contiguous, cleared, and never moved.
 pub(super) struct Run {
     pub(super) ptr: *mut u8,
@@ -287,6 +350,30 @@ impl Drop for Run {
         for i in 0..self.bytes / FRAME_SIZE {
             physical::free_frame(PhysAddr::new(base + (i * FRAME_SIZE) as u64));
         }
+    }
+}
+
+/// What `MmCopyMemory` takes for memory comes from the list of the firmware, which is there
+/// only after the unit tests.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_copies(ctx: &mut crate::kunit::TestContext) {
+    // A driver copies by both kinds of address, and only what is memory.
+    let (source, target) = (allocate(9000), allocate(9000));
+    unsafe {
+        (0..9000).for_each(|i| source.add(i).write((i % 251) as u8));
+        let mut moved = 0;
+        let same = |n: usize| (0..n).all(|i| target.add(i).read() == (i % 251) as u8);
+        let status = copy_memory(target, source as u64, 9000, 2, &mut moved);
+        ctx.expect_true(status == 0 && moved == 9000 && same(9000), "copied by its address");
+        target.write_bytes(0, 9000);
+        let status = copy_memory(target, physical(source as u64).unwrap_or(0), 100, 1, &mut moved);
+        ctx.expect_true(status == 0 && moved == 100 && same(100), "copied by its physical address");
+        for (from, kind) in [(0x1000, 2), (0xfee0_0000, 1), (u64::MAX - 7, 2)] {
+            let status = copy_memory(target, from, 8, kind, &mut moved);
+            ctx.expect_true(status == 0x8000_000d && moved == 0, "nothing copied that is not memory");
+        }
+        free(source);
+        free(target);
     }
 }
 

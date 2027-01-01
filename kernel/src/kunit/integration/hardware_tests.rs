@@ -24,6 +24,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "windows_drivers_copy_only_memory",
+            run: crate::drivers::nt::test_copies,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "crashes_in_windows_drivers",
             run: crate::drivers::nt::test_crashes,
         },
@@ -31,6 +36,26 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "work_items_of_windows_drivers",
             run: crate::drivers::nt::test_work_items,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "threads_of_windows_drivers_take_turns",
+            run: crate::drivers::nt::test_turns,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "threads_of_windows_drivers_stand_in_line",
+            run: crate::drivers::nt::test_line,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "new_threads_of_windows_drivers",
+            run: crate::drivers::nt::test_new_thread,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "programs_beside_a_windows_driver_in_a_loop",
+            run: crate::drivers::nt::test_loop_beside_programs,
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
@@ -158,6 +183,7 @@ fn test_power_button_without_a_desktop(ctx: &mut TestContext) {
         ctx.expect_true(repeated(&last, 60), "its second report");
         ctx.expect_true(!repeated(&last, 160), "another press");
         late_wake_button(ctx);
+        methods_for_graphics(ctx);
     }
     let _ = ctx;
 }
@@ -182,6 +208,47 @@ fn late_wake_button(ctx: &mut TestContext) {
     anyos_power_event(SLEEP_BUTTON, 0);
     ctx.expect_eq(buttons(), 1, "a later press counts");
     ENDED.store(before, Relaxed);
+}
+
+/// The firmware of QEMU describes its graphics card. The power worker asks it for a method
+/// there, as for the driver of a maker.
+#[cfg(target_arch = "x86_64")]
+fn methods_for_graphics(ctx: &mut TestContext) {
+    use crate::arch::x86::{acpi_pm::{events, methods::*}, pit};
+    use crate::{sync::spinlock::Spinlock, task::scheduler};
+    ctx.expect_true(served(5, 9, false), "another thread");
+    ctx.expect_true(!served(9, 9, false), "the worker would wait for itself");
+    ctx.expect_true(!served(5, 9, true), "nobody serves while switching off");
+    ctx.expect_true(!served(5, 0, false), "without a worker");
+    let card = crate::drivers::pci::devices().into_iter().find(|p| p.class_code == 3 && p.bus == 0);
+    let Some(card) = card.filter(|_| events::ready() && events::methods()) else {
+        crate::serial_println!("    [NOTE] no method was asked for: no card on the first bus, or no events");
+        return;
+    };
+    let ask = |method: &[u8]| {
+        let call = alloc::sync::Arc::new(Call {
+            path: alloc::vec![u32::from(card.device) << 16 | u32::from(card.function)],
+            method: method.into(),
+            input: alloc::vec::Vec::new(),
+            count: 0,
+            room: 64,
+            answer: Spinlock::new(None),
+        });
+        if !hand_in(&call) {
+            return None;
+        }
+        for _ in 0..200 {
+            if let Some(answer) = call.answer.lock().take() {
+                return Some((answer.end, answer.count, answer.bytes));
+            }
+            scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 100));
+        }
+        None
+    };
+    let known = ask(b"_S3D\0");
+    crate::serial_println!("    firmware method of the card: {:?}", known);
+    ctx.expect_true(known == Some((End::Done, 1, 8)), "the method gives one number");
+    ctx.expect_true(ask(b"ZZZZ\0") == Some((End::NoMethod, 0, 0)), "a method that is not there");
 }
 
 /// The times of keys and threads are not for every program.

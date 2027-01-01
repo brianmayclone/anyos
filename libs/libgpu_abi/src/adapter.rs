@@ -13,6 +13,9 @@ pub const FAILED: u32 = 32;
 pub const INTEGRATED: u32 = 64;
 /// The card that the user has chosen, see `PREFER`.
 pub const PREFERRED: u32 = 128;
+/// The driver of its maker runs it and has passed its test. Then `driver` is the
+/// name of the card, and `submissions` is the work that the card has reported as done.
+pub const MAKER: u32 = 256;
 
 #[derive(Default, Debug, Clone, Copy)]
 #[repr(C)]

@@ -207,8 +207,12 @@ int WIN(DisableThreadLibraryCalls, 4) DisableThreadLibraryCalls(u32 base) {
             __atomic_store_n(&no_thread_calls[i], 1, __ATOMIC_RELEASE);
     return 1;
 }
+// The last argument tells a DLL whether the program itself starts or ends, or
+// whether only this DLL comes or goes. Many give nothing back when the program
+// ends: the threads that they would wait for are gone by then.
 static int dll_notify_locked(u32 reason) {
     int attach = reason == 1 || reason == 2;
+    void *whole_process = reason < 2 ? PTR(1) : NULL;
     u32 n = reason == 1 ? record_count() : attached;
     if (!reason)
         attached = 0;
@@ -218,8 +222,8 @@ static int dll_notify_locked(u32 reason) {
             continue;
         DllRecord *dll = &records()[index];
         if (dll->tls)
-            dll->tls(dll->base, reason, NULL);
-        if (dll->entry && !dll->entry(dll->base, reason, NULL) && reason == 1)
+            dll->tls(dll->base, reason, whole_process);
+        if (dll->entry && !dll->entry(dll->base, reason, whole_process) && reason == 1)
             return 0;
         if (reason == 1 && attached <= i)
             attached = i + 1;

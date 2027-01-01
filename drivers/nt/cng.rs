@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Cryptography interface of the Windows kernel (`cng.sys`), as far as
-//! drivers check and decode their firmware with it: SHA-1, SHA-2 and AES.
+//! drivers check and decode firmware with SHA-1, SHA-2, AES-CBC and PBKDF2.
 //! Signatures are not supported. A driver has to treat that as a failure.
 use super::storport::field;
 use alloc::{boxed::Box, vec::Vec};
@@ -19,12 +19,18 @@ const TOO_SMALL: u32 = 0xc000_0023;
 const BAD_HANDLE: u32 = 0xc000_0008;
 
 #[derive(Clone, Copy, PartialEq)]
+enum Chain {
+    Cbc,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Sha1,
     Sha256,
     Sha384,
     Sha512,
-    Aes,
+    Aes(Chain),
+    Pbkdf2,
 }
 impl Kind {
     fn digest(self, data: &[u8]) -> Vec<u8> {
@@ -33,7 +39,7 @@ impl Kind {
             Kind::Sha256 => sha2::Sha256::digest(data).to_vec(),
             Kind::Sha384 => sha2::Sha384::digest(data).to_vec(),
             Kind::Sha512 => sha2::Sha512::digest(data).to_vec(),
-            Kind::Aes => Vec::new(),
+            Kind::Aes(_) | Kind::Pbkdf2 => Vec::new(),
         }
     }
     fn bytes(self) -> u32 {
@@ -42,14 +48,14 @@ impl Kind {
             Kind::Sha256 => 32,
             Kind::Sha384 => 48,
             Kind::Sha512 => 64,
-            Kind::Aes => 16,
+            Kind::Aes(_) | Kind::Pbkdf2 => 0,
         }
     }
 }
 enum Object {
     Algorithm(Kind),
     Hash(Kind, Vec<u8>),
-    Key(Zeroizing<Vec<u8>>),
+    Key(Kind, Zeroizing<Vec<u8>>),
 }
 const MAGIC: u64 = 0x636e_675f_616e_796f;
 struct Handle(u64, Object);
@@ -58,7 +64,9 @@ fn keep(object: Object) -> u64 {
 }
 unsafe fn object(handle: u64) -> Option<&'static mut Object> {
     let p = handle as *mut Handle;
-    let valid = handle >= 0xffff_8000_0000_0000 && handle % 8 == 0 && (*p).0 == MAGIC;
+    // A native host test owns its handles in the lower half.
+    let floor = if cfg!(all(test, target_os = "linux")) { 0x10000 } else { 0xffff_8000_0000_0000 };
+    let valid = handle >= floor && handle % 8 == 0 && (*p).0 == MAGIC;
     valid.then(|| &mut (*p).1)
 }
 unsafe extern "win64" fn close(handle: u64) -> u32 {
@@ -74,13 +82,15 @@ unsafe fn name(p: *const u16) -> alloc::string::String {
     alloc::string::String::from_utf16_lossy(core::slice::from_raw_parts(p, n))
 }
 unsafe extern "win64" fn open(out: *mut u64, id: *const u16, _provider: u64, _flags: u32) -> u32 {
+    if id.is_null() || out.is_null() { return INVALID; }
     let id = name(id);
     let kind = match id.as_str() {
         "SHA1" => Kind::Sha1,
         "SHA256" => Kind::Sha256,
         "SHA384" => Kind::Sha384,
         "SHA512" => Kind::Sha512,
-        "AES" => Kind::Aes,
+        "AES" => Kind::Aes(Chain::Cbc),
+        "PBKDF2" => Kind::Pbkdf2,
         _ => {
             crate::serial_println!("NT driver: algorithm {} is not supported", id);
             return NOT_FOUND;
@@ -89,24 +99,64 @@ unsafe extern "win64" fn open(out: *mut u64, id: *const u16, _provider: u64, _fl
     out.write(keep(Object::Algorithm(kind)));
     OK
 }
+const CBC: &str = "ChainingModeCBC";
+
+unsafe extern "win64" fn set_property(
+    handle: u64,
+    id: *const u16,
+    input: *const u16,
+    _bytes: u32,
+    flags: u32,
+) -> u32 {
+    let Some(obj) = object(handle) else { return BAD_HANDLE };
+    if id.is_null() || input.is_null() || flags != 0 {
+        return INVALID;
+    }
+    let (Object::Algorithm(Kind::Aes(chain)) | Object::Key(Kind::Aes(chain), _)) = obj else {
+        return UNSUPPORTED;
+    };
+    // BCryptSetProperty defines ChainingMode as a terminated UTF-16
+    // string independent of cbInput. Do not accept another mode as CBC.
+    if name(id) != "ChainingMode" || name(input) != CBC {
+        return UNSUPPORTED;
+    }
+    *chain = Chain::Cbc;
+    OK
+}
+
 unsafe extern "win64" fn property(
     handle: u64,
     id: *const u16,
-    out: *mut u32,
+    out: *mut u8,
     room: u32,
     used: *mut u32,
-    _flags: u32,
+    flags: u32,
 ) -> u32 {
     let kind = match object(handle) {
-        Some(Object::Algorithm(kind) | Object::Hash(kind, _)) => *kind,
-        Some(Object::Key(_)) => Kind::Aes,
+        Some(Object::Algorithm(kind) | Object::Hash(kind, _) | Object::Key(kind, _)) => *kind,
         None => return BAD_HANDLE,
     };
-    let value = match name(id).as_str() {
+    if id.is_null() || used.is_null() || flags != 0 {
+        return INVALID;
+    }
+    let value: u32 = match name(id).as_str() {
+        "ChainingMode" if kind == Kind::Aes(Chain::Cbc) => {
+            let bytes = (CBC.len() + 1) as u32 * 2;
+            used.write(bytes);
+            if !out.is_null() {
+                if room < bytes {
+                    return TOO_SMALL;
+                }
+                for (i, c) in CBC.encode_utf16().chain(core::iter::once(0)).enumerate() {
+                    out.cast::<u16>().add(i).write_unaligned(c);
+                }
+            }
+            return OK;
+        }
         // Room that the caller offers for an object. It is not used.
         "ObjectLength" => 256,
-        "HashDigestLength" if kind != Kind::Aes => kind.bytes(),
-        "BlockLength" => 16,
+        "HashDigestLength" if kind.bytes() != 0 => kind.bytes(),
+        "BlockLength" if matches!(kind, Kind::Aes(_)) => 16,
         _ => return UNSUPPORTED,
     };
     used.write(4);
@@ -114,7 +164,7 @@ unsafe extern "win64" fn property(
         if room < 4 {
             return TOO_SMALL;
         }
-        out.write(value);
+        out.cast::<u32>().write_unaligned(value);
     }
     OK
 }
@@ -129,7 +179,7 @@ unsafe extern "win64" fn hash_create(
     _flags: u32,
 ) -> u32 {
     match object(algorithm) {
-        Some(Object::Algorithm(kind)) if *kind != Kind::Aes && secret_bytes == 0 => {
+        Some(Object::Algorithm(kind)) if kind.bytes() != 0 && secret_bytes == 0 => {
             out.write(keep(Object::Hash(*kind, Vec::new())));
             OK
         }
@@ -163,18 +213,107 @@ unsafe extern "win64" fn key_create(
     _room_bytes: u32,
     secret: *const u8,
     n: u32,
-    _flags: u32,
+    flags: u32,
 ) -> u32 {
-    if !matches!(object(algorithm), Some(Object::Algorithm(Kind::Aes))) {
-        return BAD_HANDLE;
+    let Some(Object::Algorithm(kind)) = object(algorithm) else { return BAD_HANDLE };
+    if out.is_null() || secret.is_null() || flags != 0 {
+        return INVALID;
     }
-    if !matches!(n, 16 | 32) {
-        return UNSUPPORTED;
+    match kind {
+        Kind::Aes(_) if matches!(n, 16 | 32) => {}
+        Kind::Pbkdf2 if n <= 128 => {}
+        _ => return UNSUPPORTED,
     }
     let secret = core::slice::from_raw_parts(secret, n as usize).to_vec();
-    out.write(keep(Object::Key(Zeroizing::new(secret))));
+    out.write(keep(Object::Key(*kind, Zeroizing::new(secret))));
     OK
 }
+
+#[repr(C)]
+struct Buffer {
+    bytes: u32,
+    kind: u32,
+    data: *const u8,
+}
+#[repr(C)]
+struct Parameters {
+    version: u32,
+    count: u32,
+    buffers: *const Buffer,
+}
+
+// Microsoft Primitive provider parameters for BCryptKeyDerivation.
+// https://learn.microsoft.com/windows/win32/api/bcrypt/nf-bcrypt-bcryptkeyderivation
+unsafe extern "win64" fn derive(
+    handle: u64,
+    parameters: *const Parameters,
+    out: *mut u8,
+    bytes: u32,
+    used: *mut u32,
+    flags: u32,
+) -> u32 {
+    let Some(Object::Key(kind, secret)) = object(handle) else { return BAD_HANDLE };
+    if *kind != Kind::Pbkdf2 {
+        return UNSUPPORTED;
+    }
+    if parameters.is_null() || out.is_null() || used.is_null() || bytes == 0 || flags != 0 {
+        return INVALID;
+    }
+    // The existing kernel PBKDF2 function derives a single SHA-256 block.
+    if bytes > 32 {
+        return UNSUPPORTED;
+    }
+    let params = parameters.read_unaligned();
+    if params.version != 0 || params.buffers.is_null() || !(2..=3).contains(&params.count) {
+        return INVALID;
+    }
+    let mut sha256 = false;
+    let mut salt = None;
+    let mut rounds = None;
+    for i in 0..params.count as usize {
+        let b = params.buffers.add(i).read_unaligned();
+        if b.data.is_null() {
+            return INVALID;
+        }
+        match b.kind {
+            0 if !sha256 => { // KDF_HASH_ALGORITHM
+                if b.bytes < 2 || b.bytes % 2 != 0 || b.bytes > 128 ||
+                    b.data.add(b.bytes as usize - 2).cast::<u16>().read_unaligned() != 0 {
+                    return INVALID;
+                }
+                if b.bytes != 14 || !("SHA256".encode_utf16().enumerate().all(|(i, c)| {
+                    b.data.cast::<u16>().add(i).read_unaligned() == c
+                })) {
+                    return UNSUPPORTED;
+                }
+                sha256 = true;
+            }
+            15 | 17 if salt.is_none() => { // KDF_SALT or KDF_GENERIC_PARAMETER
+                if b.bytes > 4096 { return UNSUPPORTED; }
+                salt = Some(core::slice::from_raw_parts(b.data, b.bytes as usize));
+            }
+            16 if rounds.is_none() && b.bytes == 8 => { // KDF_ITERATION_COUNT
+                rounds = Some(b.data.cast::<u64>().read_unaligned());
+            }
+            0 | 15 | 16 | 17 => return INVALID,
+            _ => return UNSUPPORTED,
+        }
+    }
+    let Some(salt) = salt else { return INVALID };
+    let rounds = rounds.unwrap_or(10_000);
+    if !sha256 || rounds == 0 {
+        return INVALID;
+    }
+    // Bound the synchronous work without reducing a requested work factor.
+    if rounds > 100_000 {
+        return UNSUPPORTED;
+    }
+    let key = Zeroizing::new(crate::crypto::pbkdf2::pbkdf2_sha256(secret, salt, rounds as u32));
+    out.copy_from_nonoverlapping(key.as_ptr(), bytes as usize);
+    used.write(bytes);
+    OK
+}
+
 /// Cipher block chaining, the default of the interface
 fn decode(key: &[u8], iv: &mut [u8; 16], data: &mut [u8]) {
     let wide = <[u8; 32]>::try_from(key).ok().map(|k| Aes256::new(&Array::from(k)));
@@ -207,7 +346,7 @@ unsafe extern "win64" fn decrypt(
     used: *mut u32,
     flags: u32,
 ) -> u32 {
-    let Some(Object::Key(key)) = object(handle) else { return BAD_HANDLE };
+    let Some(Object::Key(Kind::Aes(Chain::Cbc), key)) = object(handle) else { return BAD_HANDLE };
     if padding != 0 || flags & !1 != 0 || n % 16 != 0 {
         return UNSUPPORTED;
     }
@@ -261,6 +400,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
             close as *const () as usize
         }
         "BCryptGetProperty" => property as *const () as usize,
+        "BCryptSetProperty" => set_property as *const () as usize,
+        "BCryptKeyDerivation" => derive as *const () as usize,
         "BCryptCreateHash" => hash_create as *const () as usize,
         "BCryptGenRandom" => random as *const () as usize,
         "BCryptHashData" => hash_data as *const () as usize,

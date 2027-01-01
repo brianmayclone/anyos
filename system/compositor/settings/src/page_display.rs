@@ -250,6 +250,17 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         };
         layout::build_info_row(&info, i18n::t(label), value, false);
     }
+    for card in libdevices::at_work::all() {
+        let mut name = card.name;
+        if !card.version.is_empty() {
+            name = format!("{}   ·   {}", name, card.version);
+        }
+        layout::build_separator(&info);
+        layout::build_info_row(&info, i18n::t("Manufacturer driver"), &name, false);
+        layout::build_separator(&info);
+        let done = if card.done == 0 { i18n::t("None yet").into() } else { format!("{}", card.done) };
+        layout::build_info_row(&info, i18n::t("Finished 3D work"), &done, false);
+    }
     graphics_card::build(&info);
 
     parent.add(&panel);

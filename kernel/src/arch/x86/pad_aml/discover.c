@@ -528,6 +528,8 @@ static uacpi_status discovery_failure(const char *phase, uacpi_status status)
     return status;
 }
 
+#include "../../../../../drivers/platform/acpi_graphics.h"
+
 /* Switch one device on and ask for its descriptor register. */
 static uacpi_status prepare(struct scan *scan, struct found_device *d, uacpi_bool recheck)
 {

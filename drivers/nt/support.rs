@@ -7,6 +7,11 @@ use super::{
 };
 use core::sync::atomic::AtomicU32;
 
+pub(super) mod devices;
+fn owner() -> Option<usize> {
+    super::context::domain().map(|domain| core::ptr::from_ref(domain) as usize)
+}
+
 const NOT_FOUND: u32 = 0xc000_0034;
 const INVALID: u32 = 0xc000_000d;
 const RANGE: i32 = 34;
@@ -228,6 +233,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlIsServicePackVersionInstalled" => version_available as *const () as usize,
         "KeQueryActiveProcessorCount" => active_processors as *const () as usize,
         "KeQueryDpcWatchdogInformation" => dpc_watchdog as *const () as usize,
+        "MmCopyMemory" => super::memory::copy_memory as *const () as usize,
         "MmIsAddressValid" => valid_address as *const () as usize,
         "IoSetCompletionRoutineEx" => completion as *const () as usize,
         "IoGetIoPriorityHint" => priority_hint as *const () as usize,
@@ -235,13 +241,14 @@ pub(super) fn find(name: &str) -> Option<u64> {
             system_process as *const () as usize
         }
         "KeQueryGroupAffinity" | "KeQueryActiveGroupCount" => one as *const () as usize,
-        "IoGetDevicePropertyData" | "ZwOpenEvent" => not_found as *const () as usize,
+        "IoGetDevicePropertyData" => devices::get_property as *const () as usize,
+        "IoSetDevicePropertyData" => devices::set_property as *const () as usize,
+        "ZwOpenEvent" => not_found as *const () as usize,
         "ZwQueryKey" => bad_handle as *const () as usize,
         "ExSetFirmwareEnvironmentVariable" | "PoFxPowerOnCrashdumpDevice"
         | "PoFxRegisterCrashdumpDevice" => unsupported as *const () as usize,
         // Nothing to do, or an event that never comes
-        "IoSetDevicePropertyData"
-        | "IoRegisterBootDriverReinitialization"
+        "IoRegisterBootDriverReinitialization"
         | "IoRegisterShutdownNotification"
         | "IoUnregisterShutdownNotification"
         | "IoInvalidateDeviceRelations"

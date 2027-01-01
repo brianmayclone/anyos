@@ -5,17 +5,16 @@ use super::{
         abi_full::Place as Function,
         memory::{
             self,
-            abi::{AllocationInfo, HandleList, TELL_PLACE},
+            abi::{AllocationInfo, HandleList, SEEN_WHOLE, TELL_PLACE},
             paging::{self, Book},
             space::{Range, What, STEP},
-            tables::Place,
             PAGE,
         },
     },
     books::{Allocation, Foreign, Kept},
     Engine, Error, Ground, Pages, Result, CONFLICT, INVALID, MOST, NO_SPACE,
 };
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 /// CpuVisible in DXGK_ALLOCATIONINFOFLAGS_WDDM2_0
 const VISIBLE: u32 = 1;
@@ -34,9 +33,28 @@ pub struct Protect {
     pub driver: u64,
 }
 
+/// Memory of an allocation that has ended. `stay`: the card may still write there.
+pub(super) fn give_back<P>(pages: Vec<P>, mut foreign: Option<Foreign>, stay: bool) {
+    if let Some(foreign) = &mut foreign {
+        foreign.keeper.ended(stay);
+    }
+    if stay {
+        core::mem::forget((pages, foreign));
+    }
+}
+
 impl<G: Ground> Engine<G> {
     pub(super) fn hold_pages(
         &mut self, owner: u32, info: &AllocationInfo, foreign: &mut Option<Foreign>,
+    ) -> Result<u32> {
+        self.hold_kind(owner, info, foreign, false)
+    }
+    /// The same for memory that the driver asks for itself
+    pub(super) fn hold_inner(&mut self, owner: u32, info: &AllocationInfo) -> Result<u32> {
+        self.hold_kind(owner, info, &mut None, info.flags & SEEN_WHOLE == SEEN_WHOLE)
+    }
+    fn hold_kind(
+        &mut self, owner: u32, info: &AllocationInfo, foreign: &mut Option<Foreign>, whole: bool,
     ) -> Result<u32> {
         // Bit 0 stands for segment 1, which is number 0 here.
         let allowed: Vec<u32> = (0..32).filter(|i| info.segments & 1 << i != 0).collect();
@@ -45,6 +63,8 @@ impl<G: Ground> Engine<G> {
             foreign.is_none() || self.books.card.segments.get(*i as usize).is_some_and(|s| s.aperture())
         };
         let allowed: Vec<u32> = allowed.into_iter().filter(fits).collect();
+        let aperture = |i: &u32| self.books.card.segments.get(*i as usize).is_some_and(|s| s.aperture());
+        let whole = whole && !allowed.is_empty() && allowed.iter().all(aperture);
         let step = |i: &u32| self.books.card.segments.get(*i as usize).map(|s| s.step());
         let step = allowed.iter().filter_map(step).max().unwrap_or(PAGE);
         let bytes = memory::up(info.size, step).filter(|b| (1..=MOST).contains(b)).ok_or(INVALID)?;
@@ -59,13 +79,18 @@ impl<G: Ground> Engine<G> {
         }
         let made = match foreign {
             Some(foreign) => list_for(bytes, foreign.pages.iter().copied()).map(|list| (Vec::new(), list)),
+            None if whole => self.ground.pages(bytes).and_then(|run| {
+                let list = list_for(bytes, (0..bytes / PAGE).map(|i| run.physical() + i * PAGE))?;
+                Some((vec![run], list))
+            }),
             None => self.pages_for(bytes),
         };
         match made {
             Some((pages, list)) => {
                 let visible = info.flags & VISIBLE != 0;
                 let a = Allocation {
-                    owner, bytes, handle: info.handle, opened: 0, inner: false, both: false, told: info.flags & TELL_PLACE != 0, visible, kept: 0, resource: 0, seen: None, pages,
+                    owner, bytes, handle: info.handle, opened: 0, inner: false, both: false, told: info.flags & TELL_PLACE != 0, visible, kept: 0, resource: 0, seen: None,
+                    whole: pages.first().filter(|_| whole).map(|p| p.address()), pages,
                     foreign: foreign.take(), list, physical: info.flags & PHYSICAL != 0,
                 };
                 self.books.allocations.insert(id, a);
@@ -101,6 +126,7 @@ impl<G: Ground> Engine<G> {
     /// Works in any state of the card.
     pub(super) fn drop_allocation(&mut self, id: u32) {
         let Some(owner) = self.books.allocations.get(&id).map(|a| a.owner) else { return };
+        self.forget_changes(id);
         self.quiet(owner);
         let uses: Vec<Range> = self.books.programs.get(&owner).map_or(Vec::new(), |p| p.space.uses(id).copied().collect());
         let mut unseen = true;
@@ -126,7 +152,7 @@ impl<G: Ground> Engine<G> {
             let gone = self.steps(&steps);
             unseen &= self.unseen(&gone);
         }
-        let Some(a) = self.books.allocations.remove(&id) else { return };
+        let Some(mut a) = self.books.allocations.remove(&id) else { return };
         if !a.inner {
             if let Some(device) = self.books.programs.get(&owner).map(|p| p.device) {
                 let handles = [a.opened];
@@ -136,13 +162,11 @@ impl<G: Ground> Engine<G> {
             if a.kept == 0 {
                 self.destroy_handle(a.handle, a.resource);
             } else {
-                self.kept.insert(id, Kept { handle: a.handle, resource: a.resource, count: a.kept });
+                let (pages, foreign) = if unseen { (core::mem::take(&mut a.pages), a.foreign.take()) } else { (Vec::new(), None) };
+                self.kept.insert(id, Kept { handle: a.handle, resource: a.resource, count: a.kept, pages, foreign });
             }
         }
-        if self.off || !unseen {
-            // The card may still write there.
-            core::mem::forget((a.pages, a.foreign));
-        }
+        give_back(a.pages, a.foreign, self.off || !unseen);
     }
 
     /// Lets a program see a part of its allocation. `at` 0 leaves the place to us.
@@ -173,16 +197,7 @@ impl<G: Ground> Engine<G> {
         let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
         let bytes = memory::up(bytes, PAGE).ok_or(INVALID)?;
         p.space.reserve(at, bytes)?;
-        // Neighbours become one, because an allocation may lie across them.
-        let (mut low, mut high) = (at, at + bytes);
-        p.reserved.retain(|&(start, end)| {
-            let beside = end == low || start == high;
-            if beside {
-                (low, high) = (low.min(start), high.max(end));
-            }
-            !beside
-        });
-        p.reserved.push((low, high));
+        p.keep(at, at + bytes);
         Ok(at)
     }
 
@@ -200,6 +215,14 @@ impl<G: Ground> Engine<G> {
         let inner = self.books.allocations.get(&id).is_some_and(|a| a.inner);
         if p.touches(at, end) && !(inner && p.inside(at, end)) {
             return Err(CONFLICT);
+        }
+        // In its own range the program may also replace what is there.
+        if !inner && !aside && p.keeps(at, end) {
+            self.allowed(program, at, end, true)?;
+            let mut list = Vec::new();
+            let put = self.put(program, (at, end), what, &mut list);
+            let ran = self.run(&list, &[]);
+            return put.and(ran).map(|_| at);
         }
         if !aside {
             p.space.reserve(at, bytes)?;
@@ -223,40 +246,46 @@ impl<G: Ground> Engine<G> {
     /// Makes the tables for a range that is in the books already, and shows it.
     pub(super) fn show_range(&mut self, program: u32, range: Range) -> Result<()> {
         let Range { start: at, size: bytes, what } = range;
-        let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
-        let (room, base) = (&self.room, self.books.base);
-        let made = p.tables.cover(
-            at,
-            at + bytes,
-            |b| {
-                let offset = room.borrow_mut().take(b, PAGE.max(b.next_power_of_two()))?;
-                Ok(Place { offset: base.offset + offset, ..base })
-            },
-            |place, b| {
-                let done = room.borrow_mut().give(place.offset - base.offset, b);
-                debug_assert!(done.is_ok());
-            },
-        );
-        let made = match made {
-            Ok(made) => made,
+        let mut list = match self.cover(program, at, at + bytes) {
+            Ok(list) => list,
             Err(why) => {
-                p.space.free(at, bytes)?;
-                return Err(why.into());
+                if let Some(p) = self.books.programs.get_mut(&program) {
+                    p.space.free(at, bytes)?;
+                }
+                return Err(why);
             }
         };
         let place = match what {
             What::Memory { allocation, .. } => self.memory.place(allocation),
             _ => None,
         };
-        let books = &self.books;
-        let list = paging::pointers(&books.programs[&program].tables, &made, Some(program), books).and_then(|mut list| {
-            paging::view(&mut list, books, Some(program), &range, place)?;
-            Ok(list)
-        });
-        match list {
-            Ok(list) => self.run(&list, &[]),
+        match paging::view(&mut list, &self.books, Some(program), &range, place) {
+            Ok(()) => self.run(&list, &[]),
             Err(_) => Err(self.reset(&[])),
         }
+    }
+
+    /// Tables for these addresses, as far as there are none. Returns what the card has
+    /// to do before anything is written in there. After an error nothing has changed.
+    pub(super) fn cover(&mut self, program: u32, at: u64, end: u64) -> Result<Vec<paging::Operation>> {
+        let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
+        let (room, ground) = (&self.books.room, &self.ground);
+        // One program does not take the tables of all others.
+        let (mut used, most) = (p.tables.taken(), room.size() / 4 * 3);
+        let made = p.tables.cover(
+            at,
+            end,
+            |b| {
+                used += b;
+                if used > most {
+                    return Err(memory::Error::NoSpace);
+                }
+                room.take(ground, b)
+            },
+            |place, b| room.give(place, b),
+        )?;
+        let list = paging::pointers(&self.books.programs[&program].tables, &made, Some(program), &self.books);
+        list.map_err(|_| self.reset(&[]))
     }
 
     pub fn unmap(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
@@ -290,14 +319,20 @@ impl<G: Ground> Engine<G> {
     }
 
     pub(super) fn take_back(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
-        self.program(program)?;
+        if self.off {
+            return Err(Error::Off);
+        }
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
+        // One that has only failed is still known to the card.
+        if p.lost {
+            return Err(Error::Lost);
+        }
         let old = p.space.free(at, bytes)?;
         // First the pages, then the tables that nobody needs any more.
         let mut list = Vec::new();
         let mut result = Ok(());
         for range in &old {
-            if matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero) {
+            if matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero { .. } | What::Nothing { protection: 1.. }) {
                 let gone = Range { what: What::Reserved, ..*range };
                 result = result.and_then(|_| paging::view(&mut list, &self.books, Some(program), &gone, None));
             }
@@ -338,7 +373,7 @@ impl<G: Ground> Engine<G> {
 
 /// The first addresses stay empty for programs, to catch their mistakes. Only the
 /// driver may use them. 0 is no wish.
-fn lowest(at: u64) -> Result<()> {
+pub(super) fn lowest(at: u64) -> Result<()> {
     if at != 0 && at < STEP { Err(INVALID) } else { Ok(()) }
 }
 

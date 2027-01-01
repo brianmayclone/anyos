@@ -62,7 +62,7 @@ enum { INVALID_PARAMETER = 0xc000000du, NOT_SUPPORTED = 0xc00000bbu };
     X(Lock2) \
     X(MakeResident) \
     X(MapGpuVirtualAddress) \
-    X(OpenAdapterFromDeviceName) \
+    OWN(OpenAdapterFromDeviceName) \
     X(OpenAdapterFromGdiDisplayName) \
     X(OpenKeyedMutex) \
     X(OpenKeyedMutex2) \
@@ -110,7 +110,7 @@ enum { INVALID_PARAMETER = 0xc000000du, NOT_SUPPORTED = 0xc00000bbu };
     X(UpdateOverlay) \
     X(WaitForSynchronizationObject) \
     X(WaitForSynchronizationObject2) \
-    X(WaitForSynchronizationObjectFromCpu) \
+    OWN(WaitForSynchronizationObjectFromCpu) \
     X(WaitForSynchronizationObjectFromGpu) \
     X(WaitForVerticalBlankEvent)
 
@@ -125,6 +125,7 @@ enum { CALLS(NUMBER, NUMBER) };
 #define ENTRY(name) u32 WIN(D3DKMT##name, 4) D3DKMT##name(void *data) { return kernel(CALL_##name, data); }
 #define NOTHING(name)
 CALLS(ENTRY, NOTHING)
+#include "display_wait.h"
 
 typedef struct { u32 adapter, type; void *data; u32 bytes; } Question; // D3DKMT_QUERYADAPTERINFO
 enum { PLACE = 6, NAMES = 31, REGISTRY = 48 };
@@ -140,6 +141,56 @@ u32 WIN(D3DKMTQueryAdapterInfo, 4) D3DKMTQueryAdapterInfo(Question *question) {
     if (status) return status;
     card.vendor = names[1], card.device = names[2];
     return wxe_display_registry(&card, question->data, question->bytes);
+}
+
+// The number of `digits` hexadecimal digits behind `mark`, or as many as there are.
+static int number(const u16 **at, const char *mark, u32 digits, u32 *value) {
+    const u16 *s = *at;
+    for (; *mark; mark++, s++) if ((*s >= 'a' && *s <= 'z' ? *s - 32 : *s) != *mark) return 0;
+    const u16 *first = s;
+    for (*value = 0; (u32)(s - first) < digits; s++) {
+        u16 c = *s >= 'a' ? *s - 32 : *s;
+        if (c >= '0' && c <= '9') *value = *value * 16 + c - '0';
+        else if (c >= 'A' && c <= 'F') *value = *value * 16 + c - 'A' + 10;
+        else break;
+    }
+    *at = s;
+    return s != first;
+}
+// Path of a device interface as graphics_package.rs makes it:
+// \\?\PCI#VEN_10DE&DEV_2B85&...#4&<bus>&0&<device and function>#{kind}
+static int card_of(const u16 *path, Card *card) {
+    u32 ids, spot;
+    if (!number(&path, "\\\\?\\PCI#VEN_", 4, &card->vendor) || !number(&path, "&DEV_", 4, &card->device)) return 0;
+    for (ids = 0; *path && *path != '#'; path++) if (++ids > 128) return 0;
+    if (!number(&path, "#4&", 2, &card->place[0]) || !number(&path, "&0&", 4, &spot) || *path != '#') return 0;
+    card->place[1] = spot >> 3, card->place[2] = spot & 7;
+    return 1;
+}
+typedef struct { const u16 *name; u32 adapter, luid[2]; } OpenFromName; // D3DKMT_OPENADAPTERFROMDEVICENAME
+typedef struct { u32 adapter, luid[2], sources, precise; } Found; // D3DKMT_ADAPTERINFO
+typedef struct { u32 count; Found *list; } Cards; // D3DKMT_ENUMADAPTERS2
+enum { MOST = 16 };
+u32 WIN(D3DKMTOpenAdapterFromDeviceName, 4) D3DKMTOpenAdapterFromDeviceName(OpenFromName *open) {
+    Card card;
+    if (!open || !open->name || !card_of(open->name, &card)) return INVALID_PARAMETER;
+    Found found[MOST];
+    Cards cards = {MOST, found};
+    u32 status = kernel(CALL_EnumAdapters2, &cards), result = INVALID_PARAMETER;
+    if (status) return status;
+    for (u32 i = 0; i < cards.count; i++) {
+        u32 place[3], names[7] = {0};
+        Question where = {found[i].adapter, PLACE, place, sizeof place};
+        Question ids = {found[i].adapter, NAMES, names, sizeof names};
+        if (result && !kernel(CALL_QueryAdapterInfo, &where) && !kernel(CALL_QueryAdapterInfo, &ids)
+            && place[0] == card.place[0] && place[1] == card.place[1] && place[2] == card.place[2]
+            && names[1] == card.vendor && names[2] == card.device) {
+            open->adapter = found[i].adapter;
+            open->luid[0] = found[i].luid[0], open->luid[1] = found[i].luid[1];
+            result = 0; // This handle is now the program's.
+        } else kernel(CALL_CloseAdapter, &found[i].adapter);
+    }
+    return result;
 }
 
 typedef struct { uintptr_t dc; u32 adapter, luid[2], source; } OpenFromDc; // D3DKMT_OPENADAPTERFROMHDC

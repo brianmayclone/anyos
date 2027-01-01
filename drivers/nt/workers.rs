@@ -6,9 +6,10 @@
 //!
 //! An item may wait for a later one. If none comes to an end for a while, one more
 //! thread joins.
-use super::{context::Domain, kernel};
+use super::{context::Domain, delay, kernel};
 use crate::{sync::spinlock::Spinlock, task::scheduler};
-use alloc::{collections::VecDeque, vec::Vec};
+use super::system::work::{Item, Waiting};
+use alloc::vec::Vec;
 
 const USUAL: u32 = 4;
 const MOST: u32 = 64;
@@ -18,7 +19,8 @@ const STEP: u32 = 50;
 
 #[derive(Default)]
 struct State {
-    waiting: VecDeque<u64>,
+    /// With the time at which each came
+    waiting: Waiting,
     threads: u32,
     /// How many came to an end
     ended: u32,
@@ -28,17 +30,23 @@ pub(super) struct Queue(Spinlock<State>);
 
 impl Queue {
     pub(super) const fn new() -> Self {
-        Self(Spinlock::new(State { waiting: VecDeque::new(), threads: 0, ended: 0, watched: false }))
+        Self(Spinlock::new(State { waiting: Waiting::new(), threads: 0, ended: 0, watched: false }))
+    }
+    /// Nobody is left to run them. How many there were
+    pub(super) fn forget(&self) -> usize {
+        self.change(|s| core::mem::take(&mut s.waiting)).len()
     }
     fn change<T>(&self, what: impl FnOnce(&mut State) -> T) -> T {
         what(&mut self.0.lock())
     }
 }
 
-/// `item` belongs to the driver. `run` gets it on another thread.
-pub(super) fn push(domain: &'static Domain, item: u64) {
+/// The callback runs on another thread of this domain.
+pub(super) fn push(domain: &'static Domain, item: Item) {
     let (join, watch) = domain.work.change(|s| {
-        s.waiting.push_back(item);
+        if domain.dead() || !s.waiting.push(item, delay::now()) {
+            return (false, false);
+        }
         let join = s.threads < USUAL;
         s.threads += u32::from(join);
         let watch = !join && !s.watched;
@@ -50,7 +58,7 @@ pub(super) fn push(domain: &'static Domain, item: u64) {
     }
     if watch {
         WATCHED.lock().push(domain);
-        if scheduler::spawn_worker(watcher, 55, "nt_work_watch") == 0 {
+        if scheduler::spawn_worker(watcher, domain.priority(super::context::DRIVERS), "nt_work_watch") == 0 {
             WATCHED.lock().retain(|d| !core::ptr::eq(*d, domain));
             domain.work.change(|s| s.watched = false);
         }
@@ -69,12 +77,16 @@ unsafe extern "win64" fn worker(domain: *const Domain, _: u64) {
     let domain = &*domain;
     loop {
         let next = domain.work.change(|s| {
-            let next = s.waiting.pop_front();
+            let next = s.waiting.pop();
             s.threads -= u32::from(next.is_none());
             next
         });
-        let Some(item) = next else { return };
-        super::system::work_run(item as *mut u8);
+        let Some((item, since)) = next else { return };
+        delay::over(delay::What::Work, since, domain);
+        let argument = item.argument();
+        super::trace::work("begins", argument);
+        item.run();
+        super::trace::work("ends", argument);
         domain.work.change(|s| s.ended = s.ended.wrapping_add(1));
         // The others of this device have their turn in between.
         domain.exit();

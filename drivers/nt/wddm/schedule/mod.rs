@@ -9,7 +9,7 @@ extern crate alloc;
 pub mod abi;
 
 use alloc::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     vec::Vec,
 };
 use core::cmp::Reverse;
@@ -36,6 +36,19 @@ pub enum Error {
 pub enum Item {
     Wait { fence: u32, value: u64 },
     Signal { fence: u32, value: u64 },
+    /// The same with the flags of a program. `early`: what it stands behind only has to be
+    /// started. `back`: a smaller value than the present one counts as well. Whoever stands
+    /// at a wait for the present one goes on first.
+    SignalAs { fence: u32, value: u64, early: bool, back: bool },
+    /// Goes on with one of what the gate has, and waits until there is one.
+    Take { gate: u32 },
+    /// One more for the gate
+    Give { gate: u32 },
+    /// Tells the program without a value: the caller finds it with `rung`.
+    Ring { bell: u32 },
+    /// What comes of it happens when the last of several contexts is there, see `meet`.
+    /// `signals`: how many come of it.
+    Meet { meeting: u64, signals: u32 },
     /// `job` is the caller's name for the work.
     Run { job: u64 },
 }
@@ -61,10 +74,29 @@ struct Context {
     engine: usize,
     priority: i32,
     items: VecDeque<Item>,
+    /// Signals of the meetings that it has in there
+    signals: usize,
     /// Since when its next work could run.
     ready: Option<u64>,
     served: u64,
     lost: bool,
+}
+
+/// A mutex or a semaphore
+struct Gate {
+    free: u32,
+    most: u32,
+    /// Only of a mutex: which context has it. If that ends, the next one gets it.
+    mutex: bool,
+    owner: Option<u32>,
+    /// Contexts that stand here, the longest waiting first
+    line: VecDeque<u32>,
+}
+
+/// Signals of several contexts together
+struct Meeting {
+    missing: usize,
+    items: Vec<Item>,
 }
 
 struct Running {
@@ -77,6 +109,14 @@ pub struct Scheduler {
     engines: Vec<Option<Running>>,
     contexts: BTreeMap<u32, Context>,
     fences: BTreeMap<u32, u64>,
+    /// What those had that got a smaller value, until the caller has asked
+    backwards: BTreeMap<u32, u64>,
+    gates: BTreeMap<u32, Gate>,
+    meetings: BTreeMap<u64, Meeting>,
+    /// Of the last meeting
+    met: u64,
+    /// Bells that the caller has to ring. Twice before it looks is once.
+    rung: BTreeSet<u32>,
     number: u32,
     turn: u64,
     resets: Vec<u64>,
@@ -88,6 +128,11 @@ impl Scheduler {
             engines: (0..engines).map(|_| None).collect(),
             contexts: BTreeMap::new(),
             fences: BTreeMap::new(),
+            backwards: BTreeMap::new(),
+            gates: BTreeMap::new(),
+            meetings: BTreeMap::new(),
+            met: 0,
+            rung: BTreeSet::new(),
             number: 0,
             turn: 0,
             resets: Vec::new(),
@@ -99,7 +144,7 @@ impl Scheduler {
             return Err(Error::Invalid);
         }
         let context =
-            Context { engine, priority, items: VecDeque::new(), ready: None, served: self.turn, lost: false };
+            Context { engine, priority, items: VecDeque::new(), signals: 0, ready: None, served: self.turn, lost: false };
         self.contexts.insert(id, context);
         Ok(())
     }
@@ -107,7 +152,36 @@ impl Scheduler {
     /// The jobs that will never run. One that runs already still has to end, and
     /// its memory stays until `done` or `reset` names it.
     pub fn remove_context(&mut self, id: u32) -> Vec<u64> {
-        self.contexts.remove(&id).map_or(Vec::new(), |c| jobs(&c.items))
+        self.gates.values_mut().for_each(|g| g.line.retain(|c| *c != id));
+        // Its work that still runs may use what the mutex is for.
+        if !self.engines.iter().flatten().any(|r| r.start.context == id) {
+            self.let_go(id);
+        }
+        let Some(context) = self.contexts.remove(&id) else { return Vec::new() };
+        // It never gets there, so nothing is signalled, as for a context alone.
+        for item in &context.items {
+            if let Item::Meet { meeting, .. } = item {
+                self.meetings.remove(meeting);
+            }
+        }
+        jobs(&context.items)
+    }
+
+    /// The context stays, but does nothing any more. Returns the jobs that will never
+    /// run, as above.
+    pub fn lose(&mut self, id: u32) -> Vec<u64> {
+        let Some(engine) = self.contexts.get(&id).map(|c| c.engine) else { return Vec::new() };
+        let jobs = self.remove_context(id);
+        let context = Context { engine, priority: 0, items: VecDeque::new(), signals: 0, ready: None, served: 0, lost: true };
+        self.contexts.insert(id, context);
+        jobs
+    }
+
+    /// This context has ended. The next one gets its mutexes.
+    fn let_go(&mut self, id: u32) {
+        for gate in self.gates.values_mut().filter(|g| g.owner == Some(id)) {
+            (gate.free, gate.owner) = (1, None);
+        }
     }
 
     pub fn add_fence(&mut self, id: u32, value: u64) -> Result<(), Error> {
@@ -121,34 +195,108 @@ impl Scheduler {
     /// Who waits for it would wait for ever, so it goes on instead.
     pub fn remove_fence(&mut self, id: u32) {
         self.fences.remove(&id);
+        self.backwards.remove(&id);
     }
 
     pub fn fence(&self, id: u32) -> Option<u64> {
         self.fences.get(&id).copied()
     }
 
+    /// A mutex has room for one.
+    pub fn add_gate(&mut self, id: u32, free: u32, most: u32, mutex: bool) -> Result<(), Error> {
+        if most == 0 || free > most || (mutex && most != 1) || self.gates.contains_key(&id) {
+            return Err(Error::Invalid);
+        }
+        self.gates.insert(id, Gate { free, most, mutex, owner: None, line: VecDeque::new() });
+        Ok(())
+    }
+    /// Who waits for it goes on, as with a fence.
+    pub fn remove_gate(&mut self, id: u32) {
+        self.gates.remove(&id);
+    }
+
     /// From a program, or read from the memory of the fence after work has ended.
-    /// A fence never goes back.
+    /// The fence does not go back.
     pub fn signal(&mut self, id: u32, value: u64) -> Result<(), Error> {
         let fence = self.fences.get_mut(&id).ok_or(Error::Invalid)?;
         *fence = value.max(*fence);
         Ok(())
     }
 
+    /// Exactly this value. Only the highest one of all stays: the card has lost its work.
+    pub fn set(&mut self, id: u32, value: u64) -> Result<(), Error> {
+        lower(&mut self.fences, &mut self.backwards, id, value).ok_or(Error::Invalid)
+    }
+    /// The highest value that it had before it got a smaller one, if that has happened since
+    /// this was asked the last time
+    pub fn went_back(&mut self, id: u32) -> Option<u64> {
+        self.backwards.remove(&id)
+    }
+
     pub fn push(&mut self, context: u32, item: Item) -> Result<(), Error> {
-        if let Item::Wait { fence, .. } | Item::Signal { fence, .. } = item {
-            if !self.fences.contains_key(&fence) {
-                return Err(Error::Invalid);
-            }
+        self.push_all(context, &[item])
+    }
+    /// Whether one more would fit
+    pub fn room(&self, context: u32) -> Result<(), Error> {
+        match self.contexts.get(&context) {
+            None => Err(Error::Invalid),
+            Some(c) if c.lost => Err(Error::Lost),
+            Some(c) if c.items.len() + c.signals >= WAITING => Err(Error::Full),
+            _ => Ok(()),
+        }
+    }
+    /// All of them or none
+    pub fn push_all(&mut self, context: u32, items: &[Item]) -> Result<(), Error> {
+        if !items.iter().all(|i| self.knows(i)) {
+            return Err(Error::Invalid);
         }
         let context = self.contexts.get_mut(&context).ok_or(Error::Invalid)?;
         if context.lost {
             return Err(Error::Lost);
         }
-        if context.items.len() >= WAITING {
+        if context.items.len() + context.signals + items.len() > WAITING {
             return Err(Error::Full);
         }
-        context.items.push_back(item);
+        context.items.extend(items);
+        Ok(())
+    }
+    fn knows(&self, item: &Item) -> bool {
+        match item {
+            Item::Wait { fence, .. } | Item::Signal { fence, .. } | Item::SignalAs { fence, .. } => self.fences.contains_key(fence),
+            Item::Take { gate } | Item::Give { gate } => self.gates.contains_key(gate),
+            Item::Meet { .. } => false,
+            // Only the caller knows its bells.
+            Item::Ring { .. } | Item::Run { .. } => true,
+        }
+    }
+    /// What stands in the queue of this context, with all that comes of it
+    pub fn waiting(&self, context: u32) -> usize {
+        self.contexts.get(&context).map_or(0, |c| c.items.len() + c.signals)
+    }
+    /// Signals once all of these contexts have finished what is in their queues now.
+    /// None of them waits for the others.
+    pub fn meet(&mut self, contexts: &[u32], items: &[Item]) -> Result<(), Error> {
+        let signals = |i: &Item| {
+            matches!(i, Item::Signal { .. } | Item::SignalAs { .. } | Item::Give { .. } | Item::Ring { .. }) && self.knows(i)
+        };
+        let twice = (1..contexts.len()).any(|i| contexts[..i].contains(&contexts[i]));
+        if contexts.is_empty() || twice || !items.iter().all(signals) {
+            return Err(Error::Invalid);
+        }
+        for id in contexts {
+            self.room(*id)?;
+            if self.waiting(*id) + items.len() > WAITING {
+                return Err(Error::Full);
+            }
+        }
+        self.met += 1;
+        self.meetings.insert(self.met, Meeting { missing: contexts.len(), items: items.to_vec() });
+        for id in contexts {
+            if let Some(c) = self.contexts.get_mut(id) {
+                c.items.push_back(Item::Meet { meeting: self.met, signals: items.len() as u32 });
+                c.signals += items.len();
+            }
+        }
         Ok(())
     }
 
@@ -186,6 +334,11 @@ impl Scheduler {
         starts
     }
 
+    /// The bells that contexts have reached since the last time
+    pub fn rung(&mut self) -> BTreeSet<u32> {
+        core::mem::take(&mut self.rung)
+    }
+
     /// The card has finished this number. None if it does not run, such as a late
     /// report after a reset.
     pub fn done(&mut self, engine: usize, number: u32) -> Option<Start> {
@@ -193,14 +346,18 @@ impl Scheduler {
         if running.as_ref()?.start.number != number {
             return None;
         }
-        running.take().map(|r| r.start)
+        let start = running.take()?.start;
+        if self.contexts.get(&start.context).is_none_or(|c| c.lost) {
+            self.let_go(start.context);
+        }
+        Some(start)
     }
 
     /// The driver has stopped this number half-way. It comes first in its context.
     /// Returns its job if the context is gone meanwhile.
     pub fn preempted(&mut self, engine: usize, number: u32) -> Option<u64> {
         let start = self.done(engine, number)?;
-        match self.contexts.get_mut(&start.context) {
+        match self.contexts.get_mut(&start.context).filter(|c| !c.lost) {
             Some(context) => context.items.push_front(Item::Run { job: start.job }),
             None => return Some(start.job),
         }
@@ -233,7 +390,15 @@ impl Scheduler {
         for context in self.contexts.values_mut() {
             gone.extend(jobs(&context.items));
             context.items.clear();
+            context.signals = 0;
             (context.lost, context.ready) = (true, None);
+        }
+        self.meetings.clear();
+        for gate in self.gates.values_mut() {
+            gate.line.clear();
+            if gate.owner.take().is_some() {
+                gate.free = 1;
+            }
         }
         self.resets.retain(|&at| now.saturating_sub(at) < 60_000);
         self.resets.push(now);
@@ -243,19 +408,48 @@ impl Scheduler {
     /// Passes waits and signals until every context stands at work or at a wait
     /// for something that has not happened.
     fn settle(&mut self, now: u64) {
+        // The one that may make a fence smaller now, because nothing else moves any more
+        let mut turn = None;
         loop {
-            let mut moved = false;
+            let (mut moved, mut lowers) = (false, None);
             for (&id, context) in &mut self.contexts {
                 let busy = self.engines[context.engine].as_ref().is_some_and(|r| r.start.context == id);
                 while let Some(&item) = context.items.front() {
+                    let starts = busy && !matches!(item, Item::SignalAs { early: true, .. });
+                    let smaller = !starts && goes_back(&item, &self.fences, &self.meetings);
+                    if smaller && turn != Some(id) {
+                        lowers.get_or_insert(id);
+                        break;
+                    }
                     match item {
                         Item::Wait { fence, value } if self.fences.get(&fence).is_some_and(|&f| f < value) => break,
                         Item::Wait { .. } => {}
+                        Item::Take { gate } => {
+                            if let Some(g) = self.gates.get_mut(&gate) {
+                                if g.free == 0 || g.line.front().is_some_and(|first| *first != id) {
+                                    if !g.line.contains(&id) {
+                                        g.line.push_back(id);
+                                    }
+                                    break;
+                                }
+                                g.line.retain(|c| *c != id);
+                                (g.free, g.owner) = (g.free - 1, g.mutex.then_some(id));
+                            }
+                        }
                         // What it stands behind has to be finished, not only started.
-                        Item::Signal { .. } if busy => break,
-                        Item::Signal { fence, value } => {
-                            if let Some(f) = self.fences.get_mut(&fence) {
-                                *f = value.max(*f);
+                        Item::Signal { .. } | Item::SignalAs { .. } | Item::Give { .. } | Item::Ring { .. } | Item::Meet { .. }
+                            if starts => break,
+                        Item::Signal { .. } | Item::SignalAs { .. } | Item::Give { .. } | Item::Ring { .. } => {
+                            happen(item, &mut self.fences, &mut self.backwards, &mut self.gates, &mut self.rung);
+                        }
+                        Item::Meet { meeting, signals } => {
+                            context.signals -= signals as usize;
+                            if let Some(m) = self.meetings.get_mut(&meeting) {
+                                m.missing -= 1;
+                                if m.missing == 0 {
+                                    m.items.iter().for_each(|i| happen(*i, &mut self.fences, &mut self.backwards, &mut self.gates, &mut self.rung));
+                                    self.meetings.remove(&meeting);
+                                }
                             }
                         }
                         // It does not wait for its turn while it has it.
@@ -267,12 +461,64 @@ impl Scheduler {
                     }
                     context.items.pop_front();
                     moved = true;
+                    if smaller {
+                        turn = None;
+                    }
                 }
             }
             if !moved {
-                return;
+                if lowers.is_none() || turn.is_some() {
+                    return;
+                }
+                turn = lowers;
             }
         }
+    }
+}
+
+/// Whether a fence gets a smaller value by this, now that it is its turn
+fn goes_back(item: &Item, fences: &BTreeMap<u32, u64>, meetings: &BTreeMap<u64, Meeting>) -> bool {
+    match item {
+        Item::SignalAs { fence, value, back: true, .. } => fences.get(fence).is_some_and(|now| value < now),
+        Item::Meet { meeting, .. } => {
+            let last = meetings.get(meeting).filter(|m| m.missing == 1);
+            last.is_some_and(|m| m.items.iter().any(|i| goes_back(i, fences, meetings)))
+        }
+        _ => false,
+    }
+}
+fn lower(fences: &mut BTreeMap<u32, u64>, backwards: &mut BTreeMap<u32, u64>, id: u32, value: u64) -> Option<()> {
+    let fence = fences.get_mut(&id)?;
+    if *fence != u64::MAX {
+        if value < *fence {
+            let highest = backwards.entry(id).or_insert(0);
+            *highest = (*highest).max(*fence);
+        }
+        *fence = value;
+    }
+    Some(())
+}
+
+fn happen(
+    signal: Item, fences: &mut BTreeMap<u32, u64>, backwards: &mut BTreeMap<u32, u64>, gates: &mut BTreeMap<u32, Gate>,
+    rung: &mut BTreeSet<u32>,
+) {
+    match signal {
+        Item::Ring { bell } => {
+            rung.insert(bell);
+        }
+        Item::Give { gate } => {
+            if let Some(g) = gates.get_mut(&gate) {
+                (g.free, g.owner) = (g.most.min(g.free.saturating_add(1)), None);
+            }
+        }
+        Item::SignalAs { fence, value, back: true, .. } => _ = lower(fences, backwards, fence, value),
+        Item::Signal { fence, value } | Item::SignalAs { fence, value, .. } => {
+            if let Some(f) = fences.get_mut(&fence) {
+                *f = value.max(*f);
+            }
+        }
+        _ => {}
     }
 }
 

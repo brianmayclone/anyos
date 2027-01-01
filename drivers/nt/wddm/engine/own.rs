@@ -16,7 +16,7 @@ use super::{
     },
     super::schedule::abi::list,
     driver::{what_of, SYSTEM},
-    Engine, Ground, Pages, Result, INVALID, MOST_PRIVATE, NO_SPACE,
+    Engine, Ground, Result, INVALID, MOST_PRIVATE, NO_SPACE,
 };
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 
@@ -34,7 +34,7 @@ impl<G: Ground> Engine<G> {
 
     pub(super) fn own_allocation(&mut self, info: &AllocationInfo) -> Result<u32> {
         self.beginning()?;
-        let id = self.hold_pages(SYSTEM as u32, info, &mut None)?;
+        let id = self.hold_inner(SYSTEM as u32, info)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
             a.visible = false;
@@ -55,7 +55,7 @@ impl<G: Ground> Engine<G> {
         let Place { segment, offset } = self.memory.place(id).ok_or(INVALID)?;
         let a = &self.books.allocations[&id];
         if self.books.card.segments[segment as usize].aperture() {
-            a.pages.iter().for_each(|p| unsafe { (p.address() as *mut u8).write_bytes(0, PAGE as usize) });
+            a.clear();
             return Ok(());
         }
         let (card, mut windows) = (&self.books.card, self.windows.borrow_mut());
@@ -92,19 +92,13 @@ impl<G: Ground> Engine<G> {
     /// Makes the tables for a range of the system, and says what goes into them.
     fn system_view(&mut self, at: u64, bytes: u64, what: What, place: Place) -> Result<Vec<Operation>> {
         let end = at.checked_add(bytes).ok_or(INVALID)?;
-        let (room, base) = (&self.room, self.books.base);
+        let (room, ground) = (&self.books.room, &self.ground);
         let pager = self.books.pager.as_mut().ok_or(INVALID)?;
         let made = pager.tables_mut().cover(
             at,
             end,
-            |b| {
-                let offset = room.borrow_mut().take(b, PAGE.max(b.next_power_of_two()))?;
-                Ok(Place { offset: base.offset + offset, ..base })
-            },
-            |place, b| {
-                let done = room.borrow_mut().give(place.offset - base.offset, b);
-                debug_assert!(done.is_ok());
-            },
+            |b| room.take(ground, b),
+            |place, b| room.give(place, b),
         )?;
         let pager = self.books.pager.as_ref().ok_or(INVALID)?;
         let mut list = paging::pointers(pager.tables(), &made, None, &self.books)?;

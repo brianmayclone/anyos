@@ -6,8 +6,8 @@ use super::{
     adapter::{self, Adapter},
     requests, vidpn,
 };
-use super::super::{calls, context, objects, storport::set, wdf::call};
-use crate::drivers::pci;
+use super::super::{border, calls, context, objects, storport::set, wdf::call};
+use crate::drivers::{pci, pci_msi};
 use core::sync::atomic::Ordering;
 
 const OK: u32 = 0;
@@ -78,14 +78,18 @@ extern "win64" fn queue_dpc(handle: u64) -> u8 {
     a.host.domain.line.wake();
     first.into()
 }
-/// Configuration space only. Other spaces belong to bridges and old chips.
+/// Configuration space only, and beyond 256 bytes only for reading. Other spaces belong to bridges and old chips.
 unsafe fn config(handle: u64, space: u32, buffer: *mut u8, offset: u32, bytes: u32, done: *mut u32, write: bool) -> u32 {
     let p = &adapter(handle).host.device;
     if !done.is_null() {
         done.write(0);
     }
-    let end = offset.checked_add(bytes).filter(|e| *e <= 256);
-    let Some(end) = end.filter(|_| space == 0 && !buffer.is_null()) else { return INVALID };
+    let end = pci_msi::ecam::access_end(offset, bytes, write);
+    let Some(end) = end.filter(|_| space == 0 && !buffer.is_null()) else {
+        // 0x52696350 is the ROM of the card, where some drivers look for its BIOS.
+        crate::serial_println!("NT display: space {:#x} of the card at {:#x}, {} bytes refused", space, offset, bytes);
+        return INVALID;
+    };
     let mut at = offset;
     while at < end {
         // Whole registers where possible, as some of them act on access.
@@ -96,8 +100,16 @@ unsafe fn config(handle: u64, space: u32, buffer: *mut u8, offset: u32, bytes: u
             raw[..width as usize].copy_from_slice(core::slice::from_raw_parts(place, width as usize));
         }
         let value = write.then(|| u32::from_le_bytes(raw));
-        let Some(read) = pci::config_access(p.bus, p.device, p.function, at as u8, width as u8, value) else {
-            return UNSUPPORTED;
+        let read = match value {
+            Some(_) => pci::config_access(p.bus, p.device, p.function, at as u8, width as u8, value),
+            None => pci_msi::pcie_config_read(p.bus, p.device, p.function, at as u16, width as u8),
+        };
+        let Some(read) = read else {
+            // The driver learns how much there is.
+            if !done.is_null() {
+                done.write(at - offset);
+            }
+            return if at > offset { OK } else { UNSUPPORTED };
         };
         if !write {
             place.copy_from_nonoverlapping(read.to_le_bytes().as_ptr(), width as usize);
@@ -135,6 +147,7 @@ unsafe extern "win64" fn notify_interrupt(handle: u64, data: *const u8) {
     a.notices.fetch_add(1, Ordering::Relaxed);
     if !data.is_null() {
         a.reports.add(data);
+        a.idle.wake();
     }
 }
 extern "win64" fn notify_dpc(handle: u64) {
@@ -166,7 +179,8 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
         // Notices of interrupts come too often to be listed.
         let quiet = matches!(i, at::NOTIFY_INTERRUPT | at::NOTIFY_DPC | at::QUEUE_DPC | at::SYNCHRONIZE);
         let name = alloc::format!("DxgkCb {}", i);
-        set(p, at::FUNCTIONS + i * 8, if quiet { f as u64 } else { calls::follow_found(&name, f as u64) });
+        let f = border::through(&name, f as u64);
+        set(p, at::FUNCTIONS + i * 8, if quiet { f } else { calls::follow_found(&name, f) });
     };
     macro_rules! missing { ($($i:literal,)*) => { [$(unsupported::<$i> as *const ()),*] } }
     #[rustfmt::skip]
@@ -180,6 +194,7 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     for (i, f) in missing.into_iter().enumerate() {
         place(i, f);
     }
+    place(at::EVAL_ACPI_METHOD, super::acpi::callback as *const ());
     place(at::GET_DEVICE_INFORMATION, device_information as *const ());
     place(at::INDICATE_CHILD_STATUS, child_status as *const ());
     place(at::MAP_MEMORY, map as *const ());

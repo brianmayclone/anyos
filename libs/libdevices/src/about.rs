@@ -35,8 +35,8 @@ pub fn about(id: [u16; 2]) -> Option<About> {
     read(core::str::from_utf8(&choice(&folder(id))).ok()?)
 }
 
-/// Whether a driver starts right after its installation. The others are only stored
-/// or wait for an answer, so the screen cannot turn dark. `id` as in `10DE:2B85`.
+/// Whether a driver starts right after its installation. The others are only
+/// stored, so the screen cannot turn dark. `id` as in `10DE:2B85`.
 pub fn starts_at_once(id: &str) -> bool {
     let number = |text| u16::from_str_radix(text, 16).ok();
     id.split_once(':')
@@ -49,8 +49,6 @@ pub fn starts_at_once(id: &str) -> bool {
 pub enum Shown {
     /// anyOS cannot start it on this card.
     Stored,
-    /// It waits for a yes.
-    Ready,
     On,
     Off,
     Failed,
@@ -69,19 +67,15 @@ pub fn shown(at: [u8; 3], id: [u16; 2]) -> Shown {
     let kept = cards::read(at).about(id);
     // A record that is older than the package is about another version.
     let old = changed(&format!("{}/install.conf", folder(id))) > changed(&cards::file(at));
-    state(rule, &kept, old)
+    state(&kept, old)
 }
-fn state(rule: Rule, kept: &Kept, old: bool) -> Shown {
+fn state(kept: &Kept, old: bool) -> Shown {
     match kept {
-        Kept::Known(r) if !old => match (r.state, r.answer) {
-            (State::Failed, _) => Shown::Failed,
-            (_, Answer::No) => Shown::Off,
-            (_, Answer::Yes) => Shown::On,
-            (_, Answer::Open) if rule == Rule::Itself => Shown::On,
-            _ => Shown::Ready,
-        },
-        Kept::Nothing if rule == Rule::Itself => Shown::On,
-        _ => Shown::Ready,
+        Kept::Broken => Shown::Failed,
+        Kept::Known(r) if !old && r.state == State::Failed => Shown::Failed,
+        // That holds for every version.
+        Kept::Known(r) if r.answer == Answer::No => Shown::Off,
+        _ => Shown::On,
     }
 }
 
@@ -98,13 +92,13 @@ mod tests {
     #[test]
     fn the_record_decides_unless_it_is_about_another_version() {
         let known = |answer, state| Kept::Known(Record::new([0x1002, 0x744c], [1; 32], answer).with(state));
-        assert_eq!(state(Rule::Asked, &Kept::Nothing, false), Shown::Ready);
-        assert_eq!(state(Rule::Itself, &Kept::Nothing, false), Shown::On);
-        assert_eq!(state(Rule::Itself, &Kept::Broken, false), Shown::Ready);
-        assert_eq!(state(Rule::Asked, &known(Answer::Yes, State::Good), false), Shown::On);
-        assert_eq!(state(Rule::Asked, &known(Answer::No, State::Good), false), Shown::Off);
-        assert_eq!(state(Rule::Asked, &known(Answer::Yes, State::Failed), false), Shown::Failed);
-        assert_eq!(state(Rule::Asked, &known(Answer::Yes, State::Failed), true), Shown::Ready);
+        assert_eq!(state(&Kept::Nothing, false), Shown::On);
+        assert_eq!(state(&Kept::Broken, false), Shown::Failed);
+        for (answer, kept) in [(Answer::Open, Shown::On), (Answer::Yes, Shown::On), (Answer::No, Shown::Off)] {
+            assert_eq!(state(&known(answer, State::Good), false), kept);
+            assert_eq!(state(&known(answer, State::Failed), false), Shown::Failed);
+            assert_eq!(state(&known(answer, State::Failed), true), kept);
+        }
     }
 
     #[test]

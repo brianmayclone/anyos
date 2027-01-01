@@ -607,6 +607,16 @@ pub(crate) fn map_device_page(virt: VirtAddr, phys: PhysAddr, write: bool, cachi
 /// Remove a driver's pages from any address space that the caller keeps
 /// alive. Returns whether there were any, the caller then has to flush.
 pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
+    change_device_pages(pd, start, end, None)
+}
+/// The same, but the program sees `instead` in the place of each page, with the same
+/// rights. That page is ordinary memory which stays for ever.
+pub(crate) fn replace_device_pages(pd: PhysAddr, start: u64, end: u64, instead: PhysAddr) -> bool {
+    change_device_pages(pd, start, end, Some(instead))
+}
+fn change_device_pages(pd: PhysAddr, start: u64, end: u64, instead: Option<PhysAddr>) -> bool {
+    // Bit 7 of an entry for 4 KiB chooses the kind of caching, as the two others.
+    const CACHING: u64 = PAGE_PWT | 1 << 4 | 1 << 7;
     let saved = lock_page_table_mutation();
     let mut removed = false;
     let mut addr = start;
@@ -620,7 +630,8 @@ pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
             entry = unsafe { slot.read_volatile() };
             if shift == 12 {
                 if entry & PAGE_PRESENT != 0 && entry & PTE_PRIVATE_DEVICE != 0 {
-                    unsafe { slot.write_volatile(0) };
+                    let next = instead.map_or(0, |p| entry & !(ADDR_MASK | CACHING) | p.as_u64());
+                    unsafe { slot.write_volatile(next) };
                     removed = true;
                 }
                 addr += FRAME_SIZE as u64;

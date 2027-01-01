@@ -478,6 +478,15 @@ pub fn missing_pci_devices() -> Vec<[u8; 8]> {
 /// Called from main.rs after filesystem init (Phase 7e) and after
 /// built-in HAL probe (Phase 7d).
 pub fn probe_external_drivers() {
+    probe(None);
+}
+
+/// The same for one device, whose other driver did not start after all
+pub fn probe_device(device: &PciDevice) {
+    probe(Some((device.bus, device.device, device.function)));
+}
+
+fn probe(only: Option<(u8, u8, u8)>) {
     // Collect PCI devices already bound by built-in drivers
     let bound_devices = hal::bound_pci_devices();
 
@@ -488,6 +497,14 @@ pub fn probe_external_drivers() {
     let unbound: Vec<&PciDevice> = all_pci
         .iter()
         .filter(|d| d.class_code != 0x06)
+        .filter(|d| only.is_none_or(|place| place == (d.bus, d.device, d.function)))
+        // A graphics card whose Windows driver starts later in this start
+        .filter(|d| {
+            #[cfg(all(target_arch = "x86_64", not(test)))]
+            return !super::nt::waits(d);
+            #[cfg(not(all(target_arch = "x86_64", not(test))))]
+            return d.class_code != 0x06;
+        })
         .filter(|d| {
             !bound_devices
                 .iter()

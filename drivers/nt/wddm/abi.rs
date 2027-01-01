@@ -79,6 +79,7 @@ pub mod interface {
     pub const FUNCTIONS: usize = 0x10;
     pub const ENTRIES: usize = 70;
     pub const BYTES: usize = FUNCTIONS + ENTRIES * 8;
+    pub const EVAL_ACPI_METHOD: usize = 0;
     pub const GET_DEVICE_INFORMATION: usize = 1;
     pub const INDICATE_CHILD_STATUS: usize = 2;
     pub const MAP_MEMORY: usize = 3;
@@ -108,6 +109,8 @@ pub mod interface {
     pub const FREE_PIECE: usize = 45;
     pub const NEW_PAGES: usize = 46;
     pub const FREE_PAGES: usize = 47;
+    pub const MAP_FOR_CARD: usize = 52;
+    pub const UNMAP_FOR_CARD: usize = 53;
     pub const IS_FEATURE_ENABLED: usize = 56;
     // For drivers with 3D, see requests.rs
     pub const GET_HANDLE_DATA: usize = 11;
@@ -131,11 +134,16 @@ pub const STATUS_CONNECTION: u32 = 1;
 pub fn test_point(x: u32, y: u32) -> u32 {
     x & 255 | (y & 255) << 8 | ((x ^ y) & 255) << 16
 }
+/// How far the second test picture is moved to the left. No point keeps its colour,
+/// so a picture of an earlier start cannot pass for it.
+pub const MOVED: u32 = 64;
 
 /// Order for one start: place, device, subsystem, revision, SHA-256 of the
 /// driver file. Written as `bb:dd.f vvvv:dddd ssss:vvvv rr hash`, then `look`
 /// for a start that only asks the driver about its card and gives it no work.
-/// `trace` gives it work and names all calls, `live` is for the running system.
+/// `trace` gives it work and names all calls, `live` is for the running system,
+/// `second` shows the other test picture, and `first` the usual one. Both need a monitor
+/// and ask longer for it. They may follow `live`, and `first` may also follow `trace`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Order {
     pub place: (u8, u8, u8),
@@ -149,6 +157,10 @@ pub struct Order {
     pub trace: bool,
     /// For the running system. The next start of the computer ignores it.
     pub live: bool,
+    /// A monitor is needed for the usual test picture.
+    pub first: bool,
+    /// The same for the moved one
+    pub second: bool,
 }
 
 /// Whether this kernel starts drivers of such a card at all. It is the last word on
@@ -181,16 +193,29 @@ pub fn order(text: &str) -> Option<Order> {
     if digits.len() != 64 || !digits.is_ascii() {
         return None;
     }
-    let (look, trace, live) = match (words.next(), words.next()) {
-        (None, _) => (false, false, false),
-        (Some("look"), None) => (true, true, false),
-        (Some("trace"), None) => (false, true, false),
-        (Some("live"), None) => (false, false, true),
+    let (mut how, mut picture) = (words.next(), words.next());
+    if picture.is_none() && matches!(how, Some("first" | "second")) {
+        (how, picture) = (None, how);
+    }
+    let (look, trace, live) = match how {
+        None => (false, false, false),
+        Some("look") if picture.is_none() => (true, true, false),
+        Some("trace") if picture != Some("second") => (false, true, false),
+        Some("live") => (false, false, true),
         _ => return None,
     };
+    let (first, second) = match picture {
+        None => (false, false),
+        Some("first") => (true, false),
+        Some("second") => (false, true),
+        _ => return None,
+    };
+    if words.next().is_some() {
+        return None;
+    }
     let mut hash = [0; 32];
     for (i, byte) in hash.iter_mut().enumerate() {
         *byte = hex(&digits[i * 2..i * 2 + 2], 2)? as u8;
     }
-    Some(Order { place, device, subsystem, revision, hash, look, trace, live })
+    Some(Order { place, device, subsystem, revision, hash, look, trace, live, first, second })
 }

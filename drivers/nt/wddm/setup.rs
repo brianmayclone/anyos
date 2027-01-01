@@ -75,8 +75,11 @@ pub fn discover(mut ask: impl FnMut(&Query) -> u32) -> Result<Card> {
         let mut level = Level::default();
         // DXGK_QUERYPAGETABLELEVELDESCIN has two short numbers: level and adapter.
         put(&mut ask, query::PAGE_TABLE_LEVEL, &[index as u16, 0], &mut level)?;
-        // Tables in memory of the computer are not handled yet.
-        let place = level.segment.index().filter(|i| *i < count && segments[*i as usize].flags & APERTURE == 0);
+        // In an aperture they are single pages of the computer. Only the processor
+        // writes those.
+        let computer = mmu.update_mode == mode::PROCESSOR && level.bytes == 4096 && level.align <= 4096;
+        let fits = |i: &u32| *i < count && (segments[*i as usize].flags & APERTURE == 0 || computer);
+        let place = level.segment.index().filter(fits);
         if place.is_none() || level.bytes % 4096 != 0 || (level.align != 0 && !level.align.is_power_of_two()) {
             return Err(Error::Invalid);
         }

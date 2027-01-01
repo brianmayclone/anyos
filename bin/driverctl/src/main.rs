@@ -24,7 +24,7 @@ Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl i915-always on|off|status     Use it at every start, once a test shows the desktop
        driverctl package-install BB:DD.F FILE.inf   Store the Windows driver package of a device
        driverctl package-remove BB:DD.F   Remove that package
-       driverctl graphics-use on|off|later BB:DD.F   Use the stored graphics driver of a card
+       driverctl graphics-use on|off BB:DD.F   Use the stored graphics driver of a card
        driverctl package-try BB:DD.F      Test a stored graphics package once, at the next start
        driverctl package-cancel BB:DD.F   Call that test off
        driverctl list               Show the installed drivers

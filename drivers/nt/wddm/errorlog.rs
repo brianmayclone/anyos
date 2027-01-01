@@ -51,6 +51,8 @@ unsafe extern "win64" fn write(entry: *mut u8) {
             "NT display: event log {:#x} unique {:#x} status {:#x} data {:x?} text {}",
             field::<u32>(entry, 0xc), field::<u32>(entry, 0x10), field::<u32>(entry, 0x14), words, text.trim()
         );
+        // Entries have to do with trouble. Say what the driver did just before, if all calls are named.
+        crate::drivers::nt::calls::latest();
     }
     memory::free(start);
 }

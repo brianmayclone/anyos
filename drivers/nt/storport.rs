@@ -1009,7 +1009,7 @@ fn publish(adapter: &'static Adapter, at: Address) -> Result<bool, &'static str>
     crate::serial_println!("NT driver: disk {} ready, {} MiB", disk, sectors >> 11);
     // Reading the partition table needs this thread to keep serving.
     PUBLISHED.lock().push(disk);
-    if scheduler::spawn_worker(partitions, 50, "nt_partitions") == 0 {
+    if scheduler::spawn_worker(partitions, context::DRIVERS, "nt_partitions") == 0 {
         crate::serial_println!("NT driver: partitions not read");
     }
     Ok(true)

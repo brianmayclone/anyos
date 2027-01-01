@@ -42,6 +42,14 @@ pub(crate) fn stored(text: &str, inf: &str) -> String {
     let sum = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
     format!("{}_amd64_{sum:016x}", inf.to_ascii_lowercase())
 }
+/// The settings of a package that name its Vulkan drivers, and their names in `nt.running`
+const VULKAN: [(&str, &str); 2] = [("VulkanDriverName", "vulkan"), ("VulkanDriverNameWoW", "vulkan32")];
+/// Whether programs find this setting in the registry. They reach the Vulkan driver
+/// through the graphics service only. Otherwise the loader offers the card twice, and
+/// a program that chooses by itself may take the driver without the service.
+pub(crate) fn for_programs(setting: &str) -> bool {
+    !VULKAN.iter().any(|(name, _)| name.eq_ignore_ascii_case(setting))
+}
 /// The lines about one card in `nt.running`. `card=` begins it, the paths are
 /// those of anyOS.
 pub(crate) fn running(place: [u8; 3], id: [u16; 2], folder: &str, notes: &Notes) -> String {
@@ -49,7 +57,7 @@ pub(crate) fn running(place: [u8; 3], id: [u16; 2], folder: &str, notes: &Notes)
         "card={:02x}:{:02x}.{} {:04x}:{:04x}\nname={}\nversion={}\n",
         place[0], place[1], place[2], id[0], id[1], notes.name, notes.version
     );
-    for (setting, key) in [("VulkanDriverName", "vulkan"), ("VulkanDriverNameWoW", "vulkan32")] {
+    for (setting, key) in VULKAN {
         let found = notes.user.iter().filter(|(name, _)| name.eq_ignore_ascii_case(setting));
         for path in found.flat_map(|(_, paths)| paths) {
             text.push_str(&format!("{key}={folder}/{}\n", path.rsplit('\\').next().unwrap_or(path)));
@@ -100,6 +108,11 @@ mod tests {
             "card=01:00.0 10de:2b85\nname=Card\nversion=32.0\nvulkan=/P/10de-2b85/nv-vk64.json\n\
              vulkan32=/P/10de-2b85/nv-vk32.json\n"
         );
+    }
+    #[test]
+    fn programs_do_not_find_the_vulkan_driver_itself() {
+        assert!(!for_programs("VulkanDriverName") && !for_programs("vulkandrivernamewow"));
+        assert!(for_programs("UserModeDriverName") && for_programs("OpenGLDriverName"));
     }
     #[test]
     fn a_list_ends_with_an_empty_text() {

@@ -6,7 +6,7 @@ use super::{
     abi::ddi,
     adapter::{self, find, Adapter as Running},
     client::{self, Card, Drawing, Handles},
-    engine::Keeper,
+    engine::{Keeper, Sound},
     memory::abi::can,
     rendering,
     schedule::abi::{list, list_mut},
@@ -14,7 +14,7 @@ use super::{
 };
 use super::super::{storport::set, wdf::call};
 use crate::sync::spinlock::Spinlock;
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// STATUS_DEVICE_REMOVED
@@ -34,6 +34,18 @@ pub(crate) trait Memory {
     /// The pages of the program from `at` on that it may write to, as many as
     /// follow each other, up to a limit. They stay until the second value is dropped.
     fn hold(&self, at: u64) -> Option<(Vec<u64>, Box<dyn Keeper + Send>)>;
+    /// Bring the page at this address, if the program itself could read it or write to it.
+    fn bring(&self, page: u64, write: bool) -> bool;
+    /// The event behind a handle, if the program may set it
+    fn event(&self, handle: u64) -> Result<Arc<dyn Sound>, Status>;
+    /// The first address after those that the program can have
+    fn end(&self) -> u64;
+}
+
+/// Whether the calling program sees this card. Each program sees all, but the graphics
+/// service draws on one, and its driver would take the first of two.
+fn seen(card: &Running) -> bool {
+    crate::drivers::gpu::service_start::only_card().is_none_or(|only| only == card.at())
 }
 
 /// The cards for the program with this address space
@@ -51,10 +63,10 @@ impl Program<'_> {
 }
 impl Adapters for Program<'_> {
     fn list(&self) -> Vec<Adapter> {
-        adapter::running().iter().map(|a| Adapter { luid: a.luid(), sources: a.sources() }).collect()
+        adapter::running().iter().filter(|a| seen(a)).map(|a| Adapter { luid: a.luid(), sources: a.sources() }).collect()
     }
     fn open(&self, luid: Luid) -> Result<u32, Status> {
-        find(luid).ok_or(INVALID_PARAMETER)?;
+        find(luid).filter(|a| seen(a)).ok_or(INVALID_PARAMETER)?;
         HANDLES.lock().open(self.owner, luid)
     }
     fn close(&self, handle: u32) -> Status {
@@ -97,7 +109,7 @@ impl Adapters for Program<'_> {
     }
 }
 
-fn drawing(card: &super::setup::Card) -> Drawing {
+pub(super) fn drawing(card: &super::setup::Card) -> Drawing {
     let memory = card.segments.iter().filter(|s| !s.aperture()).fold(0u64, |sum, s| sum.saturating_add(s.size));
     let (flags, tables) = (card.mmu.flags, can::READ_ONLY | can::NO_EXECUTE);
     Drawing {

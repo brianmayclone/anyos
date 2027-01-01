@@ -1338,7 +1338,8 @@ pub fn windows_display_usable(at: [u8; 3]) -> bool {
     windows_display(at, 0) == 0
 }
 /// Stop the Windows display driver of a card. The desktop returns to the driver
-/// of anyOS first. Requires UID 0 and CAP_DEVICE.
+/// of anyOS first. False if that is only possible at the next start. Requires UID 0 and
+/// CAP_DEVICE.
 pub fn stop_windows_display(at: [u8; 3]) -> bool {
     windows_display(at, 1) == 0
 }

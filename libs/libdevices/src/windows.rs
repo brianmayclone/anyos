@@ -633,7 +633,6 @@ pub fn message(answer: &str) -> Option<&'static str> {
                "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv."),
         "GRAPHICS STARTED" => display::outcome(display::Live::Active),
         "GRAPHICS STORED" => display::outcome(display::Live::Kept),
-        "GRAPHICS ASKS" => display::outcome(display::Live::Asks),
         "GRAPHICS WAITS" => display::outcome(display::Live::Restart),
         "GRAPHICS FAILED" => display::outcome(display::Live::Failed),
         "GRAPHICS REMOVED" => display::removed(),

@@ -8,7 +8,8 @@
 //! card back and the desktop moves again.
 use super::{
     adapter::Adapter,
-    present::{Picture, Rect, Screen},
+    output::Output,
+    present::{Picture, Rect},
 };
 use super::super::memory::{self, Run};
 use crate::{
@@ -29,6 +30,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 type Place = (u8, u8, u8);
 /// A driver that shows nothing for this long has failed.
 const PATIENCE_MS: u32 = 6_000;
+/// The same for the first picture of a large card, which has much to set up
+const FIRST_MS: u32 = 30_000;
 /// Refused pictures in a row before the driver counts as stopped
 const REFUSALS: u32 = 5;
 /// There when no picture came back after a driver
@@ -56,6 +59,32 @@ pub(in crate::drivers::nt) fn turn() -> u32 {
 }
 fn enter(phase: Phase) {
     PHASE.store(phase as u32, Ordering::Release);
+}
+/// The card showed the picture of the firmware before. That cannot come back: only
+/// another start of its driver brings a picture again.
+static FIRMWARE: AtomicBool = AtomicBool::new(false);
+pub(in crate::drivers::nt) fn from_firmware() -> bool {
+    FIRMWARE.load(Ordering::Acquire)
+}
+/// What showed the picture of the firmware, until the new driver starts the card
+struct Former {
+    shows: Box<dyn GpuDriver>,
+    driver: Box<dyn hal::Driver>,
+    picture: (Option<Place>, u64, u32, u32, u32, u8),
+    bus_master: bool,
+}
+static FORMER: Spinlock<Option<Former>> = Spinlock::new(None);
+/// The picture of the firmware is still there, because no driver has started the card. A
+/// reset would take it away.
+pub(in crate::drivers::nt) fn untouched(p: &PciDevice) -> bool {
+    FORMER.lock().is_some() && CANVAS.lock().as_ref().is_some_and(|c| c.place == place(p))
+}
+/// The driver starts the card now, so there is no way back to that picture.
+pub(super) fn touch(at: Place) {
+    if wanted(at).is_some() {
+        let former = FORMER.lock().take();
+        drop(former);
+    }
 }
 fn is(phase: Phase) -> bool {
     PHASE.load(Ordering::Acquire) == phase as u32
@@ -187,8 +216,8 @@ fn move_to(canvas: Arc<Canvas>) -> Result<Option<Box<dyn GpuDriver>>, String> {
 
 /// The driver has started and has a monitor: set a mode, move the desktop if
 /// the size differs, and show everything once. Runs on the control thread.
-pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<Screen, String> {
-    let screen = Screen::start(adapter, 0, output, size)?;
+pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<Output, String> {
+    let screen = Output::start(adapter, 0, output, size)?;
     if (screen.width, screen.height) != size {
         let at = adapter.at();
         let canvas = Canvas::new(at, (screen.width, screen.height)).ok_or("not enough memory for the picture")?;
@@ -210,7 +239,7 @@ pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<S
 }
 
 /// Hand over what has changed. False if there was nothing.
-fn draw(adapter: &Adapter, screen: &Screen) -> Result<bool, String> {
+fn draw(adapter: &Adapter, screen: &Output) -> Result<bool, String> {
     let Some(canvas) = CANVAS.lock().clone().filter(|c| c.place == adapter.at()) else { return Ok(false) };
     let mut changed = [[0i32; 4]; 8];
     let mut count = 0;
@@ -237,7 +266,7 @@ fn draw(adapter: &Adapter, screen: &Screen) -> Result<bool, String> {
     Ok(true)
 }
 /// One round of the control thread. False once the driver shows nothing more.
-pub(super) fn serve(adapter: &Adapter, screen: &Screen) -> bool {
+pub(super) fn serve(adapter: &Adapter, screen: &Output) -> bool {
     match draw(adapter, screen) {
         Ok(_) => true,
         Err(why) => {
@@ -257,31 +286,44 @@ pub(in crate::drivers::nt) fn begin(p: &PciDevice) -> bool {
     if !adapters::shows(p) || !pci_drivers::has_exact_driver(p) || hal::pci_driver_name(p).is_none() {
         return false;
     }
-    // A driver of anyOS that draws with the card is worth more than one that only
-    // shows. The firmware's picture cannot come back once a driver had the card,
-    // so only cards that anyOS sets up itself change: those of virtual machines.
-    let mode = crate::drivers::gpu::with_gpu(|g| {
-        (!g.has_3d() && !g.live_scanout()).then(|| g.get_mode())
-    })
-    .flatten();
-    let Some(size) = mode.map(|m| (m.0, m.1)) else { return false };
+    // A driver of anyOS that draws with the card is worth more than one that only shows.
+    let mode = crate::drivers::gpu::with_gpu(|g| (!g.has_3d()).then(|| (g.get_mode(), g.live_scanout()))).flatten();
+    let Some((size, firmware)) = mode.map(|(m, live)| ((m.0, m.1), live)) else { return false };
     let Some(canvas) = Canvas::new(place(p), size) else { return false };
+    let picture = framebuffer::info().map(|f| (f.gop_owner, f.addr, f.pitch, f.width, f.height, f.bpp));
     TURN.fetch_add(1, Ordering::AcqRel);
+    FIRMWARE.store(firmware, Ordering::Release);
     enter(Phase::Starting);
     let Ok(old) = move_to(canvas) else {
         enter(Phase::Own);
         return false;
     };
-    drop(hal::take_pci_driver(p));
+    let driver = hal::take_pci_driver(p);
+    if let (true, Some(picture)) = (firmware, picture) {
+        let (Some(shows), Some(driver)) = (old, driver) else { return true };
+        let bus_master = pci::pci_config_read32(p.bus, p.device, p.function, 4) & 4 != 0;
+        *FORMER.lock() = Some(Former { shows, driver, picture, bus_master });
+        return true;
+    }
     // The old driver no longer reaches the memory that it may free.
     pci::bus_master(p, false);
-    drop(old);
+    drop((old, driver));
     true
+}
+/// Another start of the driver after the picture was lost. The desktop has gone on
+/// drawing into its memory, so it only needs a card that shows it again.
+pub(in crate::drivers::nt) fn begin_again() {
+    TURN.fetch_add(1, Ordering::AcqRel);
+    if let Some(c) = CANVAS.lock().as_ref() {
+        c.refused.store(0, Ordering::Relaxed);
+    }
+    enter(Phase::Starting);
 }
 /// Wait for the first picture. True if it came.
 pub(in crate::drivers::nt) fn wait(p: &PciDevice) -> bool {
     let mut gone = 0;
-    for _ in 0..PATIENCE_MS / 20 {
+    let most = if from_firmware() { FIRST_MS } else { PATIENCE_MS };
+    for _ in 0..most / 20 {
         // For a moment a new thread has its work but is not in the list yet.
         gone = if super::super::serves(p) { 0 } else { gone + 1 };
         if !is(Phase::Starting) || gone > 5 {
@@ -304,9 +346,23 @@ pub(in crate::drivers::nt) fn leave() -> bool {
 /// thread of that driver may still write to it. The computer never restarts by
 /// itself: that would cost unsaved work.
 pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
-    // Keeps the memory until the compositor has the new one.
-    let ours = adapters::exchange(None);
-    let driver = free.then(|| pci_drivers::probe_exact(p)).flatten();
+    let former = FORMER.lock().take();
+    let (ours, driver) = match former {
+        Some(f) => {
+            crate::serial_println!("NT display: the card was not started, its picture is still there");
+            pci::bus_master(p, f.bus_master);
+            let ours = adapters::exchange(Some(f.shows));
+            let (owner, at, pitch, width, height, depth) = f.picture;
+            framebuffer::update_of(owner, at, pitch, width, height, depth);
+            (ours, Some(f.driver))
+        }
+        // Keeps the memory until the compositor has the new one. A driver for the
+        // firmware's picture would only find one that is gone.
+        None => {
+            let ours = adapters::exchange(None);
+            (ours, (free && !from_firmware()).then(|| pci_drivers::probe_exact(p)).flatten())
+        }
+    };
     let mode = crate::drivers::gpu::with_gpu(|g| g.get_mode());
     let (Some(driver), Some((width, height, ..))) = (driver, mode) else {
         // The screen stays dark, but programs and the power button work. The
@@ -336,7 +392,7 @@ pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
 }
 /// Watches the driver as long as it has the desktop.
 pub(in crate::drivers::nt) fn guard() {
-    if scheduler::spawn_worker(watch, 60, "nt_desktop") == 0 {
+    if scheduler::spawn_worker(watch, super::super::context::WATCHERS, "nt_desktop") == 0 {
         crate::serial_println!("NT display: nobody watches the driver");
     }
 }
@@ -349,10 +405,10 @@ extern "C" fn watch() {
     if let Some(p) = device() {
         let (mut last, mut still) = (None, 0);
         // The first beat comes a moment after the first picture.
-        while self::turn() == turn && super::super::serves(&p) && still < PATIENCE_MS / 250 {
-            super::super::context::pause(250);
+        while self::turn() == turn && super::super::serves(&p) && still < PATIENCE_MS {
+            let passed = super::super::context::step(250);
             let now = super::adapter::beat(place(&p));
-            still = if now == last { still + 1 } else { 0 };
+            still = if now == last { still + passed } else { 0 };
             last = now;
         }
         super::super::cards::desktop_lost(&p, turn);

@@ -1,5 +1,5 @@
-//! Whether anyOS may start the graphics driver of a card by itself, and what
-//! became of it. One file per slot with one line:
+//! Whether anyOS starts the graphics driver of a card, and what became of it.
+//! Nobody is asked: a driver starts unless the user switched it off or it failed. One file per slot with one line:
 //! `vvvv:dddd sha256 answer state`.
 //!
 //! `Trying` is written before the driver starts. If the computer stops at that,
@@ -7,13 +7,11 @@
 //! a driver that draws and stays for a while has passed.
 use alloc::{format, string::String};
 
-/// What holds for a kind of card, before anybody has answered
+/// What holds for a kind of card
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rule {
     /// The driver starts by itself.
     Itself,
-    /// The user is asked once.
-    Asked,
     /// Drivers are only stored.
     Never,
 }
@@ -29,27 +27,22 @@ const REAL_CARDS: bool = false;
 pub fn rule(card: [u16; 2]) -> Rule {
     if REAL_CARDS || virtual_card(card[0]) { rule_for(card) } else { Rule::Never }
 }
-/// What holds for each card once real ones may start. A real card starts by itself
-/// only after its driver has run on it.
-fn rule_for([vendor, device]: [u16; 2]) -> Rule {
-    match (vendor, device) {
+/// What holds for each card once real ones may start
+fn rule_for([vendor, _]: [u16; 2]) -> Rule {
+    match vendor {
         _ if virtual_card(vendor) => Rule::Itself,
-        // GeForce RTX 5090
-        (0x10de, 0x2b85) => Rule::Itself,
-        (0x10de | 0x1002 | 0x8086, _) => Rule::Asked,
+        0x10de | 0x1002 | 0x8086 => Rule::Itself,
         _ => Rule::Never,
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Answer {
-    /// Nobody was asked. The rule holds.
+    /// The user has not chosen. The rule holds.
     Open,
-    /// Somebody has to say yes, also where the driver would start by itself.
-    Ask,
-    /// Not now. Nobody is asked again, the way through Device Manager stays.
-    Later,
+    /// Switched on in Device Manager
     Yes,
+    /// Switched off there. That holds for later versions too.
     No,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,16 +54,15 @@ pub enum State {
     Works,
     /// It has passed, and the computer was switched off in order, or it ran for long.
     Good,
-    /// It had passed, but the computer did not end in order. One more try.
+    /// It had passed, but the computer did not end in order. Or the computer was
+    /// switched off during the try. One more try.
     Unsure,
     TryingAgain,
     WorksAgain,
     Failed,
 }
-const ANSWERS: [(Answer, &str); 5] = [
+const ANSWERS: [(Answer, &str); 3] = [
     (Answer::Open, "open"),
-    (Answer::Ask, "ask"),
-    (Answer::Later, "later"),
     (Answer::Yes, "yes"),
     (Answer::No, "no"),
 ];
@@ -105,11 +97,9 @@ pub enum Kept {
 pub enum Step {
     /// It may start once this is safely stored.
     Start(Record),
-    /// The user has to be asked first.
-    Ask,
-    /// The user does not want it, now or at all.
+    /// The user does not want it.
     Off,
-    /// This version did not work.
+    /// This version did not work, or what is known about it cannot be read.
     GivenUp,
     /// anyOS starts no driver on such a card.
     Never,
@@ -147,8 +137,14 @@ impl Record {
             *byte = u8::from_str_radix(&digits[i * 2..i * 2 + 2], 16).ok()?;
         }
         let (answer, state) = (words.next()?, words.next()?);
-        let answer = ANSWERS.iter().find(|(_, t)| *t == answer)?.0;
         let state = STATES.iter().find(|(_, t)| *t == state)?.0;
+        let (answer, state) = match (answer, state) {
+            // anyOS used to ask. This was written when the computer was switched
+            // off during a try.
+            ("ask", State::New) => (Answer::Open, State::Unsure),
+            ("ask" | "later", state) => (Answer::Open, state),
+            _ => (ANSWERS.iter().find(|(_, t)| *t == answer)?.0, state),
+        };
         words.next().is_none().then_some(Self { card, sum, answer, state })
     }
     /// It had its try and did not pass, or nobody knows yet.
@@ -182,10 +178,9 @@ impl Kept {
     /// The answer that holds for a version
     pub fn answer(&self, card: [u16; 2], sum: &[u8; 32]) -> Answer {
         match self.about(card) {
-            Self::Nothing => Answer::Open,
-            Self::Broken => Answer::Ask,
-            // The answer was for a driver that did not work.
-            Self::Known(r) if r.sum != *sum && r.open_try() && r.answer != Answer::No => Answer::Ask,
+            Self::Nothing | Self::Broken => Answer::Open,
+            // The yes was for a driver that did not work.
+            Self::Known(r) if r.sum != *sum && r.open_try() && r.answer == Answer::Yes => Answer::Open,
             Self::Known(r) => r.answer,
         }
     }
@@ -208,17 +203,16 @@ pub fn next(rule: Rule, kept: &Kept, card: [u16; 2], sum: &[u8; 32]) -> Step {
     }
     let answer = kept.answer(card, sum);
     let same = match kept.about(card) {
+        // Perhaps it was being tried when the file broke.
+        Kept::Broken => return Step::GivenUp,
         Kept::Known(r) if r.sum == *sum => Some(r),
         _ => None,
     };
     if same.as_ref().is_some_and(Record::open_try) {
         return Step::GivenUp;
     }
-    match answer {
-        Answer::No | Answer::Later => return Step::Off,
-        Answer::Ask => return Step::Ask,
-        Answer::Open if rule == Rule::Asked => return Step::Ask,
-        _ => {}
+    if answer == Answer::No {
+        return Step::Off;
     }
     let state = match same.map(|r| r.state) {
         Some(State::Unsure) => State::TryingAgain,
@@ -232,11 +226,11 @@ pub fn next(rule: Rule, kept: &Kept, card: [u16; 2], sum: &[u8; 32]) -> Step {
 /// off in order.
 pub fn settle(kept: &Kept, in_order: bool) -> Option<Record> {
     let Kept::Known(r) = kept else { return None };
-    let again = |answer| Record { answer, state: State::New, ..r.clone() };
     Some(match (r.state, in_order) {
-        // Perhaps the screen was dark and somebody pressed the button.
-        (State::Trying | State::TryingAgain, true) => again(Answer::Ask),
-        (State::Trying | State::TryingAgain | State::WorksAgain, false) => r.with(State::Failed),
+        // Perhaps the screen was dark and somebody pressed the button, perhaps not.
+        // The second time it was the driver.
+        (State::Trying, true) => r.with(State::Unsure),
+        (State::TryingAgain, _) | (State::Trying | State::WorksAgain, false) => r.with(State::Failed),
         (State::Works | State::WorksAgain, true) => r.with(State::Good),
         (State::Works, false) => r.with(State::Unsure),
         _ => return None,
@@ -269,9 +263,8 @@ mod tests {
 
     #[test]
     fn each_maker_has_its_rule() {
-        assert_eq!(rule_for(RTX), Rule::Itself);
-        for card in [[0x10de, 0x2684], [0x1002, 0x744c], INTEL, [0x8086, 0x56a0]] {
-            assert_eq!(rule_for(card), Rule::Asked, "{card:x?}");
+        for card in [RTX, [0x10de, 0x2684], [0x1002, 0x744c], INTEL, [0x8086, 0x56a0]] {
+            assert_eq!(rule_for(card), Rule::Itself, "{card:x?}");
         }
         assert!([0x1af4, 0x1b36, 0x1234, 0x15ad, 0x80ee].iter().all(|v| rule([*v, 1]) == Rule::Itself));
         assert!([0x102b, 0x1022, 0xffff, 0].iter().all(|v| rule_for([*v, 0x2b85]) == Rule::Never));
@@ -286,13 +279,15 @@ mod tests {
         }
     }
     #[test]
-    fn only_an_answer_starts_cards_that_ask() {
-        assert_eq!(step(&Kept::Nothing, INTEL, &ONE), Step::Ask);
+    fn a_driver_starts_unless_it_is_switched_off() {
+        assert_eq!(started(&Kept::Nothing, INTEL, &ONE).state, State::Trying);
         assert_eq!(started(&yes(INTEL), INTEL, &ONE).state, State::Trying);
-        for answer in [Answer::No, Answer::Later] {
-            for card in [INTEL, RTX] {
-                assert_eq!(step(&Kept::Known(Record::new(card, ONE, answer)), card, &ONE), Step::Off);
+        for card in [INTEL, RTX] {
+            for sum in [ONE, TWO] {
+                assert_eq!(step(&Kept::Known(Record::new(card, ONE, Answer::No)), card, &sum), Step::Off);
             }
+            let failed = Record::new(card, ONE, Answer::No).with(State::Failed);
+            assert_eq!(step(&Kept::Known(failed), card, &TWO), Step::Off);
         }
         // The answer holds for the next version of a driver that works.
         let good = after(started(&yes(INTEL), INTEL, &ONE).passed(), true);
@@ -307,9 +302,9 @@ mod tests {
             assert_eq!(step(&after(started(&kept, card, &ONE).with(State::Failed), true), card, &ONE), Step::GivenUp);
             // Also if nothing has looked at it since
             assert_eq!(step(&Kept::Known(started(&kept, card, &ONE)), card, &ONE), Step::GivenUp);
-            // A new version asks, and a yes counts for it.
-            assert_eq!(step(&cut, card, &TWO), Step::Ask);
-            assert_eq!(started(&Kept::Known(Record::new(card, TWO, Answer::Yes)), card, &TWO).state, State::Trying);
+            // A new version has its own try.
+            let new = started(&cut, card, &TWO);
+            assert_eq!((new.state, new.answer), (State::Trying, Answer::Open));
         }
     }
     #[test]
@@ -330,7 +325,7 @@ mod tests {
     fn an_answer_keeps_what_is_known() {
         let trying = started(&yes(INTEL), INTEL, &ONE);
         for state in [State::Trying, State::TryingAgain, State::Works, State::Good, State::Unsure] {
-            for answer in [Answer::Yes, Answer::No, Answer::Later] {
+            for answer in [Answer::Yes, Answer::No] {
                 let r = answered(&Kept::Known(trying.with(state)), INTEL, ONE, answer);
                 assert_eq!((r.state, r.answer), (state, answer));
             }
@@ -344,11 +339,16 @@ mod tests {
         assert_eq!(answered(&failed, INTEL, TWO, Answer::Yes).state, State::New);
     }
     #[test]
-    fn switching_off_during_the_try_asks_again() {
+    fn switching_off_during_the_try_leaves_one_more() {
         for (kept, card) in [(Kept::Nothing, RTX), (yes(INTEL), INTEL)] {
             let off = after(started(&kept, card, &ONE), true);
-            assert_eq!(step(&off, card, &ONE), Step::Ask);
-            assert_eq!(step(&off, card, &TWO), Step::Ask);
+            let again = started(&off, card, &ONE);
+            assert_eq!(again.state, State::TryingAgain);
+            assert_eq!(started(&off, card, &TWO).state, State::Trying);
+            for in_order in [true, false] {
+                assert_eq!(step(&after(again.clone(), in_order), card, &ONE), Step::GivenUp);
+            }
+            assert_eq!(started(&after(again.passed(), true), card, &ONE).state, State::Trying);
         }
     }
     #[test]
@@ -360,9 +360,28 @@ mod tests {
         for bytes in [None, Some(&b""[..]), Some(cut), Some(&b"\xff\xff"[..]), Some(&b"10de:2b85 12 yes good\n"[..])] {
             let broken = Kept::of(Some(bytes));
             assert_eq!(broken, Kept::Broken);
-            assert_eq!(step(&broken, RTX, &ONE), Step::Ask);
+            assert_eq!(step(&broken, RTX, &ONE), Step::GivenUp);
             assert_eq!(settle(&broken, true), None);
+            let wanted = Kept::Known(answered(&broken, RTX, ONE, Answer::Yes));
+            assert_eq!(started(&wanted, RTX, &ONE).state, State::Trying);
         }
+    }
+    #[test]
+    fn questions_of_earlier_versions_are_no_longer_open() {
+        let old = |answer: &str, state: &str| {
+            let text = Record::new(INTEL, ONE, Answer::Open).text().replace("open new", &format!("{answer} {state}"));
+            Kept::of(Some(Some(text.as_bytes())))
+        };
+        assert_eq!(started(&old("later", "new"), INTEL, &ONE).state, State::Trying);
+        assert_eq!(started(&old("later", "good"), INTEL, &ONE).state, State::Trying);
+        assert_eq!(started(&old("ask", "new"), INTEL, &ONE).state, State::TryingAgain);
+        for answer in ["ask", "later"] {
+            for state in ["failed", "trying", "trying-again"] {
+                assert_eq!(step(&old(answer, state), INTEL, &ONE), Step::GivenUp);
+            }
+        }
+        assert_eq!(step(&old("no", "new"), INTEL, &ONE), Step::Off);
+        assert_eq!(old("perhaps", "new"), Kept::Broken);
     }
     #[test]
     fn records_come_back_the_same() {
@@ -376,7 +395,7 @@ mod tests {
     #[test]
     fn another_card_in_the_slot_starts_afresh() {
         let failed = Kept::Known(started(&Kept::Nothing, RTX, &ONE).with(State::Failed));
-        assert_eq!(step(&failed, INTEL, &ONE), Step::Ask);
+        assert_eq!(started(&failed, INTEL, &ONE).state, State::Trying);
         assert_eq!(started(&failed, [0x1af4, 0x1050], &ONE).state, State::Trying);
     }
 }

@@ -680,7 +680,7 @@ fn terminate_same_pd_threads_for_fault(
             sched.threads[idx].exit_code = Some(code);
             sched.threads[idx].terminated_at_tick = Some(tick);
         }
-        sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+        sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
         // A worker can crash the process. Its status belongs to the leader.
         if !sched.publish_linux_crash(idx, code) && !sched.native_crash_waited(idx) {
             sched.detach_crashed(idx);
@@ -1047,7 +1047,7 @@ pub fn try_exit_current(code: u32) -> bool {
         sched.threads[idx].exit_code = Some(code);
         sched.threads[idx].cleanup.request(Cleanup::Exit { code, abi_tag, retire });
         sched.threads[idx].terminated_at_tick = Some(tick);
-        sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+        sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
         sched.report_crash(idx, code);
 
         let idle_idx = sched.ensure_idle_thread(cpu_id);
@@ -1147,7 +1147,7 @@ pub extern "C" fn bad_rsp_recovery() -> ! {
                     if let Some(waiter_tid) = sched.threads[idx].exit_waiter_tid {
                         sched.wake_thread_inner(waiter_tid);
                     }
-                    sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+                    sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
                     if !sched.native_crash_waited(idx) {
                         sched.detach_crashed(idx);
                     }
@@ -1228,7 +1228,7 @@ pub fn fault_kill_tid_and_idle(tid: u32, exit_code: u32) -> ! {
                 sched.threads[idx].exit_code = Some(exit_code);
                 sched.threads[idx].cleanup.request(Cleanup::Exit { code: exit_code, abi_tag, retire });
                 sched.threads[idx].terminated_at_tick = Some(tick);
-                sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+                sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
                 sched.report_crash(idx, exit_code);
             }
         }

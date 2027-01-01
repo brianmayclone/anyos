@@ -11,7 +11,7 @@ use crate::arch::x86::pit;
 use alloc::{vec, vec::Vec};
 
 /// The second is for cards with little memory.
-const SIZES: [(u32, u32); 2] = [(1280, 720), (128, 32)];
+pub(super) const SIZES: [(u32, u32); 2] = [(1280, 720), (128, 32)];
 /// The highest byte of a point has no meaning.
 const COLORS: u32 = 0xff_ffff;
 
@@ -26,7 +26,10 @@ fn compare(shown: &[u32], wanted: &[u32]) -> (usize, usize) {
     (wrong, shown.iter().filter(|p| **p == UNTOUCHED).count())
 }
 
-fn draw(engine: &mut Engine<Kernel>, (width, height): (u32, u32)) -> Result<bool, (&'static str, Error)> {
+/// Draw and compare. `told` names each picture in the log.
+pub(super) fn draw(
+    engine: &mut Engine<Kernel>, (width, height): (u32, u32), told: bool,
+) -> Result<bool, (&'static str, Error)> {
     let mode = Mode { width, height, refresh: (60, 1), source: 0, node: 0 };
     let mut screen = engine.add_screen(mode).map_err(|why| ("making the picture", why))?;
     let (w, h) = (width as i32, height as i32);
@@ -51,10 +54,12 @@ fn draw(engine: &mut Engine<Kernel>, (width, height): (u32, u32)) -> Result<bool
             break;
         }
         let (wrong, untouched) = compare(&shown, &wanted);
-        crate::serial_println!(
-            "NT display: picture {} of {}x{} read back from the card, {} of {} points wrong, {} untouched, {} ms",
-            round + 1, width, height, wrong, wanted.len(), untouched, (pit::elapsed_100ns() - start) / 10_000
-        );
+        if told || wrong != 0 {
+            crate::serial_println!(
+                "NT display: picture {} of {}x{} read back from the card, {} of {} points wrong, {} untouched, {} ms",
+                round + 1, width, height, wrong, wanted.len(), untouched, (pit::elapsed_100ns() - start) / 10_000
+            );
+        }
         good &= wrong == 0;
     }
     engine.remove_screen(screen);
@@ -80,10 +85,10 @@ pub(super) fn run(engine: &mut Engine<Kernel>) -> bool {
         crate::serial_println!("NT display: the card did not finish its first work, {:?}", why);
         return false;
     }
-    let mut result = draw(engine, SIZES[0]);
+    let mut result = draw(engine, SIZES[0], true);
     // More than all memory of a card is invalid, not just without room.
     if matches!(result, Err((_, Error::Memory(memory::Error::NoSpace | memory::Error::Invalid)))) {
-        result = draw(engine, SIZES[1]);
+        result = draw(engine, SIZES[1], true);
     }
     match result {
         Ok(true) => {

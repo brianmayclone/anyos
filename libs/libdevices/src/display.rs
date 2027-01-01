@@ -167,8 +167,6 @@ pub enum Live {
     /// It is stored. anyOS cannot use it for this card yet, or the user does not
     /// want that.
     Kept,
-    /// It is stored and can start once the user has agreed.
-    Asks,
     /// Another Windows driver has the card until the next start.
     Restart,
     /// It did not work, now or before. The former driver shows the desktop.
@@ -214,19 +212,12 @@ pub struct CardState {
     pub answer: Answer,
     /// The stored version did not work.
     pub given_up: bool,
-    /// anyOS can use the driver for this card in the place where it is. If not,
-    /// there is nothing to ask.
+    /// anyOS can use the driver for this card in the place where it is.
     pub usable: bool,
 }
 impl CardState {
     pub fn enabled(&self) -> bool {
-        self.usable && !self.given_up
-            && (self.answer == Answer::Yes || self.answer == Answer::Open && self.rule == Rule::Itself)
-    }
-    /// Nobody has answered yet. After "later" nobody is asked again.
-    pub fn asks(&self) -> bool {
-        self.usable && !self.given_up
-            && (self.answer == Answer::Ask || self.answer == Answer::Open && self.rule == Rule::Asked)
+        self.usable && !self.given_up && self.answer != Answer::No
     }
 }
 /// Reads and checks the stored driver. `None` without one.
@@ -243,8 +234,7 @@ pub fn card(at: [u8; 3], device: &Hardware) -> Option<CardState> {
         usable: rule != Rule::Never && sys::windows_display_usable(at),
     })
 }
-/// The user switches the driver of a card on, off, or decides later. Only an
-/// administrator can. It does not start or stop here.
+/// The user switches the driver of a card on or off. Only an administrator can. It does not start or stop here.
 pub fn answer(at: [u8; 3], device: &Hardware, answer: Answer) -> Result<()> {
     administrator()?;
     let sum = stored_sum(device).ok_or_else(changed)?;
@@ -275,7 +265,6 @@ pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
     }
     let trying = match attempts::next(rule, &before, id, &sum) {
         Step::Start(record) => record,
-        Step::Ask => return Live::Asks,
         Step::GivenUp => return Live::Failed,
         Step::Off | Step::Never => return Live::Kept,
     };
@@ -301,7 +290,7 @@ pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
     match end {
         Live::Failed => cards::write(at, &trying.with(State::Failed)),
         // It was not tried.
-        Live::Kept | Live::Asks | Live::Restart => cards::restore(at, &before),
+        Live::Kept | Live::Restart => cards::restore(at, &before),
         // `watch` decides whether it works.
         Live::Active => {
             announce();
@@ -366,7 +355,6 @@ impl Live {
         match self {
             Self::Active => "GRAPHICS STARTED",
             Self::Kept => "GRAPHICS STORED",
-            Self::Asks => "GRAPHICS ASKS",
             Self::Restart => "GRAPHICS WAITS",
             Self::Failed => "GRAPHICS FAILED",
         }
@@ -376,10 +364,6 @@ pub fn outcome(live: Live) -> &'static str {
     match live {
         Live::Active => t("Installed and in use.", "Installiert und in Benutzung."),
         Live::Kept => stored(),
-        Live::Asks => t(
-            "Installed. You can switch it on in Device Manager.",
-            "Installiert. Du kannst ihn im Gerätemanager einschalten.",
-        ),
         Live::Restart => t(
             "Installed. Restart the computer to use it.",
             "Installiert. Starte den Computer neu, um ihn zu benutzen.",
@@ -422,6 +406,13 @@ pub fn stored() -> &'static str {
     t(
         "Stored, but not in use. Your screen works without it.",
         "Abgelegt, aber nicht in Benutzung. Dein Bildschirm geht auch ohne.",
+    )
+}
+/// It was switched off while the screen needs it.
+pub fn later() -> &'static str {
+    t(
+        "Switched off. Restart the computer, until then the screen needs the driver.",
+        "Ausgeschaltet. Starte den Computer neu, bis dahin braucht der Bildschirm den Treiber.",
     )
 }
 pub fn removed() -> &'static str {

@@ -9,11 +9,13 @@ use super::{
     ground::{Kernel, Own, Reports},
     pcilist,
     port::{self, Table},
-    present::{self, Picture, Screen},
+    output::Output,
+    present::{self, Picture},
     rendering, trial,
 };
 use super::super::{
     context::{self, Context},
+    delay,
     interrupt::{self, Message},
     kernel,
     memory::{self, Run},
@@ -24,7 +26,7 @@ use super::super::{
     wdm,
 };
 use crate::{
-    arch::x86::pad_host::DeviceMapping,
+    arch::x86::{pad_host::DeviceMapping, pit},
     drivers::pci,
     sync::spinlock::Spinlock,
     task::scheduler,
@@ -33,9 +35,13 @@ use alloc::{boxed::Box, collections::VecDeque, string::String, sync::Arc, vec::V
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 const DEVICE: u8 = 5;
+/// How often a driver without a monitor is asked that reports changes meanwhile
+const MOST_QUESTIONS: u32 = 5;
 const DISPATCH: u8 = 2;
 /// More outputs than any card has
 const MOST_CHILDREN: u32 = 64;
+/// RequiredDmaQueueEntry
+const QUEUED: u32 = 16;
 
 pub(super) struct Adapter {
     pub(super) host: &'static Host,
@@ -59,13 +65,26 @@ pub(super) struct Adapter {
     pictures: AtomicU32,
     /// Rounds of the control thread, which stand still when the driver hangs
     beat: AtomicU32,
+    /// Somebody wants the driver to end in an orderly way.
+    leave: AtomicBool,
+    /// It has done so.
+    left: AtomicBool,
+    /// Which start of a driver this is, from 1 on
+    turn: u32,
+    /// Tick at which the reset of the card began that the driver is in now, or zero
+    pub(super) reset_since: AtomicU32,
+    /// `Engine::done` after the tests, as of the last round. Whoever asks does not
+    /// wait for the driver.
+    done: AtomicU64,
     /// Interrupts that the driver reported to the system
     pub(super) notices: AtomicU32,
     pub(super) reports: Reports,
     /// Memory and work of a card with 3D
     pub(super) engine: Own,
     jobs: Spinlock<VecDeque<Job>>,
-    screen: Spinlock<Option<Screen>>,
+    /// The control thread, while it has nothing to do
+    pub(super) idle: context::Sleeper,
+    screen: Spinlock<Option<Output>>,
     _messages: Vec<Message>,
     _map: Option<DeviceMapping>,
 }
@@ -75,6 +94,7 @@ unsafe impl Sync for Adapter {}
 /// Work of another thread for the control thread
 type Job = Box<dyn FnOnce(&Adapter) + Send>;
 
+static TURNS: AtomicU32 = AtomicU32::new(1);
 static ALL: Spinlock<Vec<&'static Adapter>> = Spinlock::new(Vec::new());
 static SERVICE: Spinlock<Vec<&'static Adapter>> = Spinlock::new(Vec::new());
 
@@ -99,6 +119,11 @@ fn failed(what: &str, status: u64) -> Result<(), String> {
     }
 }
 
+/// Only the device of the calling driver, after start and before stop.
+pub(in crate::drivers::nt) fn active_display(device: u64) -> bool {
+    current().is_some_and(|a| a.object == device && a.ready.load(Ordering::Acquire) && !a.host.domain.dead())
+}
+
 /// Cards whose driver runs
 pub(super) fn running() -> Vec<&'static Adapter> {
     ALL.lock().iter().copied().filter(|a| a.ready.load(Ordering::Acquire) && !a.host.domain.dead()).collect()
@@ -107,6 +132,52 @@ pub(super) fn running() -> Vec<&'static Adapter> {
 /// How far the control thread of a card has come
 pub(in crate::drivers::nt) fn beat(at: (u8, u8, u8)) -> Option<u32> {
     running().into_iter().find(|a| a.at() == at).map(|a| a.beat.load(Ordering::Relaxed))
+}
+
+/// Let the driver of a card stop it, leave it and unload itself. A card with a
+/// processor of its own needs that before the next driver. False if the driver did
+/// not come back from that in time, or if none runs. Then it has to be cut off.
+pub(in crate::drivers::nt) fn leave(at: (u8, u8, u8), most_ms: u32) -> bool {
+    let Some(a) = running().into_iter().find(|a| a.at() == at) else { return false };
+    a.leave.store(true, Ordering::Release);
+    context::within(most_ms, || a.host.domain.dead());
+    a.left.load(Ordering::Acquire)
+}
+
+/// The driver has ended or is cut off, in whatever way. Programs wait for its card no
+/// longer. Called before another driver can start on the card, and again later.
+pub(in crate::drivers::nt) fn gone(domain: &'static context::Domain) {
+    let mut ended = Vec::new();
+    ALL.lock().retain(|a| {
+        let stays = !core::ptr::eq(a.host.domain, domain);
+        if !stays {
+            ended.push((a.luid(), *a as *const Adapter as u64));
+        }
+        stays
+    });
+    for (luid, handle) in ended {
+        rendering::gone(luid);
+        super::services::gone(handle);
+    }
+}
+
+/// Which of the routines for interrupts of a card runs now, also while its driver starts, or
+/// zero
+pub(in crate::drivers::nt) fn routine_of(at: (u8, u8, u8)) -> u32 {
+    let all = ALL.lock();
+    all.iter().find(|a| a.at() == at && !a.host.domain.dead()).map_or(0, |a| a.host.domain.routine_now())
+}
+
+/// When the present reset of a card began, also while its driver starts, or zero. The reset
+/// of a driver that has ended does not count.
+pub(in crate::drivers::nt) fn reset_of(at: (u8, u8, u8)) -> u32 {
+    let all = ALL.lock();
+    all.iter().find(|a| a.at() == at && !a.host.domain.dead()).map_or(0, |a| a.reset_since.load(Ordering::Relaxed))
+}
+
+/// Work of programs that a card with 3D has done since its driver started
+pub(in crate::drivers::nt) fn done(at: (u8, u8, u8)) -> Option<u64> {
+    running().into_iter().find(|a| a.at() == at && a.table.full()).map(|a| a.done.load(Ordering::Relaxed))
 }
 
 /// The running card with this number
@@ -119,6 +190,7 @@ impl Adapter {
     /// may only clean up and never carries data of a program.
     pub(super) fn later(&self, work: impl FnOnce(&Adapter) + Send + 'static) {
         self.jobs.lock().push_back(Box::new(work));
+        self.idle.wake();
     }
     /// The only way into the driver for threads that are not its own. The work
     /// runs on the control thread, inside the gate, because a fault there ends
@@ -126,36 +198,55 @@ impl Adapter {
     pub(super) fn request<T: Send + 'static>(
         &self, work: impl FnOnce(&Table, u64) -> T + Send + 'static,
     ) -> Option<T> {
-        self.on_control(move |a| work(&a.table, a.device()))
+        self.on_control(move |a| Some(work(&a.table, a.device())), || ())
     }
     /// The same for memory and work of a card with 3D. `None` also if it has none.
     pub(super) fn graphics<T: Send + 'static>(
         &self, work: impl FnOnce(&mut Engine<Kernel>) -> T + Send + 'static,
     ) -> Option<T> {
-        self.on_control(move |a| a.engine.with(work))?
+        self.on_control(move |a| a.engine.with(work), || ())
     }
-    fn on_control<T: Send + 'static>(&self, work: impl FnOnce(&Adapter) -> T + Send + 'static) -> Option<T> {
-        let answer = Arc::new(Spinlock::new(None));
+    /// The same, and the driver sees the memory of the program that the current thread
+    /// belongs to. `None` also if that ends before. Only for calls where Windows does so.
+    #[cfg(feature = "display-escape-test")]
+    pub(super) fn graphics_in<T: Send + 'static>(
+        &self, program: &super::programs::Program, work: impl FnOnce(&mut Engine<Kernel>) -> T + Send + 'static,
+    ) -> Option<T> {
+        let caller = super::visit::Caller::current(program.owner, program.user.end());
+        let host = caller.clone();
+        self.on_control(
+            move |a| host.with(|| a.engine.with(work)).flatten(),
+            || caller.bring(&|page, write| program.user.bring(page, write)),
+        )
+    }
+    /// `meanwhile`: what this thread does again and again until the answer is there
+    fn on_control<T: Send + 'static>(
+        &self, work: impl FnOnce(&Adapter) -> Option<T> + Send + 'static, meanwhile: impl Fn(),
+    ) -> Option<T> {
+        let answer = Arc::new((Spinlock::new(None), context::Sleeper::new()));
         let place = answer.clone();
         self.jobs.lock().push_back(Box::new(move |a: &Adapter| {
             let result = super::tokens::for_others(|| work(a));
-            *place.lock() = Some(result);
+            *place.0.lock() = Some(result);
+            place.1.wake();
         }));
+        self.idle.wake();
         loop {
-            if let Some(result) = answer.lock().take() {
-                return Some(result);
+            if let Some(result) = answer.0.lock().take() {
+                return result;
             }
+            meanwhile();
             if self.host.domain.dead() {
                 return None;
             }
-            context::pause(1);
+            answer.1.sleep(|| answer.0.lock().is_some());
         }
     }
-    /// The number of the adapter for the driver and for programs, unique since
-    /// the start, low part first
+    /// The number of the adapter for the driver and for programs, low part first. Each
+    /// start has its own, so what a program got from the driver before stays invalid.
     pub(super) fn luid(&self) -> [u32; 2] {
         let p = &self.host.device;
-        [0x1_0000 + (u32::from(p.bus) << 8 | u32::from(p.device) << 3 | u32::from(p.function)), 0]
+        [self.turn << 16 | u32::from(p.bus) << 8 | u32::from(p.device) << 3 | u32::from(p.function), 0]
     }
     pub(super) fn sources(&self) -> u32 {
         self.pictures.load(Ordering::Acquire)
@@ -186,6 +277,9 @@ impl Adapter {
         let wanted = interrupt::available(p);
         let enabled = if wanted == 0 { None } else { interrupt::enable(p, &host.domain.line, wanted) };
         let (messages, map) = enabled.ok_or("device offers no usable message interrupts")?;
+        if let Some(cpu) = messages.first().and_then(interrupt::processor) {
+            crate::serial_println!("NT display: interrupts of the card go to processor {}", cpu);
+        }
         let page = Run::new(4096).ok_or(MEMORY)?;
         // One list for the bus, with the entries behind its head
         set(page.ptr, 0, 1u32);
@@ -195,7 +289,8 @@ impl Adapter {
         let resources = page.ptr as u64;
         core::mem::forget(page);
         let registry = Run::new(4096).ok_or(MEMORY)?;
-        let path = "\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0000";
+        let (object, instance) = pcilist::of(p).ok_or(MEMORY)?;
+        let path = super::keys::software_path(instance);
         let mut n = 0;
         for unit in path.encode_utf16() {
             set(registry.ptr, 16 + n, unit);
@@ -204,7 +299,6 @@ impl Adapter {
         set(registry.ptr, 0, n as u16);
         set(registry.ptr, 2, n as u16 + 2);
         set(registry.ptr, 8, registry.ptr as u64 + 16);
-        let object = pcilist::of(p).ok_or(MEMORY)?;
         Ok(Box::leak(Box::new(Self {
             host,
             table,
@@ -218,10 +312,16 @@ impl Adapter {
             changed: AtomicBool::new(false),
             pictures: AtomicU32::new(0),
             beat: AtomicU32::new(0),
+            leave: AtomicBool::new(false),
+            left: AtomicBool::new(false),
+            turn: TURNS.fetch_add(1, Ordering::Relaxed),
+            reset_since: AtomicU32::new(0),
+            done: AtomicU64::new(0),
             notices: AtomicU32::new(0),
             reports: Reports::new(),
             engine: Own::new(),
             jobs: Spinlock::new(VecDeque::new()),
+            idle: context::Sleeper::new(),
             screen: Spinlock::new(None),
             _messages: messages,
             _map: map,
@@ -236,9 +336,14 @@ impl Adapter {
         }
         self.context.store(device, Ordering::Release);
         // Interrupts may come while the driver starts its card.
+        if !self.host.domain.comes() {
+            return Err("the driver has ended".into());
+        }
+        crate::arch::x86::stolen::measure();
         SERVICE.lock().push(self);
-        if scheduler::spawn_worker(service, 60, "nt_display") == 0 {
+        if scheduler::spawn_worker(service, context::INTERRUPTS, "nt_display") == 0 {
             SERVICE.lock().retain(|a| !core::ptr::eq(*a, self));
+            self.host.domain.came();
             self.remove();
             return Err("no thread for the device".into());
         }
@@ -246,12 +351,19 @@ impl Adapter {
         let (information, interface) = (page.ptr, page.ptr.add(0x100));
         let (sources, children) = (page.ptr.add(0x400).cast::<u32>(), page.ptr.add(0x404).cast::<u32>());
         // DXGK_START_INFO
+        // So many jobs must fit into each queue of the card. With zero AMD's driver calls a
+        // wrong address while it sets up its queues. An engine gets one job at a time and
+        // now and then one that moves memory, so this is more than enough.
+        set(information, 0x00, QUEUED);
         set(information, 0x14, self.luid());
         callbacks::fill(interface, self as *const Self as u64);
+        self.host.domain.mark.works(true);
+        desktop::touch(self.at());
         let started = call!(
             self.table.at(ddi::START), device, information as u64, interface as u64, sources as u64, children as u64
         );
         self.check();
+        delay::tell("while starting");
         if let Err(why) = failed("starting the device", started) {
             self.remove();
             return Err(why);
@@ -263,40 +375,56 @@ impl Adapter {
             Err("driver reported too many outputs".into())
         } else {
             let desktop = desktop::wanted(self.at());
-            self.outputs(children).and_then(|output| match output {
+            // The picture of before stays until the card has proven itself.
+            // Only a desktop or an order for a test picture needs a monitor.
+            let needed = desktop.is_some() || trial::needs(self.at());
+            self.prove(device).and_then(|_| self.outputs(children, needed)).and_then(|output| match output {
                 None if desktop.is_some() => Err("no monitor at this card".into()),
-                Some(_) if desktop.is_some() && self.table.full() => {
-                    Err("a driver with 3D cannot show the desktop yet".into())
-                }
                 Some(output) if desktop.is_some() => {
                     let screen = desktop::show(self, output, desktop.unwrap_or_default())?;
                     *self.screen.lock() = Some(screen);
                     Ok(())
                 }
                 // Only a test shows a picture on a second monitor.
-                _ if !trial::tested(self.at()) => Ok(()),
-                // A driver with 3D shows memory of its card, which is to come.
-                Some(output) if !self.table.full() => self.test_picture(output),
+                _ if !trial::tested(self.at()) && !trial::needs(self.at()) => Ok(()),
+                Some(output) if !self.full() || !trial::looks() => self.test_picture(output),
                 _ => Ok(()),
             })
         };
         if result.is_err() {
             self.stop();
-        } else if self.table.full() {
-            self.engine.start(self, device);
-            // Programs never get a card that does not work or draws wrong points.
-            if self.engine.with(super::proof::run) != Some(true) && !trial::looks() {
-                crate::serial_println!("NT display: no 3D with this card, it failed the proof");
-                self.stop();
-                return Err("the card failed the test of its driver".into());
-            }
-            #[cfg(feature = "display-engine-guest-test")]
-            self.engine.with(super::trial_engine::run);
+        } else if self.full() {
+            // Only work of programs counts.
+            self.engine.with(|e| e.done = 0);
         }
         result
     }
+    /// A driver with 3D that does not work or draws wrong points ends here. Nobody
+    /// gets its card.
+    fn prove(&'static self, device: u64) -> Result<(), String> {
+        if !self.full() {
+            return Ok(());
+        }
+        self.engine.start(self, device);
+        match self.engine.with(super::proof::run) {
+            Some(true) => {}
+            Some(false) => {
+                crate::serial_println!("NT display: no 3D with this card, it failed the proof");
+                return Err("the card failed the proof".into());
+            }
+            // Such a start only asks about the card.
+            None if trial::looks() => {}
+            None => return Err("no 3D with this card".into()),
+        }
+        #[cfg(feature = "display-engine-guest-test")]
+        self.engine.with(super::trial_engine::run);
+        Ok(())
+    }
+    pub(super) fn full(&self) -> bool {
+        self.table.full()
+    }
     /// The first output with a monitor
-    unsafe fn outputs(&self, count: u32) -> Result<Option<u32>, String> {
+    unsafe fn outputs(&self, count: u32, needed: bool) -> Result<Option<u32>, String> {
         // One empty entry more, as the documentation asks for
         let bytes = (count as usize + 1) * abi::CHILD;
         let list = Run::new(bytes).ok_or("not enough memory")?;
@@ -304,8 +432,31 @@ impl Adapter {
             "listing the outputs",
             call!(self.table.at(ddi::CHILD_RELATIONS), self.device(), list.ptr as u64, bytes as u32),
         )?;
-        let mut first = None;
         let status = Run::new(4096).ok_or("not enough memory")?;
+        // While it is asked, a driver may find a monitor and still say that the output is
+        // free. After a report it is asked again. If a monitor is needed, it is also asked
+        // without a report: once more in the same way, and then so that it may disturb pictures.
+        // An error is no reason to ask again.
+        for turn in 1..=MOST_QUESTIONS {
+            self.changed.store(false, Ordering::Release);
+            let gently = !needed || turn != 3;
+            let begun = pit::get_ticks();
+            let (first, free) = self.connected(&list, count, &status, turn, gently);
+            if !gently {
+                crate::serial_println!("NT display: that question took {} ms", pit::get_ticks().wrapping_sub(begun));
+            }
+            let again = self.changed.load(Ordering::Acquire) || needed && turn < 3;
+            if first.is_some() || !free || !again {
+                return Ok(first);
+            }
+            context::outside(|| context::pause(200));
+        }
+        Ok(None)
+    }
+    /// The driver's answer for each output: the first one with a monitor, and whether
+    /// there are video outputs and the driver called all of them free
+    unsafe fn connected(&self, list: &Run, count: u32, status: &Run, turn: u32, gently: bool) -> (Option<u32>, bool) {
+        let (mut first, mut free, mut wrong) = (None, 0, 0);
         for i in 0..count as usize {
             let child = list.ptr.add(i * abi::CHILD);
             let (kind, number): (u32, u32) = (field(child, 0), field(child, 24));
@@ -315,32 +466,45 @@ impl Adapter {
             set(status.ptr, 0, abi::STATUS_CONNECTION);
             set(status.ptr, 4, number);
             set(status.ptr, 8, 0u32);
-            let answer = call!(self.table.at(ddi::CHILD_STATUS), self.device(), status.ptr as u64, 1u8) as u32;
-            let connected = (answer as i32) >= 0 && field::<u8>(status.ptr, 8) != 0;
+            let answer = call!(self.table.at(ddi::CHILD_STATUS), self.device(), status.ptr as u64, gently as u8) as u32;
+            let answered = (answer as i32) >= 0;
+            let connected = answered && field::<u8>(status.ptr, 8) != 0;
+            free += u32::from(answered && !connected);
+            wrong += u32::from(!answered);
             if connected && first.is_none() {
                 first = Some(number);
             }
             crate::serial_println!(
-                "NT display: output {} connector {:#x} {} ({:#x})",
-                number, field::<u32>(child, 4), if connected { "connected" } else { "free" }, answer
+                "NT display: output {} connector {:#x} {} ({:#x}), question {}{}",
+                number, field::<u32>(child, 4), if connected { "connected" } else if answered { "free" } else { "without an answer" }, answer,
+                turn, if gently { "" } else { ", pictures may be disturbed" }
             );
         }
-        Ok(first)
+        (first, free > 0 && wrong == 0)
     }
     /// A start on an order shows a picture whose every point is known, so that
     /// a test can compare what arrives at the monitor.
     fn test_picture(&self, output: u32) -> Result<(), String> {
-        let screen = Screen::start(self, 0, output, (1280, 800))?;
+        let screen = Output::start(self, 0, output, (1280, 800))?;
         let (width, height) = (screen.width, screen.height);
         let mut points = Vec::new();
         points.try_reserve_exact(width as usize * height as usize).map_err(|_| "not enough memory")?;
-        points.extend((0..height).flat_map(|y| (0..width).map(move |x| abi::test_point(x, y))));
+        let moved = if trial::second(self.at()) { abi::MOVED } else { 0 };
+        points.extend((0..height).flat_map(|y| (0..width).map(move |x| abi::test_point(x + moved, y))));
         let picture = Picture { points: &points, width, height };
         let shown = screen.show(self, &picture, &[[0, 0, width as i32, height as i32]]);
+        let mut back = Vec::new();
+        if shown.is_ok() && self.full() && back.try_reserve_exact(points.len()).is_ok() {
+            back.resize(points.len(), 0u32);
+            if let Some(read) = screen.read(self, &mut back) {
+                let wrong = back.iter().zip(&points).filter(|(a, b)| (*a ^ *b) & 0xff_ffff != 0).count();
+                crate::serial_println!("NT display: the output shows memory with {} wrong points, {:?}", wrong, read);
+            }
+        }
         // Kept in any case: the driver may still use the mode.
         *self.screen.lock() = Some(screen);
         shown?;
-        crate::serial_println!("NT display: test picture {}x{} handed over", width, height);
+        crate::serial_println!("NT display: test picture {}x{} handed over, moved by {}", width, height, moved);
         Ok(())
     }
 
@@ -351,6 +515,11 @@ impl Adapter {
             call!(self.table.at(ddi::REMOVE), device);
         }
         call!(self.table.at(ddi::UNLOAD));
+        self.host.domain.mark.loaded(false);
+    }
+    /// Its ranges for registers and memory: start and length
+    pub(super) fn memory(&self) -> Vec<(u64, u64)> {
+        self.bars.iter().filter(|b| !b.io).map(|b| (b.base, b.bytes as u64)).collect()
     }
     /// Whether all of this is memory of the card, behind one BAR
     pub(super) fn has(&self, physical: u64, bytes: u64) -> bool {
@@ -358,36 +527,73 @@ impl Adapter {
         self.bars.iter().any(|b| !b.io && physical >= b.base && end <= b.base + b.bytes as u64)
     }
     unsafe fn stop(&self) {
+        // A failed desktop handover can stop us without going through retire.
+        self.ready.store(false, Ordering::Release);
         self.check();
         let screen = self.screen.lock().take();
-        if let Some(screen) = &screen {
-            let _ = screen.hide(self);
+        if let Some(screen) = screen {
+            screen.end(self);
         }
         self.engine.stop(self);
+        delay::tell("while running");
         let status = call!(self.table.at(ddi::STOP), self.device()) as u32;
         crate::serial_println!("NT display: stopped with {:#x}", status);
+        if status as i32 >= 0 {
+            self.host.domain.mark.works(false);
+        }
+        delay::tell("while stopping");
         self.remove();
     }
 
+    /// Take the card from the programs and stop it. Without success nothing is freed.
+    fn retire(&self) {
+        // New requests do not find the card. Those that are under way are still served,
+        // because their threads may be about to show memory of the card to a program.
+        self.ready.store(false, Ordering::Release);
+        rendering::leaving(self.luid());
+        for _ in 0..300 {
+            loop {
+                let job = self.jobs.lock().pop_front();
+                let Some(job) = job else { break };
+                job(self);
+            }
+            if rendering::quiet(self.luid()) {
+                rendering::gone(self.luid());
+                unsafe { self.stop() };
+                self.left.store(true, Ordering::Release);
+                return;
+            }
+            context::outside(|| context::pause(10));
+        }
+        crate::serial_println!("NT display: a program does not let go of the card");
+    }
+    /// Runs a routine for interrupts where the watch sees it.
+    fn routine<T>(&self, what: &str, which: u64, run: impl FnOnce() -> T) -> T {
+        self.host.domain.routine(|| context::timed(what, which, run))
+    }
     /// One round of interrupts and deferred calls. True if there was work.
     unsafe fn serve(&self, context: &Context) -> bool {
         let domain = self.host.domain;
         let device = self.device();
         let mut busy = false;
+        let since = domain.line.since.load(Ordering::Relaxed);
         let pending = domain.line.pending.swap(0, Ordering::AcqRel);
+        if pending != 0 {
+            delay::over(delay::What::Interrupt, since, domain);
+        }
         if device != 0 {
             for i in (0..32u32).filter(|i| pending & 1 << i != 0) {
-                context::timed("interrupt", i.into(), || context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i)));
+                self.routine("interrupt", i.into(), || context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i)));
                 busy = true;
             }
             if self.dpc.swap(false, Ordering::AcqRel) {
-                context::timed("DPC of the card", 0, || context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device)));
+                self.routine("DPC of the card", 0, || context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device)));
                 busy = true;
             }
         }
         for _ in 0..domain.queued() {
             let Some((dpc, a, b)) = domain.call() else { break };
-            context::timed("DPC", dpc as u64, || context.at(DISPATCH, || kernel::run_dpc(dpc, a, b)));
+            self.routine("DPC", dpc as u64, || context.at(DISPATCH, || kernel::run_dpc(dpc, a, b)));
             busy = true;
         }
         busy | context::timed("timers", 0, || wdm::run_timers(self.host) | system::run_timers(domain, context))
@@ -404,10 +610,23 @@ impl present::Driver for Adapter {
 
 extern "C" fn service() {
     let adapter = SERVICE.lock().pop();
-    if let Some(a) = adapter.filter(|_| memory::leave_low_memory()) {
+    // Keyboard, timer and output to a serial port can keep the first processor busy for
+    // longer than a card may wait (#3169).
+    if cfg!(feature = "display-first-processor-test") {
+        scheduler::affinity::move_worker(1);
+    } else {
+        scheduler::affinity::avoid_first_cpu();
+    }
+    crate::serial_println!("NT display: the thread for interrupts of the card is on processor {}", crate::arch::hal::cpu_id());
+    let ready = memory::leave_low_memory();
+    if let Some(a) = adapter.filter(|_| !ready) {
+        a.host.domain.came();
+    }
+    if let Some(a) = adapter.filter(|_| ready) {
         let domain = a.host.domain;
         domain.line.thread.store(scheduler::current_tid(), Ordering::Release);
         let context = Context::join(domain);
+        domain.came();
         while !domain.dead() {
             let busy = unsafe { a.serve(context) };
             domain.exit();
@@ -442,8 +661,15 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
     };
     super::super::running();
     a.ready.store(true, Ordering::Release);
+    #[cfg(feature = "display-endurance-test")]
+    let mut steady = super::steady::Steady::new();
     while !host.domain.dead() {
         a.beat.fetch_add(1, Ordering::Relaxed);
+        if a.leave.load(Ordering::Acquire) {
+            a.retire();
+            host.domain.stop();
+            break;
+        }
         if desktop::wanted(a.at()).is_some() {
             // Out of its lock while the driver works
             let screen = a.screen.lock().take();
@@ -455,6 +681,7 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
                 break;
             }
         }
+        delay::so_far();
         // The lock ends before the driver is called.
         let job = a.jobs.lock().pop_front();
         match job {
@@ -462,11 +689,23 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
             None => {
                 // Programs see the end of their work in their fences.
                 a.engine.poll();
-                context::outside(|| context::pause(1));
+                #[cfg(feature = "display-endurance-test")]
+                if !trial::looks() && !host.domain.dead() && !a.leave.load(Ordering::Acquire) {
+                    let result = a.engine.with(|e| steady.round(e));
+                    if result.is_none() {
+                        steady.lost();
+                    }
+                    if result != Some(true) {
+                        a.leave.store(true, Ordering::Release);
+                    }
+                }
+                if let Some(done) = a.engine.with(|e| e.done) {
+                    a.done.store(done, Ordering::Relaxed);
+                }
+                context::outside(|| a.idle.sleep(|| !a.jobs.lock().is_empty() || a.reports.any()));
             }
         }
     }
-    ALL.lock().retain(|other| !core::ptr::eq(*other, a));
-    rendering::gone(a.luid());
+    gone(host.domain);
     "device stopped".into()
 }

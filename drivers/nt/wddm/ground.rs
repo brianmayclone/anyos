@@ -13,10 +13,10 @@ use super::{
     port::Table,
     memory::abi::Query,
     schedule::abi::{Notice, SubmitVirtual},
-    report, setup, survey, tablelog, trial,
+    report, reports::Waiting, setup, survey, tablelog, trial,
 };
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::vec::Vec;
 use core::{
     cell::{RefCell, RefMut},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
@@ -36,40 +36,34 @@ const TOLD: u32 = 64;
 static REFUSED: AtomicU32 = AtomicU32::new(0);
 
 /// Reports of the driver, from its interrupt to the control thread
-pub(super) struct Reports {
-    all: Spinlock<VecDeque<Notice>>,
-    /// Somebody takes them.
-    wanted: AtomicBool,
-    lost: AtomicU32,
-}
+pub(super) struct Reports(Spinlock<Waiting<Notice>>);
 impl Reports {
     pub(super) fn new() -> Self {
-        let all = Spinlock::new(VecDeque::with_capacity(WAITING));
-        Self { all, wanted: AtomicBool::new(false), lost: AtomicU32::new(0) }
+        Self(Spinlock::new(Waiting::new(WAITING)))
     }
     /// Takes no memory, because it runs at the level of interrupts.
     pub(super) unsafe fn add(&self, data: *const u8) {
         tell(data);
-        if !self.wanted.load(Ordering::Acquire) {
-            return;
-        }
         let mut raw = [0; Notice::BYTES];
         raw.as_mut_ptr().copy_from_nonoverlapping(data, Notice::BYTES);
-        let Some(notice) = Notice::read(&raw) else { return };
-        let mut all = self.all.lock();
-        if all.len() < WAITING {
-            all.push_back(notice);
-        } else {
-            self.lost.fetch_add(1, Ordering::Relaxed);
+        if let Some(notice) = Notice::read(&raw) {
+            self.0.lock().add(notice);
         }
     }
+    fn want(&self, on: bool) {
+        self.0.lock().want(on);
+    }
+    /// Something waits to be taken.
+    pub(super) fn any(&self) -> bool {
+        self.0.lock().any()
+    }
     fn take(&self) -> Option<Notice> {
-        let lost = self.lost.swap(0, Ordering::Relaxed);
+        let (notice, lost) = self.0.lock().take();
         if lost != 0 {
             // The card seems to hang now, and will be reset.
             crate::serial_println!("NT display: {} reports of the driver were lost", lost);
         }
-        self.all.lock().pop_front()
+        notice
     }
 }
 
@@ -124,6 +118,9 @@ impl Ground for Kernel {
     type Pages = Run;
     fn call(&self, function: Place, handle: u64, argument: u64) -> u32 {
         let Table::Full(all) = &self.0.table else { return UNSUPPORTED };
+        // Setting up a card takes seconds of our own work, and interrupts of it come in
+        // between. The engine belongs to this thread and waits for the card like this too.
+        context::share();
         // The table was checked when the driver registered.
         // Tables of a program take thousands of these calls.
         static PAGING: AtomicU32 = AtomicU32::new(0);
@@ -144,7 +141,14 @@ impl Ground for Kernel {
             unsafe { tablelog::memory(&function, argument, "before") };
         }
         let table = if trace::on() { unsafe { tablelog::before(&function, argument) } } else { None };
+        let reset = matches!(function, Place::ResetFromTimeout | Place::RestartFromTimeout);
+        if reset {
+            self.0.reset_since.store(crate::arch::x86::pit::get_ticks().max(1), Ordering::Relaxed);
+        }
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
+        if reset {
+            self.0.reset_since.store(0, Ordering::Relaxed);
+        }
         if trace::on() {
             unsafe { tablelog::after(&function, argument, table) };
             unsafe { tablelog::memory(&function, argument, "after") };
@@ -194,6 +198,9 @@ impl Ground for Kernel {
     }
     fn now(&self) -> u64 {
         pit::elapsed_100ns() / 10_000
+    }
+    fn reached(&self, fence: u32, value: u64) {
+        super::rendering::waiting::reached(fence, value);
     }
 }
 
@@ -259,7 +266,7 @@ impl Own {
             look(adapter, device);
             return;
         }
-        adapter.reports.wanted.store(true, Ordering::Release);
+        adapter.reports.want(true);
         match Engine::start(Kernel(adapter), device, COPY) {
             Ok(engine) => {
                 let card = engine.card();
@@ -290,9 +297,9 @@ impl Own {
                     *own = Some(engine);
                 }
             }
-            // It may still show pictures.
+            // Without it the proof fails next, and the start with it.
             Err(why) => {
-                adapter.reports.wanted.store(false, Ordering::Release);
+                adapter.reports.want(false);
                 crate::serial_println!("NT display: no 3D with this card, {:?}", why);
             }
         }
@@ -300,9 +307,10 @@ impl Own {
     pub(super) fn stop(&self, adapter: &Adapter) {
         let engine = self.enter().and_then(|mut own| own.take());
         if let Some(engine) = engine {
-            engine.stop();
+            let (names, pages) = engine.stop();
+            crate::serial_println!("NT display: the driver never let go of {} allocations with {} pages", names, pages);
             // Nobody reads them any more.
-            adapter.reports.wanted.store(false, Ordering::Release);
+            adapter.reports.want(false);
         }
     }
     /// None if the card has no 3D

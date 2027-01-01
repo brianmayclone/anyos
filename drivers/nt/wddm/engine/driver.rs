@@ -6,6 +6,7 @@
 //! Such memory stays on the card until the driver gives it back. It belongs to a
 //! program, but the program can neither move, map nor remove it.
 use super::{
+    memory::give_back,
     super::memory::{
         self,
         abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate, MAP_ADDRESS},
@@ -58,7 +59,7 @@ impl<G: Ground> Engine<G> {
         };
         let program = program.ok_or(INVALID)?;
         self.program(program)?;
-        let id = self.hold_pages(program, &info, &mut None)?;
+        let id = self.hold_inner(program, &info)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
             a.both = wish.kind & MAP_ADDRESS != 0;
@@ -206,9 +207,9 @@ impl<G: Ground> Engine<G> {
         } else if let Some(kept) = self.kept.get_mut(&ours) {
             kept.count -= 1;
             if kept.count == 0 {
-                let (handle, resource) = (kept.handle, kept.resource);
-                self.kept.remove(&ours);
-                self.destroy_handle(handle, resource);
+                let Some(kept) = self.kept.remove(&ours) else { return };
+                self.destroy_handle(kept.handle, kept.resource);
+                give_back(kept.pages, kept.foreign, self.off);
             }
         }
     }

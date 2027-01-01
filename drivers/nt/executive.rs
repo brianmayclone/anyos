@@ -4,6 +4,9 @@
 //!
 //! A driver sees one process, the system. What would reach into programs or
 //! change security answers with an error, never with a success it has not had.
+mod processors;
+pub(super) mod work;
+
 use super::{
     context, identities, kernel, library,
     memory::{self, Run},
@@ -15,7 +18,7 @@ use super::{
 };
 use crate::{
     arch::x86::{pad_host, pit},
-    drivers::pci,
+    drivers::{pci, pci_msi},
     sync::spinlock::Spinlock,
     task::scheduler,
 };
@@ -51,6 +54,18 @@ struct Hold {
     count: u32,
 }
 static HOLDS: Spinlock<Vec<Hold>> = Spinlock::new(Vec::new());
+/// What lies in the image of a driver that has ended: a later one may have its own at the
+/// same address, and would wait for a thread that is gone. How many locks and events
+pub(super) fn forget_range(at: u64, bytes: u64) -> (usize, usize) {
+    fn take<T>(list: &Spinlock<Vec<T>>, inside: impl Fn(&T) -> bool) -> usize {
+        let mut list = list.lock();
+        let before = list.len();
+        list.retain(|e| !inside(e));
+        before - list.len()
+    }
+    let inside = |address: u64| address.wrapping_sub(at) < bytes;
+    (take(&HOLDS, |h| inside(h.resource)), take(&EVENTS, |e| inside(*e)))
+}
 fn me() -> u64 {
     scheduler::current_tid().into()
 }
@@ -245,11 +260,11 @@ unsafe extern "win64" fn timer_late(p: u64, due: i64, period: u32, _late: u32, d
 /// Configuration space. A driver may read that of every device, as bridges
 /// above its card matter to it, and change that of its own only.
 unsafe fn config(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, bytes: u32, write: bool) -> u32 {
-    let (Ok(bus), Some(end)) = (u8::try_from(bus), offset.checked_add(bytes)) else { return 0 };
+    let (Ok(bus), Some(end)) = (u8::try_from(bus), pci_msi::ecam::access_end(offset, bytes, write)) else { return 0 };
     let (device, function) = ((slot & 31) as u8, (slot >> 5 & 7) as u8);
     let own = &host().device;
     let mine = (own.bus, own.device, own.function) == (bus, device, function);
-    if kind != 4 || end > 256 || data.is_null() || (write && !mine) {
+    if kind != 4 || data.is_null() || (write && !mine) {
         return 0;
     }
     let mut at = offset;
@@ -260,9 +275,11 @@ unsafe fn config(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, byt
             raw[..width as usize].copy_from_slice(core::slice::from_raw_parts(place, width as usize));
         }
         let value = write.then(|| u32::from_le_bytes(raw));
-        let Some(read) = pci::config_access(bus, device, function, at as u8, width as u8, value) else {
-            return at - offset;
+        let read = match value {
+            Some(_) => pci::config_access(bus, device, function, at as u8, width as u8, value),
+            None => pci_msi::pcie_config_read(bus, device, function, at as u16, width as u8),
         };
+        let Some(read) = read else { return at - offset };
         if !write {
             place.copy_from_nonoverlapping(read.to_le_bytes().as_ptr(), width as usize);
         }
@@ -271,7 +288,11 @@ unsafe fn config(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, byt
     bytes
 }
 unsafe extern "win64" fn config_read(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, bytes: u32) -> u32 {
-    config(kind, bus, slot, data, offset, bytes, false)
+    let answer = config(kind, bus, slot, data, offset, bytes, false);
+    if super::trace::on() && answer >= 4 && field::<u32>(data, 0) != u32::MAX {
+        crate::serial_println!("NT answer HalGetBusDataByOffset {:#x} from {:#x}", field::<u32>(data, 0), offset);
+    }
+    answer
 }
 unsafe extern "win64" fn config_write(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, bytes: u32) -> u32 {
     config(kind, bus, slot, data, offset, bytes, true)
@@ -279,13 +300,6 @@ unsafe extern "win64" fn config_write(kind: u32, bus: u32, slot: u32, data: *mut
 /// Drivers get no asynchronous calls. They must handle a refused one.
 unsafe extern "win64" fn apc_new(p: *mut u8) {
     p.write_bytes(0, 0x58);
-}
-unsafe extern "win64" fn work_new(device: u64, p: *mut u8) {
-    p.write_bytes(0, 0x20);
-    set(p, 0, device);
-}
-extern "win64" fn work_size() -> u32 {
-    0x20
 }
 #[allow(clippy::too_many_arguments)]
 unsafe extern "win64" fn thread_for(
@@ -365,7 +379,7 @@ unsafe extern "win64" fn pages_part(from: *const u8, to: *mut u8, address: u64, 
 /// Start and length of all memory. An empty entry ends the list, which the
 /// driver frees.
 unsafe extern "win64" fn all_memory() -> *mut u8 {
-    let ranges = pad_host::usable();
+    let ranges = super::firmware::joined(&pad_host::usable());
     let p = memory::allocate((ranges.len() + 1) * 16);
     if !p.is_null() {
         for (i, (start, bytes)) in ranges.iter().enumerate() {
@@ -533,8 +547,9 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeInitializeThreadedDpc" => dpc_new as *const () as usize,
         "KeRemoveQueueDpc" => dpc_remove as *const () as usize,
         "KeInitializeApc" => apc_new as *const () as usize,
-        "IoInitializeWorkItem" => work_new as *const () as usize,
-        "IoSizeofWorkItem" => work_size as *const () as usize,
+        "IoInitializeWorkItem" => work::initialize as *const () as usize,
+        "IoUninitializeWorkItem" => work::uninitialize as *const () as usize,
+        "IoSizeofWorkItem" => work::size as *const () as usize,
         "IoCreateSystemThread" => thread_for as *const () as usize,
         "IoGetDeviceAttachmentBaseRef" => same as *const () as usize,
         "IoIsWdmVersionAvailable" => version_known as *const () as usize,
@@ -555,10 +570,10 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "ExLocalTimeToSystemTime" => copy_time as *const () as usize,
         "RtlCreateUnicodeString" => text_copy as *const () as usize,
         "RtlConvertSidToUnicodeString" => sid_text as *const () as usize,
-        // One processor, no debugger, a lock is always free inside the gate
-        "KeQueryActiveProcessors"
-        | "KeQueryMaximumProcessorCount"
-        | "KdRefreshDebuggerNotPresent"
+        "KeQueryActiveProcessors" => processors::active as *const () as usize,
+        "KeQueryMaximumProcessorCount" => processors::maximum as *const () as usize,
+        // No debugger, a lock is always free inside the gate
+        "KdRefreshDebuggerNotPresent"
         | "KeTryToAcquireSpinLockAtDpcLevel" => one as *const () as usize,
         // Nothing to do, nothing found, or refused: no asynchronous calls, no
         // administrator, no caches emptied, no callers recorded
@@ -569,7 +584,6 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "KeSetImportanceDpc"
         | "KeStackAttachProcess"
         | "KeUnstackDetachProcess"
-        | "IoUninitializeWorkItem"
         | "MmLockPagableSectionByHandle"
         | "MmSecureVirtualMemory"
         | "MmUnsecureVirtualMemory"
@@ -584,16 +598,12 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "PsRemoveCreateThreadNotifyRoutine"
         | "PsSetLoadImageNotifyRoutine"
         | "PsRemoveLoadImageNotifyRoutine"
-        | "RtlCaptureStackBackTrace"
         | "SeTokenIsAdmin" => zero as *const () as usize,
-        "ZwOpenSection"
-        | "IoOpenDeviceInterfaceRegistryKey"
-        | "RtlCheckRegistryKey"
-        | "RtlDeleteRegistryValue" => not_found as *const () as usize,
+        "RtlCaptureStackBackTrace" => super::seh::capture_calls as *const () as usize,
+        "ZwOpenSection" => not_found as *const () as usize,
         "FsRtlRegisterFileSystemFilterCallbacks"
         | "IoEnumerateDeviceObjectList"
         | "ObOpenObjectByPointer"
-        | "RtlCreateRegistryKey"
         | "RtlVolumeDeviceToDosName"
         | "SeCaptureSecurityDescriptor"
         | "SeQueryInformationToken"

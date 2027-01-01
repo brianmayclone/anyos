@@ -53,7 +53,54 @@ pub fn pci_config_read32(bus: u8, device: u8, function: u8, offset: u8) -> u32 {
     let address = pci_config_address(bus, device, function, offset);
     unsafe {
         outl(PCI_CONFIG_ADDRESS, address);
-        inl(PCI_CONFIG_DATA)
+        let value = inl(PCI_CONFIG_DATA);
+        #[cfg(feature = "display-disguise-test")]
+        let value = disguised(bus, device, function, offset & 0xFC, value);
+        value
+    }
+}
+
+/// Maker and model of the board that a card of a test sits on, as VENDOR:MODEL in the
+/// variable ANYOS_TEST_BOARD of the build. Otherwise that of QEMU.
+#[cfg(feature = "display-disguise-test")]
+const BOARD: u32 = match option_env!("ANYOS_TEST_BOARD") {
+    Some(text) => {
+        let text = text.as_bytes();
+        assert!(text.len() == 9 && text[4] == b':', "ANYOS_TEST_BOARD is not like 1af4:1100");
+        let (mut number, mut i) = (0, 0);
+        while i < 9 {
+            if i != 4 {
+                let digit = (text[i] as char).to_digit(16);
+                number = number << 4 | digit.expect("ANYOS_TEST_BOARD is not like 1af4:1100");
+            }
+            i += 1;
+        }
+        number << 16 | number >> 16
+    }
+    None => 0x1100_1af4,
+};
+
+/// The registers with the numbers of a card, as its driver is to see them. The
+/// caller holds the lock.
+#[cfg(feature = "display-disguise-test")]
+unsafe fn disguised(bus: u8, device: u8, function: u8, register: u8, value: u32) -> u32 {
+    let card: [u32; 3] = if cfg!(feature = "display-disguise-intel-test") {
+        [0x9b41_8086, 0x0300_0002, BOARD]
+    } else {
+        [0x13c0_1002, 0x0300_00c1, BOARD]
+    };
+    let numbers = match register {
+        0x00 => card[0],
+        0x08 => card[1],
+        0x2c => card[2],
+        _ => return value,
+    };
+    outl(PCI_CONFIG_ADDRESS, pci_config_address(bus, device, function, 0));
+    match inl(PCI_CONFIG_DATA) {
+        0x1050_1af4 => numbers,
+        // The chipset of QEMU, which Intel's driver looks at, as that of a notebook
+        0x2918_8086 if register == 0 && cfg!(feature = "display-disguise-intel-test") => 0x0284_8086,
+        _ => value,
     }
 }
 
@@ -91,6 +138,11 @@ pub(crate) fn config_access(
     if device >= 32 || function >= 8 || !matches!(width, 1 | 2 | 4) || offset % width != 0 {
         return None;
     }
+    #[cfg(feature = "display-disguise-test")]
+    if write.is_none() {
+        let whole = pci_config_read32(bus, device, function, offset & 0xFC) >> ((offset & 3) * 8);
+        return Some(whole & (u32::MAX >> (32 - u32::from(width) * 8)));
+    }
     let _guard = CONFIG_ACCESS.lock();
     let port = PCI_CONFIG_DATA + u16::from(offset & 3);
     unsafe {
@@ -118,7 +170,19 @@ pub(crate) struct Bar {
     pub io: bool,
 }
 
-/// Decoding is off while the size is read. `None` for unused registers and
+/// Bus, device, function and index, what the device is, both registers, and the size
+type Measured = ([u8; 4], [u16; 2], [u32; 2], u64);
+/// Sizes that were read before. To read one the device must be off for a moment, and a
+/// virtual machine takes about 100 ms for that with a large card.
+static MEASURED: Spinlock<Vec<Measured>> = Spinlock::new(Vec::new());
+
+/// Forgets the sizes of a device. Each start of a driver does it: a card with resizable
+/// ranges may have another size then, at the same address.
+pub(crate) fn measure_again(p: &PciDevice) {
+    MEASURED.lock().retain(|m| m.0[..3] != [p.bus, p.device, p.function]);
+}
+
+/// Decoding is off while the size is read, which happens once for each start of a driver. `None` for unused registers and
 /// for the upper half of a 64-bit one.
 pub(crate) fn bar(p: &PciDevice, index: usize) -> Option<Bar> {
     let mut i = 0;
@@ -140,6 +204,13 @@ pub(crate) fn bar(p: &PciDevice, index: usize) -> Option<Bar> {
     if base == 0 || access(at, 4, None)? != low {
         return None;
     }
+    let place = [p.bus, p.device, p.function, index as u8];
+    let (kind, registers) = ([p.vendor_id, p.device_id], [low, (high >> 32) as u32]);
+    let range = |bytes: u64| (base % bytes == 0).then_some(Bar { base, bytes: bytes as usize, io });
+    let known = MEASURED.lock().iter().find(|m| (m.0, m.1, m.2) == (place, kind, registers)).map(|m| m.3);
+    if let Some(bytes) = known {
+        return range(bytes);
+    }
     access(4, 2, Some(command & !7))?;
     access(at, 4, Some(u32::MAX))?;
     let size = access(at, 4, None)?;
@@ -152,7 +223,14 @@ pub(crate) fn bar(p: &PciDevice, index: usize) -> Option<Bar> {
     }
     access(4, 2, Some(command))?;
     let bytes = super::pci_size::bytes(size, upper, io)?;
-    (base % bytes == 0).then_some(Bar { base, bytes: bytes as usize, io })
+    let found = range(bytes)?;
+    // Only a good answer is kept: a card that was away for a moment gets another try.
+    if access(at, 4, None)? == low && (!wide || access(at + 4, 4, None)? == registers[1]) {
+        let mut all = MEASURED.lock();
+        all.retain(|m| m.0 != place);
+        all.push((place, kind, registers, bytes));
+    }
+    Some(found)
 }
 
 /// Turn memory and port decoding on and device DMA on or off. The legacy

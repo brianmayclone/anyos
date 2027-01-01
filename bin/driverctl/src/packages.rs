@@ -99,15 +99,14 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
     live != display::Live::Failed
 }
 
-/// Switch the stored graphics driver of a card on, off, or decide later. Asks for
-/// an administrator. The end is 0 once the driver runs or is off, 3 if it waits for
+/// Switch the stored graphics driver of a card on or off. Asks for an
+/// administrator. The end is 0 once the driver runs or is off, 3 if it waits for
 /// a restart, 4 if the driver did not work, 126 if nobody agreed. Otherwise nothing
 /// was tried.
 pub fn choose(line: &str, word: &str, place: &str) -> bool {
     let answer = match word {
         "on" => Answer::Yes,
         "off" => Answer::No,
-        "later" => Answer::Later,
         _ => return false,
     };
     if let Some(end) = as_admin(line) {
@@ -133,7 +132,12 @@ pub fn choose(line: &str, word: &str, place: &str) -> bool {
     if answer == Answer::No {
         let stopped = sys::stop_windows_display(d.at);
         display::announce();
-        return stopped;
+        if !stopped {
+            // The card has no other way to show the desktop in this start.
+            println!("{}", display::later());
+            process::exit(3);
+        }
+        return true;
     }
     true
 }

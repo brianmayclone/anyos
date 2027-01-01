@@ -8,7 +8,7 @@
 //!
 //! Names, fields and sizes follow d3dkmthk.h and d3dukmdt.h of
 //! github.com/microsoft/libdxg (MIT). tests/drivers/nt/wddm_sizes.sh compares them.
-use super::render::{self, Render};
+use super::{facts::Facts, objects::Objects, ranges::Ranges, render::{self, Render}, sharing::Sharing};
 use alloc::{vec, vec::Vec};
 
 pub type Status = u32;
@@ -222,7 +222,7 @@ impl Fields {
 }
 
 /// Serves one call of a program. `at` is the address of its structure.
-pub fn serve(op: Op, at: u64, narrow: bool, user: &impl User, cards: &(impl Adapters + Render)) -> Status {
+pub fn serve(op: Op, at: u64, narrow: bool, user: &impl User, cards: &(impl Adapters + Render + Facts + Objects + Ranges + Sharing)) -> Status {
     if at == 0 {
         return INVALID_PARAMETER;
     }

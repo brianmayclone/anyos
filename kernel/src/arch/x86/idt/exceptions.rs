@@ -173,16 +173,34 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
     #[cfg(not(test))]
     if !is_user_mode && matches!(frame.int_no, 0 | 3 | 6 | 12 | 13 | 14 | 17 | 19) {
         let (vector, error) = (frame.int_no, frame.err_code);
-        if crate::drivers::nt::intercept(&mut frame.rip, &mut frame.rsp, vector, error) {
+        // Once, with interrupts off: another thread may have a page fault while this one waits.
+        let address: u64;
+        unsafe { core::arch::asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
+        #[cfg(feature = "display-disguise-intel-test")]
+        if let Some(read) = (vector == 13).then(|| crate::drivers::nt::missing_register(frame.rip, frame.rcx)).flatten() {
+            if read {
+                (frame.rax, frame.rdx) = (0x2a2a_2a2a, 0);
+            }
+            frame.rip += 2;
+            return;
+        }
+        if vector == 14 && crate::drivers::nt::brings(frame.rip, address, error, frame.rflags) {
+            return;
+        }
+        let cx = frame.rcx; // gets another value
+        let told = crate::drivers::nt::intercept(frame, address);
+        if told == Some(true) {
             // An empty or small number among them tells which value was missing.
             crate::serial_println!(
                 "NT driver:   ax {:#x} bx {:#x} cx {:#x} dx {:#x} si {:#x} di {:#x} bp {:#x}",
-                frame.rax, frame.rbx, frame.rcx, frame.rdx, frame.rsi, frame.rdi, frame.rbp
+                frame.rax, frame.rbx, cx, frame.rdx, frame.rsi, frame.rdi, frame.rbp
             );
             crate::serial_println!(
                 "NT driver:   r8 {:#x} r9 {:#x} r10 {:#x} r11 {:#x} r12 {:#x} r13 {:#x} r14 {:#x} r15 {:#x}",
                 frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15
             );
+        }
+        if told.is_some() {
             return;
         }
     }

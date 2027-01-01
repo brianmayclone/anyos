@@ -9,10 +9,12 @@
 //! | File | Task |
 //! | --- | --- |
 //! | `books.rs` | What the card and its programs have |
+//! | `changes.rs` | Addresses without memory, and changes that wait for work |
 //! | `line.rs` | The queue for paging |
 //! | `create.rs` | New allocations and groups of them |
 //! | `memory.rs` | Allocations and addresses |
 //! | `fences.rs` | What programs see directly: fences and locked memory |
+//! | `objects.rs` | Mutexes, semaphores and fences that only the card sees, and events |
 //! | `driver.rs` | What the driver asks for while it is called |
 //! | `own.rs` | Memory of the driver for the system itself |
 //! | `jobs.rs` | Work of programs, and resets |
@@ -20,30 +22,35 @@
 //! | `readback.rs` | That picture again, read from the card |
 //! | `windows.rs` | Where the processor sees memory of the card |
 mod books;
+mod changes;
 mod create;
 mod driver;
 #[cfg(any(test, feature = "display-escape-test"))]
 mod escape;
 mod fences;
+pub mod history;
+mod objects;
 mod jobs;
 mod line;
 mod memory;
 mod own;
 mod readback;
+mod room;
 mod screen;
 mod windows;
 
 use self::{
-    books::{Books, Context, Fence, Job, Kept, Program},
+    memory::give_back,
+    books::{Bell, Books, Context, Fence, Job, Kept, Program},
     jobs::Wait,
     line::{Line, Paper},
+    room::Room,
     windows::{Shown, Windows},
 };
 use super::{
     abi_full::Place as Function,
     memory::{
         abi::{can, Physical, Query, SetRoot},
-        heap::Heap,
         paging::{self, Operation, Pager},
         residency::{Memory, Step},
         space::Space,
@@ -54,7 +61,7 @@ use super::{
     setup::{self, Card},
     work,
 };
-use alloc::{collections::BTreeMap, vec, vec::Vec};
+use alloc::{collections::{BTreeMap, VecDeque}, vec, vec::Vec};
 use core::cell::RefCell;
 
 /// The most memory for page tables
@@ -62,6 +69,8 @@ const TABLES: u64 = 64 << 20;
 /// The largest allocation, and the longest private data of a program
 const MOST: u64 = 4 << 30;
 const MOST_PRIVATE: usize = 64 << 10;
+/// Of one program
+const MOST_CONTEXTS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -116,6 +125,8 @@ pub trait Ground: Clone {
     fn rest(&self);
     /// In milliseconds
     fn now(&self) -> u64;
+    /// This fence has got to a higher value, which threads may wait for.
+    fn reached(&self, fence: u32, value: u64);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +147,8 @@ pub struct Wish {
     pub common: Vec<u8>,
 }
 
-pub use books::{Foreign, Keeper};
+pub use books::{Foreign, Keeper, Sound, Trouble};
+pub use jobs::Order;
 pub use fences::Seen;
 pub use readback::UNTOUCHED;
 #[allow(unused_imports)]
@@ -152,9 +164,9 @@ pub struct Engine<G: Ground> {
     memory: Memory,
     scheduler: Scheduler,
     line: Line<G::Pages>,
-    /// Memory for page tables, one allocation that never moves
-    room: RefCell<Heap>,
-    tables: u32,
+    /// The allocation with the page tables and its place, where it never moves. None
+    /// if they lie in memory of the computer.
+    tables: Option<(u32, Place)>,
     jobs: BTreeMap<u64, Job>,
     /// Number for the driver, engine, number of the scheduler, and the job
     running: Vec<(u32, usize, u32, u64)>,
@@ -162,22 +174,31 @@ pub struct Engine<G: Ground> {
     stopping: BTreeMap<u32, u64>,
     /// Those with a value in memory. The scheduler has all of them.
     fences: BTreeMap<u32, Fence<G::Pages>>,
+    /// Mutexes, semaphores and fences that no program sees, and whose they are
+    unseen: BTreeMap<u32, u32>,
+    /// Events of programs. They are in `unseen` as well.
+    bells: BTreeMap<u32, Bell>,
+    /// Changes of addresses that stand in line
+    changes: VecDeque<changes::Waiting>,
     /// Memory of the driver that it has not filled yet
     fresh: Vec<u32>,
     /// Addresses of the system that its driver keeps for itself
     system_space: Space,
     windows: RefCell<Windows>,
     /// Where the processor sees the page tables
-    tables_shown: Shown,
+    tables_shown: Option<Shown>,
     /// Memory of the driver for the context of the system
     own: own::Own,
     /// The card is just coming back from a reset.
     again: bool,
     /// Allocations that ended while the driver holds on to their names
-    kept: BTreeMap<u32, Kept>,
+    kept: BTreeMap<u32, Kept<G::Pages>>,
     ended: Vec<(u64, Outcome)>,
     next: u32,
     next_job: u64,
+    /// Work that the card itself has reported as done. Work that failed or was
+    /// lost does not count, and neither does moving memory.
+    pub done: u64,
     off: bool,
 }
 
@@ -195,9 +216,14 @@ impl<G: Ground> Engine<G> {
         let about = &card.segments[segment as usize];
         let bytes = (about.size / 4).min(TABLES) & !(PAGE - 1);
         let align = card.levels.iter().map(|l| u64::from(l.align)).max().unwrap_or(0).max(about.step());
-        let tables = memory.create(bytes, align, &[segment])?;
-        memory.want(tables)?;
-        let base = memory.place(tables).ok_or(INVALID)?;
+        let on_card = !about.aperture();
+        let tables = if on_card {
+            let id = memory.create(bytes, align, &[segment])?;
+            memory.want(id)?;
+            Some((id, memory.place(id).ok_or(INVALID)?))
+        } else {
+            None
+        };
         // Paging buffers lie in memory of the computer. A driver names the aperture for
         // that, and the card finds them through page tables, so they need no place in it.
         let elsewhere = card.paging.paging_segment.index().is_some_and(|i| !card.segments[i as usize].aperture());
@@ -225,11 +251,15 @@ impl<G: Ground> Engine<G> {
         // Last, because from here on the engine gives it back.
         // The first tables are written by the processor.
         let mut windows = Windows::new(&card);
-        let tables_shown = windows.open(&ground, adapter, &card, 0, (segment, base.offset, bytes))?;
-        let Some(window) = ground.map(tables_shown.physical, bytes) else {
-            windows.close(&ground, adapter, &card, &tables_shown);
-            return Err(NO_SPACE);
-        };
+        let (mut tables_shown, mut room) = (None, Room::in_computer(segment, TABLES));
+        if let Some((_, base)) = tables {
+            let shown = windows.open(&ground, adapter, &card, 0, (segment, base.offset, bytes))?;
+            let Some(window) = ground.map(shown.physical, bytes) else {
+                windows.close(&ground, adapter, &card, &shown);
+                return Err(NO_SPACE);
+            };
+            (tables_shown, room) = (Some(shown), Room::on_card(base, bytes, window));
+        }
         let mut engine = Self {
             ground,
             adapter,
@@ -237,17 +267,19 @@ impl<G: Ground> Engine<G> {
             books: Books {
                 card, allocations: BTreeMap::new(),
             resources: BTreeMap::new(), programs: BTreeMap::new(), pager: None, process: 0, context: 0,
-                window, base, dummy,
+                room, dummy,
             },
             memory,
             scheduler: Scheduler::new(nodes),
             line,
-            room: RefCell::new(Heap::new(bytes)),
             tables,
             jobs: BTreeMap::new(),
             running: Vec::new(),
             stopping: BTreeMap::new(),
             fences: BTreeMap::new(),
+            unseen: BTreeMap::new(),
+            bells: BTreeMap::new(),
+            changes: VecDeque::new(),
             fresh: Vec::new(),
             system_space,
             windows: RefCell::new(windows),
@@ -258,6 +290,7 @@ impl<G: Ground> Engine<G> {
             ended: Vec::new(),
             next: 1,
             next_job: 1,
+            done: 0,
             off: false,
         };
         let result = engine.system(&levels, copy);
@@ -300,10 +333,9 @@ impl<G: Ground> Engine<G> {
     /// The top one does not count, as the driver writes there too.
     fn system_written(&self) -> bool {
         let Some(pager) = self.books.pager.as_ref() else { return false };
-        let read = |at: u64| unsafe { ((self.books.window + at) as *const u64).read_volatile() };
         pager.tables().again().iter().filter(|u| u.level + 1 < self.books.card.levels.len()).all(|update| {
-            let start = update.table.offset - self.books.base.offset;
-            (0..u64::from(self.books.card.levels[update.level].bytes) / 8).any(|i| read(start + i * 8) != 0)
+            let start = update.table.offset - self.books.room.base().offset;
+            (0..u64::from(self.books.card.levels[update.level].bytes) / 8).any(|i| self.books.room.read(start + i * 8).is_some_and(|v| v != 0))
         })
     }
 
@@ -332,12 +364,10 @@ impl<G: Ground> Engine<G> {
     }
 
     fn table(&self, bytes: u64) -> MemoryResult<Place> {
-        let offset = self.room.borrow_mut().take(bytes, PAGE.max(bytes.next_power_of_two()))?;
-        Ok(Place { offset: self.books.base.offset + offset, ..self.books.base })
+        self.books.room.take(&self.ground, bytes)
     }
     fn give(&self, place: Place, bytes: u64) {
-        let done = self.room.borrow_mut().give(place.offset - self.books.base.offset, bytes);
-        debug_assert!(done.is_ok());
+        self.books.room.give(place, bytes);
     }
 
     fn call<T>(&self, function: Function, handle: u64, argument: &mut T) -> Result<()> {
@@ -354,6 +384,13 @@ impl<G: Ground> Engine<G> {
         let status = ground.call(function, handle, argument);
         ground.lend(before);
         if status == 0 { Ok(()) } else { Err(Error::Driver(status)) }
+    }
+    /// A call about modes and outputs, with the status of the driver
+    pub fn ask_mode(&mut self, function: Function, argument: u64) -> u32 {
+        match self.open_call(function, self.adapter, argument) {
+            Err(Error::Driver(status)) => status,
+            _ => 0,
+        }
     }
     fn create_process(&mut self, ours: u64, flags: u32) -> Result<u64> {
         let mut p = CreateProcess { ours, flags, ..Default::default() };
@@ -375,7 +412,7 @@ impl<G: Ground> Engine<G> {
     fn set_root(&self, context: u64, root: Place) {
         let levels = &self.books.card.levels;
         let entries = levels.last().map_or(0, |l| 1 << l.index_bits);
-        let Some(table) = Physical::card(root) else { return };
+        let Some(table) = self.books.room.physical(root) else { return };
         let _ = self.call(Function::SetRootPageTable, self.adapter, &mut SetRoot { context, table, entries });
     }
 
@@ -413,11 +450,15 @@ impl<G: Ground> Engine<G> {
             return Err(Error::Off);
         }
         let program = self.books.programs.get(&id).ok_or(INVALID)?;
-        if program.lost { Err(Error::Lost) } else { Ok(program) }
+        if program.lost || program.failed { Err(Error::Lost) } else { Ok(program) }
     }
     /// The program has to start anew, or it is gone.
     pub fn lost(&self, program: u32) -> bool {
         self.program(program).is_err()
+    }
+    /// What went wrong with its work first, if anything did. It can still go on.
+    pub fn trouble(&self, program: u32) -> Option<Trouble> {
+        self.books.programs.get(&program)?.trouble
     }
     fn owned(&self, program: u32, allocation: u32) -> Result<()> {
         self.program(program)?;
@@ -435,7 +476,7 @@ impl<G: Ground> Engine<G> {
         let space = Space::new(bits)?;
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
         let tables = Tables::new(&levels, bits, root).inspect_err(|_| self.give(root, levels[levels.len() - 1].bytes))?;
-        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), aside: Vec::new(), reserved: Vec::new(), lost: false };
+        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), aside: Vec::new(), reserved: Vec::new(), lost: false, failed: false, waiting: 0, trouble: None };
         // From here on the driver may ask for memory of this program.
         self.books.programs.insert(id, program);
         if let Err(why) = self.begin(id) {
@@ -462,6 +503,8 @@ impl<G: Ground> Engine<G> {
         contexts.into_iter().for_each(|c| self.remove_context(id, c));
         let fences: Vec<u32> = self.fences.iter().filter(|(_, f)| f.owner == id).map(|(&f, _)| f).collect();
         fences.into_iter().for_each(|f| self.remove_fence(f));
+        let unseen: Vec<u32> = self.unseen.iter().filter(|(_, owner)| **owner == id).map(|(&o, _)| o).collect();
+        unseen.into_iter().for_each(|o| self.remove_object(o));
         let own = self.books.allocations.iter().filter(|(_, a)| a.owner == id && !a.inner);
         let own: Vec<u32> = own.map(|(&a, _)| a).collect();
         own.into_iter().for_each(|a| self.drop_allocation(a));
@@ -489,6 +532,9 @@ impl<G: Ground> Engine<G> {
         if node >= self.books.card.nodes.into() || private.len() > MOST_PRIVATE {
             return Err(INVALID);
         }
+        if p.contexts.len() >= MOST_CONTEXTS {
+            return Err(NO_SPACE);
+        }
         let (device, root) = (p.device, p.tables.root());
         let id = self.next;
         self.next = id.checked_add(1).ok_or(NO_SPACE)?;
@@ -509,6 +555,8 @@ impl<G: Ground> Engine<G> {
 
     pub fn remove_context(&mut self, program: u32, id: u32) {
         let Some(&Context { handle: context, .. }) = self.books.programs.get(&program).and_then(|p| p.contexts.get(&id)) else { return };
+        self.end_changes(id);
+        self.end_bells(id);
         for job in self.scheduler.remove_context(id) {
             self.finish(job, Outcome::Lost);
         }
@@ -530,6 +578,13 @@ impl<G: Ground> Engine<G> {
     pub fn place(&self, id: u32) -> Option<Place> {
         self.memory.place(id)
     }
+    /// Bytes of a program on the card, or `shared` in the memory of the computer
+    pub fn used(&self, program: u32, shared: bool) -> u64 {
+        let segments = &self.books.card.segments;
+        let away = |id: &u32| self.memory.place(*id).and_then(|p| segments.get(p.segment as usize)).is_none_or(|s| s.aperture());
+        let own = self.books.allocations.iter().filter(|(id, a)| a.owner == program && away(id) == shared);
+        own.map(|(_, a)| a.bytes).sum()
+    }
     /// Its pages in the memory of the computer
     pub fn pages(&self, id: u32) -> Option<&[G::Pages]> {
         Some(&self.books.allocations.get(&id)?.pages)
@@ -539,20 +594,21 @@ impl<G: Ground> Engine<G> {
     pub fn layout(&self) -> (u64, u64, u64, u64, u64, u64) {
         let (start, end) = self.books.pager.as_ref().map_or((0, 0), |p| p.windows());
         let root = self.books.pager.as_ref().map_or(0, |p| p.tables().root().offset);
-        (start, end, self.line.address, root, self.books.base.offset, self.tables_shown.physical)
+        let shown = self.tables_shown.map_or(0, |s| s.physical);
+        (start, end, self.line.address, root, self.books.room.base().offset, shown)
     }
     /// Entries of page tables as the card has them: offset and value of those that are
     /// not empty. Only reads.
     pub fn tables_seen(&self, bytes: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
-        let bytes = bytes.min(self.room.borrow().size());
-        let read = |at: u64| unsafe { ((self.books.window + at) as *const u64).read_volatile() };
-        (0..bytes / 8).map(move |i| (i * 8, read(i * 8))).filter(|(_, value)| *value != 0)
+        let bytes = bytes.min(self.books.room.size());
+        (0..bytes / 8).map(|i| (i * 8, self.books.room.read(i * 8).unwrap_or(0))).filter(|(_, value)| *value != 0)
     }
     pub fn card(&self) -> &Card {
         &self.books.card
     }
 
-    pub fn stop(mut self) {
+    /// How many allocations the driver has never let go of, and their pages. Those stay taken.
+    pub fn stop(mut self) -> (usize, usize) {
         let programs: Vec<u32> = self.books.programs.keys().copied().collect();
         programs.into_iter().for_each(|p| self.remove_program(p));
         if let Some(pager) = self.books.pager.take() {
@@ -560,12 +616,18 @@ impl<G: Ground> Engine<G> {
             pager.tables().all().for_each(|(place, bytes)| self.give(place, bytes));
             self.give(pager.tables().root(), root);
         }
-        debug_assert_eq!(self.room.borrow().available(), self.room.borrow().size(), "lost memory for page tables");
+        debug_assert!(self.books.room.empty(), "lost memory for page tables");
         self.leave_system();
+        // The driver has never let go of these.
+        let left = core::mem::take(&mut self.kept);
+        let pages = |k: &Kept<G::Pages>| k.pages.len() + k.foreign.as_ref().map_or(0, |f| f.pages.len());
+        let told = (left.len(), left.values().map(pages).sum());
+        left.into_values().for_each(|k| give_back(k.pages, k.foreign, true));
         if self.off {
             // Nobody knows whether the card still writes. Its memory stays taken.
             core::mem::forget(self);
         }
+        told
     }
     fn leave_system(&mut self) {
         if self.books.context != 0 {
@@ -577,8 +639,12 @@ impl<G: Ground> Engine<G> {
         if self.books.process != 0 {
             let _ = self.open_call(Function::DestroyProcess, self.adapter, self.books.process);
         }
-        self.ground.unmap(self.books.window, self.room.borrow().size());
-        self.close_shown(&self.tables_shown);
+        if let Some(window) = self.books.room.window() {
+            self.ground.unmap(window, self.books.room.size());
+        }
+        if let Some(shown) = &self.tables_shown {
+            self.close_shown(shown);
+        }
     }
     /// The driver of a dead card is not asked any more. The addresses stay taken.
     fn close_shown(&self, shown: &Shown) {

@@ -2,7 +2,7 @@
 //! Kernel functions around dispatcher objects, request packets, registry
 //! text and parsing. They complete the table in `kernel.rs`.
 use super::{
-    context,
+    callbacks, context,
     kernel::{self, object, take},
     memory,
     storport::{field, set},
@@ -102,22 +102,43 @@ unsafe extern "win64" fn version(major: *mut u32, minor: *mut u32, build: *mut u
 extern "win64" fn zero() -> u64 {
     0
 }
-extern "win64" fn unsupported() -> u32 {
-    UNSUPPORTED
-}
 extern "win64" fn missing() -> u32 {
     NOT_FOUND
 }
-unsafe extern "win64" fn callback(out: *mut u64) -> u32 {
+static CALLBACKS: Spinlock<callbacks::Table> = Spinlock::new(callbacks::Table::new());
+fn owner() -> Option<usize> {
+    context::domain().map(|d| core::ptr::from_ref(d) as usize)
+}
+unsafe extern "win64" fn callback(out: *mut u64, attributes: *const u8, create: u8, several: u8) -> u32 {
     out.write(0);
-    NOT_FOUND
+    let Some(owner) = owner().filter(|_| !attributes.is_null()) else { return INVALID };
+    let name = unicode(field(attributes, 0x10));
+    let found = CALLBACKS.lock().open(owner, &name, create != 0, several != 0);
+    crate::serial_println!("NT driver: callback object {}, create {}: {}", name, create != 0, found.is_some());
+    let Some(object) = found else { return NOT_FOUND };
+    out.write(object);
+    0
 }
-extern "win64" fn raise_exception() -> ! {
-    context::abandon("driver raised an exception")
+extern "win64" fn callback_register(object: u64, routine: u64, context: u64) -> u64 {
+    owner().and_then(|o| CALLBACKS.lock().register(o, object, (routine, context))).unwrap_or(0)
 }
-extern "win64" fn handler() -> u32 {
-    // Exceptions stop the driver before any handler could run.
-    1
+extern "win64" fn callback_end(id: u64) {
+    if let Some(owner) = owner() {
+        CALLBACKS.lock().end(owner, id);
+        // The driver may unload the code of the routine right after this.
+        let thread = crate::task::scheduler::current_tid();
+        context::wait(None, || !CALLBACKS.lock().busy(id, thread));
+    }
+}
+unsafe extern "win64" fn callback_notify(object: u64, first: u64, second: u64) {
+    // The routines may register others, so the list is free while they run.
+    let all = owner().map(|o| CALLBACKS.lock().routines(o, object)).unwrap_or_default();
+    let thread = crate::task::scheduler::current_tid();
+    for id in all {
+        let Some((routine, context)) = CALLBACKS.lock().begin(id, thread) else { continue };
+        call!(routine, context, first, second);
+        CALLBACKS.lock().done(id, thread);
+    }
 }
 
 // ---- hardware ---------------------------------------------------------------------
@@ -270,6 +291,10 @@ unsafe extern "win64" fn reuse_request(p: *mut u8, status: u32) {
 }
 unsafe extern "win64" fn free_request(p: *mut u8) {
     memory::free(p);
+}
+unsafe extern "win64" fn delete_device(device: *mut u8) {
+    super::support::devices::forget(device as u64);
+    memory::free(device);
 }
 pub(super) unsafe extern "win64" fn new_device(
     driver: u64, extra: u32, _name: u64, kind: u32, _: u32, _: u8, out: *mut u64,
@@ -633,16 +658,14 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeWaitForMultipleObjects" => wait_many as *const () as usize,
         "KeDelayExecutionThread" => delay as *const () as usize,
         "KeSetPriorityThread"
-        | "ObfDereferenceObject"
-        | "ObfReferenceObject"
-        | "PoSetSystemState"
-        | "ExUnregisterCallback" => zero as *const () as usize,
+        | "PoSetSystemState" => zero as *const () as usize,
         "ObReferenceObjectByHandle" => object_by_handle as *const () as usize,
-        // System notifications such as power changes do not exist here.
         "ExCreateCallback" => callback as *const () as usize,
-        "ExRegisterCallback" => zero as *const () as usize,
-        "RtlRaiseException" => raise_exception as *const () as usize,
-        "__C_specific_handler" => handler as *const () as usize,
+        "ExRegisterCallback" => callback_register as *const () as usize,
+        "ExUnregisterCallback" => callback_end as *const () as usize,
+        "ExNotifyCallback" => callback_notify as *const () as usize,
+        "RtlRaiseException" => super::seh::raise_exception as *const () as usize,
+        "__C_specific_handler" => super::seh::handler as *const () as usize,
         "__chkstk" => nt_check_stack as *const () as usize,
         "MmMapIoSpace" => map_io as *const () as usize,
         "MmMapIoSpaceEx" => map_io_ex as *const () as usize,
@@ -651,7 +674,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoBuildSynchronousFsdRequest" => build_request as *const () as usize,
         "IoAllocateIrp" => allocate_request as *const () as usize,
         "IoReuseIrp" => reuse_request as *const () as usize,
-        "IoFreeIrp" | "IoDeleteDevice" => free_request as *const () as usize,
+        "IoDeleteDevice" => delete_device as *const () as usize,
+        "IoFreeIrp" => free_request as *const () as usize,
         "IoCreateDevice" => new_device as *const () as usize,
         "IoAttachDeviceToDeviceStack" => attach as *const () as usize,
         "IoDetachDevice" => zero as *const () as usize,
@@ -660,7 +684,10 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoCsqInitialize" => init_queue as *const () as usize,
         "IoCsqInsertIrp" => queue_insert as *const () as usize,
         "IoCsqRemoveNextIrp" => queue_remove as *const () as usize,
-        "IoWMIOpenBlock" | "IoWMIQueryAllData" => unsupported as *const () as usize,
+        "IoWMIOpenBlock" => super::wmi::open as *const () as usize,
+        "IoWMIQueryAllData" => super::wmi::query as *const () as usize,
+        "ObfReferenceObject" => super::wmi::reference as *const () as usize,
+        "ObfDereferenceObject" => super::wmi::dereference as *const () as usize,
         "ZwOpenKey" | "ZwQueryValueKey" => missing as *const () as usize,
         "RtlInitAnsiString" | "RtlInitString" => init_ansi as *const () as usize,
         "RtlAnsiStringToUnicodeString" => ansi_to_unicode as *const () as usize,

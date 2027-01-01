@@ -2,15 +2,21 @@
 //! Threads that execute driver code. All threads of one device share a gate
 //! and only one of them is inside the driver at a time. A thread leaves the
 //! gate while it waits, as Windows would run others then. Spin locks of the
-//! driver are therefore never contended and only move the interrupt level.
-use super::interrupt::Line;
+//! driver are therefore never contended and only move the interrupt level. One that
+//! stays inside for long is interrupted for the others, see `turns`.
+use super::{
+    delay::{self, Holder, What},
+    interrupt::Line,
+    seh, unwind,
+};
 use crate::{
-    arch::x86::pit,
+    arch::x86::{idt::InterruptFrame, pit},
     sync::{mutex::Mutex, spinlock::Spinlock},
     task::scheduler,
 };
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
-use core::sync::atomic::{compiler_fence, AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{compiler_fence, AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
 /// One device with its own copy of the driver
 pub(super) struct Domain {
@@ -19,13 +25,31 @@ pub(super) struct Domain {
     /// Its threads have objects of their own. Only for drivers of graphics cards so
     /// far, the others see one for all of them.
     pub(super) apart: AtomicBool,
+    /// Bus, device and function of its graphics card
+    pub(super) card: Spinlock<Option<(u8, u8, u8)>>,
     /// Wakes the thread that runs interrupts and deferred calls.
     pub(super) line: Line,
-    calls: Spinlock<VecDeque<(usize, u64, u64)>>,
+    /// With the time at which each was queued
+    calls: Spinlock<VecDeque<(usize, u64, u64, u64)>>,
+    pub(super) holder: Holder,
+    stay: delay::Stay,
+    /// Which routine for interrupts runs now, counted, or zero, and how many there were
+    routine: AtomicU32,
+    routines: AtomicU32,
+    pub(super) turn: super::turns::Turn,
     /// How many of them ran, for the trace
     ran: AtomicU32,
+    pub(super) files: Spinlock<super::system::files::Table>,
+    pub(super) notifications: Spinlock<super::system::Notifications>,
+    pub(super) interfaces: Spinlock<Vec<super::system::Interface>>,
+    pub(super) smbios: AtomicUsize,
     pub(super) timers: super::system::Timers,
     pub(super) work: super::workers::Queue,
+    /// Threads that were asked for and are not among `THREADS` yet
+    coming: AtomicU32,
+    /// No thread starts any more.
+    closed: AtomicBool,
+    pub(super) mark: super::images::Mark,
 }
 
 pub(super) struct Context {
@@ -35,7 +59,15 @@ pub(super) struct Context {
     domain: Option<&'static Domain>,
     /// What the kernel moves for the driver right now: two addresses and a length
     moving: [AtomicU64; 3],
+    /// The registers of the driver at that call, if they are known
+    entry: AtomicU64,
+    /// An exception of the processor on its way to the handler of the driver
+    trap: UnsafeCell<seh::Trap>,
+    /// Where it goes on in the driver after the others had their turn
+    resume: AtomicU64,
 }
+// SAFETY: only the thread of a context touches `trap`, the rest is atomic.
+unsafe impl Sync for Context {}
 static THREADS: Spinlock<Vec<(u32, &'static Context)>> = Spinlock::new(Vec::new());
 
 /// Those that ever had a thread. They stay for good.
@@ -66,6 +98,23 @@ pub(super) fn moving<T>(a: *const u8, b: *const u8, bytes: usize, run: impl FnOn
     result
 }
 
+/// The same for a function with an entry of its own: the driver can handle a wrong
+/// address itself.
+pub(super) fn moving_for<T>(
+    trap: *mut seh::Trap, a: *const u8, b: *const u8, bytes: usize, run: impl FnOnce() -> T,
+) -> T {
+    let context = current();
+    let set = |to: u64| {
+        if let Some(c) = context {
+            c.entry.store(to, Ordering::Relaxed);
+        }
+    };
+    set(trap as u64);
+    let result = moving(a, b, bytes, run);
+    set(0);
+    result
+}
+
 /// Later routines of this thread run with this context.
 pub(super) fn replace(context: &'static Context) {
     let tid = scheduler::current_tid();
@@ -83,9 +132,30 @@ fn current() -> Option<&'static Context> {
     THREADS.lock().iter().find(|(t, _)| *t == tid).map(|(_, c)| *c)
 }
 
+/// The threads of any other driver: the one that serves it, its own and those for work
+/// items. All the same and not below programs, as those that only compute leave threads
+/// below them next to nothing of the processor.
+pub(super) const DRIVERS: u8 = crate::task::abi::NORMAL_USER_PRIORITY;
+/// The threads of a driver of a graphics card. Programs wait for them, and one that only
+/// computes would keep threads below it from their processor. In a loop they get as much
+/// as a program.
+pub(super) const CARDS: u8 = crate::task::abi::NORMAL_USER_PRIORITY;
+/// The one for its interrupts, like those of USB and the network
+pub(super) const INTERRUPTS: u8 = 110;
+/// Those that end a driver which hangs, so above all of its threads. They sleep mostly.
+pub(super) const WATCHERS: u8 = 112;
+
 impl Context {
     pub(super) const fn new() -> Self {
-        Self { irql: AtomicU8::new(0), stalled: AtomicU32::new(0), domain: None, moving: [const { AtomicU64::new(0) }; 3] }
+        Self {
+            irql: AtomicU8::new(0),
+            stalled: AtomicU32::new(0),
+            domain: None,
+            moving: [const { AtomicU64::new(0) }; 3],
+            entry: AtomicU64::new(0),
+            trap: UnsafeCell::new(seh::Trap::new(unwind::Registers::EMPTY, 0)),
+            resume: AtomicU64::new(0),
+        }
     }
     /// Join a domain and enter its gate.
     pub(super) fn join(domain: &'static Domain) -> &'static Context {
@@ -111,7 +181,7 @@ impl Context {
         result
     }
     /// The present exception comes from an address in `moving`.
-    fn moves(&self, vector: u64) -> bool {
+    fn moves(&self, vector: u64, address: u64) -> bool {
         let [a, b, bytes] = self.moving.each_ref().map(|v| v.load(Ordering::Relaxed));
         if bytes == 0 {
             return false;
@@ -119,11 +189,7 @@ impl Context {
         // No page fault tells the address if it is none at all.
         let real = |at: u64| !(0x8000_0000_0000..0xffff_8000_0000_0000).contains(&at);
         match vector {
-            14 => {
-                let address: u64;
-                unsafe { core::arch::asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
-                address.wrapping_sub(a) < bytes || address.wrapping_sub(b) < bytes
-            }
+            14 => address.wrapping_sub(a) < bytes || address.wrapping_sub(b) < bytes,
             12 | 13 => [a, b].iter().any(|at| !real(*at) || !real(at.wrapping_add(bytes - 1))),
             _ => false,
         }
@@ -142,26 +208,75 @@ impl Domain {
             gate: Mutex::new(()),
             dead: AtomicBool::new(false),
             apart: AtomicBool::new(false),
+            card: Spinlock::new(None),
             line: Line::default(),
             calls: Spinlock::new(VecDeque::new()),
+            holder: Holder::new(),
+            stay: delay::Stay::new(),
+            routine: AtomicU32::new(0),
+            routines: AtomicU32::new(0),
+            turn: super::turns::Turn::new(),
             ran: AtomicU32::new(0),
+            files: Spinlock::new(Default::default()),
+            notifications: Spinlock::new(Default::default()),
+            interfaces: Spinlock::new(Vec::new()),
+            smbios: AtomicUsize::new(0),
             timers: Spinlock::new(Vec::new()),
             work: super::workers::Queue::new(),
+            coming: AtomicU32::new(0),
+            closed: AtomicBool::new(false),
+            mark: super::images::Mark::new(),
         }
     }
     pub(super) fn enter(&self) {
-        core::mem::forget(self.gate.lock());
+        let (since, before) = (delay::now(), self.stay.turns());
+        let lock = || core::mem::forget(self.gate.lock());
+        // Only drivers that take turns, see there
+        if self.apart.load(Ordering::Relaxed) {
+            let urgent = self.line.thread.load(Ordering::Relaxed) == scheduler::current_tid();
+            self.turn.wait_in_line(urgent, || !self.gate.is_locked(), lock);
+        } else {
+            self.turn.wait(lock);
+        }
+        if self.apart.load(Ordering::Relaxed) {
+            self.stay.begins(since, before);
+        }
+        delay::over(What::Gate, since, self);
     }
     pub(super) fn exit(&self) {
         if self.gate.is_owned_by_thread(scheduler::current_tid()) {
-            unsafe { self.gate.force_unlock() };
+            if self.apart.load(Ordering::Relaxed) {
+                self.stay.ends();
+            }
+            unsafe { self.gate.unlock() };
         }
+    }
+    /// For a new thread of this driver. `usual`: if it does not drive a graphics card
+    pub(super) fn priority(&self, usual: u8) -> u8 {
+        if self.apart.load(Ordering::Relaxed) { CARDS } else { usual }
+    }
+    /// Runs one routine for interrupts, a deferred call or that of a timer, where the watch
+    /// of the card sees it. Only the thread for interrupts does this.
+    pub(super) fn routine<T>(&self, run: impl FnOnce() -> T) -> T {
+        self.routine.store(self.routines.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1), Ordering::Relaxed);
+        let result = run();
+        self.routine.store(0, Ordering::Relaxed);
+        result
+    }
+    /// The one that runs now, or zero. They are short: the same one after seconds never ends,
+    /// and while it runs no other thread of the driver does.
+    pub(super) fn routine_now(&self) -> u32 {
+        self.routine.load(Ordering::Relaxed)
     }
     pub(super) fn dead(&self) -> bool {
         self.dead.load(Ordering::Acquire)
     }
     pub(super) fn stop(&self) {
         self.dead.store(true, Ordering::Release);
+        super::system::end_notifications(self);
+        super::system::files::end(self);
+        let interfaces = core::mem::take(&mut *self.interfaces.lock());
+        drop(interfaces);
         self.line.wake();
     }
     /// The next queued KDPC with its two arguments
@@ -170,7 +285,26 @@ impl Domain {
         if next.is_some() {
             self.ran.fetch_add(1, Ordering::Relaxed);
         }
-        next
+        let (dpc, a, b, since) = next?;
+        delay::over(What::Deferred, since, self);
+        Some((dpc, a, b))
+    }
+    /// Before a thread is started that will run code of the driver. Without one, or once
+    /// it has joined, `came` has to follow. False: the driver has ended.
+    pub(super) fn comes(&self) -> bool {
+        let _threads = THREADS.lock();
+        let open = !self.closed.load(Ordering::Relaxed);
+        self.coming.fetch_add(u32::from(open), Ordering::AcqRel);
+        open
+    }
+    pub(super) fn came(&self) {
+        self.coming.fetch_sub(1, Ordering::AcqRel);
+    }
+    pub(super) fn forget_calls(&self) -> usize {
+        core::mem::take(&mut *self.calls.lock()).len()
+    }
+    pub(super) fn forget_timers(&self) -> usize {
+        core::mem::take(&mut *self.timers.lock()).len()
     }
     /// How many are queued now. One may queue itself again while it runs, and has to
     /// leave the gate to the threads in between: it may wait for one of them.
@@ -208,10 +342,10 @@ pub(super) fn domain() -> Option<&'static Domain> {
 pub(super) fn defer(dpc: usize, a: u64, b: u64) -> bool {
     let Some(domain) = domain() else { return false };
     let mut calls = domain.calls.lock();
-    if calls.iter().any(|(d, _, _)| *d == dpc) {
+    if calls.iter().any(|(d, ..)| *d == dpc) {
         return false;
     }
-    calls.push_back((dpc, a, b));
+    calls.push_back((dpc, a, b, delay::now()));
     drop(calls);
     domain.line.wake();
     true
@@ -222,13 +356,13 @@ pub(super) fn withdraw(dpc: usize) -> bool {
     let Some(domain) = domain() else { return false };
     let mut calls = domain.calls.lock();
     let before = calls.len();
-    calls.retain(|(d, _, _)| *d != dpc);
+    calls.retain(|(d, ..)| *d != dpc);
     calls.len() != before
 }
 /// Take a KDPC out of the queue before its memory goes away.
 pub(super) fn forget(dpc: usize, then: impl FnOnce()) {
     if let Some(domain) = domain() {
-        domain.calls.lock().retain(|(d, _, _)| *d != dpc);
+        domain.calls.lock().retain(|(d, ..)| *d != dpc);
     }
     then();
 }
@@ -315,12 +449,21 @@ pub(super) fn outside<T>(f: impl FnOnce() -> T) -> T {
     let result = f();
     if let Some(d) = domain {
         d.enter();
-        if d.dead() {
+        // With that feature one whose turn was over goes back into its loop.
+        let stays = cfg!(feature = "display-held-test") && resumes() != 0;
+        if d.dead() && !stays {
             // Another thread of this device failed meanwhile.
             finish();
         }
     }
     result
+}
+/// A place in functions of anyOS where nothing is half done: the others come in now if
+/// the turn of this thread is over. The timer does that only in code of the driver.
+pub(super) fn share() {
+    if irql() < 2 && domain().is_some_and(|d| d.apart.load(Ordering::Relaxed) && d.turn.is_over()) && !super::turns::raised() {
+        outside(scheduler::schedule);
+    }
 }
 /// Wait until `ready` holds or the time is over. It is checked in the gate.
 pub(super) fn wait(limit_ms: Option<u64>, mut ready: impl FnMut() -> bool) -> bool {
@@ -340,8 +483,64 @@ pub(super) fn pause(ticks: u32) {
     scheduler::sleep_until(pit::get_ticks().wrapping_add(ticks));
 }
 
+/// A thread that sleeps until somebody has something for it. The pause of a tick stays as
+/// a safety net, so a call that comes just before the sleep costs no more than that.
+pub(super) struct Sleeper(Spinlock<u32>);
+impl Sleeper {
+    pub(super) const fn new() -> Self {
+        Self(Spinlock::new(0))
+    }
+    /// Sleeps for a tick at most, unless `ready` holds already.
+    pub(super) fn sleep(&self, ready: impl FnOnce() -> bool) {
+        *self.0.lock() = scheduler::current_tid();
+        if !ready() {
+            pause(1);
+        }
+        *self.0.lock() = 0;
+    }
+    /// Wakes it only out of `sleep`: the lock keeps it in there, so it never leaves another
+    /// wait too early. With the scheduler busy the end of the tick has to do, because a later
+    /// wake could find the thread in a pause of its driver. Also from a routine for interrupts.
+    pub(super) fn wake(&self) {
+        let sleeping = self.0.lock();
+        if *sleeping != 0 {
+            let _ = scheduler::try_wake_thread(*sleeping);
+        }
+    }
+}
+
+/// Look every 10 ms until `done` or the time is over. By the clock: beside threads that
+/// compute, each pause ends a little late, and four thousand of them by seconds.
+pub(super) fn within(ms: u32, mut done: impl FnMut() -> bool) -> bool {
+    let since = pit::get_ticks();
+    loop {
+        if done() {
+            return true;
+        }
+        if pit::get_ticks().wrapping_sub(since) >= ms {
+            return false;
+        }
+        pause(10);
+    }
+}
+
+/// One step of a thread that watches a driver: how long it took. If the whole computer stood
+/// still, the driver could not work either, so one step never counts for more than two.
+pub(super) fn step(ms: u32) -> u32 {
+    let since = pit::get_ticks();
+    pause(ms);
+    counted(pit::get_ticks().wrapping_sub(since), ms)
+}
+pub(super) fn counted(passed: u32, ms: u32) -> u32 {
+    passed.min(2 * ms)
+}
+
 /// End this driver thread without returning to the driver.
 pub(super) fn finish() -> ! {
+    super::wddm::visit::over();
+    // The number of this thread goes to another one later.
+    super::kernel::forget_thread();
+    super::calls::forget_thread();
     if let Some(domain) = domain() {
         domain.exit();
     }
@@ -358,6 +557,7 @@ pub(super) fn abandon(why: &str) -> ! {
     crate::serial_println!("NT driver: {}, device stopped", why);
     let domain = domain().or_else(entered);
     if let Some(domain) = domain {
+        domain.mark.breaks();
         domain.stop();
         super::ndis::quarantine(domain);
         super::wdf::quarantine(domain);
@@ -382,12 +582,36 @@ pub(super) fn end_if_dead() {
         finish();
     }
 }
+/// A stopped driver of this graphics card that still has threads, however it ended
+pub(super) fn remains(card: (u8, u8, u8)) -> Option<&'static Domain> {
+    let all: Vec<_> = THREADS.lock().iter().filter_map(|(_, c)| c.domain).filter(|d| d.dead()).collect();
+    all.into_iter().find(|d| *d.card.lock() == Some(card))
+}
+/// Threads that run code of this driver or are about to, without the calling one
+fn others(all: &[(u32, &'static Context)], domain: &Domain) -> u32 {
+    let own = scheduler::current_tid();
+    let of = |c: &Context| c.domain.is_some_and(|d| core::ptr::eq(d, domain));
+    all.iter().filter(|(t, c)| *t != own && of(c)).count() as u32 + domain.coming.load(Ordering::Acquire)
+}
+pub(super) fn threads(domain: &Domain) -> u32 {
+    others(&THREADS.lock(), domain)
+}
+/// If there is none, there will never be one again.
+pub(super) fn close(domain: &Domain) -> bool {
+    let all = THREADS.lock();
+    let none = others(&all, domain) == 0;
+    if none {
+        domain.closed.store(true, Ordering::Relaxed);
+    }
+    none
+}
 /// End the threads of a stopped domain. False if some are still there, which
 /// then end as soon as they run driver code again.
 pub(super) fn end(domain: &'static Domain) -> bool {
     domain.stop();
-    ENDING.store(true, Ordering::Release);
-    for _ in 0..500 {
+    within(5000, || {
+        // Each time: another driver that ends now may just have taken it back.
+        ENDING.store(true, Ordering::Release);
         let (own, any) = {
             let all = THREADS.lock();
             let dead = || all.iter().filter_map(|(_, c)| c.domain).filter(|d| d.dead());
@@ -396,28 +620,103 @@ pub(super) fn end(domain: &'static Domain) -> bool {
         if !own {
             // Threads of another driver may still have to end.
             ENDING.store(any, Ordering::Release);
-            return true;
         }
-        pause(10);
-    }
-    false
+        !own
+    })
 }
+/// The address at which the timer interrupted this thread for the others
+pub(super) fn resumes() -> u64 {
+    current().map_or(0, |c| c.resume.load(Ordering::Relaxed))
+}
+
+/// It goes on there now.
+pub(super) fn resumed() {
+    if let Some(c) = current() {
+        c.resume.store(0, Ordering::Relaxed);
+    }
+}
+
 /// Called by the timer with the place it interrupted in the kernel. A thread
 /// in a loop of a stopped driver does not go back there. It can hold no lock
 /// of the kernel, because it was in code of the driver. So nobody may call a
 /// driver while holding a lock or a mutex of the kernel, but for the gate of
 /// its domain.
+///
+/// A thread that only had the driver for too long comes back later.
 pub(crate) fn leave_loop(rip: &mut u64, rsp: &mut u64) {
-    if !ENDING.load(Ordering::Relaxed) || !super::memory::in_image(*rip) {
+    delay::tick();
+    if !super::memory::in_image(*rip) {
         return;
     }
-    if current().and_then(|c| c.domain).is_some_and(Domain::dead) {
+    let Some((c, d)) = current().and_then(|c| c.domain.map(|d| (c, d))) else { return };
+    d.holder.seen(*rip);
+    if d.apart.load(Ordering::Relaxed) && super::turns::raised() {
+        delay::raised(*rip, c.irql.load(Ordering::Relaxed));
+    }
+    if !d.dead() {
+        let below = c.irql.load(Ordering::Relaxed) < 2;
+        if below && d.apart.load(Ordering::Relaxed) && d.gate.is_owned_by_thread(scheduler::current_tid()) {
+            d.turn.end(rip, &c.resume);
+        }
+        return;
+    }
+    if ENDING.load(Ordering::Relaxed) && !cfg!(feature = "display-held-test") {
+        d.mark.breaks();
         crate::serial_println!("NT driver: thread left a loop at {:#x}", *rip);
         *rip = ended as *const () as u64;
         *rsp = ((*rsp - 256) & !15) - 8;
     }
 }
 
+/// The driver has no handler for its exception.
+pub(super) fn unhandled(code: u32, rip: u64, rsp: u64) -> ! {
+    crate::serial_println!("NT driver: nobody handles the exception {:#x} at {:#x}", code, rip);
+    if OFFERED.load(Ordering::Relaxed) > TOLD {
+        show_calls(rsp);
+    }
+    crashed()
+}
+/// A program can cause as many exceptions as it likes. So many are told in full.
+const TOLD: u32 = 20;
+static OFFERED: AtomicU32 = AtomicU32::new(0);
+/// An exception that the driver may handle itself. The thread goes on at the search for
+/// the handler.
+fn offer(frame: &mut InterruptFrame, address: u64, helper: bool) -> bool {
+    let Some(c) = current() else { return false };
+    let (moved, trap) = (c.moving[2].load(Ordering::Relaxed), c.entry.load(Ordering::Relaxed));
+    if frame.rflags & 0x200 == 0 || c.domain.is_none_or(Domain::dead) || helper && trap == 0 {
+        return false;
+    }
+    let level = c.irql.load(Ordering::Relaxed);
+    let Some((code, count, info)) = seh::meaning(frame.int_no, frame.err_code, address, level) else { return false };
+    // The stack itself may be what is broken.
+    const NEEDS: u64 = 16384;
+    if [frame.rsp, frame.rsp.wrapping_sub(NEEDS)].iter().any(|at| super::memory::look(*at & !7).is_none()) {
+        return false;
+    }
+    let trap = if helper {
+        debug_assert!(moved != 0);
+        c.moving[2].store(0, Ordering::Relaxed);
+        c.entry.store(0, Ordering::Relaxed);
+        let trap = trap as *mut seh::Trap;
+        unsafe { ((*trap).code, (*trap).count, (*trap).info) = (code, count, info) };
+        trap
+    } else {
+        let f = &*frame;
+        let general = [
+            f.rax, f.rcx, f.rdx, f.rbx, f.rsp, f.rbp, f.rsi, f.rdi, f.r8, f.r9, f.r10, f.r11, f.r12, f.r13, f.r14,
+            f.r15,
+        ];
+        let at = unwind::Registers { general, rip: f.rip, flags: f.rflags, wide: [[0; 2]; 16] };
+        // Only this thread uses it. Its stack is still in use below `f.rsp`.
+        unsafe { c.trap.get().write(seh::Trap { at, code, count, info }) };
+        c.trap.get()
+    };
+    frame.rsp = seh::begin(frame.rsp);
+    frame.rcx = trap as u64;
+    frame.rip = seh::caught as *const () as u64;
+    true
+}
 extern "C" fn crashed() -> ! {
     abandon("exception in driver code")
 }
@@ -443,14 +742,33 @@ fn show_calls(rsp: u64) {
     }
 }
 
+/// For the driver of Intel on a computer with a processor of AMD: registers of the
+/// processor that are missing here keep nothing and read as 42 in every byte, which
+/// is a plausible speed. Tells whether a register was read.
+#[cfg(feature = "display-disguise-intel-test")]
+pub(crate) fn missing_register(rip: u64, number: u64) -> Option<bool> {
+    if !super::memory::in_image(rip) || current().is_none() {
+        return None;
+    }
+    // SAFETY: the processor has just read this instruction.
+    let read = match unsafe { (rip as *const [u8; 2]).read_unaligned() } {
+        [0x0f, 0x32] => true,
+        [0x0f, 0x30] => false,
+        _ => return None,
+    };
+    crate::serial_println!("NT driver: processor register {:#x} is missing, read {}", number, read);
+    Some(read)
+}
 /// Called for an exception in kernel mode. Continues on a safe path when
-/// driver code on a driver thread caused it.
-pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -> bool {
+/// driver code on a driver thread caused it. `address` is that of a page fault: the
+/// register may have another one by now. The answer says whether to tell about it.
+pub(crate) fn intercept(frame: &mut InterruptFrame, address: u64) -> Option<bool> {
+    let (rip, rsp, vector, error) = (&frame.rip, &frame.rsp, frame.int_no, frame.err_code);
     // Also after a jump through an empty or wild pointer of the driver.
     let wild = *rip < 0xffff_8000_0000_0000;
     let helper = !wild && !super::memory::in_image(*rip);
-    if helper && !current().is_some_and(|c| c.moves(vector)) {
-        return false;
+    if helper && !current().is_some_and(|c| c.moves(vector, address)) {
+        return None;
     }
     if current().is_none() {
         // With the gate it is certain which device has to end instead of the system.
@@ -463,8 +781,21 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
             );
         }
         if !found {
-            return false;
+            if !wild {
+                super::images::tell(*rip);
+            }
+            return None;
         }
+    }
+    let (failed, stack) = (*rip, *rsp);
+    let (rip, rsp) = (&failed, &stack);
+    let offered = !wild && offer(frame, address, helper);
+    let before = if offered { OFFERED.fetch_add(1, Ordering::Relaxed) } else { 0 };
+    if before >= TOLD {
+        if before == TOLD {
+            crate::serial_println!("NT driver: exceptions that drivers handle are not told any more");
+        }
+        return Some(false);
     }
     if helper {
         crate::serial_println!("NT driver: a wrong address for a function that moves memory");
@@ -475,8 +806,6 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
     }
     crate::serial_println!("NT driver: exception {} (error {:#x}) at {:#x}", vector, error, *rip);
     if vector == 14 {
-        let address: u64;
-        unsafe { core::arch::asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
         crate::serial_println!("NT driver:   address {:#x}", address);
     }
     if !wild && super::memory::physical(*rip).is_some() {
@@ -485,18 +814,30 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
         crate::serial_println!("NT driver:   instruction {:02x?}", code);
     }
     show_calls(*rsp);
-    *rip = crashed as *const () as u64;
-    // As after a call: the return address slot is misaligned by eight.
-    *rsp = ((*rsp - 256) & !15) - 8;
-    true
+    if !offered {
+        frame.rip = crashed as *const () as u64;
+        // As after a call: the return address slot is misaligned by eight.
+        frame.rsp = ((frame.rsp - 256) & !15) - 8;
+    }
+    Some(true)
+}
+/// A page fault in the kernel at `rip`, before it counts as an exception of a driver:
+/// whether it was memory of a program that is there now. Interrupts are off.
+pub(crate) fn brings(rip: u64, address: u64, error: u64, flags: u64) -> bool {
+    let of_driver = super::memory::in_image(rip) || current().is_some_and(|c| c.moves(14, address));
+    of_driver && super::wddm::visit::resolve(address, error, flags & 0x200 != 0)
 }
 /// Driver code may use SSE registers. The rest of the kernel never does.
 pub(crate) fn uses_fpu(rip: u64) -> bool {
-    super::memory::in_image(rip)
+    #[cfg(feature = "kunit")]
+    if crash_test::uses_fpu(rip) {
+        return true;
+    }
+    super::memory::in_image(rip) || seh::uses_fpu(rip)
 }
 
 #[cfg(feature = "kunit")]
 #[path = "crash_test.rs"]
 mod crash_test;
 #[cfg(feature = "kunit")]
-pub(crate) use crash_test::{test_crashes, test_thread_objects, test_work_items};
+pub(crate) use crash_test::{test_crashes, test_loop_beside_programs, test_new_thread, test_thread_objects, test_turns, test_work_items};

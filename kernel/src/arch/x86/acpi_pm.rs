@@ -934,6 +934,7 @@ fn inspect_aml_table(data: &[u8]) {
 #[path = "../../../../drivers/platform/acpi_ec.rs"]
 mod acpi_ec;
 pub(crate) mod events;
+pub(crate) mod methods;
 pub(crate) mod watch;
 pub(crate) mod zones;
 pub(crate) mod backlight;

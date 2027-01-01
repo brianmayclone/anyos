@@ -250,6 +250,7 @@ pub(super) fn run() {
     PENDING.store(false, Ordering::Release);
     unsafe { anyos_run_work() };
     watch::round();
+    super::methods::work();
     super::backlight::work();
 }
 /// Run what came in and sleep until something new happens or `ms` are over.

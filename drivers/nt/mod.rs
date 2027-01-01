@@ -3,31 +3,44 @@
 //!
 //! A package is a folder below `/System/Drivers/nt` with the driver and a
 //! `driver.conf`. A driver only gets a device that nothing else claims.
+mod callbacks;
 mod cng;
+mod border;
 mod context;
 #[cfg(feature = "kunit")]
-pub(crate) use context::{test_crashes, test_thread_objects, test_work_items};
+pub(crate) use context::{test_crashes, test_loop_beside_programs, test_new_thread, test_thread_objects, test_turns, test_work_items};
+#[cfg(feature = "kunit")]
+pub(crate) use turns::test_line;
 mod cx;
 pub(crate) mod cards;
+mod delay;
 mod dma;
 mod executive;
+mod firmware;
 mod identities;
 mod image;
+mod images;
 mod interrupt;
 mod kernel;
 mod library;
 mod memory;
 #[cfg(feature = "kunit")]
-pub(crate) use memory::test_blocks;
+pub(crate) use memory::{test_blocks, test_copies};
 mod ndis;
 mod objects;
+mod parameters;
+mod places;
+mod registry;
 mod rtl;
+mod seh;
 pub(crate) mod spb;
 mod storport;
 mod support;
+mod turns;
 mod system;
 mod calls;
 mod trace;
+mod unwind;
 pub(crate) mod usb;
 mod wddm;
 pub(crate) use wddm::display;
@@ -36,11 +49,14 @@ mod wdfio;
 mod wdfusb;
 mod wdi;
 mod wdm;
+mod wmi;
 mod workers;
 mod wdinic;
 mod wdisae;
 
-pub(crate) use context::{intercept, leave_loop, uses_fpu};
+pub(crate) use context::{brings, intercept, leave_loop, uses_fpu};
+#[cfg(feature = "display-disguise-intel-test")]
+pub(crate) use context::missing_register;
 pub(crate) use memory::tick;
 pub(crate) use storport::flush;
 
@@ -286,9 +302,27 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     *UNITS.lock() = units;
     READY.store(true, core::sync::atomic::Ordering::Release);
     for (p, package) in wanted {
-        let card = package.class == "display";
-        if launch(package, p) && card && !cards::watch(p) {
-            report(p, "stopped, nobody could watch the driver".into());
+        if package.class == "display" {
+            LATER.lock().push((package, p.clone()));
+        } else {
+            launch(package, p);
+        }
+    }
+}
+/// Drivers of graphics cards for `start_cards`
+static LATER: Spinlock<Vec<(Package, PciDevice)>> = Spinlock::new(Vec::new());
+pub(crate) fn waits(p: &PciDevice) -> bool {
+    LATER.lock().iter().any(|(_, d)| place(d) == place(p))
+}
+/// Called once all processors work. These drivers wait in loops for what their own
+/// work items and interrupts do, and with one processor each waits for the other.
+pub(crate) fn start_cards() {
+    for (package, p) in core::mem::take(&mut *LATER.lock()) {
+        if !launch(package, &p) {
+            // The search for other drivers left this card out.
+            crate::drivers::kdrv::probe_device(&p);
+        } else if !cards::watch(&p) {
+            report(&p, "stopped, nobody could watch the driver".into());
         }
     }
 }
@@ -314,9 +348,13 @@ fn launch(package: Package, p: &PciDevice) -> bool {
         usb::claim(p);
         report(p, "starting".into());
         JOBS.lock().push((package, p.clone()));
-        return scheduler::spawn_worker(worker, 60, "nt_driver") != 0;
+        return scheduler::spawn_worker(worker, context::DRIVERS, "nt_driver") != 0;
     }
     if served(p, &package) {
+        return false;
+    }
+    if package.class == "display" && !cards::empty(p) {
+        report(p, cards::HELD.into());
         return false;
     }
     if bound(p) {
@@ -325,10 +363,13 @@ fn launch(package: Package, p: &PciDevice) -> bool {
             return false;
         }
     }
+    // The driver before may have changed them by ways that only the card knows.
+    pci::measure_again(p);
     hal::register_pci_binding(Box::new(Bound(alloc::format!("Windows: {}", package.service))), p.clone());
     report(p, "starting".into());
+    let priority = if package.class == "display" { context::CARDS } else { context::DRIVERS };
     JOBS.lock().push((package, p.clone()));
-    if scheduler::spawn_worker(worker, 60, "nt_driver") == 0 {
+    if scheduler::spawn_worker(worker, priority, "nt_driver") == 0 {
         JOBS.lock().pop();
         hal::unregister_pci_binding(p);
         return false;
@@ -346,14 +387,14 @@ pub(crate) fn activate(at: Place) -> u32 {
         return LATER;
     }
     // One change at a time for the cards, there and back.
-    let _one = (p.class_code == 3).then(|| cards::DISPLAYS.lock());
+    let _one = (p.class_code == 3).then(|| cards::changes(at));
     let windows = RUNNING.lock().iter().any(|r| place(&r.device) == at);
     *PACKAGES.lock() = None;
     if p.class_code == 3 && !usb::is(&p) {
         return match windows {
             false => cards::start(&p),
             // Its package was removed: the desktop moves back.
-            true if wddm::desktop::on(&p) && !packages().iter().any(|k| {
+            true if wddm::desktop::on(&p) && !wddm::desktop::from_firmware() && !packages().iter().any(|k| {
                 k.class == "display" && k.ids.contains(&(p.vendor_id, p.device_id))
             }) => {
                 cards::return_desktop(&p);
@@ -410,7 +451,7 @@ pub(crate) fn activate(at: Place) -> u32 {
             RETURNED.lock().push(p.clone());
             let units = UNITS.lock().clone();
             if !crate::drivers::network::wlan::resume(&p, units) {
-                scheduler::spawn_worker(restore, 50, "nt_restore");
+                scheduler::spawn_worker(restore, context::DRIVERS, "nt_restore");
             }
             0
         }
@@ -478,6 +519,7 @@ pub(crate) fn unplugged(p: &PciDevice) -> bool {
     match running.domain {
         Some(domain) => {
             domain.stop();
+            wddm::gone(domain);
             ndis::quarantine(domain);
             wdf::quarantine(domain);
         }
@@ -549,6 +591,17 @@ fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
             // The registry interface hands out numbers and text only.
             let mut values = setup.values;
             values.retain(|(_, v)| !v.starts_with("hex:"));
+            // INF directory ID 13 and IoQueryFullDriverPath use the same path.
+            let here = system::files::repository(folder);
+            for (_, v) in values.iter_mut().filter(|(_, v)| v.contains("%13%")) {
+                *v = v.replace("%13%", &here);
+            }
+            // A test may ask the driver for more messages.
+            #[cfg(feature = "display-real-card-test")]
+            if let Ok(more) = vfs::read_file_to_vec("/System/Drivers/nt.settings") {
+                let lines = core::str::from_utf8(&more).unwrap_or("").lines();
+                values.extend(lines.filter_map(|l| l.split_once('=')).map(|(k, v)| (k.into(), v.into())));
+            }
             found.push(Package {
                 service: setup.service,
                 path,
@@ -654,6 +707,11 @@ fn release(own: Option<&'static context::Domain>) {
         })
     };
     if let Some((device, replaced)) = device {
+        if let Some(domain) = own {
+            system::end_notifications(domain);
+            system::files::end(domain);
+            wddm::gone(domain);
+        }
         // Others see the device as taken until it has been reset.
         let gone = || RUNNING.lock().retain(|r| !(r.leaving && place(&r.device) == place(&device)));
         if usb::is(&device) {
@@ -662,8 +720,15 @@ fn release(own: Option<&'static context::Domain>) {
             return context::leave();
         }
         // Whatever state the driver left behind, the next one starts afresh.
-        if !pci::reset(&device, context::pause) {
+        let kept = wddm::desktop::untouched(&device);
+        let reset = !kept && pci::reset(&device, context::pause);
+        if !reset && !kept {
             pci::bus_master(&device, false);
+        }
+        if let Some(domain) = own {
+            images::ended(domain, &device, reset);
+            support::devices::end(core::ptr::from_ref(domain) as usize);
+            wddm::keys::end(core::ptr::from_ref(domain) as usize);
         }
         hal::unregister_pci_binding(&device);
         gone();
@@ -674,7 +739,7 @@ fn release(own: Option<&'static context::Domain>) {
         }
         if replaced {
             RETURNED.lock().push(device);
-            scheduler::spawn_worker(restore, 50, "nt_restore");
+            scheduler::spawn_worker(restore, context::DRIVERS, "nt_restore");
         }
     }
     context::leave();
@@ -729,9 +794,15 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let detail = if package.class == "display" && wddm::traces() { 6 } else { package.trace };
     trace::level(detail);
     if detail > 0 {
-        scheduler::spawn_worker(context::watch, 70, "nt_watch");
+        scheduler::spawn_worker(context::watch, context::WATCHERS, "nt_watch");
     }
-    let base = memory::reserve(image::size(&file)?).ok_or("driver address space is full")?;
+    let bytes = image::size(&file)?;
+    let display = package.class == "display";
+    let base = if display {
+        images::place(place(device), &crate::crypto::sha256::sha256(&file), bytes, &package.service)?
+    } else {
+        memory::reserve(bytes).ok_or("driver address space is full")?
+    };
     let mut seed = [0; 8];
     crate::crypto::random::fill_from_rng(&mut seed);
     let wifi = core::cell::Cell::new(false);
@@ -758,10 +829,26 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
             "wpprecorder.sys" => kernel::recorder(name),
             _ => None,
         }?;
+        let target = if package.class == "display" { border::through(name, target) } else { target };
         Some(if detail > 5 { calls::follow(name, target) } else { target })
-    })?;
+    });
     drop(file);
-    memory::install(&image, base)?;
+    let installed = image.and_then(|image| {
+        if display {
+            images::install(&image, base)?;
+        } else {
+            let mut frames = Vec::new();
+            if let Err(why) = memory::install(&image, base, &mut frames) {
+                memory::release(frames);
+                return Err(why);
+            }
+        }
+        Ok(image)
+    });
+    if display && installed.is_err() {
+        images::unused(base);
+    }
+    let image = installed?;
     crate::serial_println!("NT driver {}: loaded at {:#x}", package.service, base);
     // DriverEntry runs under a context too, so that a fault in it is caught.
     static LOADING: context::Context = context::Context::new();
@@ -780,6 +867,10 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
                 r.domain = Some(domain);
             }
             domain.apart.store(package.class == "display", core::sync::atomic::Ordering::Relaxed);
+            *domain.card.lock() = (package.class == "display").then(|| place(device));
+            if display {
+                domain.mark.lies(base);
+            }
             context::Context::join(domain);
         }
         None => context::replace(&LOADING),
@@ -815,6 +906,15 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
         storport::set(string, 8, text as u64);
         let entry: extern "win64" fn(*mut u8, *mut u8) -> i32 =
             core::mem::transmute(base + image.entry as u64);
+        if let Some(domain) = domain {
+            system::files::bind(domain, object as u64, &package.path);
+            domain.mark.loaded(true);
+        }
+        if display {
+            if let Some(host) = host {
+                host.parameters.bind(object as u64, &package.values);
+            }
+        }
         entry(object, string)
     };
     drop(image);
@@ -823,6 +923,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     if status < 0 {
         wddm::unregister();
         if let Some(domain) = domain {
+            domain.mark.loaded(false);
             domain.stop();
             domain.exit();
         }

@@ -186,6 +186,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libdevices",
 ]
 
 [[package]]
@@ -2206,6 +2207,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libcab",
+ "libgpu",
  "libinf",
  "libwindrivers",
 ]
@@ -4412,6 +4414,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libconf_schema",
+ "libdevices",
  "libgpu",
  "libimage_client",
  "libpixel",

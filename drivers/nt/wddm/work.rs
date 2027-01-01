@@ -60,6 +60,10 @@ pub trait Names {
     fn table(&self, table: Physical, mode: u32) -> Option<Physical>;
     /// The pages of the computer, as an MDL
     fn list(&self, allocation: u32) -> Option<u64>;
+    /// Where the processor sees memory that the driver fills itself
+    fn seen(&self, _allocation: u32) -> Option<u64> {
+        None
+    }
     /// A page that belongs to nobody, for the empty part of an aperture
     fn dummy(&self) -> u64;
     fn context(&self) -> u64;
@@ -126,6 +130,13 @@ fn write(
         // The driver reads the list during the call only.
         let mut list = Vec::new();
         let (operation, work) = fill(wanted, names, names.mode(), &mut list)?;
+        if operation == operation::UPDATE_TABLE && names.mode() == mode::PROCESSOR {
+            // This happens at once. What stands in the buffer still needs the old tables.
+            if let Some((buffer, bytes, private_bytes)) = open.take_if(|(_, bytes, _)| *bytes != 0) {
+                queue.submit(buffer, bytes, private_bytes)?;
+                queue.idle()?;
+            }
+        }
         let mut paging = empty(names, operation, work);
         let (mut waited, mut buffers) = (false, 0);
         loop {
@@ -275,7 +286,8 @@ fn fill(
         }
         Operation::Init { allocation, at, address } => {
             let segment = SegmentId::card(at.segment).ok_or(Unknown)?;
-            work.init = InitContext { allocation: name(allocation)?, segment, offset: at.offset, seen: 0, address };
+            let seen = names.seen(allocation).unwrap_or(0);
+            work.init = InitContext { allocation: name(allocation)?, segment, offset: at.offset, seen, address };
             operation::INIT_CONTEXT
         }
         Operation::Residency { allocation, at } => {

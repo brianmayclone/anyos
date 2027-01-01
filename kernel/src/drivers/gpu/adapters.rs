@@ -143,6 +143,10 @@ pub fn prefer(wanted: u64) {
     GPU.lock().preferred = unpack(wanted).map(|(bdf, vendor, device)| Card { bdf, vendor, device });
 }
 
+pub fn preferred() -> Option<Card> {
+    GPU.lock().preferred
+}
+
 pub fn owner() -> u64 {
     crate::memory::virtual_mem::current_cr3() & !0xfff
 }
@@ -222,6 +226,23 @@ pub fn select(target: u64) -> bool {
     chosen
 }
 
+/// Name and finished work of a card with the Windows driver of its maker. Asked
+/// before the lock of the GPU, because it may read the packages.
+fn maker(_bdf: u16) -> Option<(alloc::string::String, u64)> {
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    return crate::drivers::nt::cards::at_work(((_bdf >> 8) as u8, (_bdf >> 3 & 31) as u8, (_bdf & 7) as u8));
+    #[cfg(any(not(target_arch = "x86_64"), test))]
+    None
+}
+fn name(info: &mut AdapterInfo, text: &str) {
+    let mut n = text.len().min(info.driver.len());
+    while !text.is_char_boundary(n) {
+        n -= 1;
+    }
+    info.driver = [0; 32];
+    info.driver[..n].copy_from_slice(&text.as_bytes()[..n]);
+}
+
 pub fn info(index: u16) -> Option<AdapterInfo> {
     let mut pci = crate::drivers::pci::devices();
     pci.retain(|d| d.class_code == 3);
@@ -237,6 +258,11 @@ pub fn info(index: u16) -> Option<AdapterInfo> {
     };
     if choice::kind(info.bdf, info.vendor, info.device) == choice::Kind::Integrated {
         info.flags |= INTEGRATED;
+    }
+    let maker = maker(info.bdf);
+    if let Some((text, _)) = &maker {
+        info.flags |= MAKER;
+        name(&mut info, text);
     }
     let devices = GPU.lock();
     if devices.preferred == Some(card(p)) {
@@ -273,14 +299,18 @@ pub fn info(index: u16) -> Option<AdapterInfo> {
         if g.isolated_3d() {
             info.flags |= ISOLATED;
         }
-        let bytes = g.name().as_bytes();
-        let n = bytes.len().min(info.driver.len());
-        info.driver[..n].copy_from_slice(&bytes[..n]);
+        if maker.is_none() {
+            name(&mut info, g.name());
+        }
     }
     Some(info)
 }
 
 pub fn stats(bdf: u16) -> Option<Stats> {
+    // Its version is in the notes of the package.
+    if let Some((_, done)) = maker(bdf) {
+        return Some(Stats { submissions: done, ..Stats::default() });
+    }
     let devices = GPU.lock();
     if GPU_POISONED.load(Ordering::Acquire) {
         return None;

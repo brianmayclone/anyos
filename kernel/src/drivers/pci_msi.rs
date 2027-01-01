@@ -128,9 +128,10 @@ pub fn free_vector(vector: u8) {
     let i = (vector - MSI_VECTOR_BASE) as usize;
     let word = i / 64;
     let bit = i % 64;
-    MSI_ALLOC_BITMAP[word].fetch_and(!(1u64 << bit), Ordering::Release);
     MSI_HANDLERS[i].store(0, Ordering::Release);
     OWNERS[i].store(0, Ordering::Release);
+    // Last: from then on another device may have it, with a handler of its own.
+    MSI_ALLOC_BITMAP[word].fetch_and(!(1u64 << bit), Ordering::Release);
 }
 
 /// Register an IRQ handler for an MSI vector.
@@ -422,6 +423,22 @@ pub fn pcie_config_write32(bus: u8, device: u8, function: u8, offset: u16, value
     if base != 0 {
         unsafe { core::ptr::write_volatile((base + off) as *mut u32, value) }
     }
+}
+
+/// One register of the whole 4096 bytes. `None` beyond the first 256 where the
+/// firmware names no place for them.
+pub(crate) fn pcie_config_read(bus: u8, device: u8, function: u8, offset: u16, width: u8) -> Option<u32> {
+    let read = |offset, width| {
+        let mut value = 0;
+        // SAFETY: the value is a variable, and the function checks all numbers.
+        unsafe { anyos_aml_pci_access(bus, device, function, offset, width, false, &mut value) }.then_some(value)
+    };
+    // All bits set is the answer of nobody. Drivers that take it for a list of
+    // abilities follow it forever.
+    if offset >= 256 && read(256, 4)? == u32::MAX {
+        return None;
+    }
+    read(offset, width)
 }
 
 pub fn ecam_available() -> bool {

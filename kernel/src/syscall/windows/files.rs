@@ -252,7 +252,7 @@ fn named_path(name: &str) -> Result<String, u32> {
 
 pub(super) fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
     use crate::fs::vfs::{self, FsError};
-    if matches!(vfs::confined::read(path), Err(FsError::PermissionDenied)) { return Err(5); }
+    if matches!(vfs::confined::query(path), Err(FsError::PermissionDenied)) { return Err(5); }
     match vfs::lstat(path) {
         Ok(st) => Ok(st),
         Err(FsError::NotFound) => {

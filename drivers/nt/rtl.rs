@@ -55,11 +55,21 @@ unsafe extern "win64" fn are_clear(map: *const u8, first: u32, count: u32) -> u8
     let end = first.checked_add(count).filter(|e| *e <= bits(map) && count != 0);
     end.is_some_and(|end| (first..end).all(|b| test_bit(map, b) == 0)).into()
 }
-/// First run of clear bits in `from..to`, or `NONE`
-unsafe fn free_run(map: *const u8, from: u32, to: u32, count: u32) -> u32 {
+unsafe extern "win64" fn are_set(map: *const u8, first: u32, count: u32) -> u8 {
+    let end = first.checked_add(count).filter(|e| *e <= bits(map) && count != 0);
+    end.is_some_and(|end| (first..end).all(|b| test_bit(map, b) != 0)).into()
+}
+unsafe extern "win64" fn count_set(map: *const u8) -> u32 {
+    (0..bits(map)).map(|b| u32::from(test_bit(map, b))).sum()
+}
+unsafe extern "win64" fn count_clear(map: *const u8) -> u32 {
+    bits(map) - count_set(map)
+}
+/// First run of matching bits in `from..to`, or `NONE`
+unsafe fn bit_run(map: *const u8, from: u32, to: u32, count: u32, want: u8) -> u32 {
     let mut start = from;
     for bit in from..to {
-        if test_bit(map, bit) != 0 {
+        if test_bit(map, bit) != want {
             start = bit + 1;
         } else if bit + 1 - start >= count {
             return start;
@@ -67,17 +77,28 @@ unsafe fn free_run(map: *const u8, from: u32, to: u32, count: u32) -> u32 {
     }
     NONE
 }
-unsafe extern "win64" fn find_and_set(map: *const u8, count: u32, hint: u32) -> u32 {
+unsafe fn find_bits(map: *const u8, count: u32, hint: u32, want: u8) -> u32 {
     let size = bits(map);
     let hint = if hint < size { hint } else { 0 };
     if count == 0 || count > size {
         // As documented for an empty request: the hint, rounded to a byte
         return if count == 0 { hint & !7 } else { NONE };
     }
-    let found = match free_run(map, hint, size, count) {
-        NONE if hint != 0 => free_run(map, 0, size, count),
+    // A run can start before the hint and end after it. Never join
+    // the last bits of the bitmap to the first ones.
+    match bit_run(map, hint, size, count, want) {
+        NONE if hint != 0 => bit_run(map, 0, hint.saturating_add(count - 1).min(size), count, want),
         found => found,
-    };
+    }
+}
+unsafe extern "win64" fn find_clear(map: *const u8, count: u32, hint: u32) -> u32 {
+    find_bits(map, count, hint, 0)
+}
+unsafe extern "win64" fn find_set(map: *const u8, count: u32, hint: u32) -> u32 {
+    find_bits(map, count, hint, 1)
+}
+unsafe extern "win64" fn find_and_set(map: *const u8, count: u32, hint: u32) -> u32 {
+    let found = find_clear(map, count, hint);
     if found != NONE {
         change(map, found, count, true);
     }
@@ -102,6 +123,88 @@ extern "win64" fn upper(unit: u16) -> u16 {
         0xff => 0x178,
         _ => unit,
     }
+}
+extern "win64" fn lower(unit: u16) -> u16 {
+    match unit {
+        0x41..=0x5a | 0xc0..=0xd6 | 0xd8..=0xde => unit + 0x20,
+        0x178 => 0xff,
+        _ => unit,
+    }
+}
+extern "win64" fn lower_ascii(c: i32) -> i32 {
+    if (0x41..=0x5a).contains(&c) { c + 0x20 } else { c }
+}
+/// Whether the second text begins with the first
+unsafe extern "win64" fn begins(start: *const u8, text: *const u8, any_case: u8) -> u8 {
+    let n = get::<u16>(start, 0) / 2;
+    let (a, b): (*const u16, *const u16) = (get(start, 8), get(text, 8));
+    let same = |i: usize| {
+        let (x, y) = (a.add(i).read_unaligned(), b.add(i).read_unaligned());
+        x == y || any_case != 0 && upper(x) == upper(y)
+    };
+    (n <= get::<u16>(text, 0) / 2 && (0..usize::from(n)).all(same)).into()
+}
+/// Bytes of the text in one byte each, with the zero at its end
+unsafe extern "win64" fn bytes_with_end(text: *const u8) -> u32 {
+    u32::from(get::<u16>(text, 0) / 2) + 1
+}
+unsafe extern "win64" fn number_text(value: u64, base: u32, out: *mut u8) -> u32 {
+    let base = if base == 0 { 10 } else { base };
+    if ![2, 8, 10, 16].contains(&base) {
+        return INVALID;
+    }
+    let (mut digits, mut n, mut left) = ([0u16; 64], 64, value);
+    loop {
+        n -= 1;
+        digits[n] = b"0123456789ABCDEF"[(left % u64::from(base)) as usize].into();
+        left /= u64::from(base);
+        if left == 0 {
+            break;
+        }
+    }
+    let (used, room) = (64 - n, usize::from(get::<u16>(out, 2)) / 2);
+    if used > room {
+        return 0x8000_0005; // STATUS_BUFFER_OVERFLOW
+    }
+    let to: *mut u16 = get(out, 8);
+    for (i, d) in digits[n..].iter().enumerate() {
+        to.add(i).write_unaligned(*d);
+    }
+    if used < room {
+        to.add(used).write_unaligned(0);
+    }
+    put(out, 0, used as u16 * 2);
+    OK
+}
+/// Set the first characters of a text, but not its end.
+unsafe extern "win64" fn fill_wide(text: *mut u16, room: usize, unit: u16, count: usize) -> i32 {
+    if text.is_null() || room == 0 || !(0..room).any(|i| text.add(i).read_unaligned() == 0) {
+        return 22; // EINVAL
+    }
+    let mut i = 0;
+    while i < count && text.add(i).read_unaligned() != 0 {
+        text.add(i).write_unaligned(unit);
+        i += 1;
+    }
+    0
+}
+/// Of a path: where its first name starts and ends, and where the rest starts
+pub fn first_name(path: &[u16]) -> (usize, usize, usize) {
+    const SLASH: u16 = b'\\' as u16;
+    let from = usize::from(path.first() == Some(&SLASH));
+    let end = path[from..].iter().position(|c| *c == SLASH).map_or(path.len(), |n| from + n);
+    (from, end, (end + 1).min(path.len()))
+}
+/// Whether a format for reading asks for anything but numbers
+pub fn scans_text(format: &[u8]) -> bool {
+    let mut left = format.split(|c| *c == 0).next().unwrap_or(&[]).iter();
+    while left.any(|c| *c == b'%') {
+        match left.find(|c| !b"*0123456789hlI".contains(c)) {
+            Some(b'd' | b'i' | b'u' | b'x' | b'X' | b'%') => {}
+            _ => return true,
+        }
+    }
+    false
 }
 unsafe extern "win64" fn to_unicode(out: *mut u16, room: u32, used: *mut u32, text: *const u8, bytes: u32) -> u32 {
     let n = (room / 2).min(bytes);
@@ -554,9 +657,20 @@ pub fn find(name: &str) -> Option<u64> {
         "RtlClearBits" => clear_bits as *const (),
         "RtlClearAllBits" => clear_all as *const (),
         "RtlAreBitsClear" => are_clear as *const (),
+        "RtlFindClearBits" => find_clear as *const (),
+        "RtlFindSetBits" => find_set as *const (),
         "RtlFindClearBitsAndSet" => find_and_set as *const (),
         "RtlFindNextForwardRunClear" => next_clear_run as *const (),
         "RtlUpcaseUnicodeChar" => upper as *const (),
+        "RtlDowncaseUnicodeChar" => lower as *const (),
+        "tolower" => lower_ascii as *const (),
+        "RtlPrefixUnicodeString" => begins as *const (),
+        "RtlxUnicodeStringToAnsiSize" => bytes_with_end as *const (),
+        "RtlInt64ToUnicodeString" => number_text as *const (),
+        "_wcsnset_s" => fill_wide as *const (),
+        "RtlAreBitsSet" => are_set as *const (),
+        "RtlNumberOfSetBits" => count_set as *const (),
+        "RtlNumberOfClearBits" => count_clear as *const (),
         "RtlMultiByteToUnicodeN" => to_unicode as *const (),
         "RtlUnicodeToMultiByteN" => to_bytes as *const (),
         "RtlUnicodeToMultiByteSize" => bytes_needed as *const (),

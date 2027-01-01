@@ -12,6 +12,7 @@
 extern crate alloc;
 
 pub mod about;
+pub mod at_work;
 pub mod cards;
 pub mod date;
 pub mod display;

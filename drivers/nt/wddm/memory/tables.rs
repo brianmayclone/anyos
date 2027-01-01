@@ -41,6 +41,8 @@ pub struct Tables {
     levels: Vec<Level>,
     /// Level and first address. The root is the only one of the last level.
     tables: BTreeMap<(usize, u64), Place>,
+    /// Bytes of all but the root
+    taken: u64,
 }
 
 impl Tables {
@@ -54,7 +56,7 @@ impl Tables {
         }
         let mut tables = BTreeMap::new();
         tables.insert((levels.len() - 1, 0), root);
-        Ok(Self { levels: levels.to_vec(), tables })
+        Ok(Self { levels: levels.to_vec(), tables, taken: 0 })
     }
 
     pub fn root(&self) -> Place {
@@ -113,6 +115,7 @@ impl Tables {
         }
         for &(level, base, place) in &new {
             self.tables.insert((level, base), place);
+            self.taken += self.levels[level].bytes;
         }
         Ok(new
             .into_iter()
@@ -166,6 +169,7 @@ impl Tables {
                 .collect();
             for base in bases {
                 let place = self.tables.remove(&(level, base)).ok_or(Error::Conflict)?;
+                self.taken -= self.levels[level].bytes;
                 gone.push((place, self.levels[level].bytes));
                 // A table above that goes as well needs no change.
                 if self.tables.contains_key(&(level + 1, base & !(self.table(level + 1) - 1))) {
@@ -180,6 +184,10 @@ impl Tables {
     pub fn all(&self) -> impl Iterator<Item = (Place, u64)> + '_ {
         let top = self.levels.len() - 1;
         self.tables.iter().filter(move |((l, _), _)| *l != top).map(|((l, _), p)| (*p, self.levels[*l].bytes))
+    }
+
+    pub fn taken(&self) -> u64 {
+        self.taken
     }
 
     fn pointer(&self, level: usize, address: u64, below: Option<Place>) -> Update {

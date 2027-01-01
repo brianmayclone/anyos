@@ -74,6 +74,7 @@ pub(super) fn confirm(state: &Rc<RefCell<Manager>>, owner: ui::Window, device: &
                       [title, about, action]: [&str; 3], command: String) {
     let (win, info, ok) = question(&owner, title, device, about, action, 158);
     let state = state.clone();
+    let graphics = command.starts_with("driverctl graphics-use");
     ok.on_click(move |_| {
         ok.set_enabled(false);
         let tool = process::spawn(TOOL, &command);
@@ -92,6 +93,9 @@ pub(super) fn confirm(state: &Rc<RefCell<Manager>>, owner: ui::Window, device: &
             ui::kill_timer(own.get());
             if code == 0 {
                 win.destroy();
+                state.borrow_mut().populate(true);
+            } else if code == 3 && graphics {
+                info.set_text(libdevices::display::later());
                 state.borrow_mut().populate(true);
             } else {
                 info.set_text(t("Could not confirm the change. Refresh and check.", "Änderung nicht bestätigt. Bitte aktualisieren und prüfen."));

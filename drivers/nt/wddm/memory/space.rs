@@ -13,8 +13,11 @@ pub const RANGES: usize = 65_536;
 pub enum What {
     /// Taken, but the card must not touch it.
     Reserved,
-    /// Reads give zero, writes are lost.
-    Zero,
+    /// Reads give zero, writes are lost. `protection` as below.
+    Zero { protection: u64 },
+    /// As `Reserved`, because the program has asked for it. With `protection` the page
+    /// tables say so too, as this is for the driver. Without, there may be no tables.
+    Nothing { protection: u64 },
     /// From this byte of the allocation on. `protection` comes from the driver's
     /// user part and goes to its kernel part as it is.
     Memory { allocation: u32, offset: u64, write: bool, execute: bool, protection: u64 },
@@ -141,14 +144,26 @@ impl Space {
 
     /// All of it is taken, and nothing is mapped there.
     pub fn reserved(&self, at: u64, end: u64) -> bool {
+        self.covered(at, end) && self.overlapping(at, end).all(|r| r.what == What::Reserved)
+    }
+    /// All of it is taken.
+    pub fn covered(&self, at: u64, end: u64) -> bool {
         let mut next = at;
         for range in self.overlapping(at, end) {
-            if range.start > next || range.what != What::Reserved {
+            if range.start > next {
                 return false;
             }
             next = range.end();
         }
         next >= end
+    }
+    /// Some of it is taken.
+    pub fn taken(&self, at: u64, end: u64) -> bool {
+        at < end && self.overlapping(at, end).next().is_some()
+    }
+    /// What is between these, cut to it
+    pub fn parts(&self, at: u64, end: u64) -> impl Iterator<Item = Range> + '_ {
+        self.overlapping(at, end).map(move |r| r.part(r.start.max(at), r.end().min(end)))
     }
 
     /// The whole empty range around an address, or None if it is taken. Tables

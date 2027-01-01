@@ -1570,9 +1570,12 @@ pub(super) unsafe fn resources(list: *mut u8, p: &PciDevice, messages: &[Message
             crate::serial_println!("NT driver: range {} at {:#x}, {:#x} bytes", i, bar.base, bar.bytes);
             // Graphics cards have ranges beyond 4 GiB, coded in larger units.
             let Some((kind, flags, units)) = super::rtl::range(bar.bytes as u64) else { continue };
+            // Drivers of Intel tell the picture memory from the registers by this.
+            let prefetchable = if p.bars[i] & 8 != 0 { 4 } else { 0 };
             match bar.io {
-                true => add(1, 1, bar.base, units),
-                false => add(kind, flags, bar.base, units),
+                // Ports with positive decoding
+                true => add(1, 0x21, bar.base, units),
+                false => add(kind, flags | prefetchable, bar.base, units),
             }
         }
     }
@@ -1639,7 +1642,7 @@ unsafe fn start(nic: &'static Nic) -> Result<(), String> {
     set(parameters, 0x18, s.add_context);
     set(parameters, 0x20, 1u32);
     SERVICE.lock().push(nic);
-    if scheduler::spawn_worker(service, 60, "nt_ndis") == 0 {
+    if scheduler::spawn_worker(service, context::DRIVERS, "nt_ndis") == 0 {
         SERVICE.lock().retain(|n| !core::ptr::eq(*n, nic));
         return Err("no thread for the adapter".into());
     }

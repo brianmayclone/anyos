@@ -3,20 +3,24 @@
 //! arguments from Microsoft's documentation of d3dkmddi.h, for x64. The caller
 //! is the control thread of the card.
 use super::vidpn::{self, VidPn};
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec};
 
 /// Functions of the driver, by their place in its table
-mod ddi {
+pub mod ddi {
     pub const SUPPORTED: usize = 22;
     pub const MODALITY: usize = 24;
     pub const VISIBILITY: usize = 25;
     pub const COMMIT: usize = 26;
     pub const PRESENT: usize = 31;
+    /// Only drivers with 3D have it, so it has no place in that table.
+    pub const ADDRESS: usize = 0x100;
 }
 /// `D3DKMDT_EPT_NOPIVOT`: every mode that is not pinned is open.
 const NO_PIVOT: u32 = 5;
 /// `D3DKMDT_MCC_IGNORE`: the monitor was looked at before.
 const NO_CHECK: u32 = 1;
+/// ModeChange in DXGK_SETVIDPNSOURCEADDRESS_FLAGS
+const MODE_CHANGE: u64 = 1;
 const PENDING: u32 = 0x103;
 
 /// The driver of one card. `None` if it has no such function.
@@ -43,7 +47,7 @@ fn modes(driver: &impl Driver, network: &VidPn) -> Result<(), String> {
     let mut argument = [network.handle(), NO_PIVOT.into(), 0];
     run(driver, "listing the modes", ddi::MODALITY, &mut argument)
 }
-fn visible(driver: &impl Driver, source: u32, on: bool) -> Result<(), String> {
+pub fn visible(driver: &impl Driver, source: u32, on: bool) -> Result<(), String> {
     let mut argument = [u64::from(source) | u64::from(on) << 32];
     run(driver, "switching the picture", ddi::VISIBILITY, &mut argument)
 }
@@ -64,9 +68,26 @@ pub struct Picture<'a> {
 /// Left, top, right and bottom, the last two outside
 pub type Rect = [i32; 4];
 
-impl Screen {
-    /// Set the mode closest to a wanted size on an output.
-    pub fn start(driver: &impl Driver, source: u32, target: u32, wanted: (u32, u32)) -> Result<Self, String> {
+/// Memory of the card with the picture, as DXGKARG_SETVIDPNSOURCEADDRESS counts
+#[derive(Clone, Copy)]
+pub struct Primary {
+    pub allocation: u64,
+    pub segment: u32,
+    pub address: u64,
+}
+
+/// A mode that the driver agrees to. The output still shows what it did before.
+pub struct Plan {
+    network: VidPn,
+    source: u32,
+    pub width: u32,
+    pub height: u32,
+    /// Pictures in a second, as a fraction
+    pub refresh: (u32, u32),
+}
+impl Plan {
+    /// The mode closest to a wanted size
+    pub fn new(driver: &impl Driver, source: u32, target: u32, wanted: (u32, u32)) -> Result<Self, String> {
         let network = VidPn::new(source, target);
         supported(driver, &network)?;
         modes(driver, &network)?;
@@ -78,15 +99,38 @@ impl Screen {
         // What is left open depends on the pinned modes.
         modes(driver, &network)?;
         supported(driver, &network)?;
+        let refresh = network.refresh();
+        Ok(Self { network, source, width: picture.width, height: picture.height, refresh })
+    }
+    /// From here on the picture of before is gone.
+    pub fn start(self, driver: &impl Driver, primary: Option<Primary>) -> Result<Screen, String> {
+        let Self { network, source, width, height, .. } = self;
         visible(driver, source, false)?;
-        let mut commit = [network.handle(), u64::from(source) | u64::from(NO_CHECK) << 32, 0, 0];
+        let allocation = primary.map_or(0, |p| p.allocation);
+        let mut commit = [network.handle(), u64::from(source) | u64::from(NO_CHECK) << 32, allocation, 0];
         run(driver, "setting the mode", ddi::COMMIT, &mut commit)?;
+        if let Some(p) = primary {
+            // Source, segment, address, allocation, no contexts and room for 65 of them,
+            // then the flags, and data for linked cards that stays empty.
+            let mut argument = vec![0u64; 512];
+            argument[0] = u64::from(source) | u64::from(p.segment) << 32;
+            (argument[1], argument[2]) = (p.address, p.allocation);
+            argument[69] = MODE_CHANGE;
+            run(driver, "choosing the picture", ddi::ADDRESS, &mut argument)?;
+        }
         visible(driver, source, true)?;
-        Ok(Self { _network: network, source, width: picture.width, height: picture.height })
+        Ok(Screen { _network: network, source, width, height })
+    }
+}
+
+impl Screen {
+    /// Set the mode closest to a wanted size on an output.
+    pub fn start(driver: &impl Driver, source: u32, target: u32, wanted: (u32, u32)) -> Result<Self, String> {
+        Plan::new(driver, source, target, wanted)?.start(driver, None)
     }
 
-    /// Show the changed parts of a picture of the size of the screen.
-    pub fn show(&self, driver: &impl Driver, picture: &Picture, changed: &[Rect]) -> Result<(), String> {
+    /// The picture has the size of the screen, and the changes are inside.
+    pub fn check(&self, picture: &Picture, changed: &[Rect]) -> Result<(), String> {
         let points = u64::from(picture.width) * u64::from(picture.height);
         if (picture.width, picture.height) != (self.width, self.height) || (picture.points.len() as u64) < points {
             return Err("picture has another size than the screen".into());
@@ -98,6 +142,12 @@ impl Screen {
         if changed.is_empty() || !changed.iter().all(inside) {
             return Err("changed part outside the screen".into());
         }
+        Ok(())
+    }
+
+    /// Show the changed parts of a picture of the size of the screen.
+    pub fn show(&self, driver: &impl Driver, picture: &Picture, changed: &[Rect]) -> Result<(), String> {
+        self.check(picture, changed)?;
         let pitch = picture.width * 4;
         let mut argument = [
             self.source.into(),

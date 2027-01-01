@@ -3,15 +3,18 @@
 use super::{
     super::{
         abi_full::Place as Function,
-        memory::{residency::Step, PAGE},
+        memory::residency::Step,
         schedule::{self, abi::*, Action, Item},
     },
-    books::{Context, Job},
+    books::{Job, Trouble, WAITING},
     line::reached,
-    windows, Engine, Error, Ground, Outcome, Pages, Result, INVALID, MOST_PRIVATE, NO_SPACE,
+    windows, Engine, Error, Ground, Outcome, Result, INVALID, MOST_PRIVATE, NO_SPACE,
 };
 use alloc::{vec, vec::Vec};
 
+/// What stands in all queues of one program together. Each context has a limit of its
+/// own, see `schedule`.
+const SLOTS: usize = 16_384;
 /// How long others wait for work before it is asked to make room
 const SHARE_MS: u64 = 100;
 
@@ -22,6 +25,15 @@ pub(super) enum Wait {
     Node(u32),
 }
 
+/// Commands of a program and where they are. `idle`: the driver is only to act as if
+/// the card did them.
+#[derive(Clone, Copy)]
+pub struct Order {
+    pub address: u64,
+    pub bytes: u32,
+    pub idle: bool,
+}
+
 impl<G: Ground> Engine<G> {
     /// Commands at an address of the program. Returns the name of the work.
     pub fn submit(&mut self, program: u32, context: u32, address: u64, bytes: u32, private: Vec<u8>) -> Result<u64> {
@@ -29,22 +41,66 @@ impl<G: Ground> Engine<G> {
         self.start_work(program, context, (address, bytes), private, from_program)
     }
 
-    /// `from_program`: how much of the private data the vendor's library has made
-    pub(super) fn start_work(
-        &mut self, program: u32, context: u32, (address, bytes): (u64, u32), mut private: Vec<u8>, from_program: u32,
-    ) -> Result<u64> {
-        let &Context { handle, wants } = self.program(program)?.contexts.get(&context).ok_or(INVALID)?;
-        let room = private.len().max(wants.private_bytes as usize);
-        if room > MOST_PRIVATE || bytes == 0 {
+    /// The same work for each of these contexts, or for none of them
+    pub fn submit_all(&mut self, program: u32, contexts: &[u32], order: Order, private: &[u8]) -> Result<()> {
+        let twice = (1..contexts.len()).any(|i| contexts[..i].contains(&contexts[i]));
+        if contexts.is_empty() || twice {
             return Err(INVALID);
         }
+        let mut sum = 0;
+        for context in contexts {
+            sum += Job::bytes(self.room(program, *context, order.bytes, private.len())?);
+            self.scheduler.room(*context)?;
+        }
+        self.may_wait(program, sum)?;
+        self.may_line_up(program, contexts.len())?;
+        // None of these can fail any more, because nothing starts before the last one.
+        for context in contexts {
+            self.line_up(program, *context, order, private.to_vec(), private.len() as u32)?;
+        }
+        self.turn();
+        Ok(())
+    }
+    /// Whether the program may leave this much more here
+    fn may_wait(&self, program: u32, bytes: usize) -> Result<()> {
+        if self.program(program)?.waiting + bytes > WAITING { Err(schedule::Error::Full.into()) } else { Ok(()) }
+    }
+    /// The bytes of private data that the driver wants for it
+    fn room(&self, program: u32, context: u32, bytes: u32, private: usize) -> Result<usize> {
+        let wants = self.program(program)?.contexts.get(&context).ok_or(INVALID)?.wants;
+        let room = private.max(wants.private_bytes as usize);
+        if room > MOST_PRIVATE || bytes == 0 { Err(INVALID) } else { Ok(room) }
+    }
+
+    /// `from_program`: how much of the private data the vendor's library has made
+    pub(super) fn start_work(
+        &mut self, program: u32, context: u32, (address, bytes): (u64, u32), private: Vec<u8>, from_program: u32,
+    ) -> Result<u64> {
+        let job = self.line_up(program, context, Order { address, bytes, idle: false }, private, from_program)?;
+        self.turn();
+        Ok(job)
+    }
+    /// Whether the program may have so much more in all its queues together
+    pub(super) fn may_line_up(&self, program: u32, slots: usize) -> Result<()> {
+        let now: usize = self.program(program)?.contexts.keys().map(|c| self.scheduler.waiting(*c)).sum();
+        if now.saturating_add(slots) > SLOTS { Err(schedule::Error::Full.into()) } else { Ok(()) }
+    }
+    /// Into the queue of the context. Nothing starts yet.
+    fn line_up(&mut self, program: u32, context: u32, order: Order, mut private: Vec<u8>, from_program: u32) -> Result<u64> {
+        let room = self.room(program, context, order.bytes, private.len())?;
+        self.may_wait(program, Job::bytes(room))?;
+        let handle = self.program(program)?.contexts.get(&context).ok_or(INVALID)?.handle;
+        self.may_line_up(program, 1)?;
         // The driver uses all of it, however little the program has sent.
         private.resize(room, 0);
+        let Order { address, bytes, idle } = order;
         let job = self.next_job;
         self.scheduler.push(context, Item::Run { job })?;
         self.next_job += 1;
-        self.jobs.insert(job, Job { program, context: handle, address, bytes, private, from_program, again: false });
-        self.turn();
+        if let Some(p) = self.books.programs.get_mut(&program) {
+            p.waiting += Job::bytes(room);
+        }
+        self.jobs.insert(job, Job { program, context: handle, address, bytes, private, from_program, again: false, idle });
         Ok(job)
     }
 
@@ -66,12 +122,21 @@ impl<G: Ground> Engine<G> {
         self.compare();
         Ok(())
     }
+    /// Exactly this value, also a smaller one
+    pub fn set_fence(&mut self, id: u32, value: u64) -> Result<()> {
+        // First what has been reached until now counts.
+        self.turn();
+        self.scheduler.set(id, value)?;
+        self.compare();
+        Ok(())
+    }
     /// The context waits for a fence, or raises it, once it gets there.
     pub fn push(&mut self, program: u32, context: u32, item: Item) -> Result<()> {
         self.program(program)?.contexts.get(&context).ok_or(INVALID)?;
         if matches!(item, Item::Run { .. }) {
             return Err(INVALID);
         }
+        self.may_line_up(program, 1)?;
         Ok(self.scheduler.push(context, item)?)
     }
 
@@ -102,9 +167,13 @@ impl<G: Ground> Engine<G> {
         for notice in notices {
             match notice {
                 Notice::Done { number, node, .. } => self.reached(node, number),
-                Notice::Failed { number, status, .. } => self.end_running(Outcome::Failed(status), |n, _| n == number),
-                Notice::PageFault { number, address, .. } => {
-                    self.end_running(Outcome::Fault(address), |n, _| n == number);
+                Notice::Failed { number, status, .. } => {
+                    self.blame(number, Trouble::Failed);
+                    self.end_running(Outcome::Failed(status), |n, _| n == number);
+                }
+                Notice::PageFault { number, fault, .. } => {
+                    self.blame(number, Trouble::Fault(fault));
+                    self.end_running(Outcome::Fault(fault.address), |n, _| n == number);
                 }
                 Notice::Stopped { last, node, .. } => {
                     self.stopping.remove(&node);
@@ -123,12 +192,25 @@ impl<G: Ground> Engine<G> {
             }
         }
     }
+    /// Keeps what went wrong first for the program that this work belongs to.
+    fn blame(&mut self, number: u32, trouble: Trouble) {
+        let job = self.running.iter().find(|r| r.0 == number).and_then(|r| self.jobs.get(&r.3));
+        if let Some(program) = job.and_then(|j| self.books.programs.get_mut(&j.program)) {
+            program.trouble.get_or_insert(trouble);
+        }
+    }
     fn reached(&mut self, node: u32, last: u32) {
         self.end_running(Outcome::Done, |n, engine| engine == node as usize && reached(last, n));
     }
 
-    /// Starts what can run now.
-    fn turn(&mut self) {
+    /// Starts what can run now. Changes of addresses may let more of it run.
+    pub(super) fn turn(&mut self) {
+        self.start_next();
+        while !self.off && self.stopping.is_empty() && self.change_next() {
+            self.start_next();
+        }
+    }
+    fn start_next(&mut self) {
         self.listen();
         self.compare();
         if self.off || !self.stopping.is_empty() {
@@ -137,6 +219,8 @@ impl<G: Ground> Engine<G> {
         let next = self.scheduler.next(self.ground.now());
         // It has raised fences on the way.
         self.compare();
+        // After that, so that a program that wakes up sees them.
+        self.ring();
         for start in next {
             let number = self.line.number();
             self.running.push((number, start.engine, start.number, start.job));
@@ -150,7 +234,7 @@ impl<G: Ground> Engine<G> {
                 program_private_bytes: job.from_program,
                 number,
                 node: start.engine as u32,
-                flags: if job.again { SUBMIT_AGAIN } else { 0 },
+                flags: if job.again { SUBMIT_AGAIN } else { 0 } | if job.idle { SUBMIT_IDLE } else { 0 },
                 ..Default::default()
             };
             if let Err(Error::Driver(status)) = self.call(Function::SubmitCommandVirtual, self.adapter, &mut submit) {
@@ -167,7 +251,11 @@ impl<G: Ground> Engine<G> {
         }
     }
     pub(super) fn finish(&mut self, job: u64, outcome: Outcome) {
-        if self.jobs.remove(&job).is_some() {
+        if let Some(old) = self.jobs.remove(&job) {
+            if let Some(p) = self.books.programs.get_mut(&old.program) {
+                p.waiting = p.waiting.saturating_sub(Job::bytes(old.private.len()));
+            }
+            self.done += u64::from(outcome == Outcome::Done);
             self.ended.push((job, outcome));
         }
     }
@@ -237,7 +325,7 @@ impl<G: Ground> Engine<G> {
         for id in self.memory.forget(open) {
             if let Some(a) = self.books.allocations.get(&id) {
                 // An old copy would show up again in an aperture.
-                a.pages.iter().for_each(|p| unsafe { (p.address() as *mut u8).write_bytes(0, PAGE as usize) });
+                a.clear();
             }
         }
         while self.ground.notice().is_some() {}
@@ -245,16 +333,18 @@ impl<G: Ground> Engine<G> {
         let (jobs, again) = self.scheduler.reset(self.ground.now());
         self.running.clear();
         self.stopping.clear();
+        self.changes.clear();
         jobs.into_iter().for_each(|job| self.finish(job, Outcome::Lost));
         self.books.programs.values_mut().for_each(|p| p.lost = true);
         // Whoever waits for them has to wake up and find out.
         self.end_fences();
+        self.ring_all(None);
         // The tables of the system come back at the same place.
-        let place = self.memory.want(self.tables).ok().and_then(|_| self.memory.place(self.tables));
-        self.off = status != 0 || !again || place != Some(self.books.base);
+        let same = self.tables.is_none_or(|(id, place)| self.memory.want(id).is_ok() && self.memory.place(id) == Some(place));
+        self.off = status != 0 || !again || !same;
         if !self.off {
             self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0
-                || windows::show(&self.ground, self.adapter, &self.books.card, 0, &self.tables_shown).is_err()
+                || self.tables_shown.is_some_and(|s| windows::show(&self.ground, self.adapter, &self.books.card, 0, &s).is_err())
                 || self.bring_own_again().is_err()
                 || self.write_system(true).is_err();
         }

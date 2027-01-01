@@ -1,15 +1,17 @@
 //! Calls of a Windows graphics driver in a program to its half in the kernel:
 //! service 0x0343 of `win32/display_driver.c`. What they mean and how they are
 //! checked is in drivers/nt/wddm/user.rs.
-use crate::drivers::nt::display::{self, Keeper, Memory, Shares, User, CALLS, PRIVATE_LIMIT};
+use crate::memory::user_vmap::{PE32_LARGE_LIMIT, WINDOWS_STACK_TOP};
+use crate::drivers::nt::display::{self, Keeper, Memory, Sound, Shares, User, CALLS, PRIVATE_LIMIT};
 use crate::syscall::{handlers::helpers, linux::vulkan_service};
 use crate::task::{abi::AbiPersonality, capabilities::CAP_DISPLAY, scheduler};
 use crate::memory::{address::PhysAddr, physical, virtual_mem};
 use crate::sync::spinlock::Spinlock;
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const ACCESS_DENIED: u32 = 0xc000_0022;
+const INVALID_HANDLE: u32 = 0xc000_0008;
 
 /// Pages of a program that a card may use, also after the program has let go of them.
 struct Held {
@@ -27,10 +29,25 @@ impl Keeper for Held {
         SHARES.lock().give_back(self.owner, self.counted - self.frames.len());
         self.counted = self.frames.len();
     }
+    fn ended(&mut self, stay: bool) {
+        // Each of the second kind matters, of the first a few show that it happens.
+        static LEFT: [AtomicU32; 2] = [AtomicU32::new(40), AtomicU32::new(400)];
+        if let Ok(left) = LEFT[usize::from(stay)].fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)) {
+            let how = if stay { "stay, the card may still write there" } else { "go back, the card is done with them" };
+            let end = if left == 1 { ", and more of this is not written" } else { "" };
+            crate::serial_println!("NT display: {} lent pages {}{}", self.frames.len(), how, end);
+        }
+    }
 }
 impl Drop for Held {
     fn drop(&mut self) {
         self.shorten(0);
+    }
+}
+
+impl Sound for Spinlock<super::event::Event> {
+    fn ring(self: Arc<Self>) {
+        super::waits::signal(&self, true);
     }
 }
 
@@ -90,6 +107,19 @@ impl Memory for Caller {
         pages.extend_from_slice(&held.frames);
         (count != 0).then(|| (pages, Box::new(held) as Box<dyn Keeper + Send>))
     }
+    fn bring(&self, page: u64, write: bool) -> bool {
+        if write { helpers::is_user_range_writable(page, 1) } else { helpers::is_user_range_accessible(page, 1) }
+    }
+    fn event(&self, handle: u64) -> Result<Arc<dyn Sound>, u32> {
+        match super::handles::completion_event(handle) {
+            Ok(event) => Ok(event),
+            Err(5) => Err(ACCESS_DENIED),
+            Err(_) => Err(INVALID_HANDLE),
+        }
+    }
+    fn end(&self) -> u64 {
+        if scheduler::current_thread_abi() == AbiPersonality::WindowsI386 { PE32_LARGE_LIMIT } else { WINDOWS_STACK_TOP }
+    }
 }
 
 /// The first calls and refusals of the system, by name. A driver of a card
@@ -100,6 +130,29 @@ fn note(op: u32, status: u32) {
     if left.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
         let name = CALLS.get(op as usize).map_or("unknown", |c| c.name);
         crate::serial_println!("NT display: T{} {} {:#x}", scheduler::current_tid(), name, status);
+    }
+}
+
+/// In a kernel for tests: the structure of a refused call, or nobody knows what was asked.
+#[cfg(feature = "display-real-card-test")]
+fn show(op: u32, at: u64, narrow: bool) {
+    static LEFT: AtomicU32 = AtomicU32::new(60);
+    let Some(call) = CALLS.get(op as usize) else { return };
+    if LEFT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+        let bytes = if narrow { call.narrow } else { call.wide }.min(160) as usize;
+        let words: Vec<u32> = Caller.read(at, bytes).unwrap_or_default()
+            .chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
+        crate::serial_println!("NT display: refused {} {:x?}", call.name, words);
+        // What was to happen with the addresses is not in the structure itself.
+        if call.name == "D3DKMTUpdateGpuVirtualAddress" {
+            let list = match (words.get(4), words.get(5)) {
+                (Some(&low), Some(&high)) => u64::from(low) | if narrow { 0 } else { u64::from(high) << 32 },
+                _ => return,
+            };
+            let first: Vec<u64> = Caller.read(list, 64).unwrap_or_default()
+                .chunks_exact(8).map(|w| w.iter().rev().fold(0, |sum, b| sum << 8 | u64::from(*b))).collect();
+            crate::serial_println!("NT display: the first change was {:x?}", first);
+        }
     }
 }
 
@@ -114,6 +167,10 @@ pub(super) fn call(op: u32, at: u64) -> u32 {
     let narrow = scheduler::current_thread_abi() == AbiPersonality::WindowsI386;
     let status = display::serve(op, at, narrow, program.as_u64(), &Caller);
     note(op, status);
+    #[cfg(feature = "display-real-card-test")]
+    if status != 0 {
+        show(op, at, narrow);
+    }
     status
 }
 

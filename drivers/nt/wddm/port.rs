@@ -5,7 +5,7 @@
 use super::{
     abi::{self, DISPLAY_ONLY_ENTRIES},
     abi_full::{self, Place},
-    errorlog, keys, pcilist, tokens,
+    errorlog, guards, keys, pcilist, tokens,
 };
 use super::super::{
     context, executive, kernel, memory,
@@ -127,7 +127,7 @@ unsafe extern "win64" fn open(name: *const u8, _access: u32, file: *mut u64, out
 }
 #[allow(clippy::too_many_arguments)]
 unsafe extern "win64" fn build(
-    code: u32, device: u64, _input: u64, _input_len: u32, output: u64, output_len: u32, _internal: u8,
+    code: u32, device: u64, input: u64, input_len: u32, output: u64, output_len: u32, internal: u8,
     event: u64, block: u64,
 ) -> *mut u8 {
     let irp = memory::allocate(HEAD + STACK);
@@ -139,11 +139,15 @@ unsafe extern "win64" fn build(
     set(irp, 0x02, (HEAD + STACK) as u16);
     set(irp, 0x42, 1u8);
     set(irp, 0x43, 2u8);
+    set(irp, 0x18, input);
     set(irp, 0x48, block);
     set(irp, 0x50, event);
     set(irp, 0x70, output);
     set(irp, 0xb8, irp as u64 + (HEAD + STACK) as u64);
+    // IRP_MJ_INTERNAL_DEVICE_CONTROL or IRP_MJ_DEVICE_CONTROL
+    set(next, 0x00, if internal != 0 { 0x0fu8 } else { 0x0e });
     set(next, 0x08, output_len);
+    set(next, 0x10, input_len);
     set(next, 0x18, code);
     set(next, 0x28, device);
     irp
@@ -152,8 +156,11 @@ unsafe extern "win64" fn build(
 /// bus from there or from the driver. They end at once.
 unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
     let stack = (field::<u64>(irp, 0xb8) - STACK as u64) as *const u8;
-    if let Some(status) = pcilist::request(device, stack) {
-        return finish(device, irp, status, 0);
+    if let Some((status, bytes)) = pcilist::firmware(device, irp, stack) {
+        return finish(device, irp, status, bytes);
+    }
+    if let Some((status, bytes)) = pcilist::request(device, stack) {
+        return finish(device, irp, status, bytes);
     }
     let next = irp.add(HEAD);
     let (code, room): (u32, u32) = (field(next, 0x18), field(next, 0x08));
@@ -167,10 +174,6 @@ unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
         code if fits && abi::REGISTER_FULL.contains(&code) => {
             output.write(register_full as *const () as u64);
             OK
-        }
-        code if code >> 16 == 0x32 => {
-            crate::serial_println!("NT display: ACPI request to device {:#x}", device);
-            pcilist::control(code)
         }
         _ => {
             let known = if code == abi::FEATURES { ", as expected" } else { "" };
@@ -277,6 +280,11 @@ extern "win64" fn done() -> u32 {
 
 pub fn find(name: &str) -> Option<u64> {
     let f = match name {
+        "KeQueryPriorityThread" => super::threads::priority as *const () as usize,
+        "KeSetPriorityThread" => super::threads::change_priority as *const () as usize,
+        "ZwQueryInformationThread" => super::threads::query as *const () as usize,
+        "ZwSetInformationThread" => super::threads::set as *const () as usize,
+        "IoForwardIrpSynchronously" => super::forward::forward as *const () as usize,
         "ZwLoadDriver" => load as *const () as usize,
         "ZwUnloadDriver" => done as *const () as usize,
         "IoGetDeviceObjectPointer" => open as *const () as usize,
@@ -289,8 +297,7 @@ pub fn find(name: &str) -> Option<u64> {
         "IoGetAttachedDevice" | "IoGetAttachedDeviceReference" => pcilist::topmost as *const () as usize,
         "IoGetDeviceAttachmentBaseRef" => pcilist::lowest as *const () as usize,
         "IoGetDeviceProperty" => pcilist::property as *const () as usize,
-        "IoOpenDeviceRegistryKey" | "RtlQueryRegistryValues"
-        | "IoCreateNotificationEvent" => return wdm::find(name),
+        "IoCreateNotificationEvent" => return wdm::find(name),
         _ => return {
             return keys::find(name)
                 .or_else(|| tokens::find(name))
@@ -298,6 +305,7 @@ pub fn find(name: &str) -> Option<u64> {
                 .or_else(|| kernel::find(name))
                 .or_else(|| executive::find(name))
                 .or_else(|| wdm::find(name))
+                .or_else(|| guards::find(name))
         }
     };
     Some(f as u64)

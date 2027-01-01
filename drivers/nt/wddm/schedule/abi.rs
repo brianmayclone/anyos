@@ -74,6 +74,8 @@ pub struct ContextInfo {
 }
 
 pub const SUBMIT_PAGING: u32 = 1 << 0;
+/// The driver acts as if the card did it, and the card does nothing.
+pub const SUBMIT_IDLE: u32 = 1 << 3;
 /// It was stopped before, and goes on.
 pub const SUBMIT_AGAIN: u32 = 1 << 7;
 
@@ -114,7 +116,21 @@ pub enum Notice {
     Stopped { request: u32, last: u32, node: u32, engine: u32 },
     Failed { number: u32, status: u32, node: u32, engine: u32 },
     /// It used an address that leads nowhere, or was not allowed to.
-    PageFault { number: u32, address: u64, node: u32, engine: u32 },
+    PageFault { number: u32, fault: Fault, node: u32, engine: u32 },
+}
+
+/// What the card knows about a wrong address. What it does not know has all bits
+/// set, and 0 as a stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub draw: u64,
+    /// Of drawing, as in DXGK_RENDER_PIPELINE_STAGE
+    pub stage: u32,
+    /// In the table of what a shader uses
+    pub slot: u32,
+    /// DXGK_PAGE_FAULT_FLAGS
+    pub flags: u32,
+    pub address: u64,
 }
 
 impl Notice {
@@ -130,7 +146,12 @@ impl Notice {
             1 => Self::Done { number: word(8)?, node: word(12)?, engine: word(16)? },
             2 => Self::Stopped { request: word(8)?, last: word(12)?, node: word(16)?, engine: word(20)? },
             4 => Self::Failed { number: word(8)?, status: word(12)?, node: word(16)?, engine: word(20)? },
-            9 => Self::PageFault { number: word(8)?, address: long(40)?, node: word(48)?, engine: word(52)? },
+            9 => Self::PageFault {
+                number: word(8)?,
+                fault: Fault { draw: long(16)?, stage: word(24)?, slot: word(28)?, flags: word(32)?, address: long(40)? },
+                node: word(48)?,
+                engine: word(52)?,
+            },
             _ => return None,
         })
     }

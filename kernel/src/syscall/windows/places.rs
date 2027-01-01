@@ -91,6 +91,18 @@ pub(super) fn editable(folder: &str) -> bool {
     })
 }
 
+/// Whether this is a file of an installed driver package. Only the system
+/// writes there, see `docs/windows-drivers.md`.
+pub(crate) fn of_a_driver(path: &str) -> bool {
+    const PACKAGES: &str = "/System/Drivers/nt/";
+    path.get(..PACKAGES.len()).is_some_and(|start| start.eq_ignore_ascii_case(PACKAGES))
+}
+
+/// Whether programs may load a library from this path.
+pub(super) fn loadable(path: &str) -> bool {
+    editable(path) || of_a_driver(path)
+}
+
 /// Whether this is one of the six folders itself, which stay where they are.
 pub(super) fn fixed(path: &str) -> bool {
     let Some((home, name)) = path.rsplit_once('/') else { return false };

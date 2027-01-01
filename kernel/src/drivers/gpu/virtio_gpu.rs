@@ -3314,6 +3314,15 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
 
 /// Probe: initialize VirtIO GPU and return a HAL driver.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
+    #[cfg(feature = "display-firmware-picture-test")]
+    return super::firmware::register(pci, "Firmware framebuffer", "firmware", "VirtIO GPU").then(|| {
+        Box::new(super::GpuHalDriver { name: "Firmware framebuffer", render_only: false }) as _
+    });
+    #[cfg(not(feature = "display-firmware-picture-test"))]
+    probe_card(pci)
+}
+#[cfg_attr(feature = "display-firmware-picture-test", allow(dead_code))]
+fn probe_card(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     if !init_and_register(pci) { return None; }
     let render_only = super::GPU.lock().offload_id == Some(super::adapters::id(pci));
     Some(Box::new(super::GpuHalDriver { name: "VirtIO GPU", render_only }))

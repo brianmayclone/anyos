@@ -3,6 +3,8 @@
 //! The card with the screen keeps the desktop. Work of programs goes to the
 //! faster card. A card that has failed, or that has no renderer, gets none.
 
+use alloc::vec::Vec;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Kind {
     /// Shares the memory of the processor.
@@ -68,6 +70,40 @@ impl Renderer {
     fn kind(&self) -> Kind {
         self.card.map_or(Kind::Other, |c| kind(c.bdf, c.vendor, c.device))
     }
+}
+
+/// Which cards with the driver of their maker come first for the work of programs:
+/// the one the user has chosen, then the faster one. The greatest draws.
+pub fn rank(card: Option<Card>, preferred: Option<Card>) -> (bool, bool, Kind) {
+    let model = |c: Card| preferred.is_some_and(|p| (p.vendor, p.device) == (c.vendor, c.device));
+    (
+        card.is_some() && card == preferred,
+        card.is_some_and(model),
+        card.map_or(Kind::Other, |c| kind(c.bdf, c.vendor, c.device)),
+    )
+}
+
+/// The cards in `/System/Drivers/nt.running` with the description of their Vulkan driver
+pub fn listed(text: &str) -> Vec<(Option<Card>, &str)> {
+    let (mut card, mut all) = (None, Vec::new());
+    for line in text.lines() {
+        if let Some(about) = line.strip_prefix("card=") {
+            card = named(about);
+        } else if let Some(path) = line.strip_prefix("vulkan=") {
+            all.push((card, path.trim()));
+        }
+    }
+    all
+}
+/// A card such as `01:00.0 10de:2b85`
+fn named(text: &str) -> Option<Card> {
+    let (place, model) = text.trim().split_once(' ')?;
+    let (bus, rest) = place.split_once(':')?;
+    let (slot, function) = rest.split_once('.')?;
+    let (vendor, device) = model.split_once(':')?;
+    let byte = |t| u8::from_str_radix(t, 16).ok();
+    let word = |t| u16::from_str_radix(t, 16).ok();
+    Some(Card { bdf: super::bdf(byte(bus)?, byte(slot)?, byte(function)?), vendor: word(vendor)?, device: word(device)? })
 }
 
 /// Whether the second card draws. `preferred` is the card the user has chosen

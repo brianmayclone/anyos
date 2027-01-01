@@ -16,6 +16,15 @@ pub fn get(index: u16) -> Option<AdapterInfo> {
     (bytes == size).then_some(entry)
 }
 
+/// Whether the card of this program belongs to a virtual machine and its host
+/// does the work for Vulkan.
+pub fn in_virtual_card() -> bool {
+    // Only there once that renderer has answered. Otherwise another one does the work.
+    const DEVICES: u64 = 7;
+    let mut devices = [0u8; 256];
+    syscall3(SYS_GPU_3D_QUERY, DEVICES, devices.as_mut_ptr() as u64, 256) != 0
+}
+
 /// None restores automatic routing. Selecting a display-only framebuffer
 /// keeps that process on the local software fallback.
 pub fn select(bdf: Option<u16>) -> bool {

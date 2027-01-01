@@ -555,6 +555,12 @@ const KERNEL_STACK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB per thread
 pub const STACK_CANARY: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
 impl Thread {
+    /// For a thread that has crashed: what `retiring_pd` has to be from now on. A driver's
+    /// thread has no address space, but may visit the one of a program.
+    pub(super) fn last_address_space(&mut self) -> Option<PhysAddr> {
+        self.page_directory.take().or(self.retiring_pd)
+    }
+
     /// User and group for native checks and for all credentials of Linux.
     pub(crate) fn set_identity(&mut self, uid: u16, gid: u16) {
         (self.uid, self.gid) = (uid, gid);

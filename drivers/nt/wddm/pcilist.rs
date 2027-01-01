@@ -44,10 +44,17 @@ pub(super) fn open(name: &str) -> Option<u64> {
     fill();
     LIST.lock().get(wanted).map(|e| e.object)
 }
-/// The device object of this device
-pub(super) fn of(p: &PciDevice) -> Option<u64> {
+/// The bus object and class instance. PCI order is fixed for the
+/// lifetime of the list, including across driver restarts.
+pub(super) fn of(p: &PciDevice) -> Option<(u64, usize)> {
     fill();
-    LIST.lock().iter().find(|e| place(&e.device) == place(p)).map(|e| e.object)
+    let list = LIST.lock();
+    list.iter().filter(|e| e.device.class_code == p.class_code).enumerate()
+        .find(|(_, e)| place(&e.device) == place(p)).map(|(i, e)| (e.object, i))
+}
+
+pub(super) fn own_pdo() -> Option<(u64, usize)> {
+    of(&wdf::host().device)
 }
 fn fill() {
     let mut list = LIST.lock();
@@ -107,9 +114,12 @@ unsafe fn bus_driver() -> Option<u64> {
 /// A driver that calls the bus itself has already moved to its stack location.
 unsafe extern "win64" fn dispatch(object: u64, irp: *mut u8) -> u32 {
     let stack: u64 = field(irp, 0xb8);
-    let status = request(object, stack as *const u8).unwrap_or(INVALID);
+    let (status, bytes) = match firmware(object, irp, stack as *const u8) {
+        Some(end) => end,
+        None => request(object, stack as *const u8).unwrap_or((INVALID, 0)),
+    };
     set(irp, 0xb8, stack + 0x48);
-    super::port::finish(object, irp, status, 0)
+    super::port::finish(object, irp, status, bytes)
 }
 /// Name and device behind an object. Another object is the driver's own card.
 fn behind(object: u64) -> (Option<usize>, PciDevice) {
@@ -132,9 +142,30 @@ fn hardware(p: &PciDevice) -> String {
 pub(super) unsafe extern "win64" fn property(
     object: u64, kind: u32, room: u32, out: *mut u8, used: *mut u32,
 ) -> u32 {
+    use super::keys::{CLASS, software_name};
     let (index, p) = behind(object);
+    let own = place(&p) == place(&wdf::host().device);
     let text = match kind {
+        5 if own => "Display\0".into(),
+        6 if own => format!("{}\0", CLASS),
+        7 if own => match own_pdo() {
+            Some((_, n)) => format!("{}\0", software_name(n)),
+            None => return NOT_FOUND,
+        },
+        // GUID_BUS_TYPE_PCI
+        12 => {
+            let mut id = [0; 16];
+            id[..4].copy_from_slice(&0xc8eb_dfb0u32.to_le_bytes());
+            id[4..6].copy_from_slice(&0xb510u16.to_le_bytes());
+            id[6..8].copy_from_slice(&0x11d0u16.to_le_bytes());
+            id[8..].copy_from_slice(&[0x80, 0xe5, 0x00, 0xa0, 0xc9, 0x25, 0x42, 0xe3]);
+            return answer(&id, room, out, used);
+        }
+        // Installed
+        18 if own => return answer(&0u32.to_le_bytes(), room, out, used),
         1 => hardware(&p),
+        // DevicePropertyLocationInformation, in the words of Windows for PCI
+        10 => format!("PCI bus {}, device {}, function {}\0", p.bus, p.device, p.function),
         11 => match index {
             Some(i) => format!("{}{:04X}\0", PREFIX, i),
             None => return NOT_FOUND,
@@ -149,7 +180,7 @@ pub(super) unsafe extern "win64" fn property(
             return answer(&value.to_le_bytes(), room, out, used);
         }
         _ => {
-            crate::serial_verbose_println!("NT display: device property {} is absent", kind);
+            crate::serial_println!("NT display: device property {} is absent", kind);
             return NOT_FOUND;
         }
     };
@@ -195,21 +226,26 @@ pub(super) extern "win64" fn lowest(object: u64) -> u64 {
 
 /// A request to one of these devices, or `None` for another object. `stack` is
 /// the stack location with the parameters.
-pub(super) unsafe fn request(object: u64, stack: *const u8) -> Option<u32> {
+pub(super) unsafe fn request(object: u64, stack: *const u8) -> Option<(u32, u64)> {
     let entry = {
         let list = LIST.lock();
         let entry = list.iter().find(|e| e.object == object || e.top == object)?;
         &**entry as *const Entry as u64
     };
     let kind: u16 = field(stack, 0);
-    Some(match kind {
+    let status = match kind {
         // IRP_MJ_PNP with IRP_MN_QUERY_INTERFACE
         0x081b => interface(entry, field(stack, 0x08), field(stack, 0x18), field(stack, 0x10), field(stack, 0x12)),
         // IRP_MN_READ_CONFIG
         0x0f1b => {
             let (space, out): (u32, *mut u8) = (field(stack, 0x08), field(stack, 0x10));
             let (at, bytes): (u32, u32) = (field(stack, 0x18), field(stack, 0x20));
-            if space != 0 || out.is_null() { INVALID } else { get(entry, 0, out, at, bytes); OK }
+            if space != 0 || out.is_null() || at >= 256 || bytes == 0 {
+                INVALID
+            } else {
+                let read = get(entry, 0, out, at, bytes);
+                return Some((OK, u64::from(read)));
+            }
         }
         // IRP_MN_QUERY_CAPABILITIES
         0x091b => capabilities(entry, field(stack, 0x08)),
@@ -218,13 +254,32 @@ pub(super) unsafe fn request(object: u64, stack: *const u8) -> Option<u32> {
             crate::serial_println!("NT display: request {:#x} to a PCI device is not supported", kind);
             UNSUPPORTED
         }
-    })
+    };
+    Some((status, 0))
 }
-/// Requests with a number. Those with 0x32 are for ACPI, which anyOS does not
-/// connect with the card. It counts as a card that the firmware does not name.
-pub(super) fn control(code: u32) -> u32 {
+/// Unlike a direct call, a forwarded IRP must name a bus device. Firmware
+/// dispatch alone would treat unknown targets as the driver's own card.
+pub(super) fn known_target(object: u64) -> bool {
+    LIST.lock().iter().any(|e| e.object == object || e.top == object)
+}
+/// Requests with a number. Those for ACPI go to `firmware`.
+fn control(code: u32) -> u32 {
     crate::serial_println!("NT display: request {:#x} to a device is not supported", code);
-    if code >> 16 == 0x32 { NO_REQUEST } else { UNSUPPORTED }
+    UNSUPPORTED
+}
+/// A request for a method of the firmware: its status and the bytes of the result.
+/// Only for the driver's own card, others are as if the firmware did not name them.
+pub(super) unsafe fn firmware(object: u64, irp: *mut u8, stack: *const u8) -> Option<(u32, u64)> {
+    // IRP_MJ_DEVICE_CONTROL
+    if field::<u8>(stack, 0) != 0x0e || field::<u32>(stack, 0x18) >> 16 != 0x32 {
+        return None;
+    }
+    let (_, p) = behind(object);
+    if place(&p) != place(&wdf::host().device) {
+        return Some((NO_REQUEST, 0));
+    }
+    // `build` leaves this byte empty.
+    Some(super::acpi::request(&p, irp, stack, field::<u8>(irp, 0x47) == 0))
 }
 /// DEVICE_CAPABILITIES: on while the system runs, off in every other state.
 unsafe fn capabilities(entry: u64, out: *mut u8) -> u32 {

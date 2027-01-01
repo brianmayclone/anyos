@@ -8,10 +8,12 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::i18n::{t as tr, tf};
-use libgpu::adapters::{get, stats, AdapterInfo, Stats, DISPLAY, HAS_3D, RENDER, UNKNOWN};
+use libgpu::adapters::{get, stats, AdapterInfo, Stats, DISPLAY, HAS_3D, MAKER, RENDER, UNKNOWN};
 
 struct Device {
     id: AdapterInfo,
+    /// Full name and driver version of a card with the driver of its maker
+    maker: Option<libdevices::at_work::AtWork>,
     last: Stats,
     commands: MetricHistory,
     transfers: MetricHistory,
@@ -83,6 +85,7 @@ impl Graphics {
             if self.devices.len() == count {
                 self.devices.push(Device {
                     id,
+                    maker: None,
                     last: Stats::default(),
                     commands: MetricHistory::new(),
                     transfers: MetricHistory::new(),
@@ -107,6 +110,13 @@ impl Graphics {
                 ms,
             );
             device.last = now;
+            // The notes change only when the driver starts.
+            if id.flags & MAKER == 0 {
+                device.maker = None;
+            } else if device.maker.is_none() {
+                let place = [(id.bdf >> 8) as u8, (id.bdf >> 3 & 31) as u8, (id.bdf & 7) as u8];
+                device.maker = libdevices::at_work::at(place);
+            }
             device.id = id;
             if selected == Some(id.bdf) {
                 self.selected = count;
@@ -130,7 +140,7 @@ impl Graphics {
     pub fn history(&self) -> &MetricHistory {
         self.devices
             .get(self.selected)
-            .map_or(&self.empty, |d| &d.transfers)
+            .map_or(&self.empty, |d| if d.maker.is_some() { &d.commands } else { &d.transfers })
     }
 
     pub fn click(&mut self, width: i32, x: i32, y: i32) -> bool {
@@ -161,8 +171,9 @@ impl Graphics {
         };
         let id = device.id;
         let stats = device.last;
-        let role = match (id.flags & DISPLAY != 0, id.flags & RENDER != 0) {
-            (true, true) if id.flags & HAS_3D != 0 => tr("Display + render"),
+        let maker = device.maker.as_ref();
+        let role = match (id.flags & DISPLAY != 0, id.flags & (RENDER | MAKER) != 0) {
+            (true, true) if id.flags & (HAS_3D | MAKER) != 0 => tr("Display + render"),
             (true, true) => tr("Display"),
             (true, false) => tr("Display"),
             (false, true) => tr("Render"),
@@ -203,7 +214,7 @@ impl Graphics {
         }
         let line = format!(
             "{}   ·   {:04X}:{:04X}   ·   {:02X}:{:02X}.{}",
-            label(&id.driver),
+            maker.map_or_else(|| label(&id.driver), |m| m.name.as_str()),
             id.vendor,
             id.device,
             id.bdf >> 8,
@@ -296,7 +307,10 @@ impl Graphics {
             ("VRAM used", memory(stats.vram_used)),
             ("VRAM total", memory(stats.vram_total)),
             ("Shared buffers", memory(stats.shared_buffers)),
-            ("Driver build", label(&stats.version).into()),
+            ("Driver build", match maker {
+                Some(m) if !m.version.is_empty() => m.version.clone(),
+                _ => label(&stats.version).into(),
+            }),
         ];
         let r = Rect::new(b.x, top, b.w, (b.y + b.h - top).min(255));
         s.card(r);
@@ -305,7 +319,7 @@ impl Graphics {
             let x = r.x + 14 + (i % 2) as i32 * (width + 12);
             let y = top + 8 + (i / 2) as i32 * step;
             if step >= 40 {
-                s.text(x, y + 1, width - 28, 12, tc.text_secondary, key);
+                s.text(x, y + 1, width - 28, 12, tc.text_secondary, tr(key));
                 s.title(x, y + 19, width - 28, 14, tc.text, value);
             } else {
                 s.text(
@@ -314,7 +328,7 @@ impl Graphics {
                     width - 28,
                     11,
                     tc.text_secondary,
-                    key,
+                    tr(key),
                 );
                 s.right(x, y + (step - 16) / 2, width - 28, 11, tc.text, value);
             }
