@@ -80,3 +80,12 @@ fn seeds_the_stack_cookie_of_vendor_drivers() {
         }
     }
 }
+#[test]
+fn tells_wifi_drivers_from_before_wdi() {
+    let (old, new) = (&b"x\0NdisMRegisterMiniportDriver\0"[..], &b"\0NdisMRegisterWdiMiniportDriver\0"[..]);
+    assert!(image::before_wdi(old));
+    assert!(!image::before_wdi(new));
+    // One that has both speaks WDI where the system does.
+    assert!(!image::before_wdi(&[old, new].concat()));
+    assert!(!image::before_wdi(b"\0NetAdapterCreate\0"));
+}

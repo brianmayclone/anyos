@@ -191,7 +191,7 @@ fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str) -> Result<Option<Pa
             continue;
         }
         let found = windows::search(to, device.hw, &device.board).into_iter().find_map(|c| match c {
-            Candidate::Windows(p) if p.trust == Trust::Signed && (device.graphics() || !p.display()) => Some(p),
+            Candidate::Windows(p) if p.trust == Trust::Signed && !p.outdated() && (device.graphics() || !p.display()) => Some(p),
             _ => None,
         });
         let newer = |p: &Package| above.is_none_or(|old| catalog::numbers(p.version()) > Some(old));

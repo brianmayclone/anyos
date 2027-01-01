@@ -1,6 +1,6 @@
 //! Windows driver packages from the Microsoft Update Catalog. Search, archive,
 //! INF and signature are handled by the same code as in anyOS itself.
-use crate::{chips::Chip, Net};
+use crate::{chips::{Chip, Class}, Net};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
@@ -73,7 +73,8 @@ pub fn pick(all: &BTreeMap<String, Vec<u8>>, chip: &Chip) -> Option<Package> {
                 let Some(setup) = parsed.find(&hw).and_then(|fit| parsed.setup(&fit)) else { continue };
                 // A driver of a kind that the kernel can run, with all its files
                 // Graphics packages never start by themselves.
-                let runs = !setup.display && locate(&setup.image).is_some_and(|(_, b)| image::model(b).is_some());
+                let image = locate(&setup.image).filter(|(_, b)| !setup.display && image::model(b).is_some());
+                let runs = image.is_some_and(|(_, b)| chip.class != Class::Wifi || !image::before_wdi(b));
                 if runs && setup.needed().all(|n| locate(n).is_some()) {
                     known += 1;
                     names.extend(setup.needed().cloned());

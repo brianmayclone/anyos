@@ -1807,7 +1807,7 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-win-broadcom"></a>
 ### Broadcom Wi-Fi drivers
 
-No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker.
+Where Microsoft lists several packages for a card, anyOS takes one that speaks WDI. Checked with the packages only, not with a card. No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker.
 
 - **Models** `bcmwl63a.sys`
 - **Device IDs** `14E4:43A0`, `14E4:43B1`

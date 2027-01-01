@@ -45,6 +45,8 @@ pub struct Package {
     pub(crate) provider: String,
     pub(crate) date: String,
     pub(crate) version: String,
+    /// A Wi-Fi driver of a kind that Windows gave up, see `outdated`
+    old: bool,
 }
 /// The signature list that the INF names, read once
 struct SignatureList {
@@ -228,8 +230,10 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
             .collect();
         let Some(driver) = locate(&package, &setup.image) else { continue };
         // A driver of a kind that the kernel can run
-        if !setup.display && load(driver, FILE_LIMIT).and_then(|f| image::model(&f)).is_none() {
-            continue;
+        let mut old = false;
+        if !setup.display {
+            let Some(file) = load(driver, FILE_LIMIT).filter(|f| image::model(f).is_some()) else { continue };
+            old = matches!(hw, Hardware::Pci { class: [2, 0x80, _], .. }) && image::before_wdi(&file);
         }
         let (date, version) = inf.version();
         let list = SignatureList::read(&package, &inf.catalog());
@@ -245,10 +249,11 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
             date,
             version,
             text: bytes,
+            old,
         });
     }
-    // Signed ones first, then the closest match, then the newest
-    windows.sort_by(|a, b| (a.trust as u8, &a.fit).cmp(&(b.trust as u8, &b.fit)).then(date::number(&b.date).cmp(&date::number(&a.date))));
+    // Signed ones first, then those that run, then the closest match, then the newest
+    windows.sort_by(|a, b| (a.trust as u8, a.old, &a.fit).cmp(&(b.trust as u8, b.old, &b.fit)).then(date::number(&b.date).cmp(&date::number(&a.date))));
     let native = native.into_iter().map(Candidate::Native);
     native.chain(windows.into_iter().map(Candidate::Windows)).collect()
 }
@@ -397,6 +402,11 @@ impl Package {
     /// A graphics package. `display::activate` starts it.
     pub fn display(&self) -> bool {
         self.setup.display
+    }
+    /// A Wi-Fi driver that does not speak WDI. Makers such as Broadcom have
+    /// both kinds for the same card, and the newest may be the older kind.
+    pub fn outdated(&self) -> bool {
+        self.old
     }
     /// The folder of the INF file
     pub fn folder(&self) -> &str {
