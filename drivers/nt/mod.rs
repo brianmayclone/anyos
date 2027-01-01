@@ -32,6 +32,7 @@ mod memory;
 pub(crate) use wddm::messages::test_switches;
 #[cfg(feature = "kunit")]
 pub(crate) use memory::{test_blocks, test_copies, test_ranges};
+mod native;
 mod ndis;
 mod objects;
 mod parameters;

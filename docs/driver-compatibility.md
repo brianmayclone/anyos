@@ -2304,7 +2304,7 @@ Wireless client. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-win-qualcomm"></a>
 ### Qualcomm Wi-Fi drivers
 
-The notice file in the package refers to an agreement with Qualcomm and grants no license itself. Must not be shipped without permission.
+The Atheros AR9485 driver is of the kind before WDI, which anyOS can load through its native 802.11 layer. Checked with a simulated driver only, not with a card. The notice file in the package refers to an agreement with Qualcomm and grants no license itself. Must not be shipped without permission.
 
 - **Models** `athw10x.sys`, `Qcamain10x64.sys`, `qcwlan64.sys`
 - **Device IDs** `168C:0032`, `168C:003E`, `17CB:1103`, `17CB:1107`

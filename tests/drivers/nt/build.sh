@@ -15,6 +15,11 @@ printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nKeBugCheckEx\n' > "$out/kernel.def"
 for name in ndis kernel; do llvm-dlltool -m i386:x86-64 -d "$out/$name.def" -l "$out/$name.lib"; done
 clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-stack-protector -mno-stack-arg-probe -w -c "$here/wdisim.c" -o "$out/wdisim.obj"
 lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/wdisim.sys" "$out/wdisim.obj" "$out/ndis.lib" "$out/kernel.lib"
+# A Wi-Fi driver from before WDI, without hardware
+printf 'LIBRARY ndis.sys\nEXPORTS\nNdisMRegisterMiniportDriver\nNdisMSetMiniportAttributes\nNdisMOidRequestComplete\nNdisMIndicateStatusEx\nNdisMIndicateReceiveNetBufferLists\nNdisMSendNetBufferListsComplete\nNdisAllocateMemoryWithTagPriority\nNdisFreeMemory\n' > "$out/native.def"
+llvm-dlltool -m i386:x86-64 -d "$out/native.def" -l "$out/native.lib"
+clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe -w -c "$here/nativesim.c" -o "$out/nativesim.obj"
+lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/nativesim.sys" "$out/nativesim.obj" "$out/native.lib" "$out/kernel.lib"
 # A display driver with 3D, whose card exists only in memory
 printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nIoGetDeviceObjectPointer\nIoBuildDeviceIoControlRequest\nIofCallDriver\nMmAllocateContiguousMemory\nMmGetPhysicalAddress\nPsCreateSystemThread\nKeStallExecutionProcessor\nIoAllocateWorkItem\nIoQueueWorkItem\nIoFreeWorkItem\nKeQueryPerformanceCounter\nProbeForRead\nProbeForWrite\nKeDelayExecutionThread\nExAllocateTimer\nExSetTimer\nMmFreeContiguousMemory\nExAcquireResourceExclusiveLite\n__C_specific_handler\n' > "$out/gpu.def"
 llvm-dlltool -m i386:x86-64 -d "$out/gpu.def" -l "$out/gpu.lib"

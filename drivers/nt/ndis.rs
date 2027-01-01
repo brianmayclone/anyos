@@ -240,12 +240,15 @@ unsafe extern "win64" fn set_attributes(handle: u64, data: *const u8) -> u32 {
         0xa4 => s.add_context = field(data, 8),
         0x9e => s.adapter = field(data, 8),
         0x9f => {
-            if field::<u32>(data, 8) != 0 {
-                return UNSUPPORTED; // not Ethernet
-            }
             s.mac = field(data, 0x7e);
+            match field::<u32>(data, 8) {
+                0 => {}
+                16 => super::native::found(s.mac),
+                _ => return UNSUPPORTED, // neither Ethernet nor Wi-Fi
+            }
             link(Nic::of(handle), field(data, 0x38));
         }
+        0xa1 => super::native::describe(data),
         // Offloads and other capabilities stay unused.
         _ => {}
     }
@@ -263,6 +266,10 @@ unsafe extern "win64" fn status(handle: u64, data: *const u8) {
         (field(data, 0x14), field(data, 0x30), field(data, 0x38));
     if code == 0x4001_0017 && bytes >= 8 && !buffer.is_null() {
         link(Nic::of(handle), field(buffer, 4));
+    }
+    if code >> 16 == 0x4003 {
+        let data = if buffer.is_null() { &[][..] } else { core::slice::from_raw_parts(buffer, bytes as usize) };
+        super::native::reported(code, data);
     }
     // Reports of WDI drivers carry the number of the message.
     if code >> 16 == 0x4005 && !buffer.is_null() {
@@ -642,6 +649,8 @@ unsafe extern "win64" fn allocate_list(
 // ---- data path ------------------------------------------------------------------------
 unsafe extern "win64" fn received(h: u64, list: u64, _port: u32, _count: u32, flags: u32) {
     let nic = Nic::of(h);
+    let wifi = super::wdf::host().state().native.present();
+    let longest = if wifi { 8192 } else { 1518 };
     let mut p = list as *const u8;
     while !p.is_null() {
         let mut buffer: *const u8 = field(p, 0x08);
@@ -650,7 +659,7 @@ unsafe extern "win64" fn received(h: u64, list: u64, _port: u32, _count: u32, fl
             let mut mdl: *const u8 = field(buffer, 0x08);
             let mut offset = field::<u32>(buffer, 0x10) as usize;
             // Frames the stack cannot take are counted and left out.
-            if (14..=1518).contains(&length) {
+            if (14..=longest).contains(&length) {
                 let mut frame = Vec::with_capacity(length);
                 while !mdl.is_null() && frame.len() < length {
                     let count = field::<u32>(mdl, 0x28) as usize;
@@ -659,6 +668,13 @@ unsafe extern "win64" fn received(h: u64, list: u64, _port: u32, _count: u32, fl
                     frame.extend_from_slice(core::slice::from_raw_parts(from, n));
                     offset = 0;
                     mdl = field(mdl, 0);
+                }
+                if wifi {
+                    if frame.len() == length {
+                        super::native::received(&frame);
+                    }
+                    buffer = field(buffer, 0);
+                    continue;
                 }
                 let mut q = nic.rx.lock();
                 if frame.len() == length && q.len() < 2 * QUEUE {
@@ -681,25 +697,30 @@ unsafe extern "win64" fn received(h: u64, list: u64, _port: u32, _count: u32, fl
 }
 unsafe extern "win64" fn sent(h: u64, list: u64, _flags: u32) {
     let packets = &mut Nic::of(h).state().packets;
+    let wifi = &mut super::wdf::host().state().native;
     let mut p = list;
     while p != 0 {
         let next = field(p as *const u8, 0);
         packets.push(p as usize);
+        wifi.sent = wifi.sent.saturating_sub(1);
         p = next;
     }
 }
 /// Packets are one page each: descriptions in the first half, data after it.
 unsafe fn send(nic: &'static Nic) -> bool {
     let s = nic.state();
+    let host = super::wdf::host();
+    let wifi = host.state().native.present();
     let (mut first, mut last) = (0u64, core::ptr::null_mut::<u8>());
     while let Some(packet) = s.packets.pop() {
-        let Some(data) = nic.tx.lock().pop_front() else {
+        let next = if wifi { host.radio.next(true) } else { nic.tx.lock().pop_front().map(|d| (d, false)) };
+        let Some((data, handshake)) = next else {
             s.packets.push(packet);
             break;
         };
         let p = packet as *mut u8;
         p.write_bytes(0, 0x800);
-        let bytes = data.len().max(60);
+        let bytes = data.len().max(if wifi { 0 } else { 60 });
         p.add(0x800).write_bytes(0, 60);
         p.add(0x800).copy_from_nonoverlapping(data.as_ptr(), data.len());
         let mdl = p.add(0x400);
@@ -707,6 +728,9 @@ unsafe fn send(nic: &'static Nic) -> bool {
         wire(p, 0, mdl, 0, bytes as u64);
         // The sender. Drivers take packets with their own handle for theirs.
         set(p, 0x78, nic.handle() + 8);
+        if wifi {
+            super::native::attach(p, handshake);
+        }
         if last.is_null() {
             first = p as u64;
         } else {
@@ -1417,6 +1441,21 @@ pub(super) fn prepare(
 }
 
 /// Set or query one value of the adapter.
+/// Hand a request to the driver and wait for its end.
+pub(super) unsafe fn submit(p: *mut u8) -> u32 {
+    let Some(nic) = own() else { return FAILURE };
+    let s = nic.state();
+    let Some(run) = routine::<Call2>(s.driver[8]) else { return UNSUPPORTED };
+    s.answer = None;
+    let status = run(s.adapter, p as u64);
+    if status != PENDING {
+        return status;
+    }
+    if !context::wait(Some(10_000), || nic.state().answer.is_some()) {
+        return PENDING;
+    }
+    nic.state().answer.take().unwrap_or(FAILURE)
+}
 unsafe fn request(nic: &'static Nic, id: u32, data: &mut [u8], write: bool) -> Result<(), u32> {
     let s = nic.state();
     let run: Call2 = routine(s.driver[8]).ok_or(UNSUPPORTED)?;
@@ -1452,7 +1491,7 @@ pub(super) fn control(nic: &'static Nic) -> String {
         Ok(()) => {
             let mut rounds = 0u32;
             let host = super::wdf::host();
-            while host.state().wdi.present() && !nic.domain.dead() {
+            while (host.state().wdi.present() || host.state().native.present()) && !nic.domain.dead() {
                 unsafe { super::wdi::control(host) };
                 context::outside(|| context::pause(5));
             }
@@ -1680,6 +1719,14 @@ unsafe fn start(nic: &'static Nic) -> Result<(), String> {
             nic.domain.stop();
             return Err(alloc::format!("adapter did not start ({:#x})", status));
         }
+    }
+    if host.state().native.present() {
+        let result = super::native::start(host);
+        nic.running.store(result.is_ok(), Ordering::Release);
+        if result.is_err() {
+            nic.domain.stop();
+        }
+        return result;
     }
     // Own address, all multicast, broadcast
     let mut filter = 0x0du32.to_le_bytes();
