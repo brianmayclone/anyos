@@ -289,7 +289,7 @@ impl Draw<'_> {
         self.centered(Font::Title, name, [0.16, 0.10, 0.05, 1.0], title);
         let free = r - 100.0 * k - (name.x + name.w);
         if free > 110.0 * k {
-            self.p.piece(Part::Tube, [name.x + name.w + free / 2.0, a.y + 31.0 * k], 1.0);
+            self.p.vessel([name.x + name.w + free / 2.0, a.y + 31.0 * k], 100.0 * k, self.s.clock);
         }
         self.p.gauge([r - 74.0 * k, a.y + 31.0 * k], 20.0 * k, 0.45 + 0.05 * sin(self.s.clock * 2.1), false);
         if foot > 20.0 {

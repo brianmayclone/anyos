@@ -509,7 +509,8 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
 Oberflächen, Himmel und Rauch werden beim Start berechnet (`view/skin.rs`), es gibt keine Bilddateien.
 Schatten fallen auf alles, was fest steht; Fahrzeuge und Personen werfen nur einen weichen Fleck.
 Klares Glas wird nach allem anderen gezeichnet, das fernste zuerst (`view/tanks.rs`). Die Tafeln und
-Fenster sind Schilder aus Messing mit Zeigern, Röhren und Zahnrädern (`view/dress.rs`). Vorlagen dafür:
+Fenster sind Schilder aus Messing mit Zeigern und Zahnrädern (`view/dress.rs`). Der Glaskessel darin ist einmal
+gemalt, Sud, Blasen und Glühfäden werden in jedem Bild neu dahinter gezeichnet (`view/vessel.rs`). Vorlagen dafür:
 `docs/images/anysky-vorlage-tank.png` und `docs/images/anysky-vorlage-menue.png`.
 
 Jedes Modell gibt es in vier Stufen (`view/models.rs`): Was kleiner als ein Bildpunkt ist, fällt weg, was
