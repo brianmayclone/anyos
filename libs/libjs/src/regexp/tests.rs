@@ -78,3 +78,12 @@ fn character_classes_need_a_closing_bracket_at_each_level() {
     assert!(Regex::new("[[a]", "v").is_err());
     assert_eq!(find("[[a]]", "v", "a"), "a");
 }
+
+#[test]
+fn groups_must_balance_without_a_wrapper() {
+    for pattern in ["a)|(?:b", "(abc", "(?:abc", "(?=abc", "abc)"] {
+        assert!(Regex::new(pattern, "v").is_err(), "{pattern}");
+    }
+    assert!(Regex::new("^(?:a)|(?:b)$", "v").is_ok());
+    assert!(Regex::new(r"[(]\)", "v").is_ok());
+}
