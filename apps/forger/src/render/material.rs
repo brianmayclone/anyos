@@ -53,7 +53,7 @@ const DEPTH: [&str; 2] = ["    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, 
     vec2 pickX = stepX * wide3;
     vec2 pickY = stepY * wide3;
     vec3 pick = bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x);
-    float relieved = vTexCoord.x >= 0.0 || grown || brought ? clamp(1.25 - vSurface.z * 0.07, 0.0, 1.0) : 0.0;
+    float relieved = vTexCoord.x >= 0.0 || grown || brought ? clamp(1.3 - vSurface.z * 0.085, 0.0, 1.0) : 0.0;
     // Grass has blades of its own, and grown land turns from one side of a tile to another.
     float firm = abs(pick.z - 3.0) < 0.5 ? 0.0 : grown ? 0.6 : 1.0;
     relieved *= firm;
@@ -62,21 +62,22 @@ const DEPTH: [&str; 2] = ["    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, 
         vec3 look = normalize(vWorld - uEye);
         float steep = max(-dot(look, n), 0.24);
         vec2 slide = vec2(dot(look, rightward), dot(look, downward)) / steep * DEPTH * size * relieved;
+        // Few wide steps until the ray is below the surface, then halves.
+        float fine = clamp(0.5 * log2(max(max(dot(pickX, pickX), dot(pickY, pickY)) * 262144.0, 1.0)), 0.0, 9.0);
+        float low = 0.0;
         float level = 0.0;
-        float high = textureGrad(uStuff, pick, pickX, pickY).r;
-        float before = high;
-        vec2 gone = vec2(0.0);
-        for (int i = 0; i < 26; i++) {
+        float high = textureLod(uStuff, pick, fine).r;
+        for (int i = 0; i < 8; i++) {
             if (1.0 - level <= high) break;
-            before = high;
-            level += 0.0384615;
-            gone = slide * level;
-            high = textureGrad(uStuff, vec3(pick.xy + gone, pick.z), pickX, pickY).r;
+            low = level;
+            level += 0.125;
+            high = textureLod(uStuff, vec3(pick.xy + slide * level, pick.z), fine).r;
         }
-        // Between the last two steps the ray met the surface.
-        float over = high - (1.0 - level);
-        float under = (1.0 - level + 0.0384615) - before;
-        gone -= slide * 0.0384615 * clamp(over / max(over + under, 0.0001), 0.0, 1.0) * (level > 0.0 ? 1.0 : 0.0);
+        for (int i = 0; i < 4 && level > 0.0; i++) {
+            float half = (low + level) * 0.5;
+            if (1.0 - half <= textureLod(uStuff, vec3(pick.xy + slide * half, pick.z), fine).r) level = half; else low = half;
+        }
+        vec2 gone = slide * level;
         uv += gone;
         beside += gone;
         ledge += gone;
@@ -86,12 +87,12 @@ const DEPTH: [&str; 2] = ["    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, 
         float climb = dot(uSunDir, n);
         if (climb > 0.05) {
             vec2 rise = vec2(dot(uSunDir, rightward), dot(uSunDir, downward)) / max(climb, 0.2) * DEPTH * size * relieved;
-            float from = textureGrad(uStuff, pick, pickX, pickY).r;
+            float from = textureLod(uStuff, pick, fine).r;
             float left = 1.0 - from;
-            for (int i = 1; i < 9; i++) {
-                float k = float(i) * 0.125 * left;
-                float stands = textureGrad(uStuff, vec3(pick.xy + rise * k, pick.z), pickX, pickY).r - from - k;
-                shaded = max(shaded, stands * 7.0 * (1.1 - float(i) * 0.1));
+            for (int i = 1; i < 6; i++) {
+                float k = float(i) * 0.19 * left;
+                float stands = textureLod(uStuff, vec3(pick.xy + rise * k, pick.z), fine).r - from - k;
+                shaded = max(shaded, stands * 7.0 * (1.1 - float(i) * 0.16));
             }
             shaded = clamp(shaded, 0.0, 0.9) * relieved * firm;
         }
@@ -99,10 +100,11 @@ const DEPTH: [&str; 2] = ["    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, 
     vec4 stuff = textureGrad(uStuff, pick, pickX, pickY);
     vec4 tex = mix(textureGrad(uTexture, vec3(uv, layers.x), stepX * large.x, stepY * large.x)"];
 
+/// The steps are known, so a material that has no share here costs nothing.
 const COLOURS: [[&str; 2]; 4] = [
-    ["texture2DArray(uTexture, vec3(beside, layers.y), uFine)", "textureGrad(uTexture, vec3(beside, layers.y), stepX * large.y, stepY * large.y)"],
-    ["texture2DArray(uTexture, vec3(ledge, 1.0), uFine)", "textureGrad(uTexture, vec3(ledge, 1.0), stepX * 0.29, stepY * 0.29)"],
-    ["texture2DArray(uTexture, vec3(grit, 31.0), uFine)", "textureGrad(uTexture, vec3(grit, 31.0), stepX, stepY)"],
+    ["texture2DArray(uTexture, vec3(beside, layers.y), uFine)", "(share > 0.002 ? textureGrad(uTexture, vec3(beside, layers.y), stepX * large.y, stepY * large.y) : vec4(0.0))"],
+    ["texture2DArray(uTexture, vec3(ledge, 1.0), uFine)", "(bare > 0.002 && sandy < 0.998 ? textureGrad(uTexture, vec3(ledge, 1.0), stepX * 0.29, stepY * 0.29) : vec4(0.5))"],
+    ["texture2DArray(uTexture, vec3(grit, 31.0), uFine)", "(bare > 0.002 && sandy > 0.002 ? textureGrad(uTexture, vec3(grit, 31.0), stepX, stepY) : vec4(0.5))"],
     ["texture2DArray(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x), uFine)", "textureGrad(uNormalMap, pick, pickX, pickY)"],
 ];
 

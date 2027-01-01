@@ -27,7 +27,9 @@ impl Renderer {
         if post.is_some() {
             let [vs, fs] = if layered { gpu_shaders::layered() } else { [gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN].map(String::from) };
             let fs = if cfg!(target_os = "none") { fs } else { gpu_shaders::furnished(&fs) };
-            let fs = if layered && !cfg!(target_os = "none") { super::material::rich(&fs).unwrap_or(fs) } else { fs };
+            // Without a real card the many looks into the relief take too long.
+            let strong = layered && !cfg!(target_os = "none") && !gl::has_extension("FORGER_drawn_by_processor");
+            let fs = if strong { super::material::rich(&fs).unwrap_or(fs) } else { fs };
             if traced::available() {
                 if let Some(fs) = traced::shader(&fs) {
                     block_program = compile_program(&vs, &fs);
