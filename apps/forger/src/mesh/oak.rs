@@ -201,7 +201,7 @@ fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [
                 foliage::wood(out, fork, root, 0.031, 0.);
                 let along = scale(outward, 0.60 * size);
                 let side = scale(normalize(cross(along, [0., 1., 0.1])), 0.20 * size);
-                foliage::fold(out, sub(root, scale(along, 0.18)), along, side, block::LEAVES, light * 0.57);
+                foliage::heart(out, sub(root, scale(along, 0.18)), along, side, block::LEAVES, light * 0.57, !bare);
                 if bloom && j == 0 {
                     foliage::bloom(out, add(root, scale(along, 0.82)), outward, twig, false);
                 }

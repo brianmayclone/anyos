@@ -132,6 +132,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a 3D card, distant woods and houses darken the land around them, and snow lasts longer in their shade. (#2303)
 - With a 3D card, the skin of your own hands has warm, natural tones instead of looking pale in the sun. (#2303)
 - Pits and low land without water nearby no longer look wet and dark. Only shores still do. (#2303)
+- With a 3D card, snow also lies on the inner twigs of trees. Before, smooth green diamonds showed there. (#2303)
 
 ## 0.7.10701 (2026-12-31)
 

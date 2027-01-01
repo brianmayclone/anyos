@@ -1000,7 +1000,7 @@ fn holes(scene: &world::World, middle: [i32; 3], seen: usize) -> Vec<([f32; 3], 
         let (first, count) = m.ranges.all(mesh::Kind::Terrain);
         let terrain = &m.vertices[first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX];
         for t in terrain.chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
-            if t[3] < 0.0 && [block::LEAVES, block::NEEDLES].iter().any(|&id| t[9] == block::translucency(id)) {
+            if t[3] < 0.0 && [block::LEAVES, block::NEEDLES].iter().any(|&id| t[9] == block::translucency(id) || t[9] == block::translucency(id) + mesh::foliage::HEART) {
                 continue;
             }
             faces.push([0, 1, 2].map(|k| [0, 1, 2].map(|j| t[k * mesh::FLOATS_PER_VERTEX + j])));
@@ -1544,7 +1544,7 @@ fn boughs_of_a_spruce_follow_its_needles() {
         let (first, count) = m.ranges.all(mesh::Kind::Terrain);
         let terrain = &m.vertices[first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX];
         let needles: Vec<_> = terrain.chunks_exact(mesh::FLOATS_PER_VERTEX)
-            .filter(|v| v[9] == block::translucency(block::NEEDLES))
+            .filter(|v| v[9] == block::translucency(block::NEEDLES) + mesh::foliage::HEART)
             .map(|v| [v[0], v[1], v[2]]).collect();
         let far = |k: usize, sign: f32| needles.iter().map(|p| (p[k] - 8.5) * sign).fold(0.0, f32::max);
         ([far(0, -1.0), far(0, 1.0), far(2, -1.0), far(2, 1.0)], needles.iter().map(|p| p[1]).fold(0.0, f32::max), needles.len() / 3)
