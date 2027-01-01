@@ -138,6 +138,22 @@ impl Writing {
         self.layout.pages.get(self.page).map_or(0, |p| p.section)
     }
 
+    /// The headings of the body with the numbers of their paragraphs.
+    pub fn headings(&self) -> Vec<(usize, Heading)> {
+        let mut found = Vec::new();
+        let document = self.editor.document();
+        for (number, block) in document.body.iter().enumerate() {
+            let Block::Paragraph(paragraph) = block else { continue };
+            let level = self.editor.shape(paragraph).outline;
+            if level < 9 && !paragraph.is_empty() {
+                let place = self.layout.caret(&Address::body(number), 0, 0);
+                let text: String = paragraph.text().chars().filter(|c| *c != libdocument::text::OBJECT).collect();
+                found.extend(place.map(|c| (number, Heading { text, level, page: c.page, y: points(c.y) })));
+            }
+        }
+        found
+    }
+
     /// Puts the caret on a page that is shown without it.
     pub fn go_to(&mut self, page: usize) {
         let Some(text) = self.layout.pages.get(page).map(|p| p.text) else { return };
@@ -232,18 +248,7 @@ impl Paged for Writing {
     }
 
     fn outline(&self) -> Vec<Heading> {
-        let mut found = Vec::new();
-        let document = self.editor.document();
-        for (number, block) in document.body.iter().enumerate() {
-            let Block::Paragraph(paragraph) = block else { continue };
-            let level = self.editor.shape(paragraph).outline;
-            if level < 9 && !paragraph.is_empty() {
-                let place = self.layout.caret(&Address::body(number), 0, 0);
-                let text: String = paragraph.text().chars().filter(|c| *c != libdocument::text::OBJECT).collect();
-                found.extend(place.map(|c| Heading { text, level, page: c.page, y: points(c.y) }));
-            }
-        }
-        found
+        self.headings().into_iter().map(|h| h.1).collect()
     }
 
     fn subject(&self) -> Subject {

@@ -17,6 +17,7 @@ mod inspector;
 mod keys;
 mod pdf;
 mod pictures;
+mod side;
 mod writing;
 
 use alloc::rc::Rc;
@@ -31,8 +32,8 @@ anyos_std::entry!(main);
 /// The name of the program, the same in every language.
 pub const NAME: &str = "anyPage";
 
-/// A window that is narrower has no room for the thumbnails.
-const FOR_THUMBS: u32 = 960;
+/// A window that is narrower has no room for the column on the left.
+const FOR_SIDE: u32 = 960;
 
 pub struct App {
     pub win: ui::Window,
@@ -44,12 +45,13 @@ pub struct App {
     facts: ui::Label,
     percent: ui::Label,
     pub view: PageView,
+    pub side: side::Side,
     pub text: writing::Writing,
     /// Shown in place of the text.
     pub pdf: Option<libpdfdesk::PdfPages>,
     pub pdf_bar: libpdfdesk::Bar,
     pub file: files::File,
-    /// The user wants to see thumbnails.
+    /// The user wants to see the column on the left.
     pub wanted: bool,
     /// What the title and the status bar are made of.
     titled: Option<(u64, bool)>,
@@ -126,7 +128,7 @@ fn main() {
     win.add(&find);
     let inspector = inspector::Inspector::new(&win);
     let view = PageView::new();
-    win.add(&view.thumbs.pane.scroll);
+    let side = side::Side::new(&win, &view.thumbs.pane.scroll);
     win.add(&view.main.scroll);
     let menu = commands::menu(&win, false);
     let context = commands::context(&win);
@@ -141,6 +143,7 @@ fn main() {
             facts,
             percent,
             view,
+            side,
             text: writing::Writing::new(libdocument::Document::new(), fonts),
             pdf: None,
             pdf_bar,
@@ -195,6 +198,7 @@ pub fn dress() {
         a.inspector.for_text(!is_pdf);
         fit();
     }
+    a.side.opened();
     a.inspector.stale = true;
     // In a text the tabulator goes to the next stop or cell, and not to the inspector.
     match is_pdf {
@@ -218,9 +222,9 @@ fn fit() {
     }
     a.bar.fit(width);
     a.inspector.fit(width);
-    let on = a.wanted && width >= FOR_THUMBS;
-    if a.view.thumbs.is_visible() != on {
-        a.view.thumbs.show(on);
+    let on = a.wanted && width >= FOR_SIDE;
+    if a.side.is_shown() != on {
+        a.side.set(on);
     }
 }
 
@@ -251,6 +255,7 @@ fn tick() {
         if core::mem::take(&mut a.inspector.stale) || news.found {
             pdf::show_state();
         }
+        a.side.follow_pages();
     } else if core::mem::take(&mut a.inspector.stale) {
         a.inspector.show();
         commands::show_state();
@@ -281,8 +286,10 @@ fn status() {
     if a.rests.0 != version {
         a.rests = (version, time);
     }
+    let rests = time.wrapping_sub(a.rests.1) > 300;
+    a.side.refresh(rests);
     let count = |text: String| text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
-    if a.words.is_none_or(|w| w.0 != version && time.wrapping_sub(a.rests.1) > 300) {
+    if a.words.is_none_or(|w| w.0 != version && rests) {
         a.words = Some((version, count(editor.all_text())));
         a.counted = None;
     }

@@ -3,7 +3,7 @@
 //! The panels on the right. They show what is selected and change it.
 
 mod document;
-mod parts;
+pub mod parts;
 mod picture;
 mod table;
 mod text;

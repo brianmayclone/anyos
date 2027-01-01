@@ -74,7 +74,7 @@ fn text_menu() -> MenuBarBuilder {
             (OUTDENT, "Decrease indent", ""), LINE, (PLAIN, "Clear formatting", "")]),
         ("Tables", &[(ROW_ABOVE, "Insert Row Above", ""), (ROW_BELOW, "Insert Row Below", ""), (COLUMN_LEFT, "Insert Column Left", ""),
             (COLUMN_RIGHT, "Insert Column Right", ""), LINE, (DELETE_ROW, "Delete Row", ""), (DELETE_COLUMN, "Delete Column", ""), (DELETE_TABLE, "Delete Table", "")]),
-        ("View", &[(THUMBS, "Show or Hide Pages", ""), (INSPECTOR, "Show or Hide Inspector", ""), LINE, (ZOOM_IN, "Zoom In", "Ctrl++"),
+        ("View", &[(THUMBS, "Show or Hide Sidebar", ""), (INSPECTOR, "Show or Hide Inspector", ""), LINE, (ZOOM_IN, "Zoom In", "Ctrl++"),
             (ZOOM_OUT, "Zoom Out", "Ctrl+-"), (FULL_SIZE, "Actual Size", "Ctrl+0"), (FIT_WIDTH, "Fit Width", ""), (FIT_PAGE, "Fit Page", "")]),
     ];
     let mut builder = MenuBarBuilder::new();
@@ -151,9 +151,9 @@ pub fn run(id: u32) {
         COPY => return copy(),
         INSPECTOR => return a.inspector.toggle(),
         THUMBS => {
-            let on = !a.view.thumbs.is_visible();
+            let on = !a.side.is_shown();
             a.wanted = on;
-            return a.view.thumbs.show(on);
+            return a.side.set(on);
         }
         ZOOM_IN => return zoom(true),
         ZOOM_OUT => return zoom(false),

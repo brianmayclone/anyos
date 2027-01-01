@@ -39,7 +39,7 @@ impl Bar {
             used += 32 + GAP;
             button
         };
-        tool("layout-sidebar", "Pages", c::THUMBS);
+        tool("layout-sidebar", "Pages and headings", c::THUMBS);
         let undo = tool("arrow-back-up", "Undo", c::UNDO);
         let redo = tool("arrow-forward-up", "Redo", c::REDO);
         let names: Vec<String> = STEPS.iter().map(|p| alloc::format!("{p} %")).chain([String::from(t("Fit Width")), String::from(t("Fit Page"))]).collect();
