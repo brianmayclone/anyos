@@ -1128,11 +1128,15 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   also receives the key, request address and byte count of each successful
   Win64 overlapped transfer. The binding follows the open file description
   across duplicates and expires on final close.
-- Win64 `ReadDirectoryChangesW` supports overlapped completion-port requests.
+- `ReadDirectoryChangesW` supports requests that end at a completion port, with
+  an event or with a routine, and calls that block. Changes between two
+  requests on one handle belong to the second.
   Access times and changed permissions can be asked for along with other changes
   but are never reported.
-  `GetQueuedCompletionStatus` checks pending directory snapshots every
-  100 ms while waiting, including subdirectories on request. Closing the
+  Pending directory snapshots are checked every 100 ms, less often if a look
+  takes longer than 10 ms, including subdirectories on request.
+  `GetQueuedCompletionStatus` does so while waiting, and one thread for
+  requests without a port. Closing the
   directory cancels its pending requests. Each process can have 32 watches,
   with at most 4,096 entries and 24 levels per watch. Changes between
   snapshots can be missed. Renames appear as removal and creation. Waiting
