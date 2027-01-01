@@ -740,6 +740,23 @@ fn folder() -> Option<String> {
     let found = running.iter().find(|r| r.domain.is_some_and(|d| core::ptr::eq(d, own)));
     found.map(|r| r.folder.clone())
 }
+/// Take an I2C controller from a driver that does not get it to work, so that
+/// the built-in driver can have it. False if the driver still runs code.
+pub(crate) fn give_up(at: Place) -> bool {
+    let found = RUNNING.lock().iter().find(|r| place(&r.device) == at).map(|r| (r.device.clone(), r.domain));
+    let Some((device, domain)) = found else { return true };
+    let Some(domain) = domain else { return false };
+    if !context::end(domain) {
+        crate::serial_println!("NT driver: a thread of the driver does not end, its device stays off");
+        report(&device, "stopped, a part of it still runs".into());
+        return false;
+    }
+    release(Some(domain));
+    // Its own thread may have been first and is still at it.
+    let free = context::within(3000, || !serves(&device));
+    report(&device, "did not work, the built-in driver has the device".into());
+    free
+}
 /// Take the device of this driver thread out of service.
 fn release(own: Option<&'static context::Domain>) {
     let tid = scheduler::current_tid();

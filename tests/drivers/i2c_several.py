@@ -17,6 +17,11 @@ With --sleep the computer suspends to RAM afterwards, and both pads have to
 move the pointer again. The emulated pads keep their power meanwhile.
 With --key the key of the touchpad (Ctrl+Windows+F24) switches both off and on.
 Use --held with --recover to keep contact ID 1 down across the abort.
+With --windows a driver from Windows has each controller, 8086:02E8 and
+8086:51E8, and the disk has to hold the packages. "stall" needs Intel's: both
+pads work with them, then the controllers stop. "start" needs drivers that fail
+during the start, "dead" one that does nothing and Intel's, whose controller
+never ends a transfer. The built-in driver has to take over each time.
 It proves nothing about real hardware. See i2c_pad.py for the emulation."""
 import argparse
 import json
@@ -53,6 +58,22 @@ def idle_wakes(log):
         time.sleep(1)
     first, second, third, fourth = counts()[:4]
     return (third + fourth - first - second) / 60
+
+
+def taken_over(log, built_in, before=0):
+    """Wait until both pads work, through the built-in driver or that of Windows"""
+    begin = time.monotonic()
+    while log.read_bytes().count(b'I2C-HID touchpad initialized') < before + 2:
+        check(time.monotonic() - begin < 90, 'a touchpad without a driver')
+        time.sleep(.2)
+    text = log.read_bytes()
+    used = text.count(b'I2C-HID: using the bus of the Windows driver')
+    check(built_in or used >= 2, f'{used} controllers with a driver from Windows')
+    if built_in:
+        check(text.count(b'the built-in driver has the device') + text.count(b'NT driver') > 0,
+              'no driver from Windows was there')
+    print(f'PASS both touchpads work after {time.monotonic() - begin:.0f} s, '
+          f'{"built-in driver" if built_in else "drivers from Windows"}', flush=True)
 
 
 def corner(guest, name):
@@ -164,13 +185,15 @@ def run(args, work, stack):
     check_baseline(args.disk, fmt)
     controls = [work / f'input{i}' for i in range(2)]
     models, devices = [], []
-    ids = ("a160", "a161") if args.skylake else ("02e8", "02e8")
+    ids = ("a160", "a161") if args.skylake else ("02e8", "51e8" if args.windows else "02e8")
     for i, control in enumerate(controls):
         path = work / f'pad{i}'
         out = stack.enter_context(log.with_name(f'{log.stem}-pad{i}.log').open('w'))
         options = ['--plain'] if args.amd else []
         if args.elan and i == 1:
             options.append('--elan')
+        if args.windows == 'dead' and i == 1:
+            options.append('--stalled')
         if args.elan_own:
             options.append('--elan-own')
         model = subprocess.Popen(
@@ -248,6 +271,8 @@ def run(args, work, stack):
                 check(f'AMD FCH at {base:#x} address=0x2c'.encode() in log.read_bytes(),
                       f'missing ACPI controller at {base:#x}')
         kind = b'I2C-ELAN' if args.elan_own else b'I2C-HID'
+        if args.windows:
+            taken_over(log, args.windows != 'stall')
         found = log.read_bytes().count(kind + b' touchpad initialized')
         if args.no_psp:
             controls = controls[:1]
@@ -289,6 +314,17 @@ def run(args, work, stack):
                     check_elan(trace[observed:motion])
                     print('PASS ELAN mode and switches after AMD transfer abort', flush=True)
                 print(f'PASS touchpad {i} transfer abort and recovery', flush=True)
+        if args.windows == 'stall':
+            for control in controls:
+                order(control, 'stall', 'touch 3900 3900')
+            taken_over(log, True, found)
+            time.sleep(1)
+            order(controls[0], 'lift', *back)
+            check(corner(guest, 'taken-home') == home, 'the pointer is not back in its corner')
+            for i, control in enumerate(controls):
+                order(control, 'lift', 'finger-cycle', 'lift')
+                check(corner(guest, 'taken-away') != home, f'touchpad {i} does not move the pointer after the change')
+                order(control, *back)
         print('PASS motion and return' if args.elan_own else 'PASS palm rejection, motion and return', flush=True)
         if args.idle:
             print(f'IDLE {idle_wakes(log):.0f} wakes per second', flush=True)
@@ -323,6 +359,7 @@ if __name__ == '__main__':
     parser.add_argument('--idle', action='store_true', help='measure how often an idle guest wakes, takes two minutes')
     parser.add_argument('--key', action='store_true', help='switch both pads off and on with their key')
     parser.add_argument('--no-psp', action='store_true', help='AMDI0019 on the second bus without a PSP')
+    parser.add_argument('--windows', choices=('stall', 'start', 'dead'), help='the disk has drivers from Windows for both controllers')
     platform = parser.add_mutually_exclusive_group()
     platform.add_argument('--amd', action='store_true', help='two AMDI0010 buses with SSDT built using -D AMD')
     platform.add_argument('--skylake', action='store_true', help='A160 and A161 with SSDT built using -D SKYLAKE')
@@ -334,6 +371,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.held and not args.recover:
         parser.error('--held requires --recover')
+    if args.windows and (args.amd or args.skylake or args.elan_own or args.sleep):
+        parser.error('--windows needs the usual controllers')
     if args.no_psp and (not args.amd or args.elan):
         parser.error('--no-psp requires --amd and excludes --elan')
     if args.sleep and args.amd:

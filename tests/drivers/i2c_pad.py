@@ -12,7 +12,8 @@ follows the public DesignWare register layout and has a shared interrupt pin.
 The second function has no registers, its pin is the line of the touchpad.
 The control port takes lines such as "touch 1000 1000", "move 200 50" (in
 steps), "palm 2000 2000" (tip without confidence), "press", "release", "lift", "fail 1" (transfers without an answer) and
-"slow 100" (milliseconds for the next read). It proves nothing about real hardware.
+"slow 100" (milliseconds for the next read). After "stall" the controller ends no
+transfer until its registers are switched off and on. It proves nothing about real hardware.
 """
 import argparse
 import array
@@ -200,6 +201,7 @@ class Controller:
         self.sent, self.answer, self.input = b"", None, []
         self.source = 0
         self.hold = False
+        self.stalled = False  # until its registers are switched off once
         self.taken = self.given = 0  # bytes that the pad has taken and given
         self.log = os.environ.get("PADLOG")
 
@@ -252,6 +254,8 @@ class Controller:
             self.raw |= 0x40
 
     def push(self, value):
+        if self.stalled:
+            return
         if self.registers.get(0x04, 0) & 0x3FF != self.pad.ADDRESS:
             self.raw |= 0x240  # nobody answers: abort and stop
             self.source = 1
@@ -308,6 +312,9 @@ class Function:
         self.masked = False
 
     def config_write(self, at, data):
+        if at == 4 and not data[0] & 2 and self.controller.stalled:
+            log('controller works again')
+            self.controller.stalled = False
         for i, v in enumerate(data):
             a = at + i
             if a in (4, 5, 0x3C, 0x84, 0x85) or 0x10 <= a < 0x18:
@@ -420,6 +427,7 @@ def main():
     controls = p.add_mutually_exclusive_group()
     controls.add_argument("--control", type=int, default=18391)
     controls.add_argument("--control-socket", help="private Unix socket for model commands")
+    p.add_argument("--stalled", action="store_true", help="begin as after the order stall")
     p.add_argument("--plain", action="store_true", help="registers for a controller in ACPI")
     p.add_argument("--elan", action="store_true", help="use the 04F3:313A HID descriptor")
     p.add_argument("--elan-own", action="store_true", help="speak the protocol of ELAN instead of HID")
@@ -454,6 +462,7 @@ def main():
             elif ready in listeners:
                 if not functions:
                     controller = Controller(pad_type())
+                    controller.stalled = args.stalled
                 functions[ready.accept()[0]] = Function(args.id, controller, listeners[ready], args.plain)
                 log("line" if listeners[ready] else "controller", "attached")
             elif ready is control:
@@ -464,7 +473,10 @@ def main():
                     clients.remove(ready)
                 for line in text.splitlines():
                     log("order", line)
-                    controller.pad.order(line.split())
+                    if line == "stall":
+                        controller.stalled = True
+                    else:
+                        controller.pad.order(line.split())
             else:
                 try:
                     alive = answer(ready, functions[ready])

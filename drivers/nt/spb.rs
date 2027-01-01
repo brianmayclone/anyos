@@ -10,7 +10,7 @@ use super::{
     wdfusb::{self, Request},
     Place,
 };
-use crate::sync::spinlock::Spinlock;
+use crate::{arch::x86::pit, sync::spinlock::Spinlock};
 use alloc::{boxed::Box, collections::VecDeque, string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -298,6 +298,10 @@ fn find(place: Place) -> Option<&'static Bus> {
 pub(crate) fn ready(place: Place) -> bool {
     find(place).is_some()
 }
+/// The driver runs, but no longer ends what it is asked for.
+pub(crate) fn broken(place: Place) -> bool {
+    BUSES.lock().iter().any(|b| b.place == place && !b.host.domain.dead() && b.stuck.load(Ordering::Acquire))
+}
 /// Write `tx`, then read into `rx` after a repeated start.
 pub(crate) fn transfer(place: Place, address: u8, hz: u32, tx: &[u8], rx: &mut [u8]) -> bool {
     let Some(bus) = find(place) else { return false };
@@ -306,6 +310,7 @@ pub(crate) fn transfer(place: Place, address: u8, hz: u32, tx: &[u8], rx: &mut [
     }
     let answer: Answer = Arc::new(Spinlock::new(None));
     bus.jobs.lock().push_back(Job { address, hz, tx: tx.to_vec(), rx: rx.len(), answer: answer.clone() });
+    let since = pit::real_ms_since_boot();
     loop {
         let result = answer.lock().take();
         match result {
@@ -315,6 +320,11 @@ pub(crate) fn transfer(place: Place, address: u8, hz: u32, tx: &[u8], rx: &mut [
             }
             Some(Err(_)) => return false,
             None if bus.host.domain.dead() => return false,
+            // Its thread does not come back from the driver.
+            None if pit::real_ms_since_boot() - since > 10 * LIMIT_MS => {
+                bus.stuck.store(true, Ordering::Release);
+                return false;
+            }
             None => context::pause(1),
         }
     }

@@ -281,6 +281,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Devices
 
+- If a Windows driver for the I2C controller of a notebook does not start or stops working, the built-in driver takes over and the touchpad keeps working. Before, it was gone. Tested with emulated devices only. (#2034, #22)
 - A USB camera or microphone that answers slowly no longer holds up other devices at the same USB 3 controller while a program opens it. (#2034, #1942)
 - A USB camera or microphone is switched off at once when its program is ended, also in the middle of opening or reading. Before, the camera could stay on and was busy until you plugged it in again. (#2034)
 - Notebook touchpads on I2C no longer wake the processor 250 times a second while nobody touches them. (#1863, #3074)
