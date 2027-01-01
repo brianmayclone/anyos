@@ -186,6 +186,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
 - Without a card for 3D, torches, lamps, candles, camp fires and lava light up what is around them. Caves there are no longer almost black. (#2303)
+- Ice, gravel, sand, clay and fallen stones in caves are as rounded as the rock around them. (#2303)
 - Below the surface of a lake in a cave it is dark, and no sun plays on the rock any more. (#2303)
 - Lakes in caves have a curved shore instead of square corners. (#2303)
 - Caves have rounded, uneven walls and ceilings of rock instead of cubes. What players dig or build keeps its edges. (#2303)

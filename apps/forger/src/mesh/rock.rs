@@ -42,7 +42,7 @@ pub struct Rock {
 }
 
 fn rock(id: block::Id) -> bool {
-    matches!(id, block::STONE | block::LIMESTONE | block::FLOWSTONE | block::MOSS | block::GUANO | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE)
+    matches!(id, block::STONE | block::LIMESTONE | block::FLOWSTONE | block::MOSS | block::GUANO | block::CAVE_ICE | block::GRAVEL | block::SAND | block::CLAY | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE)
 }
 
 /// What stands or hangs in a cave. Rock around it keeps its height.
@@ -71,9 +71,13 @@ fn bend(full: u8) -> Bend {
     (scale(sum, WORN / f32::max(many, 1.0)), out)
 }
 
-/// A way along an axis within its limits. `out` is where the air is.
-fn kept(axis: usize, out: f32, way: f32) -> f32 {
-    let free = |sign: f32| if out * sign < -0.2 { MOST } else if axis == 1 && sign < 0.0 { DOWN } else { OUT };
+/// A way along an axis within its limits. `out` is where the air is. A corner
+/// of a floor may belong to a `ceiling` as well.
+fn kept(axis: usize, out: f32, way: f32, ceiling: bool) -> f32 {
+    let free = |sign: f32| {
+        let down = axis == 1 && sign < 0.0;
+        if out * sign < -0.2 && !(down && ceiling) { MOST } else if down { DOWN } else { OUT }
+    };
     way.clamp(-free(-1.0), free(1.0))
 }
 
@@ -99,16 +103,19 @@ impl Rock {
             let land = four.iter().map(|c| world.natural(c[0], c[1])).min().unwrap_or(0);
             // Walls of a railway tunnel are hewn, bricks lie on them.
             let bored = if line { four.iter().find_map(|c| world.lines.bore(c[0], c[1])).map(|b| b.y - 1..b.y + 8) } else { None };
+            // What fell down in a cave is as worn as the rest, other cobble is a wall.
+            let heap = four.map(|c| world.lines.find(c[0], c[1]).is_some());
             // Two layers of four cells, the upper one becomes the lower one.
             let layer = |y: i32| {
                 let mut of = Layer::default();
                 for (i, [x, z]) in four.iter().enumerate() {
                     let id = cells.get(*x, y, *z);
-                    of.full |= (rock(id) as u8) << (i % 2 + i / 2 * 4);
+                    let rock = rock(id) || heap[i] && id == block::COBBLESTONE;
+                    of.full |= (rock as u8) << (i % 2 + i / 2 * 4);
                     of.small |= small(id);
                     of.air |= id == block::AIR || small(id);
                     of.wet |= id == block::WATER;
-                    of.other |= !(rock(id) || small(id) || id == block::AIR || id == block::WATER);
+                    of.other |= !(rock || small(id) || id == block::AIR || id == block::WATER);
                 }
                 of
             };
@@ -127,7 +134,8 @@ impl Rock {
                 // Level floors stay, somebody walks on them.
                 if way != [0.0; 3] || out[1] < 0.9 {
                     let own = hash(x, y, z);
-                    way = core::array::from_fn(|k| kept(k, out[k], way[k] + (unit(own, k as u32 * 8) - 0.5) * 2.0 * ROUGH));
+                    let ceiling = full >> 2 & !full & 0b0011_0011 != 0;
+                    way = core::array::from_fn(|k| kept(k, out[k], way[k] + (unit(own, k as u32 * 8) - 0.5) * 2.0 * ROUGH, ceiling));
                 }
                 if low.small || upper.small || shore {
                     way[1] = 0.0;
