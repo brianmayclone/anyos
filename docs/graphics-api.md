@@ -71,6 +71,9 @@ instance of one program.
   work, because each needs kernel memory. On 2026-12-26 an instance with a
   device and no work took 23 to 29 MB in a VM with 4 processors. With 16
   processors 32 instances fit; before that change the 27th failed.
+* NVIDIA's driver takes about 2 ms to make a semaphore, and OpenGL programs make
+  two for each picture. If the first 16 took that long, a thread of the worker
+  keeps some ready and destroys the old ones.
 * If a worker crashes or hangs, only its program loses the graphics. After ten
   seconds in one job a worker is ended. So is one that leaves a control
   packet without an answer for five seconds.

@@ -72,6 +72,7 @@ count, memory, display adapter and host graphics backend with your results.
 - [Linux desktop apps](../tests/compat/linux_gui.md) cover input, windows and rendering.
 - [Voices and music of Forger](forger-stimmen.md): cast, recording and licences.
 - [Forger campaign](forger-kampagne.md): plan of the story, its decisions and the reckoned playing time (German).
+- [Windows graphics drivers](graphics-driver-testing.md): try the driver of a card in a VM.
 - [Graphics](../tests/graphics/README.md) includes [Forger](../tests/graphics/forger.md), [VirGL](../tests/graphics/virgl.md) and [compute](../tests/graphics/compute.md).
 - [x86-64 regression checks](revision-x86_64.md) cover the kernel, desktop and graphics.
 - [Browser tests](../tests/browser/README.md) cover Surf and the web engine.

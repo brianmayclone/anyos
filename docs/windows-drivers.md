@@ -577,7 +577,8 @@ with the package that the VM loads from Microsoft itself.
 Checked on the host with the unmodified packages NVIDIA 621.47 (RTX 5090),
 Intel 31.0.101.2146 (8086:9b41) and AMD 32.0.21045.1000 (1002:744c of Dell): the INFs
 match, and the signatures of INF and driver are valid. `tests/drivers/nt/needs.py` lists the kernel functions
-that a driver imports and anyOS lacks: none for `amdkmdag.sys` and `igdkmd64.sys`.
+that a driver imports and anyOS lacks, and those that only return a constant. With
+`--table` it compares all drivers in a folder of unpacked packages.
 It compares names and says nothing about behaviour.
 
 ## Limits
@@ -735,6 +736,26 @@ The Quadro P520 package 32.0.15.7357 for the ThinkPad P15s imports
 `RtlFindSetBits` and `RtlFindClearBits`. The host test covers a run
 that crosses both the hint and a word boundary. It checks that neither
 search changes the bitmap. This is an import check and a host test only.
+
+Each display driver has 64 ETW registration slots. The configured
+serial trace level belongs to that driver for its lifetime. With tracing
+off, registration supplies a handle without an enable callback. Writes
+check the handle in its own domain and skip the payload. This still uses
+the existing lookup of the current driver thread. With tracing on,
+`EtwProviderEnabled` and both write calls apply the same level limit and
+allow all keywords. Unregistering or stopping the driver invalidates the
+handles. The serial output does not preserve activity correlation or
+support provider traits. Classic WPP remains separate.
+
+The display service is permanent. With driver tracing enabled, a
+`ZwUnloadDriver` request reports the status that rejecting the request
+would give. A request for DxgKrnl would get `STATUS_INVALID_DEVICE_REQUEST`
+because the built-in service has no unload routine. The trace omits the
+service path. The current compatibility reply still returns success and
+leaves the service loaded. Both viogpudo and NVIDIA import this function.
+Compare startup and shutdown with each driver before changing the reply.
+The [ZwUnloadDriver contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwunloaddriver)
+describes the failure for drivers without an unload routine.
 
 A display driver does not import `dxgkrnl.sys`. It opens the device
 `\Device\DxgKrnl` and asks for the registration function with request 0x230043
