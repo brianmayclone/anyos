@@ -48,7 +48,7 @@ impl ExFatFs {
         let sectors = self.note_sectors(entry.first_cluster)?;
         let mut sector = [0; 512];
         self.read_sectors(sectors[6], 1, &mut sector)?;
-        if sector != header(self.volume_serial, entry.first_cluster) { return Err(FsError::IoError); }
+        if sector != header(self.volume_serial, entry.first_cluster) { return Err(FsError::NotSupported); }
         Ok(sectors[..6].try_into().unwrap())
     }
 

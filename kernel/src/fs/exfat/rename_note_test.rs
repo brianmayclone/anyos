@@ -15,6 +15,13 @@ static UNTIL: AtomicUsize = AtomicUsize::new(usize::MAX);
 static FAILING: AtomicBool = AtomicBool::new(false);
 static CUT: Spinlock<Option<Vec<u8>>> = Spinlock::new(None);
 
+static UNREADABLE: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+fn checked_read(id: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
+    let bad = UNREADABLE.load(AtomicOrdering::Relaxed);
+    !(lba as usize..lba as usize + count as usize).contains(&bad) && read(id, lba, count, out)
+}
+
 const FILES: usize = 9;
 /// From here on files are only created on the way.
 const LATER: usize = 6;
@@ -377,9 +384,39 @@ fn foreign_sectors() -> Result<bool, FsError> {
     Ok(same && fs.lookup_in_dir(dir, "b").is_ok() && fs.lookup_in_dir(root, "a").is_err())
 }
 
+/// A copied store or changed volume serial must not prevent mounting.
+/// A missing read of the same sector is still a real I/O error.
+fn foreign_header() -> Result<bool, FsError> {
+    format();
+    MEDIUM.lock().stored[24 * 512..32 * 512].fill(0x5a);
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    let dir = fs.create_dir(fs.root_cluster, "folder")?;
+    let header = fs.create_note_file()?[0] as usize + 6; // one 4 KiB cluster
+    drop(fs);
+    crate::fs::blockcache::invalidate_disk(DISK);
+    UNREADABLE.store(header, AtomicOrdering::Relaxed);
+    let unreadable = ExFatFs::new(DISK as u32, 0);
+    UNREADABLE.store(usize::MAX, AtomicOrdering::Relaxed);
+    if !matches!(unreadable, Err(FsError::IoError)) { return Ok(false); }
+    // Boot-sector volume serial, then the first cluster recorded in the header.
+    for byte in [100, header * 512 + 12] {
+        crate::fs::blockcache::invalidate_disk(DISK);
+        MEDIUM.lock().stored[byte] ^= 1;
+        let mut fs = ExFatFs::new(DISK as u32, 0)?;
+        let moved = fs.rename_entry(fs.root_cluster, "folder", fs.root_cluster, "a-much-longer-folder-name");
+        if !matches!(fs.note_file(), Err(FsError::NotSupported))
+            || !matches!(moved, Err(FsError::NotSupported))
+            || fs.lookup_in_dir(fs.root_cluster, "folder")?.0 != dir {
+            return Ok(false);
+        }
+        MEDIUM.lock().stored[byte] ^= 1;
+    }
+    Ok(true)
+}
+
 pub(crate) fn test(ctx: &mut TestContext) {
     crate::drivers::storage::blockdev::mark_removable(DISK);
-    crate::drivers::storage::register_device_io(DISK, read, cutting_write);
+    crate::drivers::storage::register_device_io(DISK, checked_read, cutting_write);
     let number = |text: Option<&str>, other: u64| text.and_then(|s| s.parse().ok()).unwrap_or(other);
     let first = number(option_env!("ANYOS_KUNIT_SEED"), 1);
     let rounds = number(option_env!("ANYOS_KUNIT_ROUNDS"), 1500);
@@ -410,6 +447,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
     crate::serial_println!("    rename repair without spare sectors: {:?}", file);
     let full = full_store();
     let foreign = foreign_sectors();
+    let header = foreign_header();
     UNTIL.store(usize::MAX, AtomicOrdering::Relaxed);
     CUT.lock().take();
     crate::drivers::storage::unregister_device_io(DISK);
@@ -421,5 +459,6 @@ pub(crate) fn test(ctx: &mut TestContext) {
     }
     ctx.expect_true(matches!(full, Ok(true)), "a full store returns the unused note cluster");
     ctx.expect_true(matches!(file, Ok(1..)), "a volume without gaps survives failed repair");
+    ctx.expect_true(matches!(header, Ok(true)), "a foreign note header allows mounting but not reuse");
     ctx.expect_true(matches!(foreign, Ok(true)), "foreign data in the unused sectors stays");
 }
