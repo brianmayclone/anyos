@@ -6,7 +6,7 @@ from axe_graphics import verify, verify_startup
 
 def log(driver=b"venus", device=b"Virtio-GPU Venus (llvmpipe)"):
     return (b"AXE Vulkan driver " + driver + b"\n"
-            b'GLES renderer "ANGLE (Mesa, Vulkan 1.3, ' + device + b')"\n'
+            b'GLES renderer "ANGLE (Mesa, Vulkan 1.3.0 (' + device + b' (0x00000000)), model-1.0)"\n'
             b'GLES PASS\nPROBE device "' + device + b'" Vulkan 1.3 type ' +
             (b"4" if driver == b"lavapipe" else b"2") + b"\n"
             b'PROBE 20 rounds, 1.00 ms each\nPROBE PASS\nAXE_WINDOW_CLOSED 0\r\n')
@@ -50,6 +50,17 @@ class AndroidGraphics(unittest.TestCase):
         for bad in (cleaned.replace(b"19.1.7", b"18.1.7", 1), cleaned.replace(b"type 2", b"type 4")):
             with self.assertRaises(RuntimeError):
                 verify(bad, local=False, spawned=2)
+
+    def test_complete_angle_device_field(self):
+        for driver, name in ((b"venus", b"Virtio-GPU Venus (llvmpipe)"), (b"lavapipe", b"llvmpipe")):
+            raw = log(driver, name)
+            local = driver == b"lavapipe"
+            for other in (b"extra " + name, name + b" extra", b"other"):
+                bad = raw.replace(name, other, 1)
+                if other == b"other":
+                    bad = bad.replace(b"model-1.0", name)
+                with self.subTest(driver=driver, other=other), self.assertRaises(RuntimeError):
+                    verify(bad, local=local, spawned=0 if local else 2)
 
     def test_local(self):
         raw = log(b"lavapipe", b"llvmpipe (LLVM 19.1.7, 256 bits)")

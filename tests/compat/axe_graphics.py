@@ -33,9 +33,12 @@ def verify(output, *, local, spawned):
     renderer = re.findall(rb'GLES renderer "([^"\r\n]+)"', output)
     device = re.findall(rb'PROBE device "([^"\r\n]+)"', output)
     check(len(renderer) == len(device) == 1, "Android: missing or repeated graphics device")
-    check(b"ANGLE" in renderer[0] and b"Vulkan" in renderer[0], "Android: GLES without ANGLE Vulkan")
-    # ANGLE removes commas inside the Vulkan name to separate renderer fields.
-    check(device[0] in renderer[0] or device[0].replace(b",", b"") in renderer[0],
+    # ANGLE removes commas in the name and appends the hexadecimal device ID.
+    # Compare only the complete device field, including nested parentheses.
+    angle = re.fullmatch(rb"ANGLE \([^,]+, Vulkan \d+\.\d+\.\d+ \(([^,]+) \(0x[0-9a-fA-F]+\)\), [^,]+\)",
+                         renderer[0])
+    check(angle is not None, "Android: expected an ANGLE Vulkan renderer")
+    check(angle[1] == device[0].replace(b",", b""),
           "Android: GLES and Vulkan reported different devices")
     if local:
         check(b"llvmpipe" in device[0] and re.search(rb'PROBE device "[^"\r\n]+" Vulkan [0-9.]+ type 4\b', output),
