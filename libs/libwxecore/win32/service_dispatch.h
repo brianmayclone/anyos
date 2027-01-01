@@ -374,7 +374,11 @@ static int dispatch_service(ServiceMain main, ServiceMainA ansi) {
     } else {
         err = serve_controls(thread, session);
         dispatch_close(thread);
-        finish_removal(name);
+        Handle held = hold_entries();
+        if (held) {
+            finish_removal(name);
+            release_entries(held);
+        }
     }
     enter();
     dispatcher.active = 0;

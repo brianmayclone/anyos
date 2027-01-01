@@ -31,6 +31,7 @@ enum {
     BAD_LEVEL = 124,
     NO_DATABASE = 1065,
     NO_SERVICE = 1060,
+    LOCKED = 1055,
     MARKED = 1072,
     QUERY_CONFIG = 1,
     QUERY_STATUS = 4,
@@ -190,7 +191,27 @@ static int number(Handle key, const u16 *name, u32 *out) {
 }
 static int service_acl(Handle key, u32 *access);
 long __stdcall RegDeleteKeyExW(Handle, const u16 *, u32, u32);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+DISPATCH_IMPORT Handle __stdcall CreateMutexW(const void *, int, const u16 *);
+DISPATCH_IMPORT int __stdcall ReleaseMutex(Handle);
+// An entry appears and goes in several steps, and the service, its installer
+// and its uninstaller may be at it at the same time. One of them goes first.
+static Handle hold_entries(void) {
+    Handle mutex = CreateMutexW(NULL, 0, L"Global\\WxeServiceEntries");
+    if (!mutex) return 0;
+    u32 result = dispatch_wait(mutex, 30000);
+    if (!result || result == 0x80) return mutex; // 0x80: its owner ended
+    dispatch_close(mutex);
+    return fail(LOCKED);
+}
+static void release_entries(Handle mutex) {
+    u32 err = GetLastError();
+    ReleaseMutex(mutex);
+    dispatch_close(mutex);
+    SetLastError(err);
+}
 // Remove the entry of a service that was deleted while it ran and has stopped.
+// The caller holds the entries.
 static void finish_removal(const u16 *name) {
     ServicePath path;
     Handle key;
@@ -485,7 +506,6 @@ static int read_config(Handle key, Config *tmp, Config *out, u32 bytes, u32 *nee
     __builtin_memcpy(out, tmp, used);
     return 1;
 }
-DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 int WIN(QueryServiceConfigW, 16) QueryServiceConfigW(Handle h, Config *out, u32 bytes, u32 *needed) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, QUERY_CONFIG, name))
@@ -540,10 +560,9 @@ static int driver(u32 type) { return type == 1 || type == 2; }
 
 // Install executable WXE services in the existing machine hive. The
 // native anyOS service manager and its accounts are never modified.
-Handle WIN(CreateServiceW, 52)
-CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, u32 type,
-               u32 start, u32 error, const u16 *binary, const u16 *group, u32 *tag,
-               const u16 *dependencies, const u16 *account, const u16 *password) {
+static Handle create_entry(Handle manager, const u16 *name, const u16 *display, u32 access, u32 type, u32 start,
+                           u32 error, const u16 *binary, const u16 *group, u32 *tag, const u16 *dependencies,
+                           const u16 *account, const u16 *password) {
     ServicePath path;
     if (!lookup(manager, MANAGER, 2, NULL) || !service_path(name, path) ||
         !access_mask(SERVICE, &access, UINT32_MAX))
@@ -606,6 +625,17 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
     }
     return h;
 }
+Handle WIN(CreateServiceW, 52)
+CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, u32 type,
+               u32 start, u32 error, const u16 *binary, const u16 *group, u32 *tag,
+               const u16 *dependencies, const u16 *account, const u16 *password) {
+    Handle held = hold_entries();
+    if (!held) return 0;
+    Handle h = create_entry(manager, name, display, access, type, start, error, binary, group, tag, dependencies, account,
+                            password);
+    release_entries(held);
+    return h;
+}
 
 long __stdcall RegDeleteValueW(Handle, const u16 *);
 // Only what is given changes. A running service sees it at its next start.
@@ -644,7 +674,7 @@ ChangeServiceConfigW(Handle h, u32 type, u32 start, u32 error, const u16 *binary
     return err ? fail((u32)err) : 1;
 }
 
-int WIN(DeleteService, 4) DeleteService(Handle h) {
+static int delete_entry(Handle h) {
     u16 name[MAX_NAME + 1];
     ServicePath path;
     Handle key;
@@ -656,6 +686,13 @@ int WIN(DeleteService, 4) DeleteService(Handle h) {
     if (later && !err) finish_removal(name); // It may have stopped meanwhile.
     if (!later && !err) err = RegDeleteKeyExW(0x80000002u, path, 0x100, 0);
     return err ? fail((u32)err) : 1;
+}
+int WIN(DeleteService, 4) DeleteService(Handle h) {
+    Handle held = hold_entries();
+    if (!held) return 0;
+    int ok = delete_entry(h);
+    release_entries(held);
+    return ok;
 }
 
 #include "win32/service_config.h"

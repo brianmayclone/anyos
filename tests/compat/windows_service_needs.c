@@ -97,22 +97,25 @@ void __stdcall start(void) {
     end(top);
 
     // Deleted while it runs: it goes on, and its entry goes when it has stopped.
-    base = CreateServiceW(scm, L"WxeNeedsBase", 0, 0xf01ff, 16, 3, 1, image, 0, 0, 0, 0, 0);
-    CHECK(base && StartServiceW(base, 0, 0));
-    for (n = 0; n < 500 && state(base) != 4; ++n) Sleep(10);
-    CHECK(DeleteService(base) && state(base) == 4);
-    CHECK(!DeleteService(base) && GetLastError() == 1072);
-    CHECK(!CreateServiceW(scm, L"WxeNeedsBase", 0, 0xf01ff, 16, 3, 1, image, 0, 0, 0, 0, 0) && GetLastError() == 1072);
-    u32 last[7];
-    CHECK(ControlService(base, 1, last));
-    H again = 0;
-    for (n = 0; n < 500; ++n) {
-        again = CreateServiceW(scm, L"WxeNeedsBase", 0, 0xf01ff, 16, 3, 1, image, 0, 0, 0, 0, 0);
-        if (again) break;
-        CHECK(GetLastError() == 1072);
-        Sleep(10);
+    // Several times, the new entry must not meet the removal of the old one.
+    for (u32 round = 0; round < 8; ++round) {
+        base = CreateServiceW(scm, L"WxeNeedsBase", 0, 0xf01ff, 16, 3, 1, image, 0, 0, 0, 0, 0);
+        CHECK(base && StartServiceW(base, 0, 0));
+        for (n = 0; n < 500 && state(base) != 4; ++n) Sleep(10);
+        CHECK(DeleteService(base) && state(base) == 4);
+        CHECK(!DeleteService(base) && GetLastError() == 1072);
+        CHECK(!CreateServiceW(scm, L"WxeNeedsBase", 0, 0xf01ff, 16, 3, 1, image, 0, 0, 0, 0, 0) && GetLastError() == 1072);
+        u32 last[7];
+        CHECK(ControlService(base, 1, last));
+        H again = 0;
+        for (n = 0; n < 500; ++n) {
+            again = CreateServiceW(scm, L"WxeNeedsBase", 0, 0xf01ff, 16, 3, 1, image, 0, 0, 0, 0, 0);
+            if (again) break;
+            CHECK(GetLastError() == 1072);
+            Sleep(10);
+        }
+        CHECK(again && state(again) == 1 && DeleteService(again));
     }
-    CHECK(again && state(again) == 1 && DeleteService(again));
 
     // Registrations below HKCR land in the other key while it stands in.
     H other, key;
