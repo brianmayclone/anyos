@@ -383,8 +383,11 @@ fn test_shared_file_snapshot_after_unmap(ctx: &mut TestContext) {
     ctx.expect_true((0..4).all(has) && !has(4), "every page of the mapping, and no more");
     vma::free_region64(pd, start + page, page);
     ctx.expect_true(has(0) && !has(1) && has(2) && has(3), "a hole, the rest stays");
+    let remains = |from: u64, to: u64| old.remains(pd, start + from * page, start + to * page);
+    ctx.expect_true(remains(0, 1) && remains(2, 4), "the parts beside the hole");
+    ctx.expect_true(!remains(0, 4) && !remains(1, 2) && !remains(0, 2), "a range with the hole");
     ctx.expect_true(map(start + page, 1, "/tmp/new", 1), "another file in the hole");
-    ctx.expect_true(!has(1), "the page of another file");
+    ctx.expect_true(!has(1) && !remains(0, 4), "the page of another file");
     vma::free_region64(pd, start, 4 * page);
     ctx.expect_true(map(start, 4, "/tmp/old", 0), "the same file mapped again");
     ctx.expect_true(!(0..4).any(has), "a new mapping of the same file writes its own pages");

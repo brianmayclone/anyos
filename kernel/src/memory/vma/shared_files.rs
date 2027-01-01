@@ -62,6 +62,18 @@ impl Mapping {
         proc.files.iter().any(|m| m.holds(self, page)).then(f)
     }
 
+    /// Whether all of [start, end) still belongs to this mapping. Parts of it
+    /// never overlap, so their lengths add up.
+    pub fn remains(&self, pd: PhysAddr, start: u64, end: u64) -> bool {
+        let reg = VMA_REGISTRY.lock();
+        let Some(proc) = reg.iter().find(|p| p.pd == pd) else { return false };
+        let held: u64 = proc.files.iter()
+            .filter(|m| m.holds(self, m.addr.max(start)))
+            .map(|m| (m.addr + m.len).min(end).saturating_sub(m.addr.max(start)))
+            .sum();
+        held >= end - start
+    }
+
     /// Note a page of the current address space as unchanged. Tells whether it
     /// was changed, None if it is gone.
     pub fn clean_page(&self, pd: PhysAddr, page: u64) -> Option<bool> {

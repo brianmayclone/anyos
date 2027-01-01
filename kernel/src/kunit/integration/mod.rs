@@ -20,6 +20,7 @@
 pub mod fuse_tests;
 pub mod hardware_tests;
 pub mod scheduler_tests;
+pub mod shared_mapping_tests;
 pub mod stability_tests;
 pub mod wake_tests;
 
@@ -76,6 +77,7 @@ fn get_context() -> IntegrationCtx {
 static ALL_INTEGRATION_SUITES: &[&TestSuite] = &[
     &scheduler_tests::SUITE,
     &fuse_tests::SUITE,
+    &shared_mapping_tests::SUITE,
     &hardware_tests::SUITE,
     &stability_tests::SUITE,
     &wake_tests::SUITE,

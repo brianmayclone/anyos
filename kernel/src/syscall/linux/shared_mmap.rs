@@ -111,6 +111,12 @@ pub fn writeback_on_exit(pd: PhysAddr) {
     }
 }
 
+/// MS_SYNC for everything that is mapped in `pd`, the active address space
+#[cfg(feature = "kunit")]
+pub(crate) fn sync_shared_mapping(pd: PhysAddr) -> Result<(), i32> {
+    shared_files::snapshot(pd, 0, u64::MAX).iter().try_for_each(|entry| writeback_entry(pd, entry, 0, u64::MAX, true))
+}
+
 fn writeback_range(addr: u64, len: u64, durable: bool) -> Result<(), i32> {
     if !shared_files::any() {
         return Ok(());
@@ -134,9 +140,9 @@ fn writeback_range(addr: u64, len: u64, durable: bool) -> Result<(), i32> {
 }
 
 /// Write the dirty pages of `entry` that fall into [range_start, range_end)
-/// back to the file. Opens the file lazily — a mapping without dirty pages
-/// (e.g. read-only) costs only a PTE scan. ENOMEM if a changed page was
-/// unmapped before it could be copied.
+/// back to the file. Opens the file lazily: without dirty pages only MS_SYNC
+/// does, which also has to settle what an earlier write-back wrote. ENOMEM if
+/// a part of the range has left the mapping.
 fn writeback_entry(
     pd: PhysAddr,
     entry: &SharedFileMapping,
@@ -152,6 +158,11 @@ fn writeback_entry(
         return Ok(());
     }
 
+    // Another thread may be writing pages that count as unchanged meanwhile.
+    // If it fails, it marks them again, so look only after it is done.
+    let _writing = entry.writing();
+    let gone = !entry.remains(pd, page_align_down(start), end);
+
     // Collect dirty, present pages first (cheap PTE reads, no file open).
     let mut dirty_pages: Vec<u64> = Vec::new();
     let mut page = page_align_down(start);
@@ -161,10 +172,9 @@ fn writeback_entry(
         }
         page += PAGE_SIZE;
     }
-    // Another thread may be writing what has just been found unchanged.
-    let _writing = entry.writing();
-    if dirty_pages.is_empty() {
-        return Ok(());
+    let left = if gone { Err(ENOMEM) } else { Ok(()) };
+    if dirty_pages.is_empty() && !durable {
+        return left;
     }
 
     let flags = crate::fs::file::FileFlags {
@@ -176,7 +186,7 @@ fn writeback_entry(
         sync: false,
     };
     // Nobody can open a file that is gone. Its pages go with the mappings.
-    let Some(path) = entry.path() else { return Ok(()) };
+    let Some(path) = entry.path() else { return left };
     #[cfg(target_arch = "x86_64")]
     let on_disk = entry.pages().is_some();
     #[cfg(not(target_arch = "x86_64"))]
@@ -189,7 +199,7 @@ fn writeback_entry(
         Ok(())
     };
     let _ = crate::fs::vfs::close(global_id);
-    synced.and(result)
+    synced.and(result).and(left)
 }
 
 fn write_dirty_pages(
