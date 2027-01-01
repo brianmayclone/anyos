@@ -76,7 +76,11 @@ pub(super) unsafe extern "system" fn limits(
     (*out).image_format_properties = vk::ImageFormatProperties {
         max_extent: EXTENT,
         max_mip_levels: 1,
-        max_array_layers: if event('G') == Case::Layers { 1 } else { 2 },
+        max_array_layers: if event('G') == Case::Layers {
+            1
+        } else {
+            layers(7)
+        },
         sample_counts: vk::SampleCountFlags::TYPE_1,
         max_resource_size: 1 << 28,
     };
@@ -110,9 +114,12 @@ pub(super) unsafe extern "system" fn create(
     vk::Result::SUCCESS
 }
 
-fn layers(id: u64) -> u32 {
+pub(super) fn layers(id: u64) -> u32 {
     if id == 7 {
-        2
+        STATE.with(|s| match s.borrow().0 {
+            Case::AvcUpdate | Case::AvcUpdateFailure => 5,
+            _ => 2,
+        })
     } else {
         1
     }

@@ -4,7 +4,12 @@
 use anyos_std::{format, fs, println, process, Vec};
 anyos_std::entry!(main);
 
-use libvideo_gpu::{config::Config, packet::Packet, sequence::Sequence, Adapter, Profile};
+use libvideo_gpu::{
+    config::Config,
+    packet::Packet,
+    sequence::{AvcParameters, Sequence},
+    Adapter, Profile,
+};
 
 // Check MP4 framing on the guest even if its only adapter runs on the CPU.
 // These synthetic fragments exercise packaging, not picture decoding.
@@ -42,7 +47,11 @@ fn packet_test() -> bool {
 
 // ffprobe demuxes these samples on the host. Exercise configuration and
 // packet preparation together, without feeding any bytes to a decoder.
-fn sample(name: &str, expected: Profile) -> Result<Sequence, &'static str> {
+fn sample(
+    name: &str,
+    expected: Profile,
+    avc: &mut Option<AvcParameters>,
+) -> Result<Sequence, &'static str> {
     let record =
         fs::read_to_vec(&format!("/System/bin/{name}.cfg")).map_err(|_| "missing configuration")?;
     let sample =
@@ -62,15 +71,25 @@ fn sample(name: &str, expected: Profile) -> Result<Sequence, &'static str> {
     let idr = config.idr(&sample, 96)?;
     let seq = idr.sequence;
     if expected == Profile::AvcHigh {
-        let pps = idr.avc_pps()?;
-        println!(
-            "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}",
-            pps.flags.entropy_coding_mode_flag(),
-            pps.flags.transform_8x8_mode_flag(),
-            pps.pic_init_qp_minus26,
-            pps.chroma_qp_index_offset,
-            pps.second_chroma_qp_index_offset
-        );
+        let pair = idr.avc_parameters()?;
+        let vui = pair.vui().ok_or("missing sample VUI")?;
+        pair.with_records(|sps, pps| {
+            println!(
+                "VIDEO AVC SPS level={} refs={} frame={} poc={} right={} bottom={} tick={} scale={} reorder={} buffer={}",
+                sps.level_idc, sps.max_num_ref_frames, sps.log2_max_frame_num_minus4,
+                sps.pic_order_cnt_type, sps.frame_crop_right_offset, sps.frame_crop_bottom_offset,
+                vui.num_units_in_tick, vui.time_scale, vui.max_num_reorder_frames, vui.max_dec_frame_buffering
+            );
+            println!(
+                "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}",
+                pps.flags.entropy_coding_mode_flag(),
+                pps.flags.transform_8x8_mode_flag(),
+                pps.pic_init_qp_minus26,
+                pps.chroma_qp_index_offset,
+                pps.second_chroma_qp_index_offset
+            );
+        });
+        *avc = Some(pair);
     }
     println!(
         "VIDEO IDR {} pps={} sps={} vps={:?}",
@@ -130,6 +149,7 @@ fn sample(name: &str, expected: Profile) -> Result<Sequence, &'static str> {
 
 fn main() {
     let mut sequences = Vec::new();
+    let mut avc = None;
     let mut args = [0; process::ARGS_MAX];
     if process::args(&mut args).trim() == "--samples" {
         for (name, profile) in [
@@ -137,7 +157,7 @@ fn main() {
             ("hevc", Profile::HevcMain),
             ("main10", Profile::HevcMain10),
         ] {
-            match sample(name, profile) {
+            match sample(name, profile, &mut avc) {
                 Ok(seq) => sequences.push(seq),
                 Err(reason) => {
                     println!("VIDEO MP4 {} failed {}", name, reason);
@@ -153,7 +173,7 @@ fn main() {
     }
     println!("VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2");
     let mut created = false;
-    let report = |card: Adapter, profile: Profile, result: Result<u32, &'static str>| {
+    let mut report = |card: Adapter, profile: Profile, result: Result<u32, &'static str>| {
         let (width, height) = sequences
             .iter()
             .find(|s| s.profile == profile)
@@ -174,17 +194,23 @@ fn main() {
             Ok(queue) => {
                 created = true;
                 println!(
-                    "VIDEO session=created memory=ready parameters=empty images=ready upload=ready queue={} decoded=0",
-                    queue
+                    "VIDEO session=created memory=ready parameters={} images=ready upload=ready queue={} decoded=0",
+                    if profile == Profile::AvcHigh && avc.is_some() { "avc-sps-pps" } else { "empty" },queue
                 );
             }
             Err(reason) => println!("VIDEO skipped {}", reason),
         }
     };
-    let result = if sequences.is_empty() {
-        libvideo_gpu::probe(report)
+    let result = if let Some(pair) = &avc {
+        let hevc: Vec<_> = sequences
+            .iter()
+            .copied()
+            .filter(|seq| seq.profile != Profile::AvcHigh)
+            .collect();
+        libvideo_gpu::probe_avc(pair, &mut report)
+            .and_then(|_| libvideo_gpu::probe_sequences(&hevc, report))
     } else {
-        libvideo_gpu::probe_sequences(&sequences, report)
+        libvideo_gpu::probe(report)
     };
     if let Err(reason) = result {
         println!("VIDEO unavailable {}", reason);

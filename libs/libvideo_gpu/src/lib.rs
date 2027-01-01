@@ -79,6 +79,7 @@ pub fn inspect(
                 },
             )
         }),
+        None,
         report,
     )
 }
@@ -110,12 +111,41 @@ pub fn inspect_sequences(
             },
         )
     });
-    inspect_requests(entry, requests, report)
+    inspect_requests(entry, requests, None, report)
+}
+
+#[cfg(target_os = "none")]
+pub fn probe_avc(
+    parameters: &sequence::AvcParameters,
+    report: impl FnMut(Adapter, Profile, Result<u32>),
+) -> Result<()> {
+    inspect_avc(&loader()?, parameters, report)
+}
+
+/// Load the selected pair into a fresh session. The input upload remains
+/// synthetic and no commands are submitted to a decode queue.
+pub fn inspect_avc(
+    entry: &ash::Entry,
+    parameters: &sequence::AvcParameters,
+    report: impl FnMut(Adapter, Profile, Result<u32>),
+) -> Result<()> {
+    let seq = parameters.sequence;
+    let extent = vk::Extent2D {
+        width: seq.coded_width,
+        height: seq.coded_height,
+    };
+    inspect_requests(
+        entry,
+        core::iter::once((Profile::AvcHigh, extent)),
+        Some(parameters),
+        report,
+    )
 }
 
 fn inspect_requests(
     entry: &ash::Entry,
     requests: impl Iterator<Item = (Profile, vk::Extent2D)> + Clone,
+    parameters: Option<&sequence::AvcParameters>,
     mut report: impl FnMut(Adapter, Profile, Result<u32>),
 ) -> Result<()> {
     let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
@@ -143,7 +173,15 @@ fn inspect_requests(
                         vk::PhysicalDeviceType::DISCRETE_GPU
                             | vk::PhysicalDeviceType::INTEGRATED_GPU
                     ) {
-                        check(entry, &instance, card, p.api_version, profile, extent)
+                        check(
+                            entry,
+                            &instance,
+                            card,
+                            p.api_version,
+                            profile,
+                            extent,
+                            parameters,
+                        )
                     } else {
                         Err("not an integrated or discrete GPU")
                     };
@@ -163,6 +201,7 @@ unsafe fn check(
     api: u32,
     codec: Profile,
     extent: vk::Extent2D,
+    parameters: Option<&sequence::AvcParameters>,
 ) -> Result<u32> {
     if api < vk::API_VERSION_1_1 {
         return Err("Vulkan 1.1 required");
@@ -270,14 +309,19 @@ unsafe fn check(
     (queries.fp().get_physical_device_video_capabilities_khr)(card, &profile, &mut caps)
         .result()
         .map_err(|_| "unsupported video profile")?;
+    let active = parameters.map_or(1, |pair| {
+        pair.with_records(|sps, _| u32::from(sps.max_num_ref_frames).max(1))
+    });
+    // A reference picture may still be needed while the next is reconstructed.
+    let slots = active + 1;
     if extent.width == 0
         || extent.height == 0
         || caps.min_coded_extent.width > extent.width
         || caps.min_coded_extent.height > extent.height
         || caps.max_coded_extent.width < extent.width
         || caps.max_coded_extent.height < extent.height
-        || caps.max_dpb_slots < 2
-        || caps.max_active_reference_pictures < 1
+        || caps.max_dpb_slots < slots
+        || caps.max_active_reference_pictures < active
     {
         return Err("extent or reference limits");
     }
@@ -294,6 +338,12 @@ unsafe fn check(
     let packet =
         packet::Packet::from_mp4(codec, sample, 1, caps.min_bitstream_buffer_size_alignment)?;
     let header = caps.std_header_version;
+    if let Some(pair) = parameters {
+        if pair.with_records(|sps, _| sps.level_idc) > avc_caps.max_level_idc {
+            return Err("unsupported AVC level");
+        }
+    }
+
     use vk::{ImageUsageFlags as Usage, VideoDecodeCapabilityFlagsKHR as Mode};
     let dst = Usage::VIDEO_DECODE_DST_KHR | Usage::TRANSFER_SRC;
     let dpb = Usage::VIDEO_DECODE_DPB_KHR;
@@ -301,6 +351,7 @@ unsafe fn check(
         profile: &profile,
         format,
         extent,
+        slots,
         references: dst | dpb,
         output: None,
     };
@@ -335,31 +386,33 @@ unsafe fn check(
             })
             && pictures.supports(instance, card, usage, layers)
     };
-    let pictures = if common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE) && supports(dst | dpb, 2)
-    {
-        pictures
-    } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
-        && supports(dpb, 2)
-        && supports(dst, 1)
-    {
-        images::Plan {
-            references: dpb,
-            output: Some(dst),
-            ..pictures
-        }
-    } else {
-        return Err("no readable output and reference format");
-    };
+    let pictures =
+        if common.flags.contains(Mode::DPB_AND_OUTPUT_COINCIDE) && supports(dst | dpb, slots) {
+            pictures
+        } else if common.flags.contains(Mode::DPB_AND_OUTPUT_DISTINCT)
+            && supports(dpb, slots)
+            && supports(dst, 1)
+        {
+            images::Plan {
+                references: dpb,
+                output: Some(dst),
+                ..pictures
+            }
+        } else {
+            return Err("no readable output and reference format");
+        };
     let info = vk::VideoSessionCreateInfoKHR::default()
         .queue_family_index(family)
         .video_profile(&profile)
         .picture_format(format)
         .max_coded_extent(extent)
         .reference_picture_format(format)
-        .max_dpb_slots(2)
-        .max_active_reference_pictures(1)
+        .max_dpb_slots(slots)
+        .max_active_reference_pictures(active)
         .std_header_version(&header);
-    session(instance, card, family, &names, &info, &pictures, &packet)?;
+    session(
+        instance, card, family, &names, &info, &pictures, &packet, parameters,
+    )?;
     Ok(family)
 }
 
@@ -371,6 +424,7 @@ unsafe fn session(
     info: &vk::VideoSessionCreateInfoKHR<'_>,
     pictures: &images::Plan<'_>,
     packet: &packet::Packet,
+    parameters: Option<&sequence::AvcParameters>,
 ) -> Result<()> {
     let queues = [vk::DeviceQueueCreateInfo::default()
         .queue_family_index(family)
@@ -382,35 +436,43 @@ unsafe fn session(
     let device = instance
         .create_device(card, &create, None)
         .map_err(|_| "vkCreateDevice failed")?;
-    let result = if [
-        c"vkCreateVideoSessionKHR",
-        c"vkDestroyVideoSessionKHR",
-        c"vkCreateVideoSessionParametersKHR",
-        c"vkDestroyVideoSessionParametersKHR",
-        c"vkGetVideoSessionMemoryRequirementsKHR",
-        c"vkBindVideoSessionMemoryKHR",
-        c"vkAllocateMemory",
-        c"vkFreeMemory",
-        c"vkCreateImage",
-        c"vkGetImageMemoryRequirements",
-        c"vkBindImageMemory",
-        c"vkCreateImageView",
-        c"vkDestroyImageView",
-        c"vkDestroyImage",
-        c"vkCreateBuffer",
-        c"vkDestroyBuffer",
-        c"vkGetBufferMemoryRequirements",
-        c"vkBindBufferMemory",
-        c"vkMapMemory",
-        c"vkFlushMappedMemoryRanges",
-        c"vkUnmapMemory",
-    ]
-    .iter()
-    .any(|n| {
-        instance
-            .get_device_proc_addr(device.handle(), n.as_ptr())
-            .is_none()
-    }) {
+    let missing_update = parameters.is_some()
+        && instance
+            .get_device_proc_addr(
+                device.handle(),
+                c"vkUpdateVideoSessionParametersKHR".as_ptr(),
+            )
+            .is_none();
+    let result = if missing_update
+        || [
+            c"vkCreateVideoSessionKHR",
+            c"vkDestroyVideoSessionKHR",
+            c"vkCreateVideoSessionParametersKHR",
+            c"vkDestroyVideoSessionParametersKHR",
+            c"vkGetVideoSessionMemoryRequirementsKHR",
+            c"vkBindVideoSessionMemoryKHR",
+            c"vkAllocateMemory",
+            c"vkFreeMemory",
+            c"vkCreateImage",
+            c"vkGetImageMemoryRequirements",
+            c"vkBindImageMemory",
+            c"vkCreateImageView",
+            c"vkDestroyImageView",
+            c"vkDestroyImage",
+            c"vkCreateBuffer",
+            c"vkDestroyBuffer",
+            c"vkGetBufferMemoryRequirements",
+            c"vkBindBufferMemory",
+            c"vkMapMemory",
+            c"vkFlushMappedMemoryRanges",
+            c"vkUnmapMemory",
+        ]
+        .iter()
+        .any(|n| {
+            instance
+                .get_device_proc_addr(device.handle(), n.as_ptr())
+                .is_none()
+        }) {
         Err("missing video session command")
     } else {
         session::Session::open(
@@ -420,7 +482,10 @@ unsafe fn session(
             info,
             pictures.profile.video_codec_operation,
         )
-        .and_then(|_session| {
+        .and_then(|session| {
+            if let Some(pair) = parameters {
+                session.update_avc(pair)?;
+            }
             let memory = instance.get_physical_device_memory_properties(card);
             let _images = pictures.allocate(&device, &memory)?;
             let _input = input::Input::upload(&device, &memory, pictures.profile, packet)?;

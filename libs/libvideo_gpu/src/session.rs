@@ -41,8 +41,7 @@ impl<'a> Session<'a> {
         Ok(session)
     }
 
-    // Reserve room for one IDR's parameter sets. No template or initial
-    // contents: the parsed prefixes alone are not complete StdVideo records.
+    // Reserve room for one IDR's parameter sets. Start without a template or records.
     unsafe fn create_parameters(&mut self, codec: vk::VideoCodecOperationFlagsKHR) -> Result<()> {
         let mut avc = vk::VideoDecodeH264SessionParametersCreateInfoKHR::default()
             .max_std_sps_count(1)
@@ -71,6 +70,31 @@ impl<'a> Session<'a> {
         }
         self.parameters = Some(handle);
         Ok(())
+    }
+
+    /// Call once on a freshly created AVC session with exclusive host access.
+    pub(super) unsafe fn update_avc(
+        &self,
+        parameters: &crate::sequence::AvcParameters,
+    ) -> Result<()> {
+        let handle = self
+            .parameters
+            .ok_or("missing video session parameters handle")?;
+        parameters.with_records(|sps, pps| {
+            let mut add = vk::VideoDecodeH264SessionParametersAddInfoKHR::default()
+                .std_sp_ss(core::slice::from_ref(sps))
+                .std_pp_ss(core::slice::from_ref(pps));
+            let update = vk::VideoSessionParametersUpdateInfoKHR::default()
+                .update_sequence_count(1)
+                .push_next(&mut add);
+            (self.api.fp().update_video_session_parameters_khr)(
+                self.device.handle(),
+                handle,
+                &update,
+            )
+            .result()
+            .map_err(|_| "vkUpdateVideoSessionParametersKHR failed")
+        })
     }
 
     unsafe fn bind(&mut self, memory: &vk::PhysicalDeviceMemoryProperties) -> Result<()> {

@@ -53,6 +53,10 @@ fn avc(chroma: u32, depth: u32, right: u32) -> Vec<u8> {
 }
 
 fn avc_with_id(id: u32, chroma: u32, depth: u32, right: u32) -> Vec<u8> {
+    avc_bits(id, chroma, depth, right).nal(&[0x67])
+}
+
+fn avc_bits(id: u32, chroma: u32, depth: u32, right: u32) -> Bits {
     let mut b = Bits::default();
     b.put(100, 8); // High
     b.put(0, 8);
@@ -65,13 +69,13 @@ fn avc_with_id(id: u32, chroma: u32, depth: u32, right: u32) -> Vec<u8> {
     b.ue(0); // log2_max_frame_num_minus4
     b.ue(0); // pic_order_cnt_type
     b.ue(0); // log2_max_pic_order_cnt_lsb_minus4
-    b.ue(1); // max_num_ref_frames
+    b.ue(4); // max_num_ref_frames
     b.put(0, 1); // no gaps
     b.ue(7); // eight macroblocks across
     b.ue(5); // six rows
     b.put(3, 2); // frame_mbs_only_flag, direct_8x8_inference_flag
     b.crop(right);
-    b.nal(&[0x67])
+    b
 }
 
 fn profile_tier(b: &mut Bits, idc: u32) {
@@ -457,7 +461,7 @@ mod avc_picture_parameters {
         bits.ue(value.unsigned_abs() * 2 - u32::from(value > 0));
     }
 
-    fn fields(qp: i32, qs: i32, chroma: i32, groups_minus_one: u32) -> Bits {
+    pub(super) fn fields(qp: i32, qs: i32, chroma: i32, groups_minus_one: u32) -> Bits {
         with_bipred(qp, qs, chroma, groups_minus_one, 2)
     }
 
@@ -483,7 +487,7 @@ mod avc_picture_parameters {
         b
     }
 
-    fn finish(mut b: Bits, extension: Option<i32>) -> Vec<u8> {
+    pub(super) fn finish(mut b: Bits, extension: Option<i32>) -> Vec<u8> {
         if let Some(second) = extension {
             b.put(0b10, 2); // 8x8 transform enabled, no scaling matrix
             signed(&mut b, second);
@@ -574,4 +578,64 @@ mod avc_picture_parameters {
         signed(&mut b, 0);
         assert!(parse(&finish(b, None), 11, 3).is_err());
     }
+}
+
+fn pair(sps: &[u8]) -> super::Result<super::AvcParameters> {
+    use avc_picture_parameters::{fields, finish};
+    let pps = finish(fields(-3, 0, -2, 0), Some(-2));
+    let config = Config {
+        profile: AvcHigh,
+        length_size: 4,
+        vps: vec![],
+        sps: vec![sps],
+        pps: vec![&pps],
+    };
+    config
+        .idr(&sample(&[&avc_slice(0, 2, 11)]), 96)?
+        .avc_parameters()
+}
+
+pub(crate) fn avc_parameters() -> super::AvcParameters {
+    let mut b = avc_bits(3, 1, 0, 1);
+    b.put(1, 2); // no VUI, RBSP stop
+    let mut nal = b.nal(&[0x67]);
+    nal[3] = 10; // model advertises level 1.0
+    pair(&nal).unwrap()
+}
+
+#[test]
+fn avc_pair_checks_level_and_sps_end() {
+    let mut b = avc_bits(3, 1, 0, 1);
+    b.put(1, 2);
+    let mut nal = b.nal(&[0x67]);
+    pair(&nal).unwrap().with_records(|sps, pps| {
+        assert_eq!(sps.level_idc, 8);
+        assert_eq!(sps.seq_parameter_set_id, pps.seq_parameter_set_id);
+        assert!(sps.pSequenceParameterSetVui.is_null());
+    });
+    nal[3] = 99;
+    assert!(pair(&nal).is_err());
+    nal[3] = 31;
+    nal.push(0);
+    assert!(pair(&nal).is_err());
+}
+
+#[test]
+fn avc_pair_binds_vui_after_move() {
+    let mut b = avc_bits(3, 1, 0, 1);
+    b.put(1, 1); // VUI
+    b.put(0, 4); // aspect, overscan, signal, chroma location
+    b.put(1, 1); // timing
+    b.put(1, 32);
+    b.put(10, 32);
+    b.put(0, 5); // fixed rate, HRD x2, pic_struct, restrictions
+    b.put(1, 1);
+    let params = pair(&b.nal(&[0x67])).unwrap();
+    let moved = alloc::boxed::Box::new(params);
+    let vui = moved.vui().unwrap();
+    assert_eq!(vui.time_scale, 10);
+    moved.with_records(|sps, _| {
+        assert_eq!(sps.flags.vui_parameters_present_flag(), 1);
+        assert!(core::ptr::eq(sps.pSequenceParameterSetVui, vui));
+    });
 }

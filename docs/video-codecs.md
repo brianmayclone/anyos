@@ -186,12 +186,15 @@ Nach der Speicherbindung legt die Probe ein leeres Parameterobjekt für
 oder [HEVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH265SessionParametersCreateInfoKHR.html)
 an. Es bietet Platz für je einen SPS und PPS sowie bei HEVC für einen VPS.
 `parameters=empty` bedeutet, dass die Probe das Objekt anlegen konnte.
-Die gelesenen Präfixe reichen noch nicht für die vollständigen
-`StdVideo`-Strukturen. Scheitert die Erstellung, legt die Probe keine
+Bei HEVC bleibt das Objekt leer. Im AVC-Dateitest aktualisiert die
+Probe es mit dem ausgewählten SPS/PPS-Paar vor der Bildzuweisung.
+Nur bei erfolgreicher Einrichtung meldet sie `parameters=avc-sps-pps`. Scheitert die Erstellung, legt die Probe keine
 Bilder an. Fehlt der Aufruf zur Freigabe, öffnet sie keine Sitzung.
 
-Die Vulkan-Probe prüft außerdem, ob ein Bild mit zwei Ebenen für die
-beiden Referenzplätze zulässig ist. Jede Ebene kann zugleich das
+Die Vulkan-Probe prüft außerdem, ob die Bildgröße und die Zahl der
+Ebenen zulässig sind. Für AVC reserviert sie zusätzlich zu den aktiven
+Referenzbildern aus dem SPS eine Ebene zum Rekonstruieren des nächsten
+Bildes. Ohne Parametersätze prüft sie zwei Ebenen. Jede Ebene kann zugleich das
 Ausgabebild sein, falls der Treiber diese Kombination einschließlich
 Kopieren zum Auslesen unterstützt. Andernfalls prüft die Probe ein
 separates Ausgabebild. Sie reserviert für jedes Bild eigenen Speicher,
@@ -209,7 +212,7 @@ Größe, den sichtbaren Ausschnitt und die Farbtiefe. Sie prüft dabei das
 angegebene Profil und die 4:2:0-Farbunterabtastung. AVC mit Zeilensprung
 wird abgelehnt. Bei HEVC liest die Probe die Puffergrenzen der zeitlichen
 Unterebenen und die Blockgrößen. Breite und Höhe vor dem Beschnitt müssen
-Vielfache der kleinsten Luma-Blockgröße sein. Die vollständigen Vulkan-Sitzungsparameter fehlen noch.
+Vielfache der kleinsten Luma-Blockgröße sein. Die vollständigen HEVC-Sitzungsparameter fehlen noch.
 
 Die Probe verarbeitet ein bereits aus MP4 entnommenes Paket mit
 NAL-Längenfeldern von einem, zwei oder vier Byte. Sie schreibt die
@@ -235,8 +238,14 @@ Für AVC High mit 8 Bit überträgt `Idr::avc_pps` den ausgewählten PPS in
 eine `StdVideoH264PictureParameterSet`-Struktur. Ohne PPS-Erweiterung
 übernimmt der zweite Chroma-Offset den Wert des ersten. Mehrere
 Slice-Gruppen und eigene Skalierungsmatrizen im PPS unterstützt die Probe
-noch nicht. Die Struktur bleibt im Arbeitsspeicher der Probe. Eine
-Übergabe an Vulkan benötigt auch den zugehörigen vollständigen SPS.
+noch nicht. `Idr::avc_parameters` liest den zugehörigen SPS bis zum
+Abschlussbit einschließlich optionaler VUI-Daten. Unterstützt sind
+die Bildreihenfolgetypen 0 und 2 ohne eigene SPS-Skalierungsmatrizen
+und ohne HRD. Die Probe prüft den Level gegen die Vulkan-Grenze und
+übergibt beide Datensätze mit dem ersten Aufruf von
+`vkUpdateVideoSessionParametersKHR`. Das Modell prüft die Kennungen,
+die fünf Ebenen bei vier Referenzen und den Abbruch bei einem Updatefehler.
+Die Probe sendet weiterhin keinen Dekodierauftrag.
 Die Probe lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
 
@@ -269,6 +278,8 @@ von ffprobe bestimmten Konfigurationsblöcke und jeweils das erste
 Schlüsselbild. Für den AVC-PPS vergleicht das Skript die Gastwerte für
 CABAC, 8×8-Transformation, den anfänglichen QP-Offset und beide Chroma-Offsets
 mit der Ausgabe des FFmpeg-Filters `trace_headers` auf dem Host.
+Für den SPS vergleicht es zusätzlich zehn Felder zu Level, Referenzen,
+Bildnummer, Reihenfolge, Beschnitt, Timing und Puffergrenzen.
 Der Gast vergleicht die aufbereiteten IDR-Slices byteweise mit
 den vom Host extrahierten Slices. Dieser Vergleich erfasst die komprimierten
 Daten vor dem Decodieren. Die Testdateien liegen nur im temporären Verzeichnis und

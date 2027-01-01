@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Decoder reference and output pictures. The two DPB slots share an array
+//! Decoder reference and output pictures. The DPB slots share an array
 //! even when the device cannot use separate images for reference pictures.
 use super::{session::memory_type, Result};
 use ash::vk;
@@ -8,6 +8,7 @@ pub(super) struct Plan<'a> {
     pub profile: &'a vk::VideoProfileInfoKHR<'a>,
     pub format: vk::Format,
     pub extent: vk::Extent2D,
+    pub slots: u32,
     pub references: vk::ImageUsageFlags,
     pub output: Option<vk::ImageUsageFlags>,
 }
@@ -49,7 +50,7 @@ impl Plan<'_> {
         device: &'d ash::Device,
         memory: &vk::PhysicalDeviceMemoryProperties,
     ) -> Result<Pictures<'d>> {
-        let _references = self.create(device, memory, self.references, 2)?;
+        let _references = self.create(device, memory, self.references, self.slots)?;
         let _output = self
             .output
             .map(|usage| self.create(device, memory, usage, 1))

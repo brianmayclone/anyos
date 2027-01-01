@@ -5,23 +5,32 @@ import re
 import subprocess
 
 
-def reference_avc_pps(clip):
-    """Read the encoded PPS values independently of the guest parser."""
+def reference_avc_headers(clip):
+    """Read the encoded PPS and SPS values independently of the guest parser."""
     trace = subprocess.run([
         "ffmpeg", "-nostdin", "-nostats", "-v", "info", "-i", clip,
         "-map", "0:v:0", "-frames:v", "1", "-c:v", "copy",
         "-bsf:v", "trace_headers", "-f", "null", "-",
     ], check=True, stderr=subprocess.PIPE, text=True).stderr
-    values = []
-    for field in ("entropy_coding_mode_flag", "transform_8x8_mode_flag",
-                  "pic_init_qp_minus26", "chroma_qp_index_offset",
-                  "second_chroma_qp_index_offset"):
+
+    def value(field):
         # Match the entire field name so the two signed chroma offsets stay distinct.
         matches = set(re.findall(rf"\b{field}\s+[01]+\s*=\s*(-?\d+)\s*$", trace, re.MULTILINE))
         if len(matches) != 1:
             raise ValueError(f"Expected a single {field} value in {clip.name}, got {matches}")
-        values.append(int(matches.pop()))
-    return tuple(values)
+        return int(matches.pop())
+
+    pps = tuple(map(value, ("entropy_coding_mode_flag", "transform_8x8_mode_flag",
+                            "pic_init_qp_minus26", "chroma_qp_index_offset",
+                            "second_chroma_qp_index_offset")))
+    # StdVideoH264LevelIdc stores the ordinal, while the bitstream carries level_idc.
+    levels = (10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62)
+    sps = (levels.index(value("level_idc")), value("max_num_ref_frames"),
+           value("log2_max_frame_num_minus4"), value("pic_order_cnt_type"),
+           value("frame_crop_right_offset"), value("frame_crop_bottom_offset"),
+           value("num_units_in_tick"), value("time_scale"),
+           value("max_num_reorder_frames"), value("max_dec_frame_buffering"))
+    return pps, sps
 
 
 def reference_slices(sample, avc):

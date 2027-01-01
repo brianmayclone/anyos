@@ -36,6 +36,8 @@ enum Case {
     Flush,
     OffsetAlignment,
     SizeAlignment,
+    AvcUpdate,
+    AvcUpdateFailure,
     Sequence(crate::Profile),
     BelowMin,
     AboveMax,
@@ -154,7 +156,7 @@ unsafe extern "system" fn queues(
 
 fn expected_extent() -> vk::Extent2D {
     STATE.with(|s| match s.borrow().0 {
-        Case::Sequence(_) => vk::Extent2D {
+        Case::AvcUpdate | Case::AvcUpdateFailure | Case::Sequence(_) => vk::Extent2D {
             width: 128,
             height: 96,
         },
@@ -169,7 +171,9 @@ fn matches_profile(case: Case, p: &vk::VideoProfileInfoKHR) -> bool {
     use crate::Profile::*;
     use vk::{VideoCodecOperationFlagsKHR as Codec, VideoComponentBitDepthFlagsKHR as Bits};
     let (codec, depth) = match case {
-        Case::Sequence(AvcHigh) => (Codec::DECODE_H264, Bits::TYPE_8),
+        Case::AvcUpdate | Case::AvcUpdateFailure | Case::Sequence(AvcHigh) => {
+            (Codec::DECODE_H264, Bits::TYPE_8)
+        }
         Case::Sequence(HevcMain) => (Codec::DECODE_H265, Bits::TYPE_8),
         Case::Sequence(HevcMain10) => (Codec::DECODE_H265, Bits::TYPE_10),
         _ => return true,
@@ -210,8 +214,8 @@ unsafe extern "system" fn capabilities(
     (*out).min_bitstream_buffer_offset_alignment =
         if mode == Case::OffsetAlignment { 0 } else { 3 };
     (*out).min_bitstream_buffer_size_alignment = if mode == Case::SizeAlignment { 0 } else { 128 };
-    (*out).max_dpb_slots = 2;
-    (*out).max_active_reference_pictures = 1;
+    (*out).max_dpb_slots = images::layers(7);
+    (*out).max_active_reference_pictures = (*out).max_dpb_slots - 1;
     let mut node = (*out).p_next.cast::<vk::BaseOutStructure>();
     while !node.is_null() {
         if (*node).s_type == vk::StructureType::VIDEO_DECODE_CAPABILITIES_KHR {
@@ -284,6 +288,8 @@ unsafe extern "system" fn session(
     let case = event('S');
     if case == Case::Session
         || (*info).queue_family_index != 1
+        || (*info).max_dpb_slots != images::layers(7)
+        || (*info).max_active_reference_pictures + 1 != images::layers(7)
         || (*info).max_coded_extent != expected_extent()
         || (*info).p_video_profile.is_null()
         || !matches_profile(case, &*(*info).p_video_profile)
@@ -464,6 +470,7 @@ unsafe extern "system" fn proc(_: vk::Instance, name: *const c_char) -> vk::PFN_
         b"vkCreateDevice" => device as *const (),
         b"vkGetDeviceProcAddr" => device_proc as *const (),
         b"vkDestroyDevice" => drop_device as *const (),
+        b"vkUpdateVideoSessionParametersKHR" => parameters::update as *const (),
         b"vkCreateVideoSessionParametersKHR" => parameters::create as *const (),
         b"vkDestroyVideoSessionParametersKHR" => {
             if STATE.with(|s| s.borrow().0 == Case::MissingParameterDestroy) {
@@ -543,10 +550,7 @@ fn discovery_and_release() {
         // H/M/T/V create, allocate, bind and view the DPB. O/N/U/W do
         // the same for separate output. Lowercase records destruction.
         // Y/J/Z create, allocate and bind the input. K/f/k map, flush and unmap.
-        let resources: String = events
-            .chars()
-            .filter(|c| "IiDdSs<>RABXLab!HMTVvhmONUWwonYJZKfkyj".contains(*c))
-            .collect();
+        let resources = resource_events(&events);
         let per_profile = match case {
             Case::Ready => "DSRRABL < HMTV YJZKfkyj vhm > sbad",
             Case::Map => "DSRRABL < HMTV YJZKyj vhm > sbad",
@@ -628,7 +632,7 @@ fn single_sequence_uses_coded_extent_and_profile_before_allocating() {
             assert_eq!(events.matches('C').count(), 1);
             let resources: String = events
                 .chars()
-                .filter(|c| "IiDdSs<>Hh!".contains(*c))
+                .filter(|c| "IiDdSs<+>Hh!".contains(*c))
                 .collect();
             assert_eq!(
                 resources,
@@ -636,5 +640,45 @@ fn single_sequence_uses_coded_extent_and_profile_before_allocating() {
                 "{case:?} {events}"
             );
         }
+    }
+}
+
+fn resource_events(events: &str) -> String {
+    events
+        .chars()
+        .filter(|c| "IiDdSs<+>RABXLab!HMTVvhmONUWwonYJZKfkyj".contains(*c))
+        .collect()
+}
+
+#[test]
+fn avc_update_precedes_images_and_releases_parameters_on_failure() {
+    let entry = unsafe {
+        ash::Entry::from_static_fn(ash::StaticFn {
+            get_instance_proc_addr: proc,
+        })
+    };
+    let parameters = crate::sequence::tests::avc_parameters();
+    for case in [Case::AvcUpdate, Case::AvcUpdateFailure] {
+        STATE.with(|s| *s.borrow_mut() = (case, String::new()));
+        let mut reports = 0;
+        super::inspect_avc(&entry, &parameters, |_, profile, result| {
+            reports += 1;
+            assert_eq!(profile, crate::Profile::AvcHigh);
+            if case == Case::AvcUpdate {
+                assert_eq!(result, Ok(1));
+            } else {
+                assert_eq!(result, Err("vkUpdateVideoSessionParametersKHR failed"));
+            }
+        })
+        .unwrap();
+        assert_eq!(reports, 1);
+        let events = STATE.with(|s| s.borrow().1.clone());
+        // Exactly one update (+) after creation (<), before any images (H).
+        let expected = if case == Case::AvcUpdate {
+            "IDSRRABL<+HMTVYJZKfkyjvhm>sbadi"
+        } else {
+            "IDSRRABL<+>sbadi"
+        };
+        assert_eq!(resource_events(&events), expected, "{case:?} {events}");
     }
 }

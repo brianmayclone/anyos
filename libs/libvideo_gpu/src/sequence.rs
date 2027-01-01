@@ -5,11 +5,14 @@ use super::{config::Config, Profile, Result};
 use alloc::vec::Vec;
 
 mod avc_pps;
+mod avc_sps;
+mod avc_vui;
+pub use avc_sps::AvcParameters;
 mod idr;
 pub use idr::Idr;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Sequence {
@@ -115,12 +118,19 @@ impl Bits {
         })
     }
 
-    fn geometry(&mut self, id: u32, width: u32, height: u32, profile: Profile) -> Result<Sequence> {
+    fn geometry(
+        &mut self,
+        id: u32,
+        width: u32,
+        height: u32,
+        profile: Profile,
+        cropped: bool,
+    ) -> Result<Sequence> {
         if width == 0 || height == 0 || (width | height) & 1 != 0 {
             return Err("invalid 4:2:0 extent");
         }
         let mut crop = [0; 4];
-        if self.take(1)? != 0 {
+        if cropped {
             // Progressive 4:2:0 uses two luma samples per crop unit on both axes.
             for edge in &mut crop {
                 *edge = 2 * self.ue(32767)?;
@@ -156,7 +166,7 @@ fn parse(profile: Profile, nal: &[u8]) -> Result<Sequence> {
             if nal.is_empty() || nal[0] & 0x9f != 7 || nal[0] & 0x60 == 0 {
                 return Err("invalid AVC SPS header");
             }
-            avc(Bits::rbsp(&nal[1..])?)
+            avc_sps::prefix(&mut Bits::rbsp(&nal[1..])?).map(|(seq, _)| seq)
         }
         _ => {
             if !nal.starts_with(&[66, 1]) {
@@ -165,60 +175,6 @@ fn parse(profile: Profile, nal: &[u8]) -> Result<Sequence> {
             hevc(Bits::rbsp(&nal[2..])?, profile)
         }
     }
-}
-
-fn avc(mut b: Bits) -> Result<Sequence> {
-    if b.take(8)? != 100 {
-        return Err("wrong AVC profile");
-    }
-    b.take(16)?; // constraint flags, reserved bits and level_idc
-    let id = b.ue(31)?;
-    if b.ue(3)? != 1 || b.ue(6)? != 0 || b.ue(6)? != 0 {
-        return Err("expected 8-bit AVC 4:2:0");
-    }
-    b.take(1)?; // qpprime_y_zero_transform_bypass_flag
-    if b.take(1)? != 0 {
-        for list in 0..8 {
-            if b.take(1)? == 0 {
-                continue;
-            }
-            let mut next = 8;
-            for _ in 0..if list < 6 { 16 } else { 64 } {
-                if next == 0 {
-                    break;
-                }
-                let delta = b.signed()?;
-                if !(-128..=127).contains(&delta) {
-                    return Err("AVC scaling list delta");
-                }
-                next = (next + delta).rem_euclid(256);
-            }
-        }
-    }
-    b.ue(12)?; // log2_max_frame_num_minus4
-    match b.ue(2)? {
-        0 => {
-            b.ue(12)?;
-        }
-        1 => {
-            b.take(1)?;
-            b.signed()?;
-            b.signed()?;
-            for _ in 0..b.ue(255)? {
-                b.signed()?;
-            }
-        }
-        _ => {}
-    }
-    b.ue(16)?; // max_num_ref_frames
-    b.take(1)?; // gaps_in_frame_num_value_allowed_flag
-    let width = (b.ue(4095)? + 1) * 16;
-    let height = (b.ue(4095)? + 1) * 16;
-    if b.take(1)? == 0 {
-        return Err("interlaced AVC unsupported");
-    }
-    b.take(1)?; // direct_8x8_inference_flag
-    b.geometry(id, width, height, Profile::AvcHigh)
 }
 
 fn hevc_header(b: &mut Bits) -> Result<(u32, u32, u32, usize)> {
@@ -268,7 +224,8 @@ fn hevc(mut b: Bits, profile: Profile) -> Result<Sequence> {
     }
     let width = b.ue(65535)?;
     let height = b.ue(65535)?;
-    let mut seq = b.geometry(id, width, height, profile)?;
+    let cropped = b.take(1)? != 0;
+    let mut seq = b.geometry(id, width, height, profile, cropped)?;
     seq.vps_id = Some(vps_id);
     if b.ue(8)? + 8 != seq.bit_depth || b.ue(8)? + 8 != seq.bit_depth {
         return Err("wrong HEVC bit depth");
