@@ -112,6 +112,10 @@ class Camera:
         elif kind == CONTROL:
             self.control(number, body)
 
+    def picture(self):
+        row = bytes(v for x in range(WIDTH) for v in ((x + self.image) & 255, 128))
+        return b"".join(bytes([y & 255, self.image & 255]) + row[2:] for y in range(HEIGHT))
+
     def stream(self):
         """Everything that is due by now. The image starts on its own tick."""
         out = b""
@@ -120,8 +124,7 @@ class Camera:
             if time.monotonic() < due:
                 break
             if not self.offset:
-                row = bytes(v for x in range(WIDTH) for v in ((x + self.image) & 255, 128))
-                self.data = b"".join(bytes([y & 255, self.image & 255]) + row[2:] for y in range(HEIGHT))
+                self.data = self.picture()
             part = self.data[self.offset:self.offset + PAYLOAD - 2]
             self.offset += len(part)
             last = self.offset == SIZE
