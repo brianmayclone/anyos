@@ -79,6 +79,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Colors that follow the values, such as red for everything below zero, can be created, changed and deleted. (#3109)
 - Charts can be columns, bars, lines, areas, circles, rings, points and nets. (#3109)
 - Numbers files open as a new workbook with the last results of their formulas. Their charts are not shown. (#3109)
+- Workbooks that repeat circles of formulas keep this setting and their last results, marked as not calculated again. Workbooks that calculate with the numbers as shown do so in anyCal too. (#3109)
 - Not in anyCal yet: pivot tables with filters or groups of dates show only their last results. Pictures cannot be turned or cut. Old XLS files and Numbers files can be opened, but not saved in their own format. (#3109)
 
 ### Printing
