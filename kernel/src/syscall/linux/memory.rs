@@ -617,6 +617,38 @@ pub(super) fn linux_mremap(
         return linux_err(EOPNOTSUPP);
     }
 
+    if fixed {
+        let old_end = match old_addr.checked_add(old_aligned) {
+            Some(end) => end,
+            None => return linux_err(EINVAL),
+        };
+        let new_end = match new_addr.checked_add(new_aligned) {
+            Some(end) => end,
+            None => return linux_err(EINVAL),
+        };
+        if ranges_overlap(old_addr, old_end, new_addr, new_end) {
+            crate::serial_verbose_println!(
+                "lxe linux mremap: reject overlapping fixed move old={:#x}-{:#x} new={:#x}-{:#x}",
+                old_addr,
+                old_end,
+                new_addr,
+                new_end
+            );
+            return linux_err(EINVAL);
+        }
+    }
+
+    // What does not move along is unmapped first, which writes it back.
+    let old_aligned = if new_aligned < old_aligned {
+        let ret = linux_munmap(old_addr + new_aligned, old_aligned - new_aligned);
+        if linux_is_err(ret) {
+            return ret;
+        }
+        new_aligned
+    } else {
+        old_aligned
+    };
+
     // Other threads may read the target while it is replaced. They must see
     // the old or the new page, never an empty one in between.
     #[cfg(target_arch = "x86_64")]
@@ -648,24 +680,6 @@ pub(super) fn linux_mremap(
     };
 
     let target = if fixed {
-        let old_end = match old_addr.checked_add(old_aligned) {
-            Some(end) => end,
-            None => return linux_err(EINVAL),
-        };
-        let new_end = match new_addr.checked_add(new_aligned) {
-            Some(end) => end,
-            None => return linux_err(EINVAL),
-        };
-        if ranges_overlap(old_addr, old_end, new_addr, new_end) {
-            crate::serial_verbose_println!(
-                "lxe linux mremap: reject overlapping fixed move old={:#x}-{:#x} new={:#x}-{:#x}",
-                old_addr,
-                old_end,
-                new_addr,
-                new_end
-            );
-            return linux_err(EINVAL);
-        }
         match linux_map_fixed(new_addr, new_aligned, shared_file.is_some()) {
             Some(addr) => addr,
             None => return linux_err(ENOMEM),

@@ -219,6 +219,22 @@ static void stores_meanwhile(int fd) {
     }
 }
 
+// The end of a mapping that moves without it reaches the file as well.
+static void moves_in_part(int fd) {
+    for (int round = 0; round < 100; round++) {
+        failed_round = round;
+        want = 1 + round;
+        u8 *p = map(0, SIZE, SHARED, fd), *to = map(0, SIZE, PRIVATE | ANONYMOUS, -1);
+        long part = (1 + round % (PAGES - 1)) * PAGE;
+        fill(p, SIZE, want);
+        CHECK(call(MREMAP, (long)p, SIZE, part, 3, (long)to, 0) == (long)to);
+        CHECK(pread_(fd, data, SIZE, 0) == SIZE);
+        for (long i = part; i < SIZE; i++) CHECK(data[i] == want);
+        CHECK(!call(MUNMAP, (long)to, SIZE, 0, 0, 0, 0));
+        holds(fd, want, __LINE__);
+    }
+}
+
 // A mapping moves while another thread writes it back.
 static void moves(int fd) {
     for (int round = 0; round < ROUNDS / 2; round++) {
@@ -338,6 +354,7 @@ __attribute__((used, noreturn)) static void begin_here(long *stack) {
                 print(NAME ": move left out, no mremap\n");
             } else {
                 print(NAME ": move\n");
+                moves_in_part(fd);
                 moves(fd);
             }
         }
