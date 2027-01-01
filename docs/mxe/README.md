@@ -35,7 +35,7 @@ tracked in issue #2224.
 | OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
 | Drag and drop with the desktop | files and text into and out of the views of a program; the test passes in the guest |
 | Printing (`NSPrintOperation`, PDF from views, print dialog; the `PM` functions, which programs with Qt use) | the test prints two copies on a test printer and saves a PDF file in the guest, DB Browser for SQLite prints a table; only what was confirmed in the dialog reaches the printer; views that a program adds to the dialog are not shown; not tried with a real printer |
-| Metal | on Vulkan, for now with the processor; the Metal test passes on the host with Intel and ARM64 code; in progress, see [architecture](architecture.md#metal) |
+| Metal | Vulkan through the graphics service or local CPU rendering. [RTX 5090 test](#metal) and [implementation limits](architecture.md#metal) |
 | Films (VideoToolbox, CoreMedia, CoreVideo) | H.264, HEVC and ProRes are decoded, H.264 and ProRes encoded; the tests pass on the host, and DaVinci Resolve exports H.264 in the guest; no encoder for HEVC |
 | Accelerate | arrays, Fourier transforms, filters, BLAS and LAPACK; the tests pass on the host; no sparse matrices |
 | Foundation: XML | documents as a tree with XPath, and piece by piece; entities outside of the document are never loaded; no check against a DTD |
@@ -111,6 +111,29 @@ build downloads the pinned sources of the translator to `~/.cache/anyos/axe`
 Not supported: system calls of a program without libSystem, code for the
 pointer authentication of `arm64e`, and pages of 16 KB (`getpagesize` answers
 4096).
+
+### Metal
+
+MXE translates Metal commands to Vulkan. On 1 January 2027, a VM running
+anyOS 0.7.11604 used a physical GeForce RTX 5090 through the NVIDIA Windows
+driver. A test build of the graphics service (`--trace-submits`) identified
+`nvoglv64.dll` as the module handling the first successful nonempty Vulkan
+submission from each program.
+
+| Program | Result in run `mxe02` |
+|---|---|
+| x86_64 Metal probe | Four pixels and 32 compute values matched in 16.808 ms. |
+| ARM64 Metal probe | Four pixels and 32 compute values matched in 31.759 ms. |
+| Shotcut 26.11.15 (ARM64) | A local clip played. Two frames differed at 15,836 pixels inside the preview. |
+
+The probe times cover command encoding through readback in one run and exclude
+shader compilation. With the card driver absent, both probes used local
+software rendering. The hardware check rejects the CPU renderer even when it
+runs through the graphics service.
+
+**Driver shutdown remains open.** The driver did not stop within 46.8 seconds.
+The test harness cut off the run and returned status 1. See
+[the hardware record](../hardware-tests.md) and [issue #3105](https://github.com/brianmayclone/anyos/issues/3105).
 
 ### OpenGL
 

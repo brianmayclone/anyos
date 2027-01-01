@@ -73,6 +73,21 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card given to 
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
 
+<details><summary>Older tests: 1</summary>
+
+**2027-01-01: Driver starts ✓, 3D acceleration ✓, Computing ✓**
+
+MXE Metal on a physical RTX 5090 (subsystem 1458:4199) assigned to a VM. A diagnostic build of the graphics service recorded nvoglv64.dll on the first successful nonempty Vulkan submission for each of three clients. The x86_64 and ARM64 probes each read back four correct pixels and 32 correct compute results. Shotcut played a local clip. The Windows driver failed to stop within 46.8 seconds and the run ended with status 1 (#3105, #2224).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.11604, `2d7537b7b7`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/mxe/README.md](../docs/mxe/README.md), [tests/compat/mxe_graphics_card.py](../tests/compat/mxe_graphics_card.py), [tests/mxe/metal.m](../tests/mxe/metal.m)
+
+</details>
+
 ## Input
 
 | Device | Computer | Input | Evidence | Tested | Version |

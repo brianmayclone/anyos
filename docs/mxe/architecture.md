@@ -193,7 +193,7 @@ by anyOS behind that interface.
 
 | Way | State |
 |---|---|
-| [Graphics interface of anyOS](../graphics-api.md) with Mesa's Venus, for all cards | Works in virtual machines that share a card of the host, tried with a GeForce RTX 5090. Real cards are planned there. |
+| [Graphics interface of anyOS](../graphics-api.md) with Mesa's Venus, for all cards | Tested with a physical [RTX 5090 assigned to a VM](README.md#metal). Driver shutdown failed. |
 | Lavapipe on the processor, if there is nothing else | Works in MXE, also [used by AXE](../axe/graphics.md) |
 
 MXE tries the devices reported by Venus in order. It skips CPU devices and
