@@ -24,6 +24,7 @@ pub use writing::{takes_text, Stroke, Writing};
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use libdocument::Selection;
 
@@ -33,6 +34,11 @@ use crate::whole::{Sheet, Whole};
 
 /// Steps that can be undone.
 const STEPS: usize = 200;
+
+fn fresh() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 struct State {
     deck: Deck,
@@ -52,9 +58,9 @@ pub struct Desk {
     text: Option<Writing>,
     undo: VecDeque<State>,
     redo: Vec<State>,
-    /// Another number for each state of the presentation.
+    /// Another number for each state, also of other presentations. Pictures of an old
+    /// one never pass for the new one.
     version: u64,
-    newest: u64,
     drag: drag::Drag,
     guides: Vec<Guide>,
     /// The version after the last change of notes. More of them belong to the same step.
@@ -65,7 +71,7 @@ impl Desk {
     pub fn new(deck: Deck) -> Self {
         let slide = deck.slides.first().map_or(0, |s| s.id);
         Self {
-            deck, slide, shapes: Vec::new(), text: None, undo: VecDeque::new(), redo: Vec::new(), version: 1, newest: 1,
+            deck, slide, shapes: Vec::new(), text: None, undo: VecDeque::new(), redo: Vec::new(), version: fresh(),
             drag: Default::default(), guides: Vec::new(), noted: 0,
         }
     }
@@ -161,8 +167,7 @@ impl Desk {
     /// Before a change that belongs to the step before.
     fn touch(&mut self) {
         self.redo.clear();
-        self.newest += 1;
-        self.version = self.newest;
+        self.version = fresh();
     }
 
     fn restore(&mut self, state: State) {

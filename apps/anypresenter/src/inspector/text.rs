@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use anyos_std::i18n::t;
 use libanyui_client as ui;
 use libdocument::{Align, Colour, Letters, LineHeight, NumberKind, Para, Underline};
 use libinspector::*;
@@ -18,7 +19,8 @@ use crate::commands as c;
 /// The fonts of the system for text. Before them come those of the template.
 const FONTS: [&str; 3] = ["Inter", "EB Garamond", "JetBrains Mono"];
 const SIZES: [u16; 16] = [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 54, 66, 80, 96];
-const LINES: [(&str, i32); 5] = [("Single", 240), ("1.15", 276), ("1.5", 360), ("Double", 480), ("Triple", 720)];
+/// In parts of 240.
+const LINES: [i32; 5] = [240, 276, 360, 480, 720];
 const LISTS: [(&str, Option<NumberKind>); 5] = [
     ("None", None), ("Bullets", Some(NumberKind::Bullet)), ("1, 2, 3", Some(NumberKind::Decimal)),
     ("a, b, c", Some(NumberKind::LowerLetter)), ("I, II, III", Some(NumberKind::UpperRoman)),
@@ -37,7 +39,22 @@ pub struct Panel {
     aligns: [Mark; 4],
     anchor: Choice,
     line: Choice,
+    lines: RefCell<Vec<i32>>,
     list: Choice,
+}
+
+fn spacing(factor: i32) -> String {
+    match factor {
+        240 => t("Single").into(),
+        480 => t("Double").into(),
+        720 => t("Triple").into(),
+        _ => {
+            let parts = (factor.max(0) as u32 * 100 + 120) / 240;
+            let comma = if anyos_std::i18n::decimal(5).contains(',') { ',' } else { '.' };
+            let text = alloc::format!("{}{comma}{:02}", parts / 100, parts % 100);
+            text.strip_suffix('0').map_or(text.clone(), String::from)
+        }
+    }
 }
 
 fn format(letters: Letters) {
@@ -98,16 +115,14 @@ impl Panel {
         });
         let own = row(&list_group);
         caption(&own, "Line spacing");
-        let comma = anyos_std::i18n::decimal(5).contains(',');
-        let names = LINES.map(|l| if comma { l.0.replace('.', ",") } else { l.0.into() });
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let line = choice(&own, &names, CONTROL, CONTROL_W, |n| {
-            if let Some((_, factor)) = LINES.get(n) {
-                let para = Para { line: Some(LineHeight::Factor(*factor)), ..Default::default() };
+        let line = choice(&own, &[], CONTROL, CONTROL_W, |n| {
+            let factor = app().inspector.text.lines.borrow().get(n).copied();
+            if let Some(factor) = factor {
+                let para = Para { line: Some(LineHeight::Factor(factor)), ..Default::default() };
                 with(|desk| desk.change_text(|e| e.arrange(&para)));
             }
         });
-        Self { groups: [font_group, align_group, list_group], font, fonts: RefCell::default(), size, sizes: RefCell::default(), marks, colour, aligns, anchor, line, list }
+        Self { groups: [font_group, align_group, list_group], font, fonts: RefCell::default(), size, sizes: RefCell::default(), marks, colour, aligns, anchor, line, lines: RefCell::default(), list }
     }
 
     pub fn show(&self, on: bool) {
@@ -156,7 +171,18 @@ impl Panel {
             mark.show(now.para.align == Some(align));
         }
         self.anchor.show(ANCHORS.iter().position(|a| a.1 == whole.anchor));
-        self.line.show(LINES.iter().position(|l| now.para.line == Some(LineHeight::Factor(l.1))));
+        let mut lines = LINES.to_vec();
+        let own = if let Some(LineHeight::Factor(own)) = now.para.line { Some(own) } else { None };
+        if let Some(own) = own {
+            if let Err(at) = lines.binary_search(&own) {
+                lines.insert(at, own);
+            }
+        }
+        if *self.lines.borrow() != lines {
+            self.line.set_items(&lines.iter().map(|l| spacing(*l)).collect::<Vec<_>>().join("|"));
+            self.lines.replace(lines);
+        }
+        self.line.show(self.lines.borrow().iter().position(|l| Some(*l) == own));
         let none = now.para.item == Some(None) || now.list.is_none() || now.list == Some(NumberKind::None);
         self.list.show(if none { Some(0) } else { LISTS.iter().position(|l| l.1 == now.list) });
     }

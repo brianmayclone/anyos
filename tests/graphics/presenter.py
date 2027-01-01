@@ -5,6 +5,7 @@ python3 tests/graphics/presenter.py --image build/anyos-uefi.img
 """
 import argparse
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -22,15 +23,19 @@ def main():
             time.sleep(pause)
             guest.screenshot(name)
 
-        def start(*path):
+        def start(*path, ask=False):
             guest.enter(" ".join(("open /Applications/anyPresenter.app", *path)))
-            guest.wait(rb"first_present tid=\d+ win=\d+", 30)
+            if ask:
+                guest.wait(rb"\[permdialog\] entering event loop", 30)
+                guest.allow()
+            found = guest.wait(rb"spawn: '/Applications/anyPresenter\.app(?:/anyPresenter)?' -> T\d+ ", 30)
+            return re.search(rb"T(\d+) $", found)[1].decode()
 
         # Close the invitation of LXE and go back to Terminal.
         mouse.drag(590, 58)
         mouse.drag(430, 430)
-        start()
-        shot("01-templates", 4)
+        program = start(ask=True)
+        shot("01-templates", 5)
         guest.key("esc")
         shot("02-editor")
         guest.key("tab")
@@ -66,13 +71,57 @@ def main():
         if args.crash:
             guest.open_terminal()
             shot("10-terminal", 3)
-            guest.enter("ls -l /Users/*/.config/anypresenter/unsaved")
-            guest.enter("kill -9 $(ps | grep -i anypresenter | head -1 | awk '{print $1}')")
+            guest.enter("ls -l /Users/root/.config/anypresenter/unsaved")
+            guest.enter(f"kill {program}")
             shot("11-killed", 2)
             start()
             shot("12-restore", 4)
             guest.key("ret")
             shot("13-restored", 3)
+        # Menus, tools and the panel of the slide.
+        for name, x in (("file", 160), ("edit", 201), ("insert", 248), ("slide", 299), ("format", 353), ("arrange", 417), ("show", 494), ("view", 560)):
+            mouse.drag(x, 12)
+            shot(f"20-menu-{name}", .4)
+            guest.key("esc")
+        mouse.drag(905, 165)
+        shot("21-slide-panel")
+        mouse.drag(783, 165)
+        mouse.drag(366, 117)
+        shot("22-shapes", .6)
+        guest.key("down")
+        guest.key("ret")
+        shot("23-shape")
+        mouse.drag(472, 347, 60, 50)
+        shot("24-moved")
+        guest.key("ctrl-z")
+        shot("25-undone")
+        guest.key("ctrl-y")
+        # Saving, and opening by the kind of the file, in German and light.
+        guest.key("ctrl-s")
+        time.sleep(2)
+        guest.key("ret")
+        shot("30-saved", 3)
+        guest.key("ctrl-q")
+        time.sleep(2)
+        guest.open_terminal()
+        guest.enter("echo de > /System/settings/language.conf")
+        mouse.drag(13, 12)
+        mouse.drag(70, 65)
+        guest.wait(rb"first_present tid=\d+ win=\d+ size=960x626", 15)
+        mouse.drag(100, 242)
+        mouse.drag(914, 596)
+        shot("31-settings")
+        guest.key("alt-f4")
+        time.sleep(1)
+        guest.open_terminal()
+        guest.enter("ls -l /Users/root/Desktop /Users/root/.config/anypresenter/unsaved")
+        shot("32-files", 2)
+        guest.enter("open /Users/root/Desktop/Untitled.pptx")
+        shot("33-opened", 6)
+        mouse.drag(472, 347)
+        shot("34-chosen")
+        guest.key("ctrl-n")
+        shot("35-templates", 3)
 
 
 if __name__ == "__main__":

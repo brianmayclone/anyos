@@ -6,13 +6,15 @@ use alloc::format;
 use alloc::string::String;
 
 use anyos_std::i18n::{t, tf};
-use anyos_std::{fs, process, sys};
+use anyos_std::{fs, ipc, process, sys};
 use libanyui_client as ui;
 
 use crate::{app, files};
 
 /// Milliseconds between two copies, at least.
 const PAUSE: u32 = 10_000;
+/// Bytes of shared memory that show others that this window is still there.
+const SIGN: u32 = 4096;
 
 #[derive(Default)]
 pub struct Safety {
@@ -33,9 +35,10 @@ fn folder() -> Option<String> {
 fn own() -> Option<(String, String)> {
     let (folder, name) = (folder()?, &mut app().safety.name);
     while name.is_empty() {
+        let sign = ipc::shm_create(SIGN);
         let mut random = [0u8; 8];
         sys::random(&mut random);
-        let fresh = format!("{}-{:016x}", process::getpid(), u64::from_le_bytes(random));
+        let fresh = format!("{}-{}-{:016x}", process::getpid(), sign, u64::from_le_bytes(random));
         let mut about = [0u32; 7];
         if fs::stat(&format!("{folder}/{fresh}.pptx"), &mut about) != 0 {
             *name = fresh;
@@ -94,12 +97,15 @@ pub fn quit() {
     ui::quit();
 }
 
-/// Another window still works on this copy.
-fn in_use(owner: u32) -> bool {
-    owner != process::getpid() && sys::threads().is_some_and(|all| {
-        // Number and name, see `ps`.
-        all.chunks_exact(sys::THREAD_RECORD).any(|t| t[..4] == owner.to_le_bytes() && t[8..32].windows(12).any(|w| w.eq_ignore_ascii_case(b"anyPresenter")))
-    })
+/// Another window still works on this copy. Its sign of life goes with it, whatever
+/// ends it, and the system checks the owner.
+fn in_use(name: &str) -> bool {
+    let mut parts = name.split('-');
+    let (owner, sign) = (parts.next().and_then(|p| p.parse().ok()), parts.next().and_then(|p| p.parse().ok()));
+    let (Some(owner), Some(sign)) = (owner, sign) else { return false };
+    let alive = owner == process::getpid() && name == app().safety.name || ipc::shm_map_transfer(sign, owner, SIGN) != 0;
+    ipc::shm_unmap(sign);
+    alive
 }
 
 /// Asks about a copy that was left behind. Says whether there is one.
@@ -109,7 +115,7 @@ pub fn offer() -> bool {
     // A copy that cannot be read stays where it is, somebody may still rescue it.
     let found = all
         .filter_map(|item| item.name.strip_suffix(".pptx").map(String::from))
-        .filter(|name| name.split('-').next().and_then(|n| n.parse().ok()).is_some_and(|owner| !in_use(owner)))
+        .filter(|name| !in_use(name))
         .find_map(|name| {
             let data = fs::read_to_vec(&format!("{folder}/{name}.pptx")).ok()?;
             let (deck, _) = libpptx::read(&data).ok()?;

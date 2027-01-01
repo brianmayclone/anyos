@@ -27,6 +27,10 @@ pub trait Supply: Measure {
     fn prompt(&self, _role: RoleKind) -> Option<&str> {
         None
     }
+    /// Somebody works on the slide. Otherwise lines without text have no bullet.
+    fn is_edited(&self) -> bool {
+        false
+    }
 }
 
 /// Takes the commands. Files can keep each letter once and add text for searching.
@@ -216,6 +220,11 @@ impl Painter<'_> {
     }
 
     fn text(&mut self, whole: &Whole, blocks: &[libdocument::Block], faint: bool) {
+        let finished;
+        let blocks = if self.supply.is_edited() { blocks } else {
+            finished = without_idle_bullets(blocks);
+            &finished[..]
+        };
         let laid = lay(whole, blocks, &self.deck.lists, self.supply);
         self.canvas.put(Command::Save);
         self.canvas.put(Command::Transform(matrix(&whole.place, true)));
@@ -431,4 +440,16 @@ impl Paper for Writing<'_> {
     fn frame(&mut self, area: Rect, _: &str) {
         self.block(area, 0xE5E7EB);
     }
+}
+
+fn without_idle_bullets(blocks: &[libdocument::Block]) -> Vec<libdocument::Block> {
+    let mut blocks = blocks.to_vec();
+    for block in &mut blocks {
+        if let libdocument::Block::Paragraph(paragraph) = block {
+            if paragraph.is_empty() {
+                Rc::make_mut(paragraph).own.item = Some(None);
+            }
+        }
+    }
+    blocks
 }

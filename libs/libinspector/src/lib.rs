@@ -301,6 +301,14 @@ impl Well {
             self.well.set_selected_color(0xFF00_0000 | colour);
         }
     }
+
+    /// An empty frame. 0 would stand for the first colour of the control.
+    pub fn show_none(&self) {
+        const NOTHING: u32 = 0x01FF_FFFF;
+        if self.shown.replace(NOTHING) != NOTHING {
+            self.well.set_selected_color(NOTHING);
+        }
+    }
 }
 
 pub fn switch(group: &ui::View, title: &str, set: impl Fn(bool) + 'static) -> Switch {

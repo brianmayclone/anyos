@@ -99,12 +99,16 @@ impl Panel {
         let Some((shape, whole)) = shape.and_then(|s| Some((s, app().desk.whole(s)?))) else { return };
         self.fill_row.set_visible(matches!(shape.kind, Kind::Form(_)));
         let fill = match &whole.fill {
-            Fill::Even(ink) => ink.resolve(&whole.theme),
-            Fill::Gradient(g) => g.stops.first().map_or(0xFF_FFFF, |s| s.1.resolve(&whole.theme)),
-            _ => 0xFF_FFFF,
+            Fill::Even(ink) => Some(ink.resolve(&whole.theme)),
+            Fill::Gradient(g) => g.stops.first().map(|s| s.1.resolve(&whole.theme)),
+            _ => None,
         };
-        self.fill.show(fill);
-        self.line.show(whole.line.ink.map_or(0xFF_FFFF, |ink| ink.resolve(&whole.theme)));
+        for (well, colour) in [(&self.fill, fill), (&self.line, whole.line.ink.map(|ink| ink.resolve(&whole.theme)))] {
+            match colour {
+                Some(colour) => well.show(colour),
+                None => well.show_none(),
+            }
+        }
         self.width.show(whole.line.ink.map(|_| whole.line.width as f64 / POINT as f64), "pt");
         self.shadow.show(whole.shadow.is_some());
         let area = whole.place.area;

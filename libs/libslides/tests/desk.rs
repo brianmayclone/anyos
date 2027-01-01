@@ -314,3 +314,13 @@ fn notes_of_another_slide_are_another_step() {
     desk.undo();
     assert_eq!(notes(&desk), ["first", "second"]);
 }
+
+#[test]
+fn another_presentation_never_has_a_known_version() {
+    let old = Desk::new(templates::deck(0));
+    let mut new = Desk::new(templates::deck(1));
+    assert_ne!(old.version(), new.version());
+    let before = new.version();
+    new.set_notes("a");
+    assert!(new.version() != before && new.version() != old.version());
+}

@@ -106,6 +106,9 @@ impl Supply for Slides {
     fn prompt(&self, role: RoleKind) -> Option<&str> {
         self.prompts.and_then(|find| find(role))
     }
+    fn is_edited(&self) -> bool {
+        self.prompts.is_some()
+    }
 }
 
 struct Pdf {
