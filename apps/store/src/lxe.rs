@@ -568,6 +568,15 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
 const WRITE_ERROR: &str = "Could not save the application files.";
 const UNAVAILABLE: &str = "The Linux environment is not available. Try again.";
 
+// Direct imports request a write lease in this process, so they receive
+// the authorization error itself instead of the LXE command's exit code.
+fn write_request_error(error: String) -> &'static str {
+    match error.as_str() {
+        anyos_std::authorization::NOT_APPROVED => NOT_APPROVED,
+        _ => UNAVAILABLE,
+    }
+}
+
 /// Create directories only under the configured root and never traverse guest
 /// symlinks when importing an application.
 fn directory(root: &str, relative: &str) -> core::result::Result<String, &'static str> {
@@ -606,7 +615,7 @@ fn mosaic(config: &mut LxeConfig, path: &str) -> Result {
     if !binary.starts_with(b"\x7fELF\x02\x01") || binary.get(18..20) != Some(&[62, 0]) {
         return Err("Choose the Linux x86-64 build of Mosaic.");
     }
-    let lease = liblxecore::daemon::acquire_write(config, "store-mosaic").map_err(|_| UNAVAILABLE)?;
+    let lease = liblxecore::daemon::acquire_write(config, "store-mosaic").map_err(write_request_error)?;
     let dest = directory(&config.rootfs, "opt")?;
     let apps = directory(&config.rootfs, "usr/share/applications")?;
     let path = format!("{dest}/mosaic");
@@ -633,7 +642,7 @@ fn geekbench(config: &mut LxeConfig) -> Result {
         return Err(WRITE_ERROR);
     }
     // Only an approved installation may write to the cache.
-    let lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(|_| UNAVAILABLE)?;
+    let lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(write_request_error)?;
     let result = if libhttp_client::download_progress(GEEK_URL, &archive, progress::download, 0) {
         progress::busy(Phase::Unpack);
         extract_geekbench(config, &archive)
