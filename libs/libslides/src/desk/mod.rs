@@ -13,7 +13,7 @@ mod slides;
 mod snap;
 mod writing;
 
-pub use drag::{Cursor, Pointer, PointerKind};
+pub use drag::{Pointer, PointerKind};
 pub use drag::AWAY;
 pub use grip::{grips, Grip};
 pub use order::{Edge, Move};
@@ -57,6 +57,8 @@ pub struct Desk {
     newest: u64,
     drag: drag::Drag,
     guides: Vec<Guide>,
+    /// The version after the last change of notes. More of them belong to the same step.
+    noted: u64,
 }
 
 impl Desk {
@@ -64,7 +66,7 @@ impl Desk {
         let slide = deck.slides.first().map_or(0, |s| s.id);
         Self {
             deck, slide, shapes: Vec::new(), text: None, undo: VecDeque::new(), redo: Vec::new(), version: 1, newest: 1,
-            drag: Default::default(), guides: Vec::new(),
+            drag: Default::default(), guides: Vec::new(), noted: 0,
         }
     }
 

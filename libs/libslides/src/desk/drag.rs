@@ -42,16 +42,6 @@ pub struct Pointer {
     pub reach: Length,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cursor {
-    Arrow,
-    Text,
-    Move,
-    Turn,
-    /// By the direction in which it lies, in eighths of a turn from the top.
-    Size(u8),
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Drag {
     #[default]
@@ -97,24 +87,6 @@ impl Desk {
         let (place, line) = (self.whole(shape)?.place, matches!(shape.kind, Kind::Line(_)));
         let near = |p: At| (p.0 - at.0).abs() <= reach * 3 / 2 && (p.1 - at.1).abs() <= reach * 3 / 2;
         grips(&place, line, reach * AWAY).into_iter().find(|g| near(g.1)).map(|g| (id, g.0, place, line))
-    }
-
-    pub fn cursor(&self, at: At, reach: Length) -> Cursor {
-        if let Some((_, grip, place, _)) = self.grip_at(at, reach) {
-            return match grip {
-                Grip::Turn => Cursor::Turn,
-                Grip::Size(x, y) => {
-                    let eighth = [[7, 0, 1], [6, 0, 2], [5, 4, 3]][(y + 1) as usize][(x + 1) as usize];
-                    let turned = (place.turn + crate::shape::TURN / 16) / (crate::shape::TURN / 8);
-                    Cursor::Size(((eighth + turned).rem_euclid(8)) as u8)
-                }
-            };
-        }
-        match self.shape_at(at, reach) {
-            Some(id) if self.text.as_ref().is_some_and(|t| t.shape == id) => Cursor::Text,
-            Some(_) => Cursor::Move,
-            None => Cursor::Arrow,
-        }
     }
 
     /// Says whether something has changed that is seen.

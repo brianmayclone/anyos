@@ -160,10 +160,16 @@ impl Desk {
         self.settle();
     }
 
+    /// Notes of the slide that is shown. Typing them is one step.
     pub fn set_notes(&mut self, text: &str) {
         let now = self.slide().map_or_else(Default::default, |s| crate::text::plain(&s.notes));
-        if now != text {
-            self.change_slide(|slide| slide.notes = if text.is_empty() { Vec::new() } else { crate::Text::new(text).blocks });
+        if now == text {
+            return;
+        }
+        if self.noted == self.version { self.touch() } else { self.begin() }
+        self.noted = self.version;
+        if let Some(slide) = self.slide_mut() {
+            slide.notes = if text.is_empty() { Vec::new() } else { crate::Text::new(text).blocks };
         }
     }
 }

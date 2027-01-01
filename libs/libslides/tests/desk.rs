@@ -268,3 +268,31 @@ fn a_long_text_becomes_smaller() {
     let laid = lay::lay(&whole, &lines(20), &deck.lists, &mut Plain);
     assert!(laid.size < 1000 && laid.height <= whole.room().1);
 }
+
+#[test]
+fn looks_change_for_a_whole_shape_and_a_selection() {
+    let mut desk = Desk::new(templates::deck(0));
+    let id = desk.slide().unwrap().shapes[0].id;
+    desk.write_in(id);
+    desk.write(Stroke::Letter, |e| e.insert("one two"));
+    desk.lay(&mut Plain);
+    assert!(desk.writing().unwrap().caret().is_some() && desk.writing().unwrap().marks().is_empty());
+    desk.select(|e| e.select_all());
+    assert_eq!(desk.writing().unwrap().marks().len(), 1);
+    desk.choose(vec![id]);
+    let bold = |desk: &Desk| desk.now().unwrap().letters.italic;
+    assert_ne!(bold(&desk), Some(true));
+    desk.change_text(|e| e.format(&libdocument::Letters { italic: Some(true), ..Default::default() }));
+    assert_eq!(bold(&desk), Some(true));
+    desk.undo();
+    assert_ne!(bold(&desk), Some(true));
+}
+
+#[test]
+fn notes_are_one_step() {
+    let mut desk = Desk::new(templates::deck(0));
+    ["a", "ab", "ab\nc"].into_iter().for_each(|t| desk.set_notes(t));
+    assert_eq!(text::plain(&desk.slide().unwrap().notes), "ab\nc");
+    desk.undo();
+    assert!(desk.slide().unwrap().notes.is_empty() && !desk.can_undo());
+}

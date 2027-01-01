@@ -5,8 +5,10 @@
 
 use alloc::rc::Rc;
 
-use libdocument::edit::{Place as Caret, Step};
-use libdocument::layout::Measure;
+use alloc::vec::Vec;
+
+use libdocument::edit::{Now, Place as Caret, Step};
+use libdocument::layout::{Address, Measure, Rect};
 use libdocument::{Editor, Length, Selection, StyleId};
 
 use super::Desk;
@@ -47,9 +49,7 @@ impl Desk {
     pub fn write_in(&mut self, id: u32) -> bool {
         let Some(shape) = self.shape(id).filter(|s| takes_text(s)).cloned() else { return false };
         let Some(whole) = self.whole(&shape) else { return false };
-        let blocks = shape.text.as_ref().map_or(&[][..], |t| &t.blocks);
-        let mut editor = Editor::new(whole.editable(blocks, &self.deck.lists));
-        editor.select_all();
+        let Some(mut editor) = self.editor(&shape) else { return false };
         let end = editor.selection().ends().1.clone();
         editor.select(Selection::at(end));
         self.text = Some(Writing { shape: id, editor, whole, laid: None, last: None });
@@ -87,6 +87,47 @@ impl Desk {
             if let Some(shape) = slide.shapes.iter_mut().find(|s| s.id == id) {
                 Rc::make_mut(shape).text.get_or_insert_with(Text::default).blocks = blocks;
             }
+        }
+    }
+
+    /// Changes the selected text, or all texts of the chosen shapes as one step.
+    pub fn change_text(&mut self, change: impl Fn(&mut Editor)) {
+        if self.text.is_some() {
+            return self.write(Stroke::Other, change);
+        }
+        let chosen: Vec<Rc<Shape>> = self.shapes.iter().filter_map(|id| self.shape(*id)).filter(|s| takes_text(s)).cloned().collect();
+        let mut new = Vec::new();
+        for shape in chosen {
+            let Some(mut editor) = self.editor(&shape) else { continue };
+            change(&mut editor);
+            self.deck.lists = editor.document().lists.clone();
+            new.push((shape.id, editor.document().body.clone()));
+        }
+        if new.is_empty() {
+            return;
+        }
+        // The lists only grow, so the step before can do with the new ones.
+        self.begin();
+        self.update_shapes(|shape| {
+            if let Some((_, blocks)) = new.iter().find(|n| n.0 == shape.id) {
+                shape.text.get_or_insert_with(Text::default).blocks = blocks.clone();
+            }
+        });
+    }
+
+    /// An editor with the whole text of a shape selected.
+    fn editor(&self, shape: &Shape) -> Option<Editor> {
+        let blocks = shape.text.as_ref().map_or(&[][..], |t| &t.blocks);
+        let mut editor = Editor::new(self.whole(shape)?.editable(blocks, &self.deck.lists));
+        editor.select_all();
+        Some(editor)
+    }
+
+    /// The looks of the selected text, or of the first chosen shape.
+    pub fn now(&self) -> Option<Now> {
+        match &self.text {
+            Some(text) => Some(text.editor.now()),
+            None => Some(self.editor(self.first().filter(|s| takes_text(s))?)?.now()),
         }
     }
 
@@ -172,5 +213,32 @@ impl Writing {
         let (x, y) = self.on_page(at)?;
         let (address, at) = self.laid.as_ref()?.layout.hit(0, x, y, false)?;
         Some(Caret::new(address, at))
+    }
+
+    /// The caret, from the corner of the shape.
+    pub fn caret(&self) -> Option<Rect> {
+        let laid = self.laid.as_ref()?;
+        let place = &self.editor.selection().caret;
+        let caret = laid.layout.caret(&place.address, place.at, 0)?;
+        Some(Rect { x: laid.x + caret.x, y: laid.y + caret.y, w: 0, h: caret.height })
+    }
+
+    /// The selected letters, from the corner of the shape.
+    pub fn marks(&self) -> Vec<Rect> {
+        let Some(laid) = self.laid.as_ref().filter(|_| !self.editor.selection().is_empty()) else { return Vec::new() };
+        let (start, end) = self.editor.selection().ends();
+        let mut found = Vec::new();
+        for (number, block) in self.editor.document().body.iter().enumerate() {
+            let address = Address::body(number);
+            let libdocument::Block::Paragraph(paragraph) = block else { continue };
+            if address < start.address || address > end.address {
+                continue;
+            }
+            let from = if address == start.address { start.at } else { 0 };
+            let to = if address == end.address { end.at } else { paragraph.text().len() };
+            found.extend(laid.layout.areas(&address, from, to, 0));
+        }
+        found.iter_mut().for_each(|a| (a.x, a.y) = (a.x + laid.x, a.y + laid.y));
+        found
     }
 }
