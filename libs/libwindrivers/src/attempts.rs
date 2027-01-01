@@ -215,6 +215,12 @@ pub fn next(rule: Rule, kept: &Kept, card: [u16; 2], sum: &[u8; 32]) -> Step {
     Step::Start(Record { card, sum: *sum, answer, state })
 }
 
+/// Whether the mark of a dark screen means the card with this name. One that names no card
+/// counts for all of them.
+pub fn darkened(mark: &[u8], name: &str) -> bool {
+    let whole = mark.len() == 7 && mark[2] == b'-' && mark[5] == b'-';
+    !whole || mark == name.as_bytes()
+}
 /// At a start of anyOS, before any driver starts: what the last time says. The
 /// new record, or `None` if nothing changes. `in_order` if the computer was switched
 /// off in order.
@@ -262,6 +268,13 @@ mod tests {
         }
         assert!([0x1af4, 0x1b36, 0x1234, 0x15ad, 0x80ee].iter().all(|v| rule([*v, 1]) == Rule::Itself));
         assert!([0x102b, 0x1022, 0xffff, 0].iter().all(|v| rule([*v, 0x2b85]) == Rule::Never));
+    }
+    #[test]
+    fn a_dark_screen_counts_for_its_card_only() {
+        assert!(darkened(b"01-00-0", "01-00-0") && !darkened(b"01-00-0", "10-00-0"));
+        for mark in [&b""[..], b"x", b"01-00", b"01-00-0\n"] {
+            assert!(darkened(mark, "01-00-0") && darkened(mark, "10-00-0"));
+        }
     }
     #[test]
     fn a_failed_driver_of_a_real_card_leaves_the_former_display() {

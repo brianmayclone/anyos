@@ -92,9 +92,10 @@ impl Plan {
         supported(driver, &network)?;
         modes(driver, &network)?;
         let all = network.pictures();
-        let picture = vidpn::choose(&all, wanted.0, wanted.1).ok_or("driver offers no picture")?;
+        let picture = vidpn::choose(&all, wanted.0, wanted.1)
+            .ok_or_else(|| format!("driver offers no picture: {}", network.offered()))?;
         if !network.pin(picture) {
-            return Err("driver offers no signal for the picture".into());
+            return Err(format!("driver offers no signal for the picture: {}", network.offered()));
         }
         // What is left open depends on the pinned modes.
         modes(driver, &network)?;

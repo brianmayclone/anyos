@@ -8,7 +8,7 @@
 use super::{
     super::memory::{
         self,
-        abi::{AllocationInfo, DriverMap, DriverUpdate},
+        abi::{mode, AllocationInfo, DriverMap, DriverUpdate},
         paging::{self, Operation},
         space::{Range, What},
         tables::Place,
@@ -92,7 +92,7 @@ impl<G: Ground> Engine<G> {
     /// Makes the tables for a range of the system, and says what goes into them.
     fn system_view(&mut self, at: u64, bytes: u64, what: What, place: Place) -> Result<Vec<Operation>> {
         let end = at.checked_add(bytes).ok_or(INVALID)?;
-        let (room, ground) = (&self.books.room, &self.ground);
+        let (room, ground) = (self.books.tables.system(), &self.ground);
         let pager = self.books.pager.as_mut().ok_or(INVALID)?;
         let made = pager.tables_mut().cover(
             at,
@@ -250,6 +250,11 @@ impl<G: Ground> Engine<G> {
     /// Only for changes of tables that the card has not used yet, so there is nothing
     /// that it could remember.
     pub(super) fn at_once(&mut self, mut list: Vec<Operation>) -> Result<()> {
+        if self.books.context == 0 && self.books.card.mmu.update_mode == mode::CARD_VIRTUAL {
+            // AMD's driver needs the context of the system for that. `system` writes it all
+            // as soon as there is one.
+            return Ok(());
+        }
         list.retain(|o| !matches!(o, Operation::Flush { .. }));
         self.write_now(&list)
     }

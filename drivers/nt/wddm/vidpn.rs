@@ -8,7 +8,7 @@
 //! documentation of d3dkmddi.h. No call into the driver happens here, so the
 //! lock is never held while the driver runs.
 use crate::sync::spinlock::Spinlock;
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const OK: u32 = 0;
@@ -165,6 +165,16 @@ impl VidPn {
             .filter(|c| c.width > 0 && c.height > 0)
             .collect()
     }
+    /// What the driver has entered, for the log: how many signals and pictures, and of the
+    /// first pictures kind, size and format
+    pub fn offered(&self) -> String {
+        let mut state = STATE.lock();
+        let signals = state.assigned(self.0, Side::Target).map(|t| t.known.len());
+        let Some(all) = state.assigned(self.0, Side::Source) else { return "no list of pictures".into() };
+        let first: Vec<_> =
+            all.known.iter().take(4).map(|m| [4, 8, 12, 28].map(|at| word(&m[..], at))).collect();
+        format!("signals {signals:?}, pictures {}, first {first:?}", all.known.len())
+    }
     /// Pictures in a second of the pinned signal. 60 if the driver names none.
     pub fn refresh(&self) -> (u32, u32) {
         let mut state = STATE.lock();
@@ -230,7 +240,11 @@ pub unsafe extern "win64" fn query(network: u64, version: u32, out: *mut *const 
     if STATE.lock().network(network).is_none() {
         return BAD_NETWORK;
     }
-    if version != 1 { UNSUPPORTED } else { answer(out, &INTERFACE) }
+    if version != 1 {
+        crate::serial_println!("NT display: the driver wants version {} of the table for modes, there is only 1", version);
+        return UNSUPPORTED;
+    }
+    answer(out, &INTERFACE)
 }
 
 /// `DXGK_VIDPN_INTERFACE`: a version, then ten functions
@@ -289,6 +303,7 @@ static MODES: [Function; 8] = [
 ];
 
 extern "win64" fn refused() -> u32 {
+    crate::serial_println!("NT display: the driver wants to change which output is used");
     UNSUPPORTED
 }
 unsafe extern "win64" fn topology(network: u64, out: *mut u64, table: *mut *const Function) -> u32 {

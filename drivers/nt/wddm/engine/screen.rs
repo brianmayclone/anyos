@@ -76,7 +76,8 @@ struct Standard {
 struct Listed {
     opened: u64,
     address: u64,
-    /// Where it is in its segment, as DXGKARG_SETVIDPNSOURCEADDRESS counts
+    /// Where it is in its segment, as DXGKARG_SETVIDPNSOURCEADDRESS counts. AMD's driver
+    /// takes that for something of its own and crashes, so it gets 0.
     physical: u64,
     segment: u16,
     adapter: u16,
@@ -359,7 +360,7 @@ impl<G: Ground> Engine<G> {
             Ok(Listed {
                 opened: opened(id),
                 address,
-                physical: base.checked_add(place.offset).ok_or(INVALID)?,
+                physical: if self.ground.virtual_lists() { 0 } else { base.checked_add(place.offset).ok_or(INVALID)? },
                 segment: u16::try_from(place.segment + 1).map_err(|_| INVALID)?,
                 adapter: 0,
             })

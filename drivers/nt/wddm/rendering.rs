@@ -239,11 +239,6 @@ fn later(luid: Luid, work: impl FnOnce(&mut Own) + Send + 'static) {
     }
 }
 
-/// Only under `STATE`, as `value`
-fn history<'a>(page: Option<u64>) -> Option<History<'a>> {
-    // SAFETY: as in `value`.
-    page.and_then(|p| physmap::phys_to_virt(PhysAddr::new(p))).map(|at| unsafe { History::of(at as u64) })
-}
 /// The value of a fence. Only under `STATE`, which keeps the page.
 fn value(page: Option<u64>) -> u64 {
     let word = page.and_then(|p| physmap::phys_to_virt(PhysAddr::new(p)));
@@ -634,18 +629,10 @@ impl Render for Program<'_> {
         let list = self.fences(luid, list)?;
         on(luid, move |e| list.into_iter().try_for_each(|(id, value)| if back { e.set_fence(id, value) } else { e.signal(id, value) }))
     }
-    fn times(&self, device: u32, list: &[(u32, u64)]) -> Result<Vec<u64>> {
-        self.device(device)?;
-        let state = STATE.lock();
-        list.iter().map(|(number, _)| match &state.get(self.owner, *number)?.kind {
-            Kind::Fence { page, .. } if value(*page) == NEVER => Err(GONE),
-            Kind::Fence { page, .. } => Ok(history(*page).map_or(0, |h| h.times())),
-            _ => Err(INVALID_PARAMETER),
-        }).collect()
-    }
-    fn wait(&self, device: u32, list: &[(u32, u64)], any: bool, mut first: Vec<u64>) -> Result<()> {
+    fn wait(&self, device: u32, list: &[(u32, u64)], any: bool) -> Result<()> {
         let (luid, _) = self.device(device)?;
         // A fence may reach its value and be set back before this thread looks again.
+        let mut first: Vec<u64> = Vec::new();
         let mut waiting = None;
         loop {
             {
@@ -655,7 +642,8 @@ impl Render for Program<'_> {
                     let Kind::Fence { page, .. } = &state.get(self.owner, *number)?.kind else {
                         return Err(INVALID_PARAMETER);
                     };
-                    let history = history(*page);
+                    // SAFETY: as in `value`.
+                    let history = page.and_then(|p| physmap::phys_to_virt(PhysAddr::new(p))).map(|at| unsafe { History::of(at as u64) });
                     // Before the value, or what happens in between would be missed.
                     if i == first.len() {
                         first.push(history.as_ref().map_or(0, History::times));

@@ -329,6 +329,13 @@ pub(crate) fn register_unowned(fb: &FramebufferInfo) -> bool {
     true
 }
 
+/// The same for a picture that the driver of its maker left behind on this card
+pub(crate) fn left_behind(pci: &PciDevice, fb: &FramebufferInfo) -> Option<(Box<dyn GpuDriver>, Box<dyn crate::drivers::hal::Driver>)> {
+    const NAME: &str = "Standard display";
+    let gpu = FirmwareGpu::from_firmware(fb, Some(pci), NAME, "firmware")?;
+    Some((Box::new(gpu), Box::new(super::GpuHalDriver { name: NAME, render_only: false })))
+}
+
 pub(super) fn register(
     pci: &PciDevice,
     name: &'static str,

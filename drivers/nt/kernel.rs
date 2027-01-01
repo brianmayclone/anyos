@@ -18,7 +18,10 @@ extern "win64" fn irql() -> u8 {
     context::irql()
 }
 extern "win64" fn physical_address(p: *const c_void) -> u64 {
-    super::memory::physical(p as u64).unwrap_or(0)
+    super::memory::physical(p as u64).unwrap_or_else(|| {
+        super::system::NOWHERE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        0
+    })
 }
 /// Bounded text output of the C functions. `args` points to eight byte wide
 /// argument slots, as in a Windows variable argument list.
@@ -325,10 +328,11 @@ unsafe extern "win64" fn remove_head(head: *mut [u64; 2], _lock: u64) -> u64 {
 pub(super) unsafe extern "win64" fn init_dpc(dpc: *mut u8, routine: u64, argument: u64) {
     dpc.write_bytes(0, 64);
     dpc.write(0x13);
+    super::dpc::set_importance(dpc, super::dpc::MEDIUM);
     dpc.add(0x18).cast::<u64>().write(routine);
     dpc.add(0x20).cast::<u64>().write(argument);
 }
-extern "win64" fn queue_dpc(dpc: *mut u8, a: u64, b: u64) -> u8 {
+unsafe extern "win64" fn queue_dpc(dpc: *mut u8, a: u64, b: u64) -> u8 {
     context::defer(dpc as usize, a, b).into()
 }
 /// Run a KDPC that was taken from the queue.
@@ -507,7 +511,10 @@ unsafe extern "win64" fn create_thread(
     }
     thread.write_bytes(0, super::memory::OBJECT);
     object(thread, 6, 0x18, 0);
-    if !spawn_with(routine, argument, 0, thread as u64) {
+    let handles = context::domain().map(|d| &d.threads);
+    let known = handles.is_some_and(|h| h.lock().add(thread as u64));
+    if !known || !spawn_with(routine, argument, 0, thread as u64) {
+        handles.inspect(|h| h.lock().remove(thread as u64));
         super::memory::free(thread);
         return 0xc000_009a;
     }
@@ -575,14 +582,6 @@ unsafe extern "win64" fn processor_from_index(index: u32, out: *mut u32) -> u32 
     }
     out.write(index << 16);
     0
-}
-unsafe extern "win64" fn mapped_address(mdl: *const u8, mode: u8) -> u64 {
-    // A program could not use an address of the kernel.
-    if mode != 0 {
-        crate::serial_println!("NT driver: a memory list for a program refused");
-        return 0;
-    }
-    mdl.add(0x18).cast::<u64>().read()
 }
 extern "win64" fn not_found() -> u32 {
     0xc000_0034
@@ -828,7 +827,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeStallExecutionProcessor" => stall as *const () as usize,
         "MmGetPhysicalAddress" => physical_address as *const () as usize,
         "MmGetSystemRoutineAddress" => routine_address as *const () as usize,
-        "MmMapLockedPagesSpecifyCache" => mapped_address as *const () as usize,
+        "MmMapLockedPagesSpecifyCache" => super::system::mdl::mapped_address as *const () as usize,
         "ExInterlockedInsertTailList" => insert_tail as *const () as usize,
         "ExInterlockedRemoveHeadList" => remove_head as *const () as usize,
         "KeAcquireSpinLockRaiseToDpc" => lock_raise as *const () as usize,

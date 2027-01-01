@@ -57,6 +57,10 @@ static IMAGES: Spinlock<Vec<(u64, u64)>> = Spinlock::new(Vec::new());
 pub(super) fn image_at(address: u64) -> Option<u64> {
     IMAGES.lock().iter().find(|(from, to)| (*from..*to).contains(&address)).map(|(from, _)| *from)
 }
+/// Beginning and end of every image in memory, the oldest first
+pub(super) fn images() -> Vec<(u64, u64)> {
+    IMAGES.lock().clone()
+}
 /// Eight bytes of the kernel's half, or nothing where no memory is
 pub(super) fn look(at: u64) -> Option<u64> {
     let there = |at: u64| at >= 0xffff_8000_0000_0000 && physical(at).is_some();

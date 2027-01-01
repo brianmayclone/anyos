@@ -57,6 +57,8 @@ pub trait Objects {
     fn create_event(&self, device: u32, event: u64) -> Result<u32>;
     /// Sets this event once, when all of these contexts get there.
     fn tell(&self, contexts: &[u32], event: u64) -> Result<()>;
+    /// Sets this event once, when all of these fences have their value, or one if `any`.
+    fn watch(&self, device: u32, list: &[(u32, u64)], any: bool, event: u64) -> Result<()>;
     /// Any that was made by a program, also a fence that it sees
     fn destroy_object(&self, object: u32) -> Result<()>;
     /// The context signals them, or waits for one after the other, when it gets there.

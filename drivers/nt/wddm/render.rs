@@ -88,11 +88,8 @@ pub trait Render {
     fn destroy_fence(&self, fence: u32) -> Result<()>;
     /// `back`: also to a smaller value
     fn signal(&self, device: u32, list: &[(u32, u64)], back: bool) -> Result<()>;
-    /// How often each of these fences went back. Their values do not matter.
-    fn times(&self, device: u32, list: &[(u32, u64)]) -> Result<Vec<u64>>;
-    /// Until all have their value, or one if `any`. It also counts what they had since they
-    /// went back `since` times, or from now on if that is empty.
-    fn wait(&self, device: u32, list: &[(u32, u64)], any: bool, since: Vec<u64>) -> Result<()>;
+    /// Until all have their value, or one if `any`
+    fn wait(&self, device: u32, list: &[(u32, u64)], any: bool) -> Result<()>;
     /// `signal` or wait, when the context gets there
     fn queue(&self, context: u32, list: &[(u32, u64)], signal: Option<How>) -> Result<()>;
     fn lock(&self, device: u32, allocation: u32) -> Result<u64>;
@@ -269,28 +266,12 @@ fn run<U: User>(op: Op, c: &Call<U>, cards: &(impl Render + Facts + Objects + Ra
             cards.signal(first, &c.fences([16, 12])?, how.back)
         }
         Op::WaitForSynchronizationObjectFromCpu => {
-            // With an event the library in the program waits with a thread, display_wait.h.
-            if c.pointer([24, 16]) != 0 {
-                return Err(NOT_SUPPORTED);
+            let (list, any) = (c.fences([16, 12])?, c.word([32, 20]) & 1 != 0);
+            // With an event the call returns at once.
+            match c.pointer([24, 16]) {
+                0 => cards.wait(first, &list, any),
+                event => cards.watch(first, &list, any, event),
             }
-            // Our library looks first, and waits with another thread. What happens before that
-            // thread is here counts as well.
-            const LOOK: u32 = 1 << 30;
-            const SINCE: u32 = 1 << 31;
-            let (list, flags) = (c.fences([16, 12])?, c.word([32, 20]));
-            let values = c.pointer([16, 12]);
-            if flags & LOOK != 0 {
-                let times = cards.times(first, &list)?;
-                return write(c.user, values, &times.iter().flat_map(|t| t.to_le_bytes()).collect::<Vec<_>>());
-            }
-            let since = if flags & SINCE != 0 {
-                let after = values.checked_add(list.len() as u64 * 8).ok_or(INVALID_PARAMETER)?;
-                let data = c.user.read(after, list.len() * 8).ok_or(ACCESS_VIOLATION)?;
-                data.chunks_exact(8).map(|b| b.iter().rev().fold(0, |sum, b| sum << 8 | u64::from(*b))).collect()
-            } else {
-                Vec::new()
-            };
-            cards.wait(first, &list, flags & 1 != 0, since)
         }
         Op::UpdateGpuVirtualAddress => ranges::change(c, first, cards),
         Op::SignalSynchronizationObjectFromGpu2 => ranges::signal(c, cards),

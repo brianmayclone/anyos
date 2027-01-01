@@ -267,7 +267,8 @@ pub trait GpuDriver: Send {
     }
 
     /// Per-page physical addresses of the active primary framebuffer,
-    /// in scanline order. Length == ceil(height * pitch / FRAME_SIZE).
+    /// in scanline order. Each frame has ceil(height * pitch / FRAME_SIZE)
+    /// pages. Only scanout_page() drivers expose a second frame.
     /// Default returns a single-entry list synthesised from `get_mode`
     /// for legacy contiguous-only drivers; modern drivers (virtio-gpu)
     /// override this with the actual scatter-gather page list.
@@ -392,6 +393,11 @@ pub trait GpuDriver: Send {
 
     /// Flip front/back buffers (page flip).
     fn flip(&mut self) {}
+
+    /// Some only for two adjacent, page-aligned frames in framebuffer_pages().
+    /// Drivers opting in must support synchronous page selection without waiting.
+    fn scanout_page(&self) -> Option<u32> { None }
+    fn select_page(&mut self, _page: u32) -> bool { false }
 
     /// Get the physical address of the current back buffer.
     fn back_buffer_phys(&self) -> Option<u32> {
@@ -1190,6 +1196,17 @@ pub(crate) fn try_scanout_blit(cmd: [u32; 9]) -> u32 {
     } else {
         done as u32
     }
+}
+
+/// The compositor holds its scene lock. Never block on another GPU operation.
+pub(crate) fn try_select_page(page: u32, pitch: u32, height: u32) -> bool {
+    let Some(mut devices) = try_lock_gpu() else { return false };
+    let Some(g) = devices.display.as_deref_mut() else { return false };
+    if is_gpu_poisoned() || !validate_gpu_vtable(g) || page > 1 {
+        return false;
+    }
+    let (_, h, stride, _) = g.get_mode();
+    (stride, h) == (pitch, height) && g.scanout_page().is_some() && g.select_page(page)
 }
 
 /// Non-blocking GPU access (for use during panic/RSOD where yielding is not safe).

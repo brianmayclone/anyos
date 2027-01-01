@@ -428,6 +428,8 @@ impl Desktop {
         desktop.compositor.try_enable_gmr();
         if desktop.compositor.back_buffer.direct() {
             anyos_std::println!("compositor: composing into mapped scanout RAM");
+        } else if desktop.compositor.hw_double_buffer {
+            anyos_std::println!("compositor: two scanout pages");
         } else if desktop.compositor.gmr_active {
             anyos_std::println!("compositor: DMA backbuffer mode active");
         } else {
@@ -810,6 +812,12 @@ impl Desktop {
                 self.compositor.resize_fb(new_w, new_h, fb.pitch, rotation);
                 self.compositor.damage_all();
                 anyos_std::println!("compositor: another driver shows the desktop");
+            } else if self.compositor.hw_double_buffer {
+                // A modeset may reset the display start even at the same size.
+                self.compositor.try_enable_gmr();
+                if !self.compositor.hw_double_buffer {
+                    self.compositor.damage_all();
+                }
             }
             return;
         }
@@ -991,6 +999,8 @@ impl Desktop {
                 }
             }
         }
+
+        self.compositor.finish_scanout();
 
         // Collect frame ACKs for windows that presented content in this frame.
         // The render thread emits these via evt_chan_emit_to AFTER releasing the lock

@@ -100,7 +100,8 @@ unsafe fn file_name(string: *const u8) -> Result<String, u32> {
     String::from_utf16(&units).map_err(|_| INVALID)
 }
 
-fn load(root: u64, path: &str) -> Result<u64, u32> {
+/// The contents of the file that a driver means
+fn find(root: u64, path: &str) -> Result<Vec<u8>, u32> {
     let Some(domain) = context::domain() else {
         return Err(BAD_HANDLE);
     };
@@ -136,9 +137,30 @@ fn load(root: u64, path: &str) -> Result<u64, u32> {
     if name.is_empty() || name.starts_with('.') || name.contains(['\\', '/', ':', '\0']) {
         return Err(NOT_FOUND);
     }
-    let data = package_file(name).ok_or(NOT_FOUND)?;
+    package_file(name).ok_or(NOT_FOUND)
+}
+fn load(root: u64, path: &str) -> Result<u64, u32> {
+    let data = find(root, path)?;
+    let domain = context::domain().ok_or(BAD_HANDLE)?;
     let result = domain.files.lock().keep(data, false);
     result
+}
+
+/// `ZwQueryFullAttributesFile`. The times of FILE_NETWORK_OPEN_INFORMATION stay zero, as
+/// where a file system does not know them.
+pub(super) unsafe extern "win64" fn file_facts(object: *const u8, out: *mut u8) -> u32 {
+    if object.is_null() || out.is_null() {
+        return INVALID;
+    }
+    let size = match file_name(field(object, 0x10)).and_then(|path| find(field(object, 8), &path)) {
+        Ok(data) => data.len(),
+        Err(code) => return code,
+    };
+    out.write_bytes(0, 0x38);
+    set(out, 0x20, size.next_multiple_of(4096) as u64);
+    set(out, 0x28, size as u64);
+    set(out, 0x30, 0x80u32); // FILE_ATTRIBUTE_NORMAL
+    OK
 }
 
 unsafe fn open(out: *mut u64, object: *const u8, status: *mut u64, write: bool) -> u32 {
@@ -215,6 +237,16 @@ pub(super) unsafe extern "win64" fn read_file(
     let Some(domain) = context::domain() else {
         return BAD_HANDLE;
     };
+    // Display events are handles. Pin the object before moving the file cursor
+    // and signal only after both data and IO_STATUS_BLOCK have been published.
+    let completion = if !event.is_null() && domain.apart.load(Ordering::Relaxed) {
+        match super::events::get(event as u64, 2) { // EVENT_MODIFY_STATE
+            Ok(object) => Some(object),
+            Err(code) => return code,
+        }
+    } else {
+        None
+    };
     let mut table = domain.files.lock();
     let Some(f) = table.files.iter_mut().find(|f| f.handle == handle && !f.folder) else {
         return BAD_HANDLE;
@@ -232,11 +264,32 @@ pub(super) unsafe extern "win64" fn read_file(
     }
     status.write(code.into());
     status.add(1).write(n as u64);
-    if event as u64 >= 0xffff_8000_0000_0000 {
+    if let Some(object) = completion {
+        kernel::set_event(object.ptr());
+    } else if event as u64 >= 0xffff_8000_0000_0000 {
         kernel::set_event(event);
     }
     code
 }
+/// The package table grants neither write nor append access. A valid handle
+/// identifies a read-only snapshot, never a writable VFS file to flush.
+pub(super) unsafe extern "win64" fn flush_file(handle: u64, status: *mut u64) -> u32 {
+    if context::irql() != 0 {
+        return 0xc000_0184; // STATUS_INVALID_DEVICE_STATE
+    }
+    if status.is_null() {
+        return INVALID;
+    }
+    let valid = context::domain().is_some_and(|domain| {
+        let table = domain.files.lock();
+        !domain.dead() && table.files.iter().any(|file| file.handle == handle)
+    });
+    let code = if valid { DENIED } else { BAD_HANDLE };
+    status.write_unaligned(code.into());
+    status.add(1).write_unaligned(0);
+    code
+}
+
 pub(super) unsafe extern "win64" fn query_file(
     handle: u64,
     status: *mut u64,

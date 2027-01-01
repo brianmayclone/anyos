@@ -592,7 +592,8 @@ pub fn sys_map_framebuffer(out_info_ptr: u64) -> u32 {
     let Some(Some((mode, fb_phys, retired, changed))) = crate::drivers::gpu::with_gpu(|g| {
         let mode = g.get_mode();
         let (_, height, pitch, _) = mode;
-        let size = (height as usize).checked_mul(pitch as usize)?;
+        let frames = if g.scanout_page().is_some() { 2 } else { 1 };
+        let size = (height as usize).checked_mul(pitch as usize)?.checked_mul(frames)?;
         if size == 0 || size > 0x0400_0000 {
             return None;
         }
@@ -729,6 +730,9 @@ pub fn sys_gpu_command(cmd_buf_ptr: u64, cmd_count: u32) -> u32 {
     if count == 1 && raw[32..36] == 1u32.to_le_bytes() {
         let cmd: [u32; 9] =
             core::array::from_fn(|i| u32::from_le_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap()));
+        if cmd[0] == 7 {
+            return crate::drivers::gpu::try_select_page(cmd[1], cmd[2], cmd[3]) as u32;
+        }
         if matches!(cmd[0], 2 | 3) {
             return crate::drivers::gpu::try_scanout_blit(cmd);
         }
@@ -1315,10 +1319,11 @@ pub(super) fn capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> Resu
             // temporary mapping supervisor-only and remove it on every exit.
             let pages = g.framebuffer_pages();
             let count = (height as usize * pitch as usize).div_ceil(4096);
-            if pages.len() < count { return 1; }
+            let start = g.scanout_page().unwrap_or(0) as usize * count;
+            let Some(pages) = pages.get(start..start + count) else { return 1 };
             let address = |i: usize| VirtAddr::new(0x3000_0000 + (i * 4096) as u64);
             let mut mapped = 0;
-            for &page in &pages[..count] {
+            for &page in pages {
                 let v = address(mapped);
                 if virtual_mem::virt_to_phys(v).is_some()
                     || !virtual_mem::map_page(v, PhysAddr::new(page), 1) {
@@ -1476,7 +1481,8 @@ pub fn sys_vram_map(target_tid: u32, vram_offset: u32, num_bytes: u32) -> u32 {
 ///
 /// (0, 0) releases the previous registration before its pages can be freed.
 /// (0, size) returns 1 for matching off-screen RAM, 2 for a matching live
-/// firmware aperture requiring no update commands, 0 otherwise.
+/// firmware aperture requiring no update commands, 3 + visible page for
+/// paired scanout mappings, 0 otherwise.
 /// (ptr, size) registers an actual DMA buffer. Register and release return
 /// 0 on success and u32::MAX on failure.
 #[cfg(target_arch = "x86_64")]
@@ -1490,16 +1496,19 @@ pub fn sys_gpu_register_backbuffer(buf_ptr: u64, buf_size: u32) -> u32 {
             _ => u32::MAX,
         };
     }
-    let Some((packed_size, direct, live)) = crate::drivers::gpu::with_gpu(|g| {
+    let Some((packed_size, direct, live, page)) = crate::drivers::gpu::with_gpu(|g| {
         let (w, h, pitch, _) = g.get_mode();
         let size = w.checked_mul(4).and_then(|row| row.checked_mul(h));
         let direct = g.supports_direct_scanout() && w.checked_mul(4) == Some(pitch);
         let live = g.live_scanout() && pitch.checked_mul(h) == Some(buf_size);
-        (size, direct, live)
+        (size, direct, live, g.scanout_page().filter(|_| pitch.checked_mul(h) == Some(buf_size)))
     }) else {
         return u32::MAX;
     };
     if buf_ptr == 0 {
+        if let Some(front) = page {
+            return 3 + front;
+        }
         if live {
             return 2;
         }

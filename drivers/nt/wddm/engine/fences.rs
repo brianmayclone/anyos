@@ -6,6 +6,7 @@ use super::{
     super::memory::PAGE,
     books::Fence,
     changes,
+    watches,
     history::History,
     Engine, Ground, Pages, Result, CONFLICT, INVALID, NO_SPACE,
 };
@@ -54,6 +55,7 @@ impl<G: Ground> Engine<G> {
             // Its last value counts for those who wait.
             let _ = self.scheduler.signal(id, number(&fence.page).load(Ordering::Acquire));
             self.take_pages(fence.owner, fence.page, fence.at, PAGE);
+            self.end_watches(id);
         }
     }
     /// The highest value of all, which says that the card has lost its work
@@ -82,6 +84,7 @@ impl<G: Ground> Engine<G> {
                 let _ = self.scheduler.set(id, fence.told);
                 let _ = self.scheduler.went_back(id);
                 self.ground.reached(id, highest);
+                watches::reached(&mut self.watches, id, highest);
                 continue;
             }
             let there = page.fetch_max(known, Ordering::AcqRel);
@@ -91,9 +94,11 @@ impl<G: Ground> Engine<G> {
             let now = there.max(known);
             if now > fence.told {
                 self.ground.reached(id, now);
+                watches::reached(&mut self.watches, id, now);
             }
             fence.told = now;
         }
+        self.ring_watches();
     }
 
     /// Keeps an allocation where it is, so that the program can look at it. As often

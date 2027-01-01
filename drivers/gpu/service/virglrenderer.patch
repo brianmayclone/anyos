@@ -1,5 +1,5 @@
 diff --git a/src/venus/vkr_device.c b/src/venus/vkr_device.c
-index 9144180..da7b681 100644
+index 9144180..bd996b1 100644
 --- a/src/venus/vkr_device.c
 +++ b/src/venus/vkr_device.c
 @@ -132,19 +132,27 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
@@ -35,6 +35,46 @@ index 9144180..da7b681 100644
        if (physical_dev->EXT_external_memory_dma_buf)
           exts[ext_count++] = "VK_EXT_external_memory_dma_buf";
        if (physical_dev->KHR_external_fence_fd)
+@@ -188,6 +196,8 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+       return;
+    }
+ 
++   vkr_spares_init(dev);
++
+    mtx_init(&dev->free_sync_mutex, mtx_plain);
+    list_inithead(&dev->free_syncs);
+ 
+@@ -324,6 +334,8 @@ vkr_device_destroy(struct vkr_context *ctx, struct vkr_device *dev, bool destroy
+          vkr_log("vkDeviceWaitIdle(%p) failed(%d)", dev, (int32_t)result);
+    }
+ 
++   vkr_spares_fini(dev);
++
+    mtx_destroy(&dev->object_mutex);
+ 
+    if (!list_is_empty(&dev->objects)) {
+diff --git a/src/venus/vkr_device.h b/src/venus/vkr_device.h
+index 189df6f..46c0a8e 100644
+--- a/src/venus/vkr_device.h
++++ b/src/venus/vkr_device.h
+@@ -26,6 +26,17 @@ struct vkr_device {
+ 
+    mtx_t object_mutex;
+    struct list_head objects;
++
++   /* anyOS: see vkr_spares_take */
++   struct {
++      mtx_t mutex;
++      cnd_t cond;
++      thrd_t thread;
++      bool running, join, failed;
++      uint32_t asked, ready_count, done_count;
++      uint64_t took_ns;
++      VkSemaphore ready[8], done[64];
++   } spares;
+ };
+ VKR_DEFINE_OBJECT_CAST(device, VK_OBJECT_TYPE_DEVICE, VkDevice)
+ 
 diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
 index bd92ff4..6d158cf 100644
 --- a/src/venus/vkr_device_memory.c
@@ -240,10 +280,195 @@ index b0b6691..a8da229 100644
     VkPhysicalDeviceMemoryProperties memory_properties;
     VkPhysicalDeviceIDProperties id_properties;
 diff --git a/src/venus/vkr_queue.c b/src/venus/vkr_queue.c
-index 61b94be..b479d6e 100644
+index 61b94be..457d940 100644
 --- a/src/venus/vkr_queue.c
 +++ b/src/venus/vkr_queue.c
-@@ -586,6 +586,29 @@ vkr_dispatch_vkImportSemaphoreResourceMESA(
+@@ -5,6 +5,8 @@
+ 
+ #include "vkr_queue.h"
+ 
++#include <time.h>
++
+ #include "venus-protocol/vn_protocol_renderer_queue.h"
+ 
+ #include "vkr_context.h"
+@@ -496,18 +498,173 @@ vkr_dispatch_vkResetFenceResourceMESA(struct vn_dispatch_context *dispatch,
+       close(fd);
+ }
+ 
++/* anyOS: Some drivers take 2 ms to make or to destroy a semaphore, and programs with
++ * OpenGL do that several times for each picture. If the first ones of a program took
++ * that long, a thread keeps plain ones ready and destroys old ones. Nothing is used
++ * twice, because a semaphore that was signaled cannot be reset.
++ */
++#define VKR_SPARES_AFTER 16
++#ifndef VKR_SPARES_SLOW_NS
++#define VKR_SPARES_SLOW_NS 100000
++#endif
++
++static uint64_t
++vkr_spares_now(void)
++{
++   struct timespec now;
++   clock_gettime(CLOCK_MONOTONIC, &now);
++   return now.tv_sec * 1000000000ull + now.tv_nsec;
++}
++
++static int
++vkr_spares_thread(void *arg)
++{
++   struct vkr_device *dev = arg;
++   struct vn_device_proc_table *vk = &dev->proc_table;
++   const VkDevice device = dev->base.handle.device;
++   const VkSemaphoreCreateInfo info = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
++
++   u_thread_setname("vkr-spares");
++   mtx_lock(&dev->spares.mutex);
++   while (!dev->spares.join) {
++      if (dev->spares.ready_count < ARRAY_SIZE(dev->spares.ready) && !dev->spares.failed) {
++         VkSemaphore made = VK_NULL_HANDLE;
++         mtx_unlock(&dev->spares.mutex);
++         const VkResult result = vk->CreateSemaphore(device, &info, NULL, &made);
++         mtx_lock(&dev->spares.mutex);
++         /* Only this thread adds, so there is still room. The program hears of a
++          * failure when it asks the driver itself.
++          */
++         if (result == VK_SUCCESS)
++            dev->spares.ready[dev->spares.ready_count++] = made;
++         else
++            dev->spares.failed = true;
++      } else if (dev->spares.done_count) {
++         const VkSemaphore old = dev->spares.done[--dev->spares.done_count];
++         mtx_unlock(&dev->spares.mutex);
++         vk->DestroySemaphore(device, old, NULL);
++         mtx_lock(&dev->spares.mutex);
++      } else {
++         cnd_wait(&dev->spares.cond, &dev->spares.mutex);
++      }
++   }
++   mtx_unlock(&dev->spares.mutex);
++   return 0;
++}
++
++void
++vkr_spares_init(struct vkr_device *dev)
++{
++   mtx_init(&dev->spares.mutex, mtx_plain);
++   cnd_init(&dev->spares.cond);
++}
++
++/* Before the device goes, and after all its work is done. */
++void
++vkr_spares_fini(struct vkr_device *dev)
++{
++   struct vn_device_proc_table *vk = &dev->proc_table;
++   const VkDevice device = dev->base.handle.device;
++
++   if (dev->spares.running) {
++      mtx_lock(&dev->spares.mutex);
++      dev->spares.join = true;
++      cnd_signal(&dev->spares.cond);
++      mtx_unlock(&dev->spares.mutex);
++      thrd_join(dev->spares.thread, NULL);
++   }
++   for (uint32_t i = 0; i < dev->spares.ready_count; i++)
++      vk->DestroySemaphore(device, dev->spares.ready[i], NULL);
++   for (uint32_t i = 0; i < dev->spares.done_count; i++)
++      vk->DestroySemaphore(device, dev->spares.done[i], NULL);
++   cnd_destroy(&dev->spares.cond);
++   mtx_destroy(&dev->spares.mutex);
++}
++
++static VkSemaphore
++vkr_spares_take(struct vkr_device *dev)
++{
++   VkSemaphore spare = VK_NULL_HANDLE;
++
++   mtx_lock(&dev->spares.mutex);
++   if (dev->spares.ready_count) {
++      spare = dev->spares.ready[--dev->spares.ready_count];
++      cnd_signal(&dev->spares.cond);
++   }
++   mtx_unlock(&dev->spares.mutex);
++   return spare;
++}
++
++/* The program has just made one itself, which took this long. */
++static void
++vkr_spares_learn(struct vkr_device *dev, uint64_t ns)
++{
++   mtx_lock(&dev->spares.mutex);
++   if (!dev->spares.running && dev->spares.asked < VKR_SPARES_AFTER) {
++      dev->spares.took_ns += ns;
++      if (++dev->spares.asked == VKR_SPARES_AFTER &&
++          dev->spares.took_ns >= (uint64_t)VKR_SPARES_AFTER * VKR_SPARES_SLOW_NS)
++         dev->spares.running =
++            thrd_create(&dev->spares.thread, vkr_spares_thread, dev) == thrd_success;
++   }
++   mtx_unlock(&dev->spares.mutex);
++}
++
++/* False if the caller has to destroy it: a program that destroys faster than the
++ * driver does waits for it.
++ */
++static bool
++vkr_spares_drop(struct vkr_device *dev, VkSemaphore old)
++{
++   mtx_lock(&dev->spares.mutex);
++   const bool room =
++      dev->spares.running && dev->spares.done_count < ARRAY_SIZE(dev->spares.done);
++   if (room) {
++      dev->spares.done[dev->spares.done_count++] = old;
++      cnd_signal(&dev->spares.cond);
++   }
++   mtx_unlock(&dev->spares.mutex);
++   return room;
++}
++
+ static void
+ vkr_dispatch_vkCreateSemaphore(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCreateSemaphore *args)
+ {
+-   vkr_semaphore_create_and_add(dispatch->data, args);
++   struct vkr_context *ctx = dispatch->data;
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   const bool plain = !args->pCreateInfo->pNext && !args->pCreateInfo->flags;
++   const VkSemaphore spare = plain ? vkr_spares_take(dev) : VK_NULL_HANDLE;
++   if (spare == VK_NULL_HANDLE) {
++      const uint64_t begun = vkr_spares_now();
++      vkr_semaphore_create_and_add(ctx, args);
++      if (plain)
++         vkr_spares_learn(dev, vkr_spares_now() - begun);
++      return;
++   }
++
++   struct vkr_semaphore *sem = vkr_context_alloc_object(
++      ctx, sizeof(*sem), VK_OBJECT_TYPE_SEMAPHORE, args->pSemaphore);
++   if (!sem) {
++      dev->proc_table.DestroySemaphore(dev->base.handle.device, spare, NULL);
++      args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
++      return;
++   }
++   sem->base.handle.semaphore = spare;
++   args->ret = VK_SUCCESS;
++   vkr_device_add_object(ctx, dev, &sem->base);
+ }
+ 
+ static void
+ vkr_dispatch_vkDestroySemaphore(struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkDestroySemaphore *args)
+ {
+-   vkr_semaphore_destroy_and_remove(dispatch->data, args);
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   struct vkr_semaphore *sem = vkr_semaphore_from_handle(args->semaphore);
++   if (sem && vkr_spares_drop(dev, sem->base.handle.semaphore))
++      vkr_device_remove_object(dispatch->data, dev, &sem->base);
++   else
++      vkr_semaphore_destroy_and_remove(dispatch->data, args);
+ }
+ 
+ static void
+@@ -586,6 +743,29 @@ vkr_dispatch_vkImportSemaphoreResourceMESA(
     /* resourceId 0 is for importing a signaled payload to sync_fd fence */
     assert(!res_info->resourceId);
  
@@ -273,6 +498,23 @@ index 61b94be..b479d6e 100644
     const VkImportSemaphoreFdInfoKHR import_info = {
        .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
        .semaphore = res_info->semaphore,
+diff --git a/src/venus/vkr_queue.h b/src/venus/vkr_queue.h
+index 6a3a909..8d71b22 100644
+--- a/src/venus/vkr_queue.h
++++ b/src/venus/vkr_queue.h
+@@ -75,6 +75,12 @@ vkr_context_init_fence_dispatch(struct vkr_context *ctx);
+ void
+ vkr_context_init_semaphore_dispatch(struct vkr_context *ctx);
+ 
++void
++vkr_spares_init(struct vkr_device *dev);
++
++void
++vkr_spares_fini(struct vkr_device *dev);
++
+ void
+ vkr_context_init_event_dispatch(struct vkr_context *ctx);
+ 
 diff --git a/src/venus/vkr_ring.c b/src/venus/vkr_ring.c
 index c4944e6..b12738c 100644
 --- a/src/venus/vkr_ring.c

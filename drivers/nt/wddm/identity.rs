@@ -53,6 +53,12 @@ fn named(at: u64, list: &[(Vec<u8>, u32)]) -> Vec<u8> {
     heads
 }
 
+/// Identifiers that lists of rights know the owner of a token by, its own one first
+pub fn sids(who: Who) -> Vec<Vec<u8>> {
+    let (own, group) = if who == Who::System { (sid(5, &[18]), 544) } else { (sid(5, &[21, 1, 1, 1, 1001]), 545) };
+    vec![own, sid(5, &[32, group]), sid(1, &[0]), sid(5, &[11])]
+}
+
 /// The answer for a buffer at `at`, or None for a class that is not known here
 pub fn describe(who: Who, class: u32, at: u64) -> Option<Vec<u8>> {
     let system = who == Who::System;

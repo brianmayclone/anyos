@@ -3,6 +3,8 @@
 //!
 //! A package is a folder below `/System/Drivers/nt` with the driver and a
 //! `driver.conf`. A driver only gets a device that nothing else claims.
+mod access;
+mod asked;
 mod callbacks;
 mod cng;
 mod border;
@@ -14,7 +16,9 @@ pub(crate) use turns::test_line;
 mod cx;
 pub(crate) mod cards;
 mod delay;
+mod dpc;
 mod dma;
+mod etw;
 mod executive;
 mod firmware;
 mod identities;
@@ -31,6 +35,7 @@ mod objects;
 mod parameters;
 mod places;
 mod registry;
+mod registers;
 mod rtl;
 mod seh;
 pub(crate) mod spb;
@@ -254,6 +259,25 @@ pub(crate) fn leaving() {
         }
         vfs::sync_all();
     }
+}
+/// The drivers of graphics cards stop their cards before the computer goes off or restarts,
+/// so that the firmware and the next start find them at rest. No program runs any more.
+/// True if there was one.
+pub(crate) fn stop_cards() -> bool {
+    /// That of a large card needs about seven seconds.
+    const MOST_MS: u32 = 10_000;
+    let cards = wddm::leave_all();
+    if cards.is_empty() {
+        return false;
+    }
+    crate::serial_println!("NT display: {} cards stop before the computer does", cards.len());
+    // The last thread of a driver resets its card.
+    let done = context::within(MOST_MS, || !cards.iter().any(serves));
+    crate::serial_println!("NT display: {}", if done { "all cards are at rest" } else { "a card did not stop in time" });
+    for p in cards.iter().filter(|_| !done) {
+        pci::bus_master(p, false);
+    }
+    true
 }
 /// The records of graphics drivers and the mark of an orderly end, see `cards.rs`
 /// in libdevices
@@ -709,8 +733,11 @@ fn release(own: Option<&'static context::Domain>) {
     if let Some((device, replaced)) = device {
         if let Some(domain) = own {
             system::end_notifications(domain);
+            system::bugcheck::end(domain);
+            system::sections::end(domain);
             system::files::end(domain);
             wddm::gone(domain);
+            domain.etw.end();
         }
         // Others see the device as taken until it has been reset.
         let gone = || RUNNING.lock().retain(|r| !(r.leaving && place(&r.device) == place(&device)));
@@ -722,7 +749,7 @@ fn release(own: Option<&'static context::Domain>) {
         // Whatever state the driver left behind, the next one starts afresh.
         let kept = wddm::desktop::untouched(&device);
         let reset = !kept && pci::reset(&device, context::pause);
-        if !reset && !kept {
+        if !reset && (!kept || wddm::desktop::touched(&device)) {
             pci::bus_master(&device, false);
         }
         if let Some(domain) = own {
@@ -866,6 +893,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
             if let Some(r) = RUNNING.lock().iter_mut().find(|r| r.thread == tid) {
                 r.domain = Some(domain);
             }
+            domain.etw.level.store(detail, core::sync::atomic::Ordering::Relaxed);
             domain.apart.store(package.class == "display", core::sync::atomic::Ordering::Relaxed);
             *domain.card.lock() = (package.class == "display").then(|| place(device));
             if display {
@@ -907,6 +935,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
         let entry: extern "win64" fn(*mut u8, *mut u8) -> i32 =
             core::mem::transmute(base + image.entry as u64);
         if let Some(domain) = domain {
+            system::sections::bind(domain, base, image.sections.iter().map(|s| (s.start, s.end)));
             system::files::bind(domain, object as u64, &package.path);
             domain.mark.loaded(true);
         }

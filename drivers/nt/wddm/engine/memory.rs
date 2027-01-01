@@ -269,7 +269,7 @@ impl<G: Ground> Engine<G> {
     /// to do before anything is written in there. After an error nothing has changed.
     pub(super) fn cover(&mut self, program: u32, at: u64, end: u64) -> Result<Vec<paging::Operation>> {
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
-        let (room, ground) = (&self.books.room, &self.ground);
+        let (room, ground) = (&self.books.tables.programs, &self.ground);
         // One program does not take the tables of all others.
         let (mut used, most) = (p.tables.taken(), room.size() / 4 * 3);
         let made = p.tables.cover(

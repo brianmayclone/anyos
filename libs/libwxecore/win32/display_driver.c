@@ -110,7 +110,7 @@ enum { INVALID_PARAMETER = 0xc000000du, NOT_SUPPORTED = 0xc00000bbu };
     X(UpdateOverlay) \
     X(WaitForSynchronizationObject) \
     X(WaitForSynchronizationObject2) \
-    OWN(WaitForSynchronizationObjectFromCpu) \
+    X(WaitForSynchronizationObjectFromCpu) \
     X(WaitForSynchronizationObjectFromGpu) \
     X(WaitForVerticalBlankEvent)
 
@@ -125,7 +125,6 @@ enum { CALLS(NUMBER, NUMBER) };
 #define ENTRY(name) u32 WIN(D3DKMT##name, 4) D3DKMT##name(void *data) { return kernel(CALL_##name, data); }
 #define NOTHING(name)
 CALLS(ENTRY, NOTHING)
-#include "display_wait.h"
 
 typedef struct { u32 adapter, type; void *data; u32 bytes; } Question; // D3DKMT_QUERYADAPTERINFO
 enum { PLACE = 6, NAMES = 31, REGISTRY = 48 };

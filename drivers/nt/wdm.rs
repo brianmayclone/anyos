@@ -454,7 +454,7 @@ unsafe extern "win64" fn refuse(device: u64, irp: *mut u8) -> u32 {
     NOT_FOUND
 }
 static PROCESS: [u8; 16] = *b"System\0\0\0\0\0\0\0\0\0\0";
-extern "win64" fn process() -> u64 {
+pub(super) extern "win64" fn process() -> u64 {
     PROCESS.as_ptr() as u64
 }
 static FILES: u64 = 0;
@@ -608,21 +608,24 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoCreateNotificationEvent" => named_event as *const () as usize,
         "KeReadStateSemaphore" => semaphore_state as *const () as usize,
         "KeQueryPriorityThread" => normal_priority as *const () as usize,
+        // All ETHREADs exposed here belong to system workers. PsCreateSystemThread
+        // starts a kernel worker. Adapter::on_control passes the caller's PID to
+        // another worker without exposing the program's thread object.
         "PsIsSystemThread" => one as *const () as usize,
         "PsGetProcessImageFileName" | "IoGetCurrentProcess" => process as *const () as usize,
         "RtlTimeFieldsToTime" => time_from_fields as *const () as usize,
         "RtlUnicodeToUTF8N" => utf8 as *const () as usize,
         "IoFileObjectType" => &raw const FILES as usize,
         "ZwNotifyChangeKey" => unsupported as *const () as usize,
-        "IoCreateSymbolicLink"
-        | "IoDeleteSymbolicLink"
-        | "IoGetRelatedDeviceObject"
+        "IoCreateSymbolicLink" => super::system::create_link as *const () as usize,
+        "IoDeleteSymbolicLink" => super::system::delete_link as *const () as usize,
+        "KeEnterCriticalRegion" => context::critical::enter as *const () as usize,
+        "KeLeaveCriticalRegion" => context::critical::leave as *const () as usize,
+        "KeAreApcsDisabled" => context::critical::disabled as *const () as usize,
+        "IoGetRelatedDeviceObject"
         | "IoIs32bitProcess"
-        | "KeEnterCriticalRegion"
-        | "KeLeaveCriticalRegion"
         | "RtlWriteRegistryValue"
-        | "ZwDeleteKey"
-        | "ZwFlushBuffersFile" => zero as *const () as usize,
+        | "ZwDeleteKey" => zero as *const () as usize,
         _ => return None,
     };
     Some(f as u64)

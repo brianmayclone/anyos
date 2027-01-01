@@ -4,21 +4,41 @@
 //!
 //! Drivers read files from their own package and write none. Counters and
 //! crash reports are accepted, but nothing here produces or reads them.
-pub(super) use pnp::{end as end_notifications, Notifications};
+pub(super) use pnp::Notifications;
 
+pub(super) fn end_notifications(domain: &Domain) {
+    domain.registrations.lock().end();
+    pnp::end(domain);
+}
+
+unsafe extern "win64" fn close(handle: u64) -> u32 {
+    if events::owns(handle) {
+        return events::close(handle);
+    }
+    if super::executive::process::owns(handle) {
+        return super::executive::process::close(handle);
+    }
+    if links::owns(handle) { links::close(handle) } else { files::close(handle) }
+}
+
+pub(super) mod bugcheck;
 mod cancel;
 mod clock;
 pub(super) mod files;
 mod interfaces;
+mod links;
+pub(super) mod notifications;
+pub(super) mod mdl;
 mod power;
 mod pnp;
+pub(super) mod sections;
 pub(super) mod work;
 
-pub(super) use interfaces::{interface_id, owner, Interface};
+pub(super) use interfaces::{aliases, create_link, delete_link, interface_id, owner, resolve_link, Interface};
 
 use super::{
-    wddm::active_display,
-    executive::work as layout,
+    wddm::{active_display, pci_name},
+    executive::{events, work as layout},
     context::{self, Context, Domain},
     kernel,
     library,
@@ -28,6 +48,7 @@ use super::{
     storport::{field, set},
     wdf::call,
 };
+use core::sync::atomic::{AtomicU32, Ordering};
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
 use alloc::vec::Vec;
 
@@ -211,13 +232,30 @@ struct Given {
     ended: bool,
 }
 static RUNS: Spinlock<Vec<Given>> = Spinlock::new(Vec::new());
+/// How often drivers wanted memory without a cache, with one, write combining, or else
+static WISHES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Addresses without memory behind them, for which drivers wanted the place
+pub(super) static NOWHERE: AtomicU32 = AtomicU32::new(0);
+/// What drivers have now, for the log
+pub(super) fn runs_given() -> alloc::string::String {
+    let all = RUNS.lock();
+    let places = || all.iter().map(|g| (g.run.physical(), g.run.bytes as u64));
+    let (count, bytes) = (all.len(), places().map(|(_, n)| n).sum::<u64>());
+    let (low, high) = (places().map(|(at, _)| at).min(), places().map(|(at, n)| at + n).max());
+    drop(all);
+    alloc::format!(
+        "{} pieces, {:#x} bytes, from {:#x} to {:#x}, wanted without cache, with, combining, else: {:?}, {} addresses without memory",
+        count, bytes, low.unwrap_or(0), high.unwrap_or(0), WISHES, NOWHERE.load(Ordering::Relaxed)
+    )
+}
 pub(super) unsafe extern "win64" fn contiguous(
     bytes: usize,
     _lowest: u64,
     highest: u64,
     boundary: u64,
-    _cache: u32,
+    cache: u32,
 ) -> u64 {
+    WISHES[cache.min(3) as usize].fetch_add(1, Ordering::Relaxed);
     let Some(run) = Run::new(bytes) else {
         crate::serial_println!("NT driver: no {:#x} bytes of memory in one piece", bytes);
         return 0;
@@ -452,7 +490,8 @@ unsafe extern "win64" fn named_event(_name: u64, handle: *mut u64) -> *mut u8 {
 static BUILD: u32 = 0xf000_0000 | memory::BUILD;
 static PROCESSORS: u32 = 1;
 static WIDE: u32 = 1;
-static KIND: u64 = 1;
+static KIND: u64 = super::executive::handles::THREAD;
+static EVENT_KIND: u64 = super::executive::handles::EVENT;
 /// Only the part of the stack that is surely there
 extern "win64" fn stack_limits(low: *mut u64, high: *mut u64) {
     let here = &raw const low as u64;
@@ -514,23 +553,25 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "MmAllocateContiguousMemory" => contiguous_simple as *const () as usize,
         "MmFreeContiguousMemory" => contiguous_simple_free as *const () as usize,
         "MmProbeAndLockPages" => mdl_lock as *const () as usize,
-        "PsThreadType" | "ExEventObjectType" => &raw const KIND as usize,
+        "PsThreadType" => &raw const KIND as usize,
+        "ExEventObjectType" => &raw const EVENT_KIND as usize,
         "ZwCreateFile" => files::create_file as *const () as usize,
         "ZwOpenFile" => files::open_file as *const () as usize,
         "ZwReadFile" => files::read_file as *const () as usize,
+        "ZwFlushBuffersFile" => files::flush_file as *const () as usize,
         "ZwWriteFile" | "ZwCreateKey" => denied as *const () as usize,
         "ZwQueryInformationFile" => files::query_file as *const () as usize,
         "ZwSetInformationFile" => files::change_file as *const () as usize,
-        "ZwClose" => files::close as *const () as usize,
+        "ZwOpenSymbolicLinkObject" => links::open as *const () as usize,
+        "ZwQuerySymbolicLinkObject" => links::query as *const () as usize,
+        "ZwClose" => close as *const () as usize,
         "IoGetDriverDirectory" => files::driver_folder as *const () as usize,
         "IoQueryFullDriverPath" => files::driver_path as *const () as usize,
-        "ZwQueryFullAttributesFile"
-        | "ZwOpenSymbolicLinkObject"
-        | "IoGetDeviceObjectPointer"
+        "ZwQueryFullAttributesFile" => files::file_facts as *const () as usize,
+        "IoGetDeviceObjectPointer"
         | "RtlQueryRegistryValues" => not_found as *const () as usize,
         // No key and no device can be opened, so no handle fits.
-        "ZwSetValueKey" | "ZwDeleteValueKey" | "ZwDeviceIoControlFile"
-        | "ZwQuerySymbolicLinkObject" => bad_handle as *const () as usize,
+        "ZwSetValueKey" | "ZwDeleteValueKey" | "ZwDeviceIoControlFile" => bad_handle as *const () as usize,
         "ZwEnumerateKey" | "ZwEnumerateValueKey" => no_entries as *const () as usize,
         "ZwQuerySystemInformation" => system_information as *const () as usize,
         "PoRequestPowerIrp" => power::request as *const () as usize,
@@ -594,20 +635,19 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoSetDeviceInterfaceState" => interfaces::enable as *const () as usize,
         "IoGetDeviceInterfaces" => interfaces::list as *const () as usize,
         "IoRegisterDeviceInterface" => interfaces::register as *const () as usize,
-        // Registered or locked, as far as the driver can tell
-        "KeRegisterBugCheckReasonCallback"
-        | "KeDeregisterBugCheckReasonCallback"
-        | "MmLockPagableDataSection" => one as *const () as usize,
-        "MmUnlockPagableImageSection"
-        | "PcwUnregister"
+        "KeRegisterBugCheckReasonCallback" => bugcheck::register as *const () as usize,
+        "KeDeregisterBugCheckReasonCallback" => bugcheck::deregister as *const () as usize,
+        "MmLockPagableDataSection" => sections::lock as *const () as usize,
+        "MmUnlockPagableImageSection" => sections::unlock as *const () as usize,
+        "MmUnlockPages" => mdl::unlock as *const () as usize,
+        "MmUnmapLockedPages" => mdl::unmap as *const () as usize,
+        "PcwUnregister"
         | "PcwCloseInstance"
         | "WerLiveKernelCloseHandle"
         // Bytes of a crash dump or a request: none
         | "KeCapturePersistentThreadState"
         | "IoBuildDeviceIoControlRequest"
         // Memory stays in place, caches are coherent, one processor
-        | "MmUnlockPages"
-        | "MmUnmapLockedPages"
         | "KeFlushIoBuffers"
         | "KeSetSystemAffinityThreadEx"
         | "KeSetTargetProcessorDpcEx"
@@ -617,7 +657,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "IoDisconnectInterruptEx"
         | "PoStartNextPowerIrp"
         | "ObDereferenceObjectDeferDelete" => zero as *const () as usize,
-        _ => return super::library::find(name)
+        _ => return notifications::find(name)
+            .or_else(|| super::library::find(name))
             .or_else(|| super::support::find(name))
             .or_else(|| super::rtl::find(name)),
     };

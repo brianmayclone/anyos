@@ -9,6 +9,7 @@
 use super::{
     adapter::Adapter,
     output::Output,
+    post,
     present::{Picture, Rect},
 };
 use super::super::memory::{self, Run};
@@ -25,7 +26,7 @@ use crate::{
     task::scheduler,
 };
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 type Place = (u8, u8, u8);
 /// A driver that shows nothing for this long has failed.
@@ -66,7 +67,7 @@ static FIRMWARE: AtomicBool = AtomicBool::new(false);
 pub(in crate::drivers::nt) fn from_firmware() -> bool {
     FIRMWARE.load(Ordering::Acquire)
 }
-/// What showed the picture of the firmware, until the new driver starts the card
+/// What showed the picture of the firmware, until the new driver changes the mode
 struct Former {
     shows: Box<dyn GpuDriver>,
     driver: Box<dyn hal::Driver>,
@@ -74,34 +75,62 @@ struct Former {
     bus_master: bool,
 }
 static FORMER: Spinlock<Option<Former>> = Spinlock::new(None);
-/// The picture of the firmware is still there, because no driver has started the card. A
-/// reset would take it away.
+/// A driver had the card in its start, so that picture is only most likely still there.
+static TOUCHED: AtomicBool = AtomicBool::new(false);
+/// The picture of the firmware is still there, because no driver has set another mode, or
+/// its driver has left one. A reset would take it away for good.
 pub(in crate::drivers::nt) fn untouched(p: &PciDevice) -> bool {
-    FORMER.lock().is_some() && CANVAS.lock().as_ref().is_some_and(|c| c.place == place(p))
+    post::waits(place(p)) || FORMER.lock().is_some() && CANVAS.lock().as_ref().is_some_and(|c| c.place == place(p))
 }
-/// The driver starts the card now, so there is no way back to that picture.
+/// Such a card was not reset after a driver had it, so it must not reach the memory.
+pub(in crate::drivers::nt) fn touched(p: &PciDevice) -> bool {
+    TOUCHED.load(Ordering::Acquire) && wanted(place(p)).is_some()
+}
+/// The driver starts the card now.
 pub(super) fn touch(at: Place) {
     if wanted(at).is_some() {
-        let former = FORMER.lock().take();
-        drop(former);
+        TOUCHED.store(true, Ordering::Release);
     }
 }
-/// A driver has left the screen dark.
-static DARK: AtomicBool = AtomicBool::new(false);
+/// What a driver has made of the screen
+static SCREEN: AtomicU32 = AtomicU32::new(LIT);
+const LIT: u32 = 0;
+const UNSURE: u32 = 1;
+const DARK: u32 = 2;
 /// Whether the power button turns the computer off by itself, because nobody sees the menu
-/// that it opens
+/// that it opens. If there may still be a picture, only a second press within ten seconds.
 pub(crate) fn button_turns_off() -> bool {
-    DARK.load(Ordering::Acquire)
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = crate::arch::x86::pit::real_ms_since_boot().max(1);
+    match SCREEN.load(Ordering::Acquire) {
+        LIT => false,
+        DARK => true,
+        _ => {
+            let before = LAST.swap(now, Ordering::AcqRel);
+            before != 0 && now.saturating_sub(before) < 10_000
+        }
+    }
 }
-/// Whether the screen is dark because of a driver. `libdevices` finds this at the next start
-/// and leaves the driver off, also if somebody has switched the computer off in order.
-pub(in crate::drivers::nt) fn note_dark(dark: bool) {
+/// The driver had the card and set no mode of its own. Most likely the picture of before is
+/// still there, but nobody can be sure.
+pub(in crate::drivers::nt) fn unsure(p: &PciDevice) -> bool {
+    touched(p) && FORMER.lock().is_some() && !post::waits(place(p))
+}
+/// The card whose driver has left the screen dark, or none any more. `libdevices` finds this
+/// at the next start and leaves that driver off, also if somebody has switched the computer
+/// off in order. The name is the one of the record of the card.
+pub(in crate::drivers::nt) fn note_dark(card: Option<&PciDevice>) {
     use crate::fs::{file::FileFlags, vfs};
-    DARK.store(dark, Ordering::Release);
-    if !dark {
-        let _ = vfs::delete(FAILED);
-    } else if let Ok(fd) = vfs::open(FAILED, FileFlags::CREATE_WRITE) {
-        let _ = vfs::write(fd, b"x");
+    let screen = match card {
+        None => LIT,
+        Some(p) if unsure(p) => UNSURE,
+        Some(_) => DARK,
+    };
+    SCREEN.store(screen, Ordering::Release);
+    let _ = vfs::delete(FAILED);
+    let name = card.map(|p| alloc::format!("{:02x}-{:02x}-{:x}", p.bus, p.device, p.function));
+    if let (Some(name), Ok(fd)) = (name, vfs::open(FAILED, FileFlags::CREATE_WRITE)) {
+        let _ = vfs::write(fd, name.as_bytes());
         let _ = vfs::close(fd);
     }
     vfs::sync_all();
@@ -237,6 +266,9 @@ fn move_to(canvas: Arc<Canvas>) -> Result<Option<Box<dyn GpuDriver>>, String> {
 /// The driver has started and has a monitor: set a mode, move the desktop if
 /// the size differs, and show everything once. Runs on the control thread.
 pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<Output, String> {
+    // From here on there is no way back to the picture of the firmware.
+    let former = FORMER.lock().take();
+    drop(former);
     let screen = Output::start(adapter, 0, output, size)?;
     if (screen.width, screen.height) != size {
         let at = adapter.at();
@@ -323,6 +355,8 @@ pub(in crate::drivers::nt) fn begin(p: &PciDevice) -> bool {
     let Some(canvas) = Canvas::new(place(p), size) else { return false };
     TURN.fetch_add(1, Ordering::AcqRel);
     FIRMWARE.store(firmware, Ordering::Release);
+    TOUCHED.store(false, Ordering::Release);
+    post::begins(place(p), picture.filter(|_| firmware));
     enter(Phase::Starting);
     let Ok(old) = move_to(canvas) else {
         enter(Phase::Own);
@@ -376,18 +410,32 @@ pub(in crate::drivers::nt) fn leave() -> bool {
 }
 /// The driver of anyOS takes the card again. The Windows driver is stopped and
 /// the device was reset. Nobody gets it if it is not `free`, because a
-/// thread of that driver may still write to it. The computer never restarts by
+/// thread of that driver may still write to it. A plain picture needs no driver, so the
+/// desktop goes back to that in any case. The computer never restarts by
 /// itself: that would cost unsaved work.
 pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
-    let former = FORMER.lock().take();
+    let left = post::waits(place(p));
+    let former = FORMER.lock().take().filter(|_| !left);
     let (ours, driver) = match former {
         Some(f) => {
-            crate::serial_println!("NT display: the card was not started, its picture is still there");
-            pci::bus_master(p, f.bus_master);
+            let touched = TOUCHED.load(Ordering::Acquire);
+            crate::serial_println!("NT display: {}", match touched {
+                true => "the driver set no mode, the desktop goes back to the picture of before",
+                false => "the card was not started, its picture is still there",
+            });
+            pci::bus_master(p, f.bus_master && !touched);
             let ours = adapters::exchange(Some(f.shows));
             let (owner, at, pitch, width, height, depth) = f.picture;
             framebuffer::update_of(owner, at, pitch, width, height, depth);
             (ours, Some(f.driver))
+        }
+        None if left => {
+            // Its driver is gone, and the memory that it used is free.
+            pci::bus_master(p, false);
+            match post::show(p) {
+                Some((shows, driver)) => (adapters::exchange(Some(shows)), Some(driver)),
+                None => (adapters::exchange(None), None),
+            }
         }
         // Keeps the memory until the compositor has the new one. A driver for the
         // firmware's picture would only find one that is gone.
@@ -403,7 +451,7 @@ pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
         crate::serial_println!("NT display: no driver can show a picture");
         drop(adapters::exchange(ours));
         enter(Phase::Failed);
-        note_dark(true);
+        note_dark(Some(p));
         return;
     };
     crate::serial_println!("NT display: the desktop is back on {}", driver.name());

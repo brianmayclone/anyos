@@ -191,6 +191,10 @@ impl Holder {
     pub(super) const fn new() -> Self {
         Self([const { AtomicU64::new(0) }; 3])
     }
+    /// The address, or zero
+    pub(super) fn last(&self) -> u64 {
+        self.0[1].load(Ordering::Relaxed)
+    }
     pub(super) fn seen(&self, rip: u64) {
         self.0[0].store(scheduler::current_tid().into(), Ordering::Relaxed);
         self.0[1].store(rip, Ordering::Relaxed);

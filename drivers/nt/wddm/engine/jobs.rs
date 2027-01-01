@@ -340,7 +340,7 @@ impl<G: Ground> Engine<G> {
         self.end_fences();
         self.ring_all(None);
         // The tables of the system come back at the same place.
-        let same = self.tables.is_none_or(|(id, place)| self.memory.want(id).is_ok() && self.memory.place(id) == Some(place));
+        let same = self.tables.iter().all(|&(id, place)| self.memory.want(id).is_ok() && self.memory.place(id) == Some(place));
         self.off = status != 0 || !again || !same;
         if !self.off {
             self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0

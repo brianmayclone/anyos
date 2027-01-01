@@ -26,6 +26,14 @@ impl Objects for Program<'_> {
         let sound = self.event(luid, event)?;
         on(luid, move |e| e.tell(program, &contexts, sound))
     }
+    fn watch(&self, device: u32, list: &[(u32, u64)], any: bool, event: u64) -> Result<()> {
+        let (luid, program) = self.device(device)?;
+        let list = self.fences(luid, list)?;
+        // As in `create_event`
+        let _busy = Busy::with(luid, self.owner)?;
+        let sound = self.event(luid, event)?;
+        on(luid, move |e| e.watch(program, list, any, sound))
+    }
     fn destroy_object(&self, object: u32) -> Result<()> {
         let taken = STATE.lock().take(self.owner, object, |k| matches!(k, Kind::Object { .. }));
         match taken {

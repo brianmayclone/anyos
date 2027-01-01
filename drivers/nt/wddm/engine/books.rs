@@ -13,7 +13,7 @@ use super::{
         setup::Card,
         work,
     },
-    room::Room,
+    room::Rooms,
     windows::Shown,
     Pages,
 };
@@ -226,8 +226,7 @@ pub(super) struct Books<P> {
     pub(super) pager: Option<Pager>,
     pub(super) process: u64,
     pub(super) context: u64,
-    /// For page tables
-    pub(super) room: Room<P>,
+    pub(super) tables: Rooms<P>,
     pub(super) dummy: P,
 }
 
@@ -262,7 +261,7 @@ impl<P: Pages> Book for Books<P> {
         self.allocations.get(&allocation).is_some_and(|a| a.told && !a.inner)
     }
     fn table(&self, place: Place) -> Option<Physical> {
-        self.room.physical(place)
+        self.tables.physical(place)
     }
 }
 
@@ -281,7 +280,7 @@ impl<P: Pages> work::Names for Books<P> {
             Some(space) => &self.programs.get(&space)?.tables,
             None => self.pager.as_ref()?.tables(),
         };
-        self.room.physical(tables.root())
+        self.tables.physical(tables.root())
     }
     fn mode(&self) -> u32 {
         self.card.mmu.update_mode
@@ -290,10 +289,11 @@ impl<P: Pages> work::Names for Books<P> {
         self.card.mmu.flags
     }
     fn table(&self, table: Physical, wanted: u32) -> Option<Physical> {
-        if wanted != mode::PROCESSOR {
-            return Some(table);
+        match wanted {
+            mode::PROCESSOR => Some(Physical::address(self.tables.seen(table)?)),
+            mode::CARD_VIRTUAL => Some(Physical::address(self.tables.shown(table)?)),
+            _ => Some(table),
         }
-        Some(Physical::address(self.room.seen(table)?))
     }
     fn seen(&self, allocation: u32) -> Option<u64> {
         self.allocations.get(&allocation)?.whole

@@ -35,7 +35,11 @@ impl Driver for Through<'_> {
             present::ddi::ADDRESS => Place::SetVidPnSourceAddress,
             _ => return None,
         };
-        Some(self.0.borrow_mut().ask_mode(place, argument as u64))
+        let status = self.0.borrow_mut().ask_mode(place, argument as u64);
+        // Only the answer to the first question is in the second word.
+        let yes = if function == ddi::VIDPN_SUPPORTED { *argument.add(1) as u8 } else { 1 };
+        crate::serial_println!("NT display: mode, step {} answers {:#x}, yes {}", function, status, yes);
+        Some(status)
     }
 }
 

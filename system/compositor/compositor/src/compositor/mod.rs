@@ -8,6 +8,7 @@ pub(crate) mod blur;
 mod buffer;
 use buffer::BackBuffer;
 mod compositing;
+mod region;
 pub(crate) mod corners;
 pub(crate) mod gpu;
 mod layer;
@@ -18,6 +19,8 @@ mod scanout;
 pub(crate) mod shadow;
 #[cfg(not(test))]
 mod scene;
+#[cfg(not(test))]
+mod card;
 #[cfg(not(test))]
 mod glass;
 #[cfg(not(test))]
@@ -314,12 +317,8 @@ impl Compositor {
         }
         self.blur_temp = Vec::with_capacity(new_width.max(new_height) as usize);
         self.blur_generation = self.blur_generation.wrapping_add(1);
-        self.try_enable_gmr();
-        // Disable double-buffering — VRAM may be too small for 2x height at new res
-        self.hw_double_buffer = false;
-        self.current_page = 0;
-        self.prev_damage.clear();
         self.damage.clear();
+        self.try_enable_gmr();
         // Invalidate VRAM allocations — resolution changed so off-screen layout is invalid.
         // Mark all VRAM layers as non-VRAM (they'll fall back to SHM compositing).
         for layer in &mut self.layers {

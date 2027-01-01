@@ -40,6 +40,7 @@ pub mod ddi {
     pub const VIDPN_VISIBILITY: usize = 25;
     pub const VIDPN_COMMIT: usize = 26;
     pub const PRESENT: usize = 31;
+    pub const STOP_AND_RELEASE: usize = 32;
     /// Without these a display-only driver cannot show a picture.
     pub const REQUIRED: [usize; 13] = [
         ADD, START, STOP, REMOVE, INTERRUPT, DPC, CHILD_RELATIONS, CHILD_STATUS, ADAPTER_INFO,

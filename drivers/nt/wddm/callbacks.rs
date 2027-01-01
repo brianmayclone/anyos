@@ -4,7 +4,7 @@
 use super::{
     abi::{self, interface as at},
     adapter::{self, Adapter},
-    requests, vidpn,
+    post, requests, vidpn,
 };
 use super::super::{border, calls, context, objects, storport::set, wdf::call};
 use crate::drivers::{pci, pci_msi};
@@ -153,17 +153,17 @@ unsafe extern "win64" fn notify_interrupt(handle: u64, data: *const u8) {
 extern "win64" fn notify_dpc(handle: u64) {
     adapter(handle);
 }
-/// The picture of the firmware stays with anyOS. An empty answer tells the
-/// driver to choose a mode of its own.
+/// The picture of the firmware, if this card shows it. Otherwise an empty answer tells
+/// the driver to choose a mode of its own.
 unsafe extern "win64" fn acquire_post_display(handle: u64, out: *mut u8) -> u32 {
-    adapter(handle);
+    let at = adapter(handle).at();
     if out.is_null() {
         return INVALID;
     }
-    out.write_bytes(0, 0x20);
+    out.cast::<post::Information>().write_unaligned(post::firmware(at));
     OK
 }
-/// No picture of the firmware is handed over, so its state is unknown (zero).
+/// Nobody knows more about the state of that picture (zero).
 unsafe extern "win64" fn acquire_post_display_2(handle: u64, out: *mut u8, flags: *mut u32) -> u32 {
     if !flags.is_null() {
         flags.write(0);

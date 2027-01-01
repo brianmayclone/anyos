@@ -2,13 +2,16 @@
 //! Kernel functions that the graphics drivers of the card makers import beyond
 //! those of other drivers: resources, queues, page lists, processes, sections.
 //!
-//! A driver sees one process, the system. What would reach into programs or
+//! A driver sees only the current caller. What would reach into programs or
 //! change security answers with an error, never with a success it has not had.
+pub(super) mod events;
+pub(super) mod handles;
+pub(super) mod process;
 mod processors;
 pub(super) mod work;
 
 use super::{
-    context, identities, kernel, library,
+    context, identities, kernel, library, wddm,
     memory::{self, Run},
     ndis::describe,
     storport::{field, set},
@@ -29,8 +32,6 @@ const OK: u32 = 0;
 const UNSUPPORTED: u32 = 0xc000_00bb;
 const NO_MEMORY: u32 = 0xc000_009a;
 const NOT_FOUND: u32 = 0xc000_0034;
-const BAD_HANDLE: u32 = 0xc000_0008;
-const NO_PROCESS: u32 = 0xc000_000b; // STATUS_INVALID_CID
 
 extern "win64" fn zero() -> u64 {
     0
@@ -55,16 +56,12 @@ struct Hold {
 }
 static HOLDS: Spinlock<Vec<Hold>> = Spinlock::new(Vec::new());
 /// What lies in the image of a driver that has ended: a later one may have its own at the
-/// same address, and would wait for a thread that is gone. How many locks and events
-pub(super) fn forget_range(at: u64, bytes: u64) -> (usize, usize) {
-    fn take<T>(list: &Spinlock<Vec<T>>, inside: impl Fn(&T) -> bool) -> usize {
-        let mut list = list.lock();
-        let before = list.len();
-        list.retain(|e| !inside(e));
-        before - list.len()
-    }
-    let inside = |address: u64| address.wrapping_sub(at) < bytes;
-    (take(&HOLDS, |h| inside(h.resource)), take(&EVENTS, |e| inside(*e)))
+/// same address, and would wait for a thread that is gone. Return the number removed.
+pub(super) fn forget_range(at: u64, bytes: u64) -> usize {
+    let mut holds = HOLDS.lock();
+    let before = holds.len();
+    holds.retain(|h| h.resource.wrapping_sub(at) >= bytes);
+    before - holds.len()
 }
 fn me() -> u64 {
     scheduler::current_tid().into()
@@ -106,6 +103,7 @@ extern "win64" fn resource_shared(p: u64, wait: u8) -> u8 {
     hold(p, wait, true)
 }
 extern "win64" fn resource_enter(p: u64) -> u64 {
+    context::critical::enter();
     hold(p, 1, false);
     0
 }
@@ -128,6 +126,10 @@ fn drop_hold(resource: u64, owner: Option<u64>) {
 }
 extern "win64" fn resource_release(p: u64) {
     drop_hold(p, None);
+}
+extern "win64" fn resource_leave(p: u64) {
+    resource_release(p);
+    context::critical::leave();
 }
 extern "win64" fn resource_release_for(p: u64, owner: u64) {
     drop_hold(p, Some(owner));
@@ -225,33 +227,6 @@ unsafe extern "win64" fn event_pulse(p: *mut u8) -> i32 {
     context::outside(|| context::pause(2));
     kernel::reset_event(p);
     old
-}
-unsafe extern "win64" fn event_new(handle: *mut u64, _access: u32, _names: u64, kind: u32, set: u8) -> u32 {
-    let p = memory::allocate(0x18);
-    if p.is_null() {
-        return NO_MEMORY;
-    }
-    kernel::object(p, (kind & 1) as u8, 0x18, set.into());
-    EVENTS.lock().push(p as u64);
-    handle.write(p as u64);
-    OK
-}
-/// Events whose handle is the address of the object
-static EVENTS: Spinlock<Vec<u64>> = Spinlock::new(Vec::new());
-fn event(handle: u64) -> Option<*mut u8> {
-    EVENTS.lock().contains(&handle).then_some(handle as *mut u8)
-}
-unsafe extern "win64" fn event_reset(handle: u64, old: *mut i32) -> u32 {
-    let Some(p) = event(handle) else { return BAD_HANDLE };
-    if !old.is_null() {
-        old.write(field(p, 4));
-    }
-    kernel::reset_event(p);
-    OK
-}
-unsafe extern "win64" fn event_wait(handle: u64, _alert: u8, limit: *const i64) -> u32 {
-    let Some(p) = event(handle) else { return BAD_HANDLE };
-    if context::wait(kernel::limit(limit), || kernel::take(p)) { OK } else { 0x102 }
 }
 unsafe extern "win64" fn timer_late(p: u64, due: i64, period: u32, _late: u32, dpc: u64) -> u8 {
     wdm::find("KeSetTimerEx").map_or(0, |set| call!(set, p, due, period, dpc) as u8)
@@ -400,18 +375,8 @@ static RANGES: Spinlock<Vec<Run>> = Spinlock::new(Vec::new());
 extern "win64" fn range_free(address: u64, _tag: u32) {
     RANGES.lock().retain(|r| r.ptr as u64 != address);
 }
-unsafe extern "win64" fn range_map(_range: u64, _tag: u32, mdl: *const u8, _cache: u32) -> u64 {
-    field(mdl, 0x18)
-}
 
 // ---- processes, names, numbers -------------------------------------------------------------
-extern "win64" fn system_number() -> u64 {
-    4
-}
-unsafe extern "win64" fn process_find(_number: u64, out: *mut u64) -> u32 {
-    out.write(0);
-    NO_PROCESS
-}
 /// The token of everybody. `wddm/tokens.rs` answers questions about it.
 static TOKEN: [u64; 8] = [0; 8];
 pub(super) extern "win64" fn token() -> u64 {
@@ -493,13 +458,6 @@ static KIND: u64 = 0;
 unsafe extern "win64" fn list_first(head: *const u64) -> u64 {
     head.add(1).read() & !15
 }
-// The kernel is built without floating point, so the argument stays in the
-// register where the driver put it.
-core::arch::global_asm!("anyos_nt_sqrt:", "sqrtsd xmm0, xmm0", "ret");
-unsafe extern "C" {
-    fn anyos_nt_sqrt();
-}
-
 pub(super) fn find(name: &str) -> Option<u64> {
     let f = match name {
         "MmHighestUserAddress" => &raw const HIGHEST_USER as usize,
@@ -509,16 +467,12 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "ExSemaphoreObjectType" | "IoDeviceObjectType" | "PsProcessType" => &raw const KIND as usize,
         "ExpInterlockedFlushSList" => library::list_flush as *const () as usize,
         "FirstEntrySList" => list_first as *const () as usize,
-        "sqrt" => anyos_nt_sqrt as *const () as usize,
         "HalGetBusDataByOffset" => config_read as *const () as usize,
         "HalSetBusDataByOffset" => config_write as *const () as usize,
         "IoBuildPartialMdl" => pages_part as *const () as usize,
         "MmGetPhysicalMemoryRanges" => all_memory as *const () as usize,
         "KePulseEvent" => event_pulse as *const () as usize,
         "KeSetCoalescableTimer" => timer_late as *const () as usize,
-        "ZwCreateEvent" => event_new as *const () as usize,
-        "ZwResetEvent" => event_reset as *const () as usize,
-        "ZwWaitForSingleObject" => event_wait as *const () as usize,
         "ExInitializeResourceLite" => resource_new as *const () as usize,
         "ExDeleteResourceLite" => resource_delete as *const () as usize,
         "ExAcquireResourceExclusiveLite" => resource_exclusive as *const () as usize,
@@ -526,12 +480,11 @@ pub(super) fn find(name: &str) -> Option<u64> {
             resource_shared as *const () as usize
         }
         "ExEnterCriticalRegionAndAcquireResourceExclusive" => resource_enter as *const () as usize,
-        "ExReleaseResourceLite" | "ExReleaseResourceAndLeaveCriticalRegion" => {
-            resource_release as *const () as usize
-        }
+        "ExReleaseResourceLite" => resource_release as *const () as usize,
+        "ExReleaseResourceAndLeaveCriticalRegion" => resource_leave as *const () as usize,
         "ExReleaseResourceForThreadLite" => resource_release_for as *const () as usize,
         "ExConvertExclusiveToSharedLite" => resource_to_shared as *const () as usize,
-        "ExSetResourceOwnerPointerEx" => resource_owner as *const () as usize,
+        "ExSetResourceOwnerPointer" | "ExSetResourceOwnerPointerEx" => resource_owner as *const () as usize,
         "ExIsResourceAcquiredExclusiveLite" => resource_is_exclusive as *const () as usize,
         "ExIsResourceAcquiredSharedLite" => resource_is_shared as *const () as usize,
         "ExAcquireFastMutex" | "ExAcquireFastMutexUnsafe" => return system::find("KeAcquireGuardedMutex"),
@@ -545,6 +498,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeRundownQueue" => queue_end as *const () as usize,
         "KeReadStateEvent" => event_state as *const () as usize,
         "KeInitializeThreadedDpc" => dpc_new as *const () as usize,
+        "KeSetImportanceDpc" => super::dpc::set_importance as *const () as usize,
         "KeRemoveQueueDpc" => dpc_remove as *const () as usize,
         "KeInitializeApc" => apc_new as *const () as usize,
         "IoInitializeWorkItem" => work::initialize as *const () as usize,
@@ -559,9 +513,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "MmFreeNonCachedMemory" => plain_free as *const () as usize,
         "MmAllocateMappingAddress" => range_new as *const () as usize,
         "MmFreeMappingAddress" => range_free as *const () as usize,
-        "MmMapLockedPagesWithReservedMapping" => range_map as *const () as usize,
-        "PsGetProcessId" => system_number as *const () as usize,
-        "PsLookupProcessByProcessId" => process_find as *const () as usize,
+        "MmLockPagableSectionByHandle" => system::sections::by_handle as *const () as usize,
+        "MmMapLockedPagesWithReservedMapping" => system::mdl::range_map as *const () as usize,
         "PsReferencePrimaryToken" => token as *const () as usize,
         "ExUuidCreate" => unique as *const () as usize,
         "ZwAllocateLocallyUniqueId" => local_number as *const () as usize,
@@ -573,18 +526,18 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeQueryActiveProcessors" => processors::active as *const () as usize,
         "KeQueryMaximumProcessorCount" => processors::maximum as *const () as usize,
         // No debugger, a lock is always free inside the gate
+        // No kernel debugger can attach. Matches system::NO_DEBUGGER.
         "KdRefreshDebuggerNotPresent"
         | "KeTryToAcquireSpinLockAtDpcLevel" => one as *const () as usize,
         // Nothing to do, nothing found, or refused: no asynchronous calls, no
         // administrator, no caches emptied, no callers recorded
         "KeInsertQueueApc"
         | "EtwProviderEnabled"
-        | "ExGetPreviousMode"
         | "KeInvalidateAllCaches"
-        | "KeSetImportanceDpc"
+        // Only the current process can be looked up. Attaching to it
+        // changes nothing. Only visit::Caller can lend an address space.
         | "KeStackAttachProcess"
         | "KeUnstackDetachProcess"
-        | "MmLockPagableSectionByHandle"
         | "MmSecureVirtualMemory"
         | "MmUnsecureVirtualMemory"
         | "MmUnmapReservedMapping"
@@ -612,14 +565,12 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "ZwDuplicateObject"
         | "ZwFreeVirtualMemory"
         | "ZwMapViewOfSection"
-        | "ZwOpenProcess"
         | "ZwOpenProcessTokenEx"
-        | "ZwQueryInformationProcess"
         | "ZwQueryInformationToken"
         | "ZwQueryVirtualMemory"
         | "ZwSetSecurityObject"
         | "ZwUnmapViewOfSection" => unsupported as *const () as usize,
-        _ => return None,
+        _ => return process::find(name),
     };
     Some(f as u64)
 }

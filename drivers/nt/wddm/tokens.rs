@@ -2,8 +2,8 @@
 //! A driver asks on whose behalf it is called. The token is one object for all, and
 //! its handle says whether the kernel or a program stood behind the call.
 use super::{
-    super::{executive, memory},
-    identity::{describe, Others, Who},
+    super::{access::Caller, executive, memory},
+    identity::{describe, sids, Others, Who},
 };
 use crate::{sync::spinlock::Spinlock, task::scheduler};
 
@@ -30,6 +30,12 @@ pub(super) fn for_others<T>(work: impl FnOnce() -> T) -> T {
 }
 fn who() -> Who {
     OTHERS.lock().who(scheduler::current_tid())
+}
+/// The same for a check of rights
+pub(in crate::drivers::nt) fn caller() -> Caller {
+    let who = who();
+    let system = who == Who::System;
+    Caller { system, sids: sids(who), level: if system { 0x4000 } else { 0x2000 } }
 }
 fn handle() -> u64 {
     if who() == Who::System { SYSTEM } else { USER }

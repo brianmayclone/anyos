@@ -885,6 +885,7 @@ name = "compositor"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "gpu_shader_build",
  "libami",
  "libconf",
  "libconf_schema",
@@ -1728,6 +1729,10 @@ dependencies = [
  "libgl_client",
  "libgpu",
 ]
+
+[[package]]
+name = "gpu_shader_build"
+version = "0.1.0"
 
 [[package]]
 name = "gpuinfo"

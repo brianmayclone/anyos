@@ -609,7 +609,7 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
 }
 
 mod device;
-pub use device::Device2d;
+pub use device::{CompositionTarget, Device2d};
 pub mod compute;
 pub mod cpu;
 pub mod rays;

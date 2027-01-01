@@ -10,6 +10,7 @@ use super::{
     pcilist,
     port::{self, Table},
     output::Output,
+    post,
     present::{self, Picture},
     rendering, trial,
 };
@@ -40,8 +41,9 @@ const MOST_QUESTIONS: u32 = 5;
 const DISPATCH: u8 = 2;
 /// More outputs than any card has
 const MOST_CHILDREN: u32 = 64;
-/// RequiredDmaQueueEntry
+/// RequiredDmaQueueEntry, for cards of AMD
 const QUEUED: u32 = 16;
+pub(super) const AMD: u16 = 0x1002;
 
 pub(super) struct Adapter {
     pub(super) host: &'static Host,
@@ -69,6 +71,9 @@ pub(super) struct Adapter {
     leave: AtomicBool,
     /// It has done so.
     left: AtomicBool,
+    /// How many outputs the started card has, and the one with a monitor plus one
+    children: AtomicU32,
+    target: AtomicU32,
     /// Which start of a driver this is, from 1 on
     turn: u32,
     /// Tick at which the reset of the card began that the driver is in now, or zero
@@ -142,6 +147,22 @@ pub(in crate::drivers::nt) fn leave(at: (u8, u8, u8), most_ms: u32) -> bool {
     a.leave.store(true, Ordering::Release);
     context::within(most_ms, || a.host.domain.dead());
     a.left.load(Ordering::Acquire)
+}
+
+/// The computer goes off or restarts. Nobody starts a driver once more then.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+pub(in crate::drivers::nt) fn leaving() -> bool {
+    LEAVING.load(Ordering::Acquire)
+}
+/// Every driver that runs is told to stop its card. Gives these cards.
+pub(in crate::drivers::nt) fn leave_all() -> Vec<pci::PciDevice> {
+    LEAVING.store(true, Ordering::Release);
+    let all = running();
+    for a in &all {
+        a.leave.store(true, Ordering::Release);
+        a.idle.wake();
+    }
+    all.iter().map(|a| a.host.device.clone()).collect()
 }
 
 /// The driver has ended or is cut off, in whatever way. Programs wait for its card no
@@ -225,8 +246,13 @@ impl Adapter {
     ) -> Option<T> {
         let answer = Arc::new((Spinlock::new(None), context::Sleeper::new()));
         let place = answer.clone();
+        // Capture the process leader before handing off to the control thread.
+        let (pid, owner) = scheduler::current_thread_page_directory()
+            .map_or((4, 0), |pd| (scheduler::process_leader_tid(), pd.as_u64()));
         self.jobs.lock().push_back(Box::new(move |a: &Adapter| {
-            let result = super::tokens::for_others(|| work(a));
+            let result = context::caller().and_then(|caller| {
+                caller.request(pid, owner, || super::tokens::for_others(|| work(a)))
+            });
             *place.0.lock() = Some(result);
             place.1.wake();
         }));
@@ -254,6 +280,9 @@ impl Adapter {
     /// Bus and device
     pub(super) fn place(&self) -> (u8, u8) {
         (self.host.device.bus, self.host.device.device)
+    }
+    pub(super) fn vendor(&self) -> u16 {
+        self.host.device.vendor_id
     }
     /// Bus, device and function
     pub(super) fn at(&self) -> (u8, u8, u8) {
@@ -314,6 +343,8 @@ impl Adapter {
             beat: AtomicU32::new(0),
             leave: AtomicBool::new(false),
             left: AtomicBool::new(false),
+            children: AtomicU32::new(0),
+            target: AtomicU32::new(0),
             turn: TURNS.fetch_add(1, Ordering::Relaxed),
             reset_since: AtomicU32::new(0),
             done: AtomicU64::new(0),
@@ -353,15 +384,18 @@ impl Adapter {
         // DXGK_START_INFO
         // So many jobs must fit into each queue of the card. With zero AMD's driver calls a
         // wrong address while it sets up its queues. An engine gets one job at a time and
-        // now and then one that moves memory, so this is more than enough.
-        set(information, 0x00, QUEUED);
+        // now and then one that moves memory, so this is more than enough. NVIDIA's driver
+        // runs with zero. What it does with another number is not known well enough yet.
+        set(information, 0x00, if self.host.device.vendor_id == AMD { QUEUED } else { 0 });
         set(information, 0x14, self.luid());
         callbacks::fill(interface, self as *const Self as u64);
         self.host.domain.mark.works(true);
+        super::progress::begins(self.host.domain, false);
         desktop::touch(self.at());
         let started = call!(
             self.table.at(ddi::START), device, information as u64, interface as u64, sources as u64, children as u64
         );
+        super::progress::over();
         self.check();
         delay::tell("while starting");
         if let Err(why) = failed("starting the device", started) {
@@ -371,6 +405,7 @@ impl Adapter {
         let (sources, children) = (sources.read(), children.read());
         self.pictures.store(sources, Ordering::Release);
         crate::serial_println!("NT display: started, {} pictures, {} outputs", sources, children);
+        self.children.store(children.min(MOST_CHILDREN), Ordering::Release);
         let result = if children > MOST_CHILDREN {
             Err("driver reported too many outputs".into())
         } else {
@@ -387,11 +422,20 @@ impl Adapter {
                 }
                 // Only a test shows a picture on a second monitor.
                 _ if !trial::tested(self.at()) && !trial::needs(self.at()) => Ok(()),
-                Some(output) if !self.full() || !trial::looks() => self.test_picture(output),
+                Some(output) if !self.full() || !trial::looks() => match self.test_picture(output) {
+                    // The card has proven that it draws, and nobody asked for a picture.
+                    Err(why) if self.full() && !trial::needs(self.at()) => {
+                        crate::serial_println!("NT display: no test picture, {}", why);
+                        Ok(())
+                    }
+                    shown => shown,
+                },
                 _ => Ok(()),
             })
         };
-        if result.is_err() {
+        if let Err(why) = &result {
+            // A driver may never come back from its stop.
+            crate::serial_println!("NT display: the card is stopped again, {}", why);
             self.stop();
         } else if self.full() {
             // Only work of programs counts.
@@ -446,6 +490,7 @@ impl Adapter {
                 crate::serial_println!("NT display: that question took {} ms", pit::get_ticks().wrapping_sub(begun));
             }
             let again = self.changed.load(Ordering::Acquire) || needed && turn < 3;
+            self.target.store(first.map_or(0, |t| t.wrapping_add(1)), Ordering::Release);
             if first.is_some() || !free || !again {
                 return Ok(first);
             }
@@ -536,13 +581,38 @@ impl Adapter {
         }
         self.engine.stop(self);
         delay::tell("while running");
-        let status = call!(self.table.at(ddi::STOP), self.device()) as u32;
+        super::progress::begins(self.host.domain, true);
+        let status = if self.hand_back() { 0 } else { call!(self.table.at(ddi::STOP), self.device()) as u32 };
+        super::progress::over();
         crate::serial_println!("NT display: stopped with {:#x}", status);
         if status as i32 >= 0 {
             self.host.domain.mark.works(false);
         }
         delay::tell("while stopping");
         self.remove();
+    }
+
+    /// Instead of the usual stop: the driver leaves a picture in the memory of its card that
+    /// anyOS can draw into. Only for the card that showed the picture of the firmware,
+    /// which does not come back by itself. False if the card still has to be stopped.
+    unsafe fn hand_back(&self) -> bool {
+        let run = self.table.at(ddi::STOP_AND_RELEASE);
+        if run == 0 || leaving() || !desktop::from_firmware() || desktop::wanted(self.at()).is_none() {
+            return false;
+        }
+        if self.target.load(Ordering::Acquire) == 0 {
+            // It failed before anybody looked for a monitor.
+            let _ = self.outputs(self.children.load(Ordering::Acquire), true);
+        }
+        let Some(target) = self.target.load(Ordering::Acquire).checked_sub(1) else { return false };
+        let Some(page) = Run::new(4096) else { return false };
+        let status = call!(run, self.device(), target, page.ptr as u64) as u32;
+        let left = page.ptr.cast::<post::Information>().read();
+        crate::serial_println!("NT display: the driver gives the picture back with {:#x}: {:?}", status, left);
+        if status as i32 >= 0 {
+            post::left(self.at(), &left, |at, bytes| self.has(at, bytes));
+        }
+        status as i32 >= 0
     }
 
     /// Take the card from the programs and stop it. Without success nothing is freed.

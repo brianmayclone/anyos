@@ -107,7 +107,7 @@ unsafe extern "win64" fn provider(id: u64, enable: u64, context: u64, handle: *m
 /// and writing them takes longer than the work they tell about.
 const MOST: u32 = 200;
 static SENT: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
-unsafe fn event(descriptor: *const u8, count: u32, data: *const u8) -> u32 {
+pub(super) unsafe fn event(descriptor: *const u8, count: u32, data: *const u8) -> u32 {
     let number: u16 = field(descriptor, 0);
     let sent = SENT[number as usize % SENT.len()].fetch_add(1, Ordering::Relaxed);
     if sent >= MOST {

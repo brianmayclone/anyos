@@ -18,6 +18,9 @@ libconf_schema = { path = "../../../libs/libconf_schema" }
 libdevices = { path = "../../../libs/libdevices" }
 libpixel = { path = "../../../libs/libpixel" }
 
+[build-dependencies]
+gpu_shader_build = { path = "../../../libs/libgl/shader-build" }
+
 [profile.dev]
 panic = "abort"
 opt-level = 2

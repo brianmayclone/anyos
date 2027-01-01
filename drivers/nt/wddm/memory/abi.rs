@@ -40,7 +40,7 @@ pub struct Segments {
 
 /// DXGK_SEGMENTDESCRIPTOR4
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 pub struct Segment {
     pub flags: u32,
     pub base: u64,

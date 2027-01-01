@@ -328,7 +328,7 @@ fn halt(p: &PciDevice) {
 pub(super) fn desktop_lost(p: &PciDevice, turn: u32) {
     let _one = DISPLAYS.lock();
     // Meanwhile the user may have removed it, and installed another one.
-    if wddm::desktop::turn() == turn {
+    if wddm::desktop::turn() == turn && !wddm::leaving() {
         return_desktop(p);
     }
 }
@@ -351,7 +351,7 @@ fn once_more(p: &PciDevice) -> bool {
     };
     wddm::desktop::begin_again();
     if launch(package, p) && wddm::desktop::wait(p) {
-        wddm::desktop::note_dark(false);
+        wddm::desktop::note_dark(None);
         wddm::desktop::guard();
         return true;
     }
@@ -378,20 +378,27 @@ pub(super) fn return_desktop(p: &PciDevice) {
         free &= empty;
         let kept = wddm::desktop::untouched(p);
         let reset = !kept && pci::reset(p, context::pause);
-        if !kept && (!reset || !empty) {
+        let touched = wddm::desktop::touched(p);
+        if (!kept || touched) && (!reset || !empty) {
             pci::bus_master(p, false);
         }
         if let Some(domain) = domain {
             images::ended(domain, p, reset);
         }
     }
-    if wddm::desktop::from_firmware() && !wddm::desktop::untouched(p) {
+    let untouched = wddm::desktop::untouched(p);
+    if wddm::desktop::from_firmware() && (!untouched || wddm::desktop::unsure(p)) {
         // Before the next try, which may take half a minute: somebody may press the power
         // button meanwhile, and the next start must not go dark again.
-        wddm::desktop::note_dark(true);
-        if free && once_more(p) {
+        wddm::desktop::note_dark(Some(p));
+        if free && !untouched && once_more(p) {
             return;
         }
+    }
+    // Without a reset the card may still know memory of this driver, so the next one waits
+    // for the next start of the computer.
+    if untouched && wddm::desktop::touched(p) && !stuck(p) {
+        STUCK.lock().push(place(p));
     }
     wddm::desktop::give_back(p, free);
     let why = why.filter(|w| w != "running" && w != "starting").unwrap_or_else(|| "no picture in time".into());

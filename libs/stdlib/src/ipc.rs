@@ -340,7 +340,8 @@ pub fn gpu_live_scanout(size: u32) -> bool {
 /// Register the compositor's back buffer for GPU DMA transfers (GMR).
 /// After success (returns 0), the GPU reads directly from the back buffer
 /// via DMA instead of requiring a CPU memcpy to VRAM. Release a registration
-/// with (0, 0) before relinquishing the backing pages.
+/// with (0, 0) before relinquishing the backing pages. Querying (0, frame_bytes)
+/// returns 3 or 4 for paired scanout, indicating visible page 0 or 1.
 pub fn gpu_register_backbuffer(buf_ptr: u64, buf_size: u32) -> u32 {
     syscall2(SYS_GPU_REGISTER_BACKBUFFER, buf_ptr, buf_size as u64)
 }

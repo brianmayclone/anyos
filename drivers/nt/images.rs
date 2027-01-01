@@ -135,7 +135,8 @@ pub(super) fn ended(domain: &'static Domain, p: &PciDevice, reset: bool) {
     };
     // All of this is for threads of the domain, and there are none.
     let (calls, timers, work) = (domain.forget_calls(), domain.forget_timers(), domain.work.forget());
-    let (locks, events) = executive::forget_range(at, bytes as u64);
+    let locks = executive::forget_range(at, bytes as u64);
+    let events = executive::events::end(domain);
     let vectors = interrupt::end(p, &domain.line);
     memory::hide(at, bytes);
     BOOK.lock().free(at);
@@ -143,6 +144,11 @@ pub(super) fn ended(domain: &'static Domain, p: &PciDevice, reset: bool) {
         "NT driver: its image is out of use, left over: {} calls, {} timers, {} work items, {} locks, {} events, {} interrupts",
         calls, timers, work, locks, events, vectors
     );
+}
+
+/// The name of the service whose image lies there, for drivers of graphics cards
+pub(super) fn name(at: u64) -> Option<String> {
+    KEPT.lock().iter().find(|k| k.at == at).map(|k| k.name.clone())
 }
 
 /// Which driver an address belongs or belonged to. For a thread that runs there without

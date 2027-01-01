@@ -74,9 +74,16 @@ fn path(list: &[Key], (root, name): (u64, String)) -> Option<String> {
     Some(format!("{}\\{}", above, name.trim_matches('\\')).to_ascii_lowercase())
 }
 
-fn access_mask(out: *mut u64, access: u32) -> Result<(), u32> {
+/// The rights asked for, with the generic ones as those of a key
+fn access_mask(out: *mut u64, access: u32) -> Result<u32, u32> {
     const KEY_ALL_ACCESS: u32 = 0x000f_003f;
     const WOW64_VIEWS: u32 = 0x0300;
+    // GENERIC_READ, GENERIC_WRITE, GENERIC_EXECUTE and GENERIC_ALL
+    const GENERIC: [(u32, u32); 4] =
+        [(1 << 31, 0x0002_0019), (1 << 30, 0x0002_0006), (1 << 29, 0x0002_0019), (1 << 28, KEY_ALL_ACCESS)];
+    let access = GENERIC.iter().fold(access, |all, (from, to)| {
+        if all & from == 0 { all } else { all & !from | to }
+    });
     if out.is_null() || access & !(KEY_ALL_ACCESS | WOW64_VIEWS) != 0
         || access & WOW64_VIEWS == WOW64_VIEWS
     {
@@ -85,7 +92,7 @@ fn access_mask(out: *mut u64, access: u32) -> Result<(), u32> {
     if access & WOW64_VIEWS != 0 {
         return Err(UNSUPPORTED);
     }
-    Ok(())
+    Ok(access)
 }
 
 unsafe extern "win64" fn open_driver(
@@ -93,7 +100,10 @@ unsafe extern "win64" fn open_driver(
 ) -> u32 {
     const KEY_READ: u32 = 0x0002_0019;
     if driver == 0 || flags != 0 || kind > 2 { return INVALID; }
-    if let Err(status) = access_mask(out, access) { return status; }
+    let access = match access_mask(out, access) {
+        Ok(access) => access,
+        Err(status) => return status,
+    };
     if !wdf::host().parameters.owns(driver) {
         return INVALID;
     }

@@ -1,9 +1,10 @@
 //! Optional hardware lens over a cached capture of the desktop. No raw
 //! backdrop or output texture ever crosses the compositor process boundary.
+use super::card::Renderer;
 use super::{alpha_blend, corners::arc, glassy_policy, Compositor, Layer, Rect};
 use alloc::vec::Vec;
 use anyos_std::sys::uptime_ms;
-use libgpu::{compute, Adapter, Device2d, DrvAttrib, GpuDrv};
+use libgpu::{compute, CompositionTarget, Device2d, DrvAttrib, GpuDrv};
 
 const VERTEX: &[u8] = b"VERT
 DCL IN[0]
@@ -39,17 +40,24 @@ pub(crate) struct Glass {
     refresh: bool,
     last_check: Option<u32>,
     last_frame: u32,
-    adapter: Option<compute::ComputeInfo>,
+    adapter: Option<Source>,
     program: Option<Program>,
     original: Vec<u32>,
+}
+
+#[derive(Copy, Clone, PartialEq)]
+enum Source {
+    Local(compute::ComputeInfo),
+    Card(u64),
 }
 
 enum Program {
     Native(compute::ComputeInfo),
     Graphics(GraphicsProgram),
+    Worker,
 }
 
-struct GraphicsProgram {
+pub(super) struct GraphicsProgram {
     drv: GpuDrv,
     vs: u32,
     fs: u32,
@@ -66,12 +74,49 @@ impl Drop for GraphicsProgram {
     }
 }
 
+// Verify readback, orientation, both samplers and shader arithmetic.
+// A no-op draw or copied input must never opt the machine in.
+fn verify_glass(render: impl FnOnce(&[u32], &mut [u32], &[f32; 12]) -> bool) -> bool {
+    let mut source = [0xff202020; 32 * 32];
+    source[512..].fill(0xffdddddd);
+    let mut soft = [0xff202020; 32 * 32];
+    let constants = [32., 32., 12., 0., 16., 16., 1., 0., 0.6, 0., 0., 0.];
+    if !render(&source, &mut soft, &constants) {
+        return false;
+    }
+    let center = soft[16 * 32 + 16] & 255;
+    let upper = soft[16] & 255;
+    let lower = soft[31 * 32 + 16] & 255;
+    (120..=180).contains(&center) && lower > upper + 45
+}
+
 impl GraphicsProgram {
-    fn open(device: &mut Device2d) -> Option<Self> {
-        let drv = Adapter::detect().graphics()?;
+    pub(super) fn probe(device: &mut Device2d) -> Option<Self> {
+        let p = Self::open(device)?;
+        verify_glass(|source, pixels, params| p.render(device, source, pixels, params)).then_some(p)
+    }
+
+    pub(super) fn open(device: &mut Device2d) -> Option<Self> {
+        let drv = device.graphics()?;
         drv.drv_bind_sampler_filtered?;
-        let vs = (drv.drv_create_shader)(0, 0, VERTEX.as_ptr(), VERTEX.len() as u32);
-        let fs = (drv.drv_create_shader)(1, 0, FRAGMENT.as_ptr(), FRAGMENT.len() as u32);
+        let (vs, fs) = if drv.spirv {
+            let vertex = super::card::VERTEX;
+            let fragment: &[u32] = include!(concat!(env!("OUT_DIR"), "/glass.frag.rs"));
+            let create = |stage, words: &[u32]| {
+                (drv.drv_create_shader)(
+                    stage,
+                    0,
+                    words.as_ptr().cast(),
+                    core::mem::size_of_val(words) as u32,
+                )
+            };
+            (create(0, vertex), create(1, fragment))
+        } else {
+            (
+                (drv.drv_create_shader)(0, 0, VERTEX.as_ptr(), VERTEX.len() as u32),
+                (drv.drv_create_shader)(1, 0, FRAGMENT.as_ptr(), FRAGMENT.len() as u32),
+            )
+        };
         let mut p = Self {
             drv,
             vs,
@@ -88,7 +133,7 @@ impl GraphicsProgram {
         Some(p)
     }
 
-    fn render(
+    pub(super) fn render(
         &self,
         device: &mut Device2d,
         scene: &[u32],
@@ -142,37 +187,40 @@ impl GraphicsProgram {
 }
 
 impl Program {
-    fn open(info: compute::ComputeInfo, mut device: Option<&mut Device2d>) -> Option<Self> {
-        let p = if info.caps & compute::GPU_COMPUTE_GLASS != 0 {
-            Self::Native(info)
-        } else {
-            Self::Graphics(GraphicsProgram::open(device.as_deref_mut()?)?)
+    fn open(source: Source, mut device: Option<&mut Renderer>) -> Option<Self> {
+        let p = match source {
+            Source::Local(info) if info.caps & compute::GPU_COMPUTE_GLASS != 0 => {
+                Self::Native(info)
+            }
+            Source::Card(_) => {
+                return device.as_deref()?.glass_ready().then_some(Self::Worker);
+            }
+            Source::Local(_) => {
+                let Renderer::Native(native) = device.as_deref_mut()? else {
+                    return None;
+                };
+                Self::Graphics(GraphicsProgram::open(native)?)
+            }
         };
-        // Verify readback, orientation, both samplers and shader arithmetic.
-        // A no-op draw or copied input must never opt the machine in.
-        let mut source = [0xff202020; 32 * 32];
-        source[512..].fill(0xffdddddd);
-        let mut soft = [0xff202020; 32 * 32];
-        let constants = [32., 32., 12., 0., 16., 16., 1., 0., 0.6, 0., 0., 0.];
-        if !p.render(device, &source, &mut soft, &constants) {
-            return None;
-        }
-        let center = soft[16 * 32 + 16] & 255;
-        let upper = soft[16] & 255;
-        let lower = soft[31 * 32 + 16] & 255;
-        ((120..=180).contains(&center) && lower > upper + 45).then_some(p)
+        verify_glass(|source, pixels, params| p.render(device, source, pixels, params)).then_some(p)
     }
 
     fn render(
         &self,
-        device: Option<&mut Device2d>,
+        device: Option<&mut Renderer>,
         scene: &[u32],
         pixels: &mut [u32],
         params: &[f32; 12],
     ) -> bool {
         match self {
             Self::Native(info) => compute::gpu_compute_glass(info, params, scene, pixels),
-            Self::Graphics(p) => device.is_some_and(|d| p.render(d, scene, pixels, params)),
+            Self::Worker => device.is_some_and(|d| d.glass(scene, pixels, params)),
+            Self::Graphics(p) => device.is_some_and(|d| {
+                let Renderer::Native(native) = d else {
+                    return false;
+                };
+                p.render(native, scene, pixels, params)
+            }),
         }
     }
 }
@@ -198,13 +246,19 @@ impl Glass {
 
     // This word is a UI hint only. The render path never trusts it.
     fn publish(&mut self, state: u32) {
-        let state = state | ((self.reduce_motion as u32) << 2)
-            | (crate::config::double_click_ms() << 16);
+        let state =
+            state | ((self.reduce_motion as u32) << 2) | (crate::config::double_click_ms() << 16);
         if self.published != Some(state)
             && anyos_std::dll::set_dll_u32(0x0400_0000, 0x1C, state) == 0
         {
             self.published = Some(state);
         }
+    }
+
+    pub(super) fn reset_device(&mut self, layers: &mut [Layer]) {
+        self.revoke(layers);
+        self.adapter = None;
+        self.last_check = None;
     }
 
     pub(super) fn revoke(&mut self, layers: &mut [Layer]) {
@@ -277,15 +331,30 @@ impl Compositor {
             g.last_check = Some(now);
             // A dedicated PCI compute queue can execute the compiled
             // material even when scanout still uses the firmware surface.
-            let info = compute::device_info().filter(|i| {
-                i.flags & (compute::INFO_PCI | compute::INFO_VIRTUAL) == compute::INFO_PCI
-                    && i.pci_id != 0
-                    && (i.caps & compute::GPU_COMPUTE_GLASS != 0
-                        || (i.flags == compute::INFO_PCI
-                            && self.gpu_scene.device.is_some()
-                            && anyos_std::ui::window::gpu_has_3d()
-                            && libgpu::isolated_contexts()))
-            });
+            let info = if self
+                .gpu_scene
+                .device
+                .as_ref()
+                .is_some_and(Renderer::uses_vulkan)
+            {
+                // A virtual renderer never enables the physical-only UI effect.
+                match self.gpu_scene.discovery.active() {
+                    Some(CompositionTarget::Card(id)) => Some(Source::Card(id)),
+                    _ => None,
+                }
+            } else {
+                compute::device_info()
+                    .filter(|i| {
+                        i.flags & (compute::INFO_PCI | compute::INFO_VIRTUAL) == compute::INFO_PCI
+                            && i.pci_id != 0
+                            && (i.caps & compute::GPU_COMPUTE_GLASS != 0
+                                || (i.flags == compute::INFO_PCI
+                                    && self.gpu_scene.device.is_some()
+                                    && anyos_std::ui::window::gpu_has_3d()
+                                    && libgpu::isolated_contexts()))
+                    })
+                    .map(Source::Local)
+            };
             if info != g.adapter {
                 g.revoke(&mut self.layers);
                 g.adapter = info;

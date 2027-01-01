@@ -29,13 +29,17 @@ const SPARE: u64 = 1 << 30;
 const REQUEST: &str = "/System/Drivers/nt.display";
 
 /// A file of the package. Vendors store some as `name.dl_`, a cabinet with one
-/// file.
+/// file or a file packed alone.
 pub(crate) fn contents(files: &[String], name: &str) -> Option<Vec<u8>> {
     if let Some(path) = locate(files, name) {
         return load(path, FILE_LIMIT);
     }
     let short = format!("{}_", name.get(..name.len().checked_sub(1)?)?);
-    let cabinet = libcab::Cabinet::open(&load(locate(files, &short)?, FILE_LIMIT)?)?;
+    let packed = load(locate(files, &short)?, FILE_LIMIT)?;
+    if packed.starts_with(b"SZDD") {
+        return libcab::szdd::open(&packed, FILE_LIMIT as usize);
+    }
+    let cabinet = libcab::Cabinet::open(&packed)?;
     let [file] = &cabinet.files[..] else { return None };
     Some(cabinet.data(file).to_vec())
 }

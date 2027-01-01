@@ -171,4 +171,7 @@ pub(crate) fn serve(op: u32, at: u64, narrow: bool, owner: u64, user: &(impl use
 pub(crate) fn ended(owner: u64) {
     rendering::ended(owner);
     HANDLES.lock().forget(owner);
+    for adapter in adapter::running() {
+        super::super::executive::events::process_ended(adapter.host.domain, owner);
+    }
 }

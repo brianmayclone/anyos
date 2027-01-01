@@ -20,6 +20,7 @@
 //! | `jobs.rs` | Work of programs, and resets |
 //! | `screen.rs` | The picture that an output shows |
 //! | `readback.rs` | That picture again, read from the card |
+//! | `watches.rs` | Events that are set when fences get there |
 //! | `windows.rs` | Where the processor sees memory of the card |
 mod books;
 mod changes;
@@ -37,6 +38,7 @@ mod own;
 mod readback;
 mod room;
 mod screen;
+mod watches;
 mod windows;
 
 use self::{
@@ -44,13 +46,13 @@ use self::{
     books::{Bell, Books, Context, Fence, Job, Kept, Program},
     jobs::Wait,
     line::{Line, Paper},
-    room::Room,
+    room::{Room, Rooms},
     windows::{Shown, Windows},
 };
 use super::{
     abi_full::Place as Function,
     memory::{
-        abi::{can, Physical, Query, SetRoot},
+        abi::{can, mode, Physical, Query, SetRoot},
         paging::{self, Operation, Pager},
         residency::{Memory, Step},
         space::Space,
@@ -66,6 +68,8 @@ use core::cell::RefCell;
 
 /// The most memory for page tables
 const TABLES: u64 = 64 << 20;
+/// For those of the system alone
+const SYSTEM_TABLES: u64 = 16 << 20;
 /// The largest allocation, and the longest private data of a program
 const MOST: u64 = 4 << 30;
 const MOST_PRIVATE: usize = 64 << 10;
@@ -127,6 +131,10 @@ pub trait Ground: Clone {
     fn now(&self) -> u64;
     /// This fence has got to a higher value, which threads may wait for.
     fn reached(&self, fence: u32, value: u64);
+    /// The driver wants the lists of a picture with nothing but virtual addresses.
+    fn virtual_lists(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,7 +174,7 @@ pub struct Engine<G: Ground> {
     line: Line<G::Pages>,
     /// The allocation with the page tables and its place, where it never moves. None
     /// if they lie in memory of the computer.
-    tables: Option<(u32, Place)>,
+    tables: Vec<(u32, Place)>,
     jobs: BTreeMap<u64, Job>,
     /// Number for the driver, engine, number of the scheduler, and the job
     running: Vec<(u32, usize, u32, u64)>,
@@ -178,6 +186,8 @@ pub struct Engine<G: Ground> {
     unseen: BTreeMap<u32, u32>,
     /// Events of programs. They are in `unseen` as well.
     bells: BTreeMap<u32, Bell>,
+    /// Events that wait for fences
+    watches: Vec<watches::Watch>,
     /// Changes of addresses that stand in line
     changes: VecDeque<changes::Waiting>,
     /// Memory of the driver that it has not filled yet
@@ -213,17 +223,18 @@ impl<G: Ground> Engine<G> {
         if card.levels.iter().any(|l| l.segment.index() != Some(segment)) {
             return Err(INVALID);
         }
-        let about = &card.segments[segment as usize];
-        let bytes = (about.size / 4).min(TABLES) & !(PAGE - 1);
-        let align = card.levels.iter().map(|l| u64::from(l.align)).max().unwrap_or(0).max(about.step());
-        let on_card = !about.aperture();
-        let tables = if on_card {
+        let on_card = !card.segments[segment as usize].aperture();
+        let apart = card.tables_apart()?;
+        // The one that the processor writes comes first.
+        let mut tables = Vec::new();
+        for (segment, most) in apart.map(|s| (s, SYSTEM_TABLES)).into_iter().chain(on_card.then_some((segment, TABLES))) {
+            let about = &card.segments[segment as usize];
+            let bytes = (about.size / 4).min(most) & !(PAGE - 1);
+            let align = card.levels.iter().map(|l| u64::from(l.align)).max().unwrap_or(0).max(about.step());
             let id = memory.create(bytes, align, &[segment])?;
             memory.want(id)?;
-            Some((id, memory.place(id).ok_or(INVALID)?))
-        } else {
-            None
-        };
+            tables.push((id, memory.place(id).ok_or(INVALID)?));
+        }
         // Paging buffers lie in memory of the computer. A driver names the aperture for
         // that, and the card finds them through page tables, so they need no place in it.
         let elsewhere = card.paging.paging_segment.index().is_some_and(|i| !card.segments[i as usize].aperture());
@@ -252,14 +263,22 @@ impl<G: Ground> Engine<G> {
         // The first tables are written by the processor.
         let mut windows = Windows::new(&card);
         let (mut tables_shown, mut room) = (None, Room::in_computer(segment, TABLES));
-        if let Some((_, base)) = tables {
-            let shown = windows.open(&ground, adapter, &card, 0, (segment, base.offset, bytes))?;
+        if let Some(&(id, base)) = tables.first() {
+            let bytes = memory.size(id).ok_or(INVALID)?;
+            let shown = windows.open(&ground, adapter, &card, 0, (base.segment, base.offset, bytes))?;
             let Some(window) = ground.map(shown.physical, bytes) else {
                 windows.close(&ground, adapter, &card, &shown);
                 return Err(NO_SPACE);
             };
-            (tables_shown, room) = (Some(shown), Room::on_card(base, bytes, window));
+            (tables_shown, room) = (Some(shown), Room::on_card(base, bytes, Some(window)));
         }
+        let rooms = match tables.get(1) {
+            Some(&(id, base)) => {
+                let programs = Room::on_card(base, memory.size(id).unwrap_or(0), None);
+                Rooms { programs, apart: Some(room) }
+            }
+            None => Rooms { programs: room, apart: None },
+        };
         let mut engine = Self {
             ground,
             adapter,
@@ -267,7 +286,7 @@ impl<G: Ground> Engine<G> {
             books: Books {
                 card, allocations: BTreeMap::new(),
             resources: BTreeMap::new(), programs: BTreeMap::new(), pager: None, process: 0, context: 0,
-                room, dummy,
+                tables: rooms, dummy,
             },
             memory,
             scheduler: Scheduler::new(nodes),
@@ -278,6 +297,7 @@ impl<G: Ground> Engine<G> {
             stopping: BTreeMap::new(),
             fences: BTreeMap::new(),
             unseen: BTreeMap::new(),
+            watches: Vec::new(),
             bells: BTreeMap::new(),
             changes: VecDeque::new(),
             fresh: Vec::new(),
@@ -305,7 +325,7 @@ impl<G: Ground> Engine<G> {
     fn system(&mut self, levels: &[Level], copy: u64) -> Result<()> {
         self.books.process = self.create_process(driver::SYSTEM, PROCESS_SYSTEM)?;
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
-        let buffers = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
+        let buffers = up(self.line.bytes.into(), PAGE).ok_or(INVALID)? + self.room_to_show();
         let bits = self.books.card.mmu.address_bits;
         // The driver chose first, and may insist on certain addresses.
         let room = Pager::room(copy, buffers);
@@ -334,8 +354,8 @@ impl<G: Ground> Engine<G> {
     fn system_written(&self) -> bool {
         let Some(pager) = self.books.pager.as_ref() else { return false };
         pager.tables().again().iter().filter(|u| u.level + 1 < self.books.card.levels.len()).all(|update| {
-            let start = update.table.offset - self.books.room.base().offset;
-            (0..u64::from(self.books.card.levels[update.level].bytes) / 8).any(|i| self.books.room.read(start + i * 8).is_some_and(|v| v != 0))
+            let start = update.table.offset - self.books.tables.system().base().offset;
+            (0..u64::from(self.books.card.levels[update.level].bytes) / 8).any(|i| self.books.tables.system().read(start + i * 8).is_some_and(|v| v != 0))
         })
     }
 
@@ -351,11 +371,28 @@ impl<G: Ground> Engine<G> {
         list.extend(paging::pointers(pager.tables(), &pager.tables().again(), None, books)?);
         let memory = Physical::computer(self.line.pages.physical());
         let bytes = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
-        let (address, seen) = pager.buffer(memory, bytes, books)?;
+        let (address, seen) = pager.buffer(0, memory, bytes, books)?;
         list.extend(seen);
+        if self.room_to_show() != 0 {
+            // All of them, so a new table needs no change before its own first one.
+            let (mut after, mut places) = (bytes, Vec::new());
+            for (all, size) in books.tables.whole().ok_or(INVALID)? {
+                let (at, seen) = pager.buffer(after, all, size, books)?;
+                list.extend(seen);
+                places.push(at);
+                after += size;
+            }
+            books.tables.show(&places);
+        }
         list.extend(self.own_views()?);
         self.line.address = address;
         self.at_once(list)
+    }
+    /// How much memory of page tables the system has to see, because the card changes them
+    /// through its addresses. The first ones of the system come from the processor.
+    fn room_to_show(&self) -> u64 {
+        let virtually = self.books.card.mmu.update_mode == mode::CARD_VIRTUAL;
+        if virtually { self.books.tables.all().map(|room| room.size()).sum() } else { 0 }
     }
     fn write_now(&mut self, list: &[Operation]) -> Result<()> {
         let private = self.line.private_bytes;
@@ -363,11 +400,12 @@ impl<G: Ground> Engine<G> {
         work::now(list, &self.books, &mut paper, private).map_err(driver)
     }
 
+    /// For the system
     fn table(&self, bytes: u64) -> MemoryResult<Place> {
-        self.books.room.take(&self.ground, bytes)
+        self.books.tables.system().take(&self.ground, bytes)
     }
     fn give(&self, place: Place, bytes: u64) {
-        self.books.room.give(place, bytes);
+        self.books.tables.give(place, bytes);
     }
 
     fn call<T>(&self, function: Function, handle: u64, argument: &mut T) -> Result<()> {
@@ -412,7 +450,7 @@ impl<G: Ground> Engine<G> {
     fn set_root(&self, context: u64, root: Place) {
         let levels = &self.books.card.levels;
         let entries = levels.last().map_or(0, |l| 1 << l.index_bits);
-        let Some(table) = self.books.room.physical(root) else { return };
+        let Some(table) = self.books.tables.physical(root) else { return };
         let _ = self.call(Function::SetRootPageTable, self.adapter, &mut SetRoot { context, table, entries });
     }
 
@@ -474,7 +512,7 @@ impl<G: Ground> Engine<G> {
         self.next = id.checked_add(1).ok_or(NO_SPACE)?;
         let (levels, bits) = (self.books.card.tables(), self.books.card.mmu.address_bits);
         let space = Space::new(bits)?;
-        let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
+        let root = self.books.tables.programs.take(&self.ground, levels.last().ok_or(INVALID)?.bytes)?;
         let tables = Tables::new(&levels, bits, root).inspect_err(|_| self.give(root, levels[levels.len() - 1].bytes))?;
         let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), aside: Vec::new(), reserved: Vec::new(), lost: false, failed: false, waiting: 0, trouble: None };
         // From here on the driver may ask for memory of this program.
@@ -505,6 +543,7 @@ impl<G: Ground> Engine<G> {
         fences.into_iter().for_each(|f| self.remove_fence(f));
         let unseen: Vec<u32> = self.unseen.iter().filter(|(_, owner)| **owner == id).map(|(&o, _)| o).collect();
         unseen.into_iter().for_each(|o| self.remove_object(o));
+        self.end_own_watches(id);
         let own = self.books.allocations.iter().filter(|(_, a)| a.owner == id && !a.inner);
         let own: Vec<u32> = own.map(|(&a, _)| a).collect();
         own.into_iter().for_each(|a| self.drop_allocation(a));
@@ -595,13 +634,13 @@ impl<G: Ground> Engine<G> {
         let (start, end) = self.books.pager.as_ref().map_or((0, 0), |p| p.windows());
         let root = self.books.pager.as_ref().map_or(0, |p| p.tables().root().offset);
         let shown = self.tables_shown.map_or(0, |s| s.physical);
-        (start, end, self.line.address, root, self.books.room.base().offset, shown)
+        (start, end, self.line.address, root, self.books.tables.system().base().offset, shown)
     }
     /// Entries of page tables as the card has them: offset and value of those that are
-    /// not empty. Only reads.
+    /// not empty. Only reads, and only what the processor sees.
     pub fn tables_seen(&self, bytes: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
-        let bytes = bytes.min(self.books.room.size());
-        (0..bytes / 8).map(|i| (i * 8, self.books.room.read(i * 8).unwrap_or(0))).filter(|(_, value)| *value != 0)
+        let bytes = bytes.min(self.books.tables.system().size());
+        (0..bytes / 8).map(|i| (i * 8, self.books.tables.system().read(i * 8).unwrap_or(0))).filter(|(_, value)| *value != 0)
     }
     pub fn card(&self) -> &Card {
         &self.books.card
@@ -616,7 +655,7 @@ impl<G: Ground> Engine<G> {
             pager.tables().all().for_each(|(place, bytes)| self.give(place, bytes));
             self.give(pager.tables().root(), root);
         }
-        debug_assert!(self.books.room.empty(), "lost memory for page tables");
+        debug_assert!(self.books.tables.all().all(|room| room.empty()), "lost memory for page tables");
         self.leave_system();
         // The driver has never let go of these.
         let left = core::mem::take(&mut self.kept);
@@ -639,8 +678,9 @@ impl<G: Ground> Engine<G> {
         if self.books.process != 0 {
             let _ = self.open_call(Function::DestroyProcess, self.adapter, self.books.process);
         }
-        if let Some(window) = self.books.room.window() {
-            self.ground.unmap(window, self.books.room.size());
+        let room = self.books.tables.system();
+        if let Some(window) = room.window() {
+            self.ground.unmap(window, room.size());
         }
         if let Some(shown) = &self.tables_shown {
             self.close_shown(shown);

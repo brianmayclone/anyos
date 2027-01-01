@@ -5,29 +5,44 @@ use super::{context, pnp, field, memory, set, INVALID, NOT_FOUND, NO_MEMORY, OK}
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "aliases.rs"]
+pub(crate) mod aliases;
+pub(crate) use aliases::{create_link, delete_link, resolve_link};
+
 const EXISTS: u32 = 0x4000_0000;
 const INCLUDE_INACTIVE: u32 = 1;
 const LIMIT: usize = 128;
 const MAX_NAME: usize = 255;
+pub(super) const LINK_LIMIT: usize = MAX_NAME + 32;
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct Interface {
-    id: u64,
+    pub(super) id: u64,
+    pub(super) target: Option<Vec<u16>>,
     class: [u8; 16],
-    device: u64,
+    pub(super) device: u64,
     reference: Vec<u16>,
     name: Vec<u16>,
     active: bool,
+    pub(super) handles: Vec<u64>,
 }
 
 impl Interface {
+    pub(super) fn matches_link(&self, name: &[u16], insensitive: bool) -> bool {
+        self.active && aliases::same(&self.name, name, insensitive)
+    }
+
+    pub(super) fn retired(&self) -> bool {
+        self.target.is_some() && !self.active && self.handles.is_empty()
+    }
+
     pub(super) fn active_name(&self, class: [u8; 16]) -> Option<&[u16]> {
-        (self.active && self.class == class).then_some(&self.name)
+        (self.target.is_none() && self.active && self.class == class).then_some(&self.name)
     }
 }
 
 // Copy counted UTF-16 before taking any lock. Preserve non-ASCII names.
-unsafe fn counted(input: *const u8, limit: usize) -> Option<Vec<u16>> {
+pub(super) unsafe fn counted(input: *const u8, limit: usize) -> Option<Vec<u16>> {
     if input.is_null() {
         return None;
     }
@@ -83,20 +98,24 @@ pub(super) unsafe extern "win64" fn register(
         INVALID
     } else if let Some(old) = entries
         .iter()
-        .find(|e| e.class == class && e.device == device && e.reference == reference)
+        .find(|e| e.target.is_none() && e.class == class && e.device == device && e.reference == reference)
     {
         name.copy_from_slice(&old.name);
         OK
+    } else if entries.iter().any(|e| e.matches_link(&name, true)) {
+        0xc000_0035
     } else if entries.len() >= LIMIT {
         NO_MEMORY
     } else {
         entries.push(Interface {
             id,
+            target: None,
             class,
             device,
             reference,
             name: name.clone(),
             active: false,
+            handles: Vec::new(),
         });
         OK
     };
@@ -124,7 +143,7 @@ pub(crate) fn owner() -> usize {
 /// repeat registration returned another copy of the same symbolic link.
 /// An interface can have settings before the driver enables it.
 pub(crate) unsafe fn interface_id(input: *const u8) -> Result<u64, u32> {
-    let name = counted(input, MAX_NAME + 32).ok_or(INVALID)?;
+    let name = counted(input, LINK_LIMIT).ok_or(INVALID)?;
     if name.is_empty() {
         return Err(INVALID);
     }
@@ -133,7 +152,7 @@ pub(crate) unsafe fn interface_id(input: *const u8) -> Result<u64, u32> {
     if domain.dead() {
         return Err(NOT_FOUND);
     }
-    entries.iter().find(|e| e.name == name).map(|e| e.id).ok_or(NOT_FOUND)
+    entries.iter().find(|e| e.target.is_none() && e.name == name).map(|e| e.id).ok_or(NOT_FOUND)
 }
 
 pub(super) unsafe extern "win64" fn enable(input: *const u8, enable: u8) -> u32 {
@@ -143,11 +162,11 @@ pub(super) unsafe extern "win64" fn enable(input: *const u8, enable: u8) -> u32 
     if context::irql() != 0 {
         return INVALID;
     }
-    let Some(name) = counted(input, MAX_NAME + 32) else {
+    let Some(name) = counted(input, LINK_LIMIT) else {
         return INVALID;
     };
     let mut entries = domain.interfaces.lock();
-    let Some(entry) = entries.iter_mut().find(|e| e.name == name) else {
+    let Some(entry) = entries.iter_mut().find(|e| e.target.is_none() && e.name == name) else {
         return NOT_FOUND;
     };
     if entry.active == (enable != 0) {
@@ -171,7 +190,7 @@ pub(super) unsafe extern "win64" fn list(guid: *const u8, device: u64, flags: u3
     // Storport has no driver domain and therefore no local registrations.
     if let Some(domain) = context::domain() {
         for entry in domain.interfaces.lock().iter() {
-            if entry.class == class
+            if entry.target.is_none() && entry.class == class
                 && (device == 0 || device == entry.device)
                 && (entry.active || flags & INCLUDE_INACTIVE != 0)
             {

@@ -8,6 +8,7 @@ use libzip::inflate;
 
 mod lzx;
 pub mod stream;
+pub mod szdd;
 #[cfg(test)]
 extern crate std;
 #[cfg(test)]

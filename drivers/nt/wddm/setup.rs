@@ -34,6 +34,10 @@ pub struct Card {
 
 /// `ask` is DxgkDdiQueryAdapterInfo and returns its status.
 pub fn discover(mut ask: impl FnMut(&Query) -> u32) -> Result<Card> {
+    // Nothing of DXGK_DRIVERCAPS is used yet. But Windows always asks for it, and AMD's
+    // driver takes no work before. Newer systems have a longer one than the driver
+    // knows, so any length does that is enough. A driver may also refuse.
+    let _ = put(&mut ask, query::DRIVER_CAPS, &0u32, &mut [0u64; 128]);
     let mut mmu = MmuCaps::default();
     put(&mut ask, query::GPU_MMU_CAPS, &0u32, &mut mmu)?;
     if !(2..=MOST_LEVELS).contains(&mmu.levels) || !(24..=57).contains(&mmu.address_bits) || mmu.update_mode > 2 {
@@ -85,10 +89,6 @@ pub fn discover(mut ask: impl FnMut(&Query) -> u32) -> Result<Card> {
         }
         levels.push(level);
     }
-    if mmu.update_mode == mode::CARD_VIRTUAL {
-        // The tables would have to be seen by the process of the system.
-        return Err(Error::Invalid);
-    }
     let mut adapter = PhysicalAdapter::default();
     put(&mut ask, query::PHYSICAL_ADAPTER, &0u32, &mut adapter)?;
     let PhysicalAdapter { nodes, paging_node, .. } = adapter;
@@ -124,6 +124,23 @@ impl Segment {
 impl Card {
     pub fn tables(&self) -> Vec<tables::Level> {
         self.levels.iter().map(|l| tables::Level { index_bits: l.index_bits, bytes: l.bytes.into() }).collect()
+    }
+
+    /// The segment for the page tables of the system, if the processor does not see the
+    /// one for programs.
+    pub fn tables_apart(&self) -> Result<Option<u32>> {
+        let seen = |i: u32| self.segments.get(i as usize).is_some_and(|s| s.seen_by_processor() || s.window().is_some());
+        let first = self.levels[0].segment.index().ok_or(Error::Invalid)?;
+        if seen(first) || self.segments[first as usize].aperture() {
+            return Ok(None);
+        }
+        let other = self.levels[0].paging_segment.index().filter(|i| seen(*i) && !self.segments[*i as usize].aperture());
+        let same = self.levels.iter().all(|l| l.paging_segment.index() == other);
+        // Nobody but the processor would write them, or nobody the first ones.
+        if other.is_none() || !same || self.mmu.update_mode == mode::PROCESSOR {
+            return Err(Error::Invalid);
+        }
+        Ok(other)
     }
 
     pub fn memory(&self) -> residency::Memory {

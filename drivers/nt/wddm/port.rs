@@ -49,6 +49,7 @@ impl Table {
                 abi::ddi::VIDPN_MODALITY => Place::EnumVidPnCofuncModality,
                 abi::ddi::VIDPN_VISIBILITY => Place::SetVidPnSourceVisibility,
                 abi::ddi::VIDPN_COMMIT => Place::CommitVidPn,
+                abi::ddi::STOP_AND_RELEASE => Place::StopDeviceAndReleasePostDisplayOwnership,
                 // Its pictures come from memory of the card.
                 _ => return 0,
             },
@@ -103,13 +104,18 @@ unsafe extern "win64" fn load(service: *const u8) -> u32 {
     if known { LOADED } else { NOT_FOUND }
 }
 unsafe extern "win64" fn open(name: *const u8, _access: u32, file: *mut u64, out: *mut u64) -> u32 {
-    let name = unicode(name);
+    if file.is_null() || out.is_null() { return INVALID; }
+    let name = match super::super::system::resolve_link(name) {
+        Ok(name) => name,
+        Err(status) => return status,
+    };
     if let Some(device) = pcilist::open(&name) {
-        file.write(device);
-        out.write(device);
+        let top = super::stack::top_reference(device);
+        file.write(top);
+        out.write(top);
         return OK;
     }
-    if !name.eq_ignore_ascii_case("\\Device\\DxgKrnl") {
+    if !name.eq_ignore_ascii_case(super::super::system::aliases::DISPLAY) {
         static SHOWN: AtomicU32 = AtomicU32::new(0);
         if SHOWN.fetch_add(1, Ordering::Relaxed) < 8 {
             crate::serial_println!("NT display: driver looked for the device {}", name);
@@ -130,20 +136,22 @@ unsafe extern "win64" fn build(
     code: u32, device: u64, input: u64, input_len: u32, output: u64, output_len: u32, internal: u8,
     event: u64, block: u64,
 ) -> *mut u8 {
-    let irp = memory::allocate(HEAD + STACK);
+    let depth = super::stack::depth(device);
+    let bytes = HEAD + STACK * depth;
+    let irp = memory::allocate(bytes);
     if irp.is_null() {
         return irp;
     }
-    let next = irp.add(HEAD);
+    let next = irp.add(bytes - STACK);
     set(irp, 0x00, 6u16);
-    set(irp, 0x02, (HEAD + STACK) as u16);
-    set(irp, 0x42, 1u8);
-    set(irp, 0x43, 2u8);
+    set(irp, 0x02, bytes as u16);
+    set(irp, 0x42, depth as u8);
+    set(irp, 0x43, (depth + 1) as u8);
     set(irp, 0x18, input);
     set(irp, 0x48, block);
     set(irp, 0x50, event);
     set(irp, 0x70, output);
-    set(irp, 0xb8, irp as u64 + (HEAD + STACK) as u64);
+    set(irp, 0xb8, irp as u64 + bytes as u64);
     // IRP_MJ_INTERNAL_DEVICE_CONTROL or IRP_MJ_DEVICE_CONTROL
     set(next, 0x00, if internal != 0 { 0x0fu8 } else { 0x0e });
     set(next, 0x08, output_len);
@@ -162,7 +170,7 @@ unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
     if let Some((status, bytes)) = pcilist::request(device, stack) {
         return finish(device, irp, status, bytes);
     }
-    let next = irp.add(HEAD);
+    let next = stack;
     let (code, room): (u32, u32) = (field(next, 0x18), field(next, 0x08));
     let output: *mut u64 = field(irp, 0x70);
     let fits = device != 0 && device == self::device() && room as usize >= 8 && !output.is_null();
@@ -274,9 +282,6 @@ extern "win64" fn no_access() -> u32 {
 unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
     kernel::routine(name, find)
 }
-extern "win64" fn done() -> u32 {
-    OK
-}
 
 pub fn find(name: &str) -> Option<u64> {
     let f = match name {
@@ -286,7 +291,7 @@ pub fn find(name: &str) -> Option<u64> {
         "ZwSetInformationThread" => super::threads::set as *const () as usize,
         "IoForwardIrpSynchronously" => super::forward::forward as *const () as usize,
         "ZwLoadDriver" => load as *const () as usize,
-        "ZwUnloadDriver" => done as *const () as usize,
+        "ZwUnloadDriver" => super::unload::unload as *const () as usize,
         "IoGetDeviceObjectPointer" => open as *const () as usize,
         "IoBuildDeviceIoControlRequest" => build as *const () as usize,
         "IofCallDriver" => send as *const () as usize,
@@ -294,14 +299,17 @@ pub fn find(name: &str) -> Option<u64> {
         "IoCreateDeviceSecure" => new_device as *const () as usize,
         "IoValidateDeviceIoControlAccess" => no_access as *const () as usize,
         "IoEnumerateDeviceObjectList" => pcilist::all as *const () as usize,
-        "IoGetAttachedDevice" | "IoGetAttachedDeviceReference" => pcilist::topmost as *const () as usize,
-        "IoGetDeviceAttachmentBaseRef" => pcilist::lowest as *const () as usize,
+        "IoGetAttachedDeviceReference" => super::stack::top_reference as *const () as usize,
+        "IoGetAttachedDevice" => super::stack::topmost as *const () as usize,
+        "IoGetDeviceAttachmentBaseRef" => super::stack::base_reference as *const () as usize,
+        "IoGetLowerDeviceObject" => super::stack::lower_reference as *const () as usize,
         "IoGetDeviceProperty" => pcilist::property as *const () as usize,
-        "IoCreateNotificationEvent" => return wdm::find(name),
         _ => return {
-            return keys::find(name)
+            return executive::events::find(name)
+                .or_else(|| keys::find(name))
                 .or_else(|| tokens::find(name))
                 .or_else(|| errorlog::find(name))
+                .or_else(|| super::super::etw::find(name))
                 .or_else(|| kernel::find(name))
                 .or_else(|| executive::find(name))
                 .or_else(|| wdm::find(name))

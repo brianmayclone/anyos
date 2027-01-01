@@ -1,31 +1,28 @@
-//! Compile the compositor glass pass once using the same compiler as libgl.
-#![allow(dead_code)]
-#[path = "../../../libs/libgl/src/compiler/ast.rs"]
-mod ast;
-#[path = "../../../libs/libgl/src/compiler/ir.rs"]
-mod ir;
-#[path = "../../../libs/libgl/src/compiler/lexer.rs"]
-mod lexer;
-#[path = "../../../libs/libgl/src/compiler/lower.rs"]
-mod lower;
-#[path = "../../../libs/libgl/src/compiler/parser.rs"]
-mod parser;
-#[path = "../../../libs/libgl/src/compiler/backend_tgsi.rs"]
-mod tgsi;
-#[path = "../../../libs/libgl/src/types.rs"]
-pub mod types;
+//! Compile the compositor passes once using the same compiler as libgl.
+use gpu_shader_build as shader;
 
 pub fn compile() {
     println!("cargo:rerun-if-changed=src/glass.frag");
     println!("cargo:rerun-if-changed=../../../libs/libgl/src/compiler");
     println!("cargo:rerun-if-changed=../../../libs/libgl/src/types.rs");
-    let source = include_str!("src/glass.frag");
-    let tokens = lexer::tokenize(source).expect("glass lexer");
-    let ast = parser::parse(&tokens, types::GL_FRAGMENT_SHADER).expect("glass parser");
-    let program = lower::lower(&ast, types::GL_FRAGMENT_SHADER).expect("glass IR");
-    let (slots, count) = tgsi::sampler_uniforms(&program);
+    println!("cargo:rerun-if-changed=src/surface.vert");
+    println!("cargo:rerun-if-changed=src/surface.frag");
+    let program = shader::fragment(include_str!("src/glass.frag"));
+    let (slots, count) = shader::sampler_uniforms(&program);
     assert_eq!(count, 2);
     assert_eq!(slots[..2], [Some(3), Some(4)]);
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    std::fs::write(path.join("glass.tgsi"), tgsi::compile(&program, false, 2, 0)).unwrap();
+    std::fs::write(path.join("glass.tgsi"), shader::tgsi_fragment(&program, 2)).unwrap();
+    // Include typed words so the shader pointer is aligned on both architectures.
+    let write = |name: &str, shader: &shader::Program, vertex| {
+        let words = shader::spirv(shader, vertex);
+        std::fs::write(path.join(name), format!("&{words:?}")).unwrap();
+    };
+    let vertex = shader::vertex(include_str!("src/surface.vert"));
+    write("surface.vert.rs", &vertex, true);
+    let surface = shader::fragment(include_str!("src/surface.frag"));
+    for (name, mut fragment) in [("surface.frag.rs", surface), ("glass.frag.rs", program)] {
+        shader::link(&vertex, &mut fragment);
+        write(name, &fragment, false);
+    }
 }

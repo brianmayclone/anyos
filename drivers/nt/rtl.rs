@@ -412,7 +412,7 @@ unsafe extern "win64" fn set_dacl(d: *mut u8, present: u8, acl: u64, defaulted: 
     OK
 }
 /// Part 0 owner, 1 group, 2 system list, 3 access list, in both forms
-unsafe fn part(d: *const u8, i: usize) -> *const u8 {
+pub unsafe fn part(d: *const u8, i: usize) -> *const u8 {
     let control: u16 = get(d, 2);
     let listed = i < 2 || control & if i == 2 { 0x10 } else { PRESENT } != 0;
     if !listed {

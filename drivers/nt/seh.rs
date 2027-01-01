@@ -439,7 +439,7 @@ unsafe extern "win64" fn restore(r: *const Registers) -> ! {
         w = const offset_of!(Registers, wide),
     )
 }
-/// The only code of the kernel here that touches floating point registers
+/// The code here that touches floating point registers, see also `registers.rs`
 pub(super) fn uses_fpu(rip: u64) -> bool {
     const LONGEST: u64 = 160;
     [save as *const () as u64, restore as *const () as u64].iter().any(|f| rip.wrapping_sub(*f) < LONGEST)

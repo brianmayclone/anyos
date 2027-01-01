@@ -72,6 +72,10 @@ pub(super) fn finish(show: impl FnOnce()) {
 
     crate::serial_println!("kernel: final filesystem sync...");
     vfs::sync_all();
+    #[cfg(target_arch = "x86_64")]
+    if crate::drivers::nt::stop_cards() {
+        vfs::sync_all();
+    }
     crate::serial_println!("kernel: halting other CPUs...");
     // A thread of the kernel may still use a disk. It gets to an end first.
     let _calm = vfs::calm();

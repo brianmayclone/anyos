@@ -19,15 +19,23 @@ pub(crate) const GPU_CURSOR_SHOW_OUTPUT: u32 = 12;
 pub(crate) const GPU_FLIP: u32 = 7;
 
 impl Compositor {
-    pub fn enable_double_buffer(&mut self) {
-        self.hw_double_buffer = true;
-        self.current_page = 0;
-    }
-
-    /// Try to register the back buffer as a GPU GMR for DMA transfers.
-    /// If successful, flush_region() skips the CPU memcpy to VRAM.
+    /// Recheck the mapping at startup and after each mode change.
     pub fn try_enable_gmr(&mut self) {
-        if self.back_buffer.direct() || self.outputs.first().is_some_and(|o| o.rotation != 0) {
+        self.hw_double_buffer = false;
+        self.current_page = 0;
+        self.prev_damage.clear();
+        if self.back_buffer.direct() {
+            return;
+        }
+        if let Some(size) = self.fb_pitch.checked_mul(self.page_height()).filter(|&n| n != 0) {
+            if let page @ 3..=4 = ipc::gpu_register_backbuffer(0, size) {
+                self.current_page = page - 3;
+                self.hw_double_buffer = true;
+                self.damage_all();
+                return;
+            }
+        }
+        if self.outputs.first().is_some_and(|o| o.rotation != 0) {
             return;
         }
         let ptr = self.back_buffer.as_ptr() as u64;
@@ -257,15 +265,10 @@ impl Compositor {
         }
     }
 
-    /// After a flip the software cursor updates the current front page.
+    /// The cursor belongs to the same image as the layers under it.
     pub fn flush_cursor_region(&mut self, rect: &Rect) {
         if self.hw_double_buffer {
-            let front_offset = if self.current_page == 1 {
-                self.page_height()
-            } else {
-                0
-            };
-            self.flush_region(rect, front_offset);
+            self.compositing_damage.push(*rect);
         } else {
             self.flush_visible_region(rect);
             self.prepare_flush();

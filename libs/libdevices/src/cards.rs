@@ -8,7 +8,7 @@ use libwindrivers::attempts::{self, Answer, Kept, Record};
 const FOLDER: &str = "/System/Drivers/nt.cards";
 /// Written by the kernel when the computer is switched off in order
 const ENDED: &str = "/System/Drivers/nt.ended";
-/// The kernel could not bring back a picture after a driver.
+/// The kernel could not bring back a picture after the driver of the card that it names.
 const DARK: &str = "/System/Drivers/nt.failed";
 /// Beside a record: the user does not know yet that the driver was given up.
 const NEWS: &str = ".news";
@@ -75,9 +75,11 @@ fn drop_file(path: &str) -> bool {
 /// the drivers. False if that could not be noted, then nothing may start.
 pub fn settle() -> bool {
     let in_order = there(ENDED);
-    let dark = there(DARK);
+    let darkened = there(DARK).then(|| fs::read_to_vec(DARK).unwrap_or_default());
     let mut good = true;
     for at in slots() {
+        let name = file(at);
+        let dark = darkened.as_ref().is_some_and(|text| attempts::darkened(text, name.rsplit('/').next().unwrap_or("")));
         let before = read(at);
         // After a dark screen it does not matter how the computer was switched off.
         let after = attempts::settle(&before, in_order && !dark);

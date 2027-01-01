@@ -71,21 +71,9 @@ unsafe extern "win64" fn wait_many(
     });
     if ready { hit } else { 0x102 }
 }
-/// Handles of threads are the addresses of their objects.
-unsafe extern "win64" fn object_by_handle(
-    handle: u64,
-    _access: u32,
-    _kind: u64,
-    _mode: u8,
-    out: *mut u64,
-    _information: u64,
-) -> u32 {
-    out.write(handle);
-    0
-}
 extern "win64" fn delay(_mode: u8, _alertable: u8, interval: *const i64) -> u32 {
     let ms = unsafe { kernel::limit(interval) }.unwrap_or(0);
-    context::outside(|| context::pause(ms.clamp(1, u32::MAX.into()) as u32));
+    context::outside(|| context::sleep(ms.clamp(1, u32::MAX.into()) as u32));
     0
 }
 unsafe extern "win64" fn version(major: *mut u32, minor: *mut u32, build: *mut u32, pack: *mut u8) -> u8 {
@@ -292,13 +280,34 @@ unsafe extern "win64" fn reuse_request(p: *mut u8, status: u32) {
 unsafe extern "win64" fn free_request(p: *mut u8) {
     memory::free(p);
 }
+extern "win64" fn reference(object: u64) -> u64 {
+    if let Some(count) = super::executive::events::adjust(object, true) { return count; }
+    super::wddm::stack::reference(object).unwrap_or_else(|| super::wmi::reference(object))
+}
+
+unsafe extern "win64" fn dereference(object: u64) -> u64 {
+    if let Some(count) = super::executive::events::adjust(object, false) { return count; }
+    let Some((count, free)) = super::wddm::stack::release(object) else {
+        return super::wmi::dereference(object);
+    };
+    if free { free_device(object as *mut u8); }
+    count
+}
+
 unsafe extern "win64" fn delete_device(device: *mut u8) {
+    super::system::notifications::forget(device as u64);
+    if !super::wddm::stack::forget(device as u64) { return; }
+    free_device(device);
+}
+
+unsafe fn free_device(device: *mut u8) {
     super::support::devices::forget(device as u64);
     memory::free(device);
 }
 pub(super) unsafe extern "win64" fn new_device(
     driver: u64, extra: u32, _name: u64, kind: u32, _: u32, _: u8, out: *mut u64,
 ) -> u32 {
+    if out.is_null() { return INVALID; }
     let p = memory::allocate(0x150 + extra as usize);
     if p.is_null() {
         return NO_MEMORY;
@@ -310,12 +319,12 @@ pub(super) unsafe extern "win64" fn new_device(
     set(p, 0x40, if extra != 0 { p as u64 + 0x150 } else { 0 });
     set(p, 0x48, kind);
     set(p, 0x4c, 1u8);
+    if !super::wddm::stack::remember(p as u64) {
+        memory::free(p);
+        return NO_MEMORY;
+    }
     out.write(p as u64);
     0
-}
-/// The device below becomes the target of the new one.
-extern "win64" fn attach(_source: u64, target: u64) -> u64 {
-    target
 }
 type Queue1 = unsafe extern "win64" fn(*mut u8, u64);
 type Lock = unsafe extern "win64" fn(*mut u8, *mut u8);
@@ -659,7 +668,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeDelayExecutionThread" => delay as *const () as usize,
         "KeSetPriorityThread"
         | "PoSetSystemState" => zero as *const () as usize,
-        "ObReferenceObjectByHandle" => object_by_handle as *const () as usize,
+        "ObReferenceObjectByHandle" => super::executive::handles::reference as *const () as usize,
         "ExCreateCallback" => callback as *const () as usize,
         "ExRegisterCallback" => callback_register as *const () as usize,
         "ExUnregisterCallback" => callback_end as *const () as usize,
@@ -677,8 +686,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoDeleteDevice" => delete_device as *const () as usize,
         "IoFreeIrp" => free_request as *const () as usize,
         "IoCreateDevice" => new_device as *const () as usize,
-        "IoAttachDeviceToDeviceStack" => attach as *const () as usize,
-        "IoDetachDevice" => zero as *const () as usize,
+        "IoAttachDeviceToDeviceStack" => super::wddm::stack::attach as *const () as usize,
+        "IoDetachDevice" => super::wddm::stack::detach as *const () as usize,
         "PoCallDriver" => call_driver as *const () as usize,
         "IofCallDriver" => call_driver as *const () as usize,
         "IoCsqInitialize" => init_queue as *const () as usize,
@@ -686,8 +695,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "IoCsqRemoveNextIrp" => queue_remove as *const () as usize,
         "IoWMIOpenBlock" => super::wmi::open as *const () as usize,
         "IoWMIQueryAllData" => super::wmi::query as *const () as usize,
-        "ObfReferenceObject" => super::wmi::reference as *const () as usize,
-        "ObfDereferenceObject" => super::wmi::dereference as *const () as usize,
+        "ObfReferenceObject" => reference as *const () as usize,
+        "ObfDereferenceObject" => dereference as *const () as usize,
         "ZwOpenKey" | "ZwQueryValueKey" => missing as *const () as usize,
         "RtlInitAnsiString" | "RtlInitString" => init_ansi as *const () as usize,
         "RtlAnsiStringToUnicodeString" => ansi_to_unicode as *const () as usize,

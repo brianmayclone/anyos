@@ -3,6 +3,7 @@
 //! `\Device\NTPNP_PCI0000` and so on. A driver may read the configuration of
 //! all of them, but write only that of its own card.
 use super::super::{
+    system::aliases::{pci_index, PCI_PREFIX as PREFIX},
     memory, objects,
     storport::{field, set},
     wdf,
@@ -19,7 +20,6 @@ const TOO_SMALL: u32 = 0xc000_0023;
 const NOT_FOUND: u32 = 0xc000_0034;
 const UNSUPPORTED: u32 = 0xc000_00bb;
 const NO_REQUEST: u32 = 0xc000_0010; // STATUS_INVALID_DEVICE_REQUEST
-const PREFIX: &str = "\\Device\\NTPNP_PCI";
 
 struct Entry {
     object: u64,
@@ -36,11 +36,7 @@ fn place(p: &PciDevice) -> (u8, u8, u8) {
 }
 /// The device object with this name
 pub(super) fn open(name: &str) -> Option<u64> {
-    let digits = name.get(PREFIX.len()..)?;
-    if !name[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) || digits.len() != 4 {
-        return None;
-    }
-    let wanted = usize::from_str_radix(digits, 16).ok()?;
+    let wanted = pci_index(name)?;
     fill();
     LIST.lock().get(wanted).map(|e| e.object)
 }
@@ -131,6 +127,17 @@ fn behind(object: u64) -> (Option<usize>, PciDevice) {
     (list.iter().position(|e| place(&e.device) == place(&own)), own)
 }
 
+fn device_name(index: usize) -> String {
+    format!("{PREFIX}{index:04X}")
+}
+
+/// A link must resolve to an actual bus object. Do not use the fallback
+/// for unknown objects in behind(), which would name the caller's card.
+pub(crate) fn pci_name(object: u64) -> Option<String> {
+    let index = LIST.lock().iter().position(|e| e.object == object || e.top == object)?;
+    (index <= 0xffff).then(|| device_name(index))
+}
+
 fn hardware(p: &PciDevice) -> String {
     let id = format!("PCI\\VEN_{:04X}&DEV_{:04X}", p.vendor_id, p.device_id);
     let exact = p.subsystem.map_or(String::new(), |[vendor, device]| {
@@ -167,7 +174,7 @@ pub(super) unsafe extern "win64" fn property(
         // DevicePropertyLocationInformation, in the words of Windows for PCI
         10 => format!("PCI bus {}, device {}, function {}\0", p.bus, p.device, p.function),
         11 => match index {
-            Some(i) => format!("{}{:04X}\0", PREFIX, i),
+            Some(i) => device_name(i) + "\0",
             None => return NOT_FOUND,
         },
         15 => "PCI\0".into(),
@@ -287,6 +294,8 @@ unsafe fn capabilities(entry: u64, out: *mut u8) -> u32 {
         return INVALID;
     }
     let p = &(*(entry as *const Entry)).device;
+    let flags = super::relations::fixed_capabilities(field(out, 0x04));
+    set(out, 0x04, flags);
     set(out, 0x08, u32::from(p.device) << 16 | u32::from(p.function));
     for state in 0..7 {
         // Working is the state 1 of the system and of the device.

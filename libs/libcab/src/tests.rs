@@ -126,3 +126,26 @@ fn pieces_are_the_same_files() {
         assert!(parts.swap_remove(at).1 == whole.data(f), "{}", f.name);
     }
 }
+
+#[test]
+fn a_file_packed_alone() {
+    let pack = |size: u32, body: &[u8]| {
+        let mut b = b"SZDD\x88\xf0\x27\x33As".to_vec();
+        b.extend(size.to_le_bytes());
+        b.extend(body);
+        b
+    };
+    let open = |b: &[u8]| crate::szdd::open(b, 1 << 20);
+    // Three letters, then seven more that begin with the first: the copy reads what it writes.
+    let b = pack(10, &[0b0111, b'a', b'b', b'c', 0xf0, 0xf4]);
+    assert_eq!(open(&b).unwrap(), b"abcabcabca");
+    // The window in front of the file is blank.
+    assert_eq!(open(&pack(4, &[0b10, 0, 0, b'x'])).unwrap(), b"   x");
+    // The size ends a copy.
+    assert_eq!(open(&pack(5, &b[14..])).unwrap(), b"abcab");
+    assert_eq!(open(&pack(0, &[])).unwrap(), b"");
+    assert!(open(&b[..b.len() - 1]).is_none());
+    assert!(open(&pack(11, &b[14..])).is_none());
+    assert!(crate::szdd::open(&b, 9).is_none());
+    assert!(open(b"SZDD").is_none() && open(b"MSCF\0\0\0\0\0\0\0\0\0\0\0").is_none());
+}

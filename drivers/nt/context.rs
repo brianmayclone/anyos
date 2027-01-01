@@ -4,6 +4,8 @@
 //! gate while it waits, as Windows would run others then. Spin locks of the
 //! driver are therefore never contended and only move the interrupt level. One that
 //! stays inside for long is interrupted for the others, see `turns`.
+pub(super) mod critical;
+
 use super::{
     delay::{self, Holder, What},
     interrupt::Line,
@@ -25,6 +27,7 @@ pub(super) struct Domain {
     /// Its threads have objects of their own. Only for drivers of graphics cards so
     /// far, the others see one for all of them.
     pub(super) apart: AtomicBool,
+    pub(super) etw: super::etw::Providers,
     /// Bus, device and function of its graphics card
     pub(super) card: Spinlock<Option<(u8, u8, u8)>>,
     /// Wakes the thread that runs interrupts and deferred calls.
@@ -39,7 +42,14 @@ pub(super) struct Domain {
     pub(super) turn: super::turns::Turn,
     /// How many of them ran, for the trace
     ran: AtomicU32,
+    pub(super) bugchecks: Spinlock<super::system::bugcheck::Table>,
+    pub(super) events: Spinlock<super::executive::events::Table>,
+    pub(super) processes: Spinlock<super::executive::process::Handles>,
+    pub(super) threads: Spinlock<super::executive::handles::Threads>,
+    pub(super) stack: Spinlock<super::wddm::stack::Table>,
+    pub(super) sections: Spinlock<super::system::sections::Table>,
     pub(super) files: Spinlock<super::system::files::Table>,
+    pub(super) registrations: Spinlock<super::system::notifications::Table>,
     pub(super) notifications: Spinlock<super::system::Notifications>,
     pub(super) interfaces: Spinlock<Vec<super::system::Interface>>,
     pub(super) smbios: AtomicUsize,
@@ -53,7 +63,9 @@ pub(super) struct Domain {
 }
 
 pub(super) struct Context {
+    caller: super::executive::process::Caller,
     irql: AtomicU8,
+    critical: AtomicU32,
     /// Microseconds of short waits since this thread last left the gate
     stalled: AtomicU32,
     domain: Option<&'static Domain>,
@@ -127,6 +139,10 @@ pub(super) fn leave() {
     let tid = scheduler::current_tid();
     THREADS.lock().retain(|(t, _)| *t != tid);
 }
+pub(super) fn caller() -> Option<&'static super::executive::process::Caller> {
+    current().map(|c| &c.caller)
+}
+
 fn current() -> Option<&'static Context> {
     let tid = scheduler::current_tid();
     THREADS.lock().iter().find(|(t, _)| *t == tid).map(|(_, c)| *c)
@@ -148,7 +164,9 @@ pub(super) const WATCHERS: u8 = 112;
 impl Context {
     pub(super) const fn new() -> Self {
         Self {
+            caller: super::executive::process::Caller::new(),
             irql: AtomicU8::new(0),
+            critical: AtomicU32::new(0),
             stalled: AtomicU32::new(0),
             domain: None,
             moving: [const { AtomicU64::new(0) }; 3],
@@ -208,6 +226,7 @@ impl Domain {
             gate: Mutex::new(()),
             dead: AtomicBool::new(false),
             apart: AtomicBool::new(false),
+            etw: super::etw::Providers::new(),
             card: Spinlock::new(None),
             line: Line::default(),
             calls: Spinlock::new(VecDeque::new()),
@@ -217,7 +236,14 @@ impl Domain {
             routines: AtomicU32::new(0),
             turn: super::turns::Turn::new(),
             ran: AtomicU32::new(0),
+            bugchecks: Spinlock::new(Default::default()),
+            events: Spinlock::new(Default::default()),
+            processes: Spinlock::new(super::executive::process::Handles::new()),
+            threads: Spinlock::new(Default::default()),
+            stack: Spinlock::new(Default::default()),
+            sections: Spinlock::new(Default::default()),
             files: Spinlock::new(Default::default()),
+            registrations: Spinlock::new(Default::default()),
             notifications: Spinlock::new(Default::default()),
             interfaces: Spinlock::new(Vec::new()),
             smbios: AtomicUsize::new(0),
@@ -273,8 +299,14 @@ impl Domain {
     }
     pub(super) fn stop(&self) {
         self.dead.store(true, Ordering::Release);
+        self.etw.end();
         super::system::end_notifications(self);
+        super::system::bugcheck::end(self);
+        self.processes.lock().stop();
+        super::system::sections::end(self);
         super::system::files::end(self);
+        let stack = core::mem::take(&mut *self.stack.lock());
+        drop(stack);
         let interfaces = core::mem::take(&mut *self.interfaces.lock());
         drop(interfaces);
         self.line.wake();
@@ -339,13 +371,13 @@ pub(super) fn domain() -> Option<&'static Domain> {
     current()?.domain
 }
 /// Queue a KDPC once.
-pub(super) fn defer(dpc: usize, a: u64, b: u64) -> bool {
+pub(super) unsafe fn defer(dpc: usize, a: u64, b: u64) -> bool {
     let Some(domain) = domain() else { return false };
+    let first = super::dpc::at_head(dpc as *const u8);
     let mut calls = domain.calls.lock();
-    if calls.iter().any(|(d, ..)| *d == dpc) {
+    if !super::dpc::enqueue(&mut calls, (dpc, a, b, delay::now()), first) {
         return false;
     }
-    calls.push_back((dpc, a, b, delay::now()));
     drop(calls);
     domain.line.wake();
     true
@@ -365,6 +397,13 @@ pub(super) fn forget(dpc: usize, then: impl FnOnce()) {
         domain.calls.lock().retain(|(d, ..)| *d != dpc);
     }
     then();
+}
+
+impl Domain {
+    /// Deferred calls that ran so far
+    pub(super) fn ran(&self) -> u32 {
+        self.ran.load(Ordering::Relaxed)
+    }
 }
 
 /// No deferred call is queued.
@@ -506,6 +545,20 @@ impl Sleeper {
         if *sleeping != 0 {
             let _ = scheduler::try_wake_thread(*sleeping);
         }
+    }
+}
+
+/// For a driver, outside the gate. One that is stopped meanwhile does not sleep to the end,
+/// so that its card soon gets another driver.
+pub(super) fn sleep(ms: u32) {
+    const STEP: u32 = 200;
+    let since = pit::get_ticks();
+    loop {
+        let passed = pit::get_ticks().wrapping_sub(since);
+        if passed >= ms || domain().is_some_and(Domain::dead) {
+            return;
+        }
+        pause((ms - passed).min(STEP));
     }
 }
 
@@ -833,7 +886,7 @@ pub(crate) fn uses_fpu(rip: u64) -> bool {
     if crash_test::uses_fpu(rip) {
         return true;
     }
-    super::memory::in_image(rip) || seh::uses_fpu(rip)
+    super::memory::in_image(rip) || seh::uses_fpu(rip) || super::registers::uses(rip)
 }
 
 #[cfg(feature = "kunit")]

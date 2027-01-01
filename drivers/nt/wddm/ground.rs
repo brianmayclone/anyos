@@ -116,6 +116,9 @@ impl Pages for Run {
 
 impl Ground for Kernel {
     type Pages = Run;
+    fn virtual_lists(&self) -> bool {
+        self.0.vendor() == super::adapter::AMD
+    }
     fn call(&self, function: Place, handle: u64, argument: u64) -> u32 {
         let Table::Full(all) = &self.0.table else { return UNSUPPORTED };
         // Setting up a card takes seconds of our own work, and interrupts of it come in
@@ -155,6 +158,19 @@ impl Ground for Kernel {
         }
         if shown {
             trace::left(&function, status);
+        }
+        if trace::on() && status == 0 && matches!(function, Place::QueryAdapterInfo) {
+            let q = unsafe { &*(argument as *const super::memory::abi::Query) };
+            let words = (q.output_bytes as usize / 4).min(128);
+            let said = unsafe { core::slice::from_raw_parts(q.output as *const u32, if q.output == 0 { 0 } else { words }) };
+            crate::serial_println!("NT display: answer {} of the driver: {:x?}", q.kind, said);
+            if q.kind == super::memory::abi::query::SEGMENTS {
+                let s = unsafe { &*(q.output as *const super::memory::abi::Segments) };
+                for i in 0..if s.list == 0 { 0 } else { u64::from(s.count.min(32)) } {
+                    let one = unsafe { &*((s.list + i * s.stride) as *const super::memory::abi::Segment) };
+                    crate::serial_println!("NT display: {:x?}", one);
+                }
+            }
         }
         // This one returns nothing, so whatever is there means nothing.
         let says = !matches!(function, Place::SetRootPageTable);
