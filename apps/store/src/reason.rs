@@ -31,10 +31,23 @@ pub fn linux_install(error: &'static str, local_file: bool) -> &'static str {
     }
 }
 
+// LXE may fetch the file with a second downloader. Keep unrelated
+// package errors, but skip transfer attempts superseded by success.
+fn recent_lines(log: &str) -> impl Iterator<Item = &str> {
+    let mut received = false;
+    log.lines().rev().filter(move |line| {
+        if let Some(ok) = line.strip_prefix("[OK]") {
+            received |= ok.trim_start().starts_with("download: received ");
+        }
+        !(received && line.strip_prefix("[ERROR]")
+            .is_some_and(|s| s.trim_start().starts_with("download: failed after ")))
+    })
+}
+
 /// Skip the final generic worker summary and look for the actual diagnostic of
 /// the tool.
 fn diagnostics(log: &str) -> impl Iterator<Item = &str> {
-    log.lines().rev().filter_map(|line| {
+    recent_lines(log).filter_map(|line| {
         let text = line.trim();
         let reason = text
             .strip_prefix("[ERROR]")
@@ -50,14 +63,13 @@ fn diagnostics(log: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// LXE tries wget first and libhttp last. Status 0 means that no server ever
-/// answered. AXE may report individual source failures before the summary.
+/// LXE reports status 0 when no server answered. AXE may report individual source failures before the summary.
 fn offline(log: &str, reason: &str) -> bool {
     reason == "Android HTTPS download failed"
         || (reason == REFRESH && log.lines().any(|line| {
             line.starts_with("axe: ") && line.trim_end().ends_with(": Android HTTPS download failed")
         }))
-        || log.lines().any(|line| {
+        || recent_lines(log).any(|line| {
             line.starts_with("[ERROR]") && line.contains("libhttp failed with status 0")
         })
 }
@@ -194,6 +206,19 @@ fn incomplete_linux_setup_offers_a_store_retry() {
         let offline = std::format!("[ERROR] libhttp failed with status 0\n{log}");
         assert_eq!(of(&offline).as_deref(), Some(OFFLINE));
     }
+}
+
+#[test]
+fn a_recovered_transfer_does_not_hide_later_failures() {
+    let failed = "[ERROR]\tdownload: failed after 4 attempts: libhttp failed with status 0 error 2\n";
+    let received = "[WARN]\tdownload: falling back to wget\n[OK]\tdownload: received 512 bytes in 20 ms\n";
+    let setup = "[ERROR]\tlxe gimp: missing runtime files or desktop caches\n";
+    let recovered = std::format!("{failed}{received}");
+    assert_eq!(of(&recovered), None);
+    assert_eq!(of(&std::format!("{recovered}{setup}")).as_deref(), Some(INCOMPLETE));
+    assert_eq!(of(&std::format!("{recovered}{failed}{setup}")).as_deref(), Some(OFFLINE));
+    let other = "[ERROR]\tlxe apt remove: vim is needed by git\n";
+    assert_eq!(of(&std::format!("{other}{recovered}")).as_deref(), Some("vim is needed by git"));
 }
 
 #[test]
