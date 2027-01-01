@@ -33,16 +33,26 @@ pub fn linux_install(error: &'static str, local_file: bool, update: bool) -> &'s
     }
 }
 
-// LXE may fetch the file with a second downloader. Keep unrelated
-// package errors, but skip transfer attempts superseded by success.
+// Read each LXE transfer backwards. A successful download cancels only
+// failures connected to it by explicit downloader switches. Bootstrap may
+// continue with another package even when the previous one failed.
 fn recent_lines(log: &str) -> impl Iterator<Item = &str> {
     let mut received = false;
+    let mut fallback = false;
     log.lines().rev().filter(move |line| {
-        if let Some(ok) = line.strip_prefix("[OK]") {
-            received |= ok.trim_start().starts_with("download: received ");
+        let (level, text) = line.split_once(char::is_whitespace).unwrap_or(("", ""));
+        let text = text.trim_start();
+        if level == "[OK]" && text.starts_with("download: received ") {
+            received = true;
+        } else if level == "[ERROR]" && text.starts_with("download: failed after ") {
+            received = fallback;
+            fallback = false;
+            return !received;
+        } else if !text.starts_with("download: ") {
+            received = false;
         }
-        !(received && line.strip_prefix("[ERROR]")
-            .is_some_and(|s| s.trim_start().starts_with("download: failed after ")))
+        fallback = received && level == "[WARN]" && text.starts_with("download: falling back to ");
+        true
     })
 }
 
@@ -221,6 +231,22 @@ fn a_recovered_transfer_does_not_hide_later_failures() {
     assert_eq!(of(&std::format!("{recovered}{failed}{setup}")).as_deref(), Some(OFFLINE));
     let other = "[ERROR]\tlxe apt remove: vim is needed by git\n";
     assert_eq!(of(&std::format!("{other}{recovered}")).as_deref(), Some("vim is needed by git"));
+}
+
+#[test]
+fn a_successful_seed_does_not_clear_another_packages_network_failure() {
+    let failed = "[ERROR]\tdownload: failed after 4 attempts: libhttp failed with status 0 error 2\n";
+    let next = "[ERROR]\tlxe init: bootstrap seed 'one' failed\n\
+                [OK]\tlxe init: bootstrap installing missing seed 'two'\n";
+    let received = "[OK]\tdownload: received 512 bytes in 20 ms\n";
+    let summary = "[ERROR]\tlxe init: bootstrap incomplete; see diagnostics above\n";
+    let retry = "[WARN]\tdownload: falling back to wget\n[OK]\tdownload: url https://example.org/two\n";
+    for second in [received.into(), std::format!("{failed}{retry}{received}")] {
+        assert_eq!(of(&std::format!("{failed}{next}{second}{summary}")).as_deref(), Some(OFFLINE));
+    }
+    let wget = "[ERROR]\tdownload: failed after 4 attempts: wget exited with status 4\n";
+    let last = "[WARN]\tdownload: falling back to libhttp\n";
+    assert_eq!(of(&std::format!("{failed}{retry}{wget}{last}{received}")), None);
 }
 
 #[test]
