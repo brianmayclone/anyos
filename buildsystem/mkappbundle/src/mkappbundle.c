@@ -57,7 +57,7 @@
 
 #define MAX_RESOURCES   64
 #define MAX_PATH_LEN  1024
-#define MAX_LINE_LEN   512
+#define MAX_LINE_LEN  2048
 #define MAX_NAME_LEN   256
 
 /* ── Error / warning helpers ──────────────────────────────────────────── */
