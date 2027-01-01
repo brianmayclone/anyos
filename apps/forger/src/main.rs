@@ -174,7 +174,7 @@ fn main() {
     let lessons = lessons::Lessons::new(settings.lessons);
     let menu = menu::Menu::new(&settings, splash::end());
     let icons = icons::Icons::new(&atlas.color);
-    let parts = state::Parts { window, canvas, size: [canvas_w, canvas_h], menu, settings, lessons, icons, renderer, world: preview_world, fps_log, quiet: quiet::Quiet::from(opts) };
+    let parts = state::Parts { window, canvas, size: [canvas_w, canvas_h], menu, settings, lessons, icons, renderer, world: preview_world, fps_log, quiet: quiet::Quiet::from(opts), measure: quiet::Measure::from(opts) };
     unsafe {
         STATE = Some(GameState::new(parts));
         options::begin(STATE.as_mut().unwrap(), opts);

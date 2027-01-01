@@ -133,6 +133,7 @@ pub struct GameState {
     pub inventory: Inventory,
     pub fps_log: bool,
     pub quiet: crate::quiet::Quiet,
+    pub measure: crate::quiet::Measure,
     pub fps_frame_count: u32,
     /// The longest wait for a picture since the last report, and when the
     /// last one began.
@@ -207,12 +208,13 @@ pub struct Parts {
     pub world: World,
     pub fps_log: bool,
     pub quiet: crate::quiet::Quiet,
+    pub measure: crate::quiet::Measure,
 }
 
 impl GameState {
     /// The game at its start page.
     pub fn new(parts: Parts) -> Self {
-        let Parts { window, canvas, size: [canvas_w, canvas_h], menu, settings, lessons, icons, renderer, world, fps_log, quiet } = parts;
+        let Parts { window, canvas, size: [canvas_w, canvas_h], menu, settings, lessons, icons, renderer, world, fps_log, quiet, measure } = parts;
         Self {
             beacons: Default::default(),
             canvas,
@@ -277,6 +279,7 @@ impl GameState {
             inventory: Inventory::new(),
             fps_log,
             quiet,
+            measure,
             fps_frame_count: 0,
             fps_worst: 0,
             fps_begin: 0,

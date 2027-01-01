@@ -54,6 +54,7 @@ pub fn update_canvas_size(s: &mut crate::state::GameState) {
 
 fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     s.fps_display = s.fps_frame_count * 1000 / elapsed;
+    let worst = core::mem::take(&mut s.fps_worst);
     if s.fps_log {
         let line = alloc::format!(
             "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} worst={} land={:?} moving={} at={:?} runs={}",
@@ -65,7 +66,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
             (s.app_mode == AppMode::InGame) as u32,
             s.fb_w,
             s.fb_h,
-            core::mem::take(&mut s.fps_worst),
+            worst,
             s.renderer.stock(),
             s.renderer.movers.vertices.len() / crate::mesh::FLOATS_PER_VERTEX,
             s.player.position(),
@@ -78,6 +79,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     }
     if s.app_mode == AppMode::InGame {
         s.quiet.second();
+        s.measure.second(s.fps_frame_count, elapsed, worst, gl::get_hw_backend());
     }
     s.fps_frame_count = 0;
     s.fps_last_ms = now;
