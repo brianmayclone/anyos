@@ -36,7 +36,6 @@ RECORDS = "/System/Drivers/nt.cards"
 LOADED = b": loaded at"
 ON = b"NT display: the desktop is on this card"
 FIRST_WORK = b"NT display: the card has finished its first work"
-REFUSED = b"NT display: drivers of real cards are only stored, order ignored"
 STOPPED = b"NT display: stopped with 0x0"
 CUT_OFF = b"NT display: the driver did not stop its card, it is cut off"
 SILENT = b"NT display: stopped, the driver does not answer"
@@ -163,11 +162,10 @@ def desktop(machine, inf, moment):
     machine.quiet_starts(b" failed")
 
 
-def beside(machine, letter):
+def beside(machine, letter, card="1af4-1050", order="/System/gfx/order"):
     """A card with 3D beside the desktop, whose first picture goes wrong"""
-    order = "/System/gfx/order"
     with machine.start(fresh=True) as guest:
-        install(guest, letter)
+        install(guest, letter, card)
         if letter == "k":
             guest.enter(f"live_start yes {order}")
             machine.until(FIRST_WORK, 60)
@@ -877,9 +875,7 @@ def only_card(machine):
         # Also without the rule and the record in between
         out = guest.command("live_start /System/gfx/order-amd-live", 60, expected_status=1)
         linux_gui.check(not machine.count(LOADED), f"the kernel started it: {out!r}")
-        # The lock for real cards comes first. Without it the card itself is the reason.
-        reason = b"live start: -38" in out if machine.args.real_cards else machine.count(REFUSED) == 1
-        linux_gui.check(reason, f"not for the expected reason: {out!r}")
+        linux_gui.check(b"live start: -38" in out, f"not for the expected reason: {out!r}")
         guest.screenshot("kept")
     print("PASS only: the driver of the only card is stored, not started", flush=True)
 
@@ -892,38 +888,25 @@ def install(guest, letter, card="1af4-1050"):
 
 
 def real(machine):
-    """In this version no way starts the driver of a real card: not the rule, also with
-    a yes, not an order for the running system, not one for the next start. With
-    --real-cards the same two orders have to load it, so nothing else stops them."""
-    order, allowed = "/System/gfx/order-amd", machine.args.real_cards
-
-    def look(way):
-        if allowed:
-            machine.until(LOADED, 30)
-        linux_gui.check(machine.count(REFUSED) == (not allowed), f"{way}: the lock for real cards")
-        linux_gui.check(bool(machine.count(LOADED)) == allowed, f"{way}: loaded or not")
-        print(f"PASS real: {way}: {'loaded' if allowed else 'refused'}", flush=True)
-
+    """A card with the numbers of AMD: its driver starts without a question, in the running
+    system and on an order for the next start. One that crashes or hangs leaves the former
+    display and does not start again."""
+    card, order = "1002-5046", "/System/gfx/order-amd"
     with machine.start(fresh=True) as guest:
-        install(guest, "g", "1002-5046")
-        for word in ("card", "yes"):
-            out = guest.command(f"live_start {word} {order}", 60)
-            linux_gui.check(b"attempt: Kept" in out and not machine.count(LOADED), f"{word}: {out!r}")
-        guest.enter(f"live_start {order}-live")
-        time.sleep(5)
-        look("the running system")
+        install(guest, "g", card)
+        out = guest.command(f"live_start card {order}", 180)
+        linux_gui.check(b"attempt: Active" in out and machine.count(DRAWS) == 1, f"it did not start: {out!r}")
+        guest.command(f"live_start stop {order}", 60, expected_status=0)
+        linux_gui.check(machine.count(STOPPED) == 1, "the driver did not stop its card itself")
         guest.command(f"cp {order} /System/Drivers/nt.display", 20, expected_status=0)
         guest.command("sync", 20)
     with machine.start() as guest:
-        time.sleep(20)
-        look("the next start")
+        machine.until(DRAWS, 90)
         guest.command("cat /System/Drivers/nt.display", 20, expected_status=1)
-        guest.screenshot("next")
-        guest.command("sync", 20)
-    if not allowed:
-        with machine.start() as guest:
-            time.sleep(20)
-            linux_gui.check(not machine.count(LOADED), "the start after that")
+        guest.screenshot("started")
+    print("PASS real: starts at once and with the next start", flush=True)
+    for letter in "ch":
+        beside(machine, letter, card, order)
 
 
 def two(machine):
@@ -1125,8 +1108,6 @@ if __name__ == "__main__":
     cli.add_argument("--kernel", type=Path, required=True)
     cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
     cli.add_argument("--compositor", default="/System/compositor/compositor", help="its place in the image")
-    cli.add_argument("--real-cards", action="store_true",
-                     help="the kernel has the feature display-real-card-test (only for real and only)")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("cases", nargs="*", default=[c for c in CASES if c not in ("held", "pointer", "guarded", "shared", "gone")], metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
