@@ -14,7 +14,7 @@ typedef unsigned long ulong;
 #ifdef __x86_64__
 #define NAME "linux_shared_unmap"
 enum { OPEN = 2, CLOSE = 3, MUNMAP = 11, PREAD = 17, MSYNC = 26, EXIT = 60, TRUNCATE = 77, UNLINK = 87,
-       MMAP = 9, WRITE = 1, FUTEX = 202, CLOCK = 228, EXIT_GROUP = 231, CLONE = 56 };
+       MMAP = 9, WRITE = 1, FUTEX = 202, CLOCK = 228, EXIT_GROUP = 231, CLONE = 56, MREMAP = 25, FORK = 57, WAIT4 = 61, KILL = 62 };
 static long call(long n, long a, long b, long c, long d, long e, long f) {
     register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f;
     long r;
@@ -32,7 +32,7 @@ __attribute__((naked)) static long start(__attribute__((unused)) long flags, __a
 #else
 #define NAME "linux_shared_unmap32"
 enum { OPEN = 5, CLOSE = 6, MUNMAP = 91, PREAD = 180, MSYNC = 144, EXIT = 1, TRUNCATE = 93, UNLINK = 10,
-       MMAP = 192, WRITE = 4, FUTEX = 240, CLOCK = 265, EXIT_GROUP = 252, CLONE = 120 };
+       MMAP = 192, WRITE = 4, FUTEX = 240, CLOCK = 265, EXIT_GROUP = 252, CLONE = 120, MREMAP = 163, FORK = 2, WAIT4 = 114, KILL = 37 };
 static long call(long n, long a, long b, long c, long d, long e, long f) {
     long args[2] = { n, f }, r;
     __asm__ volatile("push %%ebp\n mov 4(%%eax), %%ebp\n mov (%%eax), %%eax\n int $0x80\n pop %%ebp"
@@ -49,7 +49,7 @@ __attribute__((naked)) static long start(__attribute__((unused)) long flags, __a
 }
 #endif
 
-enum { PAGE = 4096, PAGES = 64, SIZE = PAGES * PAGE, ROUNDS = 1000, ENOMEM = 12 };
+enum { PAGE = 4096, PAGES = 64, SIZE = PAGES * PAGE, ROUNDS = 1000, ENOMEM = 12, ENOSYS = 38 };
 enum { RW = 3, SHARED = 1, PRIVATE = 2, FIXED = 16, ANONYMOUS = 32 };
 // VM, FS, FILES, SIGHAND, THREAD, SYSVSEM, CHILD_CLEARTID
 enum { THREAD_FLAGS = 0x250f00 };
@@ -147,8 +147,9 @@ static void after_join(int fd) {
         want = 1 + round % 200;
         begin(0, store, 0);
         join(0);
-        CHECK(!call(MUNMAP, (long)area, SIZE, 0, 0, 0, 0));
+        // Before the unmap, which writes back itself.
         if (round % 8 == 0) holds(fd, want, __LINE__);
+        CHECK(!call(MUNMAP, (long)area, SIZE, 0, 0, 0, 0));
     }
 }
 
@@ -218,6 +219,56 @@ static void stores_meanwhile(int fd) {
     }
 }
 
+// A mapping moves while another thread writes it back.
+static void moves(int fd) {
+    for (int round = 0; round < ROUNDS / 2; round++) {
+        failed_round = round;
+        area = map(0, SIZE, SHARED, fd);
+        u8 *to = map(0, SIZE, PRIVATE | ANONYMOUS, -1);
+        want = 1 + round % 200;
+        fill(area, SIZE, want);
+        ready = stop = answer = 0;
+        begin(0, write_back, 0);
+        while (!ready) __asm__ volatile("pause");
+        for (volatile int i = 0; i < round % 50 * 400; i++);
+        // MAYMOVE and FIXED
+        CHECK(call(MREMAP, (long)area, SIZE, SIZE, 3, (long)to, 0) == (long)to);
+        stop = 1;
+        join(0);
+        CHECK(answer == 0);
+        CHECK(!call(MUNMAP, (long)to, SIZE, 0, 0, 0, 0));
+        holds(fd, want, __LINE__);
+    }
+}
+
+// A process is killed while it writes back a mapping that it has inherited.
+static void killed(int fd) {
+    area = map(0, SIZE, SHARED, fd);
+    for (int round = 0; round < 200; round++) {
+        failed_round = round;
+        int status = 0;
+        long child = call(FORK, 0, 0, 0, 0, 0, 0);
+        CHECK(!refused(child));
+        if (!child) {
+            for (u8 value = 1;; value++) {
+                fill(area, SIZE, value);
+                call(MSYNC, (long)area, SIZE, 4, 0, 0, 0);
+            }
+        }
+        for (volatile int i = 0; i < 400000 + round % 50 * 40000; i++);
+        CHECK(!call(KILL, child, 9, 0, 0, 0, 0));
+        // Does not wait for the end of the child.
+        want = 1 + round % 200;
+        fill(area, PAGE, want);
+        CHECK(!call(MSYNC, (long)area, SIZE, 4, 0, 0, 0));
+        CHECK(call(WAIT4, child, (long)&status, 0, 0, 0, 0) == child && status == 9);
+        fill(area, SIZE, want);
+        CHECK(!call(MSYNC, (long)area, SIZE, 4, 0, 0, 0));
+        holds(fd, want, __LINE__);
+    }
+    CHECK(!call(MUNMAP, (long)area, SIZE, 0, 0, 0, 0));
+}
+
 static void nothing(void *arg) { (void)arg; }
 // Many short threads next to a large mapping, changed anew before each of them.
 static void speed(int fd) {
@@ -280,6 +331,19 @@ __attribute__((used, noreturn)) static void begin_here(long *stack) {
         if (!only || only == '7') {
             print(NAME ": stores\n");
             stores_meanwhile(fd);
+        }
+        if (!only || only == '8') {
+            // LXE has no mremap for 32-bit programs yet.
+            if (call(MREMAP, 1, 0, 0, 0, 0, 0) == -ENOSYS) {
+                print(NAME ": move left out, no mremap\n");
+            } else {
+                print(NAME ": move\n");
+                moves(fd);
+            }
+        }
+        if (!only || only == '9') {
+            print(NAME ": kill\n");
+            killed(fd);
         }
     }
     for (int i = 0; i < 2; i++) call(UNLINK, (long)paths[i], 0, 0, 0, 0, 0);
