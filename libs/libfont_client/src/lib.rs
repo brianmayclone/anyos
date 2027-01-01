@@ -36,6 +36,57 @@ pub fn outline(font_id: u32, letter: char) -> Option<Outline> {
     Some(Outline { units_per_em: *units_per_em, advance: *advance, points: points.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect() })
 }
 
+/// A letter that is a picture in its font, as emoji are.
+pub struct Coloured {
+    pub width: usize,
+    pub height: usize,
+    /// Red, green, blue and alpha, not multiplied, first row on top.
+    pub pixels: Vec<u8>,
+    /// Left, bottom, right and top for a size of 1, with the base line at 0.
+    pub area: [f64; 4],
+}
+
+/// The letter in the colours that text drawn with this font shows, for printing.
+/// `emoji` asks for the coloured form of signs that are usually text. Nothing if
+/// the letter is drawn in the colour of the text; then it has an [`outline`].
+pub fn coloured(font_id: u32, letter: char, emoji: bool) -> Option<Coloured> {
+    // The pictures of the system's font are this large.
+    const SIZE: usize = 109;
+    const SIDE: usize = SIZE * 2;
+    const EDGE: usize = SIZE / 2;
+    if letter < '\u{a9}' || letter.is_alphabetic() || !emoji && outline(font_id, letter).is_some() {
+        return None;
+    }
+    let mut text = alloc::string::String::from(letter);
+    if emoji {
+        text.push('\u{fe0f}');
+    }
+    let mut ground = alloc::vec![0u32; SIDE * SIDE];
+    draw_string_buf(ground.as_mut_ptr(), SIDE as u32, SIDE as u32, EDGE as i32, EDGE as i32, 0xFF00_0000, font_id, SIZE as u16, &text);
+    // Black text leaves only black behind.
+    if ground.iter().all(|p| p & 0xFF_FFFF == 0) {
+        return None;
+    }
+    let seen = |p: &u32| p >> 24 != 0;
+    let top = ground.chunks_exact(SIDE).position(|row| row.iter().any(seen))?;
+    let bottom = ground.chunks_exact(SIDE).rposition(|row| row.iter().any(seen))? + 1;
+    let column = |x: &usize| ground.iter().skip(*x).step_by(SIDE).any(seen);
+    let left = (0..SIDE).find(column)?;
+    let right = (0..SIDE).rev().find(column)? + 1;
+    let base = EDGE + ascent(font_id, SIZE as u16).unwrap_or(SIZE as u32 * 97 / 100) as usize;
+    let pixels = ground[top * SIDE..bottom * SIDE].chunks_exact(SIDE).flat_map(|row| &row[left..right]).flat_map(|p| {
+        let [a, r, g, b] = p.to_be_bytes();
+        [r, g, b, a]
+    }).collect();
+    let part = |from: usize, to: usize| (to as f64 - from as f64) / SIZE as f64;
+    Some(Coloured {
+        width: right - left,
+        height: bottom - top,
+        pixels,
+        area: [part(EDGE, left), part(bottom, base), part(EDGE, right), part(top, base)],
+    })
+}
+
 // ═══════════════════════════════════════════════════════════
 // anyOS mode: load via DLL
 // ═══════════════════════════════════════════════════════════

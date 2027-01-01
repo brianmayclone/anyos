@@ -1,8 +1,8 @@
 //! Paper geometry and a bounded PDF for programs that lay out their own pages.
 //! Coordinates start at the top left of the printable area, in 96 dpi pixels.
-use super::{layout, outline};
+use super::{coloured, layout, outline};
 use alloc::{collections::BTreeMap, vec, vec::Vec};
-use libpdfwrite::{Command, Picture, Segment, Writer};
+use libpdfwrite::{Command, Picture, Rect, Segment, Writer};
 
 pub use layout::MOST_PAGES;
 const POINTS: f64 = 72. / 96.;
@@ -37,7 +37,7 @@ impl Paper {
         }
         let (width, height) = self.0.size;
         let mut page = Page {
-            writer: Writer::new(), glyphs: BTreeMap::new(), budget: self.1.checked_mul(4)?,
+            writer: Writer::new(), glyphs: BTreeMap::new(), pictures: BTreeMap::new(), budget: self.1.checked_mul(4)?,
         };
         for number in first as usize..=(last as usize).min(count) {
             page.writer.begin_page([0., 0., width, height]);
@@ -51,15 +51,18 @@ impl Paper {
     }
 }
 
-/// The outline of a letter, in the file once it is placed.
+/// The outline or picture of a letter, in the file once it is placed.
 enum Glyph {
     Checked(Vec<Segment>),
+    Drawn(Picture, Rect),
     Placed(usize),
 }
 
 pub struct Page {
     writer: Writer,
     glyphs: BTreeMap<(u32, char), Glyph>,
+    /// Which letters are pictures, as far as anyone asked.
+    pictures: BTreeMap<(u32, char), bool>,
     // Bound the uncompressed work as well as the final PDF.
     budget: usize,
 }
@@ -94,6 +97,21 @@ impl Page {
         true
     }
 
+    /// The same for a letter that this font shows as a picture, as emoji are.
+    pub fn has_picture(&mut self, font: u32, letter: char) -> bool {
+        if let Some(known) = self.pictures.get(&(font, letter)) {
+            return *known;
+        }
+        self.pictures.insert((font, letter), false);
+        let Some((picture, area)) = coloured(font, letter) else { return false };
+        if self.charge(picture.pixels.len()).is_none() {
+            return false;
+        }
+        self.glyphs.insert((font, letter), Glyph::Drawn(picture, area));
+        self.pictures.insert((font, letter), true);
+        true
+    }
+
     /// Place a previously checked outline at the caller's baseline.
     pub fn letter(&mut self, font: u32, letter: char, size: f64, x: f64, baseline: f64, rgb: u32) -> Option<()> {
         self.sloped_letter(font, letter, size, 0., x, baseline, rgb)
@@ -105,12 +123,10 @@ impl Page {
         let glyph = self.glyphs.get_mut(&(font, letter))?;
         let shape = match glyph {
             Glyph::Placed(shape) => *shape,
-            Glyph::Checked(path) => {
-                let shape = self.writer.shape(path, false);
-                *glyph = Glyph::Placed(shape);
-                shape
-            }
+            Glyph::Checked(path) => self.writer.shape(path, false),
+            Glyph::Drawn(picture, area) => self.writer.stamp(picture, *area),
         };
+        *glyph = Glyph::Placed(shape);
         self.charge(128)?;
         self.writer.draw(&Command::FillColour([16, 8, 0].map(|shift| ((rgb >> shift) & 255u32) as f64 / 255.)));
         self.writer.place(shape, [size, 0., slope * size, -size, x, baseline]);

@@ -24,11 +24,13 @@ pub struct System {
     pub mono: u32,
     pub symbols: u32,
     pub serif: u32,
+    /// Chinese and Japanese.
+    pub east: u32,
 }
 
 impl Default for System {
     fn default() -> Self {
-        Self { regular: 0, bold: 1, italic: 3, mono: 4, symbols: 6, serif: 7 }
+        Self { regular: 0, bold: 1, italic: 3, mono: 4, symbols: 6, serif: 7, east: 8 }
     }
 }
 

@@ -18,6 +18,8 @@ pub fn system(folder: &str) -> System {
         mono: load("jetbrains-mono"),
         symbols: load("dejavu-sans"),
         serif: load("eb-garamond"),
+        // From the build; the number of the system's font finds it there.
+        east: System::default().east,
     }
 }
 
@@ -52,7 +54,9 @@ fn sample() -> Document {
     p.push("2", own(Letters { shift: Some(Shift::Sub), ..Default::default() }));
     p.push("O. Fußnoten stehen unten", Span::default());
     p.push_object(Object::Note { kind: NoteKind::Foot, story: 2 }, Span::default());
-    p.push(".", Span::default());
+    p.push(". Emoji 😀 🚀 ✅ 👍🏽, als Text ❤ und farbig ❤\u{fe0f}, ", Span::default());
+    p.push("kursiv 🎉", own(Letters { italic: Some(true), font: Some("Garamond".into()), ..Default::default() }));
+    p.push(", 中文 日本語 한국어.", Span::default());
     body.push(p);
     let mut p = Paragraph::new(&TEXT.repeat(2));
     p.own.align = Some(Align::Justify);

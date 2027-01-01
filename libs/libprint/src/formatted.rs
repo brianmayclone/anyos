@@ -6,7 +6,7 @@ use libanyui_client::{PageItem, PrintOptions, RichTextEditor};
 use crate::pages::Paper;
 
 /// Fonts to look for a letter that the one of the text does not have.
-const OTHERS: [u32; 3] = [0, 6, 4];
+const OTHERS: [u32; 4] = [0, 6, 4, 8];
 
 /// The text as it is in the editor, broken into pages for the paper.
 pub fn formatted(title: &str, editor: &RichTextEditor, options: &PrintOptions) -> Option<Vec<u8>> {
@@ -28,7 +28,8 @@ pub fn formatted(title: &str, editor: &RichTextEditor, options: &PrintOptions) -
                     page.picture(x, y, w, h, pixels, width, height)?
                 }
                 PageItem::Letter { letter, x, y, size, font, thick, sloped, color } => {
-                    let Some(used) = core::iter::once(font).chain(OTHERS).find(|f| page.has_outline(*f, letter)) else {
+                    let drawn = page.has_picture(font, letter).then_some(font);
+                    let Some(used) = drawn.or_else(|| core::iter::once(font).chain(OTHERS).find(|f| page.has_outline(*f, letter))) else {
                         continue;
                     };
                     // The ascent of a large size, as it is rounded.

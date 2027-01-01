@@ -17,7 +17,7 @@ pub(super) fn glyph(c: char) -> Glyph {
         Segment::Line([0., 0.7]),
         Segment::Close,
     ];
-    Glyph { advance: 0.6, path }
+    Glyph { advance: 0.6, path, picture: None }
 }
 
 fn lines(pdf: &Document, page: usize) -> Vec<String> {
