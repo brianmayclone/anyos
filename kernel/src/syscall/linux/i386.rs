@@ -235,6 +235,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         200 => LINUX_SYS_GETGID,
         201 => LINUX_SYS_GETEUID,
         202 => LINUX_SYS_GETEGID,
+        212 => LINUX_SYS_CHOWN, // chown32, including -1 to preserve an ID
         217 => LINUX_SYS_PIVOT_ROOT,
         218 => LINUX_SYS_MINCORE, // Mesa checks pointers with it
         219 => LINUX_SYS_MADVISE,

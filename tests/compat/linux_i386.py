@@ -25,6 +25,7 @@ def prepare(root, opt, glibc):
                             "-nostdlib", "-static", HERE / f"linux_{source}.c", "-o", opt / f"{prefix}{bits}"],
                            check=True)
     subprocess.run(["cc", "-static", "-O2", HERE / "linux_splice_wait.c", "-o", opt / "spwait"], check=True)
+    subprocess.run(["cc", "-static", "-O2", HERE / "linux_pts_attrs.c", "-o", opt / "attrs"], check=True)
     if not glibc:
         return
     lib = opt.parent / "lib"
@@ -80,6 +81,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     disk = args.image or stage(args, lambda root, opt: prepare(root, opt, args.glibc))
     with boot(args, disk, fresh=not args.image) as guest:
+        for mode, marker in (("", b"LXE_PTS_ATTRS_ROOT_OK"), ("--user ", b"LXE_PTS_ATTRS_USER_OK")):
+            check(marker in guest.command("lxe run " + mode + "/opt/attrs"),
+                  "Unix98 slave permissions and ownership failed")
+        print("PASS Unix98 slave permissions for root and a regular user")
         for mode in ("", "--user "):
             result = guest.command("lxe run " + mode + "/opt/elf32 test", expected_status=37)
             check(b"LXE_I386_OK" in result, "i386 startup, syscall or child-process probe failed")

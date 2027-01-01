@@ -1,3 +1,4 @@
+mod slave;
 use super::*;
 use crate::fs::{permissions::posix, vfs::tmpfs};
 
@@ -1738,6 +1739,9 @@ fn settable_mode(mode: u64, gid: u16) -> u64 {
 }
 
 pub(super) fn linux_change_mode(path: &str, mode: u64) -> u64 {
+    if let Some(id) = ptmx::slave_id(path) {
+        return slave::chmod(path, id, mode);
+    }
     let path = match linux_resolve_translated_path(path, true, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -1888,6 +1892,9 @@ pub(super) fn linux_chown(path_ptr: u64, uid: u32, gid: u32, follow: bool) -> u6
 }
 
 fn chown_path(path: &str, uid: u32, gid: u32, follow: bool) -> u64 {
+    if let Some(id) = ptmx::slave_id(path) {
+        return slave::chown(path, id, uid, gid);
+    }
     match linux_resolve_translated_path(path, follow, false) {
         Ok(path) => linux_chown_translated(&path, uid, gid),
         Err(errno) => linux_err(errno),
@@ -1954,6 +1961,10 @@ struct Owner {
 /// Only CAP_CHOWN gives files away. An owner can choose one of their groups.
 /// `None`: the file already has these IDs.
 fn new_owner(st: Owner, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
+    checked_owner(st, visible_owner(st.uid) as u16, uid, gid)
+}
+
+fn checked_owner(st: Owner, owner: u16, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
     use crate::task::{linux_identity::{CAP_CHOWN, OVERFLOW}, scheduler};
     let (caller, group) = (scheduler::current_thread_uid(), scheduler::current_thread_gid());
     // Owners are stored with 16 bits. As on such file systems under Linux, a
@@ -1969,7 +1980,6 @@ fn new_owner(st: Owner, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
             Err(_) => Ok(OVERFLOW),
         },
     };
-    let owner = visible_owner(st.uid) as u16;
     let new = (
         wanted(uid, owner, namespace::shown_id(current_linux_id(true), true), caller)?,
         wanted(gid, st.gid, namespace::shown_id(current_linux_id(false), false), group)?,
