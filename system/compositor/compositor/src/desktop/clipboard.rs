@@ -34,7 +34,8 @@ impl Replies {
 
     pub(crate) fn expire(&mut self) {
         let now = sys::uptime_ms();
-        self.0.retain(|reply| now.wrapping_sub(reply.created) < KEEP_MS);
+        self.0
+            .retain(|reply| now.wrapping_sub(reply.created) < KEEP_MS);
     }
 
     fn send(&mut self, tid: u32, data: &[u8]) -> u32 {
@@ -54,7 +55,12 @@ impl Replies {
         if id == 0 {
             return 0;
         }
-        let reply = Reply { tid, id, size, created: sys::uptime_ms() };
+        let reply = Reply {
+            tid,
+            id,
+            size,
+            created: sys::uptime_ms(),
+        };
         let addr = ipc::shm_map(id);
         if addr == 0 {
             return 0;
@@ -68,18 +74,44 @@ impl Replies {
 }
 
 impl Desktop {
-    pub(super) fn clipboard_reply(&mut self, tid: u32, capacity: u32, want: u32) -> [u32; 5] {
+    pub(super) fn clipboard_reply(
+        &mut self,
+        tid: u32,
+        capacity: u32,
+        want: u32,
+        request: u32,
+    ) -> [u32; 5] {
         let html = want == proto::CLIPBOARD_FORMAT_HTML;
         let (source, format) = if html {
             (&self.clipboard_html, proto::CLIPBOARD_FORMAT_HTML)
         } else {
             (&self.clipboard_data, self.clipboard_format)
         };
-        let limit = if capacity == 0 { 65536 } else { capacity as usize };
+        let limit = if capacity == 0 {
+            65536
+        } else {
+            capacity as usize
+        };
         let bytes = &source[..source.len().min(limit)];
         let id = self.clipboard_replies.send(tid, bytes);
         // HTML callers query the full length before allocating their buffer.
-        let reported = if id == 0 { 0 } else if html { source.len() } else { bytes.len() };
-        [proto::RESP_CLIPBOARD_DATA, id, reported as u32, format, tid]
+        let reported = if id == 0 {
+            0
+        } else if html {
+            source.len()
+        } else {
+            bytes.len()
+        };
+        if request == 0 {
+            [proto::RESP_CLIPBOARD_DATA, id, reported as u32, format, tid]
+        } else {
+            [
+                proto::RESP_CLIPBOARD_TAGGED,
+                id,
+                reported as u32,
+                format,
+                request,
+            ]
+        }
     }
 }

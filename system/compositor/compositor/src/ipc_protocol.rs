@@ -68,7 +68,11 @@ pub const RESP_VRAM_WINDOW_FAILED: u32 = 0x2005;
 /// maps it (read-only), copies the data, and unmaps — but does NOT destroy it.
 /// len=0 means clipboard is empty.
 pub const RESP_CLIPBOARD_DATA: u32 = 0x2010;
+/// [RESP, sequence, request, supported flags, requester_tid]
 pub const RESP_CLIPBOARD_SEQUENCE: u32 = 0x2011;
+pub const CLIPBOARD_TAGGED_READS: u32 = 1;
+/// [RESP, shm_id, len, format, request] on the requester's reply channel.
+pub const RESP_CLIPBOARD_TAGGED: u32 = 0x2012;
 
 /// Fullscreen entered: [RESP, window_id, (width << 16) | height, stride, fb_ptr_or_0]
 /// fb_ptr=0 means SHM compositing mode (no direct framebuffer).
@@ -186,8 +190,9 @@ pub const CMD_SET_WALLPAPER: u32 = 0x100F;
 pub const CMD_SET_CLIPBOARD: u32 = 0x1011;
 
 /// Get clipboard contents.
-/// [CMD, 0, capacity, requester_tid, 0]
-/// App sends request (shm_id field is 0). Compositor writes clipboard data into its
+/// [CMD, request, capacity, requester_tid, desired_format]
+/// Zero requests the legacy response with TID. Nonzero requests are echoed
+/// in RESP_CLIPBOARD_TAGGED. The compositor writes clipboard data into its
 /// own reply region per requesting thread. Map, copy and unmap before
 /// the next request on that thread and within the client timeout.
 pub const CMD_GET_CLIPBOARD: u32 = 0x1012;

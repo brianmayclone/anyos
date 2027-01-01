@@ -5,6 +5,8 @@
 //! and signal the compositor to composite via `present()`.
 
 use crate::{lent, syscall};
+mod clipboard;
+use clipboard::{clipboard_fetch, export_clipboard_sequence};
 
 // IPC protocol constants (must match compositor's ipc_protocol.rs)
 const CMD_CREATE_WINDOW: u32 = 0x1001;
@@ -23,8 +25,6 @@ const CMD_SET_BLUR_BEHIND: u32 = 0x100E;
 const CMD_SET_WALLPAPER: u32 = 0x100F;
 const CMD_CREATE_VRAM_WINDOW: u32 = 0x1010;
 const CMD_SET_CLIPBOARD: u32 = 0x1011;
-const CMD_GET_CLIPBOARD: u32 = 0x1012;
-const CMD_CLIPBOARD_SEQUENCE: u32 = 0x104B;
 const CMD_GET_WINDOW_POS: u32 = 0x1013;
 const CMD_MINIMIZE_WINDOW: u32 = 0x1015;
 const CMD_SHOW_NOTIFICATION: u32 = 0x1020;
@@ -40,8 +40,6 @@ const RESP_VRAM_WINDOW_FAILED: u32 = 0x2005;
 const RESP_WINDOW_POS: u32 = 0x2006;
 const RESP_STATUS_ICON: u32 = 0x2007;
 const RESP_NOTIFICATION_COPIED: u32 = 0x2008;
-const RESP_CLIPBOARD_DATA: u32 = 0x2010;
-const RESP_CLIPBOARD_SEQUENCE: u32 = 0x2011;
 const RESP_FULLSCREEN_ENTERED: u32 = 0x2020;
 const RESP_FULLSCREEN_EXITED: u32 = 0x2021;
 
@@ -906,89 +904,6 @@ extern "C" fn export_set_clipboard(channel_id: u32, data_ptr: *const u8, data_le
 
 extern "C" fn export_set_clipboard_html(channel_id: u32, data_ptr: *const u8, data_len: u32) {
     clipboard_send(channel_id, data_ptr, data_len, CLIP_FORMAT_HTML, CLIP_MAX_HTML);
-}
-
-/// Do not accept a late reply from an earlier request after a timeout.
-extern "C" fn export_clipboard_sequence(channel_id: u32, sub_id: u32) -> u32 {
-    use core::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(1);
-    let request = NEXT.fetch_add(1, Ordering::Relaxed);
-    let tid = syscall::get_tid();
-    syscall::evt_chan_emit(channel_id, &[CMD_CLIPBOARD_SEQUENCE, tid, request, 0, 0]);
-    let start = syscall::uptime_ms();
-    let mut reply = [0; 5];
-    while within(start, 250) {
-        while poll_response(sub_id, &mut reply) {
-            if reply[0] == RESP_CLIPBOARD_SEQUENCE && reply[2] == request && reply[4] == tid {
-                return reply[1];
-            }
-        }
-        pause(sub_id);
-    }
-    0
-}
-
-/// Fetch clipboard item `want` (0 = text, 2 = HTML companion).
-fn clipboard_fetch(
-    channel_id: u32,
-    sub_id: u32,
-    out_ptr: *mut u8,
-    out_cap: u32,
-    out_format: *mut u32,
-    want: u32,
-) -> u32 {
-    if out_ptr.is_null() || out_cap == 0 {
-        return 0;
-    }
-
-    let tid = syscall::get_tid();
-    // Send request — shm_id field is 0 (compositor provides its own SHM).
-    let cmd: [u32; 5] = [CMD_GET_CLIPBOARD, 0, out_cap, tid, want];
-    syscall::evt_chan_emit(channel_id, &cmd);
-
-    // Poll for RESP_CLIPBOARD_DATA
-    let mut response = [0u32; 5];
-    let start = syscall::uptime_ms();
-    while within(start, if want == 0 { 250 } else { 1000 }) {
-        while poll_response(sub_id, &mut response) {
-            if response[0] == RESP_CLIPBOARD_DATA && response[4] == tid {
-                let comp_shm_id = response[1];
-                let result_len = response[2];
-                let format = response[3];
-                if !out_format.is_null() {
-                    unsafe { *out_format = format; }
-                }
-                let copy_len = (result_len as usize).min(out_cap as usize);
-                if copy_len > 0 && comp_shm_id != 0 {
-                    // Map compositor-owned SHM, copy data, unmap (do NOT destroy).
-                    let shm_addr = syscall::shm_map(comp_shm_id);
-                    if shm_addr != 0 {
-                        // A delayed HTML reply can advertise the full document
-                        // length even though only a prefix was requested.
-                        if copy_len > syscall::shm_size(comp_shm_id) as usize {
-                            syscall::shm_unmap(comp_shm_id);
-                            continue;
-                        }
-                        unsafe {
-                            core::ptr::copy_nonoverlapping(
-                                shm_addr as *const u8,
-                                out_ptr,
-                                copy_len,
-                            );
-                        }
-                        syscall::shm_unmap(comp_shm_id);
-                    } else {
-                        return 0;
-                    }
-                }
-                return result_len;
-            }
-        }
-        pause(sub_id);
-    }
-
-    // Timeout
-    0
 }
 
 extern "C" fn export_get_clipboard(

@@ -727,11 +727,11 @@ impl Desktop {
             proto::CMD_CLIPBOARD_SEQUENCE => {
                 let (tid, request) = (cmd[1], cmd[2]);
                 let target = self.get_ipc_target_for_tid(tid);
-                Some((target, [proto::RESP_CLIPBOARD_SEQUENCE, self.clipboard_sequence, request, 0, tid]))
+                Some((target, [proto::RESP_CLIPBOARD_SEQUENCE, self.clipboard_sequence, request, proto::CLIPBOARD_TAGGED_READS, tid]))
             }
             proto::CMD_GET_CLIPBOARD => {
                 let target = self.get_ipc_target_for_tid(cmd[3]);
-                Some((target, self.clipboard_reply(cmd[3], cmd[2], cmd[4])))
+                Some((target, self.clipboard_reply(cmd[3], cmd[2], cmd[4], cmd[1])))
             }
             proto::CMD_SET_WALLPAPER => {
                 self.take_wallpaper(cmd[1]);
