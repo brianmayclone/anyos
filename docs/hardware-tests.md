@@ -73,7 +73,7 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
-<details><summary>Older tests: 3</summary>
+<details><summary>Older tests: 4</summary>
 
 **2027-01-01: Driver starts ✓, Screen output ✗, 3D acceleration ◐**
 
@@ -107,6 +107,17 @@ MXE Metal on a physical RTX 5090 assigned to a VM. A diagnostic build of the gra
 - **Build** 0.7.11604, `2d7537b7b7`, tested on 2027-01-01
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/mxe/README.md](../docs/mxe/README.md), [tests/compat/mxe_graphics_card.py](../tests/compat/mxe_graphics_card.py), [tests/mxe/metal.m](../tests/mxe/metal.m)
+
+**2027-01-01: Driver starts ✓, Screen output ◐, 3D acceleration ✓**
+
+Development build with NVIDIA's unmodified Windows driver 621.47, card with a monitor given to a virtual machine. For more than 30 minutes the card drew all 69104 pictures of the desktop with glass in 1920x1080, the processor none. Seventeen programs took turns and drew correctly 50 times: Vulkan, OpenGL, Direct3D 11 and 12, Godot and Forger for Windows, vkcube and glxgears for Linux, Metal, OpenGL and Shotcut for macOS. Forger was slow with 7 to 16 pictures per second. Free memory did not go down after the first round. At the end the driver did not stop the card within ten seconds. Nobody looked at the monitor in this run (#3105, #3129).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.10701, `71d6f74397`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
 </details>
 

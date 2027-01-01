@@ -157,7 +157,7 @@ graphics card as [Metal](#metal). Without a card Mesa's llvmpipe draws on the
 processor. `GL_RENDERER` names what draws. `MXE_GL_CARD=0` leaves the card out.
 `MXE_GL_CARD=test` takes the way through Vulkan with the processor at its end, for
 tests on a computer without a card.
-`openglshow` of `tests/mxe` turns a wheel in a window, checks each picture and prints the
+`openglshow` of `tests/mxe` turns a wheel in a window, checks every 16th picture and prints the
 pictures per second and the longest one.
 
 On 1 January 2027 it ran for 8 seconds each in a VM with a physical GeForce RTX 5090 and
@@ -168,8 +168,8 @@ the NVIDIA Windows driver. `GL_RENDERER` named the card, and no picture was wron
 | x86_64 | 994 | 124 | 68 ms |
 | ARM64 | 1086 | 136 | 60 ms |
 
-Each picture was read back twice for the check. OpenGL is slower there than Metal and
-Vulkan, see [issue #3105](https://github.com/brianmayclone/anyos/issues/3105).
+Each picture was read back twice for the check then, now only every 16th is. OpenGL is
+slower there than Metal and Vulkan, see [issue #3105](https://github.com/brianmayclone/anyos/issues/3105).
 
 If the graphics service ends or the card is lost while a program draws, the program
 goes on, but its OpenGL calls do nothing from then on and it gets no new context.

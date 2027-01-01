@@ -678,5 +678,29 @@
       "docs/windows-drivers.md",
       "tests/drivers/nt/card.py"
     ]
+  },
+  {
+    "id": "rtx5090-desktop-30min-20270101",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-01",
+    "version": "0.7.10701",
+    "commit": "71d6f74397a2f7902b56ae88f93674eca6e126db",
+    "results": {
+      "start": "works",
+      "display": "partly",
+      "3d": "works"
+    },
+    "notes": "Development build with NVIDIA's unmodified Windows driver 621.47, card with a monitor given to a virtual machine. For more than 30 minutes the card drew all 69104 pictures of the desktop with glass in 1920x1080, the processor none. Seventeen programs took turns and drew correctly 50 times: Vulkan, OpenGL, Direct3D 11 and 12, Godot and Forger for Windows, vkcube and glxgears for Linux, Metal, OpenGL and Shotcut for macOS. Forger was slow with 7 to 16 pictures per second. Free memory did not go down after the first round. At the end the driver did not stop the card within ten seconds. Nobody looked at the monitor in this run (#3105, #3129).",
+    "evidence": [
+      "docs/windows-drivers.md",
+      "tests/drivers/nt/card.py"
+    ]
   }
 ]

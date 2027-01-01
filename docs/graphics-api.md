@@ -146,11 +146,24 @@ card creates a device or draws.
 The line `vulkan=` in `/System/Drivers/nt.running` names the JSON file of the
 Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
 may write to it. The driver manager writes it at every start, once the driver in
-the kernel works. With several cards, `card=` begins the lines of each. Programs
-draw on the card that the user has chosen in Settings, else on the faster one. In a
-notebook that is the separate card, and the other one shows the picture. If the
-service does not work with one card, the next one gets its turn. After another
-choice the service starts anew once no program uses it.
+the kernel works. With several cards, `card=` begins the lines of each.
+
+Each card has a service of its own, which starts with the first program that needs it. So
+in a notebook the desktop draws on the card with the screen, while a game uses the faster
+one. Programs get the card that the user has chosen in Settings:
+
+| Choice | Card |
+| --- | --- |
+| Automatic | the faster one, or the one that saves power while the computer runs from its battery |
+| Save power | the one inside the processor |
+| Best performance | the separate one |
+| a certain card | this one, or the faster one while it is gone |
+
+A single program can have its own choice. The desktop sets `ANYOS_GRAPHICS` to `saving` or
+`performance` when it starts one, and everything that this program starts has the same. A
+program keeps its card as long as it has an instance or memory there. If a service does not
+work with its card, its programs get the next one. If a card crashes, only its programs
+lose Vulkan, and the desktop on the other one goes on.
 
 Only the process that the kernel has started can become the service, and only
 programs that it has started itself can join as workers. Until its first job a
@@ -172,7 +185,6 @@ Programs of Android and macOS, 64-bit Direct3D 11 and libgl bring a renderer for
 processor along, so they use the service only with such a driver.
 
 If no driver loads or finds its card, the service for the processor starts.
-It makes room as soon as a card is there and no program uses it.
 The driver in the service sees only the card that was chosen, also if two cards
 share one driver package. If one of them fails, the other one still draws.
 
@@ -508,7 +520,8 @@ Both are requirements, not extras.
 
 ```sh
 rustc --edition 2021 --test tests/graphics/lxe_venus.rs -o /tmp/lxe-venus && /tmp/lxe-venus
-rustc --edition 2021 --test tests/graphics/service.rs -o /tmp/service-test && /tmp/service-test
+rustc --edition 2021 --crate-type rlib --crate-name libgpu_abi libs/libgpu_abi/src/lib.rs --out-dir /tmp
+rustc --edition 2021 --test --extern libgpu_abi=/tmp/liblibgpu_abi.rlib tests/graphics/service.rs -o /tmp/service-test && /tmp/service-test
 ```
 
 The first runs the kernel's real entry code against a recording renderer. It

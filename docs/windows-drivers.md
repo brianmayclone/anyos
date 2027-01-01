@@ -468,11 +468,22 @@ and anyOS goes back to its standard display.
   until somebody switches it on in Device Manager.
 - `attempts::rule` is the one place that says which cards start their driver:
   those of virtual machines and all of NVIDIA, AMD and Intel. The others only
-  store one. Nobody is asked: the driver starts right after it was stored and
-  checked. The kernel has the same list (`abi::may_start`) and ignores orders for
+  store one. The driver starts right after it was stored and checked. The kernel has the same list (`abi::may_start`) and ignores orders for
   other cards. `driverctl
-  graphics-use on|off BB:DD.F` switches a driver on or off, as Device Manager
-  does. Off holds for later versions too.
+  graphics-use on|off BB:DD.F` switches a driver on or off, as Device Manager does. Off holds for later versions too.
+- A driver can report pictures while the monitor stays dark. So the first time
+  that a version shows the desktop on a card, a window asks "Can you see this
+  window?" (`Settings --graphics-seen`), also above the sign-in screen. Without a
+  yes within 20 seconds the driver is noted as failed, open programs are asked to
+  close and have 8 seconds, and the computer restarts once with the previous
+  display. A yes is kept in `nt.cards/bb-dd-f.seen` for this card and this
+  version (`libdevices::sight`). No button has the keys at first, so a password
+  typed on a dark screen confirms nothing.
+- The 20 seconds run only if somebody has used the computer in the last five
+  minutes, here or over a remote desktop (`process::unused_ms`). Otherwise the
+  window waits for the first input, and the computer does not restart.
+- After such a restart a message names the driver, and the Display page of Settings
+  offers to try it again.
 - A driver has passed once it has drawn and answered for 30 seconds. If the
   computer stops before that, this version does not start by itself again. If it
   stops later without being switched off in order, the driver gets one more try.
@@ -719,11 +730,15 @@ machine. Only the last row had a monitor at the card. Still open on this card:
 - If the firmware has started a picture on the card, the driver takes over its output, and the monitor is lit but black.
   Without such a picture the driver sets up an output itself, and the desktop is visible. What the log reads back is the
   memory of the card and not what the monitor shows. `display-head-test` logs which output is in use.
-- The driver does not stop in time while a monitor is connected. The computer restarts all the same.
-- In the 30 minutes the processor still drew the desktop. In a later run the card drew it itself, with the
-  glass effect, as a picture read from the card shows. That has not run for long yet, and the first pictures took 14 to 103 ms.
+- The driver does not stop its card in time while a monitor is connected. anyOS then cuts it off and resets the card.
+  In one run the next driver drew right pictures after that in the same running system, and the card was at rest
+  4.4 s after the restart of the computer was asked for.
+- In the first run of 30 minutes the processor still drew the desktop, and two programs were ended, because their
+  addresses could not be changed. In a later one the card drew all 69104 pictures of the desktop with the glass effect,
+  for more than 30 minutes and without a fault, while seventeen programs for Windows, Linux and macOS took turns and
+  drew correctly 50 times. At its end the driver did not stop the card within ten seconds, Forger reached only 7 to 16
+  pictures per second, and nobody looked at the monitor.
 - The test program for Direct3D 12 found no device in the earlier runs. In the run with the visible desktop it drew.
-- In the 30 minutes two programs were ended, because their addresses could not be changed.
 - In three earlier runs the card drew wrong points, hung or did not answer at the start.
 
 AMD's driver loaded on a physical graphics unit (1002:13c0) and then refused to start. It
@@ -836,7 +851,7 @@ without a restart of the computer.
    hears that the monitor sleeps. On the card that showed the picture of the firmware the
    output stays on instead, and the driver hands it over.
    Then the driver stops its card itself (`DxgkDdiStopDevice`, `RemoveDevice`, `Unload`).
-   It has 40 seconds for this. After that it is cut off.
+   It has 12 seconds for this. After that it is cut off and the card is reset.
 3. Programs lose the memory of the card. Their fences then read as finished, as on
    Windows, so nobody waits for ever. Each further call returns an error.
 4. The system waits for the threads of the driver and resets the card.
