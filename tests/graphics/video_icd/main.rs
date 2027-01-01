@@ -263,6 +263,7 @@ unsafe fn run(
                 let mut packets = clip.samples::<19>(0)?;
                 submit::check_chain(clip.config, &packets, fixture!("avcp", ".dxchain"))?;
                 print("ICD model avcp DXVA frames=19 wrap=1 gap=rejected decoded=0\n");
+                print("ICD model avcp replay frames=38 eos=2 feedback=continuous decoded=0\n");
                 packets.copy_within(16.., 15);
                 let result = unsafe {
                     verify_avc_clip(

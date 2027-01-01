@@ -270,6 +270,64 @@ static int hevc_payload_model(void) {
     return !valid_picture(parts,3);
 }
 
+// Two 19-picture runs. Picture order restarts at the second IDR, while
+// surface assignment and status feedback continue across the boundary.
+static int avc_replay_model(void) {
+    static unsigned char pictures[38][1040];
+    static Payload input[38*AVC_BUFFERS];
+    for (U i=0;i<38;i++) {
+        unsigned char *p=pictures[i];
+        U n=i%19;
+        p[4]=(unsigned char)(i%2);
+        p[5]=1;
+        p[6]=0x50;
+        p[7]=n ? 0x38 : 0xb8;
+        p[12]=(unsigned char)(i+1);
+        for (U j=16;j<32;j++) p[j]=0xff;
+        p[32]=p[36]=(unsigned char)(2*n);
+        if (n) {
+            p[16]=(unsigned char)((i-1)%2);
+            p[40]=p[44]=(unsigned char)(2*(n-1));
+            p[176]=(unsigned char)((n-1)%16);
+            p[208]=3;
+        }
+        p[214]=(unsigned char)(n%16);
+        p[217]=2;
+        input[i*AVC_BUFFERS].type=0;
+        input[i*AVC_BUFFERS].size=1040;
+        input[i*AVC_BUFFERS].data=p;
+    }
+    if (!avc_replay(input,38) || avc_replay(input,37)) return 0;
+
+    // Replay the exact last reference from the first run on the new IDR.
+    unsigned char *idr=pictures[19];
+    idr[16]=0;
+    idr[40]=idr[44]=36;
+    idr[176]=2;
+    idr[208]=3;
+    if (avc_replay(input,38)) return 0;
+    idr[16]=0xff;
+    idr[40]=idr[44]=idr[176]=idr[208]=0;
+
+    // Individual failures must not hide behind another inconsistent field.
+    static const unsigned char bad[][3]={
+        {19,12,1},{37,15,1},{19,4,0},{19,7,0x38},{19,16,0},{19,31,0},
+        {19,40,36},{19,176,2},{19,208,3},{20,16,0},{20,44,36},{20,212,1},
+        {35,214,16},{35,176,0},{35,32,0},{36,36,2},{37,167,1},{37,207,1}
+    };
+    for (U i=0;i<sizeof(bad)/sizeof(*bad);i++) {
+        unsigned char *field=&pictures[bad[i][0]][bad[i][1]];
+        unsigned char saved=*field;
+        *field=bad[i][2];
+        if (avc_replay(input,38)) {
+            VALUE("AVC invalid replay case accepted",i);
+            return 0;
+        }
+        *field=saved;
+    }
+    return avc_replay(input,38);
+}
+
 // Feed the layer validator packed picture descriptors only. A compact
 // reference-set index of zero can point at any previously written layer.
 static int hevc_reference_model(void) {
@@ -467,6 +525,12 @@ void mainCRTStartup(void) {
         return;
     }
     LOG("HEVC array and P010 pitch model PASS decoded=0");
+    if (!avc_replay_model()) {
+        LOG("AVC replay model failed");
+        ExitProcess(1);
+        return;
+    }
+    LOG("AVC replay model PASS decoded=0");
     if (!submit_model()) {
         LOG("submission model failed");
         ExitProcess(1);

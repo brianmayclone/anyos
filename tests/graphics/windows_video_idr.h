@@ -5,7 +5,8 @@
 
 DLL void Sleep(U);
 enum {
-    AVC_FRAMES=19, AVC_BUFFERS=4, HEVC_FRAMES=13, HEVC_CRA_FRAMES=5,
+    AVC_FRAMES=19, AVC_REPLAY_FRAMES=2*AVC_FRAMES, AVC_BUFFERS=4,
+    HEVC_FRAMES=13, HEVC_CRA_FRAMES=5,
     HEVC_RESTART_FRAMES=HEVC_FRAMES+HEVC_CRA_FRAMES, HEVC_BUFFERS=3, NV12_FRAME=128*96*3/2
 };
 typedef struct {
@@ -19,6 +20,33 @@ typedef struct {
 
 static U read_le32(const unsigned char *p) {
     return p[0] | (U)p[1]<<8 | (U)p[2]<<16 | (U)p[3]<<24;
+}
+
+static U read_le16(const unsigned char *p) {
+    return p[0] | (U)p[1]<<8;
+}
+
+// The IDR restarts frame_num and field order counts, but the same decoder
+// keeps alternating surfaces and advancing feedback across both passes.
+static inline int avc_replay(const Payload *input,U frames) {
+    if (!input || frames!=AVC_REPLAY_FRAMES) return 0;
+    for (U i=0;i<frames;i++,input+=AVC_BUFFERS) {
+        const unsigned char *p=input->data;
+        if (input->type || !p || input->size!=1040) return 0;
+        U local=i%AVC_FRAMES;
+        if (p[4]!=i%2 || p[5]!=1 || !(p[6]&64) || (p[7]>>7)!=(local==0) ||
+            read_le32(p+12)!=i+1 || read_le32(p+32)!=2*local || read_le32(p+36)!=2*local ||
+            read_le32(p+208)!=(local ? 3u : 0u) || read_le16(p+212) ||
+            read_le16(p+214)!=local%16 || p[216] || p[217]!=2) return 0;
+        for (U j=0;j<16;j++) {
+            int previous=local && !j;
+            U poc=previous ? 2*(local-1) : 0;
+            if (p[16+j]!=(previous ? (i-1)%2 : 0xffu) ||
+                read_le32(p+40+8*j)!=poc || read_le32(p+44+8*j)!=poc ||
+                read_le16(p+176+2*j)!=(previous ? (local-1)%16 : 0)) return 0;
+        }
+    }
+    return 1;
 }
 
 // Validate the entire sequence before selecting an adapter. RefPicList holds

@@ -139,9 +139,58 @@ fn test(clip: &Clip, vendor: u32, device: u32) -> Result<()> {
 const CHAIN_FRAMES: usize = 19;
 const CHAIN_SAMPLES: usize = CHAIN_FRAMES * 128 * 96 * 3 / 2;
 
-fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32) -> Result<()> {
+fn avc_frames(
+    config: &Config<'_>,
+    samples: &[&[u8]; CHAIN_FRAMES],
+    replay: bool,
+    model: bool,
+) -> Result<Vec<libvideo_gpu::sequence::DxvaAvcFrame>> {
     use libvideo_gpu::sequence::DxvaAvcChain;
+    let mut frames = Vec::new();
+    frames
+        .try_reserve_exact(if replay {
+            2 * CHAIN_FRAMES
+        } else {
+            CHAIN_FRAMES
+        })
+        .map_err(|_| "AVC frame allocation failed")?;
+    let (mut chain, first) = DxvaAvcChain::start(config, samples[0])?;
+    frames.push(first);
+    for pass in 0..=usize::from(replay) {
+        if pass != 0 {
+            frames.push(chain.restart(config, samples[0])?);
+        }
+        for (i, sample) in samples.iter().enumerate().skip(1) {
+            if model
+                && i == 15
+                && !matches!(chain.push(samples[16]), Err("unexpected AVC frame number"))
+            {
+                return Err("DXVA AVC gap not rejected");
+            }
+            if replay && i + 1 == CHAIN_FRAMES {
+                // Both markers must terminate the parser without entering the DXVA data.
+                let mut last = Vec::new();
+                last.try_reserve_exact(sample.len() + 10)
+                    .map_err(|_| "AVC tail allocation failed")?;
+                last.extend_from_slice(sample);
+                last.extend_from_slice(&[0, 0, 0, 1, 10, 0, 0, 0, 1, 11]);
+                let frame = chain.push(&last)?;
+                if !frame.packet.end_of_sequence
+                    || !frame.packet.end_of_stream
+                    || !matches!(chain.push(samples[1]), Err("AVC sequence has ended"))
+                {
+                    return Err("AVC end markers not enforced");
+                }
+                frames.push(frame);
+            } else {
+                frames.push(chain.push(sample)?);
+            }
+        }
+    }
+    Ok(frames)
+}
 
+fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32, replay: bool) -> Result<()> {
     let config = Config::avcc(clip.config)?;
     if config.profile != Profile::AvcHigh
         || config.length_size != 4
@@ -163,18 +212,21 @@ fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32) -> Result
 
     // Finish building the owning vector before borrowing any picture or
     // matrix bytes. Each frame keeps its own slice controls and bitstream.
-    let mut frames = Vec::new();
-    frames
-        .try_reserve_exact(CHAIN_FRAMES)
-        .map_err(|_| "AVC frame allocation failed")?;
-    let (mut chain, first) = DxvaAvcChain::start(&config, samples[0])?;
-    frames.push(first);
-    for sample in &samples[1..] {
-        frames.push(chain.push(sample)?);
-    }
+    let frames = avc_frames(&config, &samples, replay, false)?;
+    let mut repeated = Vec::new();
+    let reference = if replay {
+        repeated
+            .try_reserve_exact(2 * CHAIN_SAMPLES)
+            .map_err(|_| "AVC replay reference allocation failed")?;
+        repeated.extend_from_slice(reference);
+        repeated.extend_from_slice(reference);
+        repeated.as_slice()
+    } else {
+        reference
+    };
     let mut payloads = Vec::new();
     payloads
-        .try_reserve_exact(CHAIN_FRAMES * 4)
+        .try_reserve_exact(frames.len() * 4)
         .map_err(|_| "AVC payload allocation failed")?;
     for frame in &frames {
         payloads.extend(buffers([
@@ -184,7 +236,7 @@ fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32) -> Result
             (6, &frame.packet.bytes),
         ])?);
     }
-    // SAFETY: all 19 groups of four descriptors and their backing frames
+    // SAFETY: all groups of four descriptors and their backing frames
     // stay live for the synchronous comparison with packed NV12 pictures.
     let matched = unsafe {
         anyos_d3d11_test(
@@ -208,15 +260,17 @@ fn test_chain(clip: &Clip, reference: &[u8], vendor: u32, device: u32) -> Result
 #[no_mangle]
 pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek: u32) -> i32 {
     let selected = selector.checked_sub(1).and_then(|i| CLIPS.get(i as usize));
-    let Some(clip) =
-        selected.filter(|c| seek == 0 || (seek <= 2 && matches!(c.kind, Input::Hevc(..))))
-    else {
+    let Some(clip) = selected.filter(|c| {
+        seek == 0
+            || (seek <= 2 && matches!(c.kind, Input::Hevc(..)))
+            || (seek == 2 && matches!(c.kind, Input::AvcChain(_)))
+    }) else {
         print("D3D11 invalid fixture\nD3D11 FAIL decoded=0\n");
         return 1;
     };
     let result = match clip.kind {
         Input::Hevc(order, planes) => hevc::run(clip, order, planes, seek, Some((vendor, device))),
-        Input::AvcChain(reference) => test_chain(clip, reference, vendor, device),
+        Input::AvcChain(reference) => test_chain(clip, reference, vendor, device, seek == 2),
         Input::Idr { .. } => test(clip, vendor, device),
     };
     if let Err(reason) = result {
@@ -239,9 +293,15 @@ pub extern "C" fn anyos_d3d11_idr(selector: u32, vendor: u32, device: u32, seek:
             frames * hevc::FRAME_SAMPLES
         ));
     } else if matches!(clip.kind, Input::AvcChain(_)) {
+        let (suffix, passes) = if seek == 2 { ("-replay", 2) } else { ("", 1) };
         print(&format!(
-            "D3D11 PROOF {} {:04x}:{:04x} frames={} matched={} decoded=1\n",
-            clip.name, vendor, device, CHAIN_FRAMES, CHAIN_SAMPLES
+            "D3D11 PROOF {}{} {:04x}:{:04x} frames={} matched={} decoded=1\n",
+            clip.name,
+            suffix,
+            vendor,
+            device,
+            CHAIN_FRAMES * passes,
+            CHAIN_SAMPLES * passes
         ));
     } else {
         print(&format!(
@@ -258,17 +318,8 @@ pub(super) fn check_chain(
     samples: &[&[u8]; 19],
     mut reference: &[u8],
 ) -> Result<()> {
-    use libvideo_gpu::sequence::DxvaAvcChain;
-
     let config = Config::avcc(record)?;
-    let (mut chain, mut frame) = DxvaAvcChain::start(&config, samples[0])?;
-    for (i, sample) in samples.iter().enumerate() {
-        if i == 15 && !matches!(chain.push(samples[16]), Err("unexpected AVC frame number")) {
-            return Err("DXVA AVC gap not rejected");
-        }
-        if i != 0 {
-            frame = chain.push(sample)?;
-        }
+    for frame in avc_frames(&config, samples, true, true)? {
         let (header, rest) = reference
             .split_at_checked(1048)
             .ok_or("short DXVA frame header")?;

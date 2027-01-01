@@ -73,6 +73,7 @@ def run(args, work):
         model = guest.command("wxe run /system/bin/voutput.exe")
         (args.output / "output-model.log").write_bytes(model)
         check(b"VIDEO11 array model PASS decoded=0" in model, "Missing D3D11 array readback model")
+        check(b"VIDEO11 AVC replay model PASS decoded=0" in model, "Missing AVC replay check")
         check(b"VIDEO11 HEVC array and P010 pitch model PASS decoded=0" in model,
               "Missing HEVC reference, array or P010 pitch check")
         check(b"VIDEO11 adapter model PASS decoded=0" in model, "Missing DXGI identity model")

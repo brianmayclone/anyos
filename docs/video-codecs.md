@@ -675,6 +675,16 @@ Ein Fehler beendet den Versuch. Für einen erfolgreichen Lauf müssen
 Das Modell prüft die Kopieraufrufe für beide Ebenen und lehnt einen
 ungültigen Index vor dem Anlegen der Staging-Textur ab.
 
+Mit `/video-d3d11 avcp-replay 10de:2b85` durchläuft derselbe Decoder die
+19 Bilder zweimal. Die Diagnose ergänzt am Ende jedes Durchlaufs die
+AVC-Endmarken 10 und 11. Die Kette lehnt danach weitere P-Bilder ab.
+Das zweite IDR beginnt ohne alte Referenzen und setzt Bildnummer und
+Bildordnungswerte zurück. Die Ausgabe wechselt weiter zwischen den zwei
+Texturebenen, die Feedbacknummer steigt von 1 bis 38. Das Modell prüft
+die 152 Puffer gegen die Hostreferenz und weist alte Referenzen am
+Wiedereinstieg zurück. Für den Nachweis auf einer Karte müssen
+`frames=38 matched=700416 decoded=1` und der Rückgabewert 0 vorliegen.
+
 Für HEVC Main und Main10 gibt es im selben Diagnosedienst die Aufrufe
 `graphics-video.exe /video-d3d11 og8 10de:2b85` und
 `graphics-video.exe /video-d3d11 og10 10de:2b85` in getrennten Prozessen.

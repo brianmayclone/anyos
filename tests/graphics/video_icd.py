@@ -92,7 +92,13 @@ def avc_chain_reference(clip):
         raise ValueError("Expected one AVC reference and four-bit frame numbers")
     gop = clip.with_suffix(".gop").read_bytes()
     result = bytearray()
-    for i in range(19):
+    original = gop
+    for job in range(38):
+        i = job % 19
+        if job == 19:
+            if gop:
+                raise ValueError("Unexpected trailing AVC chain samples")
+            gop = original
         if len(gop) < 4:
             raise ValueError("Missing AVC chain sample")
         size = int.from_bytes(gop[:4], "little")
@@ -114,14 +120,14 @@ def avc_chain_reference(clip):
         data, controls = dxva_reference(annex_b)
 
         picture = bytearray(template)
-        picture[4] = i % 2  # CurrPic alternates between two surfaces.
-        struct.pack_into("<I", picture, 12, i + 1)
+        picture[4] = job % 2  # CurrPic alternates between two surfaces.
+        struct.pack_into("<I", picture, 12, job + 1)
         struct.pack_into("<ii", picture, 32, 2 * i, 2 * i)
         struct.pack_into("<H", picture, 214, i % 16)
         if i:
             prev = i - 1
             picture[7] &= 0x7f  # clear IntraPicFlag
-            picture[16] = prev % 2
+            picture[16] = (job - 1) % 2
             struct.pack_into("<ii", picture, 40, 2 * prev, 2 * prev)
             struct.pack_into("<H", picture, 176, prev % 16)
             struct.pack_into("<I", picture, 208, 3)  # both reference fields
@@ -282,6 +288,8 @@ def check_guest(guest, output, exe):
           "Missing AVC DXVA picture and flat matrix comparison")
     check(b"ICD model avcp DXVA frames=19 wrap=1 gap=rejected decoded=0" in model,
           "Missing AVC DXVA chain and gap comparison")
+    check(b"ICD model avcp replay frames=38 eos=2 feedback=continuous decoded=0" in model,
+          "Missing AVC replay and end marker checks")
     check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
     for name in ("og8", "og10"):
@@ -292,7 +300,7 @@ def check_guest(guest, output, exe):
         replay = f"ICD model {name} replay frames=18 feedback=continuous decoded=0"
         check(replay.encode() in model, f"Missing HEVC in-session restart for {name}")
     for name in ("avc", "hevc", "main10", "avcp", "og8", "og10", "og8-seek", "og10-seek",
-                 "og8-replay", "og10-replay"):
+                 "og8-replay", "og10-replay", "avcp-replay"):
         negative = guest.command(command + f"/video-d3d11 {name} 1414:008c", expected_status=1)
         (output / f"d3d11-{name}.log").write_bytes(negative)
         check(b"D3D11 FAIL decoded=0" in negative and b"decoded=1" not in negative
