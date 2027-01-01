@@ -210,9 +210,16 @@ For a pipe read, pipe peek or mailslot read, prepare the destination pages
 outside the queue lock. The initial check uses the bytes to be copied,
 which can be fewer than the caller's capacity. After preparing the pages,
 check the queue again. A failed copy leaves the pending data in place.
+
+Pipe writes check the space available, copy the permitted prefix outside
+the channel lock, then check the connection and space again. If the
+client changes during that copy, the pipe discards the copied bytes.
+Mailslot writes also copy the source before locking the queue.
+
 Run both outputs of `tests/compat/build-pe-queue-output.sh OUT64 OUT32`
-to exercise those three operations on separate pages of a private file view
-and of the program image.
+to exercise reads, peeks and writes on separate pages of a private file
+view and of the program image. The test reopens the file read-only before
+mapping it so that a writable handle cannot force an eager snapshot.
 
 ## Tests
 

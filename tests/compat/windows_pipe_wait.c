@@ -114,6 +114,17 @@ void entry(void) {
     CHECK(115, PeekNamedPipe(server, edge, 2, &n, &all, &left) && n == 1 && all == 1 && *edge == 'y');
     *edge = 0;
     CHECK(116, ReadFile(server, edge, 2, &n, 0) && n == 1 && *edge == 'y');
+    // A bad write must not enqueue even the valid prefix. With just one
+    // byte of space, a nonblocking writer must not touch the second byte.
+    CHECK(118, !WriteFile(client, edge, 2, &n, 0) && GetLastError() == 998 && n == 0);
+    CHECK(119, PeekNamedPipe(server, 0, 0, 0, &all, 0) && !all);
+    mode = 1;
+    CHECK(120, SetNamedPipeHandleState(client, &mode, 0, 0));
+    enum { ROOM = 256 * 1024 };
+    CHECK(121, WriteFile(client, sent, ROOM - 1, &n, 0) && n == ROOM - 1);
+    CHECK(122, WriteFile(client, edge, 2, &n, 0) && n == 1);
+    CHECK(123, WriteFile(client, edge + 1, 1, &n, 0) && !n);
+    CHECK(124, ReadFile(server, got, ROOM, &n, 0) && n == ROOM && got[ROOM - 1] == 'y');
     CHECK(117, VirtualFree(pages, 0, 0x8000));
     CHECK(14, CloseHandle(client));
     CHECK(15, !ReadFile(server, text, 4, &n, 0) && GetLastError() == 109);
