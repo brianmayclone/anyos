@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MIT
+// PE64. The pagefile section is anonymous and never touches a disk file.
+#include <stddef.h>
+#include <stdint.h>
+
+typedef uintptr_t H;
+typedef unsigned U;
+#define API __declspec(dllimport)
+API _Noreturn void ExitProcess(U);
+API H GetModuleHandleA(const char *);
+API H LoadLibraryA(const char *);
+API void *GetProcAddress(H, const char *);
+API int VirtualProtect(void *, size_t, U, U *);
+API size_t VirtualQuery(void *, void *, size_t);
+API int VirtualFree(void *, size_t, U);
+API void *VirtualAlloc(void *, size_t, U, U);
+API H CreateFileMappingW(H, void *, U, U, U, const uint16_t *);
+API int CloseHandle(H);
+
+enum {
+    UNIT = 65536, BOTH = 2 * UNIT, NOACCESS = 1, RW = 4,
+    COMMIT = 0x1000, RESERVE = 0x2000, REPLACE = 0x4000,
+    RELEASE = 0x8000, PLACEHOLDER = 0x40000, PRESERVE = 2, COALESCE = 1
+};
+#define SELF UINTPTR_MAX
+typedef struct { uintptr_t low, high, alignment; } Bounds;
+typedef struct { uint64_t type; const Bounds *bounds; } Param;
+typedef void *(*Alloc)(H, void *, size_t, U, U, const Param *, U);
+typedef U (*NtAlloc)(H, void **, size_t *, U, U, const Param *, U);
+typedef void *(*Map)(H, H, void *, uint64_t, size_t, U, U, const Param *, U);
+typedef int (*Unmap)(H, void *, U);
+
+static Alloc alloc, from_app;
+static NtAlloc nt_alloc;
+static U (*nt_free)(H, void **, size_t *, U);
+static Map map;
+static Unmap unmap;
+
+static int within(const Bounds *b, void *p, size_t size) {
+    uintptr_t a = (uintptr_t)p;
+    return a >= b->low && a <= b->high && size - 1 <= b->high - a && a % b->alignment == 0;
+}
+
+static U bounds(void) {
+    Bounds b = {0x200000000ULL, 0x23fffffffULL, 0x200000};
+    Param param = {1, &b}; // MemExtendedParameterAddressRequirements
+    void *base = NULL;
+    size_t size = UNIT;
+    if (nt_alloc(SELF, &base, &size, COMMIT | RESERVE, RW, &param, 1)) return 10;
+    if (size != UNIT || !within(&b, base, size)) return 11;
+    *(volatile uint8_t *)base = 0x51;
+    if (!VirtualFree(base, 0, RELEASE)) return 12;
+
+    // A one-unit window cannot accommodate two units. No fallback elsewhere.
+    b.high = b.low + UNIT - 1;
+    if (alloc(SELF, NULL, BOTH, RESERVE | PLACEHOLDER, NOACCESS, &param, 1)) return 13;
+    b.high = 0x23fffffffULL;
+    b.alignment = 3 * UNIT;
+    if (from_app(SELF, NULL, UNIT, RESERVE, NOACCESS, &param, 1)) return 14;
+    base = NULL;
+    size = UNIT;
+    if (!nt_alloc(SELF, &base, &size, RESERVE, NOACCESS, &param, 1) || base || size != UNIT)
+        return 15;
+    if (from_app(SELF, NULL, UNIT, RESERVE | COMMIT, 0x40, NULL, 0)) return 16;
+    return 0;
+}
+
+static U lifecycle(void) {
+    const U create = RESERVE | PLACEHOLDER;
+    const U replace = RESERVE | COMMIT | REPLACE;
+    Bounds b = {0x200000000ULL, 0x23fffffffULL, 0x200000};
+    Param param = {1, &b};
+    if (alloc(SELF, NULL, BOTH, create, RW, NULL, 0)) return 20;
+    uint8_t *left = alloc(SELF, NULL, BOTH, create, NOACCESS, &param, 1);
+    if (!within(&b, left, BOTH)) return 21;
+    uint8_t *right = left + UNIT;
+    if (VirtualAlloc(left, UNIT, COMMIT, RW)) return 22;
+    if (alloc(SELF, left, UNIT, replace, RW, NULL, 0)) return 23;
+    // A read-only in/out argument must fail before the split. The valid
+    // request that follows would otherwise try to split the same half twice.
+    size_t *bad = VirtualAlloc(NULL, 4096, RESERVE | COMMIT, RW);
+    if (!bad) return 51;
+    *bad = UNIT;
+    U previous;
+    if (!VirtualProtect(bad, 4096, 2, &previous)) return 52;
+    void *at = NULL;
+    if (nt_alloc(SELF, &at, bad, create, NOACCESS, NULL, 0) != 0xc0000005 || at) return 53;
+    at = left;
+    if (nt_free(SELF, &at, bad, RELEASE | PRESERVE) != 0xc0000005 || at != left) return 54;
+    if (!VirtualFree(bad, 0, RELEASE)) return 55;
+    if (!VirtualFree(left, UNIT, RELEASE | PRESERVE)) return 24;
+    if (alloc(SELF, left, BOTH, replace, RW, NULL, 0)) return 25;
+
+    if (from_app(SELF, right, UNIT, replace, RW, NULL, 0) != right) return 26;
+    volatile uint8_t *data = right;
+    data[UNIT - 1] = 37;
+    if (VirtualFree(left, BOTH, RELEASE | COALESCE)) return 27;
+    if (alloc(SELF, right, UNIT, replace, RW, NULL, 0) || data[UNIT - 1] != 37) return 28;
+    if (!VirtualFree(right, 0, RELEASE | PRESERVE)) return 29;
+
+    H section = CreateFileMappingW(UINTPTR_MAX, NULL, RW, 0, UNIT, NULL);
+    if (!section) return 30;
+    if (map(section, SELF, left, 0, UNIT / 2, REPLACE, RW, NULL, 0)) return 31;
+    if (map(section, SELF, left, UNIT, UNIT, REPLACE, RW, NULL, 0)) return 32;
+    if (map(section, SELF, left, 0, UNIT, REPLACE, RW, NULL, 0) != left) return 33;
+    if (map(section, SELF, right, 0, UNIT, REPLACE, RW, NULL, 0) != right) return 34;
+    if (!unmap(SELF, right, PRESERVE)) return 45;
+    if (map(section, SELF, right, 0, UNIT, REPLACE, 2, NULL, 0) != right) return 46;
+    U old = 0, info[12];
+    if (VirtualProtect(right, UNIT, RW, &old)) return 47;
+    if (VirtualQuery(right, info, sizeof info) != sizeof info || info[9] != 2) return 48;
+    if (!unmap(SELF, right, PRESERVE)) return 49;
+    if (map(section, SELF, right, 0, UNIT, REPLACE, RW, NULL, 0) != right) return 50;
+    if (!CloseHandle(section)) return 35;
+    volatile uint8_t *alias = left;
+    if (data[UNIT - 1] != 0) return 36;
+    alias[UNIT - 1] = 0xa5;
+    data[0] = 0x63;
+    if (alias[0] != 0x63 || data[UNIT - 1] != 0xa5) return 37;
+    if (!unmap(SELF, left, PRESERVE)) return 38;
+    if (unmap(SELF, left, PRESERVE) || data[UNIT - 1] != 0xa5) return 39;
+    if (!unmap(SELF, right, PRESERVE)) return 40;
+    if (!VirtualFree(left, BOTH, RELEASE | COALESCE)) return 41;
+    if (alloc(SELF, left, BOTH, replace, RW, NULL, 0) != left) return 42;
+    if (alias[0] || data[UNIT - 1]) return 43;
+    if (!VirtualFree(left, 0, RELEASE)) return 44;
+    return 0;
+}
+
+void mainCRTStartup(void) {
+    H kernel = GetModuleHandleA("kernel32.dll"), nt = LoadLibraryA("ntdll.dll");
+    if (!kernel || !nt) ExitProcess(1);
+    nt_free = GetProcAddress(nt, "NtFreeVirtualMemory");
+    if (!nt_free) ExitProcess(2);
+    alloc = GetProcAddress(kernel, "VirtualAlloc2");
+    from_app = GetProcAddress(kernel, "VirtualAlloc2FromApp");
+    nt_alloc = GetProcAddress(nt, "NtAllocateVirtualMemoryEx");
+    map = GetProcAddress(kernel, "MapViewOfFile3");
+    unmap = GetProcAddress(kernel, "UnmapViewOfFile2");
+    U missing = !alloc | (!from_app << 1) | (!nt_alloc << 2) | (!map << 3) | (!unmap << 4);
+    if (missing) ExitProcess(64 + missing);
+    U result = bounds();
+    ExitProcess(result ? result : lifecycle());
+}

@@ -522,3 +522,6 @@ CreateMailslotA=forward:wxegdi.dll!CreateMailslotA
 CreateMailslotW=forward:wxegdi.dll!CreateMailslotW
 GetMailslotInfo=forward:wxegdi.dll!GetMailslotInfo
 SetMailslotInfo=forward:wxegdi.dll!SetMailslotInfo
+VirtualAlloc2=forward:wxegdi.dll!VirtualAlloc2
+MapViewOfFile3=forward:wxegdi.dll!MapViewOfFile3
+UnmapViewOfFile2=forward:wxegdi.dll!UnmapViewOfFile2

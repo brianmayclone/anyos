@@ -43,6 +43,7 @@ pub(crate) mod elevate;
 mod tools;
 mod event;
 pub(crate) mod waits;
+mod placeholders;
 mod handles;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use handles::inherit_handles;
@@ -1351,6 +1352,10 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             });
         }
         #[cfg(target_arch = "x86_64")]
+        sections::MAP_REPLACE => return sections::map_ex(regs, stack_arg(regs, 6).unwrap_or(1), true).unwrap_or(0),
+        #[cfg(target_arch = "x86_64")]
+        sections::UNMAP_PRESERVE => return sections::unmap_ex(a1, true),
+        #[cfg(target_arch = "x86_64")]
         sections::MAP => return sections::map(regs, 0).unwrap_or(0),
         #[cfg(target_arch = "x86_64")]
         sections::MAP_AT => return sections::map(regs, stack_arg(regs, 6).unwrap_or(1)).unwrap_or(0),
@@ -1815,10 +1820,17 @@ fn nt_allocate_virtual_memory(
     if restrict::code_blocked(protect) {
         return STATUS_DYNAMIC_CODE_BLOCKED;
     }
-    if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) || !supported {
+    let placeholder = kind == 0x42000 && protect == 1;
+    let replace = matches!(kind, 0x6000 | 0x7000) && !top_down && base != 0;
+    if placeholder || replace {
+        if let Err(status) = placeholders::arguments(base_address_ptr, region_size_ptr, base, size, replace, narrow) {
+            return status;
+        }
+    }
+    if size == 0 || !(placeholder || replace || matches!(kind, 0x1000 | 0x2000 | 0x3000)) || !supported {
         return STATUS_INVALID_PARAMETER;
     }
-    let start = if kind & 0x2000 != 0 { base & !0xffff } else { base & !(PAGE_SIZE - 1) };
+    let start = if !replace && kind & 0x2000 != 0 { base & !0xffff } else { base & !(PAGE_SIZE - 1) };
     let Some(limit) = base.checked_add(size).and_then(|v| v.checked_add(PAGE_SIZE - 1)) else {
         return STATUS_INVALID_PARAMETER;
     };
@@ -1834,7 +1846,14 @@ fn nt_allocate_virtual_memory(
                 return STATUS_INVALID_PARAMETER;
             }
         }
-        let Some(addr) = reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0, narrow, top_down) else {
+        let result = if placeholder {
+            reservation::reserve_placeholder(pd, preferred, aligned, narrow, top_down)
+        } else if replace {
+            reservation::replace_placeholder(pd, start, aligned, protect, kind & 0x1000 != 0).then_some(start)
+        } else {
+            reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0, narrow, top_down)
+        };
+        let Some(addr) = result else {
             // Programs ask for a place near their code and then for any other.
             let taken = preferred.is_some() && !reservation::over_limit(pd, start, start + aligned);
             return if taken { STATUS_CONFLICTING_ADDRESSES } else { STATUS_NO_MEMORY };
@@ -1848,7 +1867,8 @@ fn nt_allocate_virtual_memory(
         return STATUS_INVALID_PARAMETER;
     };
     if !write_user_u64(base_address_ptr, addr) || !write_user_u64(region_size_ptr, aligned) {
-        if new_allocation { reservation::release(pd, addr); }
+        if replace { reservation::free_placeholder(pd, addr, 0, 0x8002); }
+        else if new_allocation { reservation::release(pd, addr); }
         return STATUS_ACCESS_VIOLATION;
     }
     STATUS_SUCCESS
@@ -1868,7 +1888,11 @@ fn nt_free_virtual_memory(
     };
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
     use crate::memory::vma::reservation;
+    if matches!(free_type as u32, 0x8001 | 0x8002) && !placeholders::writable(base_address_ptr, region_size_ptr, base, size) {
+        return STATUS_ACCESS_VIOLATION;
+    }
     let (address, length) = match free_type as u32 {
+        f @ (0x8001 | 0x8002) if reservation::free_placeholder(pd, base, size, f) => (0, 0),
         0x8000 if size == 0 && reservation::release(pd, base) => (0, 0),
         0x4000 => match reservation::decommit(pd, base, size) {
             Some(range) => range,
@@ -2184,14 +2208,14 @@ fn nt_protect_virtual_memory(
                     return status;
                 }
             }
-        } else if let Some((_, _, _, _, false)) = reservation::query(pd, start) {
+        } else if reservation::query(pd, start).is_some() {
             if size == 0 || !matches!(new_protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40) {
                 return STATUS_INVALID_PARAMETER;
             }
-            if bad_pointer(old_protect_ptr, 4, true) {
-                return STATUS_ACCESS_VIOLATION;
-            }
+            if bad_pointer(old_protect_ptr, 4, true) { return STATUS_ACCESS_VIOLATION; }
+            // Shared reservations have fixed rights. Never report a change without applying it.
             let Some(old) = reservation::protect(pd, start, align_up(end, PAGE_SIZE), new_protect as u32) else {
+                write_user_u32(last_error_address(), 5);
                 return STATUS_ACCESS_DENIED;
             };
             if !write_user_u32(old_protect_ptr, old) {

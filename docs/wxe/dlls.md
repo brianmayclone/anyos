@@ -2383,3 +2383,33 @@ Build the standalone probe with
 PE64 file in a fresh guest with write access to C:\Users\Public.
 Exit zero covers the API calls, with file identity conditional on
 FileIdInfo support. The probe does not load a vendor driver.
+
+## PE64 extended memory reservations
+
+VirtualAlloc2, VirtualAlloc2FromApp and NtAllocateVirtualMemoryEx share
+the same search for a suitable free region. Only the current process is
+supported. The native call rounds the size up to whole pages. For a
+nonzero address requirement the upper bound is inclusive and the alignment
+must be a power of two of at least 64 KiB. FromApp rejects executable
+protection. The other paths retain the process policy on dynamic code.
+
+A placeholder is a PAGE_NOACCESS reservation. VirtualFree can split a
+proper subrange with MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER and merge
+adjacent vacant placeholders with MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS.
+Replacement requires the exact interval. The VMA remains occupied during
+replacement and restoration. VirtualFree restores private replacements,
+UnmapViewOfFile2 restores pagefile views. Both reject preservation on
+ordinary allocations or views.
+
+MapViewOfFile3 supports read or read/write pagefile replacements, with
+page-aligned offsets and addresses. File and image replacement, changing
+protection of a shared reservation, large pages, NUMA requests and
+constrained top-down placement are unsupported. Ordinary views use the
+existing mapping checks. Extended allocation does not establish support
+for a specific GPU or ray tracing.
+
+Run `tests/compat/build-pe-placeholders.sh OUT.exe` and start the PE64
+probe with WXE. Exit zero checks address selection, private replacement,
+two aliases of one section after handle closure, preservation and release.
+The test also checks that invalid output pointers and failed protection
+changes leave the reservation intact.

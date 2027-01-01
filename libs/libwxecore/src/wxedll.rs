@@ -416,6 +416,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:open-section-a" => raw_syscall_stub(0x02f9),
         "win32:file:map" => raw_syscall_stub(0x026e),
         "win32:file:map-at" => raw_syscall_stub(0x0315),
+        "win32:file:replace" => raw_syscall_stub(0x0345),
+        "win32:file:preserve" => raw_syscall_stub(0x0346),
         "win32:file:flush-view" => raw_syscall_stub(0x02f5),
         "win32:file:unmap" => raw_syscall_stub(0x026f),
         "crt:open-handle" => raw_syscall_stub(0x0241),

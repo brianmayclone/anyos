@@ -219,3 +219,5 @@ __chkstk=forward:wxegdi.dll!__chkstk
 RtlCreateQueryDebugBuffer=forward:wxegdi.dll!RtlCreateQueryDebugBuffer
 RtlDestroyQueryDebugBuffer=forward:wxegdi.dll!RtlDestroyQueryDebugBuffer
 RtlQueryProcessDebugInformation=forward:wxegdi.dll!RtlQueryProcessDebugInformation
+NtAllocateVirtualMemoryEx=forward:wxegdi.dll!NtAllocateVirtualMemoryEx
+ZwAllocateVirtualMemoryEx=forward:wxegdi.dll!NtAllocateVirtualMemoryEx
