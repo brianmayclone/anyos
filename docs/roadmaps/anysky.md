@@ -513,6 +513,7 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
 
 Oberflächen, Himmel und Rauch werden beim Start berechnet (`view/skin.rs`), es gibt keine Bilddateien.
 Schatten fallen auf alles, was fest steht; Fahrzeuge und Personen werfen nur einen weichen Fleck.
+An den Flanschen der Dampfrohre zischt ab und zu für ein paar Sekunden Dampf heraus, wenn das Rohr welchen führt. Verloren geht dabei nichts (`view/leaks.rs`).
 Klares Glas wird nach allem anderen gezeichnet, das fernste zuerst (`view/tanks.rs`). Die Tafeln und
 Fenster sind Schilder aus Messing mit Zeigern und Zahnrädern (`view/dress.rs`). Der Glaskessel darin ist einmal
 gemalt, Sud, Blasen und Glühfäden werden in jedem Bild neu dahinter gezeichnet (`view/vessel.rs`). Vorlagen dafür:

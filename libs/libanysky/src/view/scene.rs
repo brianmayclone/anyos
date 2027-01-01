@@ -406,6 +406,9 @@ impl Painter {
                 }
             }
         }
+        if !signs && !self.simple {
+            super::leaks::draw(world, &by, &mut smoke, face, t, steam);
+        }
         self.goods_on_belts(world, &by, &mut s, &mut signals, face, signs);
         if signs {
             self.currents(world, &mut signals, face, t);

@@ -14,6 +14,7 @@
 //!   click x y          drag x y x y                wheel 1
 //!   key r              also tab, escape, space, delete
 //!   look x y turn tilt far                         camera at once
+//!   leak turn tilt far wait until a flange of a steam pipe leaks and look at it
 //!   field x y          mouse over this field       at x y: click this field
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
 //!   study name         sell Gear 10              pass seconds: let time pass without pictures
@@ -351,6 +352,18 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 c.goal = ([num(1), stage.session.world.height_at(num(1), num(2)), num(2)], num(3), num(4), num(5));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;
             }
+            // Wait until a flange leaks and look at it: turn, tilt, distance.
+            "leak" => loop {
+                let t = (stage.session.world.now % 3_600_000) as f32 / 1000.0;
+                let leak = libanysky::view::leaks::leaks(&stage.session.world, t).into_iter().find(|l| (1.2..1.5).contains(&l.since) && l.lasts > 2.5);
+                if let Some(l) = leak {
+                    let c = &mut stage.session.cam;
+                    c.goal = (l.at, num(1), num(2), num(3));
+                    (c.at, c.turn, c.tilt, c.far) = c.goal;
+                    break;
+                }
+                stage.session.world.advance(200);
+            },
             // Look at the first train: turn, tilt, distance.
             "train" => {
                 let w = &stage.session.world;

@@ -15,6 +15,7 @@ mod earthworks;
 pub mod gl;
 pub mod ground;
 mod lanes;
+pub mod leaks;
 mod leisure;
 pub mod light;
 mod links;
