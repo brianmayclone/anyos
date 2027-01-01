@@ -10245,5 +10245,7 @@
   "Type a whole number from 1 to 1000.": "Inserisci un numero intero da 1 a 1000.",
   "Lowest value": "Valore minimo",
   "Highest value": "Valore massimo",
-  "Edit Rule": "Modifica regola"
+  "Edit Rule": "Modifica regola",
+  "{} comes from Numbers '09 or an older version and cannot be opened.": "{} proviene da Numbers ’09 o da una versione precedente e non può essere aperto.",
+  "Numbers spreadsheet": "Foglio di calcolo Numbers"
 }

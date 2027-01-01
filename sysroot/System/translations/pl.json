@@ -10252,5 +10252,7 @@
   "Type a whole number from 1 to 1000.": "Wpisz liczbę całkowitą od 1 do 1000.",
   "Lowest value": "Najmniejsza wartość",
   "Highest value": "Największa wartość",
-  "Edit Rule": "Edytuj regułę"
+  "Edit Rule": "Edytuj regułę",
+  "{} comes from Numbers '09 or an older version and cannot be opened.": "{} pochodzi z Numbers ’09 lub starszej wersji i nie można go otworzyć.",
+  "Numbers spreadsheet": "Arkusz kalkulacyjny Numbers"
 }

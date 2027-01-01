@@ -7593,5 +7593,7 @@
   "Type a whole number from 1 to 1000.": "Gib e ganzi Zahl vo 1 bis 1000 ii.",
   "Lowest value": "Chliinschte Wärt",
   "Highest value": "Gröschte Wärt",
-  "Edit Rule": "Regle bearbeite"
+  "Edit Rule": "Regle bearbeite",
+  "{} comes from Numbers '09 or an older version and cannot be opened.": "{} chunt us Numbers ’09 oder ere eltere Version und cha nöd ufgmacht werde.",
+  "Numbers spreadsheet": "Numbers-Tabälle"
 }

@@ -198,6 +198,7 @@ dependencies = [
  "libcsv",
  "libfont_client",
  "libimage_client",
+ "libnumbers",
  "libnumfmt",
  "libods",
  "libole",

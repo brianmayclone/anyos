@@ -10244,5 +10244,7 @@
   "Type a whole number from 1 to 1000.": "Saisissez un nombre entier de 1 à 1000.",
   "Lowest value": "Valeur minimale",
   "Highest value": "Valeur maximale",
-  "Edit Rule": "Modifier la règle"
+  "Edit Rule": "Modifier la règle",
+  "{} comes from Numbers '09 or an older version and cannot be opened.": "{} provient de Numbers ’09 ou d'une version antérieure et ne peut pas être ouvert.",
+  "Numbers spreadsheet": "Feuille de calcul Numbers"
 }

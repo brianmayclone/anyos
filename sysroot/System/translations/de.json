@@ -10059,5 +10059,7 @@
   "Type a whole number from 1 to 1000.": "Gib eine ganze Zahl von 1 bis 1000 ein.",
   "Lowest value": "Kleinster Wert",
   "Highest value": "Größter Wert",
-  "Edit Rule": "Regel bearbeiten"
+  "Edit Rule": "Regel bearbeiten",
+  "{} comes from Numbers '09 or an older version and cannot be opened.": "{} stammt aus Numbers ’09 oder einer älteren Version und kann nicht geöffnet werden.",
+  "Numbers spreadsheet": "Numbers-Tabelle"
 }

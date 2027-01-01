@@ -11,6 +11,7 @@ prints. Together with anyPage it is anyOffice.
 | ODS, OTS | yes | yes |
 | CSV, TSV | yes | yes, one sheet with its results |
 | XLS, XLT (Excel 97 to 2003), XLTM | yes, as a new workbook | no, save as XLSX or ODS |
+| Numbers (since 2013) | yes, as a new workbook | no, save as XLSX or ODS |
 
 [Spreadsheet files](spreadsheet-formats.md) lists what is taken over from each kind of file.
 
@@ -80,7 +81,8 @@ stays as a value, and anyCal says so. Undo brings the formula back.
   this. When a picture is cut and you save as ODS, all of it is seen again, and anyCal says so
 - Color scales and bars of a file can be deleted, but not changed
 - Texts that are turned in a file are shown straight. The file keeps the angle
-- XLS is only read. XLSB and Numbers files cannot be opened
+- XLS and Numbers files are only read. XLSB files cannot be opened
+- Formulas of Numbers files become their last results, and their charts are not shown
 - Functions of your own and macros
 
 ## Source
@@ -92,6 +94,6 @@ stays as a value, and anyCal says so. Undo brings the formula back.
 | `libs/libnumfmt` | Number formats |
 | `libs/libsheetview` | Paints sheets on the screen and on paper |
 | `libs/libchart` | Draws charts |
-| `libs/libxlsx`, `libods`, `libcsv`, `libxls` | Files |
+| `libs/libxlsx`, `libods`, `libcsv`, `libxls`, `libnumbers` | Files |
 
 The libraries are tested on the host, for example `cargo +stable test -p libsheet`.

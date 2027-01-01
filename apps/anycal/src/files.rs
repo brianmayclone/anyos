@@ -95,6 +95,7 @@ fn trouble(trouble: Trouble, name: &str) {
         Trouble::Damaged => "{} is damaged and cannot be opened.",
         Trouble::TooLarge => "{} is too large for this program.",
         Trouble::TooOld => "{} comes from Excel 95 or an older version and cannot be opened.",
+        Trouble::OldNumbers => "{} comes from Numbers '09 or an older version and cannot be opened.",
         Trouble::Password => "{} is protected with a password and cannot be opened.",
     }, &[&name]));
 }

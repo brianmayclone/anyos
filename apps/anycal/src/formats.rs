@@ -12,6 +12,8 @@ pub enum Trouble {
     Password,
     /// From Excel 95 or older
     TooOld,
+    /// From Numbers '09 or older
+    OldNumbers,
 }
 
 pub struct Opened {
@@ -56,6 +58,7 @@ pub const ALL: &[Format] = &[
     Format { name: "ODS workbook", endings: "ods", read: read_ods, write: Some(|book, _| write_ods(book, libods::Kind::Ods)), losses: |book| keys(libods::losses(book)) },
     Format { name: "ODS template", endings: "ots", read: read_ods, write: Some(|book, _| write_ods(book, libods::Kind::Ots)), losses: |book| keys(libods::losses(book)) },
     Format { name: "XLS workbook", endings: "xls,xlt", read: read_xls, write: None, losses: |_| Vec::new() },
+    Format { name: "Numbers spreadsheet", endings: "numbers", read: read_numbers, write: None, losses: |_| Vec::new() },
     Format { name: "CSV text", endings: "csv,txt", read: read_text, write: Some(|book, sheet| write_text(book, sheet, None)), losses: plain_losses },
     Format { name: "Text with tabs", endings: "tsv,tab", read: read_text, write: Some(|book, sheet| write_text(book, sheet, Some('\t'))), losses: plain_losses },
 ];
@@ -72,7 +75,7 @@ pub fn reader(path: &str, bytes: &[u8]) -> fn(&[u8]) -> Result<Opened, Trouble> 
         return read_xls;
     }
     match of(path) {
-        Some(format) if format.write.is_some() => format.read,
+        Some(format) if format.write.is_some() || format.endings == "numbers" => format.read,
         _ => read_xlsx,
     }
 }
@@ -171,6 +174,17 @@ fn read_xls(bytes: &[u8]) -> Result<Opened, Trouble> {
         libxls::Error::Damaged => Trouble::Damaged,
     })?;
     // Macros do not get into the new file, they are one of the losses
+    Ok(Opened { book: read.book, losses: keys(read.losses), copy: true, macros: false, unsure: None })
+}
+
+fn read_numbers(bytes: &[u8]) -> Result<Opened, Trouble> {
+    let read = libnumbers::read(bytes).map_err(|error| match error {
+        libnumbers::Error::NotAWorkbook => Trouble::Other,
+        libnumbers::Error::TooOld => Trouble::OldNumbers,
+        libnumbers::Error::Encrypted => Trouble::Password,
+        libnumbers::Error::TooLarge => Trouble::TooLarge,
+        libnumbers::Error::Damaged => Trouble::Damaged,
+    })?;
     Ok(Opened { book: read.book, losses: keys(read.losses), copy: true, macros: false, unsure: None })
 }
 

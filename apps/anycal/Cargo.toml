@@ -13,6 +13,7 @@ libole = { path = "../../libs/libole" }
 libods = { path = "../../libs/libods" }
 libpdfwrite = { path = "../../libs/libpdfwrite" }
 libprint = { path = "../../libs/libprint" }
+libnumbers = { path = "../../libs/libnumbers" }
 libnumfmt = { path = "../../libs/libnumfmt" }
 libsheet = { path = "../../libs/libsheet" }
 libsheetview = { path = "../../libs/libsheetview" }
