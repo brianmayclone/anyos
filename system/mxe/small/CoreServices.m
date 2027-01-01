@@ -80,7 +80,20 @@ NAME(kMDItemFSName, "kMDItemFSName") NAME(kMDItemTextContent, "kMDItemTextConten
 typedef struct { CFURLRef app; CFArrayRef items; const void *extra; UInt32 flags; void *x; } LaunchSpec;
 OSStatus LSOpenFromURLSpec(const LaunchSpec *s, CFURLRef *out) { if (out) *out = NULL; if (!s) return -50; id w = [NSClassFromString(@"NSWorkspace") sharedWorkspace]; BOOL y = w != nil; if (s->app) return y && [w openURLs:s->items ? (id)s->items : [NSArray array] withApplicationAtURL:(NSURL *)s->app options:0 configuration:[NSDictionary dictionary] error:NULL] ? 0 : -10810; for (NSURL *u in (NSArray *)s->items) y &= [w openURL:u]; return y ? 0 : -10810; }
 NAME(kLSSharedFileListFavoriteItems, "com.apple.LSSharedFileList.FavoriteItems") NAME(kLSSharedFileListSessionLoginItems, "com.apple.LSSharedFileList.SessionLoginItems") const CFStringRef kLSSharedFileListItemLast = CFSTR("last"), kLSSharedFileListItemBeforeFirst = CFSTR("first");
-CFTypeRef LSSharedFileListCreate(CFAllocatorRef a, CFStringRef k, CFTypeRef o) { return NULL; } CFTypeRef LSSharedFileListInsertItemURL(CFTypeRef l, CFTypeRef after, CFStringRef n, void *icon, CFURLRef u, CFDictionaryRef s, CFArrayRef c) { return NULL; } CFArrayRef LSSharedFileListCopySnapshot(CFTypeRef l, UInt32 *seed) { return NULL; } OSStatus LSSharedFileListItemRemove(CFTypeRef l, CFTypeRef i) { return -50; }
+// MXE has no shared Finder favorites. Readers still need a valid list and
+// an owned, empty snapshot. Login items and changes remain unsupported.
+static const CFStringRef favorites = CFSTR("org.anyos.mxe.empty-favorites");
+CFTypeRef LSSharedFileListCreate(CFAllocatorRef a, CFStringRef k, CFTypeRef o) {
+  if (!k || !CFEqual(k, kLSSharedFileListFavoriteItems)) return NULL;
+  return CFRetain(favorites);
+}
+CFArrayRef LSSharedFileListCopySnapshot(CFTypeRef list, UInt32 *seed) {
+  if (list != favorites) return NULL;
+  if (seed) *seed = 1;
+  return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
+}
+CFTypeRef LSSharedFileListInsertItemURL(CFTypeRef l, CFTypeRef after, CFStringRef n, void *icon, CFURLRef u, CFDictionaryRef s, CFArrayRef c) { return NULL; }
+OSStatus LSSharedFileListItemRemove(CFTypeRef l, CFTypeRef i) { return -50; }
 OSStatus UCCompareTextDefault(UInt32 options, const UniChar *a, unsigned long n, const UniChar *b, unsigned long m, Boolean *same, SInt32 *order) {
   CFStringRef x = CFStringCreateWithCharacters(NULL, a, (CFIndex)n), y = CFStringCreateWithCharacters(NULL, b, (CFIndex)m); CFStringCompareFlags f = kCFCompareLocalized | kCFCompareNonliteral; if (options & 1) f |= kCFCompareCaseInsensitive; if (options & 2) f |= kCFCompareDiacriticInsensitive; if (options & (1 << 16 | 1 << 17)) f |= kCFCompareNumerically;
   CFComparisonResult r = CFStringCompare(x, y, f); CFRelease(x); CFRelease(y); if (same) *same = r == 0; if (order) *order = (SInt32)r; return 0;

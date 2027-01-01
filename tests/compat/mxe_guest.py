@@ -167,7 +167,7 @@ def main():
                    ("mac quick | grep -i -e checks -e fail", "6637 checks, 0 failures"),
                    ("mac limit | grep -i -e checks -e fail", "limit: 11 checks, 0 failures"),
                    ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),
-                   ("mac places | grep -i -e checks -e fail", "places: 93 checks, 0 failures"),
+                   ("mac places | grep -i -e checks -e fail", "places: 100 checks, 0 failures"),
                    ("mac arrays | grep -i -e checks -e fail", "arrays: 68 checks, 0 failures"),
                    ("mac matrices | grep -i -e checks -e fail", "matrices: 47 checks, 0 failures"),
                    ("mac layers | grep -i -e checks -e fail", "layers: 104 checks, 0 failures"),

@@ -16,6 +16,10 @@ extern CFTypeRef SecCertificateCreateWithData(CFAllocatorRef, CFDataRef); extern
 extern Boolean CFURLGetFSRef(CFURLRef, FSRef *); extern CFURLRef CFURLCreateFromFSRef(CFAllocatorRef, const FSRef *); extern OSStatus FSPathMakeRef(const UInt8 *, FSRef *, Boolean *), FSRefMakePath(const FSRef *, UInt8 *, UInt32); extern OSErr FSCompareFSRefs(const FSRef *, const FSRef *), FSFindFolder(SInt16, UInt32, Boolean, FSRef *);
 
 extern OSStatus LSFindApplicationForInfo(UInt32, CFStringRef, CFStringRef, FSRef *, CFURLRef *);
+extern const CFStringRef kLSSharedFileListFavoriteItems, kLSSharedFileListItemLast;
+extern CFTypeRef LSSharedFileListCreate(CFAllocatorRef, CFStringRef, CFTypeRef);
+extern CFArrayRef LSSharedFileListCopySnapshot(CFTypeRef, UInt32 *);
+extern CFTypeRef LSSharedFileListInsertItemURL(CFTypeRef, CFTypeRef, CFStringRef, void *, CFURLRef, CFDictionaryRef, CFArrayRef);
 
 static int heard, closed;
 static CFDataRef answer(CFMessagePortRef p, SInt32 n, CFDataRef d, void *info) {
@@ -128,7 +132,28 @@ static void applications(void) {
   CHECK([files removeItemAtPath:root error:NULL]);
 }
 
+static void favorites(void) {
+  CHECK(!LSSharedFileListCopySnapshot(NULL, NULL));
+  CFTypeRef list = LSSharedFileListCreate(NULL, kLSSharedFileListFavoriteItems, NULL);
+  CHECK(list != NULL);
+  if (!list) return;
+  UInt32 first = 0, second = 1;
+  CFArrayRef snapshot = LSSharedFileListCopySnapshot(list, &first);
+  CHECK(snapshot && CFGetTypeID(snapshot) == CFArrayGetTypeID() && !CFArrayGetCount(snapshot));
+  NSURL *url = [NSURL fileURLWithPath:NSTemporaryDirectory()];
+  CHECK(!LSSharedFileListInsertItemURL(list, kLSSharedFileListItemLast, NULL, NULL, (__bridge CFURLRef)url, NULL, NULL));
+  CFArrayRef again = LSSharedFileListCopySnapshot(list, &second);
+  CHECK(again && !CFArrayGetCount(again) && second == first);
+  if (again) CFRelease(again);
+  CFArrayRef optional = LSSharedFileListCopySnapshot(list, NULL);
+  CHECK(optional && !CFArrayGetCount(optional));
+  if (optional) CFRelease(optional);
+  CFRelease(list);
+  CHECK(snapshot && !CFArrayGetCount(snapshot) && [(__bridge NSArray *)snapshot classForCoder] == NSArray.class);
+  if (snapshot) CFRelease(snapshot);
+}
+
 int main(void) { @autoreleasepool {
-  setvbuf(stdout, NULL, _IOLBF, 0); ports(); sources(); sets(); certificates(); clocks(); references(); applications();
+  setvbuf(stdout, NULL, _IOLBF, 0); ports(); sources(); sets(); certificates(); clocks(); references(); applications(); favorites();
   printf("places: %d checks, %d failures\n", checks, failures); return failures != 0;
 } }
