@@ -170,18 +170,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
         plinth(s, w, d);
     }
     match kind {
-        Kind::Heart => {
-            s.paint(IRON).tube([0.0, 0.1, 0.0], [0.0, 0.5, 0.0], 1.35, 1.1, 16);
-            s.paint(BRASS).ring([0.0, 0.5, 0.0], 1.12, 0.09, 24).rivets([0.0, 0.3, 0.0], 1.24, 0.07, 16);
-            for k in 0..4 {
-                s.within(turned(1, PI / 4.0 + k as f32 * PI / 2.0), |s| {
-                    s.paint(COPPER).tube([1.18, 0.1, 0.0], [1.0, 1.6, 0.0], 0.11, 0.08, 8).tube([1.0, 1.6, 0.0], [0.55, 2.35, 0.0], 0.08, 0.06, 8);
-                    s.paint(BRASS).ball([1.0, 1.6, 0.0], [0.14; 3], 8);
-                });
-            }
-            s.paint(BRASS).ring([0.0, 2.35, 0.0], 0.58, 0.07, 20);
-            s.paint(IRON).post([0.0, 0.4, 0.0], 0.3, 0.42, 12);
-        }
+        Kind::Heart => super::heart::model(s),
         Kind::Depot => super::depot::model(s),
         Kind::Dock => {
             s.paint(WOOD).block([0.0, 0.1, 0.0], [2.9, 0.08, 2.9]);
@@ -473,14 +462,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
 pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light: f32) {
     let up = |k: f32| 0.5 - 0.5 * cos(k * TAU);
     match kind {
-        Kind::Heart => {
-            s.within(mul(&moved([0.0, 1.55, 0.0]), &turned(1, t * 0.6)), |s| {
-                let k = 1.0 + 0.05 * sin(t * 2.0);
-                s.paint([0.35, 0.92, 0.85, 1.75]).cap([0.0, 0.05 * sin(t), 0.0], [0.4 * k, 0.62 * k, 0.4 * k], 6, 2, -1.0, 1.0);
-                s.paint(BRASS).within(turned(0, t * 0.5), |s| { s.ring([0.0; 3], 0.74, 0.035, 20); });
-                s.within(turned(2, t * 0.7 + 1.0), |s| { s.ring([0.0; 3], 0.84, 0.03, 20); });
-            });
-        }
+        Kind::Heart => super::heart::moving(s, t),
         Kind::Depot => super::depot::moving(s, t),
         Kind::ClockColumn => super::ornaments::hands(s, t),
         Kind::House if level == 2 => {
@@ -625,6 +607,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
 /// Where smoke or steam leaves: place and whether it is dark.
 pub fn vents(kind: Kind, level: u8) -> &'static [(V3, bool)] {
     match kind {
+        Kind::Heart => super::heart::VENTS,
         Kind::Depot => super::depot::VENTS,
         Kind::SteamFountain => &[([0.0, 1.52, 0.0], false)],
         Kind::Kitchen => &[([0.35, 2.0, -0.4], false)],

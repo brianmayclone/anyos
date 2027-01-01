@@ -13,6 +13,7 @@
 //!   click x y          drag x y x y                wheel 1
 //!   key r              also tab, escape, space, delete
 //!   look x y turn tilt far                         camera at once
+//!   near Heart turn tilt far high   the same at the first building of this kind
 //!   field x y          mouse over this field       at x y: click this field
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
 //!   study name         sell Gear 10              pass seconds: let time pass without pictures
@@ -345,6 +346,14 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "look" => {
                 let c = &mut stage.session.cam;
                 c.goal = ([num(1), 0.0, num(2)], num(3), num(4), num(5));
+                (c.at, c.turn, c.tilt, c.far) = c.goal;
+            }
+            // Look at the first building of a kind: turn, tilt, distance, height.
+            "near" => {
+                let w = &stage.session.world;
+                let p = w.all().find(|(_, b)| format!("{:?}", b.kind) == word(1)).map(|(_, b)| [b.x as f32 + b.size()[0] as f32 / 2.0, 0.0, b.y as f32 + b.size()[1] as f32 / 2.0]).expect("no such building");
+                let c = &mut stage.session.cam;
+                c.goal = ([p[0], num(5), p[2]], num(2), num(3), num(4));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;
             }
             // Look at the first train: turn, tilt, distance.

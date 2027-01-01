@@ -18,7 +18,7 @@ use super::sign::{self, Sign};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, buildings, bus, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
+use super::{actors, buildings, bus, heart, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
 use crate::rules::sites::Site;
@@ -346,6 +346,7 @@ impl Painter {
         let mut below = Sprites::default();
         let mut smoke = Sprites::default();
         let mut crafts: Vec<(Craft, V3, f32)> = Vec::new();
+        let mut hearts: Vec<(M4, f32)> = Vec::new();
         let mut signals = Sprites::default();
         let right = normalize(cross(sub(cam.at, eye), [0.0, 1.0, 0.0]));
         let up = cross(right, normalize(sub(cam.at, eye)));
@@ -374,10 +375,13 @@ impl Painter {
                 let busy = world.line_of(n).and_then(|l| world.train(l.train?)).is_some_and(|t| t.stands && t.shunts == 0 && t.to == n);
                 s.within(m, |s| rail::crane(s, t, if busy { 1.0 } else { 0.0 }));
             }
+            if b.kind == Kind::Heart {
+                hearts.push((m, phase));
+            }
             let warm = b.runs() && (b.kind != Kind::House || b.people > 0);
             if warm && !signs && !self.simple {
                 for (v, dark) in buildings::vents(b.kind, b.level) {
-                    let k = if b.kind == Kind::House { 0.55 } else { 1.0 };
+                    let k = match b.kind { Kind::House => 0.55, Kind::Heart => 0.45, _ => 1.0 };
                     smoke.puffs(face, point(&m, *v), t + f32::from(n) * 0.37, *dark, k, steam);
                 }
             }
@@ -498,6 +502,9 @@ impl Painter {
                 let near = add(g, scale(normalize(sub(eye, g)), 0.25));
                 shine.dot(face, near, 0.34, [c[0], c[1], c[2], 0.34 * k * warm]);
                 shine.dot(face, near, 1.15, [c[0], c[1] * 0.9, c[2] * 0.8, 0.20 * k * warm]);
+            }
+            for (m, phase) in hearts {
+                heart::shine(&mut shine, face, eye, &m, phase, warm, self.simple);
             }
             for p in lamps {
                 let near = add(p, scale(normalize(sub(eye, p)), 0.05));

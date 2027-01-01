@@ -103,6 +103,22 @@ Alles, was in der Werkansicht zu sehen ist, gehört zur selben Steampunk-Welt, a
 Alle Fahrzeuge mit Aufgabe fahren wirklich für die Fabrik und lassen sich verfolgen. Selbst steuern
 lassen sie sich nicht. Der Schlepper bekommt einen eigenen Namen und eine eigene Form, denn Lanz ist eine Marke.
 
+#### Schwebekern
+
+Der Schwebekern steht auf jeder Insel und ist ihr Wahrzeichen (`view/heart.rs`):
+
+- Genietete Kugel auf einem gestuften Sockel, mit vier großen gravierten Bullaugen. Sie schauen leicht nach oben,
+  damit die Spielkamera von jeder Seite hineinsieht.
+- Innen brennt der Kern: weiße Mitte, goldene Spiralarme, blaue Blitze an der Glaskugel, drei Kardanringe und ein
+  Strahl zwischen zwei leuchtenden Platten. Er schlägt zweimal und ruht dann, wie in der Geschichte.
+- Außen vier Glasröhren mit blauem und orangem Plasma, Kupferrohre, Handräder, Manometer, Zahnräder und vier kleine
+  Kessel. Der Kopf sitzt auf Federn, aus zwei Ventilen kommt Dampf, und manchmal springt ein Funke auf eine Röhre.
+- Nachts liegt sein blaues Licht auf dem Boden ringsum.
+- Am Sockel hängt das Schild mit dem geritzten »Ich halte.«. Lesbar ist es nur von nahem, und immer auf Deutsch.
+
+Alles Bewegte und alles Licht folgt aus der Zeit (`view/heart/pulse.rs`), es wird nichts gespeichert. Ohne 3D-Karte
+entfallen Glas und Gravur, und die Federn sind von weitem schlichte Säulen.
+
 #### Luftschiffe
 
 Sie sind das Wahrzeichen des Spiels: genähte Hüllen mit Messingrippen, hölzerne Gondeln, große
