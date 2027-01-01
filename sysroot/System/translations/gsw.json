@@ -529,6 +529,7 @@
   "New installation": "Neuinstallation",
   "Choose a destination for a fresh system.": "Ziel für e Neuinstallation uswähle.",
   "Preparing applications": "Aawändige werde vorbereitet",
+  "Text not copied. The limit is 1 MiB.": "Text nöd kopiert. Maximal 1 MiB.",
   "Could not prepare Linux applications.": "Linux-Aawändige händ nöd chönne vorbereitet werde.",
   "Could not prepare Windows applications.": "Windows-Aawändige händ nöd chönne vorbereitet werde.",
   "Could not start the installation worker.": "D Installation het nöd chönne gstartet werde.",

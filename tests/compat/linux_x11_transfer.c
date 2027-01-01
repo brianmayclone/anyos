@@ -14,6 +14,7 @@ static xcb_atom_t clip, targets, utf8, html, files, result, selection;
 static xcb_atom_t enter, position, status, leave, drop, finished, copy;
 static const char text[] = "Grüße 🐧";
 static const char *plain = text;
+static int overflow;
 static const char rich[] = "<b>Grüße 🐧</b>";
 static const char uri[] = "file:///home/lxe-0/Documents/Gr%C3%BCne%20Wiese.txt\r\n";
 static const char path[] = "/home/lxe-0/Documents/Grüne Wiese.txt";
@@ -122,7 +123,17 @@ static void provide(xcb_selection_request_event_t *e) {
     } else if (e->target == utf8 || (e->target == html && plain == text)) {
         const char *bytes = e->target == utf8 ? plain : rich;
         xcb_change_property(c, 0, e->requestor, e->property, e->target, 8, strlen(bytes), bytes);
-        if (e->target == utf8) printf("TRANSFER provided text bytes=%zu\n", strlen(bytes));
+        if (e->target == utf8) {
+            size_t total = strlen(bytes);
+            // Append in ordinary X11 requests, without requiring BIG-REQUESTS.
+            while (overflow && total < 1024 * 1024 + 1) {
+                size_t n = 1024 * 1024 + 1 - total;
+                if (n > strlen(bytes)) n = strlen(bytes);
+                xcb_change_property(c, XCB_PROP_MODE_APPEND, e->requestor, e->property, utf8, 8, n, bytes);
+                total += n;
+            }
+            printf("TRANSFER provided text bytes=%zu\n", total);
+        }
     } else {
         reply.property = XCB_NONE;
     }
@@ -133,9 +144,11 @@ static void provide(xcb_selection_request_event_t *e) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "--large")) {
+    overflow = argc == 2 && !strcmp(argv[1], "--overflow");
+    if (overflow || (argc == 2 && !strcmp(argv[1], "--large"))) {
         static char sample[200 * 1024 + 1];
         for (size_t i = 0; i < sizeof sample - 1; ++i) sample[i] = 'a' + i % 26;
+        if (overflow) sample[0] = '!';
         memcpy(sample + 65535, "🐧", sizeof "🐧" - 1);
         memcpy(sample + sizeof sample - sizeof text, text, sizeof text);
         plain = sample;

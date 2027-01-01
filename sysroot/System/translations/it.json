@@ -6786,6 +6786,7 @@
   "New installation": "Nuova installazione",
   "Choose a destination for a fresh system.": "Scegli dove installare un nuovo sistema.",
   "Preparing applications": "Preparazione delle applicazioni",
+  "Text not copied. The limit is 1 MiB.": "Testo non copiato. Limite di 1 MiB.",
   "Could not prepare Linux applications.": "Impossibile preparare le applicazioni Linux.",
   "Could not prepare Windows applications.": "Impossibile preparare le applicazioni Windows.",
   "Could not start the installation worker.": "Impossibile avviare l’installazione.",

@@ -217,6 +217,7 @@
   "Hide unsupported apps": "Ukryj nieobsługiwane aplikacje",
   "Code editor and debugger": "Edytor kodu i debuger",
   "Preparing applications": "Przygotowywanie aplikacji",
+  "Text not copied. The limit is 1 MiB.": "Nie skopiowano tekstu. Limit to 1 MiB.",
   "Could not prepare Linux applications.": "Nie można przygotować aplikacji dla Linuksa.",
   "Could not prepare Windows applications.": "Nie można przygotować aplikacji dla Windows.",
   "Keep this computer on.": "Nie wyłączaj komputera.",

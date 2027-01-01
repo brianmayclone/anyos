@@ -72,17 +72,20 @@ def exercise(guest, mouse, only):
 
     if only == "large":
         # Close the sender so a local X11 selection cannot satisfy the paste.
-        for key in ("ctrl-c", "ctrl-v"):
+        for mode, key in [("--large", "ctrl-c"), ("--overflow", "ctrl-c"), ("--large", "ctrl-v")]:
             start = mark()
-            guest.enter("lxe gui --user /opt/transfer --large")
+            guest.enter("lxe gui --user /opt/transfer " + mode)
             guest.wait(rb"TRANSFER ready fixture=1", 60)
             time.sleep(1)
             click(512, 400)
             guest.wait(rb"TRANSFER click", 10)
             guest.key(key)
             if key == "ctrl-c":
-                guest.wait(rb"TRANSFER provided text bytes=204800", 15)
+                size = b"1048577" if mode == "--overflow" else b"204800"
+                guest.wait(rb"TRANSFER provided text bytes=" + size, 15)
                 time.sleep(1)
+                if mode == "--overflow":
+                    shot("too-large")
             else:
                 guest.wait(rb"TRANSFER request", 10)
                 log = guest.wait(rb"TRANSFER paste \w+ match=\d ok=\d", 15)

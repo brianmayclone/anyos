@@ -110,7 +110,7 @@ fn incremental_text_rejects_empty_and_overflow_without_publishing_a_prefix() {
             assert_eq!(t.received(&chunk, 3 + i), Next::Wait);
         }
         if overflow {
-            assert_eq!(t.received(b"!", 20), Next::Done(None));
+            assert_eq!(t.received(b"!", 20), Next::TextTooLarge);
         } else {
             let Next::Done(Some(content)) = t.received(b"", 20) else {
                 panic!("exactly one MiB must fit");
@@ -157,7 +157,7 @@ fn drips() {
 fn too_much() {
     let mut t = Transfer::new(0);
     t.offered(ALL, 1);
-    assert_eq!(t.received(&vec![0; TEXT_BYTES + 1], 2), Next::Done(None));
+    assert_eq!(t.received(&vec![0; TEXT_BYTES + 1], 2), Next::TextTooLarge);
     let mut t = Transfer::new(0);
     t.offered(ALL, 1);
     t.received(b"a", 2);

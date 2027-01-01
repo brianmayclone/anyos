@@ -40,6 +40,7 @@ pub struct Content {
 pub enum Next {
     /// Ask the program for this format.
     Ask(Format),
+    TextTooLarge,
     Wait,
     /// Over. None if there is nothing to take.
     Done(Option<Content>),
@@ -101,7 +102,11 @@ impl Transfer {
             Format::Html => HTML_BYTES,
         };
         self.heard = now;
-        if self.part.len() + bytes.len() > limit {
+        if bytes.len() > limit - self.part.len() {
+            if self.format == Format::Text {
+                self.part.clear();
+                return Next::TextTooLarge;
+            }
             return self.failed(now);
         }
         self.part.extend_from_slice(bytes);
