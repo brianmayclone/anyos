@@ -886,7 +886,9 @@ impl Controls {
                     let label = ui::Label::new(text);
                     let style = (a >> 16) & 0x1f;
                     if style <= 2 {
-                        label.set_text_align(style);
+                        // SS_CENTER and SS_RIGHT only affect the horizontal axis.
+                        let middle = (a >> 16) & 0x200 != 0; // SS_CENTERIMAGE
+                        label.set_text_align(libdesktop::label_alignment::explicit(style, middle));
                     }
                     *label
                 }

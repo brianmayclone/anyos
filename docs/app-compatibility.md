@@ -2,6 +2,8 @@
 
 **Native video playback ([#3124](https://github.com/brianmayclone/anyos/issues/3124))** · On standard VGA with the [model provider](video-codecs.md) declining playback, Video Player showed all 25 frames of each AVC and HEVC clip through FFmpeg. The final timestamp was 960 ms. The shared decoder tests cover Surf’s input path. Browser playback and GPU acceleration remain unverified in this run. These checks are separate from the app totals.
 
+**Drive for desktop setup ([#3019](https://github.com/brianmayclone/anyos/issues/3019))** · In an offline 1024×768 guest (base 5647ae911d), the Windows x64 135.0.1.0 setup title now appears above the first shortcut option. Both buttons still lack captions. Installation and sign-in were not tested.
+
 The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals. A [separate check on a fresh 0.6.10007 installation](everyday-80.md#stichprobe-auf-frischer-installation-0610007) covered twelve applications. The [in-place update to 0.6.10009](everyday-80.md#nachtest-auf-derselben-installation) preserved the Blender scene. Geany and Inkscape worked after the next Linux package installation.
 **Missing Windows DLLs ([#3002](https://github.com/brianmayclone/anyos/issues/3002))** · In an offline VM, the [startup test](../tests/compat/windows_missing_dll.py) ran PE32 and PE32+ programs that import a private DLL directly or through another library. All four programs exited with zero when the DLL was present. Without it, all four returned `STATUS_DLL_NOT_FOUND` (`0xc0000135`) and the serial log named the file. The test used a development kernel on base `5647ae911dbe`. Steam and the Visual C++ 2013 runtime were outside this test.
 
