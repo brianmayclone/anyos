@@ -12,6 +12,8 @@ extern int ptsname_r(int, char *, unsigned long);
 extern int ioctl(int, unsigned long, ...);
 extern int fcntl(int, int, ...);
 extern int isatty(int);
+extern int chmod(const char *, unsigned);
+extern int chown(const char *, unsigned, unsigned);
 extern int access(const char *, int);
 extern int statx(int, const char *, int, unsigned, void *);
 extern int dup(int);
@@ -74,6 +76,9 @@ static int check(void) {
     unsigned st[64];
     CHECK(statx(-100, path, 0, 0x7ff, st) == 0 && (st[7] & 0170777) == 0020600);
     CHECK(st[32] == 136);
+    CHECK(!chown(path, -1, -1) && !chmod(path, 0400));
+    CHECK(!statx(-100, path, 0, 0x7ff, st) && (st[7] & 0777) == 0400);
+    CHECK(!chmod(path, 0600) && !access(path, 6));
     CHECK(fcntl(m, 1) == 1 && (fcntl(m, 3) & (RDWR|NONBLOCK)) == (RDWR|NONBLOCK));
     int value;
     CHECK(!ioctl(m, 0x80045439UL, &value) && value == 1);

@@ -67,6 +67,7 @@ pub(crate) mod seccomp;
 mod sigwait;
 mod shared_mmap;
 mod socket;
+mod splice;
 pub(crate) use socket::unix::SocketNode;
 mod trace;
 
@@ -343,6 +344,7 @@ const LINUX_SYS_SCHED_SETSCHEDULER: u64 = 144;
 const LINUX_SYS_SCHED_GETSCHEDULER: u64 = 145;
 const LINUX_SYS_SCHED_GET_PRIORITY_MAX: u64 = 146;
 const LINUX_SYS_SCHED_GET_PRIORITY_MIN: u64 = 147;
+const LINUX_SYS_SCHED_RR_GET_INTERVAL: u64 = 148;
 const LINUX_SYS_MLOCK: u64 = 149;
 const LINUX_SYS_MUNLOCK: u64 = 150;
 const LINUX_SYS_MLOCK2: u64 = 325;
@@ -411,6 +413,8 @@ const LINUX_SYS_SETNS: u64 = 308;
 const LINUX_SYS_UNSHARE: u64 = 272;
 const LINUX_SYS_SET_ROBUST_LIST: u64 = 273;
 const LINUX_SYS_GET_ROBUST_LIST: u64 = 274;
+const LINUX_SYS_SPLICE: u64 = 275;
+const LINUX_SYS_TEE: u64 = 276;
 const LINUX_SYS_SYNC_FILE_RANGE: u64 = 277;
 const LINUX_SYS_UTIMENSAT: u64 = 280;
 const LINUX_SYS_FALLOCATE: u64 = 285;
@@ -520,10 +524,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     if let Some(result) = seccomp::check(regs.rax as u32, regs.rip, args, Some(regs)) {
         return result;
     }
-    dispatch_checked(regs)
+    dispatch_checked(regs, false)
 }
 
-fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
+fn dispatch_checked(regs: &mut SyscallRegs, time32: bool) -> u64 {
     let nr = regs.rax;
     let rbp_before = regs.rbp;
     let a1 = regs.rdi;
@@ -869,6 +873,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SCHED_GETSCHEDULER => scheduling::get(linux_i32_arg(a1), None),
         LINUX_SYS_SCHED_GET_PRIORITY_MAX => scheduling::priority_bound(linux_i32_arg(a1), true),
         LINUX_SYS_SCHED_GET_PRIORITY_MIN => scheduling::priority_bound(linux_i32_arg(a1), false),
+        LINUX_SYS_SCHED_RR_GET_INTERVAL => scheduling::interval(linux_i32_arg(a1), a2, time32),
         LINUX_SYS_SYNC => linux_sync(),
         LINUX_SYS_SECCOMP => seccomp::syscall(a1, a2, a3),
         LINUX_SYS_PRCTL if a1 == 21 => seccomp::mode(),
@@ -932,6 +937,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_FACCESSAT2 => linux_faccessat2(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_SET_ROBUST_LIST => robust::set(a1, a2),
         LINUX_SYS_GET_ROBUST_LIST => robust::get(a1 as u32, a2, a3),
+        LINUX_SYS_SPLICE => splice::transfer(a1 as u32, a3 as u32, a5, a6 as u32, false, a2 != 0 || a4 != 0),
+        LINUX_SYS_TEE => splice::transfer(a1 as u32, a2 as u32, a3, a4 as u32, true, false),
         LINUX_SYS_SYNC_FILE_RANGE => linux_sync_file_range(a1 as u32, a2, a3, a4),
         LINUX_SYS_FALLOCATE => linux_fallocate(a1 as u32, a2, a3, a4),
         LINUX_SYS_UTIMENSAT => {

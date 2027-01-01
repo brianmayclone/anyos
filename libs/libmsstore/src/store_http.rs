@@ -156,6 +156,7 @@ struct Transfer {
     budget: u32,
     wanted: fn() -> bool,
     catalog: bool,
+    retry_dns: bool,
 }
 
 impl Transfer {
@@ -167,6 +168,7 @@ impl Transfer {
             accepted: 0,
             wanted,
             catalog,
+            retry_dns: !catalog,
         }
     }
 
@@ -192,19 +194,32 @@ impl Transfer {
         self.time_left(uptime_ms())
     }
 
-    fn request(&self, url: &Url, post: Option<&str>) -> Option<Connection> {
+    // One extra lookup per installer, shared across redirects. A failed
+    // resolution precedes TCP and HTTP, so this never replays a request.
+    fn open<T>(&mut self, mut connect: impl FnMut(Timeouts) -> libhttps::Result<T>) -> Option<T> {
+        loop {
+            let total = self.remaining()?;
+            let limits = Timeouts {
+                resolve: total.min(5000),
+                connect: total.min(5000),
+                send: total.min(5000),
+                receive: total.min(if self.catalog { 8000 } else { 20_000 }),
+                total,
+            };
+            match connect(limits) {
+                Ok(connection) => return Some(connection),
+                Err(libhttps::DNS_FAILED) if self.retry_dns => self.retry_dns = false,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    fn request(&mut self, url: &Url, post: Option<&str>) -> Option<Connection> {
         if !safe_server(url) {
             return None;
         }
-        let total = self.remaining()?;
-        let limits = Timeouts {
-            resolve: total.min(5000),
-            connect: total.min(5000),
-            send: total.min(5000),
-            receive: total.min(if self.catalog { 8000 } else { 20_000 }),
-            total,
-        };
-        let mut connection = Connection::open(&url.host, 443, true, limits, self.wanted).ok()?;
+        let wanted = self.wanted;
+        let mut connection = self.open(|limits| Connection::open(&url.host, 443, true, limits, wanted))?;
         #[cfg(target_os = "none")]
         connection.enable_interruptible_reads();
         self.remaining()?;
@@ -312,6 +327,38 @@ impl Transfer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_failed_installer_lookup_gets_one_retry_across_redirects() {
+        let mut file = Transfer::new(MAX_FILE, DOWNLOAD_BASE_MS, || true, false);
+        let mut calls = 0;
+        let first = file.open(|limits| {
+            assert!(limits.total <= DOWNLOAD_BASE_MS);
+            calls += 1;
+            if calls == 1 { Err(libhttps::DNS_FAILED) } else { Ok(42) }
+        });
+        assert_eq!(first, Some(42));
+        assert_eq!(calls, 2);
+        assert_eq!(file.open::<()>(|_| {
+            calls += 1;
+            Err(libhttps::DNS_FAILED)
+        }), None);
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn never_retry_catalog_or_transport_errors() {
+        for (catalog, error) in [(true, libhttps::DNS_FAILED), (false, "Timeout"),
+                                 (false, "Cannot connect to server"), (false, "TLS error")] {
+            let mut transfer = Transfer::new(1024, 20_000, || true, catalog);
+            let mut calls = 0;
+            assert_eq!(transfer.open::<()>(|_| {
+                calls += 1;
+                Err(error)
+            }), None);
+            assert_eq!(calls, 1);
+        }
+    }
 
     #[test]
     fn only_payload_bytes_extend_download_time() {

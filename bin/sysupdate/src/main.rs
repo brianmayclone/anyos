@@ -5,7 +5,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, json::Value, println, process};
-use libdevices::{drivers, model, windows};
+use libdevices::{display, drivers, model, windows};
 use libtls::crypto;
 mod release;
 mod retired;
@@ -14,8 +14,10 @@ use release::{verify, KEY_BYTES};
 
 anyos_std::entry!(main);
 
+mod driver_folder;
 mod driver_index;
 mod driver_update;
+mod package_file;
 mod windows_update;
 mod transaction;
 use libupdate::manifest::{self, version};
@@ -112,6 +114,9 @@ fn run() -> Result<()> {
             "windows-install" => windows_update::install(address),
             _ => windows_update::run(address),
         };
+    }
+    if matches!(action, "driver-add" | "driver-remove") {
+        return driver_folder::run(raw);
     }
     if action.starts_with("driver-") {
         return driver_update::run(action, args);

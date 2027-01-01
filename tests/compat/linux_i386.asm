@@ -132,7 +132,7 @@ _start:
     int 0x80
     test eax, eax
     jnz .bad
-    ; Reject ABI-dependent control structures even on invalid handles.
+    ; Unsupported framebuffer and IPC layouts still return ENOSYS.
     ; The canary must survive both direct and multiplexed IPC_STAT.
     mov dword [esp], 0x76543210
     xor ebx, ebx
@@ -142,16 +142,18 @@ _start:
     int 0x80
     cmp eax, -38
     jne .bad
+    mov ebx, -1                     ; invalid fd for both supported lock layouts
     mov ecx, 5                      ; F_GETLK
     mov eax, 55                     ; fcntl
     int 0x80
-    cmp eax, -38
+    cmp eax, -9                     ; EBADF
     jne .bad
     mov ecx, 12                     ; F_GETLK64
     mov eax, 221                    ; fcntl64
     int 0x80
-    cmp eax, -38
+    cmp eax, -9                     ; EBADF
     jne .bad
+    xor ebx, ebx
     mov ecx, 0x102                  ; IPC_STAT | IPC_64
     mov eax, 396                    ; shmctl
     int 0x80

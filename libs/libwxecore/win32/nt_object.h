@@ -71,6 +71,30 @@ static unsigned text_result(void *out, unsigned capacity, unsigned *needed, unsi
     return 0;
 }
 
+// The caller borrows the handle. The kernel caches its slot under the
+// process table lock so that a recycled handle cannot name another object.
+unsigned NT_API(BaseGetNamedObjectDirectory, 4) BaseGetNamedObjectDirectory(Handle *out) {
+    if (!out) return NT_BAD_ARG;
+    *out = WxeObjectInfo(0, 8);
+    return *out ? 0 : key_status(GetLastError());
+}
+
+static unsigned directory_name(Handle h, void *out, unsigned capacity, unsigned *needed) {
+    unsigned code = WxeObjectInfo(h, 9);
+    if (!code) return NT_BAD_HANDLE;
+    static const Unit prefix[] = L"\\Sessions\\", suffix[] = L"\\BaseNamedObjects";
+    Unit name[48], digits[10];
+    unsigned n = 0, pos = 0, session = code - 1;
+    if (session) {
+        copy(name, prefix, sizeof prefix - 2);
+        pos = sizeof prefix / 2 - 1;
+        do { digits[n++] = '0' + session % 10; } while ((session /= 10));
+        while (n) name[pos++] = digits[--n];
+    }
+    copy(name + pos, suffix, sizeof suffix);
+    return text_result(out, capacity, needed, sizeof(NtKeyString), name);
+}
+
 unsigned NT_API(NtQueryObject, 20) NtQueryObject(Handle h, unsigned kind, void *out, unsigned capacity, unsigned *needed) {
     enum { OBJECT_BASIC, OBJECT_NAME, OBJECT_TYPE, TYPE_BYTES = sizeof(void *) == 8 ? 104 : 96 };
     if (kind > OBJECT_TYPE) return NT_BAD_CLASS;
@@ -91,7 +115,7 @@ unsigned NT_API(NtQueryObject, 20) NtQueryObject(Handle h, unsigned kind, void *
     }
     const Handle child = sizeof(void *) == 8 ? (Handle)0x5100000000 >> 24 : 0x51;
     static const Unit *const names[] = {
-        L"Process", L"Thread", L"Section", L"Mutant", L"Semaphore", L"Event", L"File",
+        L"Process", L"Thread", L"Section", L"Mutant", L"Semaphore", L"Event", L"File", L"Directory",
     };
     // Handles from CreateProcess belong to this module, odd ones are threads.
     unsigned type = 0;
@@ -103,11 +127,19 @@ unsigned NT_API(NtQueryObject, 20) NtQueryObject(Handle h, unsigned kind, void *
         if (kind == OBJECT_BASIC && access) {
             unsigned handles = h >> 24 == child ? 1 : WxeObjectInfo(h, 6);
             unsigned info[14] = {[1] = access, [2] = handles, [3] = handles, [10] = TYPE_BYTES + 8};
+            if (type == 7) info[10] = TYPE_BYTES + sizeof(L"File");
+            if (type == 8) {
+                unsigned length = 0;
+                if (directory_name(h, 0, 0, &length) != 0xc0000004) return NT_BAD_HANDLE;
+                info[9] = length;
+                info[10] = TYPE_BYTES + sizeof(L"Directory");
+            }
             if (needed) *needed = sizeof info;
             if (capacity != sizeof info) return 0xc0000004;
             copy(out, info, sizeof info);
             return 0;
         }
+        if (type == 8 && kind == OBJECT_NAME) return directory_name(h, out, capacity, needed);
         if (type != 7) return NT_UNSUPPORTED;
     }
     enum { DISK = 1 };

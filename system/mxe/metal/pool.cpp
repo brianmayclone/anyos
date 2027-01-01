@@ -3,6 +3,7 @@
 #include "device.h"
 #include <algorithm>
 #include <memory>
+#include <sys/mman.h>
 #include <vector>
 
 namespace metal {
@@ -24,15 +25,18 @@ bool take(uint32_t kind, uint64_t bytes, uint64_t alignment, bool seen, Piece &o
   Device *d = device(); std::lock_guard<std::mutex> one(lock); if (!bytes) return false; alignment = std::max<uint64_t>(alignment, 256); bytes = (bytes + 255) & ~255ull; uint64_t have = 0;
   for (auto &b : blocks) if (b->kind == kind && b->seen == seen) { if (cut(*b, bytes, alignment, out)) return true; have += b->bytes; }
   auto b = std::make_unique<Block>(); b->kind = kind; b->seen = seen; VkMemoryAllocateFlagsInfo f{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO}; f.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
-  auto make = [&](uint64_t size) { VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, seen ? &f : nullptr, size, kind}; b->bytes = size; return d->good(d->AllocateMemory(d->device, &a, nullptr, &b->memory)); };
+  // The driver that draws on the processor reports success even if the system
+  // had no memory for it. Only the address tells.
+  bool mapped = d->memory.memoryTypes[kind].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT && (seen || !d->card); void *at = nullptr;
+  auto make = [&](uint64_t size) { VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, seen ? &f : nullptr, size, kind}; b->bytes = size; if (!d->good(d->AllocateMemory(d->device, &a, nullptr, &b->memory))) return false;
+    if (!mapped || (d->good(d->MapMemory(d->device, b->memory, 0, VK_WHOLE_SIZE, 0, &at)) && at && at != MAP_FAILED)) return true; d->FreeMemory(d->device, b->memory, nullptr); b->memory = 0; at = nullptr; return false; };
   // As much as the program has already, so a small one stays small.
   uint64_t size = std::max(bytes, std::clamp(have, FIRST, LARGEST)); size = (size + 4095) & ~4095ull;
   if (!make(size)) {
     for (auto i = blocks.begin(); i != blocks.end();) if (empty(**i)) { drop(i); i = blocks.begin(); } else ++i;
     if (!make((bytes + 4095) & ~4095ull)) return false;
   }
-  void *at = nullptr; if (seen && d->memory.memoryTypes[kind].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT && !d->good(d->MapMemory(d->device, b->memory, 0, VK_WHOLE_SIZE, 0, &at))) { d->FreeMemory(d->device, b->memory, nullptr); return false; }
-  b->contents = static_cast<char *>(at); b->gaps[0] = b->bytes; blocks.push_back(std::move(b)); return cut(*blocks.back(), bytes, alignment, out);
+  b->contents = seen ? static_cast<char *>(at) : nullptr; b->gaps[0] = b->bytes; blocks.push_back(std::move(b)); return cut(*blocks.back(), bytes, alignment, out);
 }
 void give(Piece &p) {
   if (!p.block) return; std::lock_guard<std::mutex> one(lock); Block &b = *p.block; auto next = b.gaps.lower_bound(p.offset); uint64_t from = p.offset, end = p.offset + p.bytes; p = {};

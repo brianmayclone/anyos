@@ -32,8 +32,9 @@ typedef struct MXEShader {
 } MXEShader;
 
 /// `varyings` is the layout of the vertex function, for a fragment function.
+/// `several`: the targets have several samples. A fragment function that reads them runs for each one.
 /// Specialization constants of kernels: 0 to 2 the threads of a group, 3 the words of threadgroup memory.
-void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, MXEShader *out);
+void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, bool several, MXEShader *out);
 void mxe_air_free(MXEShader *shader);
 #ifdef __cplusplus
 }

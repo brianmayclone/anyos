@@ -116,7 +116,6 @@ int WIN(PhysicalToLogicalPointForPerMonitorDPI, 8) PhysicalToLogicalPointForPerM
 }
 
 // Base units belong to the system font: average width and character height.
-int WIN(GetDialogBaseUnits, 0) GetDialogBaseUnits(void) { return 16 << 16 | 8; }
 int WIN(ShowScrollBar, 12) ShowScrollBar(u32 h, int bar, int show) {
     if (!wxe_own_window(h)) return fail(1400);
     if (bar < 0 || bar > 3) return fail(87);

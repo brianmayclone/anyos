@@ -7,7 +7,7 @@
 typedef struct { NSRange range; NSRect fragment, used; CGFloat start, base; CTLineRef line; } Line;
 static const CGFloat ENDLESS = 1e7;
 
-@interface MXELayout : NSObject { @public CTFrameRef frame; Line *lines; NSUInteger count; NSRect last; CGFloat width, padding; NSFont *font; }
+@interface MXELayout : NSObject { @public CTFrameRef frame; Line *lines; NSUInteger count; NSRect last; CGFloat width, padding; BOOL dark; NSFont *font; }
 @end
 @implementation MXELayout
 - (void)dealloc { if (frame) CFRelease(frame); free(lines); [font release]; [super dealloc]; }
@@ -51,11 +51,12 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
   NSFont *f = c && c->_view ? [c->_view font] : nil;
   if (!f) f = [NSFont fontWithName:@"Helvetica" size:12];
   const CGFloat padding = c ? c->_padding : 0, width = c && c->_size.width > 0 && c->_size.width < 1e6 ? fmax(1, c->_size.width - 2 * padding) : ENDLESS;
-  if (_made && _made->width == width && _made->padding == padding && [_made->font isEqual:f]) return _made;
+  // The lines hold the colors as they were, and many of them follow the look of the desktop.
+  if (_made && _made->width == width && _made->padding == padding && _made->dark == display.dark && [_made->font isEqual:f]) return _made;
   if (!create) return nil;
   [_made release];
   MXELayout *m = _made = [[MXELayout alloc] init];
-  m->width = width; m->padding = padding; m->font = [f retain];
+  m->width = width; m->padding = padding; m->dark = display.dark; m->font = [f retain];
   CGFloat bottom = 0;
   if ([_storage length]) {
     CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((CFAttributedStringRef)[self _text:f]);

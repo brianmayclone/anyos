@@ -53,7 +53,7 @@ fn main() {
     // Nobody has sent anything yet. The broker of the tests still needs pipes.
     if transport.is_none() {
         let fonts = libfont_client::init() && libfont_client::load_all();
-        if !fonts || !libwebpage::prepare(Some(pictures::decode)) || !process::draw_only() {
+        if !fonts || !libwebpage::prepare(Some(pictures::DECODER)) || !process::draw_only() {
             anyos_std::println!("webview: cannot draw or give up its rights");
             process::exit(1);
         }

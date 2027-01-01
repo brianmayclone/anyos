@@ -103,7 +103,7 @@ static void check_fonts(void) {
     if (!charset || charset(dc, signature, 0) || charset(dc, 0, 0) || charset(0, 0, 0) != 1 ||
         !(signature[0] & 1) || !(signature[4] & 1) || signature[6] != 42)
         ExitProcess(31);
-    if (!b || !old || !metrics(dc, tm) || tm[0] != 18 || tm[5] != 8 ||
+    if (!b || !old || !metrics(dc, tm) || tm[0] - tm[3] != 18 || tm[5] != 8 ||
         select(dc, old) != b || !DeleteObject(a) || !DeleteObject(b) || !delete_dc(dc) ||
         resources(UINTPTR_MAX,0) != ngdi)
         ExitProcess(30);

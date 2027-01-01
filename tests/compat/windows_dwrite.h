@@ -51,7 +51,7 @@ static int test_gdi_glyphs(uintptr_t dc, uint16_t a, int advance) {
         ids[2] != 0xffff || ids[3] != 77 || indices(dc,text,3,ids,0) != 3 || ids[2] ||
         indices(0,text,3,ids,0) != ~0u || indices(dc,text,-1,ids,0) != ~0u ||
         !abc(dc,'A','B',w) || !indexed(dc,0,2,ids,i) || w[6] != 77 || i[6] != 77 ||
-        w[1] <= 0 || w[0]+w[1]+w[2] != (advance*m[0]+1024)/2048) return 0;
+        w[1] <= 0 || w[0]+w[1]+w[2] != (advance*(m[0]-m[3])+1024)/2048) return 0;
     for (unsigned j = 0; j < 6; ++j) if (w[j] != i[j]) return 0;
     return indexed(dc,a,1,NULL,i) && i[0] == w[0] && i[1] == w[1] && i[2] == w[2] &&
            !indexed(dc,0xffff,1,NULL,i) && !abc(dc,'B','A',w);

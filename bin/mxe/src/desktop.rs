@@ -315,12 +315,11 @@ fn offer_layout() {
 
 /// Text copied elsewhere becomes available to the program that has the focus.
 fn offer_clipboard() {
-    let mut bytes = vec![0; 65536];
-    let length = (ui::clipboard_get(&mut bytes) as usize).min(bytes.len());
-    let Ok(text) = core::str::from_utf8(&bytes[..length]) else { return };
+    let (bytes, _) = anyos_std::ui::clipboard::read_text(ui::clipboard_get_marked);
+    let Ok(text) = core::str::from_utf8(&bytes) else { return };
     if text != app().clipboard {
         app().clipboard = String::from(text);
-        send(event::CLIPBOARD, 0, [0, 0, 0, 0, 0, length as i32]);
+        send(event::CLIPBOARD, 0, [0, 0, 0, 0, 0, text.len() as i32]);
         app().output.extend_from_slice(text.as_bytes());
     }
 }

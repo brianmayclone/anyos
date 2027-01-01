@@ -1,4 +1,4 @@
-//! `&&`, `||`, `;` and `|` between commands.
+//! `&`, `&&`, `||`, `;` and `|` between commands.
 
 use super::words::unquoted;
 use alloc::string::String;
@@ -13,12 +13,32 @@ pub enum LogicalOp {
     And,
     /// `||`
     Or,
-    /// `;`
+    /// Unconditional continuation after `;` or a background job.
     Semicolon,
 }
 
-/// Split a command line on `&&`, `||` and `;`. None if there is no operator.
+/// A single, unquoted ampersand outside a redirection.
+fn background_at(bytes: &[u8], plain: &[bool], i: usize) -> bool {
+    plain[i] && bytes[i] == b'&'
+        && !matches!(bytes.get(i + 1), Some(b'&' | b'>'))
+        && !(i > 0 && plain[i - 1] && matches!(bytes[i - 1], b'>' | b'<' | b'&'))
+}
+
+/// Remove a background marker before parsing redirect targets or expanding words.
+pub fn split_background(line: &str) -> (&str, bool) {
+    let trimmed = line.trim_end();
+    if let Some(command) = trimmed.strip_suffix('&') {
+        if !command.trim().is_empty() && background_at(trimmed.as_bytes(), &unquoted(trimmed), command.len()) {
+            return (command.trim_end(), true);
+        }
+    }
+    (line, false)
+}
+
+/// Keep `&` with the job on its left. A trailing `&` alone must not create
+/// another chain when the shell submits the individual command again.
 pub fn split_logical_operators(line: &str) -> Option<Vec<(LogicalOp, String)>> {
+    let line = line.trim_end();
     let bytes = line.as_bytes();
     let plain = unquoted(line);
     let mut result: Vec<(LogicalOp, String)> = Vec::new();
@@ -28,12 +48,14 @@ pub fn split_logical_operators(line: &str) -> Option<Vec<(LogicalOp, String)>> {
         let (next, len) = match bytes[i] {
             _ if !plain[i] => (LogicalOp::None, 1),
             b'&' if double => (LogicalOp::And, 2),
+            b'&' if i + 1 < bytes.len() && background_at(bytes, &plain, i) => (LogicalOp::Semicolon, 1),
             b'|' if double => (LogicalOp::Or, 2),
             b';' => (LogicalOp::Semicolon, 1),
             _ => (LogicalOp::None, 1),
         };
         if next != LogicalOp::None {
-            result.push((op, String::from(line[start..i].trim())));
+            let end = if bytes[i] == b'&' && len == 1 { i + 1 } else { i };
+            result.push((op, String::from(line[start..end].trim())));
             op = next;
             start = i + len;
         }
@@ -73,7 +95,7 @@ mod tests {
         let split = |line| split_logical_operators(line).unwrap_or_default();
         let list = |items: &[(LogicalOp, &str)]| items.iter().map(|&(op, s)| (op, s.into())).collect::<Vec<(_, String)>>();
         assert_eq!(split("a && b || ü; d;"), list(&[(None, "a"), (And, "b"), (Or, "ü"), (Semicolon, "d")]));
-        assert_eq!(split("x '&& ;' \"||\" \\; $(a; b || c) `d; e` | f & g"), []);
+        assert_eq!(split("x '&& ;' \"||\" \\; $(a; b || c) `d; e` | f \\& g"), []);
         assert_eq!(split("x=$(a; (b); c); d"), list(&[(None, "x=$(a; (b); c)"), (Semicolon, "d")]));
         assert_eq!(split("echo $(a; b"), list(&[(None, "echo $(a"), (Semicolon, "b")]));
         assert_eq!(split_pipe_segments("a '|' \"$(b | c)\" | d \\| e|"), ["a '|' \"$(b | c)\" ", " d \\| e", ""]);

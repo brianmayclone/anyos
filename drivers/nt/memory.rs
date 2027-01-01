@@ -6,7 +6,7 @@ use crate::memory::{
     physical, physmap, virtual_mem, FRAME_SIZE,
 };
 use crate::sync::spinlock::Spinlock;
-use alloc::string::String;
+use alloc::{boxed::Box, collections::VecDeque, string::String};
 use core::{
     alloc::Layout,
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
@@ -19,12 +19,41 @@ const END: u64 = BASE + (1 << 30);
 const SHARED: u64 = 0xffff_f780_0000_0000;
 static NEXT: Spinlock<u64> = Spinlock::new(BASE + 0x1000);
 
+/// Registers or memory of a card, more than the window of the kernel for them
+/// holds. Every address space has it.
+pub(super) struct Registers {
+    pub(super) base: u64,
+    bytes: u64,
+}
+impl Registers {
+    /// Both values in whole pages. `combine`: writes may arrive together and in
+    /// another order, for pictures and other memory of a card, never for registers.
+    pub(super) fn new(physical: u64, bytes: usize, combine: bool) -> Option<Self> {
+        let bytes = bytes as u64;
+        // Never memory of the system
+        if !crate::arch::x86::pad_host::device_range(physical, physical.checked_add(bytes)?) {
+            return None;
+        }
+        // Present and writable, then PWT, which `pat::init` has made write
+        // combining, or PCD for no cache
+        let flags = if combine { 0x0b } else { 0x13 };
+        let base = physmap::map_device(physical, bytes, flags | virtual_mem::page_nx_flag())?;
+        Some(Self { base, bytes })
+    }
+}
+impl Drop for Registers {
+    fn drop(&mut self) {
+        physmap::unmap_device(self.base, self.bytes);
+    }
+}
+
 pub(super) fn in_image(address: u64) -> bool {
     (BASE..END).contains(&address)
 }
 
 fn map(at: u64, flags: u64) -> Option<*mut u8> {
-    let frame = physical::alloc_frame()?;
+    // Not from the small area for old devices: one image can take 100 MiB.
+    let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
     let Some(p) = physmap::phys_to_virt(frame) else {
         physical::free_frame(frame);
         return None;
@@ -57,11 +86,11 @@ pub(super) fn prepare() -> bool {
     EPOCH.store((unix + 11_644_473_600) * 10_000_000 - now, Ordering::Relaxed);
     unsafe { shared.add(0x04).cast::<u32>().write(0x0fa0_0000) };
     CLOCKS.store(shared, Ordering::Relaxed);
-    // A readable page stands for the thread object.
+    // A readable page stands for threads that have no object of their own.
     if map(BASE, nx).is_none() {
         return false;
     }
-    crate::arch::x86::syscall_msr::set_nt_thread(BASE);
+    crate::arch::x86::syscall_msr::set_usual_nt_thread(BASE);
     true
 }
 
@@ -77,6 +106,40 @@ pub(super) fn leave_low_memory() -> bool {
         *view
     };
     view.map(crate::task::scheduler::set_kernel_thread_page_table).is_some()
+}
+/// Give this thread an object of its own.
+pub(super) fn be_somebody() {
+    let free = {
+        let mut free = OBJECTS.lock();
+        if free.len() > RESTS { free.pop_front() } else { None }
+    };
+    let object = free.unwrap_or_else(|| Box::leak(Box::new(Object([0; OBJECT / 8]))) as *mut Object as u64);
+    let words = object as *mut u64;
+    unsafe {
+        // The former thread may have left something in it.
+        words.write_bytes(0, OBJECT / 8);
+        words.add(OBJECT / 8 - 1).write(OURS);
+    }
+    be(object);
+}
+/// Bytes of a thread object. Drivers know it only by its address, which has to be
+/// another one for each thread: it tells who holds a lock of the driver.
+pub(super) const OBJECT: usize = 0x1000;
+#[repr(align(4096))]
+struct Object([u64; OBJECT / 8]);
+/// At the end of those that go from one thread to a later one. The object of a
+/// thread that a driver started stays, as the driver may still wait for it.
+const OURS: u64 = 0x5441_4552_4854_5941;
+static OBJECTS: Spinlock<VecDeque<u64>> = Spinlock::new(VecDeque::new());
+/// So many ended threads come first before a later one has the same object.
+const RESTS: usize = 32;
+/// This thread has another object from now on. With zero it runs no code of a driver
+/// any more.
+pub(super) fn be(object: u64) {
+    let former = crate::task::scheduler::set_driver_thread(object);
+    if former != 0 && unsafe { ((former as usize + OBJECT - 8) as *const u64).read() } == OURS {
+        OBJECTS.lock().push_back(former);
+    }
 }
 
 pub(super) fn reserve(bytes: usize) -> Option<u64> {
@@ -107,7 +170,17 @@ pub(super) fn install(image: &Image, base: u64) -> Result<(), String> {
             None => nx,
             Some(s) => (if s.execute { 0 } else { nx }) | (u64::from(s.write) << 1),
         };
-        let target = map(base + at as u64, flags).ok_or("no memory for the driver image")?;
+        let Some(target) = map(base + at as u64, flags) else {
+            for page in 0..i {
+                let page = VirtAddr::new(base + (page * FRAME_SIZE) as u64);
+                let frame = virtual_mem::virt_to_phys(page);
+                virtual_mem::unmap_page(page);
+                if let Some(frame) = frame {
+                    physical::free_frame(PhysAddr::new(frame));
+                }
+            }
+            return Err("no memory for the driver image".into());
+        };
         unsafe { target.copy_from_nonoverlapping(page.as_ptr(), FRAME_SIZE) };
     }
     Ok(())
@@ -139,9 +212,17 @@ pub(super) fn system_time() -> u64 {
     EPOCH.load(Ordering::Relaxed) + crate::arch::x86::pit::elapsed_100ns()
 }
 
-/// Kernel memory with a size in front, aligned to 16 bytes and cleared.
+const PAGE: usize = 4096;
+/// Bytes in front of a block, for its size and alignment
+fn front(align: usize) -> usize {
+    if align == PAGE { PAGE } else { 16 }
+}
+/// Cleared kernel memory. As drivers may expect, a block of a page or more
+/// starts at a page, and a smaller one lies within one page.
 pub(super) fn allocate(bytes: usize) -> *mut u8 {
-    let layout = bytes.checked_add(16).and_then(|n| Layout::from_size_align(n, 16).ok());
+    let small = bytes.checked_add(16).filter(|n| *n < PAGE);
+    let align = small.map_or(PAGE, usize::next_power_of_two).max(16);
+    let layout = bytes.checked_add(front(align)).and_then(|n| Layout::from_size_align(n, align).ok());
     let Some(layout) = layout.filter(|l| l.size() <= 192 << 20) else {
         crate::serial_println!("NT driver: refused {} bytes of memory", bytes);
         return core::ptr::null_mut();
@@ -152,21 +233,24 @@ pub(super) fn allocate(bytes: usize) -> *mut u8 {
             crate::serial_println!("NT driver: no memory for {} bytes", bytes);
             return p;
         }
-        p.cast::<usize>().write(layout.size());
-        p.add(16)
+        let block = p.add(front(align));
+        block.sub(16).cast::<[usize; 2]>().write([layout.size(), align]);
+        block
     }
 }
 pub(super) unsafe fn free(p: *mut u8) {
     if !p.is_null() {
-        let base = p.sub(16);
-        let size = base.cast::<usize>().read();
-        alloc::alloc::dealloc(base, Layout::from_size_align_unchecked(size, 16));
+        let [size, align] = p.sub(16).cast::<[usize; 2]>().read();
+        let base = p.sub(front(align));
+        alloc::alloc::dealloc(base, Layout::from_size_align_unchecked(size, align));
     }
 }
 
 pub(super) fn physical(address: u64) -> Option<u64> {
+    // The kernel heap and driver images lie above the direct map, so its real
+    // end counts.
     let offset = address.wrapping_sub(physmap::PHYSMAP_BASE);
-    if offset < 1 << 46 {
+    if offset < physmap::limit() {
         return Some(offset);
     }
     virtual_mem::virt_to_phys(VirtAddr::new(address))
@@ -204,4 +288,47 @@ impl Drop for Run {
             physical::free_frame(PhysAddr::new(base + (i * FRAME_SIZE) as u64));
         }
     }
+}
+
+/// Devices get the addresses that the page tables hold, for every size.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_blocks(ctx: &mut crate::kunit::TestContext) {
+    for bytes in [1, 100, 2040, 2049, 4080, 4095, 4096, 4097, 70_000] {
+        let block = allocate(bytes);
+        ctx.expect_true(!block.is_null(), "block");
+        if block.is_null() {
+            continue;
+        }
+        let start = block as usize;
+        let fits = if bytes < PAGE { start % PAGE + bytes <= PAGE } else { start % PAGE == 0 };
+        ctx.expect_true(fits, "within one page or at the start of one");
+        for at in [0, bytes - 1] {
+            let address = (start + at) as u64;
+            let table = virtual_mem::virt_to_phys(VirtAddr::new(address));
+            ctx.expect_true(table.is_some() && physical(address) == table, "address for devices");
+            unsafe { block.add(at).write(0xa5) };
+            let direct = physical(address).and_then(|p| physmap::phys_to_virt(PhysAddr::new(p)));
+            let seen = direct.is_some_and(|p| unsafe { p.read_volatile() } == 0xa5);
+            ctx.expect_true(seen, "same byte through the direct map");
+        }
+        unsafe { free(block) };
+    }
+    if let Some(run) = Run::new(8192) {
+        let table = virtual_mem::virt_to_phys(VirtAddr::new(run.ptr as u64));
+        ctx.expect_true(table == Some(run.physical()), "memory in the direct map");
+    }
+}
+
+/// Code at a place of its own among the images of drivers
+#[cfg(feature = "kunit")]
+pub(super) fn test_code(code: &[u8]) -> Option<u64> {
+    let at = {
+        let mut next = NEXT.lock();
+        let at = (*next + 0xfff) & !0xfff;
+        *next = at + 0x1000;
+        at
+    };
+    let page = map(at, 1)?;
+    unsafe { page.copy_from_nonoverlapping(code.as_ptr(), code.len()) };
+    Some(at)
 }

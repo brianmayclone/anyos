@@ -523,8 +523,10 @@ static int measure_sheet(Sheet *s) {
     for (u32 i = 0; i < s->count; ++i) {
         Template *t = page_template(s->page[i]);
         if (!t) return 0;
-        int unit = font_unit(t->font);
-        int pw = dialog_pixel(t->frame.w, unit), ph = dialog_pixel(t->frame.h, unit);
+        int ux, uy;
+        uintptr_t font = dialog_units(t, 0, &ux, &uy);
+        if (font) DeleteObject(font);
+        int pw = dialog_pixel(t->frame.w, ux), ph = dialog_pixel(t->frame.h, uy);
         int *bw = with_header(s, s->page[i]) ? &iw : &w, *bh = with_header(s, s->page[i]) ? &ih : &h;
         if (pw > *bw) *bw = pw;
         if (ph > *bh) *bh = ph;
@@ -614,7 +616,7 @@ static int sheet_controls(Sheet *s, int width, int height) {
 
 static uintptr_t open_sheet(Sheet *s) {
     int width, height, client[4], outer[4];
-    s->unit = font_unit(8);
+    s->unit = (16 * dialog_dpi(0) + 48) / 96;
     s->tabs = !s->wizard;
     if (s->modern && (s->info.flags & SHEET_HEADER)) s->header = dialog_pixel(36, s->unit);
     if (!measure_sheet(s)) return 0;
@@ -643,7 +645,7 @@ static uintptr_t open_sheet(Sheet *s) {
     s->hwnd = h;
     enter();
     Window64 *b = binding(h);
-    if (b) b->dialog_unit = s->unit, b->modal_state = !(s->info.flags & SHEET_MODELESS);
+    if (b) b->dialog_unit = b->dialog_unit_y = s->unit, b->modal_state = !(s->info.flags & SHEET_MODELESS);
     leave();
     if (s->header) {
         struct { int height, rest[3], weight; u8 kind[8]; u16 face[32]; } font = {0};

@@ -196,6 +196,10 @@ impl Gallery {
     pub fn index(&self) -> usize {
         self.current
     }
+    // Reserve fixed thumbnail slots even when a download fails or is pending.
+    pub fn slots(&self) -> usize {
+        self.urls.len()
+    }
     pub fn count(&self) -> usize {
         self.photos.len()
     }

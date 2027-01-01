@@ -32,9 +32,17 @@ static double now(void) {
   return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
+/* The console of the small test image must not end. With an argument, the
+ * program runs in a terminal and ends. */
+static int in_terminal;
+static void finish(int code) {
+  if (in_terminal) exit(code);
+  for (;;) _syscall(SLEEP, 1000, 0, 0, 0, 0);
+}
+
 static void fail(const char *what, long code) {
   printf("PROBE FAIL %s (%ld)\n", what, code);
-  for (;;) _syscall(SLEEP, 1000, 0, 0, 0, 0);
+  finish(1);
 }
 
 /* ---- A word in memory ---- */
@@ -118,7 +126,8 @@ static void *find(const char *path, const char *name) {
 }
 
 int probe(int argc, char **argv);
-int main(void) {
+int main(int argc, char **argv) {
+  in_terminal = argc > 1;
   _syscall(283, 1, 0, 0, 0, 0); /* what programs print goes to the serial port */
   threads();
   words();
@@ -127,7 +136,5 @@ int main(void) {
   if (!get) fail("/Libraries/libvulkan.so does not open", 0);
   printf("PROBE library open after %.0f ms\n", now() - from);
   char *arguments[] = {"probe", "200", "50", "200", 0};
-  probe(4, arguments);
-  /* The console of the test image must not end. */
-  for (;;) _syscall(SLEEP, 1000, 0, 0, 0, 0);
+  finish(probe(4, arguments));
 }

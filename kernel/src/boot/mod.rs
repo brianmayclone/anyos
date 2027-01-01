@@ -51,6 +51,9 @@ pub static PROBE_PS2: AtomicBool = AtomicBool::new(false);
 #[cfg(target_arch = "x86_64")]
 pub static NO_PS2: AtomicBool = AtomicBool::new(false);
 
+/// `gpu=off` or `nomaker`: no driver of a graphics card's maker in this start
+pub static NO_DISPLAY_DRIVERS: AtomicBool = AtomicBool::new(false);
+
 /// Suppress all HID-over-I2C hardware access for this boot.
 #[cfg(target_arch = "x86_64")]
 pub static NO_I2C_PAD: AtomicBool = AtomicBool::new(false);

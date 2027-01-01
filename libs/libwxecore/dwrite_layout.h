@@ -587,7 +587,7 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
     Point origin = {side / 2 - size / 2, side / 2 + size / 4};
     if (native) {
         origin.x = ((int)side - (int)r.measured) / 2;
-        origin.y = r.extent * 4 / 5;
+        origin.y = glyph_pixels(1984, size); // Inter baseline as drawn by libfont
     } else if (!glyph_outline_mask(file, id, size, side, origin, mask)) goto done;
     unsigned x0 = side, y0 = side, x1 = 0, y1 = 0;
     for (unsigned y = 0; y < side; ++y)

@@ -3,7 +3,7 @@
 Needs python3-xlib. clipboard_probe.py MODE [TEXT]
   copy    answers properly            parts   sends 200 KB of HTML in parts
   silent  never answers               dies    ends after the first part
-  long    offers 100 KB of text, more than anyOS takes
+  long    offers 100 KB of text across the former 64 KiB limit
   empty   offers a text without a single letter
   secret  marks its text as a password
   spy     asks for the clipboard each 200 ms and prints what changes"""

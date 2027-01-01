@@ -20,6 +20,19 @@ state through the scheduler fork snapshot.
 Normal anyOS `spawn` is unchanged. The Linux path is explicit so native apps do
 not accidentally enter Linux syscall semantics.
 
+## Unix98 terminal permissions
+
+A live Linux slave such as `/dev/pts/7` has its own owner, group and mode.
+Path-based `chown` and `chmod` update that terminal. They leave the mount
+defaults and other terminals alone. The i386 path includes `chown32`.
+If the group changes while an open is checking group membership, the caller
+can retry after `EAGAIN`. Closing the master removes the slave name.
+
+The [attribute probe](../../tests/compat/linux_pts_attrs.c) checks the
+owner and permissions through a name and a descriptor. It runs once as
+an ordinary user and once as root. Descriptor-based attribute changes
+and native Terminal windows are outside this test.
+
 ## Fork and shared memory on x86-64
 
 Fork normally shares private user frames until the first write. A child

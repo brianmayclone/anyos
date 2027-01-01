@@ -16,7 +16,7 @@ for file in \
     libs/libwindrivers/src/catalog.rs apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
     system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs \
     kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs libs/libuserdirs/src/lib.rs \
-    libs/libdevices/src/{model,names}.rs kernel/src/drivers/pci_served.rs kernel/src/arch/x86/acpi_pm/consumption.rs libs/libzip_client/src/names.rs libs/libpixel/src/lib.rs; do
+    libs/libdevices/src/{model,names}.rs kernel/src/drivers/{pci_served,pci_size}.rs kernel/src/arch/x86/acpi_pm/consumption.rs libs/libzip_client/src/names.rs libs/libpixel/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
     # Go on after a failure, so that one run names them all.
     if ! ANYOS_VERSION="$version" rustc --edition 2021 -Awarnings --test -O "$file" -o "$binary" || ! "$binary"; then
@@ -40,6 +40,30 @@ rustc --edition 2021 -Awarnings --test tests/storage/update_esp.rs -o build/ci-t
 build/ci-tests/update_esp
 rustc --edition 2021 -Awarnings --test tests/drivers/device_names.rs -o build/ci-tests/device_names
 build/ci-tests/device_names
+rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_memory.rs -o build/ci-tests/wddm_memory
+build/ci-tests/wddm_memory
+rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_paging.rs -o build/ci-tests/wddm_paging
+build/ci-tests/wddm_paging
+rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_schedule.rs -o build/ci-tests/wddm_schedule
+build/ci-tests/wddm_schedule
+for name in wddm vidpn rtl; do
+    rustc --edition 2021 -Awarnings --test -O "tests/drivers/nt/$name.rs" -o "build/ci-tests/nt_$name"
+    "build/ci-tests/nt_$name"
+done
+rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_full.rs -o build/ci-tests/wddm_full
+build/ci-tests/wddm_full
+rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_work.rs -o build/ci-tests/wddm_work
+build/ci-tests/wddm_work
+rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_user.rs -o build/ci-tests/wddm_user
+build/ci-tests/wddm_user
+rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_render.rs -o build/ci-tests/wddm_render
+build/ci-tests/wddm_render
+clang -fshort-wchar -fdeclspec -fms-extensions -Wall -Wextra -Werror -Wno-ignored-attributes \
+    tests/compat/display_registry.c -o build/ci-tests/display_registry
+build/ci-tests/display_registry
+cc -O2 -fno-strict-aliasing -w -c tests/drivers/nt/gpusim.c -o build/ci-tests/gpusim.o
+rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on -C link-arg=build/ci-tests/gpusim.o tests/drivers/nt/wddm_driver.rs -o build/ci-tests/wddm_driver
+build/ci-tests/wddm_driver
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
 TOUCHPAD_AML=build/ci-tests/touchpad.aml build/ci-tests/i2c_hid
 rustc --edition 2021 --test -O tests/drivers/i2c_sleep.rs -o build/ci-tests/i2c_sleep
@@ -84,6 +108,8 @@ cc -O2 -Wall -Wextra -fshort-wchar tests/compat/msi_shared_value_host.c -o build
 build/ci-tests/msi_shared_value
 cc -O2 -Wall -Wextra tests/compat/pending_moves_host.c -o build/ci-tests/pending_moves
 build/ci-tests/pending_moves
+cc -O2 -Wall -Wextra -Wno-sign-compare -Wno-unused-function -fshort-wchar tests/compat/device_interfaces_host.c -o build/ci-tests/device_interfaces
+build/ci-tests/device_interfaces
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
 if command -v pkg-config >/dev/null && pkg-config --exists xcb; then
@@ -93,16 +119,26 @@ cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_
 build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
 python3 tests/compat/test_serial_exit.py
+python3 tests/compat/test_command_spawn.py
+python3 tests/compat/test_command_history.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libaxe -p libuserdirs -p libusermove --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm -p libwebwire --features libmachine/host,libwasm/host
 cargo test --locked --target x86_64-unknown-linux-gnu --manifest-path libs/libphysics/Cargo.toml --target-dir build/ci-tests/libphysics --features host --lib
+cargo test --locked --target x86_64-unknown-linux-gnu -p libdocument -p librtf -p librtfdoc -p libhtmldoc --release
 cargo test --locked --target x86_64-unknown-linux-gnu -p libterminal --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libshellcommon --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p anyos_std --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libwxeui --lib
+cargo test --locked --target x86_64-unknown-linux-gnu -p libpdf -p libpdfedit --features libpdf/host,libpdfedit/host
+cargo test --locked --target x86_64-unknown-linux-gnu -p libpages --no-default-features --features host
+cargo test --locked --target x86_64-unknown-linux-gnu -p libpdfpages --features host
+cargo test --locked --target x86_64-unknown-linux-gnu -p libsyslog --lib
+cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libdocx -p libodt -p libmsdoc -p libiwork
+cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libcsv -p libxlsx -p libods -p libxls
+cargo test --locked --target x86_64-unknown-linux-gnu -p libsheet -p libnumfmt -p libchart -p libsheetview
 tests/studio.sh
 python3 tests/anycode_git_sign_in.py
 python3 -B tests/anycode_app_sources.py

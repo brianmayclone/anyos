@@ -239,9 +239,12 @@ fn summary(q: &Queue, offered: usize) -> (String, String) {
     }
     if q.busy() {
         let title = match q.progress {
-            Some(n) => format!("{}  ·  {}%", t("Installing updates…"), n),
+            Some(n) => format!("{}  ·  {} %", t("Installing updates…"), n),
             None => t("Installing updates…").into(),
         };
+        if q.items.iter().any(new_devices::tests_picture) {
+            return line(t("Testing the graphics driver"), t("If the screen stays dark, turn the computer off and on again.").into());
+        }
         return (title, t("Keep your computer turned on.").into());
     }
     if offered > 0 {
@@ -263,6 +266,20 @@ fn summary(q: &Queue, offered: usize) -> (String, String) {
 /// PCI has no class for the radios that sit on USB.
 fn kind(class: [u8; 3]) -> model::Class {
     if class[0] == 0xe0 { model::usb(class) } else { model::pci(class) }
+}
+/// What a single device is. The names of the classes stand for all of a kind.
+fn one(class: model::Class) -> &'static str {
+    use model::Class::*;
+    t(match class {
+        Graphics => "Graphics card",
+        Network => "Network adapter",
+        Bluetooth => "Bluetooth adapter",
+        Audio => "Audio device",
+        Camera => "Camera",
+        Printer => "Printer",
+        Input => "Input device",
+        _ => return i18n::either(class.label(false), class.label(true)),
+    })
 }
 /// Icon, name and details of an item. The texts come last because they fill
 /// what the caller leaves.
@@ -287,8 +304,7 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
             format!("{}: {}  ·  {}", t("Files to update"), plan.files, bytes(plan.download)),
         ),
         Kind::Driver(d) => {
-            let class = kind(d.class);
-            let class = i18n::either(class.label(false), class.label(true));
+            let class = one(kind(d.class));
             let details = match (&d.old, &d.new) {
                 _ if simple => item.name.as_ref().map_or(String::new(), |_| class.into()),
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
@@ -334,6 +350,7 @@ fn state_label(state: State) -> ui::Label {
         State::Searching => ("Downloading…", Mark::None),
         State::Installing => ("Installing…", Mark::None),
         State::Done => ("Installed", Mark::Success),
+        State::Stored => ("Stored, not in use", Mark::None),
         State::Restart => ("Restart required", Mark::Warning),
         State::Nothing => ("No suitable driver", Mark::None),
         State::Stopped => ("Not started", Mark::None),

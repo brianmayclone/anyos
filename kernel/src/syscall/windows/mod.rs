@@ -38,6 +38,7 @@ pub(crate) use crt::native_to_dos_path;
 mod files;
 pub(crate) mod places;
 #[cfg(target_arch = "x86_64")]
+pub(crate) mod driver_setup;
 pub(crate) mod elevate;
 mod tools;
 mod event;
@@ -87,6 +88,7 @@ mod object_path;
 mod object_security;
 mod activation;
 mod rpc;
+mod mailslot;
 mod named_pipe;
 mod pipe_files;
 mod pipe_handles;
@@ -98,10 +100,17 @@ mod services;
 pub(crate) mod service_request;
 pub(crate) mod sharing;
 mod small_heap;
+#[cfg(target_arch = "x86_64")]
+mod display_driver;
+#[cfg(target_arch = "x86_64")]
+mod graphics_worker;
+mod process_identity;
+pub(crate) use process_identity::{bind_process_identity, is_or_was_started_by};
 mod region_info;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod system_region;
 mod ui;
+pub(crate) use ui::forget_clipboard;
 
 /// The answer to a request against `restrict::RULE_FIXED_CODE`
 const STATUS_DYNAMIC_CODE_BLOCKED: u32 = 0xc000_0604;
@@ -317,6 +326,8 @@ struct WxeProcessState {
     throttling: [u32; 2],
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
+    /// First thread of the Windows program that has started this one
+    creator: Option<u32>,
     session: u32,
     /// Without a desktop, see `background`
     background: bool,
@@ -370,17 +381,6 @@ struct WxeProcessState {
 
 static WXE_PROCESSES: Spinlock<Vec<WxeProcessState>> = Spinlock::new(Vec::new());
 
-pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool, boost: i8) {
-    if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
-        process.boost = boost;
-        process.ui.input_idle |= console;
-        process.identity = Some((pid, uid));
-        process.handles.status.uid.store(u32::from(uid), core::sync::atomic::Ordering::Relaxed);
-        process.handles.status.wow64
-            .store(process.pe32_imports.is_some(), core::sync::atomic::Ordering::Relaxed);
-    }
-}
-
 pub fn register_process(init: WxeProcessInit) {
     let mut modules = Vec::new();
     for module in init.modules.into_iter().take(MAX_WXE_MODULES_PER_PROCESS) {
@@ -419,6 +419,7 @@ pub fn register_process(init: WxeProcessInit) {
         throttling: [0; 2],
         pe32_imports: init.pe32_imports,
         identity: None,
+        creator: None,
         session: init.place.session,
         background: init.place.background,
         rules: 0,
@@ -572,6 +573,7 @@ fn detach_process(pd: u64) -> Remains {
     #[cfg(target_arch = "x86_64")]
     {
         services::cleanup(pd);
+        display_driver::cleanup(pd);
         console::cleanup(pd);
         console_events::cleanup(pd);
         pseudo_console::cleanup(pd);
@@ -730,7 +732,11 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         overlapped::RESULT => return overlapped::result(a1, a2, a3, a4 as u32 != 0),
         0x030d => {
             let result = if super::syscall_capability_allowed(super::SYS_PIPE2) {
-                named_pipe::command(a1, a2, a3, a4)
+                match a1 {
+                    21..=23 => mailslot::command(a1, a2, a3, a4),
+                    15 if mailslot::lookup(a2).is_some() => Ok(1), // Synchronous ReadFile / WriteFile
+                    _ => named_pipe::command(a1, a2, a3, a4),
+                }
             } else {
                 Err(5)
             };
@@ -752,7 +758,11 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         0x030b => return if crate::fs::vfs::stat(WXE_DRIVE_C_ROOT).is_ok() { 1 << 2 } else { 0 },
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
-        0x0320 => return if a2 == 1 { open_file::open(a1) } else { net::open_page(a1) },
+        0x0320 => return match a2 {
+            1 => open_file::open(a1),
+            2 => driver_setup::install(a1),
+            _ => net::open_page(a1),
+        },
         small_heap::NEXT => return small_heap::next(a1),
         object_security::SERVICE => return object_security::command(a1, a2, a3, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
@@ -1285,7 +1295,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
-        0x0290 if named_pipe::lookup(a1).is_some() => return 3,
+        0x0290 if named_pipe::lookup(a1).is_some() || mailslot::lookup(a1).is_some() => return 3,
         0x0290 => {
             // FILE_TYPE_UNKNOWN stands for both, the error tells them apart.
             let kind = files::file_type(a1);
@@ -1398,6 +1408,10 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_KEYS => return console::keys(a1 as u32 != 0),
         #[cfg(target_arch = "x86_64")]
         0x0342 => return pseudo_console::dispatch(a1 as u32, a2, a3, a4 as u32),
+        #[cfg(target_arch = "x86_64")]
+        0x0343 => return display_driver::call(a1 as u32, a2) as u64,
+        #[cfg(target_arch = "x86_64")]
+        graphics_worker::CALL => return graphics_worker::call(a1 as u32, a2, a3, a4),
         WXE_PRIV_CONSOLE_PROCESSES => return console::processes(a1, a2 as u32),
         WXE_PRIV_CONSOLE_EVENTS => return console_events::dispatch(a1 as u32, a2 as u32, a3 as u32),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
@@ -2375,7 +2389,8 @@ fn package_or_local(pd: u64, app: &str, name: &str) -> String {
 #[cfg(target_arch = "x86_64")]
 fn beside_program(app: &str, name: &str, system: &str) -> Option<String> {
     let local = alloc::format!("{app}/{name}");
-    (!app.is_empty() && crate::fs::vfs::stat(&local).is_ok() && crate::task::loader::foreign_library(system))
+    (!app.is_empty() && crate::fs::vfs::stat(&local).is_ok()
+        && (crate::task::loader::brought_along(name) || crate::task::loader::foreign_library(system)))
         .then_some(local)
 }
 
@@ -2657,6 +2672,13 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     // FILE_FLAG_DELETE_ON_CLOSE asks for DELETE access by itself.
     let temporary = stack_arg(regs, 6).unwrap_or(0) & 0x0400_0000 != 0;
     let desired_access = if temporary { desired_access | DELETE_ACCESS } else { desired_access };
+    if mailslot::local(&name) {
+        let flags = stack_arg(regs, 6).unwrap_or(0) as u32;
+        return mailslot::client(&name, desired_access as u32, creation, flags).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            INVALID_HANDLE_VALUE
+        });
+    }
     if named_pipe::local(&name) {
         let opened = pipe_files::open(&name, creation).unwrap_or_else(|| {
             named_pipe::client(&name, desired_access as u32, creation, stack_arg(regs, 6).unwrap_or(0) as u32)

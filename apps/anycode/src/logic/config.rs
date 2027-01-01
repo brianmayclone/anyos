@@ -539,7 +539,7 @@ impl Config {
 /// The folder of the app. A start as an app begins there. A start in a terminal
 /// begins anywhere, but names the program.
 fn bundle_dir() -> String {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 512];
     let len = anyos_std::fs::getcwd(&mut buf) as usize;
     let begun = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
     if begun.trim_end_matches('/').ends_with(".app") {

@@ -28,6 +28,7 @@ pub struct Page {
 struct Panels {
     page: ui::View,
     pictures: ui::View,
+    photos: sections::Photos,
     description: ui::View,
     license: ui::View,
     layout: Layout,
@@ -37,9 +38,8 @@ struct Panels {
 }
 
 impl Panels {
-    fn update(&self, state: &AppState) {
-        self.pictures.clear();
-        let photos = sections::picture(state, &self.pictures, &self.layout, 0);
+    fn update(&mut self, gallery: &Gallery) {
+        let photos = self.photos.append(gallery, &self.pictures, &self.layout);
         let width = self.layout.x as u32 + self.layout.left;
         self.pictures.set_size(width, photos as u32);
         self.pictures.set_visible(photos > 0);
@@ -53,9 +53,9 @@ impl Panels {
 }
 
 impl Page {
-    pub fn update_photos(&self, state: &AppState) {
-        if let Some(panels) = &self.panels {
-            panels.update(state);
+    pub fn update_photos(&mut self) {
+        if let Some(panels) = &mut self.panels {
+            panels.update(&self.gallery);
         }
     }
 
@@ -148,13 +148,14 @@ fn heading(view: &ui::View, s: &str, x: i32, y: i32, w: u32) {
 }
 
 pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
-    let pkg = &state.packages[index];
-    let key = pkg.key();
+    let key = state.packages[index].key();
     if state.edition_page.key.as_ref() != Some(&key) {
+        state.packages[index].refresh_shortcut_version();
         state.edition_page.key = Some(key);
         state.edition_page.offset = 0;
         state.edition_page.more = false;
     }
+    let pkg = &state.packages[index];
     let ready = lxe::ready(&liblxecore::config::LxeConfig::load());
     let m = edition(pkg, ready);
     state.edition_page.gallery.select(&m.screenshots);
@@ -288,7 +289,7 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
         y += 21;
     }
     let info = if l.split { &page } else { &view };
-    right = sections::info(info, &l, pkg, &m, if l.split { right } else { y });
+    right = sections::info(state, info, &l, pkg, &m, if l.split { right } else { y });
     right = actions::secondary(state, info, index, l.right_x, right, ready);
     if !l.split {
         y = right;
@@ -300,10 +301,11 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
     license.set_size(width, license_height as u32);
     license.set_visible(license_height > 0);
     page.add(&license);
-    let panels = Panels {
+    let mut panels = Panels {
+        photos: sections::Photos::default(),
         page, pictures, description: view, license, layout: l, top, right_bottom: right, height,
     };
-    panels.update(state);
+    panels.update(&state.edition_page.gallery);
     let full = panels.page.get_size().1;
     scroll.set_scroll_offsets(0, state.edition_page.offset.min((full - height) as i32));
     state.edition_page.panels = Some(panels);

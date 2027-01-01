@@ -1,7 +1,8 @@
 //! Tell the user when the system sets up a device with a driver package. Each
 //! package is announced once per device, not on every start.
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::{fs, sys};
+use anyos_std::{fs, i18n::either as t, sys};
+use libdevices::cards;
 
 /// Announced devices and packages, one per line
 const KNOWN: &str = "/System/Drivers/nt.known";
@@ -17,10 +18,25 @@ pub struct Monitor {
     known: Vec<String>,
     /// Devices whose installation was announced but did not finish yet
     begun: Vec<String>,
+    /// Graphics cards that went back to the driver of anyOS
+    returned: Vec<String>,
+}
+/// Start of the state that the kernel reports for them
+const RETURNED: &str = "stopped, the former driver shows the desktop";
+fn gave_up() -> (&'static str, String) {
+    let text = t(
+        "anyOS uses the previous display and does not try this version again.",
+        "anyOS nutzt die bisherige Anzeige und versucht diese Fassung nicht noch einmal.",
+    );
+    (t("Graphics driver does not work", "Grafiktreiber funktioniert nicht"), text.into())
+}
+/// Picture of the device that a message is about
+pub fn picture(title: &str) -> &'static str {
+    if title == gave_up().0 { "graphics" } else { "other" }
 }
 impl Monitor {
     pub fn new(known: &str) -> Self {
-        Self { known: known.lines().map(String::from).collect(), begun: Vec::new() }
+        Self { known: known.lines().map(String::from).collect(), ..Self::default() }
     }
     pub fn merge(&mut self, known: &str) {
         for line in known.lines() {
@@ -30,9 +46,21 @@ impl Monitor {
         }
     }
     /// Next message as title and text. The caller asks until there is none.
-    pub fn next(&mut self, entries: &[Entry], german: bool) -> Option<(&'static str, String)> {
-        let t = |en, de| if german { de } else { en };
+    pub fn next(&mut self, entries: &[Entry]) -> Option<(&'static str, String)> {
         for e in entries {
+            // Also long after the installation, and each time it happens.
+            let seen = self.returned.iter().position(|k| *k == e.key);
+            if e.status.starts_with(RETURNED) {
+                if seen.is_some() {
+                    continue;
+                }
+                self.returned.push(e.key.clone());
+                self.begun.retain(|k| *k != e.key);
+                return Some(gave_up());
+            }
+            if let Some(i) = seen {
+                self.returned.swap_remove(i);
+            }
             let known = self.known.contains(&e.key);
             let begun = self.begun.iter().position(|k| *k == e.key);
             let title = match (e.status.as_str(), begun) {
@@ -66,13 +94,20 @@ impl Monitor {
 pub struct Watch {
     monitor: Monitor,
     revision: u32,
+    /// Whether an earlier start has been asked about
+    looked: bool,
 }
 impl Watch {
     pub fn new() -> Self {
         let known = fs::read_to_string(KNOWN).unwrap_or_default();
-        Self { monitor: Monitor::new(&known), revision: 0 }
+        Self { monitor: Monitor::new(&known), revision: 0, looked: false }
     }
-    pub fn poll(&mut self, german: bool) -> Vec<(&'static str, String)> {
+    pub fn poll(&mut self) -> Vec<(&'static str, String)> {
+        // The computer stopped while it tried the driver of a graphics card.
+        if !core::mem::replace(&mut self.looked, true) && !cards::unreported().is_empty() {
+            cards::mark_reported();
+            return alloc::vec![gave_up()];
+        }
         let revision = sys::windows_driver_revision();
         if revision == self.revision {
             return Vec::new();
@@ -92,7 +127,7 @@ impl Watch {
             })
             .collect();
         let messages: Vec<_> =
-            core::iter::from_fn(|| self.monitor.next(&entries, german)).collect();
+            core::iter::from_fn(|| self.monitor.next(&entries)).collect();
         if !messages.is_empty() {
             let _ = fs::write_bytes(KNOWN, self.monitor.text().as_bytes());
         }
@@ -109,26 +144,36 @@ mod tests {
     #[test]
     fn announces_a_package_once() {
         let mut m = Monitor::new("");
-        assert_eq!(m.next(&entry("starting"), false).unwrap().0, "Installing driver…");
-        assert_eq!(m.next(&entry("starting"), false), None);
-        assert_eq!(m.next(&entry("running"), true), Some(("Treiber installiert", "Card".into())));
-        assert_eq!(m.next(&entry("running"), false), None);
+        assert_eq!(m.next(&entry("starting")).unwrap().0, "Installing driver…");
+        assert_eq!(m.next(&entry("starting")), None);
+        assert_eq!(m.next(&entry("running")), Some(("Driver installed", "Card".into())));
+        assert_eq!(m.next(&entry("running")), None);
         let mut later = Monitor::new(&m.text());
-        assert_eq!(later.next(&entry("starting"), false), None);
-        assert_eq!(later.next(&entry("running"), false), None);
+        assert_eq!(later.next(&entry("starting")), None);
+        assert_eq!(later.next(&entry("running")), None);
     }
     #[test]
     fn leaves_out_what_system_update_shows() {
         let mut m = Monitor::new("");
         m.merge("1:2 Card\n");
         m.merge("1:2 Card\n");
-        assert_eq!(m.next(&entry("running"), false), None);
+        assert_eq!(m.next(&entry("running")), None);
         assert_eq!(m.text(), "1:2 Card\n");
+    }
+    #[test]
+    fn tells_that_the_former_display_is_back() {
+        let mut m = Monitor::new("1:2 Card\n");
+        let back = "stopped, the former driver shows the desktop: no picture in time";
+        assert_eq!(m.next(&entry("running")), None);
+        assert_eq!(m.next(&entry(back)).unwrap().1, "anyOS uses the previous display and does not try this version again.");
+        assert_eq!(m.next(&entry(back)), None);
+        assert_eq!(m.next(&entry("starting")), None);
+        assert!(m.next(&entry(back)).is_some());
     }
     #[test]
     fn reports_a_failure() {
         let mut m = Monitor::new("");
-        assert_eq!(m.next(&entry("bug check"), false).unwrap().0, "Driver could not be started");
-        assert_eq!(m.next(&entry("bug check"), false), None);
+        assert_eq!(m.next(&entry("bug check")).unwrap().0, "Driver could not be started");
+        assert_eq!(m.next(&entry("bug check")), None);
     }
 }

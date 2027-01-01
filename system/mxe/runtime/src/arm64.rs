@@ -182,8 +182,8 @@ extern "C" fn system_call(_: *mut c_void, _: *mut Cpu, _: u32) {
 extern "C" fn code_changed(_: *mut c_void, _: *mut Cpu, address: u64, length: usize) {
     discard(address as usize, length)
 }
-/// What one thread translated, others take over. That is only for the code of
-/// images, which stays as it is, and not for what a program writes at run time.
+/// All threads run the same translations. What goes into the file is only the
+/// code of images, which stays as it is, and not what a program writes at run time.
 static CACHE: OnceLock<usize> = OnceLock::new();
 fn cache() -> *mut c_void {
     *CACHE.get_or_init(|| unsafe { a64_cache_create() } as usize) as *mut c_void
@@ -335,7 +335,7 @@ unsafe fn create() -> &'static Thread {
     let place = Box::leak(Box::<Thread>::new_uninit());
     let config = Config {
         size: size_of::<Config>(), user: place.as_mut_ptr().cast(), svc: system_call, fetch, code_changed,
-        cache_size: 256 << 20, cache: cache(), stable, verify: 0, exact_faults: 1, call: called,
+        cache_size: 512 << 20, cache: cache(), stable, verify: 0, exact_faults: 1, call: called,
     };
     let cpu = {
         let _making = MAKING.read();

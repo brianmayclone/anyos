@@ -6,6 +6,10 @@
 extern crate alloc;
 pub mod pages;
 #[cfg(not(feature = "host"))]
+mod formatted;
+#[cfg(not(feature = "host"))]
+pub use formatted::formatted;
+#[cfg(not(feature = "host"))]
 mod queue;
 #[cfg(not(feature = "host"))]
 pub use queue::{submit, tend};
@@ -33,6 +37,13 @@ const MOST_EDGE: usize = 2400;
 #[cfg(not(feature = "host"))]
 pub fn print(owner: Option<&Window>, title: &str, make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static) {
     print_with_completion(owner, title, make, || {});
+}
+
+/// Like [`print`], but the dialog begins with other paper than the usual one.
+#[cfg(not(feature = "host"))]
+pub fn print_on(owner: Option<&Window>, title: &str, first: PrintOptions, make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static) {
+    let name = String::from(title);
+    PrintDialog::show(owner, title, first, move |choice| handle_choice(&name, choice, make));
 }
 
 /// Like [`print`], with one notification when the dialog and local work are
@@ -140,6 +151,6 @@ pub fn picture(title: &str, pixels: &[u32], width: usize, height: usize, options
         }
         target[3] = 255;
     }
-    let picture = libpdfwrite::Picture { width: w, height: h, pixels: out, stencil: false };
+    let picture = libpdfwrite::Picture { width: w, height: h, pixels: out.into(), stencil: false };
     layout::picture_page(title, picture, (width, height), &sheet(options))
 }

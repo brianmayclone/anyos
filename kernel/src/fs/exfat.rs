@@ -814,6 +814,12 @@ fn allowed_unit(unit: u16) -> u16 {
     }
 }
 
+/// A name reservation which compares ASCII case alone cannot protect
+/// a path with both a literal and an escaped spelling on disk.
+pub(crate) fn has_alternate_spelling(path: &str) -> bool {
+    path.encode_utf16().any(|u| allowed_unit(u) != u || plain_unit(u) != u)
+}
+
 /// The same text for all spellings of a path that mean the same file here.
 pub(crate) fn one_spelling(path: &str) -> alloc::string::String {
     path.chars().map(|c| {

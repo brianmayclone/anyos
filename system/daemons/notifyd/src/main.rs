@@ -316,9 +316,9 @@ fn main() {
             let de = anyos_std::i18n::lang().starts_with("de");
             // Let the desktop appear first after a login.
             let ready = now.wrapping_sub(started) >= 4 * interval;
-            let installed = ready.then(|| drivers.poll(de)).unwrap_or_default();
+            let installed = ready.then(|| drivers.poll()).unwrap_or_default();
             let notices = if ready { core::mem::take(&mut notices) } else { Vec::new() };
-            let messages = installed.into_iter().map(|(head, text)| (5000, program::device("other"), head, text))
+            let messages = installed.into_iter().map(|(head, text)| (5000, program::device(drivers::picture(head)), head, text))
                 .chain(notices.into_iter().map(|(app, head, text)| (20_000, program::app(app), head, text)));
             for (duration, icon, head, text) in messages {
                 let head = anyos_std::i18n::t(head);

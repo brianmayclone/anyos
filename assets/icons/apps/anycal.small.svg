@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="officecell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fd08a"/><stop offset="1" stop-color="#17803f"/></linearGradient>
+</defs>
+<rect width="16" height="16" rx="3.600" fill="url(#officecell)"/>
+<rect x="6" y="2" width="7" height="9" rx="1" fill="#dfffe9" fill-opacity="0.550"/>
+<rect x="3" y="4" width="8" height="10" rx="1" fill="#ffffff"/>
+<path d="M4 6H10V7H4zM4 9H10V10H4zM4 12H10V13H4zM4 6H5V13H4zM6.500 6H7.500V13H6.500zM9 6H10V13H9z" fill="#9aa5b5"/><path d="M6.500 9H10V13H6.500z" fill="#17803f"/>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#0a1020" stroke-opacity="0.160" stroke-width="0.500"/>
+</svg>

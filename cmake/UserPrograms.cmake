@@ -386,7 +386,8 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.c" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.gradle" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.sed"
   "${CMAKE_SOURCE_DIR}/libs/libgl/src/rasterizer/terrain.glsl"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/build.rs"
-  "${CMAKE_SOURCE_DIR}/libs/libwxecore/keyboard_tables.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/routes/*.txt"
   "${CMAKE_SOURCE_DIR}/kernel/src/drivers/input/layout/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/msvcrt.asm"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/win32/*.asm"
@@ -746,6 +747,7 @@ include("${CMAKE_SOURCE_DIR}/cmake/Direct3DCompiler.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/VulkanLoader.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/OpenGL.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/GraphicsService.cmake")
+include("${CMAKE_SOURCE_DIR}/cmake/WindowsGraphicsService.cmake")
 add_dll(uisys ${CMAKE_SOURCE_DIR}/libs/uisys)
 add_dll(libimage ${CMAKE_SOURCE_DIR}/libs/libimage)
 add_dll(librender ${CMAKE_SOURCE_DIR}/libs/librender)
@@ -1423,6 +1425,9 @@ add_app(eventviewer ${CMAKE_SOURCE_DIR}/system/utilities/eventviewer  "Event Vie
 add_app(anybout    ${CMAKE_SOURCE_DIR}/system/compositor/anybout     "About anyOS")
 add_app(anytrace    ${CMAKE_SOURCE_DIR}/system/utilities/anytrace     "anyTrace")
 add_app(notepad     ${CMAKE_SOURCE_DIR}/apps/notepad        "Notepad")
+add_app(anypage     ${CMAKE_SOURCE_DIR}/apps/anypage        "anyPage")
+# Older builds of this folder have them, anyPage took their place.
+file(REMOVE_RECURSE "${SYSROOT_DIR}/Applications/Texts.app" "${SYSROOT_DIR}/Applications/PDF Editor.app")
 add_app(imgview     ${CMAKE_SOURCE_DIR}/apps/imgview        "Image Viewer")
 add_app(videoplayer ${CMAKE_SOURCE_DIR}/apps/videoplayer    "Video Player")
 add_app_in_folder(diagnostics ${CMAKE_SOURCE_DIR}/apps/diagnostics    "Diagnostics" "Management")
@@ -1431,6 +1436,7 @@ if(ANYOS_DRIVER_ASSISTANCE)
   add_app(driverassist ${CMAKE_SOURCE_DIR}/apps/driverassist "Remote Driver Assistance")
 endif()
 add_app(calc        ${CMAKE_SOURCE_DIR}/apps/calc           "Calculator")
+add_app(anycal      ${CMAKE_SOURCE_DIR}/apps/anycal         "anyCal")
 add_app(fontviewer  ${CMAKE_SOURCE_DIR}/apps/fontviewer     "Font Viewer")
 add_app(clock       ${CMAKE_SOURCE_DIR}/apps/clock          "Clock")
 add_app(screenshot  ${CMAKE_SOURCE_DIR}/apps/screenshot     "Screenshot")
@@ -1442,6 +1448,8 @@ add_app(demo_anyui  ${CMAKE_SOURCE_DIR}/apps/demo_anyui     "anyUI Demo")
 add_app(anycode     ${CMAKE_SOURCE_DIR}/apps/anycode        "anyOS Studio")
 add_app(paint       ${CMAKE_SOURCE_DIR}/apps/paint          "Paint")
 add_app(minesweeper ${CMAKE_SOURCE_DIR}/apps/minesweeper   "Minesweeper")
+add_app(solitaire   ${CMAKE_SOURCE_DIR}/apps/solitaire     "Solitaire")
+add_app(sudoku      ${CMAKE_SOURCE_DIR}/apps/sudoku        "Sudoku")
 add_app(webmanager  ${CMAKE_SOURCE_DIR}/apps/webmanager    "Web Manager")
 add_app(diff        ${CMAKE_SOURCE_DIR}/apps/diff           "Diff")
 add_app(mdview      ${CMAKE_SOURCE_DIR}/apps/mdview         "Markdown Viewer")
@@ -1769,6 +1777,23 @@ add_custom_command(
   DEPENDS ${SYSROOT_FILES} "${CMAKE_SOURCE_DIR}/scripts/build_translations.py"
   COMMENT "Populating sysroot from tools/sysroot"
 )
+
+# One lazy fallback face shared by all clients of libfont.
+option(ANYOS_CJK_FONT "Include Droid Sans Fallback for East Asian text" ON)
+set(ANYOS_CJK_FONT_FILE "" CACHE FILEPATH "Existing AOSP DroidSansFallbackFull.ttf")
+set(_cjk_font "${SYSROOT_DIR}/System/fonts/DroidSansFallbackFull.ttf")
+if(ANYOS_CJK_FONT)
+  add_custom_command(
+    OUTPUT "${_cjk_font}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${ANYOS_CJK_FONT_FILE}" "-DOUTPUT=${_cjk_font}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/StageCjkFont.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/cmake/StageCjkFont.cmake" ${ANYOS_CJK_FONT_FILE}
+    COMMENT "Verifying and staging Droid Sans Fallback"
+    VERBATIM)
+  list(APPEND RUST_USER_BINS "${_cjk_font}")
+else()
+  file(REMOVE "${_cjk_font}")
+endif()
 
 # Copy bootloader binaries to sysroot so the installer can find them
 add_custom_command(

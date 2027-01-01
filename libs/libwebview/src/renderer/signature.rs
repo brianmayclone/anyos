@@ -87,12 +87,17 @@ impl Signature {
                 self.ints(radii);
                 self.ints(widths);
             }
-            DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text } => {
+            DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text, visual, .. } => {
                 self.ints(&[
                     4, *color as i32, *font_id as i32, font_size.in_hundredths(), *scale_x_percent, *letter_spacing,
                     synthesis.bold as i32 | (synthesis.italic as i32) << 1,
                 ]);
-                self.text(text);
+                self.text(super::bidi::shown(text, visual.as_deref()));
+                if let Some(run) = visual {
+                    for &(offset, shade) in &run.gradient {
+                        self.ints(&[offset, shade as i32]);
+                    }
+                }
             }
             DrawKind::Image {
                 src, radii, intrinsic_scale, object_fit,

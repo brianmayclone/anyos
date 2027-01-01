@@ -523,9 +523,10 @@ impl InputLine {
 
     /// Insert a string at the cursor position.
     pub fn insert_str(&mut self, s: &str) {
-        for c in s.chars() {
-            self.insert_char(c);
-        }
+        // Find the UTF-8 boundary once, even for a large paste.
+        let pos = self.cursor_byte_pos();
+        self.text.insert_str(pos, s);
+        self.cursor += s.chars().count();
     }
 
     /// Delete the character before the cursor (backspace).

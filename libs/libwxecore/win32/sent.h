@@ -63,6 +63,9 @@ static int dispatch_sent(void) {
     leave();
     WinMessage m = call.message;
     uintptr_t result = 0;
+    const int slot = peer_slot();
+    PeerMail *outer = slot < 0 ? NULL : peer_current[slot];
+    if (slot >= 0) peer_current[slot] = NULL;
     if (valid) {
 #ifdef _M_IX86
         if (call.operation == SEND_INVALIDATE)
@@ -73,6 +76,7 @@ static int dispatch_sent(void) {
 #endif
             result = control_message(m.h, m.msg, m.w, m.l, call.wide);
     }
+    if (slot >= 0) peer_current[slot] = outer;
     u32 waiting = 0;
     enter();
     if (s->ticket == call.ticket && s->state == SENT_RUNNING) {
@@ -244,3 +248,16 @@ u32 WIN(InSendMessageEx, 4) InSendMessageEx(void *reserved) {
     return result;
 }
 int WIN(InSendMessage, 0) InSendMessage(void) { return InSendMessageEx(NULL) != 0; }
+// Releases the sender of the innermost message this thread is handling.
+int WIN(ReplyMessage, 4) ReplyMessage(uintptr_t result) {
+    const int peer = peer_reply(result);
+    if (peer >= 0) return peer; // a sender further out keeps waiting
+    enter();
+    Sent *s = NULL;
+    for (unsigned i = 0; i < THREADS; ++i)
+        if (sends[i].state == SENT_RUNNING && sends[i].target == me() && (!s || sends[i].ticket > s->ticket)) s = sends + i;
+    int waiting = s && s->sender;
+    if (waiting) finish_send(s, result, SENT_DONE);
+    leave();
+    return waiting;
+}

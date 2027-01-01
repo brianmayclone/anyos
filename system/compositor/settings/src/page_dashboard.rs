@@ -82,10 +82,20 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     shortcut(&hardware, BuiltinId::Devices, "devices", t("Graphics"), &window::gpu_name());
     layout::build_separator(&hardware);
     let secs = sys::uptime() / sys::tick_hz().max(1);
-    layout::build_info_row(&hardware, t("Uptime"), &format!("{}h {}m {}s", secs / 3600, secs / 60 % 60, secs % 60), false);
+    layout::build_info_row(&hardware, t("Uptime"), &duration(secs as u64 / 60), false);
 
     parent.add(&panel);
     panel.id()
+}
+
+/// Without seconds, because the page does not count on.
+fn duration(minutes: u64) -> String {
+    let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{days} {}, {hours} h", t(if days == 1 { "day" } else { "days" })),
+    }
 }
 
 fn shortcut(card: &ui::Card, page: BuiltinId, icon: &'static str, name: &str, detail: &str) {

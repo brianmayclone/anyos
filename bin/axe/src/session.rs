@@ -236,9 +236,12 @@ fn receive() -> Option<bool> {
     let stream = a.stream.as_ref()?;
     let mut busy = false;
     let mut chunk = [0; 16384];
-    while stream.available()? > 0 {
+    // Parse after at most one maximum message plus its header, even if
+    // the peer keeps the socket readable. Leave later bytes for the next pass.
+    while a.input.len() < MAX_MESSAGE + 8 && stream.available()? > 0 {
         let mut fds = [0; LXE_MAX_FDS];
-        let (n, count) = stream.receive(&mut chunk, &mut fds).ok()?;
+        let room = (MAX_MESSAGE + 8 - a.input.len()).min(chunk.len());
+        let (n, count) = stream.receive(&mut chunk[..room], &mut fds).ok()?;
         if n == 0 {
             break;
         }

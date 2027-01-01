@@ -117,4 +117,16 @@ static void registers(void) {
   close(s[0]); close(s[1]);
 }
 
-int main(int argc, char **argv) { @autoreleasepool { services(); registers(); if (argc > 1) { sessions(atoi(argv[1])); connections(atoi(argv[1])); } printf("network: %d checks, %d failures\n", checks, failures); return failures != 0; } }
+// Nothing announces services in the network. A search has to say so and leave the program alone after that.
+@interface Seeker : NSObject <NSNetServiceBrowserDelegate> { @public NSMutableString *log; } @end
+@implementation Seeker
+- (void)netServiceBrowser:(NSNetServiceBrowser *)b didNotSearch:(NSDictionary *)e { [log appendString:e[NSNetServicesErrorCode] ? @"no " : @"? "]; }
+- (void)netServiceBrowserDidStopSearch:(NSNetServiceBrowser *)b { [log appendString:@"stop "]; }
+@end
+static void browser(void) {
+  Seeker *k = [Seeker new]; k->log = [NSMutableString new]; NSNetServiceBrowser *b = [[NSNetServiceBrowser alloc] init]; CHECK(b != nil); b.delegate = k;
+  [b searchForServicesOfType:@"_smb._tcp." inDomain:@"local."]; CHECK(k->log.length == 0); [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]]; CHECK([k->log isEqual:@"no "]);
+  [b searchForServicesOfType:@"_smb._tcp." inDomain:@"local."]; [b stop]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]]; CHECK([k->log isEqual:@"no stop "]);
+}
+
+int main(int argc, char **argv) { @autoreleasepool { services(); browser(); registers(); if (argc > 1) { sessions(atoi(argv[1])); connections(atoi(argv[1])); } printf("network: %d checks, %d failures\n", checks, failures); return failures != 0; } }

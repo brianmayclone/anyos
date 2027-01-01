@@ -10,6 +10,7 @@ pub(super) mod receive_many;
 mod dual_stack;
 mod message;
 mod ipv4_errors;
+mod ip_options;
 #[cfg(target_arch = "x86_64")]
 mod linux_admin;
 pub(super) mod proc_net;
@@ -1542,6 +1543,9 @@ pub(super) fn linux_setsockopt(
         Ok(id) => id,
         Err(e) => return linux_err(e),
     };
+    if level == 0 && optname == ip_options::IP_OPTIONS {
+        return ip_options::clear(id, optlen);
+    }
     let tcp = || socket_entry(id).is_some_and(|s| {
         matches!(s.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream)
     });
@@ -1597,6 +1601,9 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let len = unsafe { core::ptr::read_unaligned(optlen as *const i32) };
     if len < 0 {
         return linux_err(EINVAL);
+    }
+    if level == 0 && optname == ip_options::IP_OPTIONS {
+        return ip_options::read(socket_id, optlen);
     }
     if level == SOL_SOCKET && optname == SO_PEERCRED {
         let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF) };

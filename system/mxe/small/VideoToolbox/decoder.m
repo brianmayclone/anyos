@@ -3,7 +3,7 @@
 typedef void (*Done)(void *, void *, OSStatus, uint32_t, CFTypeRef, Time, Time);
 typedef struct { Done call; void *info; } Record;
 typedef void (^Handler)(OSStatus, uint32_t, CFTypeRef, Time, Time);
-enum { LATER = 1, NO_OUTPUT = 2, WAS_LATER = 1, DROPPED = 2, AT_ONCE = 8 };
+enum { LATER = 1, NO_OUTPUT = 2, WAS_LATER = 1, DROPPED = 2, AT_ONCE = 8, ALWAYS_COPY = 2 };
 extern int32_t CVPixelBufferPoolCreate(CFAllocatorRef, CFDictionaryRef, CFDictionaryRef, CFTypeRef *), CVPixelBufferPoolCreatePixelBuffer(CFAllocatorRef, CFTypeRef, CFTypeRef *); extern void CVBufferSetAttachment(CFTypeRef, CFStringRef, CFTypeRef, uint32_t);
 extern const CFStringRef kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelBufferHeightKey, kCVImageBufferYCbCrMatrixKey, kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey, kCVImageBufferPixelAspectRatioKey, kCVImageBufferCleanApertureKey;
 extern OSStatus CMBlockBufferCreateContiguous(CFAllocatorRef, CFTypeRef, CFAllocatorRef, const Source *, size_t, size_t, uint32_t, CFTypeRef *), CMBlockBufferGetDataPointer(CFTypeRef, size_t, size_t *, size_t *, char **), CMSampleBufferGetSampleTimingInfo(CFTypeRef, long, Timing *); extern size_t CMSampleBufferGetSampleSize(CFTypeRef, long);
@@ -32,8 +32,8 @@ extern Boolean CMFormatDescriptionEqual(CFTypeRef, CFTypeRef);
   struct { CFStringRef key; NSString *value; } all[] = {{kCVImageBufferYCbCrMatrixKey, m}, {kCVImageBufferColorPrimariesKey, c}, {kCVImageBufferTransferFunctionKey, f}, {kCVImageBufferPixelAspectRatioKey, nil}, {kCVImageBufferCleanApertureKey, nil}};
   for (int i = 0; i < 5; i++) { id v = [format->notes objectForKey:(id)all[i].key]; if (!v) v = all[i].value; if (v) CVBufferSetAttachment(b, all[i].key, (CFTypeRef)v, 1); }
 }
-- (void)decode:(CFTypeRef)sample flags:(uint32_t)flags told:(uint32_t)told for:(void *)own handler:(Handler)handler {
-  MXESample *s = (MXESample *)sample; CFTypeRef block = NULL; char *data = NULL; size_t all = 0, at = 0; if (s->block && !CMBlockBufferCreateContiguous(NULL, (CFTypeRef)s->block, NULL, NULL, 0, 0, 0, &block)) CMBlockBufferGetDataPointer(block, 0, NULL, &all, &data);
+- (void)decode:(CFTypeRef)sample bytes:(CFTypeRef)bytes flags:(uint32_t)flags told:(uint32_t)told for:(void *)own handler:(Handler)handler {
+  MXESample *s = (MXESample *)sample; CFTypeRef block = NULL; char *data = NULL; size_t all = 0, at = 0; if (bytes) block = CFRetain(bytes); else if (s->block) CMBlockBufferCreateContiguous(NULL, (CFTypeRef)s->block, NULL, NULL, 0, 0, 0, &block); if (block) CMBlockBufferGetDataPointer(block, 0, NULL, &all, &data);
   for (long i = 0; i < (s->count > 1 ? s->count : 1); i++) {
     size_t n = s->count > 1 ? CMSampleBufferGetSampleSize(sample, i) : all; Timing t = {0}; CMSampleBufferGetSampleTimingInfo(sample, i, &t); OSStatus status = BAD_PICTURE; uint32_t info = told; CFTypeRef b = NULL;
     if (ended) status = NO_SESSION; else if (data && n && n <= all - at) {
@@ -55,8 +55,10 @@ OSStatus VTDecompressionSessionCreate(CFAllocatorRef a, CFTypeRef format, CFDict
 }
 static OSStatus start(CFTypeRef to, CFTypeRef sample, uint32_t flags, uint32_t *info, void *own, Handler handler) {
   MXEVideoDecoder *d = decoder(to); if (info) *info = 0; if (!d || d->ended) return NO_SESSION; if (!sample) return BAD_ARGUMENT;
-  if (!(flags & LATER)) { dispatch_sync(d->order, ^{ @autoreleasepool { [d decode:sample flags:flags told:0 for:own handler:handler]; } }); return 0; }
-  dispatch_semaphore_wait(d->room, DISPATCH_TIME_FOREVER); CFRetain(sample); if (info) *info = WAS_LATER; dispatch_semaphore_t room = d->room; dispatch_async(d->order, ^{ @autoreleasepool { [d decode:sample flags:flags told:WAS_LATER for:own handler:handler]; CFRelease(sample); dispatch_semaphore_signal(room); } }); return 0;
+  if (!(flags & LATER)) { dispatch_sync(d->order, ^{ @autoreleasepool { [d decode:sample bytes:NULL flags:flags told:0 for:own handler:handler]; } }); return 0; }
+  // The bytes of the program are only there until this returns. VLC frees them then.
+  CFTypeRef block = (CFTypeRef)((MXESample *)sample)->block, bytes = NULL; if (block) { OSStatus e = CMBlockBufferCreateContiguous(NULL, block, NULL, NULL, 0, 0, ALWAYS_COPY, &bytes); if (e) return e; }
+  dispatch_semaphore_wait(d->room, DISPATCH_TIME_FOREVER); CFRetain(sample); if (info) *info = WAS_LATER; dispatch_semaphore_t room = d->room; dispatch_async(d->order, ^{ @autoreleasepool { [d decode:sample bytes:bytes flags:flags told:WAS_LATER for:own handler:handler]; if (bytes) CFRelease(bytes); CFRelease(sample); dispatch_semaphore_signal(room); } }); return 0;
 }
 OSStatus VTDecompressionSessionDecodeFrame(CFTypeRef s, CFTypeRef sample, uint32_t flags, void *own, uint32_t *info) { return start(s, sample, flags, info, own, nil); }
 OSStatus VTDecompressionSessionDecodeFrameWithOutputHandler(CFTypeRef s, CFTypeRef sample, uint32_t flags, uint32_t *info, Handler handler) { return start(s, sample, flags, info, NULL, handler); }

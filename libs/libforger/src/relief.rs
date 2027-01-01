@@ -448,6 +448,38 @@ pub fn tread(world: &World, from: V3, to: V3) -> Tread {
     Tread::Ground(ground)
 }
 
+/// How close a head comes to land that a slope cuts through. A picture begins
+/// a little in front of the eye, and closer than this it would begin behind
+/// the face of the rock and show what lies beyond.
+const HEAD: f32 = 0.24;
+
+/// Where an eye goes that is too close to such land: straight away from it.
+/// Whole blocks keep the body away by themselves, see `blocks`.
+pub fn aside(world: &World, eye: V3) -> V3 {
+    let rock = |x: f32, z: f32| [-0.17, 0.0, 0.15].into_iter().any(|up| buried(world, [x, eye[1] + up, z]).is_some());
+    let [mut x, y, mut z] = eye;
+    if rock(x, z) {
+        return eye;
+    }
+    let [cx, _, cz] = cell(eye).map(|v| v as f32);
+    // The faces of cells stand upright between them.
+    let clear = |low: f32, v: f32, side: f32| if side < 0.0 { v.max(low + HEAD) } else { v.min(low + 1.0 - HEAD) };
+    // Land may rise or fall behind such a face, so its near end counts too.
+    let edge = |low: f32, v: f32, side: f32| (v + side * HEAD).clamp(low - 0.01, low + 1.01);
+    for (sx, sz) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        if !rock(x + sx * HEAD, z + sz * HEAD) && !rock(edge(cx, x, sx), edge(cz, z, sz)) {
+            continue;
+        }
+        let to_x = if sx == 0.0 { x } else { clear(cx, x, sx) };
+        let to_z = if sz == 0.0 { z } else { clear(cz, z, sz) };
+        // At a corner the shorter way, but one of them may lead along the
+        // rock instead of away from it.
+        let (by_x, by_z) = ((to_x - x).abs(), (to_z - z).abs());
+        if by_x > 0.0 && (by_x < by_z || by_z == 0.0) { x = to_x } else { z = to_z }
+    }
+    [x, y, z]
+}
+
 /// Whether somebody with half this width and this height has room there.
 pub fn room(world: &World, feet: V3, [half, height]: [f32; 2]) -> bool {
     let low = cell([feet[0] - half, feet[1] + 0.001, feet[2] - half]);

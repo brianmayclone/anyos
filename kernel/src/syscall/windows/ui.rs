@@ -9,6 +9,7 @@ use libwxeui::*;
 
 mod card;
 mod clipboard;
+pub(crate) use clipboard::forget as forget_clipboard;
 mod combo;
 mod desktop_window;
 mod draw_text;
@@ -481,7 +482,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return crate::syscall::handlers::sys_gpu_venus(0, 0) as u64;
     }
     if nr == VENUS_CAPS {
-        // The highest bit of the size asks only for a card, never for the service.
+        // The highest bit of the size asks only for a card, never for the processor.
         let size = regs.rdx as u32;
         let only = if size >> 31 != 0 { crate::syscall::vulkan::ONLY_A_CARD } else { 0 };
         return crate::syscall::vulkan::call([regs.r10, (size & !(1 << 31)) as u64, only, 0, 7, 0]);
@@ -608,7 +609,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         });
     }
     if nr == CLIPBOARD_TEXT {
-        return clipboard::dispatch(regs);
+        return clipboard::dispatch(pd, regs);
     }
     if nr == DEVICE_CHANGE {
         // Use the same bounded USB registry as NETLINK_KOBJECT_UEVENT.

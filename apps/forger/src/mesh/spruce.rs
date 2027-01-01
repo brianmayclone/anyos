@@ -158,6 +158,7 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
         }
         foliage::wood(out, start, centre, 0.067, 0.040);
     }
+    let dressed = !far && !bare;
     let tone = 0.39 + 0.10 * unit(tree, 24);
     let light = 0.85 + 0.32 * unit(tree, 8);
     if tip {
@@ -168,7 +169,7 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
         for i in 0..3 {
             let (s, c) = sin_cos(i as f32 * (2. * PI / 3.) + unit(tree, 0));
             let side = [-s, 0., c];
-            foliage::fold(out, foot, axis, scale(side, 0.115), block::NEEDLES, light * 0.68);
+            foliage::heart(out, foot, axis, scale(side, 0.115), block::NEEDLES, light * 0.68, dressed);
             if !far && !bare {
                 foliage::spray(&mut cards.main, foot, axis, scale(side, 0.24), [c, 0.5, s], seed.wrapping_add(i), tone, light);
             }
@@ -207,7 +208,7 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
         }
         // The narrow folded centre catches the light between the hanging
         // shoots, and still casts a shadow when cutout textures are absent.
-        foliage::fold(out, add(root, scale(axis, 0.12)), scale(axis, 0.86), scale(side, width * 0.65), block::NEEDLES, light * 0.54);
+        foliage::heart(out, add(root, scale(axis, 0.12)), scale(axis, 0.86), scale(side, width * 0.65), block::NEEDLES, light * 0.54, dressed);
         if far || bare {
             foliage::fold(out, root, axis, scale(side, -width * 1.95), block::NEEDLES, light);
         }
@@ -222,7 +223,7 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
                 let start = add(root, scale(axis, t + 0.14 * unit(own, 12)));
                 let fan = add(scale(axis, 0.24), scale(side, sign * width * 2.45));
                 let spread = scale(normalize(cross(fan, [0., 1., 0.])), width * 0.84);
-                foliage::fold(out, start, sub(fan, [0., 0.22, 0.]), spread, block::NEEDLES, light * 0.50);
+                foliage::heart(out, start, sub(fan, [0., 0.22, 0.]), spread, block::NEEDLES, light * 0.50, dressed);
             }
         }
         let count = if cfg!(target_family = "wasm") { 4 } else { 6 };
@@ -245,7 +246,7 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
                 // Overlap the needles along the bough instead of
                 // extending the shadow mesh beyond the ends of the cards.
                 if !tip && j < 4 {
-                    foliage::fold(out, start, scale(along, 0.73), scale(across, 0.42), block::NEEDLES, light * 0.47);
+                    foliage::heart(out, start, scale(along, 0.73), scale(across, 0.42), block::NEEDLES, light * 0.47, dressed);
                 }
                 (start, along, across)
             };

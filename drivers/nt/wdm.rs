@@ -381,7 +381,7 @@ pub(super) unsafe fn run_timers(h: &'static Host) -> bool {
 
 // ---- settings --------------------------------------------------------------------------------------------
 /// Every key shows the settings of the package.
-const KEY: u64 = 0x5e77_1000;
+pub(super) const KEY: u64 = 0x5e77_1000;
 unsafe extern "win64" fn open_device_key(_device: u64, _kind: u32, _access: u32, out: *mut u64) -> u32 {
     out.write(KEY);
     OK
@@ -404,6 +404,12 @@ unsafe extern "win64" fn query_value(
     let Some((_, text)) = values.iter().find(|(k, _)| k.eq_ignore_ascii_case(&name)) else {
         return NOT_FOUND;
     };
+    show_value(&name, text, class, out, room, used)
+}
+/// One setting in the form that `ZwQueryValueKey` gives
+pub(super) unsafe fn show_value(
+    name: &str, text: &str, class: u32, out: *mut u8, room: u32, used: *mut u32,
+) -> u32 {
     let (kind, data) = wdf::setting(text);
     // Full information has the name as well, partial information only data.
     let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();

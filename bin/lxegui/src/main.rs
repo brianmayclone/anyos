@@ -83,13 +83,13 @@ fn launch(args: &str) -> Result<(), &'static str> {
     if !args.starts_with('/') || !ui::init() {
         return Err("expected an absolute Linux path and a running desktop");
     }
+    use anyos_std::i18n::{self, t};
+    i18n::init();
     let mut config = LxeConfig::launch_paths();
     let mut wait_window = None;
     let lease = daemon::acquire_gui(&mut config, |preparing| {
         use ui::Widget;
         wait_window.get_or_insert_with(|| {
-            use anyos_std::i18n::{self, t};
-            i18n::init();
             let win = ui::Window::new(t("Linux application"), -1, -1, 396, 120);
             let label = ui::Label::new(if preparing { t("Your Linux folder is being prepared once.") } else { t("The Linux environment is being updated.") });
             label.set_position(16, 12);
@@ -117,8 +117,6 @@ fn launch(args: &str) -> Result<(), &'static str> {
         Err(message) if message == "launch cancelled" => return Ok(()),
         Err(message) => {
             let Some(text) = explanation(&message) else { return Err("lxed unavailable") };
-            use anyos_std::i18n::{self, t};
-            i18n::init();
             ui::MessageBox::show(ui::MessageBoxType::Warning, t(text), Some(t("OK")));
             return Err(text);
         }

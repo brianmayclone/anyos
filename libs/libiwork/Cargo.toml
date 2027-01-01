@@ -1,0 +1,13 @@
+[package]
+name = "libiwork"
+version = "0.1.0"
+edition = "2021"
+description = "Reads files of Pages, and what Pages and Numbers files have in common"
+
+[dependencies]
+libdocument = { path = "../libdocument" }
+libopc = { path = "../libopc" }
+
+[dev-dependencies]
+libdocx = { path = "../libdocx" }
+libzip = { path = "../libzip" }

@@ -82,6 +82,9 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     if has(opts, "--hands") {
         s.demo = Some(demo::hands::hands(s));
     }
+    if has(opts, "--treesnow") {
+        s.demo = Some(demo::treesnow::treesnow(s, has(opts, "--broad")));
+    }
     if has(opts, "--ice") {
         s.demo = Some(demo::ice::ice(s));
     }
@@ -174,6 +177,9 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     }
     if has(opts, "--burrow") {
         s.demo = Some(demo::burrow::burrow(s));
+    }
+    if has(opts, "--hillside") {
+        s.demo = Some(demo::burrow::hillside(s));
     }
     if has(opts, "--peaks") {
         s.demo = Some(demo::peaks::peaks(s));
@@ -292,6 +298,9 @@ pub(super) fn collisions(s: &mut GameState, opts: &str) {
 pub(super) fn finish(s: &mut GameState, opts: &str) {
     if has(opts, "--trench") {
         s.demo = Some(demo::yards::trench(s));
+    }
+    if has(opts, "--pit") {
+        s.demo = Some(demo::yards::pit(s));
     }
     if has(opts, "--pond") {
         s.demo = Some(demo::yards::pond(s));

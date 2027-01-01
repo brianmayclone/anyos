@@ -180,7 +180,9 @@ pub(crate) fn append_user_bytes(out: &mut Vec<u8>, ptr: u64, len: usize) -> bool
         if !is_user_range_accessible(ptr, len as u64) {
             return false;
         }
-        out.reserve(len);
+        if out.try_reserve(len).is_err() {
+            return false;
+        }
         // SAFETY: there is room for `len` bytes, all written before set_len.
         unsafe {
             if copy_checked(out.as_mut_ptr().add(out.len()), ptr as usize as *const u8, len) {

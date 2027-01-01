@@ -145,7 +145,7 @@ pub fn load_index() -> Vec<PackageInfo> {
         if pkg["filename"].as_str().is_some_and(|f| f.contains(['/', '\\'])) {
             continue;
         }
-        let version: String = pkg["version"].as_str().unwrap_or("0.0.0").into();
+        let version = crate::native::version(pkg["version"].as_str());
         let description: String = pkg["description"].as_str().unwrap_or("").into();
         let category: String = pkg["category"].as_str().unwrap_or("misc").into();
         let pkg_type: String = pkg["type"].as_str().unwrap_or("bin").into();
@@ -194,7 +194,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
     let mut out = Vec::new();
     for (name, pkg_val) in pkgs_obj.iter() {
-        let version: String = pkg_val["version"].as_str().unwrap_or("0.0.0").into();
+        let version = crate::native::version(pkg_val["version"].as_str());
         let bundles = parse_string_array(&pkg_val["files"]).iter().filter_map(|file| {
             let path = file.strip_suffix("/Info.conf")?.trim_start_matches('/');
             (path.starts_with("Applications/") && path.ends_with(".app")).then(|| format!("/{path}"))
@@ -371,6 +371,33 @@ pub fn format_size(bytes: u64) -> String {
     anyos_std::i18n::size(bytes)
 }
 
+fn bundle_info(path: &str) -> Option<String> {
+    let conf = format!("{path}/Info.conf");
+    let mut st = [0; 7];
+    if fs::lstat(&conf, &mut st) != 0 || st[0] != 0 || st[1] > 8192 || st[2] & 1 != 0 {
+        return None;
+    }
+    fs::read_to_string(&conf).ok()
+}
+
+impl PackageInfo {
+    /// Explicit menu sync can update a launcher without replacing the bundle.
+    /// Catalog products continue to use their installation receipts.
+    pub fn refresh_shortcut_version(&mut self) -> bool {
+        if self.product.is_some() || !self.present {
+            return false;
+        }
+        let (Some(id), Some(path)) = (&self.windows, &self.bundle) else { return false };
+        let Some(info) = bundle_info(path) else { return false };
+        let Some(version) = libopen::launcher::refreshed_version(id, &info) else { return false };
+        if version == self.version {
+            return false;
+        }
+        self.version = version;
+        true
+    }
+}
+
 /// Resolve icon paths late. A user can move bundles into personal subfolders.
 pub fn discover(
     entries: &mut Vec<PackageInfo>,
@@ -400,14 +427,7 @@ pub fn discover(
             }
             continue;
         };
-        let conf = format!("{path}/Info.conf");
-        let mut st = [0; 7];
-        if fs::lstat(&conf, &mut st) != 0 || st[0] != 0 || st[1] > 8192 || st[2] & 1 != 0 {
-            continue;
-        }
-        let Ok(text) = fs::read_to_string(&conf) else {
-            continue;
-        };
+        let Some(text) = bundle_info(&path) else { continue };
         let prop = |prefix: &str| {
             text.lines()
                 .find_map(|line| line.strip_prefix(prefix))
@@ -415,6 +435,7 @@ pub fn discover(
         };
         let name = prop("name=").filter(|s| !s.is_empty()).unwrap_or(stem);
         if let Some(id) = prop("lxe_desktop=").and_then(|s| s.strip_suffix(".desktop")) {
+            let mut st = [0; 7];
             // Match on the published desktop ID. Display names can collide
             // across packages, languages and native applications.
             if prop("exec=") == Some("Launch")
@@ -434,7 +455,6 @@ pub fn discover(
         }
         let windows = prop("wxe_link=").and_then(|_| prop("id=")).map(String::from);
         let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
-        let version = prop("version=").unwrap_or("");
         let package = crate::native::owner(installed, &path).or_else(|| {
             crate::native::shipped(prop("id="), &path).filter(|id| !installed.iter().any(|p| p.name == *id))
         });
@@ -447,6 +467,14 @@ pub fn discover(
             pkg.present = true;
             continue;
         }
+        let launcher = windows
+            .as_deref()
+            .is_some_and(|id| libopen::launcher::windows_launcher(id, &text));
+        let version = libopen::launcher::launcher_version(
+            launcher,
+            &text,
+            prop("version=").unwrap_or("").into(),
+        );
         let category = prop("category=")
             .unwrap_or("Utilities")
             .to_ascii_lowercase();
@@ -459,7 +487,7 @@ pub fn discover(
         };
         entries.push(PackageInfo {
             name: name.into(),
-            version: version.into(),
+            version,
             category: kind.into(),
             description: description.into(),
             pkg_type: "anyOS".into(),

@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use super::{caverns, material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HUSK, METAL, NEEDLE_TOP, RED, SHIRT, SHIRT_END, SKIN, STRAW, TEX_SIZE, TROUSERS, WOOL};
+use super::{caverns, material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HAND, HUSK, METAL, NEEDLE_TOP, RED, SHIRT, SHIRT_END, SKIN, STRAW, TEX_SIZE, TROUSERS, WOOL};
 use crate::block;
 use crate::math::{sin_cos, sqrt};
 
@@ -376,6 +376,14 @@ fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
             (tint([179.0, 132.0, 117.0], soft * 24.0 + noise(u, v, 90, 90, 347) * 4.0 - line * 30.0), soft * 2.5 - line * 3.0)
         }
         block::WOOD_LOG => bark(u, v),
+        HAND => {
+            // Blood shows through in soft patches, over it lies a fine grain.
+            // On an arm a tile is three times as long as it is wide.
+            let blush = smooth(-0.45, 0.6, cloud(u, v, 12, 2, 740));
+            let pores = noise(u, v, 150, 44, 744) * 0.6 + noise(u, v, 90, 26, 745) * 0.4;
+            let light = cloud(u, v, 24, 4, 746) * 6.0 + pores * 4.0;
+            (tint(blend([210.0, 142.0, 102.0], [205.0, 122.0, 90.0], blush), light), pores * 0.25)
+        }
         CUT_LOG => end_grain(u, v),
         _ => return None,
     })

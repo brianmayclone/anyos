@@ -571,86 +571,42 @@ Records buffered in a dead daemon or its old endpoint can be lost.
 
 ## Event Viewer
 
-The Event Viewer is a GUI application modeled after the Windows Event Viewer (Ereignisanzeige). It reads log files produced by `logd` and displays them in a sortable, filterable table with a detail pane.
+The Event Viewer shows the messages that `logd` writes, sorted by source and explained in plain words. It opens the files with the rights of the user and needs no others.
 
-**Source:** `system/utilities/eventviewer/src/main.rs`
+**Source:** `system/utilities/eventviewer/`, with the core in `libs/libsyslog/`
 **Binary:** `/Applications/Event Viewer.app`
-**UI Framework:** libanyui (not uisys)
 
-### UI Layout
+| Part | Task |
+|---|---|
+| `libs/libsyslog` | Reads, follows, sorts, explains, combines and exports messages. No user interface, tested on the host |
+| `sources.rs` | Opens the log files and the crash reports of Mac programs in the user's own folder |
+| `sidebar.rs` | Sources: all messages, crashes, system, services, applications, kernel. Linux, Windows, Mac and Android programs appear once they have messages |
+| `list.rs` | The table. Only visible rows have texts |
+| `details.rs` | Explanation, facts, and the original text on request |
+| `commands.rs` | Menus, keys, copy and export |
 
-```
-+----------------------------------------------------------+
-| [Refresh]  | Level: [All|Error|Warn|Info|Kern|Debug] | Q  |  <- Toolbar (36px)
-+----------------------------------------------------------+
-| Time          | Level | Source     | Message              |  <- DataGrid header
-|---------------|-------|-----------|----------------------|
-| [00:03:12.456]| INFO  | logd      | logging daemon sta.. |  <- DataGrid rows
-| [00:03:12.510]| INFO  | ftpd      | listening on port 21 |     (DOCK_FILL)
-| [00:03:15.023]| KERN  | E1000     | link up 1000 Mbps    |
-| [00:04:01.789]| WARN  | webapp    | connection pool 80.. |
-| [00:04:02.001]| ERROR | webapp    | database connection. |
-+----------------------------------------------------------+
-| Details                                                   |  <- Detail pane
-| [00:04:02.001] ERROR webapp: database connection timeout  |     (100px, monospace)
-+----------------------------------------------------------+
-| 5 events                                                  |  <- Status bar (24px)
-+----------------------------------------------------------+
-```
+### Files read
 
-**Window:** 800 x 520 pixels, dark theme (0xFF1E1E1E background)
+1. `/System/logs/system.log` and the rotated files `system.log.1` to `.3`
+2. `~/Library/Logs/DiagnosticReports/` for crashes of Mac programs
 
-**Controls used:**
-- `Toolbar` — top bar with Refresh button, level filter, search field
-- `SegmentedControl` — level filter tabs (All, Error, Warn, Info, Kern, Debug)
-- `SearchField` — full-text search with per-keystroke filtering
-- `DataGrid` — main log table (monospace font, 20px row height, color-coded level column)
-- `Divider` — separator between grid and detail pane
-- `Label` — detail view (monospace), status bar
-- `View` — container for detail pane and status bar
+The size of the current file is looked at every two seconds, and only new text is read. While the view is paused, nothing is read.
 
-### Filtering
+### Limits
 
-The Event Viewer supports two simultaneous filter dimensions:
+`libsyslog` treats the files as untrusted. It keeps at most 16 MiB of text and drops the oldest messages beyond that. Broken UTF-8 and control characters are replaced.
 
-**Level filter** (via SegmentedControl):
-| Index | Filter | Shows |
-|-------|--------|-------|
-| 0 | All | All entries |
-| 1 | Error | `ERROR` entries only |
-| 2 | Warn | `WARN` entries only |
-| 3 | Info | `INFO` entries only |
-| 4 | Kern | `KERN` entries only |
-| 5 | Debug | `DEBUG` entries only |
+### Keys
 
-**Text search** (via SearchField):
-- Case-insensitive substring match
-- Searches across source, message, and level fields
-- Filters in real-time on each keystroke
-
-Both filters are combined (AND logic). The status bar shows `"X of Y events"` when filters are active.
-
-### Auto-Refresh
-
-The Event Viewer automatically reloads log files every **10 seconds** via `ui::set_timer()`. Manual refresh is available via the Refresh button.
-
-**Log files read:**
-1. `/System/logs/system.log` (current)
-2. `/System/logs/system.log.1` through `.8` (rotated, stops at first missing file)
-
-Entries are displayed newest-first. Clicking a row shows the full entry in the detail pane.
-
-### Color Coding
-
-The Level column uses color-coded text:
-
-| Level | Color | Hex |
-|-------|-------|-----|
-| ERROR | Red | `#FF4444` |
-| WARN | Orange | `#FFAA00` |
-| INFO | Green | `#58D68D` |
-| KERN | Blue | `#5DADE2` |
-| DEBUG | Grey | `#969696` |
+| Key | Action |
+|---|---|
+| Ctrl+1 to Ctrl+6 | Choose a source |
+| Ctrl+F | Search |
+| Ctrl+P | Pause or continue |
+| Ctrl+End | Newest message |
+| Ctrl+C | Copy the message or the crash report |
+| Ctrl+S | Export the shown messages as text or JSON |
+| Ctrl+R | Read everything again |
 
 ---
 

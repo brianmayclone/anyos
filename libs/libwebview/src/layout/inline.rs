@@ -185,6 +185,7 @@ fn push_generated_fragment(
     super::block::apply_relative_offset(&mut text, ps, available, 0);
     text.width = width;
     text.custom_font_id = font;
+    text.text_rtl = ps.direction == crate::style::Direction::Rtl;
     text.bg_color = ps.background_color;
     text.visibility_hidden = ps.visibility != Visibility::Visible;
     text.set_text_line(ps.text_line());
@@ -732,6 +733,14 @@ pub fn layout_inline_content_with_pseudo(
 ) -> Vec<LayoutBox> {
     // Generated content alone has no child that leads to its block.
     let block = child_ids.first().and_then(|&id| pseudo.flat.slots.box_parent(dom, styles, id)).and_then(|id| styles.get(id)).or(block);
+    // Initial text-align is start. An explicit physical left still means left.
+    let text_align = if text_align == TextAlignVal::Left
+        && block.is_some_and(|s| !s.text_align_set && s.direction == crate::style::Direction::Rtl)
+    {
+        TextAlignVal::Right
+    } else {
+        text_align
+    };
     let text_indent = block.map_or(0, |block| {
         block.text_indent.saturating_add(percent_of(available_width.max(0), block.text_indent_pct))
     });
@@ -1762,6 +1771,7 @@ fn collect_inline_fragments(
                 .max(0);
             for frag in &mut out[start_idx..] {
                 frag.layout_box.text_node = Some(node_id);
+                frag.layout_box.text_rtl = style.direction == crate::style::Direction::Rtl;
                 frag.layout_box.text_shadows.clone_from(&style.text_shadows);
                 frag.layout_box.pointer_events_none = style.visibility != Visibility::Visible
                     || matches!(style.pointer_events, crate::style::PointerEventsVal::None);

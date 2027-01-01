@@ -5,6 +5,7 @@
 #include <dbghelp.h>
 #include <dhcpcsdk.h>
 #include <iphlpapi.h>
+#include <stddef.h>
 
 static struct {
     SYMBOL_INFO info;
@@ -22,10 +23,15 @@ __declspec(dllexport) __attribute__((noinline)) int check_stack(void) {
     frame.AddrStack.Offset = context.Rsp;
     frame.AddrPC.Mode = frame.AddrFrame.Mode = frame.AddrStack.Mode = AddrModeFlat;
     DWORD64 old = context.Rsp;
-    if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context,
-                     NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL) ||
-        !frame.AddrPC.Offset || frame.AddrStack.Offset <= old)
-        return 12;
+    DWORD64 here = context.Rip, caller = 0;
+    for (int call = 0; call < 2; ++call) { // this frame first, then its caller
+        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context,
+                         NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL))
+            return 12;
+        if (!call && (frame.AddrPC.Offset != here || frame.AddrStack.Offset != old)) return 12;
+        if (!call) caller = frame.AddrReturn.Offset;
+    }
+    if (!caller || frame.AddrPC.Offset != caller || frame.AddrStack.Offset <= old) return 12;
     return 0;
 }
 static int check_session(void) {

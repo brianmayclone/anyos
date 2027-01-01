@@ -5,7 +5,7 @@ use super::{get_cpu_id, store_per_cpu_name, SCHEDULER};
 use crate::fs::fd_table::FdKind;
 use crate::memory::address::PhysAddr;
 use crate::task::abi::AbiPersonality;
-use crate::task::thread::{LinuxJob, ThreadState};
+use crate::task::thread::{LinuxJob, Thread, ThreadState};
 
 /// Configure a thread as a user process.
 pub fn set_thread_user_info(tid: u32, pd: PhysAddr, brk: u64) {
@@ -50,9 +50,9 @@ pub fn set_thread_user_info(tid: u32, pd: PhysAddr, brk: u64) {
 /// half is shared. The page directory must stay valid while the thread runs.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn set_kernel_thread_page_table(pd: PhysAddr) {
-    let cpu_id = get_cpu_id();
-    // The guard also keeps this thread on the CPU until CR3 matches.
+    // Only with the guard does this thread stay on its CPU, until CR3 matches.
     let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
     let Some(sched) = guard.as_mut() else { return };
     let Some(idx) = sched.current_idx(cpu_id) else { return };
     let thread = &mut sched.threads[idx];
@@ -64,6 +64,30 @@ pub(crate) fn set_kernel_thread_page_table(pd: PhysAddr) {
     unsafe {
         core::arch::asm!("mov cr3, {}", in(reg) pd.as_u64(), options(nostack, preserves_flags));
     }
+}
+
+/// The object that stands for this thread in a Windows driver. Drivers read it
+/// from the block of the processor and tell by it who holds their locks. Zero for
+/// none. Answers the former one.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_driver_thread(object: u64) -> u64 {
+    // Only with the guard does this thread stay on its CPU.
+    let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
+    let Some(sched) = guard.as_mut() else { return 0 };
+    let Some(idx) = sched.current_idx(cpu_id) else { return 0 };
+    let former = core::mem::replace(&mut sched.threads[idx].driver_thread, object);
+    crate::arch::x86::syscall_msr::set_nt_thread(cpu_id, object);
+    former
+}
+
+/// The CPU goes on with this thread. Interrupts are off until it does.
+pub(super) fn publish_next(cpu: usize, thread: Option<&Thread>) {
+    super::affinity::publish(cpu, thread);
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::x86::syscall_msr::set_nt_thread(cpu, thread.map_or(0, |t| t.driver_thread));
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = (cpu, thread.map(|t| t.driver_thread));
 }
 
 /// Set the ABI personality for a thread.

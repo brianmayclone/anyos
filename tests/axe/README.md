@@ -969,3 +969,34 @@ two pasted fields with the selected sample in Surf. Replay the pixel
 comparisons with `python3 tests/compat/axe_clipboard.py OUTPUT`. They
 check for changes and identical repeated text. Read the actual digits
 and sample separately. This covers one Android activity in one process.
+
+For the UTF-8 limit, start the fixture fresh and run
+`axe_clipboard.exercise_large(guest)`. It sends Ctrl+C and Ctrl+V twice.
+First the fixture copies exactly 1 MiB, including ñ and a supplementary
+character. Then it attempts to replace the first character with €,
+increasing the UTF-8 size by one byte. After each copy it clears the
+Android clipboard and checks that it is empty. Each paste must bring back
+the entire original string from the desktop. Expect `AXE_CLIP` messages
+in order with `1 cleared`, `2 restored`, `3 cleared`, `4 restored`.
+
+## Local APKs on an offline desktop
+
+On 1 January 2027 the x86-64 LXE image at `5647ae911dbe` ran on a fresh
+NVMe overlay with four CPUs, 6 GiB of RAM and no network adapter. This was
+a technical check with the root account. The Store and personal accounts
+were outside its scope.
+
+Check each APK against the F-Droid metadata before placing it in
+`/Users/Shared` in the overlay. Run `axe install-local /Users/Shared/app0.apk`
+for the first package and repeat with the next file number. Confirm
+installation in the dialog. Check the package in `AXE_LOCAL_SAVED` and
+`AXE_BIND`, inspect the window after `AXE_WINDOW_READY`, then close it and
+check for `AXE_WINDOW_CLOSED 0` before proceeding.
+
+| File | Package | Version | APK SHA-256 prefix | First screen |
+|---|---|---|---|---|
+| app0.apk | com.ezpnix.writeon | 1.8 | 42029e49b64a | Terms of service, left unaccepted |
+| app1.apk | com.nickspatties.timeclock | 1.0.1 | 6b3b19d49bea | Clock with a blank task |
+| app2.apk | com.serwylo.lexica | 3.13.1 | 255d26352ab1 | New Game, English (US), Sprint |
+
+All three opened at 420 × 629 and closed with status 0.

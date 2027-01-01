@@ -273,6 +273,21 @@ unsafe extern "win64" fn timer_delete(key: u64, _cancel: u8, _wait: u8, _: u64) 
     memory::free(key as *mut u8);
     was
 }
+/// The timer of a device object calls its routine once a second.
+const SECOND: u64 = 10_000_000;
+extern "win64" fn device_timer(device: u64, run: u64, argument: u64) -> u32 {
+    let Some(domain) = context::domain() else { return INVALID };
+    let mut timers = domain.timers.lock();
+    timers.retain(|t| t.key != device);
+    timers.push(Timer { key: device, run, argument, due: 0, period: SECOND });
+    OK
+}
+extern "win64" fn device_timer_start(device: u64) {
+    with_timer(device, |t| t.due = pit::elapsed_100ns() + SECOND);
+}
+extern "win64" fn device_timer_stop(device: u64) {
+    with_timer(device, |t| t.due = 0);
+}
 /// Run what is due, on the service thread of the device.
 pub(super) unsafe fn run_timers(domain: &Domain, context: &Context) -> bool {
     let now = pit::elapsed_100ns();
@@ -333,22 +348,38 @@ unsafe extern "win64" fn work_allocate(device: u64) -> *mut u8 {
 unsafe extern "win64" fn work_queue(p: *mut u8, run: u64, _queue: u32, argument: u64) {
     set(p, 0x08, run);
     set(p, 0x10, argument);
-    kernel::spawn(work_run as *const () as u64, p as u64, 0);
+    match context::domain() {
+        Some(domain) => super::workers::push(domain, p as u64),
+        None => crate::serial_println!("NT driver: work item without a device"),
+    }
 }
-unsafe extern "win64" fn work_run(p: *mut u8, _: u64) {
-    call!(field::<u64>(p, 0x08), field::<u64>(p, 0), field::<u64>(p, 0x10), p);
+pub(super) unsafe fn work_run(p: *mut u8) {
+    // The driver frees the item in its routine.
+    let argument: u64 = field(p, 0x10);
+    super::trace::work("begins", argument);
+    call!(field::<u64>(p, 0x08), field::<u64>(p, 0), argument, p);
+    super::trace::work("ends", argument);
 }
 
 // ---- memory for devices -------------------------------------------------------------------------------
-static RUNS: Spinlock<Vec<Run>> = Spinlock::new(Vec::new());
-unsafe extern "win64" fn contiguous(
+struct Given {
+    run: Run,
+    /// How often we look at it ourselves
+    held: u32,
+    ended: bool,
+}
+static RUNS: Spinlock<Vec<Given>> = Spinlock::new(Vec::new());
+pub(super) unsafe extern "win64" fn contiguous(
     bytes: usize,
     _lowest: u64,
     highest: u64,
     boundary: u64,
     _cache: u32,
 ) -> u64 {
-    let Some(run) = Run::new(bytes) else { return 0 };
+    let Some(run) = Run::new(bytes) else {
+        crate::serial_println!("NT driver: no {:#x} bytes of memory in one piece", bytes);
+        return 0;
+    };
     let first = run.physical();
     let last = first + bytes as u64 - 1;
     let crossed = boundary != 0 && first / boundary != last / boundary;
@@ -357,11 +388,49 @@ unsafe extern "win64" fn contiguous(
         return 0;
     }
     let address = run.ptr as u64;
-    RUNS.lock().push(run);
+    RUNS.lock().push(Given { run, held: 0, ended: false });
     address
 }
-unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
-    RUNS.lock().retain(|r| r.ptr as u64 != address);
+/// Where memory that drivers got from `contiguous` is seen. None if any part of
+/// it is something else. It stays until `given_back`, even if the driver frees it.
+pub(super) fn given(physical: u64, bytes: u64) -> Option<u64> {
+    let end = physical.checked_add(bytes).filter(|_| bytes != 0)?;
+    let mut all = RUNS.lock();
+    let inside = |g: &&mut Given| physical >= g.run.physical() && end <= g.run.physical() + g.run.bytes as u64;
+    let given = all.iter_mut().filter(|g| !g.ended).find(inside)?;
+    given.held += 1;
+    Some(given.run.ptr as u64 + (physical - given.run.physical()))
+}
+/// `address`: as `given` returned it. False if it is something else.
+pub(super) fn given_back(address: u64) -> bool {
+    let_run_go(address, |run| run.ptr as u64)
+}
+/// The same by its place in memory
+pub(super) fn given_back_at(physical: u64) -> bool {
+    let_run_go(physical, Run::physical)
+}
+fn let_run_go(address: u64, start: impl Fn(&Run) -> u64) -> bool {
+    let mut all = RUNS.lock();
+    let inside = |g: &Given| (start(&g.run)..start(&g.run) + g.run.bytes as u64).contains(&address);
+    let Some(i) = all.iter().position(|g| g.held != 0 && inside(g)) else { return false };
+    all[i].held -= 1;
+    if all[i].held == 0 && all[i].ended {
+        let gone = all.swap_remove(i);
+        drop(all);
+        drop(gone);
+    }
+    true
+}
+pub(super) unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
+    let mut all = RUNS.lock();
+    let Some(i) = all.iter().position(|g| g.run.ptr as u64 == address && !g.ended) else { return };
+    if all[i].held != 0 {
+        all[i].ended = true;
+        return;
+    }
+    let gone = all.swap_remove(i);
+    drop(all);
+    drop(gone);
 }
 pub(super) unsafe extern "win64" fn mdl_allocate(address: u64, bytes: u32, _: u8, _: u8, _irp: u64) -> *mut u8 {
     let pages = ((address & 4095) + u64::from(bytes)).div_ceil(4096) as usize;
@@ -379,6 +448,20 @@ pub(super) unsafe extern "win64" fn mdl_build(p: *mut u8) {
     describe(p, field::<u64>(p, 0x20) + u64::from(field::<u32>(p, 0x2c)), field(p, 0x28));
     set(p, 0, next);
 }
+/// Kernel memory stays where it is, so locking only names its pages.
+unsafe extern "win64" fn mdl_lock(p: *mut u8, _mode: u8, _operation: u32) {
+    mdl_build(p);
+}
+unsafe extern "win64" fn contiguous_simple(bytes: usize, highest: u64) -> u64 {
+    contiguous(bytes, 0, highest, 0, 1)
+}
+unsafe extern "win64" fn contiguous_simple_free(address: u64) {
+    contiguous_free(address, 0, 1);
+}
+/// No debugger listens.
+static DEBUGGER: u8 = 0;
+static NO_DEBUGGER: u8 = 1;
+
 pub(super) unsafe extern "win64" fn mdl_free(p: *mut u8) {
     memory::free(p);
 }
@@ -616,6 +699,11 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "NtBuildNumber" => &raw const BUILD as usize,
         "KeNumberProcessors" => &raw const PROCESSORS as usize,
         "Mm64BitPhysicalAddress" => &raw const WIDE as usize,
+        "KdDebuggerEnabled" => &raw const DEBUGGER as usize,
+        "KdDebuggerNotPresent" => &raw const NO_DEBUGGER as usize,
+        "MmAllocateContiguousMemory" => contiguous_simple as *const () as usize,
+        "MmFreeContiguousMemory" => contiguous_simple_free as *const () as usize,
+        "MmProbeAndLockPages" => mdl_lock as *const () as usize,
         "PsThreadType" | "ExEventObjectType" => &raw const KIND as usize,
         "ZwCreateFile" => create_file as *const () as usize,
         "ZwOpenFile" => open_file as *const () as usize,
@@ -646,6 +734,9 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "WerLiveKernelSubmitReport"
         | "WerLiveKernelCancelReport" => unsupported as *const () as usize,
         "ExGetFirmwareEnvironmentVariable" => no_variable as *const () as usize,
+        "IoInitializeTimer" => device_timer as *const () as usize,
+        "IoStartTimer" => device_timer_start as *const () as usize,
+        "IoStopTimer" => device_timer_stop as *const () as usize,
         "ExAllocateTimer" => timer_allocate as *const () as usize,
         "ExSetTimer" => timer_set as *const () as usize,
         "ExCancelTimer" => timer_cancel as *const () as usize,
@@ -712,7 +803,9 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "ObDereferenceObjectDeferDelete"
         | "ProbeForRead"
         | "ProbeForWrite" => zero as *const () as usize,
-        _ => return super::library::find(name).or_else(|| super::support::find(name)),
+        _ => return super::library::find(name)
+            .or_else(|| super::support::find(name))
+            .or_else(|| super::rtl::find(name)),
     };
     Some(f as u64)
 }
@@ -725,7 +818,11 @@ pub(super) fn find_network(name: &str) -> Option<u64> {
     let f = match name {
         "GetIfEntry2" | "GetUnicastIpAddressEntry" | "GetUnicastIpAddressTable"
         | "NotifyUnicastIpAddressChange" => unsupported as *const () as usize,
-        "CancelMibChangeNotify2" | "FreeMibTable" => zero as *const () as usize,
+        // No other module of the network can find a driver here.
+        "NmrRegisterProvider" | "NmrDeregisterProvider" | "NmrWaitForProviderDeregisterComplete" => {
+            unsupported as *const () as usize
+        }
+        "NmrProviderDetachClientComplete" | "CancelMibChangeNotify2" | "FreeMibTable" => zero as *const () as usize,
         _ => return None,
     };
     Some(f as u64)

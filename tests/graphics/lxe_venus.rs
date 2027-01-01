@@ -32,6 +32,8 @@ thread_local! {
     static CARD: Cell<bool> = const { Cell::new(true) };
     /// Whether the graphics service can be started.
     static STARTS: Cell<bool> = const { Cell::new(true) };
+    /// Whether the service has a card with a Windows driver.
+    static WINDOWS: Cell<bool> = const { Cell::new(false) };
     /// Whether there is memory for one more worker.
     static ROOM: Cell<bool> = const { Cell::new(true) };
     static GRANT: Cell<bool> = const { Cell::new(true) };
@@ -112,6 +114,7 @@ mod drivers {
                 crate::STARTS.get()
             }
             pub fn room() -> bool { crate::ROOM.get() }
+            pub fn on_a_card() -> bool { crate::WINDOWS.get() && ready() }
         }
         pub mod service_fences {
             pub const BOARD_BYTES: u64 = 4096;
@@ -288,6 +291,9 @@ fn asking_for_a_card_starts_no_service() {
     assert_eq!(READY.get(), 0);
     assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 256);
     assert_eq!(READY.get(), 1);
+    // The service with the Windows driver of a card is a card.
+    WINDOWS.set(true);
+    assert_eq!(dispatch([4096, 256, 1, 0, 7, 0]), 256);
 }
 
 #[test]

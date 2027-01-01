@@ -122,16 +122,47 @@ extern "win64" fn handler() -> u32 {
 
 // ---- hardware ---------------------------------------------------------------------
 static MAPS: Spinlock<Vec<DeviceMapping>> = Spinlock::new(Vec::new());
-pub(super) extern "win64" fn map_io(address: u64, bytes: usize, _protection: u32) -> u64 {
+static LARGE: Spinlock<Vec<memory::Registers>> = Spinlock::new(Vec::new());
+/// The window of the kernel has 16 MiB for all devices.
+const SMALL: usize = 1 << 20;
+/// MmWriteCombined. Everything else is not cached.
+const COMBINED: u32 = 2;
+/// The same for MmMapIoSpaceEx, whose third number is the protection
+const PAGE_COMBINED: u32 = 0x400;
+extern "win64" fn map_io_ex(address: u64, bytes: usize, protection: u32) -> u64 {
+    map_io(address, bytes, if protection & PAGE_COMBINED != 0 { COMBINED } else { 0 })
+}
+pub(super) extern "win64" fn map_io(address: u64, bytes: usize, caching: u32) -> u64 {
     let page = address & !4095;
-    let span = ((address - page) as usize + bytes).next_multiple_of(4096);
-    let Some(map) = DeviceMapping::new(page, span) else { return 0 };
-    let base = map.base();
-    MAPS.lock().push(map);
+    let combine = caching == COMBINED;
+    let end = bytes.checked_add((address - page) as usize).and_then(|end| end.checked_next_multiple_of(4096));
+    let Some(span) = end else { return 0 };
+    let base = if span <= SMALL && !combine {
+        DeviceMapping::new(page, span).map(|map| {
+            let base = map.base();
+            MAPS.lock().push(map);
+            base
+        })
+    } else {
+        memory::Registers::new(page, span, combine).map(|map| {
+            let base = map.base;
+            LARGE.lock().push(map);
+            base
+        })
+    };
+    let Some(base) = base else {
+        crate::serial_println!("NT driver: no mapping for {:#x} bytes of a device at {:#x}", bytes, address);
+        return 0;
+    };
     base + (address - page)
 }
-extern "win64" fn unmap_io(address: u64, _bytes: usize) {
+pub(super) extern "win64" fn unmap_io(address: u64, _bytes: usize) {
     MAPS.lock().retain(|m| m.base() != address & !4095);
+    let gone = {
+        let mut large = LARGE.lock();
+        large.iter().position(|m| m.base == address & !4095).map(|i| large.swap_remove(i))
+    };
+    drop(gone);
 }
 pub(super) unsafe fn read_config(p: &PciDevice, at: u32, out: *mut u8, bytes: u32) -> u32 {
     let end = at.saturating_add(bytes).min(256);
@@ -613,7 +644,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlRaiseException" => raise_exception as *const () as usize,
         "__C_specific_handler" => handler as *const () as usize,
         "__chkstk" => nt_check_stack as *const () as usize,
-        "MmMapIoSpaceEx" | "MmMapIoSpace" => map_io as *const () as usize,
+        "MmMapIoSpace" => map_io as *const () as usize,
+        "MmMapIoSpaceEx" => map_io_ex as *const () as usize,
         "MmUnmapIoSpace" => unmap_io as *const () as usize,
         "IoGetAttachedDeviceReference" | "IoGetAttachedDevice" => attached as *const () as usize,
         "IoBuildSynchronousFsdRequest" => build_request as *const () as usize,

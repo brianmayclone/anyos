@@ -720,6 +720,8 @@ impl DisplayList {
                     );
                 }
 
+                let mut visual = super::bidi::visual(text, bx.text_rtl);
+                let mut split_gradient = false;
                 if matches!(bx.background.clip, BackgroundClipVal::Text)
                     && matches!(
                         bx.background.image,
@@ -727,9 +729,11 @@ impl DisplayList {
                     )
                     && draw_w > 1
                 {
-                    let chars: Vec<char> = text.chars().collect();
+                    let shown = super::bidi::shown(text, visual.as_deref());
+                    let chars: Vec<char> = shown.chars().collect();
                     let count = chars.len();
                     if count > 1 {
+                        split_gradient = visual.is_none();
                         let mut measured_widths = Vec::with_capacity(count);
                         let mut measured_total = 0i32;
                         for ch in &chars {
@@ -764,43 +768,33 @@ impl DisplayList {
                             } else {
                                 ((midpoint as i64 * 10000) / total) as i32
                             };
-                            let mut s = String::new();
-                            s.push(ch);
-                            self.push(
-                                x0,
-                                abs_y,
-                                w,
-                                draw_h,
-                                DrawKind::Text {
-                                    color: self.text_clip_gradient_color_at(bx, t).unwrap_or(color),
-                                    font_id,
-                                    font_size,
-                                    scale_x_percent,
-                                    letter_spacing: bx.letter_spacing,
-                                    synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
-                                    text: s,
-                                },
-                            );
+                            let shade = self.text_clip_gradient_color_at(bx, t).unwrap_or(color);
+                            if let Some(run) = &mut visual {
+                                run.gradient.push((x0 - abs_x, shade));
+                            } else {
+                                self.push(
+                                    x0,
+                                    abs_y,
+                                    w,
+                                    draw_h,
+                                    DrawKind::Text {
+                                        color: shade,
+                                        font_id,
+                                        font_size,
+                                        scale_x_percent,
+                                        letter_spacing: bx.letter_spacing,
+                                        synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
+                                        text: String::from(ch),
+                                        rtl: bx.text_rtl,
+                                        visual: None,
+                                    },
+                                );
+                            }
                             measured_x = measured_x.saturating_add(char_w);
                         }
-                    } else {
-                        self.push(
-                            abs_x,
-                            abs_y,
-                            draw_w,
-                            draw_h,
-                            DrawKind::Text {
-                                color,
-                                font_id,
-                                font_size,
-                                scale_x_percent,
-                                letter_spacing: bx.letter_spacing,
-                                synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
-                                text: text.clone(),
-                            },
-                        );
                     }
-                } else {
+                }
+                if !split_gradient {
                     self.push(
                         abs_x,
                         abs_y,
@@ -814,6 +808,8 @@ impl DisplayList {
                             letter_spacing: bx.letter_spacing,
                             synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                             text: text.clone(),
+                            rtl: bx.text_rtl,
+                            visual,
                         },
                     );
                 }

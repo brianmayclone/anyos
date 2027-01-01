@@ -246,6 +246,14 @@ extern "win64" fn unsupported() -> u32 {
     crate::serial_println!("NT driver: signature check is not supported");
     UNSUPPORTED
 }
+unsafe extern "win64" fn random(_engine: u64, out: *mut u8, bytes: u32, _flags: u32) -> u32 {
+    if out.is_null() {
+        return 0xc000_000d;
+    }
+    crate::crypto::random::fill_random(core::slice::from_raw_parts_mut(out, bytes as usize));
+    0
+}
+
 pub(super) fn find(name: &str) -> Option<u64> {
     let f = match name {
         "BCryptOpenAlgorithmProvider" => open as *const () as usize,
@@ -254,6 +262,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         }
         "BCryptGetProperty" => property as *const () as usize,
         "BCryptCreateHash" => hash_create as *const () as usize,
+        "BCryptGenRandom" => random as *const () as usize,
         "BCryptHashData" => hash_data as *const () as usize,
         "BCryptFinishHash" => hash_finish as *const () as usize,
         "BCryptGenerateSymmetricKey" => key_create as *const () as usize,

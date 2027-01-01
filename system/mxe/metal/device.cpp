@@ -27,7 +27,7 @@ static Device *start(decltype(Device::driver) driver) {
   float first = 1; VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; q.queueFamilyIndex = f; q.queueCount = 1; q.pQueuePriorities = &first; VkDeviceCreateInfo c{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &all}; c.queueCreateInfoCount = 1; c.pQueueCreateInfos = &q;
   const char *shared = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, *rows = VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME, *used[4]; bool sharing = false; c.ppEnabledExtensionNames = used; 
   for (const VkExtensionProperties &x : list) { if (!strcmp(x.extensionName, shared)) { sharing = true; used[c.enabledExtensionCount++] = shared; } if (!strcmp(x.extensionName, rows)) { d->explicit_rows = true; used[c.enabledExtensionCount++] = rows; } }
-  if (has(reading)) used[c.enabledExtensionCount++] = reading; if (has(ordering)) used[c.enabledExtensionCount++] = ordering; d->fetch = read.dynamicRenderingLocalRead; d->ordered = d->fetch && order.rasterizationOrderColorAttachmentAccess;
+  if (has(reading)) used[c.enabledExtensionCount++] = reading; if (has(ordering)) used[c.enabledExtensionCount++] = ordering; d->fetch = read.dynamicRenderingLocalRead; d->each_sample = all.features.sampleRateShading; d->ordered = d->fetch && order.rasterizationOrderColorAttachmentAccess;
   // Without a graphics card, threads of the driver do the work. They get what
   // the program leaves, or its sound has gaps. They take over the priority of
   // this thread, which is lowered only if it may go up again.

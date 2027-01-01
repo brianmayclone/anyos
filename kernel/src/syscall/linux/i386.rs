@@ -183,6 +183,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         158 => LINUX_SYS_SCHED_YIELD,
         159 => LINUX_SYS_SCHED_GET_PRIORITY_MAX,
         160 => LINUX_SYS_SCHED_GET_PRIORITY_MIN,
+        161 => LINUX_SYS_SCHED_RR_GET_INTERVAL,
         162 => return linux_clock_nanosleep(0, 0, a, b, true),
         168 => LINUX_SYS_POLL,
         172 => LINUX_SYS_PRCTL,
@@ -234,6 +235,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         200 => LINUX_SYS_GETGID,
         201 => LINUX_SYS_GETEUID,
         202 => LINUX_SYS_GETEGID,
+        212 => LINUX_SYS_CHOWN, // chown32, including -1 to preserve an ID
         217 => LINUX_SYS_PIVOT_ROOT,
         218 => LINUX_SYS_MINCORE, // Mesa checks pointers with it
         219 => LINUX_SYS_MADVISE,
@@ -296,6 +298,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         }
         311 => LINUX_SYS_SET_ROBUST_LIST,
         312 => LINUX_SYS_GET_ROBUST_LIST,
+        313 => LINUX_SYS_SPLICE,
+        315 => LINUX_SYS_TEE,
         319 => LINUX_SYS_EPOLL_PWAIT,
         // Preserve the time layout in the unused fifth argument. Both forms
         // must pass the same namespace restrictions as native utimensat.
@@ -334,8 +338,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         362 => LINUX_SYS_CONNECT,
         363 => LINUX_SYS_LISTEN,
         364 => LINUX_SYS_ACCEPT4,
-        365 if b == 0 && c == 11 => LINUX_SYS_GETSOCKOPT, // IP_RECVERR (int)
-        366 if b == 0 && c == 11 => LINUX_SYS_SETSOCKOPT,
+        365 if b == 0 && matches!(c, 4 | 11) => LINUX_SYS_GETSOCKOPT, // IP_OPTIONS, IP_RECVERR
+        366 if b == 0 && matches!(c, 4 | 11) => LINUX_SYS_SETSOCKOPT,
         // TCP integer options share the same representation on both ABIs.
         365 if b == 6 || (b == 41 && c == 26) => LINUX_SYS_GETSOCKOPT, // IPV6_V6ONLY
         366 if b == 6 || (b == 41 && c == 26) => LINUX_SYS_SETSOCKOPT,
@@ -370,6 +374,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         413 => LINUX_SYS_PSELECT6,
         420 => return linux_semop(a, b, c, d),
         422 => LINUX_SYS_FUTEX,
+        423 => LINUX_SYS_SCHED_RR_GET_INTERVAL,
         434 => LINUX_SYS_PIDFD_OPEN,
         435 => LINUX_SYS_CLONE3,
         436 => LINUX_SYS_CLOSE_RANGE,
@@ -416,7 +421,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         _ => {}
     }
     [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9] = args;
-    dispatch_checked(&mut regs)
+    // Both interval layouts must pass through the same namespace filter.
+    dispatch_checked(&mut regs, number == 161)
 }
 
 // waitpid and wait4 share the same child selection and reaping rules.

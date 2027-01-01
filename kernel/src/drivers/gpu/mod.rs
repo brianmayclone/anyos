@@ -954,6 +954,14 @@ pub trait GpuDriver: Send {
 /// the `None` case gracefully.
 static GPU: Mutex<adapters::Devices> = Mutex::new(adapters::Devices::new());
 
+// Only accessed under the GPU mutex. Never hold this lock across driver I/O.
+static SETTINGS_KEYS: crate::sync::spinlock::Spinlock<output::SettingsKeys> =
+    crate::sync::spinlock::Spinlock::new(output::SettingsKeys::new());
+
+pub(crate) fn settings_keys(outputs: &[(u32, u64)]) -> [u64; MAX_OUTPUTS] {
+    SETTINGS_KEYS.lock().assign(outputs)
+}
+
 /// Per-output rotation table, in 90° steps (0..=3). 0 = native landscape
 /// (the boot default). Updated by `apply_layout` whenever a layout is
 /// committed; read by `sys_display_get_rotation` so the compositor can
@@ -1043,6 +1051,7 @@ pub fn register(driver: Box<dyn GpuDriver>, display_id: Option<u16>) {
     let card = display_id.and_then(adapters::card_at);
     let mut gpu = GPU.lock();
     gpu.show(driver, display_id, card);
+    *SETTINGS_KEYS.lock() = output::SettingsKeys::new();
     // Replacing scanout alone cannot recover a poisoned render queue.
     if gpu.offload.is_none() {
         GPU_POISONED.store(false, Ordering::Release);

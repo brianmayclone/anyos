@@ -1046,22 +1046,15 @@ pub fn clipboard_get() -> Option<alloc::string::String> {
         return None;
     }
     let st = state();
-    let mut buf = [0u8; 4096];
-    let mut format: u32 = 0;
-    let len = (dll().get_clipboard)(
-        st.channel_id,
-        st.sub_id,
-        buf.as_mut_ptr(),
-        buf.len() as u32,
-        &mut format,
-    );
-    if len == 0 {
-        return None;
-    }
-    let actual = (len as usize).min(buf.len());
-    core::str::from_utf8(&buf[..actual])
-        .ok()
-        .map(|s| alloc::string::String::from(s))
+    let (buf, _) = super::clipboard::read_text(|buf| {
+        let mut format = 0;
+        let n = (dll().get_clipboard)(
+            st.channel_id, st.sub_id, buf.as_mut_ptr(), buf.len() as u32, &mut format,
+        );
+        (n, format)
+    });
+    if buf.is_empty() { return None; }
+    alloc::string::String::from_utf8(buf).ok()
 }
 
 /// Show a desktop notification banner via the compositor.

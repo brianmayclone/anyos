@@ -201,6 +201,18 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                 result as u32
             }
             0x071c => graphics_trial(arg),
+            // Windows display drivers: 0 whether one can be used on this card,
+            // 1 stop it.
+            0x071d => {
+                let Some(r) = copy_user_bytes(arg, 4, 4) else { return (-14i32) as u32; };
+                let at = (r[0], r[1], r[2]);
+                match r[3] {
+                    0 => crate::drivers::nt::cards::usable(at),
+                    1 if !crate::task::scheduler::current_thread_is_root() => (-13i32) as u32,
+                    1 => crate::drivers::nt::cards::stop(at),
+                    _ => (-22i32) as u32,
+                }
+            }
             0x0713 if arg == 0 => crate::drivers::nt::revision(),
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },

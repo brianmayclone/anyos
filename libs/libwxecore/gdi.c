@@ -1997,11 +1997,6 @@ EXPORT Handle CreateFontW(int height, int width, int escapement, int orientation
     o->face[i] = face[i];
   return o->id;
 }
-int wxe_font_height(Handle id) {
-  Object *o = object(id);
-  if (!id) return 13;
-  return o && o->kind == FONT ? (o->height ? o->height : 16) : 0;
-}
 static int fixed_object(const Object *);
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -2061,6 +2056,17 @@ static int fixed_object(const Object *o) {
   return (o == &objects[OEM_FIXED] || o == &objects[ANSI_FIXED] || o == &objects[SYSTEM_FIXED] ||
           fixed_font(o->face, o->pitch)) && wxe_has_fixed_face();
 }
+// A negative LOGFONT height specifies the em. A positive height is the
+// full cell, with 16 pixels as the default. Inter has no line gap.
+static int inter_em(int height) {
+  return height < 0 ? -height : ((height ? height : 16) * 2048 + 1239) / 2478;
+}
+int wxe_font_height(Handle id) {
+  if (!id) return 13;
+  Object *o = object(id);
+  if (!o || o->kind != FONT) return 0;
+  return fixed_object(o) ? fixed_metrics(o->requested_height).size : inter_em(o->requested_height);
+}
 int wxe_fixed_size(Handle dc) {
   const Context *d = context(dc);
   return d && fixed_object(d->selected[FONT]) ? fixed_metrics(d->selected[FONT]->requested_height).size : 0;
@@ -2076,20 +2082,30 @@ static void fixed_text_metrics(TextMetrics *m, int height) {
   m->average = m->maximum = f.width;
   m->family = 0x36; // FF_MODERN without TMPF_FIXED_PITCH, which means variable
 }
+static int font_units(int units, int em) {
+  return (units * em + (units < 0 ? -1024 : 1024)) / 2048;
+}
 EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   Context *d = context(id);
   if (!d || !m)
     return 0;
   Object *o = d->selected[FONT];
-  int h = o->height ? o->height : 16;
-  int w = o->height && o->width ? o->width : (h + 1) / 2;
-  int descent = (h * 3 + 8) / 16;
-  *m = (TextMetrics){.height = h, .ascent = h - descent, .descent = descent,
-                     .average = w, .maximum = w, .weight = o->weight ? o->weight : 400,
+  int em = inter_em(o->requested_height);
+  int w = o->height && o->width ? o->width : (em + 1) / 2;
+  *m = (TextMetrics){.average = w, .maximum = w, .weight = o->weight ? o->weight : 400,
                      .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd, .fallback = '?',
                      .space = ' ', .italic = o->italic, .underlined = o->underline,
                      .struck = o->strikeout, .family = 0x27, .charset = o->charset};
-  if (fixed_object(o)) fixed_text_metrics(m, o->requested_height);
+  if (fixed_object(o)) {
+    fixed_text_metrics(m, o->requested_height);
+  } else {
+    // Match the separate rounding in libfont and wxe_large_text so
+    // TA_BASELINE places glyphs inside a cell allocated from TEXTMETRIC.
+    m->ascent = font_units(1984, em);
+    m->descent = font_units(494, em);
+    m->height = m->ascent + m->descent;
+    m->internal = m->height - em;
+  }
   return 1;
 }
 #include "textmetrics.h"
@@ -2116,9 +2132,6 @@ _Static_assert(sizeof(OutlineW) == 232 && sizeof(OutlineA) == 232, "Win64 OUTLIN
 _Static_assert(offsetof(OutlineW, names) == 200 && offsetof(OutlineA, names) == 200, "font name offsets");
 
 #include "gdi_mono_metrics.h"
-static int font_units(int units, int em) {
-  return (units * em + (units < 0 ? -1024 : 1024)) / 2048;
-}
 static unsigned outline_metrics(Handle id, unsigned bytes, void *out, int wide) {
   static const char *const regular[] = {"Inter", "Inter", "Regular", "Inter"};
   static const char *const mono[] = {mono_family, mono_family, "Regular", "JetBrains Mono NL Regular"};
@@ -2126,9 +2139,8 @@ static unsigned outline_metrics(Handle id, unsigned bytes, void *out, int wide) 
   TextMetrics tm;
   if (!GetTextMetricsW(id, &tm)) return 0;
   Object *font = context(id)->selected[FONT];
-  // Inter Regular: head, hhea, OS/2 and post. A negative LOGFONT
-  // height specifies an em size, a positive height the full cell.
-  int em = font->requested_height < 0 ? tm.height : (tm.height * 2048 + 1239) / 2478;
+  // Inter Regular: head, hhea, OS/2 and post.
+  int em = tm.height - tm.internal;
   OutlineBody body = {
       .selection = 64, .rise = 1, .em = 2048,
       .ascent = font_units(1984, em), .descent = font_units(-494, em),

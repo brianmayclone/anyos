@@ -20,10 +20,10 @@ import threading
 
 try:
     from .serial_log import serial_log, stage_log_control
-    from .serial_exit import check_prior_exit, interrupted_exit
+    from .serial_exit import bound_exit, launcher, launches
 except ImportError:  # not imported as a part of the package
     from serial_log import serial_log, stage_log_control
-    from serial_exit import check_prior_exit, interrupted_exit
+    from serial_exit import bound_exit, launcher, launches
 
 HERE = Path(__file__).resolve().parent
 HELD_TIME = 1700000000  # Last change of the file in the test packages.
@@ -323,6 +323,9 @@ class Guest:
 
     def enter(self, text):
         self.text(text)
+        if getattr(self, "_submitting", False):
+            # Typing may take seconds. No spawn before Return belongs to it.
+            self._skip_unread()
         self.key("ret")
 
     def text(self, text):
@@ -434,9 +437,8 @@ class Guest:
               f"the program or wxe run did not end with {expected}, see {self.log}")
         return out
 
-    def _command_exit(self, command, finished, timeout, repeated=None):
-        """Keep the original serial bytes and consume only through this exit."""
-        # A previous command may have left an unread exit in the log.
+    def _skip_unread(self):
+        """Discard stale output without losing a kernel panic."""
         try:
             start = self.log.stat().st_size
         except FileNotFoundError:
@@ -448,27 +450,46 @@ class Guest:
                 stream.seek(self.offset)
                 self._check_panic(stream.read(start - self.offset))
             self.offset = start
-        self.enter(command)
+
+    def _command_exit(self, command, finished, timeout, repeated=None):
+        """Keep the original serial bytes and consume only through this exit."""
+        line, program = launcher(command)
+        spawn = launches(program)
+        self._skip_unread()
+        self._submitting = True
         try:
-            out = self.wait(finished + b"|" + repeated if repeated else finished, timeout)
+            self.enter(line)
+        finally:
+            self._submitting = False
+        start = self.offset
+        deadline = time.monotonic() + timeout
+        pattern = finished + b"|" + repeated if repeated else finished
+        out = b""
+        try:
+            while True:
+                block = self.wait(pattern, deadline - time.monotonic())
+                if repeated and re.search(repeated, block):
+                    break
+                out += block
+                result = bound_exit(out, spawn, finished, self.log)
+                if result:
+                    return out, result[0], False, result[2] if line == command else 0
         except TimeoutError:
             with self.log.open("rb") as stream:
                 stream.seek(start)
                 data = stream.read()
             self._check_panic(data)
-            recovered = interrupted_exit(data, finished, self.log)
+            recovered = bound_exit(data, spawn, finished, self.log, recover=True)
             if recovered is None:
                 raise
-            status, end = recovered
+            status, end, begin = recovered
             self.offset = start + end
             print("interrupted launcher exit, status", status, flush=True)
-            return data[:end], status, True
-        check_prior_exit(out, finished, self.log)
-        if repeated and re.search(repeated, out):
-            print("typed again:", command, flush=True)
-            time.sleep(1)
-            return self._command_exit(command, finished, timeout)
-        return out, int(re.search(finished, out)[1]), False
+            return data[:end], status, True, begin if line == command else 0
+
+        print("typed again:", command, flush=True)
+        time.sleep(1)
+        return self._command_exit(command, finished, timeout)
 
     def command(self, command, timeout=90, *, expected_status=None):
         print(command, flush=True)
@@ -480,34 +501,43 @@ class Guest:
         windows = command.rsplit("&& ")[-1].startswith("wxe run ")
         repeated = rf"sys_spawn: FAILED path='/System/bin/(?!{re.escape(name)}')".encode() \
             + b"".join(re.escape(char).encode() + b"+" for char in name) + b"'"
-        out, status, recovered = self._command_exit(command, finished, timeout, repeated)
+        out, status, recovered, begin = self._command_exit(command, finished, timeout, repeated)
         path = command.split()[2] if command.startswith("lxe run /") else None
-        missing = re.search(rb"lxe run: cannot read '([^']*)'", out)
+        missing = re.compile(rb"lxe run: cannot read '([^']*)'").search(out, begin) if path else None
         if not recovered and path and missing and not missing[1].endswith(b"/rootfs" + path.encode()):
             print("typed again:", command, flush=True)
             time.sleep(1)
-            out, status, recovered = self._command_exit(command, finished, timeout)
+            out, status, recovered, begin = self._command_exit(command, finished, timeout)
         # The shell saves what it was given. A longer history than expected
         # proves that a key arrived twice.
         sizes = history_sizes(out, self.done)
         before = sizes[-2] if len(sizes) > 1 else self.history
-        extra = sizes[-1] - before - len(command.encode()) - 1 if sizes and before else 0
+        extra = sizes[-1] - before - len(launcher(command)[0].encode()) - 1 if sizes and before else 0
         if (not recovered and status != (expected_status or 0) and extra > 0
-                and not (windows and b"exited with" in out)):
+                and not (windows and out.find(b"exited with", begin) >= 0)):
             print(f"typed again ({extra} keys too many):", command, flush=True)
             time.sleep(1)
-            out, status, recovered = self._command_exit(command, finished, timeout)
+            out, status, recovered, begin = self._command_exit(command, finished, timeout)
             sizes = history_sizes(out, self.done) or sizes
         self.history = sizes[-1] if sizes else 0
+        # A late WXE report or error before the launch is stale as well.
+        if windows and "&& " in command:
+            # A failed cd skips wxe. Never use an old program's status
+            # as the expected result of the shell's status reporter.
+            stage = launches("wxe").search(out)
+            windows = stage is not None
+            if stage:
+                begin = stage.start()
         # A Windows program names its result, and the shell has to get the
         # same one. The caller checks whether it is the right result.
-        ended = re.findall(rb"wxe run: process \d+ exited with (\d+)", out) \
+        ended = re.compile(rb"wxe run: process \d+ exited with (\d+)").findall(out, begin) \
             if windows and expected_status is None else []
         expected_status = int(ended[-1]) if ended else expected_status or 0
         check(status == expected_status,
               f"{command} returned {status}, expected {expected_status}, see {self.log}")
         if status == 0 or ended:
-            check(b"[FATAL]" not in out and b"[ERROR]" not in out, f"{command} failed, see {self.log}")
+            check(out.find(b"[FATAL]", begin) < 0 and out.find(b"[ERROR]", begin) < 0,
+                  f"{command} failed, see {self.log}")
         time.sleep(.65)
         return out
 

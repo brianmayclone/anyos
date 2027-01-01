@@ -10,8 +10,13 @@ mod hashmap {
 mod json;
 #[path = "../system/compositor/settings/src/page_apps/ownership.rs"]
 mod ownership;
+#[path = "../libs/libwxecore/src/start_menu/version.rs"]
+mod version;
 
-use ownership::{owning_package, windows_launcher};
+#[path = "../libs/libopen/src/launcher.rs"]
+mod launcher;
+use launcher::{launcher_version, windows_launcher};
+use ownership::owning_package;
 
 const ID: &str = "org.wxe.Example-lnk";
 const LINK: &str = "ProgramData/Microsoft/Windows/Start Menu/Programs/Example.lnk";
@@ -74,4 +79,38 @@ fn a_new_owner_cannot_turn_a_menu_confirmation_into_package_removal() {
     assert_eq!(confirmed_owner(true, None), Ok(None));
     assert_eq!(confirmed_owner(false, Some("app".into())), Ok(Some("app".into())));
     assert_eq!(confirmed_owner(false, None), Ok(None));
+}
+
+#[test]
+fn legacy_windows_version_is_not_a_product_version() {
+    assert_eq!(launcher_version(true, "", "1.0".into()), "");
+    assert_eq!(launcher_version(true, "version_source=ProductVersion\r\n", "1.0".into()), "1.0");
+    assert_eq!(launcher_version(false, "", "1.0".into()), "1.0");
+    assert_eq!(launcher_version(true, "", "0.85".into()), "0.85");
+}
+
+#[test]
+fn refresh_marks_an_actual_one_point_zero_for_settings() {
+    let info = format!("id={}\nexec=Launch\nversion=1.0\nwxe_link={LINK}\n", version::launcher_id(LINK));
+    let refreshed = version::revised(&info, LINK, "1.0").unwrap();
+    assert_eq!(launcher_version(true, &info, "1.0".into()), "");
+    assert_eq!(launcher_version(true, &refreshed, "1.0".into()), "1.0");
+}
+
+#[test]
+fn refreshed_version_requires_the_selected_launcher() {
+    use launcher::refreshed_version;
+    let info = format!("id={ID}\nexec=Launch\nwxe_link={LINK}\nversion_source=ProductVersion\n");
+    let new = format!("{info}version=0.85\n");
+    assert_eq!(refreshed_version(ID, &new).as_deref(), Some("0.85"));
+    assert_eq!(refreshed_version(ID, &format!("{info}version=\n")).as_deref(), Some(""));
+    assert_eq!(refreshed_version(ID, &info), None);
+    assert_eq!(refreshed_version("org.wxe.Other", &new), None);
+    assert_eq!(refreshed_version(ID, &format!("{new}id={ID}\n")), None);
+    assert_eq!(refreshed_version(ID, &format!("{new}version=2\n")), None);
+    for extra in ["exec=Other", "wxe_link=Other.lnk", "version_source=Other", " version =2"] {
+        assert_eq!(refreshed_version(ID, &format!("{new}{extra}\n")), None);
+    }
+    assert_eq!(refreshed_version(ID, &new.replace("exec=Launch", "exec=Other")), None);
+    assert_eq!(refreshed_version(ID, &new.replace("ProductVersion", "Other")), None);
 }

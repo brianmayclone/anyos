@@ -19,6 +19,8 @@ impl DisplayList {
                 letter_spacing: bx.letter_spacing,
                 synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                 text: text.clone(),
+                rtl: bx.text_rtl,
+                visual: super::bidi::visual(text, bx.text_rtl),
             });
             let margin = cast.margin;
             self.push(

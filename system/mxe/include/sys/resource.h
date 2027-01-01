@@ -9,6 +9,7 @@ struct rusage { struct timeval ru_utime, ru_stime; long ru_maxrss, ru_ixrss, ru_
 #define RLIMIT_CPU 0
 #define RLIMIT_STACK 3
 #define RLIMIT_CORE 4
+#define RLIMIT_AS 5
 #define RLIMIT_NOFILE 8
 #define RUSAGE_SELF 0
 #define RUSAGE_CHILDREN (-1)

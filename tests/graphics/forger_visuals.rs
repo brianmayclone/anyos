@@ -197,6 +197,49 @@ fn the_colour_of_a_lake_has_no_seam_between_chunks() {
 }
 
 #[test]
+fn the_hands_have_a_place_that_nothing_else_shows() {
+    use textures::*;
+    assert_eq!(slot(HAND), block::AIR as usize);
+    assert!((0..1100).filter(|id| *id != HAND).all(|id| slot(id) != slot(HAND)));
+    // Their skin is warm and no copy of the one that figures have.
+    let mean = |id| {
+        let [colors, _] = layer(slot(id), 64);
+        [0, 1, 2].map(|k| colors.chunks_exact(4).map(|c| c[k] as f32).sum::<f32>() / 4096.0)
+    };
+    let (own, others) = (mean(HAND), mean(SKIN));
+    assert!(own[0] > own[1] * 1.3 && own[1] > own[2] * 1.2, "{own:?}");
+    assert!((0..3).all(|k| own[k] < others[k] - 8.0), "{own:?} {others:?}");
+    // Nothing on a shore shows it.
+    let mut scene = world::World::new(164);
+    scene.ensure_chunks_around(0, 0, 6);
+    let mut wet = 0;
+    for (cx, cz) in (-4..4).flat_map(|x| (-4..4).map(move |z| (x, z))) {
+        let out = mesh::build_chunk_mesh(&scene, cx, cz);
+        wet += out.water_vertex_count;
+        for v in out.vertices[..out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX].chunks_exact(mesh::FLOATS_PER_VERTEX) {
+            let place = (v[4] * ATLAS_ROWS as f32) as usize * ATLAS_COLS + (v[3].abs() * ATLAS_COLS as f32) as usize;
+            assert_ne!(place, slot(HAND), "{v:?}");
+        }
+    }
+    assert!(wet > 1000, "{wet}");
+}
+
+#[test]
+fn a_running_fountain_shows_water() {
+    use textures::*;
+    let mut out = Vec::new();
+    mesh::machines::splash(&mut out, [0, 0, 0], 0.3);
+    assert!(!out.is_empty());
+    for v in out.chunks_exact(mesh::FLOATS_PER_VERTEX) {
+        let place = (v[4] * ATLAS_ROWS as f32) as usize * ATLAS_COLS + (v[3].abs() * ATLAS_COLS as f32) as usize;
+        assert_eq!(place, slot(block::WATER));
+    }
+    let [colors, _] = layer(slot(block::WATER), 64);
+    let [r, g, b] = [0, 1, 2].map(|k| colors.chunks_exact(4).map(|c| c[k] as f32).sum::<f32>() / 4096.0);
+    assert!(r < 60.0 && g > 120.0 && b > g, "{r} {g} {b}");
+}
+
+#[test]
 fn adjacent_lanterns_keep_separate_posts_across_negative_coordinates() {
     let mut scene = world::World::new(0);
     let mut chunk = world::Chunk::new();
@@ -957,7 +1000,7 @@ fn holes(scene: &world::World, middle: [i32; 3], seen: usize) -> Vec<([f32; 3], 
         let (first, count) = m.ranges.all(mesh::Kind::Terrain);
         let terrain = &m.vertices[first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX];
         for t in terrain.chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
-            if t[3] < 0.0 && [block::LEAVES, block::NEEDLES].iter().any(|&id| t[9] == block::translucency(id)) {
+            if t[3] < 0.0 && [block::LEAVES, block::NEEDLES].iter().any(|&id| t[9] == block::translucency(id) || t[9] == block::translucency(id) + mesh::foliage::HEART) {
                 continue;
             }
             faces.push([0, 1, 2].map(|k| [0, 1, 2].map(|j| t[k * mesh::FLOATS_PER_VERTEX + j])));
@@ -1501,7 +1544,7 @@ fn boughs_of_a_spruce_follow_its_needles() {
         let (first, count) = m.ranges.all(mesh::Kind::Terrain);
         let terrain = &m.vertices[first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX];
         let needles: Vec<_> = terrain.chunks_exact(mesh::FLOATS_PER_VERTEX)
-            .filter(|v| v[9] == block::translucency(block::NEEDLES))
+            .filter(|v| v[9] == block::translucency(block::NEEDLES) + mesh::foliage::HEART)
             .map(|v| [v[0], v[1], v[2]]).collect();
         let far = |k: usize, sign: f32| needles.iter().map(|p| (p[k] - 8.5) * sign).fold(0.0, f32::max);
         ([far(0, -1.0), far(0, 1.0), far(2, -1.0), far(2, 1.0)], needles.iter().map(|p| p[1]).fold(0.0, f32::max), needles.len() / 3)
@@ -1553,4 +1596,119 @@ fn a_level_mirror_shows_the_shore_and_not_the_ground_of_the_lake() {
     let at = |t: f32| { let [_, _, z, w] = drawn([1.0 * t, from[1] + 6.0 * t, -8.0 * t]); z / w };
     assert!((11..90).all(|t| at(t as f32 * 0.1) < at(t as f32 * 0.1 + 0.1)));
     assert!(plane::below(&mvp, level, -0.2).is_none());
+}
+
+/// Two holes reach equally far below the level of the sea. Only the land
+/// beside the one with water in it is marked as washed by waves.
+#[test]
+fn a_pit_far_from_water_stays_dry() {
+    use mesh::{damp::DRY, FLOATS_PER_VERTEX};
+    use world::SEA_LEVEL;
+    let dig = |pond: bool| {
+        let mut world = world::World::new(1);
+        for (cx, cz) in (0..9).map(|i| (i % 3 - 1, i / 3 - 1)) {
+            let mut chunk = world::Chunk::new();
+            (0..256).for_each(|i| (50..=SEA_LEVEL as usize).for_each(|y| chunk.set(i % 16, y, i / 16, block::STONE)));
+            world.chunks.insert((cx, cz), chunk);
+        }
+        for (x, z) in (0..16).map(|i| (6 + i % 4, 6 + i / 4)) {
+            (SEA_LEVEL - 4..=SEA_LEVEL).for_each(|y| {
+                world.set_block(x, y, z, if pond { block::WATER } else { block::AIR });
+            });
+        }
+        let mesh = mesh::build_chunk_mesh(&world, 0, 0);
+        // The rim and the walls of the hole: height and mark.
+        let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX];
+        let near = |v: &&[f32]| [v[0], v[2]].iter().all(|p| (6.0..=10.0).contains(p)) && (SEA_LEVEL as f32 - 4.0..=SEA_LEVEL as f32 + 1.0).contains(&v[1]);
+        solid.chunks_exact(FLOATS_PER_VERTEX).filter(near).map(|v| (v[1], v[9])).collect::<Vec<_>>()
+    };
+    let (dry, wet) = (dig(false), dig(true));
+    assert!(dry.len() > 20 && dry.iter().all(|v| v.1 == DRY), "{:?}", &dry[..8]);
+    assert!(wet.len() > 20 && wet.iter().all(|v| v.1 == 0.0), "{:?}", &wet[..8]);
+}
+
+#[test]
+fn the_whole_trunk_of_a_tall_tree_sees_the_sky() {
+    use mesh::FLOATS_PER_VERTEX;
+    for leaves in [block::LEAVES, block::NEEDLES] {
+        let mut world = world::World::new(1);
+        for (cx, cz) in (0..9).map(|i| (i % 3 - 1, i / 3 - 1)) {
+            let mut chunk = world::Chunk::new();
+            (0..256).for_each(|i| (50..=70).for_each(|y| chunk.set(i % 16, y, i / 16, if y == 70 { block::GRASS } else { block::STONE })));
+            chunk.survey();
+            world.chunks.insert((cx, cz), chunk);
+        }
+        let tall = 9;
+        (71..71 + tall).for_each(|y| world.set_block(8, y, 8, block::WOOD_LOG));
+        (71 + tall..73 + tall).for_each(|y| world.set_block(8, y, 8, leaves));
+        let mesh = mesh::build_chunk_mesh(&world, 0, 0);
+        let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX];
+        // The bark between foot and crown. Above the light stands the horizon.
+        let bark = |v: &&[f32]| (v[0] - 8.5).abs() < 0.8 && (v[2] - 8.5).abs() < 0.8 && (71.0..71.0 + tall as f32).contains(&v[1]) && v[9] == 0.0 && v[7] == 0.0;
+        let light: Vec<_> = solid.chunks_exact(FLOATS_PER_VERTEX).filter(bark).map(|v| v[5].rem_euclid(8.0)).collect();
+        assert!(light.len() > 200 && light.iter().all(|l| *l > 0.9), "{} {:?}", light.len(), light.iter().cloned().fold(9.0, f32::min));
+    }
+}
+
+/// Nine chunks of land, as high as `height` tells, before anybody changes it.
+fn land(height: impl Fn(i32, i32) -> i32) -> world::World {
+    let mut world = world::World::new(1);
+    for (cx, cz) in (0..9).map(|i| (i % 3 - 1, i / 3 - 1)) {
+        let mut chunk = world::Chunk::new();
+        for (x, z) in (0..256).map(|i| (i % 16, i / 16)) {
+            let top = height(cx * 16 + x as i32, cz * 16 + z as i32);
+            (40..=top).for_each(|y| chunk.set(x, y as usize, z, if y == top { block::GRASS } else { block::DIRT }));
+        }
+        chunk.survey();
+        world.chunks.insert((cx, cz), chunk);
+    }
+    world
+}
+
+#[test]
+fn levelled_land_has_no_strips_of_shade() {
+    // A hillside is dug off on one side and filled up on the other.
+    let mut world = land(|x, z| 70 + (x + z / 3 - 8).div_euclid(3));
+    for (x, z) in (-16..32).flat_map(|x| (-16..32).map(move |z| (x, z))) {
+        for y in 55..=world.top(x, z).max(70) {
+            world.set_block(x, y, z, if y > 70 { block::AIR } else if y == 70 { block::GRASS } else { block::DIRT });
+        }
+    }
+    assert!((0..16).any(|x| world.natural(x, 8) < 70) && (0..16).any(|x| world.natural(x, 8) == 70));
+    let shade = mesh::sunny::shade(&world, 0, 0);
+    // Only points of the land that is still there are drawn with it.
+    let before: Vec<bool> = (0..20 * 20).map(|i| world.natural(i % 20 - 1, i / 20 - 1) == 70).collect();
+    let old = |x: i32, z: i32| before[((z + 1) * 20 + x + 1) as usize];
+    let seen = |i: &usize| (0..4).any(|k| old((i % 17) as i32 - k % 2, (i / 17) as i32 - k / 2));
+    let dark = (0..17 * 17).filter(seen).filter(|i| shade[*i] > 0.0).count();
+    assert_eq!(dark, 0);
+    // A wall throws its shade on all of it, but only the land could show that.
+    (-16..32).flat_map(|x| (71..76).map(move |y| (x, y))).for_each(|(x, y)| world.set_block(x, y, 5, block::STONE));
+    let mesh = mesh::build_chunk_mesh(&world, 0, 0);
+    let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX];
+    let (mut inner, mut rim) = (0, 0);
+    for v in solid.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == 71.0 && v[3] < 0.0 && (0.005..0.085).contains(&v[9]) && v[2] > 6.5 && v[2] < 11.0) {
+        let (x, z) = (v[0] as i32, v[2] as i32);
+        let whole = (0..4).all(|k| old(x - k % 2, z - k / 2));
+        let short = math::length([v[6], v[7], v[8]]) < 0.999;
+        assert!(whole || !short, "a hard edge at {x} {z}");
+        if whole { inner += short as u32 } else { rim += 1 }
+    }
+    assert!(inner > 0 && rim > 0, "{inner} {rim}");
+}
+
+#[test]
+fn a_pillar_of_logs_in_a_house_of_logs_stays_dark() {
+    use mesh::FLOATS_PER_VERTEX;
+    let mut world = land(|_, _| 70);
+    for (x, z) in (2..14).flat_map(|x| (2..14).map(move |z| (x, z))) {
+        world.set_block(x, 77, z, block::WOOD_LOG);
+    }
+    (71..77).for_each(|y| world.set_block(8, y, 8, block::WOOD_LOG));
+    let mesh = mesh::build_chunk_mesh(&world, 0, 0);
+    let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX];
+    let pillar = |v: &[f32]| [v[0], v[2]].iter().all(|p| (7.5..=9.5).contains(p)) && (71.0..=77.0).contains(&v[1]);
+    let sides = solid.chunks_exact(3 * FLOATS_PER_VERTEX).filter(|t| t.chunks_exact(FLOATS_PER_VERTEX).all(pillar) && t[7].abs() < 0.1);
+    let light: Vec<_> = sides.map(|t| t[5].rem_euclid(8.0)).collect();
+    assert!(!light.is_empty() && light.iter().all(|l| *l <= 0.6), "{light:?}");
 }

@@ -1,0 +1,11 @@
+[package]
+name = "libhtmldoc"
+version = "0.1.0"
+edition = "2021"
+description = "HTML of the clipboard as parts of a document, and back"
+
+[lib]
+name = "libhtmldoc"
+
+[dependencies]
+libdocument = { path = "../libdocument" }

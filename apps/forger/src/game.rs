@@ -458,6 +458,7 @@ fn show_feast(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     }
     s.renderer.spray.step(&s.sim.world, dt);
     crate::caverns::step(s, dt);
+    crate::treesnow::step(s, dt);
     s.renderer.fireworks.step(feast.then_some(well), wind, dt);
     if let Some(sound) = &mut s.sound {
         for at in &s.renderer.fireworks.bangs {

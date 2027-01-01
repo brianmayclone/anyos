@@ -5,15 +5,23 @@
 //! `driver.conf`. A driver only gets a device that nothing else claims.
 mod cng;
 mod context;
+#[cfg(feature = "kunit")]
+pub(crate) use context::{test_crashes, test_thread_objects, test_work_items};
 mod cx;
+pub(crate) mod cards;
 mod dma;
+mod executive;
+mod identities;
 mod image;
 mod interrupt;
 mod kernel;
 mod library;
 mod memory;
+#[cfg(feature = "kunit")]
+pub(crate) use memory::test_blocks;
 mod ndis;
 mod objects;
+mod rtl;
 pub(crate) mod spb;
 mod storport;
 mod support;
@@ -21,15 +29,18 @@ mod system;
 mod calls;
 mod trace;
 pub(crate) mod usb;
+mod wddm;
+pub(crate) use wddm::display;
 mod wdf;
 mod wdfio;
 mod wdfusb;
 mod wdi;
 mod wdm;
+mod workers;
 mod wdinic;
 mod wdisae;
 
-pub(crate) use context::{intercept, uses_fpu};
+pub(crate) use context::{intercept, leave_loop, uses_fpu};
 pub(crate) use memory::tick;
 pub(crate) use storport::flush;
 
@@ -219,7 +230,19 @@ extern "C" fn settled() {
 /// An orderly restart soon after the start is no failure.
 pub(crate) fn leaving() {
     let _ = vfs::delete(STARTS);
+    // What a graphics driver did until here did not end the computer.
+    if vfs::lstat(CARDS).is_ok() {
+        if let Ok(fd) = vfs::open(ENDED, crate::fs::file::FileFlags::CREATE_WRITE) {
+            let _ = vfs::write(fd, b"x");
+            let _ = vfs::close(fd);
+        }
+        vfs::sync_all();
+    }
 }
+/// The records of graphics drivers and the mark of an orderly end, see `cards.rs`
+/// in libdevices
+const CARDS: &str = "/System/Drivers/nt.cards";
+const ENDED: &str = "/System/Drivers/nt.ended";
 
 /// Drivers get physical addresses for their devices.
 static READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -233,6 +256,8 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let units = Remappers::new(acpi);
     let idle = units.as_ref().is_some_and(|u| u.idle());
     let units = units.map(Remappers::into_owned);
+    wddm::take(false);
+    wddm::testing();
     let devices = hardware_list();
     let wanted: Vec<_> = devices
         .iter()
@@ -261,7 +286,10 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     *UNITS.lock() = units;
     READY.store(true, core::sync::atomic::Ordering::Release);
     for (p, package) in wanted {
-        launch(package, p);
+        let card = package.class == "display";
+        if launch(package, p) && card && !cards::watch(p) {
+            report(p, "stopped, nobody could watch the driver".into());
+        }
     }
 }
 /// Built-in radio drivers that run without being registered for their device
@@ -317,8 +345,27 @@ pub(crate) fn activate(at: Place) -> u32 {
     if !READY.load(core::sync::atomic::Ordering::Acquire) {
         return LATER;
     }
+    // One change at a time for the cards, there and back.
+    let _one = (p.class_code == 3).then(|| cards::DISPLAYS.lock());
     let windows = RUNNING.lock().iter().any(|r| place(&r.device) == at);
     *PACKAGES.lock() = None;
+    if p.class_code == 3 && !usb::is(&p) {
+        return match windows {
+            false => cards::start(&p),
+            // Its package was removed: the desktop moves back.
+            true if wddm::desktop::on(&p) && !packages().iter().any(|k| {
+                k.class == "display" && k.ids.contains(&(p.vendor_id, p.device_id))
+            }) => {
+                cards::return_desktop(&p);
+                // Nothing went wrong.
+                REPORTS.lock().retain(|(other, _)| *other != at);
+                REVISION.fetch_add(1, core::sync::atomic::Ordering::Release);
+                0
+            }
+            // Another driver for the card waits for the next start.
+            true => LATER,
+        };
+    }
     let package = choose(&p);
     // Without a package only a Windows driver has to go.
     if package.is_none() && !windows {
@@ -369,6 +416,11 @@ pub(crate) fn activate(at: Place) -> u32 {
         }
     }
 }
+/// A Windows driver serves this device, or is about to.
+fn serves(p: &PciDevice) -> bool {
+    JOBS.lock().iter().any(|(_, d)| place(d) == place(p))
+        || RUNNING.lock().iter().any(|r| place(&r.device) == place(p))
+}
 /// Devices whose Windows driver starts again after a sleep without power. For
 /// the driver that is the same as unplugging the device and plugging it in.
 static RESTING: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
@@ -377,6 +429,8 @@ static RESTING: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
 pub(crate) fn needs_power() -> bool {
     memory::scarce()
         || RUNNING.lock().iter().any(|r| r.domain.is_none() && !usb::is(&r.device))
+        // A display driver starts only on an order, and the desktop needs it.
+        || RUNNING.lock().iter().any(|r| r.device.class_code == 3 && !usb::is(&r.device))
         || !JOBS.lock().is_empty()
 }
 pub(crate) fn rest() {
@@ -462,6 +516,7 @@ fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
     let all: Vec<_> = devices.iter().map(hardware).collect();
     let choice = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
     let (chosen, skipped) = (libinf::chosen(&choice), libinf::skipped(&choice));
+    let graphics = choice.split(|b| *b == b'\n').any(|line| line == b"class=display");
     for e in vfs::read_dir(folder).unwrap_or_default() {
         if !e.name.to_ascii_lowercase().ends_with(".inf") || e.size as usize > libinf::LIMIT {
             continue;
@@ -487,6 +542,10 @@ fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
                 report(p, alloc::format!("{} is no driver of a supported kind", setup.image));
                 continue;
             };
+            // Only the driver of the card, and that waits for its order.
+            if graphics && class != "display" {
+                continue;
+            }
             // The registry interface hands out numbers and text only.
             let mut values = setup.values;
             values.retain(|(_, v)| !v.starts_with("hex:"));
@@ -516,7 +575,8 @@ fn package_file(name: &str) -> Option<Vec<u8>> {
 /// The user's choice first, then the closest match
 fn choose(p: &PciDevice) -> Option<Package> {
     let fits = |k: &Package| {
-        k.ids.contains(&(p.vendor_id, p.device_id))
+        (k.class != "display" || wddm::allows(p))
+            && k.ids.contains(&(p.vendor_id, p.device_id))
             && k.inf.as_ref().is_none_or(|(_, at)| *at == place(p))
     };
     packages()
@@ -568,6 +628,8 @@ struct Running {
     domain: Option<&'static context::Domain>,
     device: PciDevice,
     replaced: bool,
+    /// Its last thread is resetting the device.
+    leaving: bool,
 }
 static RUNNING: Spinlock<Vec<Running>> = Spinlock::new(Vec::new());
 /// Package folder of the driver on this thread
@@ -578,20 +640,25 @@ fn folder() -> Option<String> {
     found.map(|r| r.folder.clone())
 }
 /// Take the device of this driver thread out of service.
-fn release() {
+fn release(own: Option<&'static context::Domain>) {
     let tid = scheduler::current_tid();
     let device = {
         let mut running = RUNNING.lock();
-        let own = context::domain();
-        let index = running.iter().position(|r| {
-            r.thread == tid
-                || matches!((r.domain, own), (Some(a), Some(b)) if core::ptr::eq(a, b))
+        let found = running.iter_mut().find(|r| {
+            !r.leaving && (r.thread == tid
+                || matches!((r.domain, own), (Some(a), Some(b)) if core::ptr::eq(a, b)))
         });
-        index.map(|i| running.swap_remove(i))
+        found.map(|r| {
+            r.leaving = true;
+            (r.device.clone(), r.replaced)
+        })
     };
-    if let Some(Running { device, replaced, .. }) = device {
+    if let Some((device, replaced)) = device {
+        // Others see the device as taken until it has been reset.
+        let gone = || RUNNING.lock().retain(|r| !(r.leaving && place(&r.device) == place(&device)));
         if usb::is(&device) {
             usb::release(&device);
+            gone();
             return context::leave();
         }
         // Whatever state the driver left behind, the next one starts afresh.
@@ -599,6 +666,7 @@ fn release() {
             pci::bus_master(&device, false);
         }
         hal::unregister_pci_binding(&device);
+        gone();
         let units = UNITS.lock().clone();
         use crate::drivers::network::{iwl_wifi, wlan};
         if wlan::resume(&device, units.clone()) || iwl_wifi::resume(&device, units) {
@@ -613,16 +681,22 @@ fn release() {
 }
 
 extern "C" fn worker() {
-    let job = JOBS.lock().pop();
-    scheduler::affinity::avoid_first_cpu();
-    if let Some((package, device)) = job {
+    // One lock for both, so that `serves` never misses the device in between.
+    let mut jobs = JOBS.lock();
+    let job = jobs.pop();
+    if let Some((package, device)) = &job {
         RUNNING.lock().push(Running {
             folder: package.path.rsplit_once('/').map_or("", |(f, _)| f).into(),
             thread: scheduler::current_tid(),
             domain: None,
             device: device.clone(),
-            replaced: package.replace && crate::drivers::pci_drivers::has_exact_driver(&device),
+            replaced: package.replace && package.class != "display" && crate::drivers::pci_drivers::has_exact_driver(device),
+            leaving: false,
         });
+    }
+    drop(jobs);
+    scheduler::affinity::avoid_first_cpu();
+    if let Some((package, device)) = job {
         let why = match run(&package, &device) {
             Ok(why) => why,
             Err(why) => why,
@@ -633,7 +707,7 @@ extern "C" fn worker() {
         if RUNNING.lock().iter().any(|r| r.thread == tid) {
             report(&device, why);
         }
-        release();
+        release(context::domain());
     }
     scheduler::exit_current(1);
 }
@@ -641,12 +715,20 @@ extern "C" fn worker() {
 /// Every device gets its own copy of the driver. A fault in one leaves the
 /// data of the others alone.
 fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
-    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf" | "wdm") {
+    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf" | "wdm" | "display") {
         return Err(alloc::format!("class {} is not supported yet", package.class));
     }
     let file = vfs::read_file_to_vec(&package.path).map_err(|_| "driver file missing")?;
-    trace::level(package.trace);
-    if package.trace > 0 {
+    if package.class == "display" && !wddm::verified(&file) {
+        return Err("driver file is not the one that was ordered".into());
+    }
+    // A package without an INF file names its class itself.
+    if package.class != "display" && image::display(&file) {
+        return Err("a display driver starts on an order only".into());
+    }
+    let detail = if package.class == "display" && wddm::traces() { 6 } else { package.trace };
+    trace::level(detail);
+    if detail > 0 {
         scheduler::spawn_worker(context::watch, 70, "nt_watch");
     }
     let base = memory::reserve(image::size(&file)?).ok_or("driver address space is full")?;
@@ -655,6 +737,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let wifi = core::cell::Cell::new(false);
     let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| {
         let target = match module {
+            "ntoskrnl.exe" | "hal.dll" if package.class == "display" => wddm::find(name),
             "ntoskrnl.exe" | "hal.dll" if package.class == "wdm" => {
                 wdm::find(name).or_else(|| kernel::find(name))
             }
@@ -668,14 +751,14 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
                 ndis::find(name).or_else(|| objects::find_file(name))
             }
             "wdfldr.sys" => wdf::find(name),
-            "cng.sys" => cng::find(name),
+            "cng.sys" | "ksecdd.sys" => cng::find(name),
             "netio.sys" => system::find_network(name),
             // Crash reports, an optional part of Windows
             "ext-ms-win-ntos-werkernel-l1-1-1.dll" => kernel::find(name),
             "wpprecorder.sys" => kernel::recorder(name),
             _ => None,
         }?;
-        Some(if package.trace > 5 { calls::follow(name, target) } else { target })
+        Some(if detail > 5 { calls::follow(name, target) } else { target })
     })?;
     drop(file);
     memory::install(&image, base)?;
@@ -696,6 +779,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
             if let Some(r) = RUNNING.lock().iter_mut().find(|r| r.thread == tid) {
                 r.domain = Some(domain);
             }
+            domain.apart.store(package.class == "display", core::sync::atomic::Ordering::Relaxed);
             context::Context::join(domain);
         }
         None => context::replace(&LOADING),
@@ -737,11 +821,17 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let object = if package.class == "wdm" { page.ptr } else { core::ptr::null_mut() };
     core::mem::forget(page);
     if status < 0 {
+        wddm::unregister();
         if let Some(domain) = domain {
             domain.stop();
             domain.exit();
         }
         return Err(alloc::format!("DriverEntry failed with {:#x}", status));
+    }
+    if let Some(host) = host.filter(|_| package.class == "display") {
+        let why = wddm::control(host);
+        host.domain.exit();
+        return Ok(why);
     }
     if let Some(host) = host.filter(|_| nic.is_none()) {
         let why = wdf::control(host, object);

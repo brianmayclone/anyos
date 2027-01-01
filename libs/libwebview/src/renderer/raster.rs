@@ -220,7 +220,8 @@ fn synthetic_bold_passes(font_size: FontSize) -> i32 {
 
 /// Draw the text of a `DrawKind::Text` with its first line at `draw_y`.
 fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i32, draw_y: i32) {
-    let DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text } = kind else { return };
+    let DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text, visual, .. } = kind else { return };
+    let text = super::bidi::shown(text, visual.as_deref());
     #[cfg(feature = "host")]
     if libjs::debug_flag!("SURF_DEBUG_PAINT_TEXT")
         && draw_y >= -200
@@ -237,7 +238,7 @@ fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i
             text
         );
     }
-    let mut draw = |x: i32, text: &str| {
+    let mut draw = |x: i32, text: &str, color: &u32| {
         if crate::is_ahem_font_id(*font_id) {
             draw_ahem_string_buf(
                 buf, stride, buf_h, x, draw_y, *color, *font_size, text,
@@ -277,12 +278,16 @@ fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i
             }
         }
     };
-    if *letter_spacing == 0 {
-        draw(draw_x, text);
+    if let Some(run) = visual.as_ref().filter(|v| !v.gradient.is_empty()) {
+        for (ch, (offset, shade)) in text.chars().zip(&run.gradient) {
+            draw(draw_x + *offset, ch.encode_utf8(&mut [0; 4]), shade);
+        }
+    } else if *letter_spacing == 0 {
+        draw(draw_x, text, color);
     } else {
         for (at, c) in text.char_indices() {
             let x = draw_x + super::DisplayList::run_prefix_width(kind, text, at);
-            draw(x, c.encode_utf8(&mut [0; 4]));
+            draw(x, c.encode_utf8(&mut [0; 4]), color);
         }
     }
 }

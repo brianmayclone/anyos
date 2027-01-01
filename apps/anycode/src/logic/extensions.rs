@@ -831,9 +831,8 @@ pub fn asked(id: Value, method: &str, params: &Value) {
                     Value::Null
                 }
                 None => {
-                    let mut buf = alloc::vec![0u8; 64 * 1024];
-                    let n = (anyui::clipboard_get(&mut buf) as usize).min(buf.len());
-                    String::from_utf8_lossy(&buf[..n]).into_owned().into()
+                    let (buf, _) = anyos_std::ui::clipboard::read_text(anyui::clipboard_get_marked);
+                    String::from_utf8_lossy(&buf).into_owned().into()
                 }
             };
             answer(&id, result);

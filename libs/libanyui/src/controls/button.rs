@@ -1,5 +1,8 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 
+#[path = "button_caption.rs"]
+mod caption;
+
 pub struct Button {
     pub(crate) text_base: TextControlBase,
     motion: crate::motion::Interaction,
@@ -13,6 +16,37 @@ impl Button {
             motion: Default::default(),
             pressed: false,
         }
+    }
+
+    // State 1 opts a push button into word wrapping. Measure in physical
+    // pixels after scaling, using the same font and clip as the final draw.
+    fn draw_lines(&self, surface: &crate::draw::Surface, x: i32, y: i32, w: u32, h: u32, color: u32) -> bool {
+        let text = &self.text_base;
+        let Ok(source) = core::str::from_utf8(&text.text) else { return false };
+        let id = text.text_style.font_id;
+        let width = w.saturating_sub(crate::theme::scale(6));
+        let height = h.saturating_sub(crate::theme::scale(2));
+        let Some((lines, size, step)) = caption::fit(
+            source,
+            width,
+            height,
+            crate::draw::scale_font(text.text_style.font_size),
+            crate::draw::scale_font(10),
+            |s, size| crate::draw::measure_text_ex(s.as_bytes(), id, size),
+        ) else { return false };
+        let clip = surface.with_clip(x, y, w, h);
+        let ink = super::chrome::caption_ink(text, color);
+        let mut ty = y + h.saturating_sub(step.saturating_mul(lines.len() as u32)) as i32 / 2;
+        for (start, line) in lines {
+            if ty >= y + h as i32 { break; }
+            let line = line.as_bytes();
+            let tw = crate::draw::measure_text_ex(line, id, size).0;
+            let tx = x + w.saturating_sub(tw) as i32 / 2;
+            crate::draw::draw_text_ex(&clip, tx, ty, ink, line, id, size);
+            super::chrome::draw_mnemonic(&clip, text, line, start, tx, ty, ink, size);
+            ty += step as i32;
+        }
+        true
     }
 
     fn current_size(&self) -> (u32, u32) {
@@ -81,6 +115,10 @@ impl Control for Button {
         } else {
             super::chrome::contrast_text(b.color)
         };
+        if b.state == 1 && b.style.mark == 0 &&
+            self.draw_lines(surface, x, y + dy as i32, w, h.saturating_sub(dy), ink) {
+            return;
+        }
         super::chrome::draw_caption(
             surface,
             &self.text_base,

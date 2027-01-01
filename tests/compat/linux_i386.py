@@ -18,11 +18,14 @@ def prepare(root, opt, glibc):
                     "-nostdlib", "-static", HERE / "linux_signal32.c", "-o", opt / "signal32"],
                    check=True)
     for bits in (32, 64):
-        for source, prefix in (("ppoll", "pp"), ("ifconf", "if")):
+        for source, prefix in (("ppoll", "pp"), ("ifconf", "if"), ("splice", "sp"),
+                               ("beneath", "bn"), ("ip_options", "ipo")):
             subprocess.run(["cc", f"-m{bits}", "-O2", "-ffreestanding", "-fno-stack-protector",
                             "-fno-pie", "-no-pie", "-fomit-frame-pointer", "-mstackrealign",
                             "-nostdlib", "-static", HERE / f"linux_{source}.c", "-o", opt / f"{prefix}{bits}"],
                            check=True)
+    subprocess.run(["cc", "-static", "-O2", HERE / "linux_splice_wait.c", "-o", opt / "spwait"], check=True)
+    subprocess.run(["cc", "-static", "-O2", HERE / "linux_pts_attrs.c", "-o", opt / "attrs"], check=True)
     if not glibc:
         return
     lib = opt.parent / "lib"
@@ -78,6 +81,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     disk = args.image or stage(args, lambda root, opt: prepare(root, opt, args.glibc))
     with boot(args, disk, fresh=not args.image) as guest:
+        for mode, marker in (("", b"LXE_PTS_ATTRS_ROOT_OK"), ("--user ", b"LXE_PTS_ATTRS_USER_OK")):
+            check(marker in guest.command("lxe run " + mode + "/opt/attrs"),
+                  "Unix98 slave permissions and ownership failed")
+        print("PASS Unix98 slave permissions for root and a regular user")
         for mode in ("", "--user "):
             result = guest.command("lxe run " + mode + "/opt/elf32 test", expected_status=37)
             check(b"LXE_I386_OK" in result, "i386 startup, syscall or child-process probe failed")
@@ -89,10 +96,21 @@ def main():
             check(marker in guest.command("lxe run --user /opt/" + program),
                   program + " ppoll readiness, timeout or mask probe failed")
         print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
+        check(b"BLOCK_OK" in guest.command("lxe run --user /opt/spwait"), "blocking pipe transfers failed")
         for bits in (32, 64):
+            check(b"LXE_SPLICE_OK" in guest.command(f"lxe run --user /opt/sp{bits}"),
+                  f"{bits}-bit pipe splice or tee failed")
             check(b"LXE_IFCONF_OK" in guest.command(f"lxe run --user /opt/if{bits}"),
                   f"{bits}-bit network device enumeration failed")
         print("PASS IPv4 interface ioctls, short buffers and compat layout")
+        for bits in (32, 64):
+            check(b"LXE_IP_OPTIONS_OK" in guest.command(f"lxe run --user /opt/ipo{bits}"),
+                  f"{bits}-bit IP_OPTIONS query failed")
+        print("PASS empty IPv4 options on TCP, UDP and accepted loopback sockets")
+        for bits in (32, 64):
+            check(b"LXE_BENEATH_OK" in guest.command(f"lxe run --user /opt/bn{bits}"),
+                  f"{bits}-bit constrained directory lookup failed")
+        print("PASS openat2 direct children, links and renamed parents on both ABIs")
         if args.glibc:
             for program in ("dup32", "dup64"):
                 check(b"LXE_DUP_OK" in guest.command("lxe run --user /opt/" + program),

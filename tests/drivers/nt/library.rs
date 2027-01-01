@@ -2,6 +2,12 @@
 //! Runtime functions that Windows drivers import, on the host
 #![allow(dead_code)]
 extern crate alloc;
+/// Wrong addresses stop the driver in the kernel. Here nothing guards them.
+mod context {
+    pub fn moving<T>(_: *const u8, _: *const u8, _: usize, run: impl FnOnce() -> T) -> T {
+        run()
+    }
+}
 mod memory {
     pub const BUILD: u32 = 19041;
     pub fn allocate(bytes: usize) -> *mut u8 {

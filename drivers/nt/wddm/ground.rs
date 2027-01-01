@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: MIT
+//! What the system gives to the engine of a card with 3D.
+use super::super::{
+    context,
+    memory::{physical, Run},
+    objects, system, trace,
+    wdf::call,
+};
+use super::{
+    abi_full::Place,
+    adapter::Adapter,
+    engine::{Engine, Ground, Outcome, Pages},
+    port::Table,
+    memory::abi::Query,
+    schedule::abi::{Notice, SubmitVirtual},
+    report, setup, survey, tablelog, trial,
+};
+use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
+use alloc::{collections::VecDeque, vec::Vec};
+use core::{
+    cell::{RefCell, RefMut},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
+};
+
+/// How much memory moves in one piece. What a driver asks for itself and fills at
+/// once may be twice as long.
+const COPY: u64 = 16 << 20;
+/// More reports than this never wait: every one ends work that was handed over.
+const WAITING: usize = 256;
+const UNSUPPORTED: u32 = 0xc000_00bb;
+/// STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER and STATUS_GRAPHICS_ALLOCATION_BUSY: the
+/// engine goes on after these.
+const USUAL: [u32; 2] = [0xc01e_0001, 0xc01e_0102];
+/// So many refusals of drivers are written down. Programs can cause them, too.
+const TOLD: u32 = 64;
+static REFUSED: AtomicU32 = AtomicU32::new(0);
+
+/// Reports of the driver, from its interrupt to the control thread
+pub(super) struct Reports {
+    all: Spinlock<VecDeque<Notice>>,
+    /// Somebody takes them.
+    wanted: AtomicBool,
+    lost: AtomicU32,
+}
+impl Reports {
+    pub(super) fn new() -> Self {
+        let all = Spinlock::new(VecDeque::with_capacity(WAITING));
+        Self { all, wanted: AtomicBool::new(false), lost: AtomicU32::new(0) }
+    }
+    /// Takes no memory, because it runs at the level of interrupts.
+    pub(super) unsafe fn add(&self, data: *const u8) {
+        tell(data);
+        if !self.wanted.load(Ordering::Acquire) {
+            return;
+        }
+        let mut raw = [0; Notice::BYTES];
+        raw.as_mut_ptr().copy_from_nonoverlapping(data, Notice::BYTES);
+        let Some(notice) = Notice::read(&raw) else { return };
+        let mut all = self.all.lock();
+        if all.len() < WAITING {
+            all.push_back(notice);
+        } else {
+            self.lost.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    fn take(&self) -> Option<Notice> {
+        let lost = self.lost.swap(0, Ordering::Relaxed);
+        if lost != 0 {
+            // The card seems to hang now, and will be reset.
+            crate::serial_println!("NT display: {} reports of the driver were lost", lost);
+        }
+        self.all.lock().pop_front()
+    }
+}
+
+/// Writes down what the driver reports. Finished work and shown pictures come all the
+/// time, so they do it only in a trace, the first of them all and later once a second.
+unsafe fn tell(data: *const u8) {
+    static FAULTS: AtomicU32 = AtomicU32::new(0);
+    static SECOND: AtomicU32 = AtomicU32::new(0);
+    static FIRST: AtomicU32 = AtomicU32::new(0);
+    let kind = data.cast::<u32>().read_unaligned();
+    let second = (pit::elapsed_100ns() / 10_000_000) as u32 + 1;
+    // 2 is an answer to the engine, 4, 9, 12 and 16 are faults.
+    let told = match kind {
+        4 | 9 | 12 | 16 => FAULTS.fetch_add(1, Ordering::Relaxed) < TOLD,
+        _ => {
+            let new = SECOND.swap(second, Ordering::Relaxed) != second;
+            trace::on() && (new || FIRST.fetch_add(1, Ordering::Relaxed) < 60)
+        }
+    };
+    if told {
+        // Up to the process of a page fault, the longest part that says something here
+        let word = |i: usize| data.cast::<u32>().add(i).read_unaligned();
+        let words: [u32; 16] = core::array::from_fn(|i| word(i + 2));
+        crate::serial_println!("NT display: card reports {}, {:x?}", kind, words);
+    }
+}
+
+/// The first words that the driver has left for itself with a piece of work
+fn told_private(submit: &SubmitVirtual) {
+    const MOST: usize = 24;
+    let count = if submit.private == 0 { 0 } else { submit.private_bytes as usize / 8 };
+    let used = (0..count)
+        .map(|i| (i * 8, unsafe { (submit.private as *const u64).add(i).read_unaligned() }))
+        .filter(|(_, word)| *word != 0);
+    let words: alloc::vec::Vec<_> = used.clone().take(MOST).collect();
+    crate::serial_println!("NT display: private data has {} words: {:x?}", used.count(), words);
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Kernel(&'static Adapter);
+
+impl Pages for Run {
+    fn address(&self) -> u64 {
+        self.ptr as u64
+    }
+    fn physical(&self) -> u64 {
+        Run::physical(self)
+    }
+}
+
+impl Ground for Kernel {
+    type Pages = Run;
+    fn call(&self, function: Place, handle: u64, argument: u64) -> u32 {
+        let Table::Full(all) = &self.0.table else { return UNSUPPORTED };
+        // The table was checked when the driver registered.
+        // Tables of a program take thousands of these calls.
+        static PAGING: AtomicU32 = AtomicU32::new(0);
+        let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 160;
+        // As Windows does it, right before the card is reset.
+        if trace::on() && matches!(function, Place::ResetFromTimeout) {
+            report::write(self, handle);
+        }
+        if shown {
+            trace::entering(&function, handle, argument);
+            if trace::on() && matches!(function, Place::SubmitCommandVirtual) {
+                let submit = unsafe { &*(argument as *const SubmitVirtual) };
+                crate::serial_println!("NT display: {:x?}", submit);
+                told_private(submit);
+            }
+        }
+        if trace::on() {
+            unsafe { tablelog::memory(&function, argument, "before") };
+        }
+        let table = if trace::on() { unsafe { tablelog::before(&function, argument) } } else { None };
+        let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
+        if trace::on() {
+            unsafe { tablelog::after(&function, argument, table) };
+            unsafe { tablelog::memory(&function, argument, "after") };
+        }
+        if shown {
+            trace::left(&function, status);
+        }
+        // This one returns nothing, so whatever is there means nothing.
+        let says = !matches!(function, Place::SetRootPageTable);
+        if says && status as i32 != 0 && !USUAL.contains(&status) && REFUSED.fetch_add(1, Ordering::Relaxed) < TOLD {
+            crate::serial_println!("NT display: {:?} was refused with {:#x}", function, status);
+        }
+        status
+    }
+    fn pages(&self, bytes: u64) -> Option<Run> {
+        Run::new(bytes as usize)
+    }
+    fn map(&self, address: u64, bytes: u64) -> Option<u64> {
+        if self.0.has(address, bytes) {
+            return Some(objects::map_io(address, bytes as usize, 0)).filter(|a| *a != 0);
+        }
+        // Of the computer's memory only what drivers got from the system. Memory
+        // that the firmware keeps for a card is not handled yet.
+        system::given(address, bytes)
+    }
+    fn unmap(&self, address: u64, bytes: u64) {
+        if !system::given_back(address) {
+            objects::unmap_io(address, bytes as usize);
+        }
+    }
+    fn hold(&self, physical: u64, bytes: u64) -> bool {
+        self.0.has(physical, bytes) || system::given(physical, bytes).is_some()
+    }
+    fn let_go(&self, physical: u64, bytes: u64) {
+        if !self.0.has(physical, bytes) {
+            system::given_back_at(physical);
+        }
+    }
+    fn notice(&self) -> Option<Notice> {
+        self.0.reports.take()
+    }
+    fn lend(&self, engine: *mut ()) -> *mut () {
+        self.0.engine.lent.swap(engine, Ordering::AcqRel)
+    }
+    fn rest(&self) {
+        context::outside(|| context::pause(1));
+    }
+    fn now(&self) -> u64 {
+        pit::elapsed_100ns() / 10_000
+    }
+}
+
+/// Asks the driver about its card, writes down the answers and gives it no work.
+fn look(adapter: &'static Adapter, device: u64) {
+    let kernel = Kernel(adapter);
+    survey::write(&kernel, device);
+    let ask = |q: &Query| kernel.call(Place::QueryAdapterInfo, device, q as *const Query as u64);
+    match setup::discover(ask) {
+        Ok(card) => crate::serial_println!(
+            "NT display: looked only, card fits, {} segments, {} nodes", card.segments.len(), card.nodes
+        ),
+        Err(why) => crate::serial_println!("NT display: looked only, card is not handled yet, {:?}", why),
+    }
+}
+
+/// The engine of a card. Only its control thread comes here.
+pub(super) struct Own {
+    engine: RefCell<Option<Engine<Kernel>>>,
+    /// The engine during a call from which the driver may ask it for something
+    lent: AtomicPtr<()>,
+    control: AtomicU32,
+}
+unsafe impl Sync for Own {}
+unsafe impl Send for Own {}
+impl Own {
+    pub(super) const fn new() -> Self {
+        Self {
+            engine: RefCell::new(None),
+            lent: AtomicPtr::new(core::ptr::null_mut()),
+            control: AtomicU32::new(0),
+        }
+    }
+    /// For questions of the driver. Threads of its own get no answer, because the
+    /// engine may be in the middle of something.
+    pub(super) fn inside<T>(&self, work: impl FnOnce(&mut Engine<Kernel>) -> T) -> Option<T> {
+        if self.control.load(Ordering::Acquire) != scheduler::current_tid() {
+            crate::serial_println!("NT display: a thread of the driver asked the engine");
+            return None;
+        }
+        let lent = self.lent.load(Ordering::Acquire).cast::<Engine<Kernel>>();
+        if lent.is_null() {
+            return self.with(work);
+        }
+        // Whoever lent it waits for the driver and does not touch it meanwhile. A
+        // question within a question finds nobody at home.
+        self.lent.store(core::ptr::null_mut(), Ordering::Release);
+        let result = work(unsafe { &mut *lent });
+        self.lent.store(lent.cast(), Ordering::Release);
+        Some(result)
+    }
+    /// Nobody may come here while the engine waits for the card.
+    fn enter(&self) -> Option<RefMut<'_, Option<Engine<Kernel>>>> {
+        let own = self.engine.try_borrow_mut().ok();
+        if own.is_none() {
+            crate::serial_println!("NT display: the engine was entered twice");
+        }
+        own
+    }
+    pub(super) fn start(&self, adapter: &'static Adapter, device: u64) {
+        self.control.store(scheduler::current_tid(), Ordering::Release);
+        if trial::looks() {
+            look(adapter, device);
+            return;
+        }
+        adapter.reports.wanted.store(true, Ordering::Release);
+        match Engine::start(Kernel(adapter), device, COPY) {
+            Ok(engine) => {
+                let card = engine.card();
+                crate::serial_println!(
+                    "NT display: engine started, {} segments, {} nodes, {} bits",
+                    card.segments.len(), card.nodes, card.mmu.address_bits
+                );
+                // With these a fault of the card can be placed.
+                let (start, end, buffer, root, tables, window) = engine.layout();
+                crate::serial_println!(
+                    "NT display: system windows {:#x} to {:#x}, buffer {:#x}, root {:#x}, tables {:#x}, seen at {:#x}",
+                    start, end, buffer, root, tables, window
+                );
+                if trace::on() {
+                    // Neighbours that are equal or count up page by page need one line only.
+                    let (mut last, mut lines) = ((0, 0), 0);
+                    for (at, value) in engine.tables_seen(256 << 10) {
+                        let follows = at == last.0 + 8 && matches!(value.wrapping_sub(last.1), 0 | 0x1000);
+                        last = (at, value);
+                        if !follows && lines < 150 {
+                            lines += 1;
+                            crate::serial_println!("NT display: table entry at {:#x}: {:#018x}", at, value);
+                        }
+                    }
+                    crate::serial_println!("NT display: last table entry at {:#x}: {:#018x}", last.0, last.1);
+                }
+                if let Some(mut own) = self.enter() {
+                    *own = Some(engine);
+                }
+            }
+            // It may still show pictures.
+            Err(why) => {
+                adapter.reports.wanted.store(false, Ordering::Release);
+                crate::serial_println!("NT display: no 3D with this card, {:?}", why);
+            }
+        }
+    }
+    pub(super) fn stop(&self, adapter: &Adapter) {
+        let engine = self.enter().and_then(|mut own| own.take());
+        if let Some(engine) = engine {
+            engine.stop();
+            // Nobody reads them any more.
+            adapter.reports.wanted.store(false, Ordering::Release);
+        }
+    }
+    /// None if the card has no 3D
+    pub(super) fn with<T>(&self, work: impl FnOnce(&mut Engine<Kernel>) -> T) -> Option<T> {
+        self.enter()?.as_mut().map(work)
+    }
+    pub(super) fn poll(&self) -> Vec<(u64, Outcome)> {
+        self.with(|e| e.poll()).unwrap_or_default()
+    }
+}

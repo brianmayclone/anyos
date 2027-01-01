@@ -42,6 +42,9 @@ The **anyui** framework is a Windows Forms-inspired UI toolkit providing 44 cont
   - [DataGrid](#datagrid)
   - [TextEditor](#texteditor)
   - [FindBar](#findbar)
+  - [Inspector](#inspector)
+  - [RichTextEditor](#richtexteditor)
+  - [QuestionBox](#questionbox)
   - [TreeView](#treeview)
   - [ImageButton](#imagebutton)
   - [DropDown](#dropdown)
@@ -834,8 +837,14 @@ Color picker control.
 ColorWell::new() -> Self
 fn set_selected_color(&self, color: u32)    // ARGB
 fn get_selected_color(&self) -> u32
+fn on_color_chosen(&self, title: &str, palette: Palette, f: impl Fn(u32) + 'static)
 fn on_color_selected(&self, f: impl FnMut(&ColorSelectedEvent) + 'static)
 ```
+
+With `on_color_chosen` a click opens a window with colors and one for any other value.
+`f` runs only when a color was chosen. `Palette::Strong` is for text and lines,
+`Palette::Light` for what is behind a text, `Palette::All` for both.
+`on_color_selected` is only the click, the program asks for the color itself.
 
 ### SearchField
 
@@ -1155,6 +1164,7 @@ through them and replaces one or all. It is closed at first.
 ```rust
 FindBar::new() -> Self
 fn attach(&self, editor: Option<&TextEditor>) // Another editor is in front now
+fn attach_rich(&self, editor: &RichTextEditor) // The same for formatted text
 fn handle_key(&self, e: &KeyEvent) -> bool    // Ctrl+F, Ctrl+H, F3, Shift+F3, Escape
 fn open(&self, replacing: bool)               // Takes over the selected text
 fn close(&self)
@@ -1165,6 +1175,52 @@ fn on_replaced(&self, f: impl FnMut() + 'static)
 
 Add it with `DOCK_TOP` before the editor and pass the keys of the window to
 `handle_key`.
+
+### RichTextEditor
+
+Formatted text with fonts, colours, lists, links, pictures and tables. anyMail
+uses it with HTML. It also takes RTF, see [librtf.md](../librtf.md).
+
+```rust
+// Files
+fn set_rtf(&self, data: &[u8]) -> Result<u32, RtfError> // Flags of librtf::Losses: what rtf() would not contain
+fn rtf(&self) -> Vec<u8>
+fn set_html(&self, html: &str)
+fn html(&self) -> String
+fn set_lines(&self, text: &str) -> bool      // Exactly this text, false if it is too long
+fn lines(&self) -> String                    // Without additions such as the numbers of lists
+
+// Formatting of the selection, or of what is typed next
+fn prop(&self, prop: RichProp) -> i32
+fn set_prop(&self, prop: RichProp, value: u32)
+fn toggle(&self, prop: RichProp)             // Bold, Italic, Underline ...
+fn set_font_name(&self, name: &str)
+fn font_name(&self) -> String
+
+// Tables and pages
+fn insert_table(&self, rows: u32, columns: u32) -> bool // False in a table, which cannot hold another one
+fn add_row(&self) -> bool
+fn delete_row(&self) -> bool
+fn delete_table(&self) -> bool
+fn insert_page_break(&self) -> bool
+fn pages(&self, width: u32, height: u32) -> RichPages   // For printing, see libprint::formatted
+```
+
+Links are never opened by the control. Show the losses that `set_rtf` returns
+before you overwrite the file.
+
+### QuestionBox
+
+A question with two or more named answers, such as "Save", "Don't Save" and
+"Cancel".
+
+```rust
+QuestionBox::show(owner: &Window, title: &str, question: &str, detail: &str, answers: &[&str], on_answer: impl FnOnce(usize) + 'static)
+```
+
+It returns at once. The first answer is the suggested one and is given by
+Return. The last one changes nothing and is given by Escape and by closing the
+window. `on_answer` runs exactly once.
 
 ### TreeView
 
@@ -1264,6 +1320,38 @@ field.on_submit(|e| { /* user pressed Enter */ });
 ```
 
 ---
+
+### Inspector
+
+`libanyui_client::inspector`: the panel at the right of a document that shows and
+changes what is selected. It has one page per kind of selection, groups that the
+user can fold, and scrolls in a small window.
+
+```rust
+let inspector = Inspector::new(&window);          // before the document with DOCK_FILL
+let size = Rc::new(RefCell::new(None));
+let own = size.clone();
+inspector.page("text", t("Text"), move |page| {   // runs when the page is shown first
+    let font = page.group(t("Font"));             // folded_group() for rare things
+    let number = font.number(t("Size"), "pt", 100, 40000, 100);
+    number.on_changed(|hundredths| { /* change the selection */ });
+    *own.borrow_mut() = Some(number);
+});
+inspector.show(&["text", "layout"]);              // after each other selection
+inspector.on_page(|key| { /* fill the fields of this page */ });
+```
+
+- `show(keys)` keeps the page that the user has chosen if it is among them. It does
+  nothing if the pages stay the same. One page alone has no tabs.
+- `Group`: `number`, `choice`, `toggle`, `colour`, `note`, `row(title, control)` for
+  another control behind a name, `wide(control, height)` for one without a name.
+  `set_visible` hides a group, `set_open` folds it.
+- `Number` counts in hundredths: 1250 is 12.5. `set(None)` leaves the field empty,
+  for a selection with several values. `set` does not call `on_changed`. The user
+  may type comma or point, with or without the unit.
+- `set_visible` shows and hides the panel.
+
+The page "Inspector" of anyUI Demo shows it.
 
 ## Container Controls
 

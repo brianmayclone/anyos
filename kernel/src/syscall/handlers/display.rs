@@ -13,6 +13,9 @@ use super::{is_compositor, is_display_owner, COMPOSITOR_PD, COMPOSITOR_TID, DISP
 
 use core::sync::atomic::Ordering;
 
+#[cfg(target_arch = "x86_64")]
+mod outputs;
+
 // Only expose elapsed time to the system scheduler. No input data is retained.
 static LAST_DESKTOP_INPUT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -229,6 +232,16 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn notify_resolution_changed(width: u32, height: u32, managed: bool) {
+    notify_mode(width, height, managed, false);
+}
+/// Another driver shows the desktop, perhaps in the same size. Every mapping of
+/// the picture is new. Called by a thread of the kernel.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn notify_new_card(width: u32, height: u32) {
+    notify_mode(width, height, false, true);
+}
+#[cfg(target_arch = "x86_64")]
+fn notify_mode(width: u32, height: u32, managed: bool, new_card: bool) {
     #[cfg(target_arch = "x86_64")]
     cover_new_mode();
     // Update kernel-side cursor bounds for the new resolution
@@ -243,7 +256,7 @@ pub(crate) fn notify_resolution_changed(width: u32, height: u32, managed: bool) 
         width,
         height,
         managed as u32, // LayoutApplied owns the compositor remap.
-        0,
+        new_card as u32,
     ));
 }
 
@@ -2345,59 +2358,7 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
     let entry_size = core::mem::size_of::<DisplayInfoFfi>();
     // Build entries in a kernel-side Vec, then copy out via the
     // mapping-validated helper.
-    let result = crate::drivers::gpu::with_gpu(|g| {
-        let total = g.display_count().min(buf_count) as u32;
-        let mut entries: alloc::vec::Vec<DisplayInfoFfi> =
-            alloc::vec![DisplayInfoFfi::default(); total as usize];
-        for i in 0..total {
-            let info = match g.output_info(i) {
-                Some(v) => v,
-                None => continue,
-            };
-            let mut e = DisplayInfoFfi::default();
-            e.id = info.id;
-            if i == crate::drivers::gpu::PRIMARY_OUTPUT.load(Ordering::Relaxed) {
-                e.flags |= 1;
-            }
-            e.connected = if info.connected { 1 } else { 0 };
-            if let Some(m) = info.current_mode {
-                e.current_w = m.width;
-                e.current_h = m.height;
-                e.refresh_mhz = m.refresh_mhz;
-                e.bpp = m.bpp as u32;
-            }
-            if let Some(m) = info.preferred_mode {
-                e.preferred_w = m.width;
-                e.preferred_h = m.height;
-                if e.refresh_mhz == 0 {
-                    e.refresh_mhz = m.refresh_mhz;
-                }
-            }
-            e.physical_mm = (info.physical_mm.0 as u32) | ((info.physical_mm.1 as u32) << 16);
-            // A virtual connector can lack EDID entirely. Give it a stable
-            // key across mode changes so displayd can persist its settings.
-            e.edid_hash = if info.edid_hash == 0 && info.connected {
-                let key = crate::drivers::gpu::output::edid_hash(g.name().as_bytes());
-                (key & !0xff) | 0x80 | i as u64
-            } else {
-                info.edid_hash
-            };
-            if info.connected {
-                e.edid_hash = crate::drivers::gpu::output::settings_key(e.edid_hash, info.id, |key| {
-                    entries[..i as usize].iter().any(|old| old.connected != 0 && old.edid_hash == key)
-                });
-            }
-            e.manufacturer = u32::from_le_bytes(info.manufacturer);
-            if let Some(target) = info.mirror_of {
-                e.flags |= 2;
-                e.mirror_of = target;
-            } else {
-                e.mirror_of = u32::MAX;
-            }
-            entries[i as usize] = e;
-        }
-        entries
-    });
+    let result = crate::drivers::gpu::with_gpu(|g| outputs::snapshot(g, buf_count));
     let entries = match result {
         Some(v) => v,
         None => return u32::MAX,

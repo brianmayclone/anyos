@@ -35,8 +35,7 @@ final class Share {
         List<Uri> files = files(i);
         CharSequence text = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
         if (files.isEmpty()) {
-            if (text == null) return false;
-            Host.send(Host.CLIPBOARD, text.toString());
+            if (text == null || !Host.copyToDesktop(text)) return false;
             Host.send(Host.SHARED, "text");
             Activities.deliver(source, who, request, Activity.RESULT_OK, null);
             return true;

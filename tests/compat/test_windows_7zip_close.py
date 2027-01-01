@@ -10,6 +10,7 @@ from windows_7zip_close import MANAGER, SETUP, close_manager, install
 
 
 class InstallerExit(unittest.TestCase):
+    launcher = b"spawn: '/System/bin/wxe' -> T2 (flat)\n"
     spawn = f"wxe spawn: '{SETUP}' -> T4 (pe32+, x64)\n".encode()
     kernel = b"lxe exit: tid=4 parent=2 code=0 waiter=2 children_killed=0\n"
     exit_ok = b"wxe run: process 4 exited with 0\n"
@@ -19,12 +20,12 @@ class InstallerExit(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.guest = LogGuest(Path(work.name) / "guest.log")
         self.guest.history = 0
-        self.guest.before = self.spawn + self.exit_ok + self.kernel + b"lxe exit: tid=2 parent=1 code=0 end\n"
+        self.guest.before = self.launcher + self.spawn + self.exit_ok + self.kernel + b"lxe exit: tid=2 parent=1 code=0 end\n"
 
     @patch("run.time.sleep")
     def test_setup(self, _sleep):
         install(self.guest)
-        self.guest.before = self.spawn + self.kernel + self.exit_ok + b"lxe exit: tid=2 parent=1 code=0 end\n"
+        self.guest.before = self.launcher + self.spawn + self.kernel + self.exit_ok + b"lxe exit: tid=2 parent=1 code=0 end\n"
         install(self.guest)
 
     @patch("run.time.sleep")
@@ -42,7 +43,7 @@ class InstallerExit(unittest.TestCase):
         }
         for name, block in cases.items():
             with self.subTest(name=name), self.assertRaises(RuntimeError):
-                self.guest.before = block + self.kernel + b"lxe exit: tid=2 parent=1 code=0 end\n"
+                self.guest.before = self.launcher + block + self.kernel + b"lxe exit: tid=2 parent=1 code=0 end\n"
                 install(self.guest)
 
     @patch("run.time.sleep")
@@ -55,7 +56,7 @@ class InstallerExit(unittest.TestCase):
         }
         for name, kernel in cases.items():
             with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "kernel exit"):
-                self.guest.before = self.spawn + self.exit_ok + kernel + b"lxe exit: tid=2 parent=1 code=0 end\n"
+                self.guest.before = self.launcher + self.spawn + self.exit_ok + kernel + b"lxe exit: tid=2 parent=1 code=0 end\n"
                 install(self.guest)
 
 

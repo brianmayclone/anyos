@@ -48,7 +48,7 @@ struct Child {
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
     appearance: u32,
-    shade: Option<u32>, // middle of the last frame a program-drawn window presented
+    shade: Option<u32>, // background of the last frame a program-drawn window presented
     button_type: u32,
     mark: Rc<Cell<u32>>, // BST_ value of buttons that the program checks itself
     caption_style: mnemonic::CaptionStyle,
@@ -65,6 +65,10 @@ struct Child {
 impl Child {
     fn pixel_alpha(&self) -> bool {
         self.layer.is_some_and(|(flags, ..)| flags & 4 != 0)
+    }
+
+    fn is_frame(&self) -> bool {
+        self.kind == BUTTON && self.button_type == 7
     }
 
     fn owner_drawn(&self) -> bool {
@@ -270,7 +274,7 @@ impl Controls {
             if alpha { child.layer = Some((4, 0, 0)); }
             child.present(pixels, width, height);
             if alpha { return; }
-            child.shade = pixels.get((height / 2 * width + width / 2) as usize).copied();
+            child.shade = crate::shade::background(pixels, width as usize, height as usize);
             self.match_contrast(hwnd, |x, y| {
                 (x < width).then(|| pixels.get(y as usize * width as usize + x as usize).copied()).flatten()
             });
@@ -303,7 +307,7 @@ impl Controls {
         }
         let native = brightness(ui::theme::colors().text);
         for ch in &mut self.children {
-            let group = ch.kind == BUTTON && ch.button_type == 7;
+            let group = ch.is_frame();
             if ch.parent != parent {
                 continue;
             }
@@ -326,9 +330,12 @@ impl Controls {
                 0xfffafafa
             };
             // Buttons, lists and fields take the appearance that belongs to
-            // the background, disabled ones too.
+            // the background, disabled ones too. Inside of another window the
+            // default would be the appearance of that window, which can differ.
             let appearance = match color {
-                0 => 0,
+                0 if parent == self.parent => 0,
+                0 if native >= 128 => 1,
+                0 => 2,
                 _ if bg >= 128 => 2,
                 _ => 1,
             };
@@ -559,12 +566,24 @@ impl Controls {
 
     /// Draws a child behind all its siblings. Windows without WS_CLIPSIBLINGS
     /// draw over their siblings, in the order of creation. One with that style
-    /// leaves out what the windows above it cover.
+    /// leaves out what the windows above it cover. A group box covers nothing:
+    /// it stays behind what it frames.
     fn behind(&mut self, hwnd: u32) -> Option<()> {
         let idx = self.children.iter().position(|c| c.hwnd == hwnd)?;
-        let parent = self.children[idx].parent;
-        let lowest = self.children.iter().filter(|c| c.parent == parent && c.hwnd != hwnd).min_by_key(|c| c.drawn)?;
-        let (order, below) = (lowest.drawn - 1, self.children.iter().map(|c| c.z_order).min()? - 1);
+        let (parent, frame) = (self.children[idx].parent, self.children[idx].is_frame());
+        let below = self.children.iter().map(|c| c.z_order).min()? - 1;
+        let lowest = self.children.iter()
+            .filter(|c| c.parent == parent && c.hwnd != hwnd && (frame || !c.is_frame()))
+            .min_by_key(|c| c.drawn);
+        let Some(order) = lowest.map(|c| c.drawn) else {
+            Self::in_front(&mut self.children, idx);
+            self.children[idx].z_order = below;
+            return Some(());
+        };
+        // Make room between the lowest one and the frames behind it.
+        for c in self.children.iter_mut().filter(|c| c.parent == parent && c.drawn < order) { c.drawn -= 1; }
+        let lowest = self.children.iter().find(|c| c.parent == parent && c.hwnd != hwnd && c.drawn == order)?;
+        let order = order - 1;
         let child = &self.children[idx];
         match &lowest.page {
             Some(page) => child.ctrl.move_behind(page),
@@ -785,8 +804,9 @@ impl Controls {
                 let parent = self
                     .children
                     .iter_mut()
-                    .find(|ch| ch.hwnd == target && ch.kind == CUSTOM_CHILD)?;
-                parent.backing_view();
+                    .find(|ch| ch.hwnd == target && matches!(ch.kind, CUSTOM_CHILD | STATIC))?;
+                // A label without pictures has nothing to paint below them.
+                if parent.kind == CUSTOM_CHILD || parent.owner_drawn() { parent.backing_view(); }
                 Some(ui::View::from_id(parent.ctrl.id()))
             };
             let mut combo = None;
@@ -914,6 +934,11 @@ impl Controls {
                 }
                 BUTTON => {
                     let button = ui::Button::new(text);
+                    // BS_MULTILINE belongs to the class-specific high word of CREATE_CONTROL.
+                    // Keep the original display bytes for the mnemonic and GetWindowText.
+                    if matches!(button_type, 0 | 1) && (a >> 16) & 0x2000 != 0 {
+                        button.set_state(1);
+                    }
                     button.set_color(button_color(button_type, false));
                     button.on_click(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
                     *button
@@ -960,7 +985,7 @@ impl Controls {
             if kind == BUTTON && button_type == 7 {
                 let mut inside: Vec<_> = (0..self.children.len()).filter(|&i| {
                     let ch = &self.children[i];
-                    ch.parent == target && !(ch.kind == BUTTON && ch.button_type == 7)
+                    ch.parent == target && !ch.is_frame()
                 }).collect();
                 inside.sort_by_key(|&i| self.children[i].drawn);
                 inside.into_iter().for_each(|i| Self::in_front(&mut self.children, i));
@@ -1177,7 +1202,12 @@ impl Controls {
                 pixels.extend(bytes.chunks_exact(4).map(|p| {
                     u32::from_le_bytes([p[0], p[1], p[2], if alpha { p[3] } else { 255 }])
                 }));
-                if pixels.len() == count {
+                if pixels.len() == count && child.kind == CUSTOM_CHILD && !alpha {
+                    let mut whole = core::mem::take(pixels);
+                    self.present_child(target, &whole, a, b, false);
+                    whole.clear();
+                    self.control_pixels = whole;
+                } else if pixels.len() == count {
                     child.present(pixels, a, b);
                     pixels.clear();
                 }

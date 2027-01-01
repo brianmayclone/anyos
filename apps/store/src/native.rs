@@ -9,6 +9,11 @@ pub struct InstalledEntry {
     pub bundles: Vec<String>,
 }
 
+/// A missing release is unknown. An explicit 0.0.0 is a real version.
+pub fn version(field: Option<&str>) -> String {
+    field.unwrap_or_default().trim().into()
+}
+
 pub fn owner<'a>(installed: &'a [InstalledEntry], path: &str) -> Option<&'a str> {
     let mut list = installed
         .iter()
@@ -29,6 +34,14 @@ pub fn shipped(id: Option<&str>, path: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_display_a_supplied_version() {
+        assert_eq!(version(None), "");
+        assert_eq!(version(Some("  ")), "");
+        assert_eq!(version(Some("0.0.0")), "0.0.0");
+        assert_eq!(version(Some(" 2.3-rc1 ")), "2.3-rc1");
+    }
+
     #[test]
     fn same_title_other_publisher_has_no_package_actions() {
         let path = "/Applications/First/Editor.app";

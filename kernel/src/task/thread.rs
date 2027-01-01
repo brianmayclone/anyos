@@ -312,8 +312,8 @@ pub struct Thread {
     /// running task immediately when they wake from a blocking operation.
     pub(crate) batch: bool,
     pub(crate) wake_cpu_ticks: u32,
-    /// Gave up its CPU by itself, was woken at this tick and has not run
-    /// since. Such a thread may go on anywhere, even inside the kernel.
+    /// Is new, or gave up its CPU by itself and was woken, at this tick, and
+    /// has not run since. Such a thread may go on anywhere, even inside the kernel.
     pub(crate) woken_at: Option<u32>,
     /// How often it ended the rest of a CPU, for diagnostics.
     pub(crate) idle_starts: u32,
@@ -537,6 +537,8 @@ pub struct Thread {
     pub linux_fs_base: u64,
     /// User GS base for the Windows x64 TEB or Linux i386 TLS, otherwise zero.
     pub user_gs_base: u64,
+    /// What a Windows driver sees as its current thread, zero for all others
+    pub(crate) driver_thread: u64,
     /// Linux clear_child_tid userspace pointer for CLONE_CHILD_CLEARTID.
     pub linux_clear_child_tid: u64,
     /// Per-task futex list head in the task's current ABI. Never inherited.
@@ -842,6 +844,7 @@ impl Thread {
             linux_exe: None,
             linux_fs_base: 0,
             user_gs_base: 0,
+            driver_thread: 0,
             linux_clear_child_tid: 0,
             linux_robust_list: 0,
         })

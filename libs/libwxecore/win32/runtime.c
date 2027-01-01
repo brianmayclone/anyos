@@ -33,9 +33,16 @@ extern const u8 __ImageBase;
 static const char kernel32_path[] = "C:\\Windows\\SysWOW64\\kernel32.dll";
 static const u32 past_module = 3;
 static const char past_path[] = "C:\\Windows\\SysWOW64\\dpnhpast.dll";
+static const u32 dwmapi_module = 7;
+static const char dwmapi_path[] = "C:\\Windows\\SysWOW64\\dwmapi.dll";
+#include "dependency_modules.h"
 static u32 provider_filename(u32 mod, u16 *out, u32 n) {
-    const char *path = mod == U(&past_module) ? past_path : kernel32_path;
-    u32 size = mod == U(&past_module) ? sizeof past_path : sizeof kernel32_path;
+    const char *path = kernel32_path;
+    u32 size = sizeof kernel32_path;
+    const char *dependency = dependency_path(mod);
+    if (dependency) path = dependency, size = strlen(path) + 1;
+    if (mod == U(&past_module)) path = past_path, size = sizeof past_path;
+    if (mod == U(&dwmapi_module)) path = dwmapi_path, size = sizeof dwmapi_path;
     if (!out || !n) {
         SetLastError(87);
         return 0;
@@ -52,7 +59,7 @@ static u32 provider_filename(u32 mod, u16 *out, u32 n) {
 }
 u32 __stdcall GetModuleFileNameA(u32, char *, u32);
 u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
-    if (mod == U(&__ImageBase) || mod == U(&past_module)) return provider_filename(mod, out, n);
+    if (mod == U(&__ImageBase) || mod == U(&past_module) || mod == U(&dwmapi_module) || dependency_path(mod)) return provider_filename(mod, out, n);
     return wxe_call(0x223, mod, U(out), n, 0);
 }
 // Win32 keeps its native handle limit. Only DOS used this request to resize it.
@@ -1131,6 +1138,7 @@ static int keyboard_library(const char *name) {
     return equals(name, "kbdus.dll") || equals(name, "kbdgr.dll") || equals(name, "kbdsg.dll") || equals(name, "kbdfr.dll") ||
            equals(name, "kbdpl1.dll") || equals(name, "kbdsp.dll");
 }
+#include "brought_along.h"
 static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)
         return image();
@@ -1174,6 +1182,8 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
             name[i] = 0;
         }
     }
+    if (!prefix && (app = own_module(name))) return app;
+    if ((search & 0x800) && (app = dependency_module(name))) return app;
     // The core API set is provided by the single in-process PE32 runtime.
     if ((search & 0x800) &&
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
@@ -1196,18 +1206,19 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "webservices.dll") || equals(name, "xmllite.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "lz32.dll") || equals(name, "comctl32.dll") ||
-         equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "d3d11.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "msctf.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "rasapi32.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "propsys.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
+         equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "d3d11.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "msctf.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "rasapi32.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "newdev.dll") || equals(name, "sfc.dll") || equals(name, "propsys.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
          equals(name, "msimg32.dll") || equals(name, "comdlg32.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "shfolder.dll") ||
-         equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "avrt.dll") || equals(name, "avicap32.dll") || equals(name, "mfplat.dll") || equals(name, "mfreadwrite.dll") || equals(name, "mfplay.dll") || equals(name, "oledlg.dll") || xinput(name) || keyboard_library(name) || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "wsock32.dll") ||
+         equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "avrt.dll") || equals(name, "avicap32.dll") || equals(name, "mfplat.dll") || equals(name, "mfreadwrite.dll") || equals(name, "mfplay.dll") || equals(name, "oledlg.dll") || xinput(name) || keyboard_library(name) || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "dbghelp.dll") || equals(name, "wsock32.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
         if (equals(name, "msi.dll")) return U(&msi_module);
         if (equals(name, "comctl32.dll")) return U(&comctl32_module);
+        if (equals(name, "dwmapi.dll")) return U(&dwmapi_module);
         if (equals(name, "oleaut32.dll")) return U(&oleaut32_module);
         if (equals(name, "ws2_32.dll")) return U(&ws2_32_module);
         if (equals(name, "wsock32.dll")) return U(&wsock32_module);
@@ -1454,6 +1465,11 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     const u32 failure = GetLastError();
     if (!loaded)
         loaded = lookup(s, wide, search, image_policy & 4);
+    if (loaded == U(&__ImageBase) && !datafile && names_brought_along(s, wide)) {
+        SetLastError(0); // a search of the system directory alone looks nowhere here
+        const u32 own = map_sibling(s, wide, 0, search & ~0x800u); // without the system directory
+        if (own || GetLastError() == 1114) loaded = own;
+    }
     if (loaded && application_module(loaded)) module_reference(loaded, MODULE_RETAIN);
     if (!loaded && absolute && !datafile)
         loaded = map_plugin(s, wide);
@@ -1529,7 +1545,7 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
         base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&comctl32_module) || base == U(&past_module) ||
-        base == U(&ws2_32_module) || base == U(&wsock32_module) || application_module(base))
+        base == U(&ws2_32_module) || base == U(&wsock32_module) || base == U(&dwmapi_module) || dependency_path(base) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1539,6 +1555,7 @@ __declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThr
     ExitThread(status);
 }
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
+    if (dependency_path(base)) return dependency_export(base, name);
     if (base == U(&past_module)) {
         if (U(name) == 4 || (U(name) > 65535 && equals(name, "DllGetClassObject"))) return past_get;
         if (U(name) > 65535 && equals(name, "DllCanUnloadNow")) return past_unload;
@@ -1555,6 +1572,13 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
                 SetLastError(127);
                 return NULL;
             }
+        }
+        base = U(&__ImageBase);
+    } else if (base == U(&dwmapi_module)) {
+        if (U(name) == 102) name = "DwmEnableComposition"; // import libraries name it by number
+        if (U(name) <= 65535) {
+            SetLastError(127);
+            return NULL;
         }
         base = U(&__ImageBase);
     } else if (base == U(&comctl32_module)) {
@@ -1576,6 +1600,7 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
             case 115: name = "OutputDebugStringW"; break;
             case 150: name = "wvsprintfW"; break;
             case 219: name = "QISearch"; break;
+            case 437: name = "IsOS"; break;
             default:
                 SetLastError(127);
                 return NULL;

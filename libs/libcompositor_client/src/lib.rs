@@ -513,13 +513,13 @@ impl TrayClient {
         if matches!(format, 0 | 3) { (n as usize).min(buf.len()) } else { 0 }
     }
 
-    /// Replace the clipboard with this text, up to 64 KiB.
+    /// Replace the clipboard with this text, up to 1 MiB.
     pub fn set_clipboard_text(&self, text: &[u8]) {
         (raw::exports().set_clipboard)(self.channel_id, text.as_ptr(), text.len() as u32, 0);
     }
 
     /// Read only a complete text/uri-list. The desktop reports the copied
-    /// length, so the buffer must hold the full 64 KiB clipboard capacity.
+    /// length, so the buffer must hold the full 64 KiB URI list capacity.
     pub fn clipboard_uri_list(&self, buf: &mut [u8]) -> Option<usize> {
         let buf = buf.get_mut(..65536)?;
         let mut format = 0;

@@ -76,6 +76,17 @@ final class Host {
     static void send(int type, String text) {
         send(type, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
+    /** Keep oversized clips local. The desktop rejects oversized messages by
+     * closing the connection, and a partial UTF-8 payload is never a copy. */
+    static boolean copyToDesktop(CharSequence text) {
+        final int limit = 1 << 20;
+        if (text.length() > limit) return false;
+        byte[] bytes = text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (bytes.length > limit) return false;
+        send(CLIPBOARD, bytes);
+        return true;
+    }
+
     private static boolean described;
     /** Name and icon for the window and the Dock. */
     /** For the installer: also the kinds of files the app can open. */

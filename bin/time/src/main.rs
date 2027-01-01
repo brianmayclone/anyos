@@ -33,7 +33,7 @@ fn main() {
     let cmd = &raw[..split];
 
     // Resolve cwd for relative path lookup.
-    let mut cwd_buf = [0u8; 256];
+    let mut cwd_buf = [0u8; 512];
     let n = fs::getcwd(&mut cwd_buf);
     let cwd = if (n as i32) > 0 {
         core::str::from_utf8(&cwd_buf[..n as usize]).unwrap_or("/")

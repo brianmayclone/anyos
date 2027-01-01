@@ -4,13 +4,17 @@
 //! `model` sorts devices into classes, `names` names those without a driver,
 //! `nvidia` names graphics cards, `products` other models and says why a
 //! device has no driver, `drivers` handles packages for anyOS,
-//! `windows` those for Windows. `icons` has the picture of each class, for
+//! `windows` those for Windows, `display` the graphics packages among them. `icons` has the picture of each class, for
 //! programs with a window (feature `icons`). The library finds, checks and stores packages.
 //! The kernel alone runs them. Windows, dialogs and downloads stay in the
 //! programs.
 #![no_std]
 extern crate alloc;
 
+pub mod about;
+pub mod cards;
+pub mod date;
+pub mod display;
 pub mod drivers;
 #[cfg(feature = "icons")]
 pub mod icons;

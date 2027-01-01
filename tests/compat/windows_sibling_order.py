@@ -3,7 +3,7 @@
 """Overlapping child windows of Windows programs are drawn in their order.
 
 Build the programs with build-pe-sibling-order.sh and put them into the image.
-Name their places in the guest with --program. Each shows a red strip of 500 x 100 pixels when all is right.
+Name their places in the guest with --program. Each shows a red strip of 600 x 100 pixels when all is right.
 """
 import argparse
 from pathlib import Path
@@ -24,13 +24,13 @@ def main():
     with desktop(args) as (guest, _):
         for program in map(Path, args.program):
             guest.enter(f"wxe run {program}")
-            guest.wait(rb"first_present tid=\d+ win=\d+ size=500x\d+")
+            guest.wait(rb"first_present tid=\d+ win=\d+ size=600x\d+")
             time.sleep(2)
             guest.screenshot(program.stem)
             with Image.open(guest.log.with_name(f"{guest.log.stem}-{program.stem}.png")) as screen:
                 colors = dict((c, n) for n, c in screen.convert("RGB").getcolors(1 << 24))
             red, blue = colors.get((255, 0, 0), 0), colors.get((0, 0, 255), 0)
-            check(red >= 500 * 100 * 98 // 100 and not blue, f"{program.name}: red {red}, blue {blue}")
+            check(red >= 600 * 100 * 98 // 100 and not blue, f"{program.name}: red {red}, blue {blue}")
             guest.key("q")
             guest.wait(rb"wxe run: process \d+ exited with 0\b")
             time.sleep(1)  # until the terminal has the keyboard again

@@ -21,6 +21,13 @@ smbus-touchpad = ["ps2-synaptics"]
 acpi-pad-guest-test = []
 # Take the first MiB of an emulated Intel card as the firmware's picture.
 intel-boot-guest-test = []
+# Try memory and work of display drivers with tests/drivers/nt/gpusim.c.
+display-engine-guest-test = []
+# Hand private data of programs to the display driver of their card. For tests.
+display-escape-test = []
+# Start drivers of real graphics cards on an order. Only for tests with a card that
+# is given to a virtual machine.
+display-real-card-test = []
 # Enable in-kernel KUnit self-tests.  Tests run during boot after heap init
 # and report results via serial output.  Never enable in production builds.
 kunit = []

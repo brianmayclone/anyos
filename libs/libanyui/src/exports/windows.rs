@@ -378,6 +378,8 @@ pub extern "C" fn anyui_destroy_window(win_id: ControlId) {
 #[no_mangle]
 pub extern "C" fn anyui_set_modal(modal_id: ControlId, owner_id: ControlId) {
     let st = state();
+    // The owner can also be named by a control in it.
+    let owner_id = crate::event_loop::tree::find_top_window(&st.controls, owner_id).unwrap_or(owner_id);
 
     let modal_win_idx = st.windows.iter().position(|&w| w == modal_id);
     let owner_win_idx = st.windows.iter().position(|&w| w == owner_id);

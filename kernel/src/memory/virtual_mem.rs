@@ -108,7 +108,7 @@ pub(crate) const PAGE_WRITABLE: u64 = 1 << 1;
 pub(crate) const PAGE_USER: u64 = 1 << 2;
 /// Page table entry flag: Page-level Write-Through.
 /// With PAT1 reprogrammed to WC, PWT=1 selects Write-Combining.
-const PAGE_PWT: u64 = 1 << 3;
+pub(crate) const PAGE_PWT: u64 = 1 << 3;
 /// Page directory/table flag: leaf entry maps a huge page.
 const PAGE_HUGE: u64 = 1 << 7;
 
@@ -1891,7 +1891,8 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         return None;
     }
     let mut result = None;
-    let native = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AnyOs;
+    use crate::task::abi::AbiPersonality::{AnyOs, WindowsI386, WindowsX86_64};
+    let own_table = matches!(crate::task::scheduler::current_thread_abi(), AnyOs | WindowsI386 | WindowsX86_64);
     super::vma::with_area(pd, addr, |maps, reserved| {
         let i = maps.regions.partition_point(|m| m.end <= addr);
         let shared = match maps.regions.get(i).filter(|m| m.start <= addr) {
@@ -1901,9 +1902,9 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
                 }
                 Some(m.shared)
             }
-            // Native programs: the entry itself tells what kind of page it is.
+            // Native and Windows programs: the entry itself tells what kind of page it is.
             // Those from the graphics service are shared.
-            None if reserved && native => None,
+            None if reserved && own_table => None,
             None => return,
         };
         let saved = lock_page_table_mutation();

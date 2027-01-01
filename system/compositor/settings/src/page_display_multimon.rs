@@ -34,6 +34,8 @@ struct State {
     selected_idx: Option<usize>,
     /// Pixels of the picture for 100 units of the layout
     scale: u32,
+    /// Size in pixels that the picture was drawn for
+    drawn: (u32, u32),
     global_mode_id: u32,
     /// The buttons and the texts beside them, below the settings and "Advanced"
     apply: Vec<(u32, u32)>,
@@ -625,17 +627,18 @@ fn draw() {
     }
 }
 
-/// Give the picture the pixels of the screen, so that it stays sharp. True if
-/// its size was another one before.
+/// Give the picture the pixels of the screen, so that it stays sharp. True if it
+/// has to be drawn again. It may have grown with the window by itself.
 fn fit_canvas(canvas: &ui::Canvas) -> bool {
     let scale = ui::theme::get_scale_factor().max(100);
     let (w, h) = canvas.get_size();
     let size = (ui::dpi::scale_size(w, scale), ui::dpi::scale_size(h, scale));
-    if w == 0 || (canvas.get_stride(), canvas.get_height()) == size {
+    let pixels = (canvas.get_stride(), canvas.get_height());
+    if w == 0 || (pixels == size && st().drawn == size) {
         return false;
     }
     st().scale = scale;
-    canvas.set_pixel_size(size.0, size.1)
+    pixels == size || canvas.set_pixel_size(size.0, size.1)
 }
 
 fn round_rect(canvas: &ui::Canvas, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
@@ -652,6 +655,7 @@ fn render_canvas(canvas: &ui::Canvas) {
     canvas.clear(tc.card_bg);
     let cw = canvas.get_stride() as i32;
     let ch = canvas.get_height() as i32;
+    st().drawn = (cw as u32, ch as u32);
     recalc_canvas_scale(cw, ch);
     let px = |units: i32| units * st().scale as i32 / 100;
     for (i, info) in st().infos.iter().enumerate() {
@@ -777,6 +781,7 @@ pub(crate) fn build(panel: &ui::View) {
             canvas_off_y: 0,
             selected_idx: None,
             scale: 100,
+            drawn: (0, 0),
             global_mode_id: 0,
             apply: Vec::new(),
             output_uis: Vec::new(),

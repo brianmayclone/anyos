@@ -10,9 +10,9 @@ imports() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-imports kernel32 GetModuleHandleA ExitProcess
+imports kernel32 GetModuleHandleA ExitProcess GetLastError
 imports user32 CreateDialogParamW GetDlgItem GetMenu GetSubMenu IsMenu GetMenuItemCount \
-    GetMenuItemID SendMessageW DestroyWindow RegisterClassExW CreateMenu SetMenu AppendMenuW DestroyMenu
+    GetMenuItemID GetMenuItemRect ClientToScreen ShowWindow SendMessageW DestroyWindow RegisterClassExW CreateMenu SetMenu AppendMenuW DestroyMenu
 cat >"$work/dialog.rc" <<'EOF'
 201 MENU
 BEGIN

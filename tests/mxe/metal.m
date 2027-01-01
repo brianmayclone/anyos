@@ -4,6 +4,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 typedef struct { NSUInteger w, h, d; } Extent; typedef struct { NSUInteger x, y, z; Extent size; } Box; typedef struct { double r, g, b, a; } Clear;
@@ -327,6 +328,36 @@ static void numbers(id<Metal> d, id<Metal> queue) {
   static uint32_t from[20 * 8]; for (int i = 0; i < 160; i++) from[i] = i + 1; int values[] = {16, 8, 20, 10}; float gain = 2; id<Metal> c = [queue commandBuffer], y = [c renderCommandEncoderWithDescriptor:r]; [y setRenderPipelineState:s]; [(id)y setFragmentBytes:from length:sizeof from atIndex:0]; for (int i = 0; i < 4; i++) [(id)y setFragmentBytes:values + i length:4 atIndex:i + 1]; [(id)y setFragmentBytes:&gain length:4 atIndex:5];
   [y drawPrimitives:4 vertexStart:0 vertexCount:4]; [y endEncoding]; [c commit]; [c waitUntilCompleted]; float got[16 * 8 * 4]; [t getBytes:got bytesPerRow:256 fromRegion:(Box){0, 0, 0, {16, 8, 1}} mipmapLevel:0]; float *g = got + (3 * 16 + 5) * 4; bool right = g[0] == 132 && g[1] == 16 && g[2] == 8 && g[3] == 20; check(right, "arguments without numbers"); if (!right) printf("%g %g %g %g\n", g[0], g[1], g[2], g[3]);
 }
+// A function that reads a target with several samples runs for each of them, also where an edge divides a pixel.
+static NSString *const divided = @R"(
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 wide(uint i [[vertex_id]]) { return float4(i & 1 ? 3 : -1, i & 2 ? 3 : -1, 0, 1); }
+vertex float4 slope(uint i [[vertex_id]]) { return float4(i & 1 ? 1 : -1, i & 2 ? 0.7 : -1, 0, 1); }
+fragment float4 mark() { return float4(3, 0, 0, 1); }
+fragment float4 twice(float4 before [[color(0)]]) { return float4(before.r * 2 + 1, before.g, 5, 1); }
+kernel void list(texture2d_ms<float> m [[texture(0)]], device float4 *to [[buffer(0)]], uint3 at [[thread_position_in_grid]]) { to[(at.y * 8 + at.x) * 4 + at.z] = m.read(at.xy, at.z); }
+)";
+static void samples(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:divided options:nil error:&e]; check(l != nil, "text for samples"); if (!l) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> state[2]; for (int i = 0; i < 2; i++) {
+    MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new]; p.vertexFunction = [l newFunctionWithName:i ? @"wide" : @"slope"]; p.fragmentFunction = [l newFunctionWithName:i ? @"twice" : @"mark"]; [(id)p setValue:@4 forKey:@"rasterSampleCount"]; ((MTLRenderPipelineColorAttachmentDescriptor *)p.colorAttachments[0]).pixelFormat = 115;
+    state[i] = [d newRenderPipelineStateWithDescriptor:p error:&e]; check(state[i] != nil, "pipeline with samples"); if (!state[i]) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  }
+  MTLTextureDescriptor *x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:115 width:8 height:8 mipmapped:NO]; x.textureType = 4; x.sampleCount = 4; x.usage = 5; x.storageMode = 2; id<Metal> t = [d newTextureWithDescriptor:x], out = [d newBufferWithLength:8 * 8 * 4 * 16 options:0];
+  MTLRenderPassDescriptor *r = [MTLRenderPassDescriptor renderPassDescriptor]; MTLRenderPassAttachmentDescriptor *a = r.colorAttachments[0]; a.texture = t; a.loadAction = 2; a.storeAction = 1; a.clearColor = (Clear){1, 7, 0, 1};
+  id<Metal> c = [queue commandBuffer], y = [c renderCommandEncoderWithDescriptor:r]; [y setRenderPipelineState:state[0]]; [y drawPrimitives:3 vertexStart:0 vertexCount:3]; [y setRenderPipelineState:state[1]]; for (int i = 0; i < 2; i++) [y drawPrimitives:3 vertexStart:0 vertexCount:3]; [y endEncoding];
+  id<Metal> k = [d newComputePipelineStateWithFunction:[l newFunctionWithName:@"list"] error:&e]; y = [c computeCommandEncoder]; [y setComputePipelineState:k]; [y setTexture:t atIndex:0]; [y setBuffer:out offset:0 atIndex:0]; [y dispatchThreadgroups:(Extent){1, 1, 1} threadsPerThreadgroup:(Extent){8, 8, 4}]; [y endEncoding]; [c commit]; [c waitUntilCompleted];
+  const float *v = [out contents]; int plain = 0, marked = 0, mixed = 0, wrong = 0; for (int p = 0; p < 64; p++) { int in = 0; for (int s = 0; s < 4; s++) { const float *g = v + (p * 4 + s) * 4; if (g[0] == 15 && g[1] == 0 && g[2] == 5) in++; else if (g[0] != 7 || g[1] != 7 || g[2] != 5) wrong++; } if (!in) plain++; else if (in == 4) marked++; else mixed++; }
+  check(!wrong && plain > 8 && marked > 8 && mixed > 3, "each sample of a target"); if (wrong || !mixed) printf("%d wrong, %d plain, %d marked, %d mixed: %g %g %g\n", wrong, plain, marked, mixed, v[0], v[1], v[2]);
+}
+// Without memory there is no buffer and no texture. Afterwards there are again.
+static void scarce(id<Metal> d) {
+  MTLTextureDescriptor *x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:4096 height:4096 mipmapped:NO]; x.usage = 5; x.storageMode = 2;
+  struct rlimit old, none; getrlimit(RLIMIT_AS, &old); none = old; none.rlim_cur = 1 << 20; if (setrlimit(RLIMIT_AS, &none)) { printf("no limit for the memory, not tested\n"); return; }
+  id<Metal> b = [d newBufferWithLength:200 << 20 options:0], t = [d newTextureWithDescriptor:x]; setrlimit(RLIMIT_AS, &old); check(!b && !t, "nothing without memory");
+  b = [d newBufferWithLength:200 << 20 options:0]; t = [d newTextureWithDescriptor:x]; check(b && t && [b contents] && !*(char *)[b contents], "memory again");
+}
 // A kernel for the tiles of a pass, between drawing: it sees what was drawn, and what comes later sees its pixels.
 static NSString *const turning = @R"(
 #include <metal_stdlib>
@@ -469,7 +500,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); together(d, queue); only_card(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); samples(d, queue); scarce(d); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); together(d, queue); only_card(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;

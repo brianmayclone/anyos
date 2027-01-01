@@ -2,18 +2,23 @@
 //! Catalog. The computer of the user gets it from Microsoft, for its own
 //! hardware. Only packages with a valid signature are kept.
 use super::{
-    model,
+    display,
+    model, package_file,
     windows::{self, clear, Candidate, Package, Trust, DOWNLOAD as FOLDER},
     Result,
 };
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, println, process, sys};
-use libtls::crypto::sha256::sha256;
 use libwindrivers::catalog;
 
 const ARCHIVE_LIMIT: usize = 200 << 20;
+/// Those of graphics cards hold the libraries for programs as well.
+const GRAPHICS_LIMIT: usize = 2 << 30;
 /// Archives to try. Many entries hold the same driver.
 const TRIES: usize = 8;
+const GRAPHICS_TRIES: usize = 2;
+/// Space that stays free on the disk
+const SPARE: u64 = 1 << 30;
 
 fn page(url: &str, form: Option<&str>) -> Result<String> {
     let body = match form {
@@ -39,28 +44,29 @@ fn ask(url: &str, form: Option<&str>, marks: &[&str]) -> Result<Option<String>> 
     }
     Ok(None)
 }
-fn unpack(bytes: &[u8]) -> Option<()> {
-    let cab = libcab::Cabinet::open(bytes)?;
-    for file in &cab.files {
-        // Create the folders on the way.
-        for (i, _) in file.name.match_indices('/') {
-            fs::mkdir(&format!("{FOLDER}/{}", &file.name[..i]));
-        }
-        fs::write_bytes(&format!("{FOLDER}/{}", file.name), cab.data(file)).ok()?;
-    }
-    Some(())
+fn room(bytes: u64) -> Result<()> {
+    let enough = fs::statfs("/").is_none_or(|s| s.free_bytes >= bytes.saturating_add(SPARE));
+    if enough { Ok(()) } else { Err("storage") }
 }
 
-
-struct Device {
+pub struct Device {
     /// Bus, device and function as `bb:dd.f`
     address: String,
-    at: [u8; 3],
-    id: [u16; 2],
+    pub at: [u8; 3],
+    pub id: [u16; 2],
     /// No driver serves it
     missing: bool,
-    hw: model::Hardware,
-    board: libinf::Hardware,
+    pub hw: model::Hardware,
+    pub board: libinf::Hardware,
+}
+impl Device {
+    fn graphics(&self) -> bool {
+        matches!(self.hw, model::Hardware::Pci { class: [3, ..], .. })
+    }
+    /// Largest archive and how many to try
+    fn limits(&self) -> (usize, usize) {
+        if self.graphics() { (GRAPHICS_LIMIT, GRAPHICS_TRIES) } else { (ARCHIVE_LIMIT, TRIES) }
+    }
 }
 /// Devices that a package can serve
 fn devices() -> Result<Vec<Device>> {
@@ -83,16 +89,52 @@ fn devices() -> Result<Vec<Device>> {
     });
     Ok(all.collect())
 }
-fn device(address: &str) -> Result<Device> {
+pub fn device(address: &str) -> Result<Device> {
     devices()?.into_iter().find(|d| d.address == address).ok_or("device")
 }
-fn entries(usb: bool, id: [u16; 2]) -> Result<Vec<catalog::Entry>> {
+fn found(url: &str) -> Result<Vec<catalog::Entry>> {
+    let page = ask(url, None, &["_updateMatches\"", "_noResultText\""])?.ok_or("network")?;
+    Ok(catalog::entries(&page))
+}
+fn entries(d: &Device) -> Result<Vec<catalog::Entry>> {
     if !libhttp_client::init() {
         return Err("network");
     }
-    let url = catalog::search(usb, id[0], id[1]);
-    let page = ask(&url, None, &["_updateMatches\"", "_noResultText\""])?.ok_or("network")?;
-    Ok(catalog::entries(&page))
+    let [vendor, device] = d.id;
+    let all = || found(&catalog::search(d.board.usb, vendor, device));
+    if !d.graphics() {
+        return all();
+    }
+    // Many of these are for the boards of one maker only. Ask before a gigabyte
+    // comes for nothing.
+    let board = d.board.subsystem;
+    if let Some(own) = board {
+        let list = fitting(found(&catalog::search_board(vendor, device, own))?, d)?;
+        if !list.is_empty() {
+            return Ok(list);
+        }
+    }
+    fitting(all()?, d)
+}
+/// The entries that name this board, one for each archive
+fn fitting(all: Vec<catalog::Entry>, d: &Device) -> Result<Vec<catalog::Entry>> {
+    let mut kept: Vec<catalog::Entry> = Vec::new();
+    let mut asked: Vec<(String, usize)> = Vec::new();
+    for entry in all {
+        let same = (entry.version.clone(), entry.bytes);
+        if asked.contains(&same) {
+            continue;
+        }
+        if asked.len() == TRIES || kept.len() == GRAPHICS_TRIES {
+            break;
+        }
+        asked.push(same);
+        let page = ask(&catalog::details(&entry.id), None, &[catalog::DEVICES])?.ok_or("network")?;
+        if catalog::names(&page, d.id[0], d.id[1], d.board.subsystem) {
+            kept.push(entry);
+        }
+    }
+    Ok(kept)
 }
 
 /// Get the best signed package for a device into `FOLDER`, newer than a
@@ -101,8 +143,9 @@ fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
     let mut seen: Vec<[u8; 32]> = Vec::new();
     // False if the catalog did not tell where an entry is
     let mut whole = true;
-    for entry in entries(device.board.usb, device.id)?.iter().filter(|e| e.bytes <= ARCHIVE_LIMIT) {
-        if seen.len() == TRIES {
+    let (limit, tries) = device.limits();
+    for entry in entries(device)?.iter().filter(|e| e.bytes <= limit) {
+        if seen.len() == tries {
             break;
         }
         // Without a number only the package itself can tell.
@@ -120,24 +163,29 @@ fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
         }
         seen.push(archive.sha256);
         clear(FOLDER);
+        room(entry.bytes as u64)?;
         fs::mkdir(FOLDER);
         let file = format!("{FOLDER}/package.cab");
         if !libhttp_client::download(&archive.url, &file) || libhttp_client::last_status() != 200 {
             clear(FOLDER);
             return Err("network");
         }
-        let bytes = fs::read_to_vec(&file).unwrap_or_default();
-        fs::unlink(&file);
-        if sha256(&bytes) != archive.sha256 {
+        if package_file::sha256(&file) != Some(archive.sha256) {
             clear(FOLDER);
             return Err("signature");
         }
-        if unpack(&bytes).is_none() {
+        let Some(needed) = package_file::needed(&file) else { continue };
+        if let Err(full) = room(needed) {
+            clear(FOLDER);
+            return Err(full);
+        }
+        let unpacked = package_file::unpack(&file, FOLDER);
+        fs::unlink(&file);
+        if unpacked.is_none() {
             continue;
         }
-        drop(bytes);
         let found = windows::search(FOLDER, device.hw, &device.board).into_iter().find_map(|c| match c {
-            Candidate::Windows(p) if p.trust == Trust::Signed => Some(p),
+            Candidate::Windows(p) if p.trust == Trust::Signed && (device.graphics() || !p.display()) => Some(p),
             _ => None,
         });
         let newer = |p: &Package| above.is_none_or(|old| catalog::numbers(p.version()) > Some(old));
@@ -188,8 +236,8 @@ fn remember(id: [u16; 2], version: &str) {
 }
 /// What the catalog offers first: the version, or nothing if it is not newer
 fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
-    let all = entries(d.board.usb, d.id)?;
-    let Some(best) = all.iter().find(|e| e.bytes <= ARCHIVE_LIMIT) else { return Ok(None) };
+    let all = entries(d)?;
+    let Some(best) = all.iter().find(|e| e.bytes <= d.limits().0) else { return Ok(None) };
     let newer = above.is_none_or(|old| catalog::numbers(&best.version) > Some(old));
     Ok(newer.then(|| best.version.clone()))
 }
@@ -287,9 +335,30 @@ pub fn install(address: &str) -> Result<()> {
     println!("DRIVER INSTALL {}", package.device());
     let version = String::from(package.version());
     announced(d.id, package.device());
+    let shown = package.display();
+    if shown {
+        // An order for a test names the old driver.
+        display::cancel(d.id).map_err(|_| "storage")?;
+    }
     let stored = package.replace(d.id);
     clear(FOLDER);
     stored.map_err(|_| "storage")?;
+    if shown {
+        match display::activate(d.at, &d.board) {
+            display::Live::Failed => {
+                windows::undo(d.id).map_err(|_| "storage")?;
+                remember(d.id, first.as_deref().unwrap_or(&version));
+                println!("DRIVER FAILED");
+                return Ok(());
+            }
+            display::Live::Active => println!("DRIVER DONE {version}"),
+            // The question comes at the desktop, not from an update.
+            display::Live::Kept | display::Live::Asks => println!("DRIVER STORED {version}"),
+            display::Live::Restart => println!("DRIVER RESTART {version}"),
+        }
+        windows::keep();
+        return Ok(());
+    }
     match sys::start_windows_driver(d.at) {
         0 if runs(&d) => {
             windows::keep();

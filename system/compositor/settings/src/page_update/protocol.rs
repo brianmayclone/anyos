@@ -174,6 +174,8 @@ impl Driver {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
     Installed,
+    /// Checked and stored, but anyOS does not start it by itself
+    Stored,
     Restart,
     /// The catalog has nothing that anyOS can run
     Nothing,
@@ -240,6 +242,7 @@ impl Drivers {
                 self.installing = Some(line.get(15..).unwrap_or("").trim().into())
             }
             Some("DONE") => self.outcome = Some(Outcome::Installed),
+            Some("STORED") => self.outcome = Some(Outcome::Stored),
             Some("RESTART") => self.outcome = Some(Outcome::Restart),
             Some("NONE") => self.outcome = Some(Outcome::Nothing),
             Some("FAILED") => self.outcome = Some(Outcome::Reverted),

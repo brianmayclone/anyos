@@ -65,3 +65,4 @@ NdrOleFree=forward:wxegdi.dll!NdrOleFree
 RpcMgmtSetComTimeout=forward:wxegdi.dll!RpcMgmtSetComTimeout
 RpcNetworkIsProtseqValidW=forward:wxegdi.dll!RpcNetworkIsProtseqValidW
 RpcStringBindingParseW=forward:wxegdi.dll!RpcStringBindingParseW
+RpcServerRegisterIfEx=forward:wxegdi.dll!RpcServerRegisterIfEx

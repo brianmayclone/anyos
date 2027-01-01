@@ -24,8 +24,17 @@ FOLDERS = {32: "paste32", 64: "paste64"}
 
 def windows(guest, bits, mode):
     out = guest.command(f"wxe run /system/bin/clip{bits}.exe {mode}", expected_status=0)
-    check(re.findall(rb"wxe run: process \d+ exited with (\d+)", out) == [b"0"],
-          f"missing or incorrect Windows result for {bits} {mode}")
+    launches = list(re.finditer(rb"wxe spawn: '([^']+)' -> T(\d+) \(([^,]+),", out))
+    results = list(re.finditer(rb"wxe run: process (\d+) exited with (-?\d+)", out))
+    label = f"clip{bits}.exe {mode}"
+    check(len(launches) == len(results) == 1, f"expected one launch and result for {label}")
+    launch, result = launches[0], results[0]
+    path, tid, abi = launch.groups()
+    check(path == f"/system/bin/clip{bits}.exe".encode() and abi == {32: b"pe32", 64: b"pe32+"}[bits],
+          f"unexpected Windows executable or architecture for {label}")
+    check(launch.end() <= result.start() and result.groups() == (tid, b"0"),
+          f"missing or incorrect Windows result for {label} T{tid.decode()}")
+    print(f"PASS {label} T{tid.decode()} {abi.decode()}")
 
 
 def exercise(guest, mouse, source):

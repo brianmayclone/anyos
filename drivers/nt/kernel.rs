@@ -236,6 +236,18 @@ unsafe extern "win64" fn print(format: *const u8, a: u64, b: u64, c: u64, d: u64
     crate::serial_verbose_println!("NT driver: {}", text.trim_end());
     0
 }
+unsafe extern "win64" fn print_list(_component: u32, _level: u32, format: *const u8, args: *const u64) -> u32 {
+    let mut text = [0u8; 160];
+    let n = vsnprintf_s(text.as_mut_ptr(), text.len(), text.len(), format, args);
+    let n = if n < 0 { text.len() - 1 } else { n as usize };
+    crate::serial_verbose_println!("NT driver: {}", core::str::from_utf8(&text[..n]).unwrap_or("?").trim_end());
+    0
+}
+/// A check in a driver built for tests failed. It goes on, as without a debugger.
+unsafe extern "win64" fn failed_check(what: *const u8, _file: *const u8, line: u32, _message: u64) {
+    let text: &[u8] = if what.is_null() { b"" } else { core::slice::from_raw_parts(what, strlen(what).min(120)) };
+    crate::serial_println!("NT driver: check failed in line {}: {}", line, core::str::from_utf8(text).unwrap_or("?"));
+}
 extern "win64" fn bug_check(code: u32) -> ! {
     bug_check_ex(code, 0, 0, 0, 0)
 }
@@ -244,6 +256,8 @@ extern "win64" fn bug_check_ex(code: u32, a: u64, b: u64, c: u64, d: u64) -> ! {
     context::abandon("driver reported a fatal error")
 }
 pub(super) extern "win64" fn stall(us: u32) {
+    // Also a driver that holds a spin lock must not go on once it is stopped.
+    context::end_if_dead();
     // Give others a chance during a long wait. The driver holds no lock below
     // DISPATCH_LEVEL.
     if context::stalled(us) {
@@ -424,6 +438,9 @@ extern "C" fn thread() {
             context::Context::join(s.domain);
             let run: extern "win64" fn(u64, u64) = unsafe { core::mem::transmute(s.routine) };
             if s.object != 0 {
+                if s.domain.apart.load(core::sync::atomic::Ordering::Relaxed) {
+                    super::memory::be(s.object);
+                }
                 OBJECTS.lock().push((scheduler::current_tid(), s.object));
             }
             run(s.argument, s.second);
@@ -439,7 +456,13 @@ pub(super) fn spawn(routine: u64, argument: u64, second: u64) -> bool {
     spawn_with(routine, argument, second, 0)
 }
 fn spawn_with(routine: u64, argument: u64, second: u64, object: u64) -> bool {
-    let Some(domain) = context::domain() else { return false };
+    context::domain().is_some_and(|domain| start(domain, routine, argument, second, object))
+}
+/// The same from a thread outside the driver
+pub(super) fn spawn_in(domain: &'static context::Domain, routine: u64, argument: u64) -> bool {
+    start(domain, routine, argument, 0, 0)
+}
+fn start(domain: &'static context::Domain, routine: u64, argument: u64, second: u64, object: u64) -> bool {
     STARTS.lock().push(Start { routine, argument, second, object, domain });
     scheduler::spawn_worker(thread, 55, "nt_thread") != 0 || {
         STARTS.lock().retain(|s| s.argument != argument || s.routine != routine);
@@ -455,10 +478,11 @@ unsafe extern "win64" fn create_thread(
     routine: u64,
     argument: u64,
 ) -> u32 {
-    let thread = super::memory::allocate(0x40);
+    let thread = super::memory::allocate(super::memory::OBJECT);
     if thread.is_null() {
         return 0xc000_009a;
     }
+    thread.write_bytes(0, super::memory::OBJECT);
     object(thread, 6, 0x18, 0);
     if !spawn_with(routine, argument, 0, thread as u64) {
         super::memory::free(thread);
@@ -485,6 +509,10 @@ unsafe extern "win64" fn init_bitmap(out: *mut u8, bits: u64, count: u32) {
 }
 /// Address of a kernel function by name, or zero when anyOS lacks it.
 unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
+    routine(name, find)
+}
+/// The same for a kind of driver with functions of its own
+pub(super) unsafe fn routine(name: *const u8, find: fn(&str) -> Option<u64>) -> u64 {
     let n = usize::from(name.cast::<u16>().read()) / 2;
     let text = name.add(8).cast::<*const u16>().read();
     let mut ascii = [0u8; 64];
@@ -561,6 +589,9 @@ variable!(sprintf, (out: *mut u8, format: *const u8), |args| {
 });
 variable!(swprintf, (out: *mut u16, format: *const u16), |args| {
     vsnwprintf(out, 4096, format, args)
+});
+variable!(snwprintf, (out: *mut u16, size: usize, format: *const u16), |args| {
+    vsnwprintf(out, size, format, args)
 });
 variable!(snwprintf_s, (out: *mut u16, size: usize, count: usize, format: *const u16), |args| {
     let n = vsnwprintf(out, size, format, args);
@@ -650,11 +681,11 @@ unsafe extern "win64" fn memcpy_s(out: *mut u8, size: usize, from: *const u8, n:
     if n > size {
         return RANGE;
     }
-    core::ptr::copy(from, out, n);
+    context::moving(out, from, n, || core::ptr::copy(from, out, n));
     0
 }
 unsafe extern "win64" fn compare_memory(a: *const u8, b: *const u8, n: usize) -> usize {
-    (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count()
+    context::moving(a, b, n, || (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count())
 }
 unsafe extern "win64" fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     for i in 0..n {
@@ -809,11 +840,14 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlCopyUnicodeString" => copy_unicode as *const () as usize,
         "RtlGetVersion" => os_version as *const () as usize,
         "RtlCompareMemory" => compare_memory as *const () as usize,
+        "vDbgPrintEx" => print_list as *const () as usize,
+        "RtlAssert" => failed_check as *const () as usize,
         "DbgPrintEx" => print_ex as *const () as usize,
         "_vsnwprintf" => vsnwprintf as *const () as usize,
         "sprintf" => sprintf as *const () as usize,
         "swprintf" => swprintf as *const () as usize,
         "swprintf_s" => swprintf_s as *const () as usize,
+        "_snwprintf" => snwprintf as *const () as usize,
         "_snwprintf_s" => snwprintf_s as *const () as usize,
         "sprintf_s" => sprintf_s as *const () as usize,
         "vsprintf_s" => vsprintf_s as *const () as usize,

@@ -3,7 +3,6 @@ use super::characters::{paste, plain, sign};
 use super::protocol::event;
 use super::layout::resized;
 use super::{app, send};
-use anyos_std::vec;
 use libanyui_client as ui;
 
 pub(super) fn pointer(action: i32, x: i32, y: i32) {
@@ -60,10 +59,9 @@ pub(super) fn key(key: &ui::KeyEvent, action: i32) {
 /// Queue the current text immediately before the paste key. The app can clear
 /// its private clip between two pastes, even if the desktop text is unchanged.
 fn offer_clipboard() {
-    let mut bytes = vec![0; 65536];
-    let length = ui::clipboard_get(&mut bytes) as usize;
+    let (bytes, _) = anyos_std::ui::clipboard::read_text(ui::clipboard_get_marked);
     // Clear a stale Android clip when the desktop has no usable text.
-    let text = bytes.get(..length).filter(|b| core::str::from_utf8(b).is_ok()).unwrap_or_default();
+    let text = core::str::from_utf8(&bytes).unwrap_or_default().as_bytes();
     send(event::CLIP, text.len() as i32, 0, 0, 0);
     app().output.extend_from_slice(text);
 }

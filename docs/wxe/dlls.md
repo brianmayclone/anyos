@@ -664,7 +664,7 @@ test.
 the browser of the desktop, for PE32 and PE32+ programs. A small native helper
 asks the session host to start it, so the program needs no right of its own and
 may end at once. Addresses with spaces, quotes or characters outside ASCII and
-those longer than 235 characters are refused with `ERROR_NO_ASSOCIATION`, like
+those longer than 2083 characters are refused with `ERROR_NO_ASSOCIATION`, like
 all other schemes and documents. The
 [page test](../../tests/compat/windows_open_page.c) covers both.
 
@@ -732,7 +732,14 @@ the completion port. `recv` knows `MSG_PEEK`
 ([test](../../tests/compat/windows_socket_overlap.c)). 32-bit programs still
 need a blocking socket for `ConnectEx`.
 
-SetupDi and CfgMgr report empty device sets. The event log functions of
+SetupDi and CfgMgr show the graphics cards of the computer and no other device.
+WXE writes them to `Enum\PCI` at every start. The functions for driver lists
+read the INF files of a folder and offer the drivers that fit the card
+([test](../../tests/compat/windows_driver_setup.c)). A card whose Windows
+driver runs has the interfaces `GUID_DISPLAY_DEVICE_ARRIVAL` and
+`GUID_DEVINTERFACE_DISPLAY_ADAPTER`. The unified properties of a card are those
+that WXE writes to its keys
+([test](../../tests/compat/device_interfaces_host.c)). The event log functions of
 `wevtapi.dll` report no channels.
 
 ## Direct3D 11

@@ -20,6 +20,8 @@ pub mod flood;
 pub mod ice;
 #[path = "world/lay.rs"]
 mod lay;
+#[path = "world/load.rs"]
+mod load;
 #[path = "world/rain.rs"]
 pub mod rain;
 #[path = "world/sea.rs"]
@@ -241,6 +243,13 @@ impl Chunk {
     #[inline]
     pub fn get(&self, x: usize, y: usize, z: usize) -> block::Id {
         self.blocks.get(index(x, y, z)).copied().unwrap_or(block::AIR)
+    }
+
+    /// Sixteen cells along x, empty above everything.
+    #[inline]
+    pub fn row(&self, y: usize, z: usize) -> &[block::Id] {
+        let at = index(0, y, z);
+        self.blocks.get(at..at + CHUNK_X).unwrap_or(&[])
     }
 
     #[inline]
@@ -631,6 +640,7 @@ impl World {
             self.stirred.push([x, y, z]);
         }
         let crown = block::is_leaves(id) || block::is_leaves(self.get_block(x, y, z));
+        let lit = block::is_light_source(id) || block::is_light_source(self.get_block(x, y, z));
         let high = self.top(x, z);
         let cx = chunk_coord(x);
         let cz = chunk_coord(z);
@@ -652,6 +662,9 @@ impl World {
         // Light goes far through tunnels, and a new roof keeps it out.
         if y < self.top(x, z) || !self.is_solid(x, y - 1, z) {
             self.reach(x, z, GLOOM);
+        }
+        if lit {
+            self.reach(x, z, block::FIRELIGHT);
         }
         if (SEA_LEVEL..=SEA_LEVEL + 1).contains(&y) {
             self.reroute(x, z);

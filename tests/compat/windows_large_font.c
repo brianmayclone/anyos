@@ -9,7 +9,7 @@ typedef struct { int left, top, right, bottom; } RECT;
 typedef struct { int cx, cy; } SIZE;
 typedef struct { int abcA; unsigned abcB; int abcC; } ABC;
 typedef struct { unsigned gmBlackBoxX, gmBlackBoxY; int x, y; short gmCellIncX, gmCellIncY; } GLYPHMETRICS;
-typedef struct { int tmHeight, tmAscent, rest[9]; unsigned char tail[16]; } TEXTMETRICW;
+typedef struct { int tmHeight, tmAscent, tmDescent, tmInternalLeading, rest[7]; unsigned char tail[16]; } TEXTMETRICW;
 typedef struct { DWORD size; int width, height; unsigned short planes, bits; DWORD other[7]; } BITMAPINFO;
 _Static_assert(sizeof(TEXTMETRICW) == 60 && sizeof(GLYPHMETRICS) == 20 && sizeof(BITMAPINFO) == 44, "ABI");
 #define API __declspec(dllimport)
@@ -72,6 +72,7 @@ void mainCRTStartup(void) {
 
     // 32 pixels per em have the same proportions.
     HWND window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 40, 40, NULL, NULL, NULL, NULL);
+    if (!window) ExitProcess(22);
     HFONT small = font(-32);
     SelectObject(dc, small);
     if (!GetTextExtentPoint32W(dc, text, 5, &size) || !near_to(size.cx, sum / 64, 4)) ExitProcess(10);
@@ -83,6 +84,31 @@ void mainCRTStartup(void) {
     RECT all = {0, 0, 400, 400};
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, 0);
+    // A caller which sizes its cache from TEXTMETRIC must keep the entire
+    // descender. Check a 9 pt UI font at both 96 and 144 DPI.
+    for (int pixels = 12; pixels <= 18; pixels += 6) {
+        HFONT ui = font(-pixels);
+        if (!ui || !SelectObject(dc, ui) || !GetTextMetricsW(dc, &metrics) ||
+            !GetTextExtentPoint32W(dc, L"gpy", 3, &size) || size.cy != metrics.tmHeight ||
+            metrics.tmAscent + metrics.tmDescent != size.cy ||
+            size.cy - metrics.tmInternalLeading != pixels) ExitProcess(18);
+        FillRect(dc, &all, GetStockObject(WHITE_BRUSH));
+        if (!TextOutW(dc, 0, 0, L"gpy", 3)) ExitProcess(19);
+        GdiFlush();
+        if (!ink(bits, 400, (RECT){0, metrics.tmAscent, size.cx, size.cy}) ||
+            ink(bits, 400, (RECT){0, size.cy, size.cx, 50})) ExitProcess(20);
+        // The outline origin is measured up from the same baseline as TextOut.
+        if (GetGlyphOutlineW(dc, 'g', 0, &glyph, 0, NULL, &same) == GDI_ERROR ||
+            !glyph.gmBlackBoxY) ExitProcess(23);
+        FillRect(dc, &all, GetStockObject(WHITE_BRUSH));
+        if (!TextOutW(dc, 0, 0, L"g", 1)) ExitProcess(24);
+        GdiFlush();
+        int top = 0;
+        while (top < size.cy && !ink(bits, 400, (RECT){0, top, size.cx, top + 1})) ++top;
+        if (top == size.cy || top + glyph.y != metrics.tmAscent) ExitProcess(25);
+        SelectObject(dc, small);
+        if (!DeleteObject(ui)) ExitProcess(21);
+    }
     // A stem of H is black from the cap height to the baseline, the middle is open.
     SelectObject(dc, big);
     FillRect(dc, &all, GetStockObject(WHITE_BRUSH));

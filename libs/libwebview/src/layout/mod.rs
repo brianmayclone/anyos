@@ -125,6 +125,7 @@ pub struct LayoutBox {
     pub children: Children,
     /// Text content for text runs.
     pub text: Option<String>,
+    pub(crate) text_rtl: bool,
     /// The text of a text run starts with a space.
     pub spaced: bool,
     pub font_size: FontSize,
@@ -529,6 +530,7 @@ impl LayoutBox {
             padding: Edges::default(),
             children: Children::default(),
             text: None,
+            text_rtl: false,
             spaced: false,
             font_size: FontSize::MEDIUM,
             bold: false,

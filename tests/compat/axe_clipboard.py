@@ -67,6 +67,18 @@ def exercise(guest, socket):
     verify(guest.log.parent)
 
 
+def exercise_large(guest):
+    """Use a fresh fixture. Android clears its private clip before each paste."""
+    for phase, key, action in ((1, "ctrl-c", "cleared"), (2, "ctrl-v", "restored"),
+                               (3, "ctrl-c", "cleared"), (4, "ctrl-v", "restored")):
+        guest.key(key)
+        guest.wait(f"AXE_CLIP {phase} {action}".encode(), 30)
+        time.sleep(1)
+        guest.screenshot(f"clip-{phase}")
+    print("PASS 1048576 UTF-8 bytes from Android to desktop and back, "
+          "including after rejecting 1048577 bytes")
+
+
 if __name__ == "__main__":
     import sys
     verify(Path(sys.argv[1]))

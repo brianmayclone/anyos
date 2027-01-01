@@ -2,10 +2,10 @@
 
 [Prüfreihe #2863](https://github.com/brianmayclone/anyos/issues/2863) · [Downloads im Finder #2412](https://github.com/brianmayclone/anyos/issues/2412) · [Kompatibilitätsübersicht](../app-compatibility.md#windows-apps)
 
-## Stand am 30.12.2026
+## Stand am 01.01.2027
 
-200 Produkte ausgewählt. Einzelversuche für 18 Produkte (R001–017 und R021),
-davon 16 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
+200 Produkte ausgewählt. Einzelversuche für 19 Produkte (R001–017, R021 und R038),
+davon 17 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
 40 zusätzlichen Firefox-Prüfungen sind offen. Die [gemeinsame Alltagsreihe](../everyday-80.md)
 zählt getrennt und verwendet eine einzige fortlaufende Installation.
 
@@ -32,6 +32,29 @@ zählt getrennt und verwendet eine einzige fortlaufende Installation.
 | R016 | admin | Surf | Foxit PDF Reader | nein | ? | ? | ? | ? | Nach Cookie-Ablehnung und erneut nach Zurück erscheint statt der Downloadseite eine leere Facebook-Seite [#2887](https://github.com/brianmayclone/anyos/issues/2887). |
 | R017 | admin | Surf | CutePDF Writer 4.0, PE32 EXE | ja | nein | ? | ? | ? | CuteWriter.exe, 7813952 Bytes. ShellExecuteEx verweigert Zugriff mit Code 5 [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 | R021 | admin | Surf | VS Code User x64 1.151.1 | ja | ? | ? | ? | ? | 261851472 Bytes. Lizenzdialog zeigt RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). |
+| R038 | admin | Surf | gVim 9.2.1600 x64, PE32-Setup | ja | ? | ? | ? | ? | 0.7.10701, im Finder geöffnet. Englisch gewählt, am Lizenzdialog abgebrochen. ZIP separat geprüft. |
+
+R038, [offizielle Ausgabe 9.2.1600](https://github.com/vim/vim-win32-installer/releases/tag/v9.2.1600).
+Surf hat die beiden Dateien über die direkten Projektlinks geladen. Nach dem Herunterfahren
+stimmten beide SHA-256-Werte mit den Angaben im Release überein.
+
+- `gvim_9.2.1600_x64.exe`, 12496901 Bytes, `bfa73edca70b375719b1d716b02568c262cf7f56e02d467a4a0a70e2de64940f`
+- `gvim_9.2.1600_x64.zip`, 21819165 Bytes, `0e478f35349cf40d55eda9f5e44722aab89af6dc65b99ec796ed343ab8337bd9`
+
+**Portable Ausgabe** im selben Konto mit 7-Zip 26.07 x64 aus dem Finder entpackt.
+Beide Starts von `vim/vim92/gvim.exe` zeigten nur zwei Zeilen
+([#3131](https://github.com/brianmayclone/anyos/issues/3131)).
+Nach dem Maximieren zwei Zeilen in Dokumente gespeichert, gVim beendet,
+erneut geöffnet, die zweite Zeile ergänzt und die Datei neu geladen.
+Beide Prozesse endeten mit Status 0. Alle 35 Bytes einschließlich beider
+CRLF-Zeilenenden stimmten auf der ausgeschalteten Platte.
+
+**Nachtest mit geändertem WXE** auf einer Kopie desselben Kontos.
+Bei beiden Starts der unveränderten portablen Ausgabe zeigte
+`:set lines? columns?` vor dem Maximieren 25 Zeilen und 80 Spalten
+bei 1024 × 768. Beide Zeilen von `VimProbe.txt` waren beim Öffnen sichtbar.
+Beide Prozesse endeten mit Status 0. Die Datei blieb bytegleich.
+Das Setup wurde dabei nicht erneut ausgeführt.
 
 R003, `Firefox Setup 162.0.2.exe`, 97498784 Bytes, Finder 92,9 MB.
 [Mozilla-Sollwert](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA256SUMS)
@@ -54,6 +77,38 @@ mit dem Release 0.6.9436 überein. Für R011 stimmt die Datei mit dem
 überein, unabhängig vom Fehler im installierten Programm.
 `7z2607.exe`, 1363342 Bytes, SHA-256
 `7c6d5ef34280b52054b140a7879556bb355e409ca78614f5f93069b2bfe73506`.
+
+**Separater Nachtest zu R011, 7-Zip 26.07 x86 (EXE)** auf einem frischen
+persönlichen Konto unter 0.7.10701. Surf lud `7z2607.exe` von der
+Herstellerseite. Im Finder gestartet und unter `Program Files (x86)`
+installiert. Beim Start über das Appmenü wurden Internet und Audio für
+den File Manager ausgeschaltet.
+
+In Downloads packte „Add“ die Installationsdatei als `7z2607.7z`
+(1 346 598 Bytes). „Test“ meldete keine Fehler. „Extract“ schrieb die
+Datei in den Unterordner `7z2607`. „CRC SHA → SHA-256“ zeigte dort die
+oben angegebene Prüfsumme der x86-Ausgabe. Setup, File Manager und die
+drei Hilfsprozesse liefen als PE32 und endeten mit Status 0. Nach dem
+Herunterfahren waren Original, entpackte Datei und der mit libarchive
+gelesene einzige Archiveintrag bytegleich (je 1 363 342 Bytes).
+Die ursprünglichen Wertungen für R011 bleiben erhalten. Die MSI-Ausgabe
+und das Entfernen wurden in diesem Lauf nicht geprüft.
+
+**Separater Nachtest zu R011, 7-Zip 26.07 x86 (MSI)** auf einer weiteren
+frischen Kopie mit persönlichem Konto unter 0.7.10701. Surf lud
+`7z2607.msi` von der Herstellerseite. Nach dem Doppelklick im Finder und
+der Freigabe meldete Windows Installer „7-Zip 26.07 is installed“.
+Der File Manager startete über das Appmenü aus `Program Files (x86)`.
+
+„Add“ packte die MSI in `7z2607.7z` (1 517 952 Bytes). „Test“ meldete
+keine Fehler. Nach „Extract“ zeigte „CRC SHA → SHA-256“ für die Kopie
+im Unterordner `7z2607` die [veröffentlichte Prüfsumme](https://github.com/ip7z/7zip/releases/tag/26.07)
+`003ecddbc16b91045c670c18fd1f1653b9f4e53d9b5eebb10e4c25f41aae8986`.
+Beide Installerprozesse, File Manager und drei Hilfsprozesse liefen als
+PE32 und endeten mit Status 0. Nach dem Herunterfahren stimmten Original,
+entpackte Kopie und der mit libarchive gelesene einzige Archiveintrag
+in allen 1 574 912 Bytes überein. Die Installation über eine vorhandene
+x64-Ausgabe und das Entfernen wurden hier nicht geprüft.
 
 **Separater Nachtest zu R003** mit lokalem WXE aus `466a1804ef`.
 Im Vergleichslauf zu [#2866](https://github.com/brianmayclone/anyos/issues/2866)

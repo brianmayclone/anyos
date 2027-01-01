@@ -122,9 +122,6 @@ fn resize_for_program(app: &mut TerminalApp) {
     }
 }
 
-/// As much text as the clipboard holds.
-const CLIPBOARD_MAX: usize = 64 * 1024;
-
 /// One write takes 64 KiB. Without its end a program would wait for the rest
 /// of a pasted text and take no more keys.
 fn write_all(pipe: u32, mut data: &[u8]) {
@@ -146,9 +143,8 @@ fn write_all(pipe: u32, mut data: &[u8]) {
 
 /// Paste the clipboard into the running program or into the input line.
 pub(crate) fn paste(sess: &mut Session) {
-    let mut buf = alloc::vec![0u8; CLIPBOARD_MAX];
-    let len = (anyui::clipboard_get(&mut buf) as usize).min(buf.len());
-    let text = String::from_utf8_lossy(&buf[..len]);
+    let (buf, _) = anyos_std::ui::clipboard::read_text(anyui::clipboard_get_marked);
+    let text = String::from_utf8_lossy(&buf);
     if text.is_empty() {
         return;
     }
@@ -157,8 +153,10 @@ pub(crate) fn paste(sess: &mut Session) {
             write_all(fp.stdin_pipe, &sess.buf.paste(&text));
         }
     } else if sess.su_pending_user.is_none() {
-        for c in text.chars().filter(|c| !c.is_control()) {
-            sess.shell.insert_char(c);
+        let printable: String = text.chars().filter(|c| !c.is_control()).collect();
+        if !printable.is_empty() {
+            sess.shell.line.insert_str(&printable);
+            sess.shell.history.reset_index();
         }
         redraw_input_line(&mut sess.buf, &sess.shell);
         sess.dirty = true;

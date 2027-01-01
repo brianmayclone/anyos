@@ -3,6 +3,7 @@
 //! What people change often comes first: the design as pictures, the displays
 //! and the wallpaper. Everything else is folded away under "Advanced".
 
+use crate::keep_focus::{self, Choice};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -49,6 +50,7 @@ static ADVANCED: AtomicBool = AtomicBool::new(false);
 
 /// Build the Display settings panel. Returns the panel View ID.
 pub fn build(parent: &ui::ScrollView) -> u32 {
+    keep_focus::forget();
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
@@ -276,11 +278,18 @@ fn glassy_selection(available: bool) -> u32 {
 fn build_look_card(panel: &ui::View) {
     const WIDE: u32 = 176;
     let card = layout::build_auto_card(panel);
-    let row = ui::View::new();
+    // In a narrow window the second picture continues below the first.
+    let row = ui::FlowPanel::new();
     row.set_dock(ui::DOCK_TOP);
-    row.set_size(552, crate::look::height(WIDE) + 64);
     row.set_margin(20, 5, 20, 4);
-    crate::look::choice(&row, (6, 14), WIDE, 28, layout::card_bg(), |light| ui::set_theme(light));
+    let size = (WIDE + 28, crate::look::height(WIDE) + 64);
+    row.set_size(552, size.1);
+    for light in [true, false] {
+        let place = ui::View::new();
+        place.set_size(size.0, size.1);
+        crate::look::picture(&place, (6, 14), WIDE, layout::card_bg(), light, |light| ui::set_theme(light));
+        row.add(&place);
+    }
     card.add(&row);
     build_accent_row(&card);
 }
@@ -419,8 +428,8 @@ fn build_accent_row(card: &ui::Card) {
     // In a narrow window the colours continue on a second line.
     style_row.set_auto_size(true);
     flow.set_dock(ui::DOCK_TOP);
-    flow.set_margin(196, 4, 0, 4);
-    flow.set_size(340, 36);
+    flow.set_margin(192, 4, 0, 4);
+    flow.set_size(344, 36);
 
     let is_light = ui::theme::is_light();
 
@@ -440,15 +449,18 @@ fn build_accent_row(card: &ui::Card) {
             view.set_color(color);
             view
         };
-        let swatch = disc(28, 0, if style.name == current_style { layout::text() } else { 0 });
-        swatch.set_margin(0, 2, 8, 2);
+        let swatch = disc(36, 0, 0);
         if style.name == current_style {
-            swatch.add(&disc(24, 2, ui::theme::colors().card_bg));
+            swatch.add(&disc(28, 4, layout::text()));
+            swatch.add(&disc(24, 6, ui::theme::colors().card_bg));
         }
-        swatch.add(&disc(20, 4, swatch_color));
-        let hit = ui::Label::new("");
-        hit.set_size(28, 28);
+        swatch.add(&disc(20, 8, swatch_color));
+        // A button, so the keyboard reaches it. Its frame is outside of the ring.
+        let hit = ui::IconButton::new("");
+        hit.set_flat_style(true);
+        hit.set_size(36, 36);
         swatch.add(&hit);
+        keep_focus::add(Choice::Accent, hit.id(), style.name == current_style);
 
         // Capture values for closure
         let da = style.dark_accent;

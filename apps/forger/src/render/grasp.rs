@@ -11,7 +11,7 @@ use super::swing::{self, Held, Pose, Swing, LONG};
 use crate::block;
 use crate::math::*;
 use crate::survival::Outfit;
-use crate::textures::{self, DARK, METAL, SHIRT, SKIN};
+use crate::textures::{self, DARK, HAND, METAL, SHIRT, SKIN};
 use crate::world::World;
 
 struct Chip {
@@ -49,13 +49,15 @@ impl Grasp {
         self.swing.dig(cell, id, tool, seconds, progress);
     }
 
-    /// Colours of the sleeves and of the hands.
-    fn cloth(&self) -> [block::Id; 2] {
+    /// Colours of the sleeves and of the hands. Without a 3D card the sun is
+    /// weaker, there the lighter skin of figures looks right.
+    fn cloth(&self, card: bool) -> [block::Id; 2] {
+        let hand = if card { HAND } else { SKIN };
         match self.gear {
-            Outfit::None => [SHIRT + (self.own % 5) as block::Id, SKIN],
+            Outfit::None => [SHIRT + (self.own % 5) as block::Id, hand],
             Outfit::Diving => [DARK, DARK],
             Outfit::Suit => [SHIRT + 2, DARK],
-            Outfit::Chitin => [block::COACH, SKIN],
+            Outfit::Chitin => [block::COACH, hand],
         }
     }
 
@@ -153,7 +155,7 @@ impl Movers {
 
     /// Both arms with their sleeves.
     fn arms(&mut self, own: &Grasp, view: &Turn, near: f32, arms: &[Reach; 2], closed: bool) {
-        let [sleeve, skin] = own.cloth();
+        let [sleeve, skin] = own.cloth(libgl_client::get_hw_backend());
         let limb = &own.limbs[closed as usize];
         for arm in arms {
             self.limb(view, near, arm, &limb.skin, skin);

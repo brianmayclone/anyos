@@ -4,12 +4,182 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Sign-in
+
+- After a visit to the rescue account, the sign-in screen remembers the last personal account on computers with several users. (#3134)
+
+### Graphics drivers
+
+- When Device Manager looks for a driver at Microsoft, the question for an administrator says so and no longer speaks of installing. The notices about an incomplete update and damaged settings are shorter, so that nothing is cut off. (#3105)
+- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. In virtual machines the display changes to such a driver and back while anyOS runs, and your windows stay open. If the driver fails, the former display returns. On real graphics cards the driver is only stored for now and not in use. (#3105)
+
+### anyPage
+
+- anyPage is a new word processor with real pages: margins, page header and footer, page numbers, styles, lists, tables, pictures and footnotes, with an inspector that follows what is selected. It opens and saves Word documents (DOCX), OpenDocument texts (ODT), RTF and text files, opens older Word documents (DOC), opens and changes PDF files, and exports documents as PDF. Parts of a file that it cannot keep are named before it saves. (#3108)
+- Copy and paste between anyPage, anyCal and other programs that copy with formatting keeps letters, lists, tables and pictures. (#3108)
+- PDF files: page overview, zoom and search, select and copy text. Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature, and move, change or delete them later, with undo. (#3093)
+- PDF files: move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. Fill in forms with text, tick boxes and choices. Correct a line of the page itself: choose a word and press Enter. (#3093)
+- Saving a PDF file appends your changes, so the rest of the file stays as it was. anyPage warns before you change a signed file. (#3093)
+- A double click on DOCX, DOC, ODT, RTF, Pages and PDF files opens anyPage. Settings can choose another program. (#3108)
+
+### anyCal
+
+- anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)
+- It opens XLSX, ODS, CSV and XLS files and saves XLSX, ODS and CSV. What a kind of file cannot hold is named before saving. Macros are kept in XLSM files, but never run. (#3109)
+- A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
+
+### Kernel
+
+- A program that asks for the current folder with too little room gets an error instead of the beginning of the path, which could name another folder. `pwd`, `tar`, `ftp` and others now have room for the longest folder (#2441).
+
+### New games
+
+- Solitaire: Klondike with one or three cards to draw, only games that can be won if you like, undo without limit, hints and statistics. (#3091)
+- Sudoku: four levels, every puzzle with exactly one solution, notes, and hints that explain the reason. (#3092)
+
+### Event Viewer
+
+- The Event Viewer is new: it sorts the messages of the computer by source, shows crashes in a list of their own and says in plain words what a message means. The original text is one click away. (#3095)
+- New messages appear by themselves. You can pause the list, jump to the newest message, and choose a time, a level or one program. Equal messages in a row become one with their number. (#3095)
+- Copy a crash as a readable report, or export messages as text or JSON. Before the export, a note says that logs can contain personal details. (#3095)
+
+### Terminal
+
+- Linux programs can set the owner, group and permissions of a virtual terminal through its /dev/pts path. (#2433)
+- Terminal now sends interactive here documents through the usual redirects and pipelines. For example, `cat << E | cat > note.txt` saves the lines before the closing `E`. (#3138)
+- A command works in the folder that its prompt shows. With several tabs or panes, or after a restart, it could work in another one. (#3133)
+- In `sleep 5 & echo ready`, Terminal starts the timer in the background and prints `ready` immediately. A final `&` starts the second program in the background too. (#3140)
+- `open https://...` opens the page in the browser that you chose. (#3099)
+
+### Device Manager
+
+- Installing a driver from a folder and removing it asks for the password of an administrator instead of refusing. The question warns of a driver without a valid signature. (#3118)
+
+### Settings
+
+- The setup names a single device without a name as one, "Graphics card" and not "Display adapters". The sign-in screen writes dates in French and Italian with a small month and "1er" or "1º". (#3068)
+- The pictures of the light and dark design and the accent colours can be chosen with the keyboard, also in the first setup. The uptime on the overview reads like "2 h 5 min". (#3068)
+- The arrows on the Software Update page have smooth edges while they turn. (#3071)
+
+### Surf
+
+- Surf checks each email address against a form’s pattern. An empty pattern allows only an empty value. Invalid patterns are ignored. (#3126, #3163)
+- Arabic and Hebrew text within a single run reads from right to left. Copying preserves the original character order. (#2409)
+- Submitting an incomplete form now focuses the first unhandled invalid field and keeps the page open for corrections. (#3126)
+- Chinese and Japanese text can use a shared fallback font when the selected font lacks Han or kana glyphs. (#2822)
+- Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
+- Links without a colour of their own can be read on dark pages. (#2170)
+
+### Android
+
+- Text that an Android app brings itself also shows a picture that it only uses as a background (#2901).
+
+### Graphics
+
+- GL Demo shows the right shadows with a 3D card, no bright spot in the shadow of the sphere and no fine rings. (#3097)
+
+### Wi-Fi
+
+- Realtek Wi-Fi cards find the memory they need more reliably on computers with more than 4 GB, such as after waking up. (#1898)
+
+### Linux, Mac and Android programs
+
+- Linux programs now see an empty list when they ask for IPv4 options on a connection without any. Previously LXE returned four zero bytes on x86-64 and an error on i386. (#2433)
+- Linux programs such as Python can move data between two pipes with splice or copy it with tee (#3130).
+- Linux programs can query the scheduling interval with sched_rr_get_interval on x86-64 and i386 (#3128).
+- LXE reads package names and architectures while finding the records in the Debian package list, reducing the time to prepare a package lookup (#3127).
+- Copy and paste up to 1 MiB of text between Linux programs and the desktop. Previously, copying more than 64 KiB left the old text on the clipboard. (#2254)
+- Linux programs can open a direct subdirectory beneath a directory they already have open, including after a rename. GNU tar uses this when extracting nested files. (#2435)
+- Mac programs can show a palette of 72 colours and the desktop colour picker together, with room for OK and Cancel (#3049).
+- VLC for macOS shows H.264 films correctly from the start. Before, the picture was grey and distorted for the first seconds (#3115).
+- The menus of VLC for macOS no longer end in an error while a film plays (#3116).
+- Visual Studio Code for macOS no longer loses its graphics process three times at every start. Metal functions can now read a picture with several samples for each pixel while they draw into it (#3052).
+- Visual Studio Code and other Mac programs of several processes no longer fill the memory with pieces that they had given back (#3052).
+- Mac programs that draw with Metal no longer crash when the memory is almost full. They are told that there is none (#3052).
+- Mac programs for Apple Silicon with many threads need less memory. Visual Studio Code took 3.2 instead of 4.1 GB in a test on Linux. (#3052)
+- Mac keyboard events now use the same keyboard layout as Carbon when programs ask what a key produces with different modifiers (#3021).
+- Icons in DBeaver have the right size, their small buttons are no longer blue squares, and texts that were black on dark grey are readable. (#3100)
+- Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).
+- `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
+
+### Desktop
+
+- Two programs can paste at the same time even when one asks for more text or a different format. (#3136)
+- The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten. Archives above 256 MB can be read too (#3112).
+- In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
+- The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
+- A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).
+- While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
+- A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
+- The button for another display shows the same number as the settings. (#2183)
+- Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
+- The print dialog shows the whole state of the printer in every language. (#2183)
+- With two screens, the title of the calculator is no longer cut off. (#2183)
+- A window that is dragged when a question for a password comes up no longer sticks to the pointer afterwards. (#2183)
+- An open Finder window draws its symbols anew when the scaling changes. (#2183)
+- Remote Driver Assistance has a name in every language. (#2034)
+- Menus and lists fade in. Windows also fade with two displays. (#2179)
+- A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
+- In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
+- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
+
+### App Store
+
+- When you return to the Store after removing a Windows shortcut elsewhere, the Store updates the installed list and closes the removed shortcut’s details (#3078).
+- Ctrl+F keeps focus on the current page while search is disabled before acceptance of the Store terms (#3098).
+- Code::Blocks IDE now lists the Debian and Microsoft Store editions together when both are available (#3051).
+- The Store recognizes Windows installers delivered by Microsoft under a matching checksum instead of a file name ending in `.exe` or `.msi` (#3050).
+
+### Windows programs
+
+- Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
+- Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
+- Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
+- Windows buttons that allow multiple lines now wrap long labels, including both “Find All” buttons in Notepad++. (#3145)
+- WXE includes basic file, process, registry and service commands for both 32-bit and 64-bit programs. (#3160)
+- Windows applications can exchange local mailslot messages within the same account and query their named object directory. (#3161)
+- Windows programs can measure the height of their menu bar when sizing a window. On a 1024 × 768 desktop, gVim now opens with 25 rows instead of two. (#3131)
+- Copy up to 1 MiB of text between Windows and anyOS programs in either direction (#2864).
+- VLC for 64-bit Windows no longer cuts off the bottom of letters in menus and settings (#3083).
+- The setup of Everything no longer stands still for a minute, and services that report a combined type are seen as running. (#3141)
+- Installer pages show all choices inside a group box. (#3142)
+- Settings shows the product version of new Windows shortcuts when the program supplies one. Run `wxe apps` to update existing shortcuts. The command also works before the first Windows program starts in a new account. (#3078, #3104)
+
+- The 64-bit setups of Notepad++, VLC and others suggest and use `C:\Program Files` instead of `C:\Program Files (x86)`. (#3082)
+- A Windows program that asks a window of another program gets its early answer at once instead of waiting until the window has finished its work. (#2815)
+- SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field places the cursor there, and Enter in both fields searches or opens the page (#3022).
+- Enter in a text field reaches Windows programs that wait for the typed character instead of the key (#3022).
+- Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
+- Windows programs can open web addresses of up to 2083 characters in the browser, 235 before (#2531).
+- More 32-bit programs built with MinGW start, such as MPlayer. (#3101)
+- Programs that import `DwmEnableComposition` by its number start, such as Outcast 1.1 after its start window. (#3059)
+- 32-bit programs can ask for a crash report without being ended. (#3055)
+- A 64-bit Windows program that brings its own `dbghelp.dll` gets that one, and it writes crash reports with names and the list of calls. x64dbg starts with its own. (#3113)
+
+### Devices
+
+- The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
+- After a Windows program is removed in Settings, its icon on the desktop goes too, even when the uninstaller deletes the shortcut last. The entries of its other modes leave the open list of apps at once. An icon left behind by an older version disappears when it is opened (#3086).
+- Drivers of Windows give their device the right address for every block of memory. Before, a device could get an address without memory behind it. Tested with network and disk drivers in a virtual machine. (#3105)
+
 ### Forger
 
+- Without a card for 3D, torches, lamps, candles, camp fires and lava light up what is around them. Caves there are no longer almost black. (#2303)
+- Caves have rounded, uneven walls and ceilings of rock instead of cubes. What players dig or build keeps its edges. (#2303)
+- On land that somebody levelled, thawing snow no longer stays in straight strips, and near sea level grass has fewer dark patches. (#2303)
+- Tall trees no longer have a dark band around their trunk. (#2303)
+- At high water, ice ends in a soft edge instead of a zigzag along the old shore. (#2303)
+- Forger: whoever digs into a hillside no longer sees through the rock when standing close to it. The head now keeps its distance from sloping ground too. (#3079)
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
 - Without a 3D card, gravel, sand, grass and snow meet in smooth lines instead of a zigzag along the blocks. (#3080)
 - The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)
 - While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
+- With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
+- With a 3D card, distant woods and houses darken the land around them, and snow lasts longer in their shade. (#2303)
+- With a 3D card, the skin of your own hands has warm, natural tones instead of looking pale in the sun. (#2303)
+- Pits and low land without water nearby no longer look wet and dark. Only shores still do. (#2303)
+- Snow does not stay on trees for good: in the thaw it slides off the boughs in lumps and drips, a strong wind blows it away as powder, and the first blow at a trunk shakes all of it down. (#2303)
+- With a 3D card, snow also lies on the inner twigs of trees. Before, smooth green diamonds showed there. (#2303)
 
 ## 0.7.10701 (2026-12-31)
 

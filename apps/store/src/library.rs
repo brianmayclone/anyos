@@ -104,6 +104,39 @@ fn resolve_launcher(
 }
 
 impl AppState {
+    /// Settings can remove a Windows shortcut while the Store is in the background.
+    /// Only rebuild the catalog for a missing bundle, not on every focus change.
+    pub(super) fn check_windows_shortcuts(&mut self) {
+        if self.starting || self.install.is_some() {
+            return;
+        }
+        let mut removed = false;
+        let mut detail = self.shown();
+        for (index, pkg) in self.packages.iter().enumerate() {
+            if !pkg.present || pkg.windows.is_none() {
+                continue;
+            }
+            let Some(path) = &pkg.bundle else { continue };
+            if fs::lstat_result(&format!("{path}/Info.conf"), &mut [0; 7])
+                == Err(anyos_std::error::Error::NotFound)
+            {
+                removed = true;
+                if self.detail == Some(index) {
+                    detail = None;
+                    break;
+                }
+            }
+        }
+        if removed {
+            self.reload();
+            self.show(detail);
+        } else if let Some(index) = self.detail {
+            if self.packages[index].refresh_shortcut_version() {
+                self.render();
+            }
+        }
+    }
+
     pub(super) fn reload(&mut self) {
         self.packages = apkg::load_index();
         self.installed = apkg::load_installed();

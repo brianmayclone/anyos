@@ -91,6 +91,7 @@ mod task {
             wake_thread(tid);
             true
         }
+        pub fn terminate_windows_process(_: u32, _: u64, _: u32) { unreachable!("every program here counts as one of Linux") }
         pub fn user_retirement_requested() -> bool { false }
         pub fn prepare_to_block_until(end: u32) { crate::SLEEPING.lock().unwrap().push((current_tid(), end)); }
         pub fn arm_signal_sleep(until: Option<u32>) -> bool {
@@ -162,6 +163,17 @@ fn as_process<T>(space: u64, f: impl FnOnce() -> T) -> T {
     SPACE.set(before);
     result
 }
+#[test]
+fn only_programs_of_the_running_service_become_workers() {
+    let _turn = turn();
+    assert!(!as_process(10, || service::join(Some(77))), "a Windows program for the service of Linux");
+    service::release(BOSS);
+    assert!(as_process(BOSS, || service::register([7; 256], Some(77))));
+    assert!(!as_process(10, || service::join(None)), "a Linux program for the service of Windows");
+    assert!(!as_process(10, || service::join(Some(78))), "started by somebody else");
+    assert!(as_process(10, || service::join(Some(77))));
+}
+
 /// The tests share one broker, so they take turns, each with a new service.
 fn turn() -> std::sync::MutexGuard<'static, ()> {
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -170,7 +182,7 @@ fn turn() -> std::sync::MutexGuard<'static, ()> {
     KILLED.lock().unwrap().clear();
     SLEEPING.lock().unwrap().clear();
     EVENTS.lock().unwrap().clear();
-    assert!(as_process(BOSS, || service::register([7; 256])));
+    assert!(as_process(BOSS, || service::register([7; 256], None)));
     guard
 }
 fn id(job: &service::Order) -> u32 { word(job, 0) }
@@ -182,7 +194,7 @@ fn word(job: &service::Order, at: usize) -> u32 {
 /// A worker that says yes to everything and reports the jobs it has seen.
 fn worker(space: u64) -> (thread::JoinHandle<()>, mpsc::Receiver<(u32, u32)>) {
     let (tell, seen) = mpsc::channel();
-    assert!(as_process(space, service::join));
+    assert!(as_process(space, || service::join(None)));
     let thread = process(space, move || {
         while let Some(job) = service::next() {
             let _ = tell.send((op(&job), instance(&job)));
@@ -228,7 +240,7 @@ fn every_program_has_a_worker_of_its_own() {
 #[test]
 fn nobody_else_can_answer() {
     let _turn = turn();
-    assert!(as_process(10, service::join) && as_process(11, service::join));
+    assert!(as_process(10, || service::join(None)) && as_process(11, || service::join(None)));
     let opened = process(100, service::open);
     let job = as_process(10, service::next).unwrap();
     // A spare worker, a program and the service itself all fail.
@@ -255,7 +267,7 @@ fn nobody_else_can_answer() {
 #[test]
 fn a_silent_worker_is_ended() {
     let _turn = turn();
-    assert!(as_process(10, service::join));
+    assert!(as_process(10, || service::join(None)));
     let opened = process(100, service::open);
     let job = as_process(10, service::next).unwrap();
     assert!(as_process(10, || service::answer(id(&job), true, None)));
@@ -278,7 +290,7 @@ fn a_silent_worker_is_ended() {
 #[test]
 fn a_lost_worker_only_hits_its_program() {
     let _turn = turn();
-    assert!(as_process(10, service::join));
+    assert!(as_process(10, || service::join(None)));
     let opened = process(100, service::open);
     let job = as_process(10, service::next).unwrap();
     assert!(as_process(10, || service::answer(id(&job), true, None)));
@@ -311,13 +323,13 @@ fn limits_and_a_lost_service() {
     let _turn = turn();
     // Nobody takes the job: the program gets an answer after its patience.
     assert!(patience_ends(100, service::open).is_none());
-    assert!(!as_process(BOSS, service::join), "the service does not work itself");
+    assert!(!as_process(BOSS, || service::join(None)), "the service does not work itself");
     for space in 10..14 {
-        assert!(as_process(space, service::join));
+        assert!(as_process(space, || service::join(None)));
     }
-    assert!(!as_process(10, service::join), "once");
-    assert!(!as_process(14, service::join), "enough spare ones");
-    assert!(!as_process(200, || service::register([0; 256])), "one service");
+    assert!(!as_process(10, || service::join(None)), "once");
+    assert!(!as_process(14, || service::join(None)), "enough spare ones");
+    assert!(!as_process(200, || service::register([0; 256], None)), "one service");
     // The late job is gone, so this worker waits until the service ends.
     let waits = process(10, service::next);
     until_it_waits(10);
@@ -387,7 +399,7 @@ fn a_program_can_choose_numbers() {
 
 /// Opens an instance for 100 whose worker 10 the test plays itself, with a board.
 fn watched(channel: u32) -> (u32, impl Fn(usize) -> u64) {
-    assert!(as_process(10, service::join));
+    assert!(as_process(10, || service::join(None)));
     let opened = process(100, service::open);
     let job = as_process(10, service::next).unwrap();
     assert!(as_process(10, || service::answer(id(&job), true, None)));

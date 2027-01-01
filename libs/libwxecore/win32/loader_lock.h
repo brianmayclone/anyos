@@ -315,6 +315,8 @@ WIN(WxeLockedFree, 4) int WxeLockedFree(uintptr_t module) {
 
 // Both startup imports and bare-name LoadLibrary searches in Win64 WXE
 // already prefer System32. That loader invariant cannot be switched off.
+// Exceptions: dbghelp.dll and what a setup put into System32, where the
+// program's own file wins (kernel, beside_program).
 // Do not report other mitigation flags unless the loader enforces them.
 enum { DEP_POLICY = 0, ASLR_POLICY = 1, OPTIONS_MASK = 5, EXTENSION_POINT_POLICY = 6,
        IMAGE_LOAD_POLICY = 10, DYNAMIC_CODE_POLICY = 2, STRICT_HANDLE_POLICY = 3, SIGNATURE_POLICY = 8, PREFER_SYSTEM32_IMAGES = 4 };

@@ -187,7 +187,7 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
         return 0;
     int tm[15], box[4] = {0, 0, 180, 60};
     int line = draw(dc, L"Hall", -1, box, 0x420);
-    int ok = dc && face && old && metrics(dc, tm) && tm[0] == 16 &&
+    int ok = dc && face && old && metrics(dc, tm) && tm[0] - tm[3] == 16 && tm[0] == line &&
              line > 0 && box[2] > 0 && box[3] == line &&
              draw(dc, L"Hall Hall", -1, box, 0x410) >= 2 * line;
     int area[4] = {0, 0, 180, 60};

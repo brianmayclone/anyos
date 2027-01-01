@@ -70,6 +70,7 @@
 - `iconview/` -- Icon viewer
 - `fontviewer/` -- Font browser
 - `minesweeper/` -- Minesweeper game
+- `solitaire/`, `sudoku/` -- Card and number games, with `libs/libgamekit`
 - `surf/` -- Web browser
 - `videoplayer/` -- Video player
 - `diagnostics/` -- System diagnostics

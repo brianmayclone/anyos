@@ -392,6 +392,7 @@ impl Ground {
             return self;
         }
         self.shade = super::sunny::shade(world, self.from[0] >> 4, self.from[1] >> 4);
+        (0..17 * 17).filter(|&i| self.shade[i] > 0.0 && self.patched(world, i)).collect::<Vec<_>>().into_iter().for_each(|i| self.shade[i] = 0.0);
         for i in 0..256 {
             let ends = [0, 1, 17, 18].map(|k| i / 16 * 17 + i % 16 + k);
             if self.slopes[i].is_none() && ends.iter().any(|&k| self.shade[k] > 0.0) {
@@ -399,6 +400,20 @@ impl Ground {
             }
         }
         self
+    }
+
+    /// Whether land meets the same material level with it that somebody laid.
+    /// That shows no shade, which would end there like a tile.
+    fn patched(&self, world: &World, point: usize) -> bool {
+        let four = [0, 1, WIDE, WIDE + 1].map(|k| point / 17 * WIDE + point % 17 + k);
+        four.iter().filter(|&&k| self.columns[k] == Column::Cut).any(|&k| {
+            let (x, z) = (self.from[0] + (k % WIDE) as i32 - 1, self.from[1] + (k / WIDE) as i32 - 1);
+            four.iter().any(|&own| {
+                self.columns[own].cell().is_some_and(|y| {
+                    self.tiles[own] == textures::face_block_id(world.get_block(x, y, z), textures::Face::Top) && !block::is_solid(world.get_block(x, y + 1, z))
+                })
+            })
+        })
     }
 
     /// Normal of a point, shorter the more it lies in the shade.

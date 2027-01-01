@@ -1,6 +1,6 @@
 # Linux calls missing from LXE
 
-Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 271 entries, 114 missing entries.
+Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 274 entries, 111 missing entries.
 Two more calls always return `ENOSYS`. An entry only counts a route through
 `dispatch_checked`. Individual arguments, flags and restrictions may still change
 the result. This count excludes i386, x32 and the private LXE extensions.
@@ -35,6 +35,17 @@ converting a text with LibreOffice succeeded. Firefox, Chromium, Thunderbird, GI
 Inkscape, Blender, Kate, Audacity, OBS Studio, OpenShot, qBittorrent, mpv, VLC and the
 GNOME programs kept running until the test ended them. Nobody used them further.
 
+## IPv4 options
+
+On IPv4 and IPv6 sockets, LXE returns an empty byte string for
+`getsockopt(IPPROTO_IP, IP_OPTIONS)`. This leaves the value buffer alone
+and sets the returned length to zero. Four zero bytes would tell programs
+such as OpenSSH that options were present. Clearing the options succeeds.
+LXE cannot send options and rejects a nonempty value with `ENOPROTOOPT`.
+
+The [socket probe](../../tests/compat/linux_ip_options.c) covers x86-64
+and i386, including the older i386 `socketcall` query.
+
 ## Process descriptors
 
 `pidfd_open` (434 on x86-64 and i386) opens an LXE process in the caller's
@@ -55,7 +66,15 @@ See `tests/compat/linux_pidfd_open.c`. Creating a descriptor through
 `openat2` (437 on x86-64 and i386) checks the three 64-bit fields of
 `open_how` and accepts zero-filled extensions up to one page. Unknown bits, incompatible
 `RESOLVE_BENEATH` and `RESOLVE_IN_ROOT`, and malformed `O_TMPFILE` requests
-return `EINVAL`. Valid requests with path restrictions, `O_TMPFILE` or
+return `EINVAL`. GNU tar 1.35 opens each subdirectory relative to the
+previous directory with `RESOLVE_BENEATH`, `O_PATH | O_DIRECTORY | O_NOFOLLOW`
+and optional `O_CLOEXEC`. LXE supports this single-component lookup on
+native exFAT directories inside the Linux root with no private mounts.
+It rejects absolute names, parent traversal and symlinks, including links
+with a trailing slash. `linux_i386.py` exercises both ABIs and checks
+that replacing a renamed directory does not redirect an open handle.
+
+Other valid path restrictions, `O_TMPFILE` or
 access mode 3 still return `ENOSYS` before lookup so callers can keep
 their existing fallback. Ordinary requests use `openat` with its existing
 permission checks.
@@ -77,6 +96,23 @@ The restricted namespace keeps its existing syscall filter.
 `tests/compat/linux_readahead.c` checks descriptor errors, contents and file
 position. The `vfs_readahead` kernel tests cover range selection.
 
+## Pipe transfers
+
+`splice` and `tee` transfer a prefix between two Linux stream pipes or FIFOs.
+Only `splice` removes the transferred bytes from the input. A single call
+can return a short count, up to 64 KiB. Pipe offsets return `ESPIPE`.
+File and socket splice and packet pipes still return `ENOSYS`.
+Run `tests/compat/linux_i386.py` to check both ABIs with `linux_splice.c`.
+With Python 3.10 or later, run `linux_splice_python.py` inside LXE to check
+`os.splice` with short reads, a nonblocking destination and end of input.
+
+## Scheduling interval
+
+`sched_rr_get_interval` reports one scheduler tick for OTHER and BATCH.
+The x86-64 call (148) and i386 time64 (423) use two 64-bit fields,
+while i386 time32 (161) uses two 32-bit fields. Querying the interval
+does not enable real-time policies or guarantee a minimum runtime.
+
 ## Always ENOSYS
 
 | Call | Where |
@@ -94,7 +130,7 @@ numbers still assigned in the headers.
 |---|---|---|
 | Processes by descriptor | `pidfd_send_signal` (424), `pidfd_getfd` (438), `process_madvise` (440), `process_mrelease` (448) | pidfd_open now supports polling for exit and reap |
 | Paths | `name_to_handle_at` (303), `open_by_handle_at` (304) | File handles still missing |
-| Moving data | `splice` (275), `tee` (276), `vmsplice` (278), `cachestat` (451) | File and pipe operations |
+| Moving data | `vmsplice` (278), `cachestat` (451) | File and pipe operations |
 | Waiting | `futex_waitv` (449), `futex_wake` (454), `futex_wait` (455), `futex_requeue` (456) | For games |
 | Asynchronous files | `io_setup` (206), `io_destroy` (207), `io_getevents` (208), `io_submit` (209), `io_cancel` (210), `io_pgetevents` (333), `io_uring_setup` (425), `io_uring_enter` (426), `io_uring_register` (427) | Needs a separate design |
 | Debugging | `ptrace` (101), `perf_event_open` (298), `kcmp` (312), `uretprobe` (335), `uprobe` (336) | Separate design for ptrace |
@@ -103,7 +139,7 @@ numbers still assigned in the headers.
 | Own restrictions | `landlock_create_ruleset` (444), `landlock_add_rule` (445), `landlock_restrict_self` (446), `lsm_get_self_attr` (459), `lsm_set_self_attr` (460), `lsm_list_modules` (461) | Must enforce the restrictions |
 | Mounts | `open_tree` (428), `move_mount` (429), `fsopen` (430), `fsconfig` (431), `fsmount` (432), `fspick` (433), `statmount` (457), `listmount` (458), `open_tree_attr` (467), `listns` (470) | For containers |
 | Extended attributes | `setxattrat` (463), `getxattrat` (464), `listxattrat` (465), `removexattrat` (466), `file_getattr` (468), `file_setattr` (469) | As needed |
-| Scheduling | `sched_rr_get_interval` (148), `ioprio_set` (251), `ioprio_get` (252), `rseq_slice_yield` (471) | As needed |
+| Scheduling | `ioprio_set` (251), `ioprio_get` (252), `rseq_slice_yield` (471) | As needed |
 | Keys and watching files | `add_key` (248), `request_key` (249), `keyctl` (250), `fanotify_init` (300), `fanotify_mark` (301) | As needed |
 | System time | `adjtimex` (159), `settimeofday` (164), `clock_settime` (227), `clock_adjtime` (305) | Controlled by anyOS |
 | Administration | `syslog` (103), `vhangup` (153), `acct` (163), `reboot` (169), `iopl` (172), `ioperm` (173), `init_module` (175), `delete_module` (176), `quotactl` (179), `kexec_load` (246), `finit_module` (313), `kexec_file_load` (320), `bpf` (321), `quotactl_fd` (443) | Mostly reserved to anyOS |

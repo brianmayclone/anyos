@@ -325,4 +325,5 @@ int main(int argc, char **argv) {
   vkDestroyDevice(device, 0);
   vkDestroyInstance(instance, 0);
   puts(losses ? "PROBE PASS after a loss" : "PROBE PASS");
+  return 0;
 }

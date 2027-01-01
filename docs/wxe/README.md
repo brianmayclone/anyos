@@ -6,6 +6,8 @@
 Windows PE/COFF compatibility path and runs selected Windows x86_64
 applications on the anyOS kernel without starting a Windows VM.
 
+See [console utilities](console-utilities.md) for batch commands and supported switches.
+
 ## Running a program
 
 On x86-64, anyOS prepares the standard WXE drive and bundled libraries
@@ -301,6 +303,14 @@ with the shortcut. `wxe apps` does the same on request. Shortcuts to documents
 and web pages, and those in `Startup`, are left out. A `.lnk` file also opens
 from the Finder.
 
+Settings reads the product version from the launcher. WXE takes it from the
+target executable when it creates a launcher. New entries without a usable
+product version show no version. Run `wxe apps` to refresh your existing launchers
+after an upgrade. A readable replacement without a version clears the old
+number. A missing or unreadable target leaves the launcher alone.
+Settings hides the old 1.0 placeholder. A genuine 1.0 carries
+`version_source=ProductVersion` and remains visible.
+
 Shortcuts on the Windows desktop appear the same way on the desktop of the
 signed-in user. One that the user deletes there stays away until `wxe apps`.
 
@@ -330,6 +340,55 @@ its dialogs. The Crysis setup uses them to start the packages of the Visual C++
 - cancelling, repair, patches and administrative installation
 - split cabinets
 - making an installed font available to GDI. The file and its registration are there
+
+### Removing 7-Zip from Settings
+
+On 0.7.10701 a personal account installed 7-Zip 26.07 x64 from the EXE
+in Downloads and used File Manager to extract the portable gVim ZIP.
+On a copy of that desktop, cancelling the first Settings confirmation
+kept the entry in Apps. Confirming on the second attempt and authorizing
+the change opened the 7-Zip uninstaller for `C:\Program Files\7-Zip`.
+Both the launcher and its temporary worker exited with status 0.
+
+After shutdown, the 7-Zip program folder and the File Manager app bundle
+were absent. The temporary `Uninst.exe` was still present (17,408 bytes).
+After a cold start, app search still found no 7-Zip entry. A second offline
+check confirmed that the temporary executable was gone. The downloaded
+installer and a 35-byte text document matched their original SHA-256
+hashes at both checks. This covers the x64 EXE installation only
+([#3065](https://github.com/brianmayclone/anyos/issues/3065)).
+
+### Removing SumatraPDF from Settings
+
+On a fresh 0.7.10701 personal desktop, the downloaded SumatraPDF 3.6.1
+x64 installer placed the program under the current user's local AppData.
+The reader opened from the application menu and displayed a one-page PDF.
+On a copy of that installation, Settings opened SumatraPDF's own removal
+dialog. Both uninstaller processes exited with status 0.
+
+After shutdown and again after a cold start, the app bundle, executable,
+three DLLs and settings file were absent. App search found no entry.
+The downloaded installer and PDF still matched their original SHA-256
+hashes ([#3065](https://github.com/brianmayclone/anyos/issues/3065)).
+
+The program folder was empty after the cold start. The temporary
+uninstaller executable was gone, but its 123-byte batch file remained.
+The command processor reported an unknown `timeout` command and exited
+with status 1 ([#3152](https://github.com/brianmayclone/anyos/issues/3152)).
+
+A second test installed and removed the reader in one session. With
+batch cleanup fixed, the script deleted itself, but the launcher was
+still present after 35 seconds. WXE was waiting for the uninstaller to
+delete a copy of the desktop shortcut that WXE itself manages.
+
+With both changes on a fresh copy of the same personal desktop, the
+reader displayed the PDF again. Three seconds after closing the removal
+dialog, Settings no longer listed the reader. A search for `sumatra`
+returned no apps. The cleanup command exited with status 0 after 2,003 ms.
+After shutdown, no launchers, Windows shortcuts or temporary cleanup files
+remained. The program directory still existed. The downloaded installer
+and PDF matched their original hashes
+([#3164](https://github.com/brianmayclone/anyos/issues/3164)).
 
 ### DirectX and other INF packages
 

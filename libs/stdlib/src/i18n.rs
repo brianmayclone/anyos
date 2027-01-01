@@ -245,6 +245,16 @@ pub fn day_and_month(time: &crate::timezone::DateTime) -> String {
     alloc::format!("{}{} {}", time.day, dot, month_short(time.month))
 }
 
+/// The number of a day in front of the name of its month. Only the first day
+/// is an ordinal in French and Italian.
+pub fn day_of_month(day: u32) -> String {
+    match (lang(), day) {
+        ("fr", 1) => "1er".into(),
+        ("it", 1) => "1º".into(),
+        _ => alloc::format!("{day}"),
+    }
+}
+
 /// The first letters of a month. In French, some months need four.
 pub fn month_short(month: u32) -> String {
     const MONTHS: [&str; 12] = [

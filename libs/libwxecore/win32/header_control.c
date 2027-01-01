@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SysHeader32: the titles above the columns of a list. The user changes the
 // width of a column at its right edge and clicks a title to sort.
-#include "control_kit.h"
+#include "list_toolbar_metrics.h"
 #include "header_control.h"
 
 enum { ITEM_LIMIT = 1024, EDGE = 5, LEAST = 0, ARROW = 12 };
@@ -18,6 +18,7 @@ typedef struct {
     int *order; // position on the screen to index
     int count, room, ansi, line, frozen;
     int pressed, inside, tracked, start_x, start_width; // one more than the index
+    ControlScale scale;
     uintptr_t font, images;
 } Header;
 typedef struct { int x, y; u32 flags; int item; } HeaderHit; // HDHITTESTINFO
@@ -27,8 +28,8 @@ static Header *header_of(uintptr_t h) { return (Header *)GetWindowLongPtrW(h, 0)
 static void refresh(uintptr_t h, const Header *c) { if (!c->frozen) InvalidateRect(h, NULL, 0); }
 static void measure(Header *c) {
     int height;
-    text_width(c->font, (const u16 *)L"Xg", &height);
-    c->line = height > 0 ? height : 16;
+    text_width(control_font(c->scale, c->font), (const u16 *)L"Xg", &height);
+    c->line = height > 0 ? height : control_px(c->scale, 16);
 }
 static int left_of(const Header *c, int item) {
     int x = 0;
@@ -50,6 +51,7 @@ static void move_to(Header *c, int item, int position) {
 static int hit_test(uintptr_t h, const Header *c, HeaderHit *hit) {
     int r[4] = {0}, x = 0;
     GetClientRect(h, r);
+    const int edge = control_px(c->scale, EDGE);
     hit->item = -1;
     hit->flags = (hit->y < 0 ? HHT_ABOVE : hit->y >= r[3] ? HHT_BELOW : 0) |
                  (hit->x < 0 ? HHT_TOLEFT : hit->x >= r[2] ? HHT_TORIGHT : 0);
@@ -57,7 +59,7 @@ static int hit_test(uintptr_t h, const Header *c, HeaderHit *hit) {
     for (int i = 0; i < c->count; ++i) {
         int item = c->order[i], right = x + c->items[item].width;
         // The edge belongs to the column on its left.
-        if (hit->x >= right - EDGE && hit->x < right + EDGE && (hit->x < right || i + 1 == c->count || c->items[c->order[i + 1]].width > EDGE)) {
+        if (hit->x >= right - edge && hit->x < right + edge && (hit->x < right || i + 1 == c->count || c->items[c->order[i + 1]].width > edge)) {
             hit->flags = HHT_ONDIVIDER;
             return hit->item = item;
         }
@@ -76,7 +78,7 @@ static void draw_arrow(uintptr_t dc, int x, int middle, int up, u32 color) {
 }
 static void draw(uintptr_t h, uintptr_t target, const Header *c) {
     Sheet s;
-    if (!open_sheet(&s, h, target, c->font)) return;
+    if (!open_sheet(&s, h, target, control_font(c->scale, c->font))) return;
     const u32 face = GetSysColor(COLOR_FACE), line = GetSysColor(COLOR_LINE);
     box(s.dc, 0, 0, s.width, s.height, face);
     SetTextColor(s.dc, GetSysColor(COLOR_TEXT));
@@ -85,7 +87,7 @@ static void draw(uintptr_t h, uintptr_t target, const Header *c) {
         const int right = x + t->width, middle = s.height / 2;
         if (right > 0 && t->width > 0) {
             if (c->pressed == c->order[i] + 1 && c->inside) box(s.dc, x, 0, t->width, s.height, GetSysColor(COLOR_WINDOW));
-            int from = x + TEXT_MARGIN + 2, to = right - TEXT_MARGIN, wide, high;
+            int from = x + control_px(c->scale, TEXT_MARGIN + 2), to = right - control_px(c->scale, TEXT_MARGIN), wide, high;
             if (t->format & (HDF_SORTUP | HDF_SORTDOWN) && to - from > ARROW)
                 draw_arrow(s.dc, to -= ARROW, middle, t->format & HDF_SORTUP, line);
             if (t->format & HDF_IMAGE && c->images && ImageList_GetIconSize(c->images, &wide, &high) && to - from >= wide) {
@@ -205,7 +207,7 @@ static uintptr_t message(uintptr_t h, Header *c, u32 m, uintptr_t w, uintptr_t l
     case HDM_LAYOUT: { // the place at the top of the rectangle, which loses it
         struct { int *rect; Place *place; } *layout = (void *)l;
         if (!layout || !layout->rect || !layout->place) return 0;
-        int *r = layout->rect, height = style_of(h) & HDS_HIDDEN ? 0 : c->line + 8;
+        int *r = layout->rect, height = style_of(h) & HDS_HIDDEN ? 0 : header_height(c->scale, c->line);
         *layout->place = (Place){h, 0, r[0], r[1], r[2] - r[0], height, 0x10 | 4};
         r[1] += height;
         return 1;
@@ -272,6 +274,7 @@ uintptr_t __stdcall wxe_header_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l
     Header *c = header_of(h);
     if (m == 1) {
         if (!c && !(c = allocate(sizeof *c))) return UINTPTR_MAX;
+        c->scale = control_scale(h);
         measure(c);
         SetWindowLongPtrW(h, 0, (uintptr_t)c);
         return 0;
@@ -281,6 +284,7 @@ uintptr_t __stdcall wxe_header_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l
     switch (m) {
     case 0x82:
         SetWindowLongPtrW(h, 0, 0);
+        if (c->scale.own_font) DeleteObject(c->scale.own_font);
         while (c->count) remove_item(c, c->count - 1);
         release(c->items), release(c->order), release(c);
         return 0;
@@ -294,7 +298,7 @@ uintptr_t __stdcall wxe_header_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l
     }
     case 0x14: return 1;
     case 0x30: c->font = w; measure(c); refresh(h, c); return 0;
-    case 0x31: return c->font;
+    case 0x31: return control_font(c->scale, c->font);
     case 0x200: case 0x201: case 0x202: case 0x203: pointer(h, c, m, l); return 0;
     case 0x215: c->tracked = c->pressed = 0; refresh(h, c); return 0; // WM_CAPTURECHANGED
     }

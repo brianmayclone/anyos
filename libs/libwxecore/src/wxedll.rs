@@ -62,7 +62,10 @@ enum ExportKind {
 
 pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) -> Vec<u8> {
     let mut exports = collect_exports(dll_name, manifests);
-    if exports.is_empty() {
+    // Optional driver dependencies must not advertise even a synthetic
+    // presence function when none of their exports are implemented.
+    let optional = matches!(dll_name, "cryptbase.dll" | "cryptnet.dll" | "devobj.dll" | "drvstore.dll" | "msasn1.dll" | "wldp.dll");
+    if exports.is_empty() && !optional {
         exports.push(ExportDef {
             name: String::from("WxeDllPresent"),
             kind: ExportKind::Code(return_u32(1)),
@@ -622,6 +625,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:console:get-mode" => priv_syscall_stub(0x0214),
         "win32:console:set-mode" => priv_syscall_stub(0x0215),
         "win32:console:open" => priv_syscall_stub(0x0217), "win32:console:pseudo" => priv_syscall_stub(0x0342),
+        "win32:display-driver" => priv_syscall_stub(0x0343), "win32:graphics-worker" => priv_syscall_stub(0x0344),
         "win32:console:close" => priv_syscall_stub(0x0218),
         "win32:console:keys" => priv_syscall_stub(0x0219),
         "win32:console:processes" => priv_syscall_stub(0x0328),

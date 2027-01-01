@@ -2154,6 +2154,7 @@ impl JsRuntime {
             JsValue::Null => dom.remove_attr(node_id, "value"),
             text => dom.set_attr(node_id, "value", &text.to_js_string()),
         }
+        control.delete_property("\0userEdited");
         control.delete_property(element::DEFAULT_VALUE);
         control.delete_property(&element::reflected_storage_name("value"));
     }

@@ -33,6 +33,7 @@ fn product(platform: Platform, id: &str) -> Option<(&'static str, &'static str)>
         (Windows, "XP8K0J757HHRDW") | (Linux, "audacity") | (Mac, "org.audacityteam.audacity4") => {
             ("audacity", "audio")
         }
+        (Linux, "codeblocks") | (Windows, "XPDM24HMT29WSS") => ("codeblocks", "dev"),
         (Linux, "darktable") | (Mac, "org.darktable") => ("darktable", "graphics"),
         (Linux, "sqlitebrowser") | (Mac, "net.sourceforge.sqlitebrowser") => {
             ("sqlitebrowser", "dev")
@@ -299,6 +300,10 @@ mod tests {
             lookup(Windows, "XPFNZKSKLBP7RJ"),
             lookup(Windows, "PuTTY.PuTTY")
         );
+        assert_eq!(lookup(Windows, "XPDM24HMT29WSS"), Some("codeblocks"));
+        assert_eq!(lookup(Linux, "codeblocks"), Some("codeblocks"));
+        assert_eq!(lookup(Linux, "codeblocks-common"), None);
+        assert_eq!(lookup(Windows, "codeblocks"), None);
         assert_eq!(lookup(Windows, "9NZVDKPMR9RD"), Some("firefox"));
         assert_eq!(lookup(Windows, "XPFFH613W8V6LV"), Some("obs-studio"));
         assert_eq!(category(Windows, "XPFFH613W8V6LV"), Some("media"));

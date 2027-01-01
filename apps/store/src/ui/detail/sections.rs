@@ -78,6 +78,7 @@ pub(super) fn stats(
 }
 
 pub(super) fn info(
+    state: &AppState,
     view: &ui::View,
     l: &Layout,
     pkg: &apkg::PackageInfo,
@@ -118,6 +119,12 @@ pub(super) fn info(
         .collect::<Vec<_>>()
         .join(", ");
     let version = crate::layout::short_version(&m.version, pkg.linux.is_some() && m.estimate);
+    let installed = pkg.managed(&state.installed)
+        .map(|entry| entry.version.as_str())
+        .or_else(|| state.inventory.installed_version(pkg))
+        .map(|v| if v.eq_ignore_ascii_case("unknown") { "" } else { v });
+    let update = apkg::get_status(pkg, &state.installed) == PkgStatus::Updatable;
+    let [current, available] = crate::layout::version_rows(installed, version, update);
     for (key, value) in [
         ("Publisher", m.publisher.as_str()),
         (
@@ -129,7 +136,8 @@ pub(super) fn info(
                 .next()
                 .unwrap_or(""),
         ),
-        ("Version", version),
+        current,
+        available,
         ("Source", source),
         (
             "License",
@@ -198,76 +206,95 @@ fn preview() {
     s.edition_page.preview = Some(win);
 }
 
-pub(super) fn picture(state: &AppState, view: &ui::View, l: &Layout, mut y: i32) -> i32 {
-    let g = &state.edition_page.gallery;
-    let Some(bytes) = g.image() else { return y };
-    let tc = ui::theme::colors();
-    let (x, w) = (l.x, l.left);
-    let bg = art::rounded(w, l.image_h, 12, tc.control_hover);
-    bg.set_position(x, y);
-    view.add(&bg);
-    let image = ui::ImageView::from_bytes(bytes, w - 8, l.image_h - 8);
-    image.set_scale_mode(ui::SCALE_FIT);
-    image.set_position(x + 4, y + 4);
-    view.add(&image);
-    let hit = text("", x, y, w, 12, 0, false);
-    hit.set_size(w, l.image_h);
-    hit.on_click(|_| preview());
-    view.add(&hit);
+// A page render starts a new strip. Between renders the gallery only
+// appends photos. Keep pressed hit targets alive until button release.
+#[derive(Default)]
+pub(super) struct Photos {
+    shown: usize,
+    larger: Option<ui::Label>,
+    counter: Option<ui::Label>,
+}
 
-    y += l.image_h as i32 + 5;
-    let source = match g.source() {
-        "screenshots.debian.net" => t("Debian · Version may differ"),
-        "raw.githubusercontent.com" => "anyOS",
-        s => s,
-    };
-    let label = text(
-        &fit(source, w - 95, 12),
-        x,
-        y,
-        w - 95,
-        12,
-        tc.text_secondary,
-        false,
-    );
-    view.add(&label);
-    if g.count() > 1 {
-        let at = x + w as i32 - 92;
-        let label = text(
-            &format!("{}/{}", g.index() + 1, g.count()),
-            at + 28,
-            y,
-            36,
-            12,
-            tc.text,
-            false,
-        );
-        label.set_text_align(ui::TEXT_ALIGN_CENTER);
-        view.add(&label);
-        for (off, s, forward) in [(0, "chevron-left", false), (66, "chevron-right", true)] {
-            let icon = glyph(s, 22, link());
-            icon.set_position(at + off, y);
-            let hit = text("", at + off, y, 25, 14, 0, false);
-            hit.on_click(move |_| {
-                let s = crate::app();
-                s.edition_page.gallery.next(forward);
-                s.render();
-            });
-            view.add(&icon);
+impl Photos {
+    pub(super) fn append(&mut self, g: &Gallery, view: &ui::View, l: &Layout) -> i32 {
+        let Some(bytes) = g.image() else { return 0 };
+        let tc = ui::theme::colors();
+        let (x, w) = (l.x, l.left);
+        let mut y = 0;
+        if self.shown == 0 {
+            let bg = art::rounded(w, l.image_h, 12, tc.control_hover);
+            bg.set_position(x, y);
+            view.add(&bg);
+            let image = ui::ImageView::from_bytes(bytes, w - 8, l.image_h - 8);
+            image.set_scale_mode(ui::SCALE_FIT);
+            image.set_position(x + 4, y + 4);
+            view.add(&image);
+            let hit = text("", x, y, w, 12, 0, false);
+            hit.set_size(w, l.image_h);
+            hit.on_click(|_| preview());
             view.add(&hit);
+
+            y += l.image_h as i32 + 5;
+            let source = match g.source() {
+                "screenshots.debian.net" => t("Debian · Version may differ"),
+                "raw.githubusercontent.com" => "anyOS",
+                s => s,
+            };
+            let label = text(
+                &fit(source, w - 95, 12),
+                x,
+                y,
+                w - 95,
+                12,
+                tc.text_secondary,
+                false,
+            );
+            view.add(&label);
+        } else {
+            y = l.image_h as i32 + 5;
         }
-    } else {
-        let larger = text(t("View larger"), x + w as i32 - 92, y, 92, 12, link(), true);
-        larger.set_text_align(ui::TEXT_ALIGN_RIGHT);
-        larger.on_click(|_| preview());
-        view.add(&larger);
-    }
-    y += 34;
-    if g.count() > 1 {
-        let n = g.count() as u32;
+        if g.count() == 1 {
+            if self.larger.is_none() {
+                let larger = text(t("View larger"), x + w as i32 - 92, y, 92, 12, link(), true);
+                larger.set_text_align(ui::TEXT_ALIGN_RIGHT);
+                larger.on_click(|_| preview());
+                view.add(&larger);
+                self.larger = Some(larger);
+            }
+            self.shown = 1;
+            return y + 34;
+        }
+        if let Some(larger) = self.larger.take() {
+            larger.set_visible(false);
+        }
+        if self.counter.is_none() {
+            let at = x + w as i32 - 92;
+            let label = text("", at + 28, y, 36, 12, tc.text, false);
+            label.set_text_align(ui::TEXT_ALIGN_CENTER);
+            view.add(&label);
+            self.counter = Some(label);
+            for (off, s, forward) in [(0, "chevron-left", false), (66, "chevron-right", true)] {
+                let icon = glyph(s, 22, link());
+                icon.set_position(at + off, y);
+                let hit = text("", at + off, y, 25, 14, 0, false);
+                hit.on_click(move |_| {
+                    let s = crate::app();
+                    s.edition_page.gallery.next(forward);
+                    s.render();
+                });
+                view.add(&icon);
+                view.add(&hit);
+            }
+        }
+        if let Some(label) = &self.counter {
+            label.set_text(&format!("{}/{}", g.index() + 1, g.count()));
+        }
+        y += 34;
+        let n = g.slots() as u32;
         let width = ((w - 8 * (n - 1)) / n).min(112);
         let height = width * 618 / 1000;
-        for i in 0..n {
+        let start = if self.shown < 2 { 0 } else { self.shown };
+        for i in start as u32..g.count() as u32 {
             let tx = x + (i * (width + 8)) as i32;
             let frame = art::rounded(
                 width,
@@ -296,7 +323,7 @@ pub(super) fn picture(state: &AppState, view: &ui::View, l: &Layout, mut y: i32)
             });
             view.add(&hit);
         }
-        y += height as i32 + 13;
+        self.shown = g.count();
+        y + height as i32 + 13
     }
-    y
 }

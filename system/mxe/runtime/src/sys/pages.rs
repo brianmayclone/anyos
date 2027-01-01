@@ -97,7 +97,11 @@ pub unsafe fn map(at: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_
 pub unsafe fn fresh(len: usize) -> *mut c_void {
     map(null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0)
 }
+/// How much `unmap` gives back for this length.
+pub fn leaving(at: usize, len: usize) -> usize {
+    if at % size() == 0 { whole(len) } else { len.checked_next_multiple_of(SMALL).unwrap_or(len) }
+}
 /// `munmap` for memory that belongs to the program, up to the end of its last page.
 pub unsafe fn unmap(at: *mut c_void, len: usize) -> c_int {
-    crate::sys::areas::munmap(at, if at as usize % size() == 0 { whole(len) } else { len })
+    crate::sys::areas::munmap(at, leaving(at as usize, len))
 }

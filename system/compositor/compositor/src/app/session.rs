@@ -58,7 +58,10 @@ pub(crate) fn perform_logout(
         desktop.focused_window = None;
         desktop.popup_parent = None;
         desktop.tray_ipc_events.clear();
+        desktop.clipboard_replies = Default::default();
+        desktop.clipboard_html.clear();
         desktop.clipboard_data.clear();
+        desktop.clipboard_format = 0;
         desktop.clipboard_sequence = 0;
         desktop.set_menubar_visible(false);
         desktop.reload_wallpaper_and_icons();

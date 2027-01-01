@@ -1417,7 +1417,7 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     }
     // A selected local provider may have imports and a DLL initializer.
     // Let LoadLibrary resolve it as a full dependency rather than a leaf.
-    if crate::syscall::windows::application_d3d11(pd.as_u64(), &name) {
+    if brought_along(&name) || crate::syscall::windows::application_d3d11(pd.as_u64(), &name) {
         return None;
     }
     if let Some(host) = contract_host(&name) {
@@ -1678,7 +1678,7 @@ fn ensure_wxe_module_loaded(
         .map(|(_, path)| path.clone())
         .unwrap_or_else(|| alloc::format!("{}/{}", ctx.app_dir, name));
     let system_image = system_image.filter(|(_, info)| {
-        ctx.app_dir.is_empty() || !is_foreign(info) || crate::fs::vfs::stat(&local(ctx)).is_err()
+        ctx.app_dir.is_empty() || !(is_foreign(info) || brought_along(&name)) || crate::fs::vfs::stat(&local(ctx)).is_err()
     });
     let (path, (mut data, mut info)) = if let Some(data) = system_image {
         (system, data)
@@ -1755,6 +1755,13 @@ fn ensure_wxe_module_loaded(
 /// need neither an entry point nor imports.
 fn is_foreign(info: &PeImageInfo) -> bool {
     info.entry_rva != 0 && info.import_size != 0
+}
+
+/// Programs bring this library along with more functions than the routes have,
+/// and it is none of the KnownDLLs. Their file wins, see brought_along.h.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn brought_along(name: &str) -> bool {
+    name == "dbghelp.dll"
 }
 
 #[cfg(target_arch = "x86_64")]

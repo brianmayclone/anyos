@@ -22,6 +22,7 @@ enum { NSUpArrowFunctionKey = 0xF700, NSDownArrowFunctionKey, NSLeftArrowFunctio
 @property (readonly, copy, nullable) NSString *characters, *charactersIgnoringModifiers;
 @property (readonly, getter=isARepeat) BOOL ARepeat;
 @property (readonly) unsigned short keyCode;
+- (nullable NSString *)charactersByApplyingModifiers:(NSEventModifierFlags)flags;
 @property (readonly) short subtype;
 @property (class, readonly) NSPoint mouseLocation;
 @property (class, readonly) NSUInteger pressedMouseButtons;

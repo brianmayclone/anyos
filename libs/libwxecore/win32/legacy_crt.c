@@ -46,8 +46,8 @@ CRT int time(int *out) {
 }
 
 CRT int _getpid(void) { return (int)GetCurrentProcessId(); }
-static int mb_max = 1;
-CRT int *__p___mb_cur_max(void) { return &mb_max; }
+CRT int __mb_cur_max = 1; // msvcrt.dll exports the variable itself
+CRT int *__p___mb_cur_max(void) { return &__mb_cur_max; }
 CRT int _set_error_mode(int mode) {
     static int current;
     if (mode < 0 || mode > 3) {

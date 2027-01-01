@@ -21,6 +21,7 @@ use crate::layout;
 mod commands;
 mod ownership;
 mod removal;
+mod rows;
 mod windows;
 
 // ── Capability bit definitions (must match kernel) ──────────────────────────
@@ -127,8 +128,9 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         panel.add(&empty);
     } else {
         // One card per app
+        let rows = rows::Rows::default();
         for app in &apps {
-            build_app_row(&panel, app);
+            build_app_row(&panel, app, &rows);
         }
     }
 
@@ -153,7 +155,7 @@ fn store_terms(panel: &ui::View) {
 
 // ── Single app row ──────────────────────────────────────────────────────────
 
-fn build_app_row(panel: &ui::View, app: &AppInfo) {
+fn build_app_row(panel: &ui::View, app: &AppInfo, rows: &rows::Rows) {
     let card = layout::build_auto_card(panel);
 
     // Main row container
@@ -164,7 +166,8 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
 
     // ── Right-aligned buttons (added first so DOCK_RIGHT reserves space) ──
 
-    if let Some(remove) = removal_button(app, card) {
+    if let Some(remove) = removal_button(app, rows) {
+        rows.add(&app.bundle_path, &app.rights, app.entry_only, card);
         row.add(&remove);
     }
 
@@ -214,7 +217,9 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
     name_lbl.set_margin(0, 6, 0, 0);
     info.add(&name_lbl);
 
-    let sub_text = if app.category.is_empty() {
+    let sub_text = if app.version.is_empty() {
+        String::from(i18n::t(&app.category))
+    } else if app.category.is_empty() {
         format!("v{}", app.version)
     } else {
         format!("v{} — {}", app.version, i18n::t(&app.category))
@@ -263,7 +268,9 @@ fn open_details_window(
 
     build_detail_row(&info_card, i18n::t("Name"), name, true);
     build_detail_row(&info_card, i18n::t("ID"), app_id, false);
-    build_detail_row(&info_card, i18n::t("Version"), version, false);
+    if !version.is_empty() {
+        build_detail_row(&info_card, i18n::t("Version"), version, false);
+    }
     if !category.is_empty() {
         build_detail_row(&info_card, i18n::t("Category"), i18n::t(category), false);
     }
@@ -436,7 +443,7 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
 
     let mut name = String::new();
     let mut id = String::new();
-    let mut version = String::from("1.0");
+    let mut version = String::new();
     let mut category = String::new();
     let mut capabilities = String::new();
     let mut icon = String::new();
@@ -480,11 +487,12 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
         icon_path
     };
 
+    let entry_only = libopen::launcher::windows_launcher(&id, conf_str);
     Some(AppInfo {
-        entry_only: ownership::windows_launcher(&id, conf_str),
+        entry_only,
         name,
         id,
-        version,
+        version: libopen::launcher::launcher_version(entry_only, conf_str, version),
         category,
         capabilities,
         icon_path: resolved_icon,
@@ -511,42 +519,36 @@ fn removal_question(question: &str, name: &str, entry_only: bool) -> String {
 }
 
 /// The program goes with its own uninstaller, which asks what else it wants to know.
-fn confirm_uninstaller(name: &str, id: &str, bundle: &str, card: ui::Card) {
-    let (id, bundle) = (String::from(id), String::from(bundle));
+fn confirm_uninstaller(name: &str, bundle: &str, rows: rows::Rows) {
+    let bundle = String::from(bundle);
     ui::MessageBox::confirm(
         &removal_question("Uninstall \"{}\"?", name, true),
         i18n::t("The uninstaller of this Windows program opens."),
         i18n::t("Uninstall"),
         move || {
-            let id = id.clone();
-            windows::uninstall(&bundle, move || {
-                permissions::perm_delete(&id);
-                card.remove();
-            });
+            let rows = rows.clone();
+            windows::uninstall(&bundle, move || rows.update(None));
         },
     );
 }
 
 /// Deletes the bundle. That of a Windows program without a known uninstaller
 /// only starts it, and nothing here may promise more.
-fn confirm_removal(name: &str, id: &str, bundle: &str, entry_only: bool, card: ui::Card) {
+fn confirm_removal(name: &str, bundle: &str, entry_only: bool, rows: rows::Rows) {
     let (action, question, effect) = if entry_only {
         ("Remove from menu", "Remove \"{}\" from the menu?", "The Windows program itself stays installed.")
     } else {
         ("Uninstall", "Uninstall \"{}\"?", "The program is deleted. Your documents stay.")
     };
-    let (id, bundle) = (String::from(id), String::from(bundle));
+    let bundle = String::from(bundle);
     ui::MessageBox::confirm(
         &removal_question(question, name, entry_only),
         i18n::t(effect),
         i18n::t(action),
         move || {
-            let id = id.clone();
+            let (rows, removed) = (rows.clone(), bundle.clone());
             removal::start(&bundle, entry_only, move |result| match result {
-                Ok(()) => {
-                    permissions::perm_delete(&id);
-                    card.remove();
-                }
+                Ok(()) => rows.update(Some(&removed)),
                 Err(reason) => {
                     ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None);
                 }
@@ -557,7 +559,7 @@ fn confirm_removal(name: &str, id: &str, bundle: &str, entry_only: bool, card: u
 
 /// Programs of anyOS itself have no button: the next update would bring them
 /// back, and without some of them the desktop does not work.
-fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
+fn removal_button(app: &AppInfo, rows: &rows::Rows) -> Option<ui::IconButton> {
     if app.id.starts_with("com.anyos.") {
         return None;
     }
@@ -576,17 +578,17 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     }
 
     let name = app.name.clone();
-    let id = app.rights.clone();
     let bundle = app.bundle_path.clone();
     let entry_only = app.entry_only;
+    let rows = rows.clone();
     button.on_click(move |_| {
         if !entry_only {
-            return confirm_removal(&name, &id, &bundle, false, card);
+            return confirm_removal(&name, &bundle, false, rows.clone());
         }
-        let (name, id, path) = (name.clone(), id.clone(), bundle.clone());
+        let (name, path, rows) = (name.clone(), bundle.clone(), rows.clone());
         windows::uninstaller(&bundle, move |program| match program {
-            Some(program) => confirm_uninstaller(&program, &id, &path, card),
-            None => confirm_removal(&name, &id, &path, true, card),
+            Some(program) => confirm_uninstaller(&program, &path, rows),
+            None => confirm_removal(&name, &path, true, rows),
         });
     });
     Some(button)

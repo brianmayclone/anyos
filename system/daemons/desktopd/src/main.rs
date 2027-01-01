@@ -138,6 +138,11 @@ impl Desktop {
         }
     }
 
+    /// The screen has another size or scale than the symbols were placed for.
+    fn outdated(&self) -> bool {
+        self.screen != ui::screen_size() || self.scale != ui::theme::get_scale_factor()
+    }
+
     fn refresh(&mut self, force: bool) {
         let items = self.list();
         let screen = ui::screen_size();
@@ -479,6 +484,7 @@ fn main() {
     user_dirs::ensure();
     let mut programs_read = false;
     let mut old_files_read = false;
+    let mut asked = graphics::Asked::default();
     let mut old_files: Option<old_files::Notice> = None;
     // The notification service starts together with the desktop.
     let mut wait = 10;
@@ -486,6 +492,7 @@ fn main() {
         wait -= 1;
         if wait == 0 {
             graphics::check();
+            graphics::ask(&mut asked);
             visit_drivers::check();
             // They come back if the user deleted them.
             user_dirs::ensure();
@@ -510,7 +517,8 @@ fn main() {
             desktop.refresh(true);
         }
         ticks += 1;
-        if (volumes::mounts_changed(subscription) || ticks >= 6) && !ui::drag_is_active() {
+        let due = volumes::mounts_changed(subscription) || ticks >= 6 || desktop().outdated();
+        if due && !ui::drag_is_active() {
             ticks = 0;
             desktop().refresh(false);
         }

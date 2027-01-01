@@ -165,6 +165,27 @@ pub(super) fn fold(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block:
     }
 }
 
+/// How much darker the heart of a shoot is than the twigs around it, and what
+/// is added to its translucency to tell `VS_TERRAIN` so.
+const DARK: f32 = 0.55;
+pub const HEART: f32 = 0.02;
+
+/// A fold between the cards of a shoot. Its light must stay that of the sky,
+/// or snow would spare it as if it lay below a roof. So with a card for 3D the
+/// shader darkens it, without one its light does.
+pub(super) fn heart(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block::Id, light: f32, cards: bool) {
+    let from = out.len();
+    fold(out, root, along, side, id, if cards { (light / DARK).min(1.4) } else { light });
+    if cards {
+        out[from..].chunks_exact_mut(super::FLOATS_PER_VERTEX).for_each(|v| {
+            // Snow lies on it as on the twigs, which all look up.
+            let n = normalize([v[6] * 0.7, v[7] * 0.7 + 0.2, v[8] * 0.7]);
+            v[6..9].copy_from_slice(&n);
+            v[9] += HEART;
+        });
+    }
+}
+
 /// Tell the shader how far a tree gives way to the wind: its trunk stands still
 /// and the tips of its boughs move most. Wood and leaves at the same place get
 /// the same weight, so nothing comes off. Shorter normals carry it.

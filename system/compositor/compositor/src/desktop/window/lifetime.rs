@@ -116,6 +116,9 @@ impl Desktop {
         self.release_fkey_slot(id);
         // Cancel any drag rooted at this window before tearing it down.
         self.drag_cancel_for_window(id);
+        if self.dragging.as_ref().is_some_and(|drag| drag.window_id == id) {
+            self.dragging = None;
+        }
         if let Some(idx) = self.windows.iter().position(|w| w.id == id) {
             // A window inside this one cannot keep the focus. One that ends
             // itself returns it to the window that contains it.
@@ -205,6 +208,7 @@ impl Desktop {
             self.draw_menubar();
             self.compositor.add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
         }
+        self.clipboard_replies.remove(tid);
         self.app_subs.retain(|(t, _)| *t != tid);
         // A new program can get the same number.
         self.hidden_apps.show(tid);
@@ -212,6 +216,7 @@ impl Desktop {
 
     /// Safety net for crashed apps: remove windows/subscriptions whose owner TID no longer exists.
     pub fn reap_exited_processes(&mut self) -> Vec<u32> {
+        self.clipboard_replies.expire();
         let mut candidate_tids: Vec<u32> = Vec::new();
         for win in &self.windows {
             if win.owner_tid != 0 && !candidate_tids.contains(&win.owner_tid) {

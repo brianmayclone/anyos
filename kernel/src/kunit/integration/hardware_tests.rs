@@ -22,6 +22,21 @@ pub static SUITE: TestSuite = TestSuite {
             name: "crashed_graphics_card_loses_the_memory",
             run: crate::drivers::gpu::adapters::test_cut_off,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "crashes_in_windows_drivers",
+            run: crate::drivers::nt::test_crashes,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "work_items_of_windows_drivers",
+            run: crate::drivers::nt::test_work_items,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "threads_of_windows_drivers_have_their_own_object",
+            run: crate::drivers::nt::test_thread_objects,
+        },
         TestCase {
             name: "power_button_without_a_desktop",
             run: test_power_button_without_a_desktop,

@@ -10,7 +10,7 @@ use crate::weather::Weather;
 use super::shaders::*;
 use super::program::{compile_program, texture, tiles};
 use super::water::{Atmosphere, SurfaceMap, Water};
-use super::{FOV, Renderer, air, bubbles, fall, far, fireworks, gpu_shaders, lamps, layers, phases, post, shade, shore, skies, smoke, spray, tint, traced};
+use super::{FOV, Renderer, air, bubbles, chunks, fall, far, fireworks, gpu_shaders, lamps, layers, phases, post, shade, shore, skies, smoke, spray, tint, traced};
 
 /// Values only the terrain shader for graphics cards has.
 pub(super) const RICH: [&str; 11] =
@@ -53,7 +53,7 @@ impl Renderer {
             String::from(FS_SKY)
         };
         let sky_program = compile_program(VS_SKY, &sky_source);
-        let shadow_program = compile_program(VS_SHADOW, FS_SHADOW);
+        let shadow_program = compile_program(if rich { gpu_shaders::VS_SHADOW } else { VS_SHADOW }, FS_SHADOW);
 
         let water = [Water::new(FS_WATER, rich, traces), Water::new(FS_REFLECT, rich, traces)];
         let glass = Water::of(compile_program(VS_GLASS, if rich { FS_GLASS_REFRACT } else { FS_GLASS }));
@@ -115,6 +115,7 @@ impl Renderer {
         let a_translucency = gl::get_attrib_location(block_program, "aTranslucency");
         let u_shadow_pass_light_mvp = gl::get_uniform_location(shadow_program, "uLightMVP");
         let a_shadow_position = gl::get_attrib_location(shadow_program, "aPosition");
+        let shadow_boughs = rich.then(|| chunks::Boughs::of(shadow_program));
 
         let sky = Atmosphere::new(sky_program);
         let u_cam_fwd = gl::get_uniform_location(sky_program, "uCamFwd");
@@ -146,6 +147,7 @@ impl Renderer {
 
         let branches = if rich { super::foliage::Branches::new(&atlas.sprays) } else { None };
         crate::mesh::foliage::without_shoots(branches.is_none());
+        crate::mesh::firelight::want(!rich);
         Renderer {
             raytrace_enabled: false,
             traced: traced::Traced::new(traces),
@@ -209,6 +211,7 @@ impl Renderer {
             a_translucency,
             u_shadow_pass_light_mvp,
             a_shadow_position,
+            shadow_boughs,
             sky,
             water,
             pools: Default::default(),

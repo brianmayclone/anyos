@@ -43,6 +43,15 @@ pub fn run_cli(raw: &str) {
         process::launch_app("/Applications/Surf.app", &alloc::format!("Surf {url}"));
         return;
     }
+    if raw == "--refresh-graphics" {
+        // Before the first preparation there is nothing to keep up to date.
+        let stock = WxeConfig::defaults();
+        let allowed = process::getuid() == 0 && anyos_std::authorization::Action::WindowsRuntime.allowed();
+        if allowed && crate::rootfs::runtime_ready(&stock) {
+            crate::graphics_package::refresh(&stock.drive_c);
+        }
+        process::exit(!allowed as u32);
+    }
     if matches!(raw, "--prepare-system" | "--prepare-install") {
         // Never consult user-controlled arguments or prompt during boot.
         // This path cannot launch a PE or download optional components.
@@ -80,6 +89,7 @@ pub fn run_cli(raw: &str) {
         }
         crate::shared_folders::share(&stock.drive_c);
         install_providers(&stock);
+        crate::graphics_package::refresh(&stock.drive_c);
         crate::older_installations::take_over();
         log_ok!("wxe: offline runtime ready");
         if !crate::config::register() {
@@ -196,7 +206,9 @@ pub fn run_cli(raw: &str) {
             process::exit(code.map_or(1, reported));
         }
         Some("apps") => {
-            if !crate::start_menu::sync(&config, true) {
+            // The first sync already needs the account's AppData folders
+            // to remember which shortcuts were published.
+            if !crate::profile::ensure(&config) || !crate::start_menu::sync(&config, true) {
                 process::exit(1);
             }
         }
@@ -742,7 +754,11 @@ pub fn show_error(message: &str) {
 
 /// `file` is what the program opens, a path of anyOS.
 fn open_link(config: &WxeConfig, path: &str, file: Option<&str>) -> Result<(), &'static str> {
-    let link = crate::start_menu::read(path).ok_or("This shortcut could not be read.")?;
+    let Some(link) = crate::start_menu::read(path) else {
+        // Its icon stayed behind when the shortcut went.
+        crate::start_menu::sync(config, false);
+        return Err("This shortcut could not be read.");
+    };
     let program = crate::start_menu::program(config, &link).ok_or("The program of this shortcut is missing.")?;
     let mut arguments = link.arguments.clone();
     if let Some(file) = file {

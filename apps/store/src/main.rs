@@ -450,7 +450,7 @@ fn poll() {
     if state.market_dirty && state.detail.is_none(){
         state.filter();
     }
-    if state.edition_page.gallery.poll() { state.edition_page.update_photos(state); }
+    if state.edition_page.gallery.poll() { state.edition_page.update_photos(); }
     // Present the initial window before scanning package databases.
     if state.starting {
         state.starting = false;
@@ -782,11 +782,14 @@ fn main() {
         if e.ctrl() && !e.shift() && !e.alt() && !e.altgr()
             && matches!(char::from_u32(e.char_code), Some('f' | 'F'))
         {
-            app().sidebar.search.focus();
+            if app().agreement.is_none() {
+                app().sidebar.search.focus();
+            }
         } else if e.alt() && !e.ctrl() && !e.shift() && !e.altgr() && e.keycode == anyui::KEY_LEFT {
             app().leave_detail();
         }
     });
+    app().win.on_focus(|_| app().check_windows_shortcuts());
     app().win.on_resize(|_| app().render());
     app().win.on_theme_changed(|_| app().render());
     app().win.on_close_request(|_| close());

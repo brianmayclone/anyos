@@ -109,19 +109,24 @@ def exercise(args, server):
     print("PASS Back and Forward skipped the callback, Reload kept both targets and serial omitted the marker")
 
 
-def run_fixture(handler, exercise, server_type=HTTPServer, *, cli=None):
+def run_fixture(handler, exercise, server_type=HTTPServer, *, cli=None, extra_files=None):
     if cli is None:
         cli = parser()
     cli.add_argument("--surf", type=Path, help="replacement Surf executable for the private overlay")
+    cli.add_argument("--ui", type=Path, help="libanyui.so matching the replacement Surf ABI")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     args.image = (args.image or ROOT / "clean" / DISK).resolve(strict=True)
     print(json.loads((args.image.parent / "manifest.json").read_text())["commit"], flush=True)
-    if args.surf:
+    extra = extra_files(args) if extra_files else []
+    if args.surf or args.ui or extra:
         check(args.image.name == DISK, "Expected a published base image")
         disk = args.output / "guest.qcow2"
-        overlay(args.image.parent, disk, [(args.surf.resolve(strict=True), "/Applications/Surf.app/Surf")])
+        files = [(path.resolve(strict=True), dest) for path, dest in (
+            (args.surf, "/Applications/Surf.app/Surf"), (args.ui, "/Libraries/libanyui.so")
+        ) if path]
+        overlay(args.image.parent, disk, files + extra)
         args.image = disk
     with server_type(("127.0.0.1", 0), handler) as server:
         server.visits = []

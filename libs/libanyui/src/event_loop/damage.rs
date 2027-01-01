@@ -258,23 +258,20 @@ fn subtree_has_dirty_in_rect(
     false
 }
 
-pub(crate) fn scroll_exposed_rects(d: ScrollBlitDamage) -> [Option<(i32, i32, u32, u32)>; 2] {
-    let mut rects = [None, None];
-    if d.dy > 0 {
-        let h = (d.dy as u32).min(d.view_h);
-        rects[0] = Some((d.abs_x, d.abs_y + d.view_h as i32 - h as i32, d.view_w, h));
-    } else if d.dy < 0 {
-        let h = ((-d.dy) as u32).min(d.view_h);
-        rects[0] = Some((d.abs_x, d.abs_y, d.view_w, h));
-    }
-    if d.dx > 0 {
-        let w = (d.dx as u32).min(d.view_w);
-        rects[1] = Some((d.abs_x + d.view_w as i32 - w as i32, d.abs_y, w, d.view_h));
-    } else if d.dx < 0 {
-        let w = ((-d.dx) as u32).min(d.view_w);
-        rects[1] = Some((d.abs_x, d.abs_y, w, d.view_h));
-    }
-    rects
+/// The strips to paint after the picture of a view was moved in a window with
+/// `sw` x `sh` pixels.
+pub(crate) fn scroll_exposed_rects(
+    d: ScrollBlitDamage,
+    sw: u32,
+    sh: u32,
+) -> [Option<(i32, i32, u32, u32)>; 2] {
+    let scale = crate::theme::scale_factor();
+    let (y, h) = crate::dpi::exposed(d.abs_y, d.view_h, sh, d.dy, scale);
+    let (x, w) = crate::dpi::exposed(d.abs_x, d.view_w, sw, d.dx, scale);
+    [
+        (d.dy != 0).then_some((d.abs_x, y, d.view_w, h)),
+        (d.dx != 0).then_some((x, d.abs_y, w, d.view_h)),
+    ]
 }
 
 pub(crate) fn scroll_chrome_rects(

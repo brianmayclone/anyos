@@ -95,12 +95,21 @@ pub(crate) fn init(info: &BootInfo) {
         .extend_from_slice(unsafe { info.memory_map() });
 }
 
+/// Usable memory as the firmware lists it: start and length, in order
+pub(crate) fn usable() -> Vec<(u64, u64)> {
+    let entries = FIRMWARE.lock();
+    let usable = entries.iter().filter(|e| e.entry_type == crate::boot_info::E820_TYPE_USABLE);
+    let mut all: Vec<(u64, u64)> = usable.map(|e| (e.base_addr, e.length)).collect();
+    all.sort_unstable();
+    all
+}
+
 type GpioWindows = [[u64; 2]; 5];
 static GPIO_WINDOWS: Spinlock<Option<GpioWindows>> = Spinlock::new(None);
 
 // PCI BARs and motherboard MMIO may occupy holes in the E820 map. Explicit
 // loader/runtime reservations and all RAM entries take precedence over _CRS.
-fn device_range(start: u64, end: u64) -> bool {
+pub(crate) fn device_range(start: u64, end: u64) -> bool {
     !FIRMWARE.lock().iter().any(|e| {
         e.base_addr < end
             && start < e.base_addr.saturating_add(e.length)
