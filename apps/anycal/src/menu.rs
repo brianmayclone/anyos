@@ -1,7 +1,7 @@
 //! The menus, their numbers and their keys.
 use crate::{app, charts, commands, ui};
 use alloc::{string::String, vec::Vec};
-use anyos_std::i18n::t;
+use anyos_std::i18n::{t, tf};
 use ui::{MenuBarBuilder, MENU_FLAG_CHECKED, MENU_FLAG_DISABLED};
 
 pub const NEW: u32 = 1;
@@ -63,7 +63,7 @@ fn keys(combination: &str) -> String {
 /// In other languages the kinds are short, such as "Lines", which says too little here.
 fn chart(kind: &str) -> String {
     let name = t(kind);
-    if name == kind { name.into() } else { alloc::format!("{}: {name}", t("Chart")) }
+    if name == kind { name.into() } else { tf("{}: {}", &[&t("Chart"), &name]) }
 }
 
 pub fn build() -> MenuBarBuilder {

@@ -3,7 +3,6 @@ use crate::{app, changed, commands, question, rules::{buttons, close, label}, ta
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::i18n::{t, tf};
 use libsheet::{edit::{Document, NoRoom}, pivot::{How, Pivot, Trouble, Words}, place::column_name, Area, At, SheetId, Value, Workbook};
-use ui::Widget;
 
 const WIDTH: u32 = 420;
 const HEIGHT: u32 = 360;

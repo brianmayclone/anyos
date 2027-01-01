@@ -107,7 +107,7 @@ fn describe(when: &When) -> String {
         other => asks(other).and_then(|ask| ASKS.iter().find(|a| a.0 == ask)).map_or("Custom", |a| a.1),
     };
     let values = values(when);
-    if values.is_empty() { t(name).into() } else { format!("{}: {}", t(name), values.join(" – ")) }
+    if values.is_empty() { t(name).into() } else { tf("{}: {}", &[&t(name), &values.join(" – ")]) }
 }
 
 fn names(areas: &[Area]) -> String {

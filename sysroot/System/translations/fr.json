@@ -10212,6 +10212,7 @@
   "Search for a driver at Microsoft and download it?": "Rechercher un pilote chez Microsoft et le télécharger ?",
   "Colors by Value": "Couleurs selon la valeur",
   "Colors by Value...": "Couleurs selon la valeur...",
+  "{}: {}": "{} : {}",
   "Cells: {}": "Cellules : {}",
   "New Rule...": "Nouvelle règle...",
   "Look": "Apparence",
