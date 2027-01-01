@@ -41,6 +41,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a manufacturer's Windows driver, the desktop no longer waits up to a second when a program ends. If the card is late for a moment, the last picture stays instead of a half-drawn one. (#3105, #3129)
 - If a graphics card hangs and its Windows driver brings it back, the desktop returns to the card by itself and your windows stay open. Before, the driver was stopped and started anew. So far only tested with a model of an AMD card. (#3105)
 - Programs are offered ray tracing only if the graphics driver really provides it. Before, Direct3D 12 programs could find no graphics card because of it. (#3105)
+- Install Preparation can put the Windows driver of a graphics card into an install image. For now this is a command, `anyos-prep graphics`, that needs the number of the card. It gets the driver from Microsoft and checks its signature. (#3105)
 
 ### anyOS Studio
 
