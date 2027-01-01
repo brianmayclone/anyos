@@ -38,7 +38,9 @@ The report checker consumes measurements, it does not fill the disk itself.
 ## Throughput
 
 Use a pinned common base and a flat kernel for each revision. With a shared
-base put its common-base/python directory on PYTHONPATH. Run one sample per
+base put its common-base/python directory on PYTHONPATH. Build the probe
+from a checkout with the version API, also for the baseline run. The baseline
+path does not call that API. Run one sample per
 fresh output directory, one VM at a time. Save the first probe and provide
 it via `--probe` on all subsequent runs.
 
@@ -46,8 +48,9 @@ it via `--probe` on all subsequent runs.
     python3 tests/storage/version_speed.py measure --base "$BASE" --kernel "$AFTER" --role after --output build/a1 --probe build/b1/versionspeed
 
 Repeat in alternating order. Keep load and guest configuration constant.
-Record independent proof that the candidate has versions enabled and saved
-the first generation. A role label alone is insufficient. The guest times
+The candidate enables versioning through the native API on each private boot.
+After the cold boot the probe requires exactly one version per file and checks
+all first-generation bytes through LIST and OPEN outside the timed interval. The guest times
 64 MiB sequentially and 1024 files of 4096 bytes, both initial creation and
 a second generation via truncation. Times include close and final sync.
 Readback is outside the timing and repeated after a cold boot.

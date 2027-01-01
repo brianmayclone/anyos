@@ -2,8 +2,8 @@
 
 For a shared baseline add its common-base/python to PYTHONPATH for FATtools.
 Use one frozen probe and base, alternating before/after then after/before.
-Supply the per-run JSON files to compare in chronological order. A throughput
-comparison alone cannot establish that the candidate actually saved versions.
+Supply the per-run JSON files to compare in chronological order. The candidate
+must also return the first generation of every file after a cold boot.
 """
 import argparse
 import hashlib
@@ -18,7 +18,10 @@ ROOT = Path(__file__).resolve().parents[2]
 KEYS = ("large1", "small1", "large2", "small2")
 
 
-def parse(write, cold):
+def parse(write, cold, role):
+    expected = [b"VS3203 HISTORY_OK files=1025"] if role == "after" else []
+    if [line for line in cold.splitlines() if line.startswith(b"VS3203 HISTORY")] != expected:
+        raise ValueError("unexpected or incomplete cold history proof")
     rows = re.findall(rb"^VS3203 (large|small) ([12]) ms=(\d+)\r?$", write, re.M)
     keys = [(kind + generation).decode() for kind, generation, _ in rows]
     if tuple(keys) != KEYS or not all(int(row[2]) > 0 for row in rows):
@@ -40,6 +43,8 @@ def ratios(records):
         for row, role in zip(pair, ("before", "after")):
             if row["role"] != role or row["kernel"] != kernels.setdefault(role, row["kernel"]):
                 raise ValueError("expected alternating pairs with fixed kernels")
+            if row.get("history_files") != (1025 if role == "after" else 0):
+                raise ValueError("missing version verification")
             if any(row[k] != records[0][k] for k in ("base", "probe")):
                 raise ValueError("cannot mix disks or probes")
             if any(type(row["ms"][k]) is not int or row["ms"][k] <= 0 for k in KEYS):
@@ -77,7 +82,9 @@ def measure(args):
                              (args.kernel, "/System/kernel.bin")])
         inject_esp_kernel(base / "anyos-uefi.img", disk, args.kernel)
         logs = []
-        for phase, command in [("write", "versionspeed"), ("cold", "versionspeed verify")]:
+        commands = ("versionspeed enabled", "versionspeed history") if args.role == "after" else (
+            "versionspeed", "versionspeed verify")
+        for phase, command in zip(("write", "cold"), commands):
             with boot(args, disk, fresh=True, online=False) as guest:
                 log = args.output / "verify.log"
                 size = re.search(rb"Found kernel:.*?\(0x([0-9A-Fa-f]+) bytes\)", log.read_bytes())
@@ -85,7 +92,8 @@ def measure(args):
                     raise RuntimeError("unexpected kernel size")
                 logs.append(guest.command(command, timeout=600, expected_status=0))
             log.rename(args.output / (phase + ".log"))
-        report["ms"] = parse(*logs)
+        report["ms"] = parse(*logs, args.role)
+        report["history_files"] = 1025 if args.role == "after" else 0
     finally:
         disk.unlink(missing_ok=True)
     (args.output / "sample.json").write_text(json.dumps(report, indent=2) + "\n")

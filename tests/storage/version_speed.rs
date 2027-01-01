@@ -3,7 +3,7 @@
 #![no_main]
 
 use alloc::{format, vec};
-use anyos_std::fs::{self, File, Write};
+use anyos_std::fs::{self, versions, File, Write};
 use anyos_std::{println, process, sys::uptime_ms};
 
 anyos_std::entry!(main);
@@ -12,7 +12,15 @@ const ROOT: &str = "/Users/root/VersionSpeed3203";
 const BLOCK: usize = 256 * 1024;
 const SMALL: usize = 1024;
 
-fn workload(small: bool, generation: u8, verify: bool) {
+#[derive(Clone, Copy, PartialEq)]
+enum Operation {
+    Write,
+    Read,
+    History,
+}
+
+fn workload(small: bool, generation: u8, op: Operation) {
+    let verify = op != Operation::Write;
     let count = if small { SMALL } else { 1 };
     let blocks = if small { 1 } else { 256 };
     let mut data = vec![generation; if small { 4096 } else { BLOCK }];
@@ -22,7 +30,12 @@ fn workload(small: bool, generation: u8, verify: bool) {
     let start = uptime_ms();
     for i in 0..count {
         let path = format!("{}/{}{}.txt", ROOT, kind, i);
-        let mut file = if verify {
+        let mut file = if op == Operation::History {
+            let history = versions::list(&path).unwrap();
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0].size, (blocks * data.len()) as u64);
+            versions::open(&path, history[0].id).unwrap()
+        } else if verify {
             File::open(&path).unwrap()
         } else {
             File::create(&path).unwrap()
@@ -60,18 +73,35 @@ fn workload(small: bool, generation: u8, verify: bool) {
 
 fn main() {
     let mut buf = [0; 64];
-    if process::args(&mut buf) == "verify" {
+    let mode = process::args(&mut buf);
+    let enabled = matches!(mode, "enabled" | "history");
+    if enabled {
+        versions::configure(&versions::Settings {
+            enabled: true,
+            merge_seconds: 60,
+            largest_file: 1 << 30,
+        })
+        .unwrap();
+    }
+    if matches!(mode, "verify" | "history") {
         for small in [false, true] {
-            workload(small, 2, true);
+            workload(small, 2, Operation::Read);
+        }
+        if enabled {
+            for small in [false, true] {
+                workload(small, 1, Operation::History);
+            }
+            println!("VS3203 HISTORY_OK files={}", SMALL + 1);
         }
         println!("VS3203 COLD_OK");
         return;
     }
+    assert!(matches!(mode, "" | "enabled"));
     assert_eq!(fs::mkdir(ROOT), 0);
     for generation in 1..=2 {
         for small in [false, true] {
-            workload(small, generation, false);
-            workload(small, generation, true);
+            workload(small, generation, Operation::Write);
+            workload(small, generation, Operation::Read);
         }
     }
     println!("VS3203 WRITE_OK");
