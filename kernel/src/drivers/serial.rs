@@ -557,20 +557,26 @@ pub(crate) fn kunit_share() -> bool {
         // Another thread may print meanwhile and send for itself.
         let good = (0..5).any(|_| {
             let saved = output_lock_acquire();
-            for _ in 0..100 {
+            for _ in 0..600 {
                 for byte in *b"serial: the output waits while a thread computes\r\n" {
                     let _ = tx_push(byte);
                 }
             }
             output_lock_release(saved);
             let (from, begun) = (TX_TAIL.load(Ordering::Acquire), pit::elapsed_100ns());
-            while pit::elapsed_100ns() - begun < 200_000 {
+            let (mut last, mut away) = (begun, 0);
+            while last - begun < 200_000 {
                 core::hint::spin_loop();
+                let now = pit::elapsed_100ns();
+                away = (now - last).max(away);
+                last = now;
             }
             let sent = TX_TAIL.load(Ordering::Acquire).wrapping_sub(from) & (TX_BUF_SIZE - 1);
             let ms = (pit::elapsed_100ns() - begun) as usize / 10_000;
-            crate::serial_println!("serial: {} bytes in {} ms beside a thread", sent, ms);
-            sent > 0 && sent <= SHARE * (ms + 2)
+            let away = away / 10;
+            crate::serial_println!("serial: {} bytes in {} ms beside a thread, away for {} us at most", sent, ms, away);
+            // A processor that is away takes no other interrupt either.
+            sent > 0 && sent <= SHARE * (ms + 2) && away < 5000
         });
         DONE.store(1 + usize::from(good), Ordering::Release);
         scheduler::exit_current(0);
