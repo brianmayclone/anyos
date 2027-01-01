@@ -816,7 +816,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Héméra 1.2.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Improvement Roll 1.5.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [LaunchTime Homescreen 0.8.6](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
-| [Lexica 3.13.1](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed from a local F-Droid APK on an offline root desktop. The main menu showed New Game, Sprint and English (US). |
+| [Lexica 3.13.1](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed from a local F-Droid APK on an offline root desktop. New Game opened a 4 × 4 board and the timer counted down. Word submission and scoring remain untested. |
 | [Libre Librivox listener 3.3.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
 | [LinCal 1.3.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
 | [MinLauncher 0.1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
@@ -832,7 +832,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Sound Center 1.3.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [TagMacro 1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Termux:Widget 0.15.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
-| [Time Clock 1.0.1](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed from a local F-Droid APK on an offline root desktop. The Clock tab showed a task field and a disabled Start button before text entry. |
+| [Time Clock 1.0.1](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ✓ | Installed from a local F-Droid APK on an offline root desktop. Started and stopped a timer for `sample`. List showed the same five seconds as the counter. |
 | [VaultPony 2.1.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [VitoshaPokerOdds 2.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [WallApp 1.1.3](../tests/axe/drive.c) | Android · AXE | ? | ? | Started and kept running in an automatic check, which could not tell whether its picture was complete. |

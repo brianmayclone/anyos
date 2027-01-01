@@ -1000,3 +1000,10 @@ check for `AXE_WINDOW_CLOSED 0` before proceeding.
 | app2.apk | com.serwylo.lexica | 3.13.1 | 255d26352ab1 | New Game, English (US), Sprint |
 
 All three opened at 420 × 629 and closed with status 0.
+
+A second run on a fresh overlay used the same packages. In Time Clock,
+enter `sample`, press **Start**, wait for the counter to advance, press
+**Stop** and open **List**. The counter and the entry for `sample` both
+showed 00:00:05. In Lexica, **New Game** opened a 4 × 4 board. The
+countdown advanced from 2:54 to 2:52 and the word count stayed at 0/276.
+The test did not submit a word or verify scoring.
