@@ -186,6 +186,9 @@ impl Device {
     fn answer(self) -> ResultHC<Vec<u8>> {
         let wait = Wait::new();
         loop {
+            // Before the look: if this thread was held up, the answer may have
+            // come meanwhile, and only a look after the limit shows that.
+            let late = wait.passed(ANSWER_MS);
             let end = self.with(|ctrl, idx| {
                 ctrl.attend()?;
                 ctrl.end(idx)
@@ -196,7 +199,7 @@ impl Device {
                 Err(error) => return Err(error),
             }
             let pulled = self.with(|ctrl, idx| Ok(ctrl.pulled(idx)))?;
-            if pulled || wait.passed(ANSWER_MS) {
+            if pulled || late {
                 self.give_up();
                 return Err(if pulled { GONE } else { "xHCI: completion timeout" });
             }
