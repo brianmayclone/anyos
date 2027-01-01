@@ -12467,7 +12467,7 @@
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "The notice file in the package refers to an agreement with Qualcomm and grants no license itself. Must not be shipped without permission.",
+    "scope": "The Atheros AR9485 driver is of the kind before WDI, which anyOS can load through its native 802.11 layer. Checked with a simulated driver only, not with a card. The notice file in the package refers to an agreement with Qualcomm and grants no license itself. Must not be shipped without permission.",
     "source": "",
     "evidence": [],
     "basis": "windows",
