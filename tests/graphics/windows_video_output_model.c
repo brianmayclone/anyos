@@ -172,6 +172,8 @@ static int readback_model(void) {
     return 1;
 }
 
+#include "windows_video_submit_model.h"
+
 void mainCRTStartup(void) {
     static void *device_methods[6]={[2]=drop_object,[5]=make_texture};
     static void *video_methods[16]={[2]=drop_object,[3]=make_decoder,[7]=make_view,[15]=get_config};
@@ -210,5 +212,11 @@ void mainCRTStartup(void) {
         return;
     }
     LOG("readback model PASS decoded=0");
+    if (!submit_model()) {
+        LOG("submission model failed");
+        ExitProcess(1);
+        return;
+    }
+    LOG("submission model PASS decoded=0");
     ExitProcess(0);
 }

@@ -589,6 +589,15 @@ Es simuliert Erfolg, Fehler und ausbleibende Objekte bei der Erstellung
 von Textur und Ansicht. Es prüft auch, dass zuerst die Ansicht und danach
 die Textur freigegeben wird. Das Protokoll liegt in `output-model.log`.
 
+Das Modell prüft auch den Aufruf von `SubmitDecoderBuffers` für ein Bild.
+Es übergibt synthetische Bildparameter, optional eine Quantisierungsmatrix,
+Slice-Steuerdaten und einen Bitstrom. Nach jedem erfolgreichen
+`GetDecoderBuffer` gibt es den Puffer auch bei fehlender Adresse oder zu
+geringer Kapazität zurück. Nur vollständig übertragene Daten werden
+eingereicht. Jeder erfolgreiche `DecoderBeginFrame` hat genau einen
+`DecoderEndFrame`. Die Erzeugung echter DXVA-Parameter aus AVC und HEVC
+steht noch aus.
+
 Nur das Modell prüft bislang das Zurücklesen einer einzelnen Ausgabefläche
 über eine Staging-Textur. Es vergleicht Y und die verschachtelten U/V-Werte
 mit einer dicht gepackten Referenz. Der Beginn der Farbebene liegt bei

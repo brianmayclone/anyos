@@ -73,6 +73,7 @@ def run(args, work):
         model = guest.command("wxe run /system/bin/voutput.exe")
         (args.output / "output-model.log").write_bytes(model)
         check(b"VIDEO11 clear configuration model PASS decoded=0" in model, "Missing D3D11 config model")
+        check(b"VIDEO11 submission model PASS decoded=0" in model, "Missing D3D11 submission model")
         check(b"VIDEO11 readback model PASS decoded=0" in model, "Missing D3D11 readback model")
         check(b"VIDEO11 output model PASS decoded=0" in model, "Missing D3D11 output view model")
         d3d = guest.command("wxe run /system/bin/video11.exe", expected_status=1)
