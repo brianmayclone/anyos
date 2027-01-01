@@ -1038,3 +1038,38 @@ each returned 704,593,920 bytes per pass. The run order was old/new,
 new/old, old/new. The original took 10,509, 10,646 and 10,310 ms.
 The revision took 8,296, 8,256 and 8,279 ms. The median fell by 21%.
 These are decoder timings. They exclude the work of installing the files.
+
+### Write volume and scheduling during setup (#3159)
+
+Four fresh NVMe overlays of LXE base `5647ae911dbe` used 4 vCPUs, 6 GiB
+of RAM and the same UI library. The launchers had identical temporary
+counters around each worker's `File::write` call. Rows are in run order.
+Setup is the guest's `AXE_UNPACKED` time. Decode and write are sums of
+elapsed milliseconds across four workers and can overlap. Orbit is the
+separate launch after setup, rounded to milliseconds.
+
+| Decoder | Setup ms | Decode ms | Write ms | Ready | Running | Blocked | Orbit ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Revised | 8634 | 16084 | 5543 | 246 | 90 | 156 | 886 |
+| Original | 10027 | 21355 | 3526 | 228 | 46 | 129 | 1072 |
+| Original | 6620 | 15625 | 2954 | 91 | 21 | 113 | 740 |
+| Revised | 5266 | 11653 | 2721 | 108 | 28 | 67 | 598 |
+
+The file count, write count, bytes returned and short write count matched
+for each of the 23 archives across all runs. Each run created 1,983 regular
+files and issued 5,643 writes for 702,795,544 bytes with zero short writes.
+The larger host total includes tar headers and padding. Orbit moved, counted
+a hit and closed with status 0 in every guest.
+
+The coordinator sampled thread states after 10 ms sleeps. It kept only
+workers still in the same write when the snapshot finished, discarding
+86 observations that crossed a call boundary. Of 1,323 retained samples,
+673 were ready for a CPU, 465 blocked and 185 running. Longer calls are
+more likely to be sampled. These counts show waiting inside the measured
+intervals. They cannot assign exact wait durations or identify the cause
+of a block. Kernel work and physical device traffic were not measured.
+
+The revised decoder had higher summed write time in one pair and lower
+in the other. Setup finished sooner in both pairs, but an earlier pair
+without thread sampling took 6,651 ms with the original and 6,766 ms with
+the revision. Guest load varied, so no fixed setup speedup follows.
