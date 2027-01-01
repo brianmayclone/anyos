@@ -20,6 +20,7 @@ pub mod gait;
 pub mod goals;
 pub mod hearth;
 pub mod held;
+pub mod hollows;
 pub mod inventory;
 pub mod lab;
 pub mod land;

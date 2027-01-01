@@ -448,6 +448,9 @@ impl Renderer {
             gl::uniform1f(gl::get_uniform_location(self.block_program, "uFine"), self.smoothing.finer());
             let w = &self.weather;
             gl::uniform3f(gl::get_uniform_location(self.block_program, "uRain"), turn(now) * 10.0, w.fall * (1.0 - w.flakes), w.wet);
+            if let Some(basin) = &self.basin {
+                basin.bind(self.block_program);
+            }
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
         let morph = gl::get_uniform_location(self.block_program, "uMorph");
@@ -605,6 +608,7 @@ impl Renderer {
                 gl::active_texture(gl::GL_TEXTURE0 + 1);
                 gl::bind_texture(gl::GL_TEXTURE_2D, behind);
                 gl::uniform1i(at("uBehind"), 1);
+                gl::uniform2f(at("uRain"), if self.weather.fall > 0.05 { (frame.now % 1_000_000) as f32 * 0.001 } else { 0.0 }, self.weather.wet);
                 gl::active_texture(gl::GL_TEXTURE0);
             } else {
                 gl::enable(gl::GL_BLEND);

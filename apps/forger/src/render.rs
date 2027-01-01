@@ -58,6 +58,8 @@ mod shaders;
 mod tint;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
+#[path = "render/basin.rs"]
+mod basin;
 #[path = "render/smoke.rs"]
 pub mod smoke;
 #[path = "render/lighthouse.rs"]
@@ -238,6 +240,8 @@ pub struct Renderer {
     u_near: i32,
     terrain_tex: u32,
     branches: Option<foliage::Branches>,
+    /// Where puddles stand, for programs that show them.
+    basin: Option<basin::Basin>,
     normal_tex: u32,
     /// What the materials are like, zero where nobody asks.
     stuff_tex: u32,
@@ -594,6 +598,9 @@ impl Renderer {
         }
         if self.weather.fall > 0.01 {
             self.fall.look(world, x, z, now);
+        }
+        if let Some(basin) = &mut self.basin {
+            basin.look(world, &self.weather, x, z, now);
         }
         // Without a graphics card, and in reflections, the colours of the
         // season are part of the texture. It changes only now and then.

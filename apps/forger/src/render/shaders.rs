@@ -267,14 +267,27 @@ pub const FS_GLASS: &str = glass!("", "    float alpha = clamp(fresnel * open + 
 pub const FS_GLASS_REFRACT: &str = glass!("uniform sampler2D uBehind;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
-", "    vec3 aside = (eyeRay - n * dot(eyeRay, n)) * -0.055 + (bent - n) * 1.6;
+uniform vec2 uRain;
+", "    // Drops of rain stand on the pane, each a small lens. Some run down.
+    vec2 pane = (abs(n.y) > 0.6 ? vSurface.xz : vec2(vSurface.x + vSurface.z, vSurface.y)) * 17.0;
+    float lane = fract(sin(floor(pane.x) * 12.9898) * 43758.5453);
+    pane.y += uRain.x * 5.0 * step(0.72, lane) * (1.0 - step(0.6, abs(n.y))) + lane * 9.0;
+    vec2 cell = floor(pane);
+    float chance = fract(sin(dot(cell, vec2(39.346, 11.135))) * 43758.5453);
+    vec2 off = pane - cell - 0.5 - 0.4 * vec2(chance - 0.5, lane - 0.5);
+    float size = 0.10 + 0.26 * fract(chance * 13.0);
+    float drop = step(length(off), size) * step(1.0 - 0.6 * uRain.y, chance) * clamp(1.5 - vPlace.z * 0.11, 0.0, 1.0) * step(0.05, uRain.y);
+    off = off / size * drop;
+    vec3 aside = (eyeRay - n * dot(eyeRay, n)) * -0.055 + (bent - n) * 1.6;
     vec2 shift = vec2(dot(aside, uCamRight), -dot(aside, uCamUp)) / max(vPlace.z, 0.6) * 0.7;
     vec2 at = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;
-    at = clamp(at + shift, 0.002, 0.998);
+    at = clamp(at + shift + off * vec2(-0.05, 0.07), 0.002, 0.998);
     // A long way through the glass takes more red.
     float way = 1.0 / max(1.0 - grazing, 0.3);
     vec3 through = vec3(texture2D(uBehind, at - shift * 0.06).r, texture2D(uBehind, at).g, texture2D(uBehind, at + shift * 0.06).b);
     through *= vec3(1.0) - vec3(0.075, 0.022, 0.035) * way;
+    through *= 1.0 - 0.45 * dot(off, off) * max(off.y, 0.0) - 0.12 * drop;
+    through += uSunColor * open * drop * clamp(1.0 - length(off - vec2(-0.35, 0.45)) * 5.0, 0.0, 1.0) * 0.5;
     // Light that wanders inside of it shows the colour against the dark too.
     through *= dye;
     through += mix(vec3(0.010, 0.014, 0.014), dye * 0.05, dyed) * open * way;

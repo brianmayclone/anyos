@@ -11,6 +11,14 @@ pub const UNIT: u32 = 10;
 const SAMPLER: [&str; 2] = ["uniform sampler2DArray uNormalMap;", "uniform sampler2DArray uNormalMap;
 uniform sampler2DArray uStuff;
 uniform vec3 uRain;
+uniform sampler2D uBasin;
+uniform vec3 uBasinFrom;
+// Height of the land from above, see `hollows.rs`.
+float topmost(vec2 at) {
+    vec2 cell = clamp(floor((at - uBasinFrom.xy) * 2.0), 0.0, 191.0);
+    vec4 b = texelFetch(uBasin, ivec2(cell), 0);
+    return b.b * 255.0 + b.a * 0.99609375;
+}
 // Rings of a drop that falls into a cell of water now and then.
 vec2 ring(vec2 p, float seed) {
     vec2 cell = floor(p);
@@ -32,7 +40,24 @@ vec2 bead(vec2 p) {
 
 /// How much water a material takes up, from its picture. Blades and leaves
 /// count as porous, or the meadow would turn pale.
-const SOAK: [&str; 2] = ["    float soak = vSurface.y < -0.05 ? 0.0 : 0.9;", "    float soak = vSurface.y < -0.05 ? 0.0 : vSurface.y > 0.1 ? 0.95 : clamp(stuff.g * 3.2 - 1.3, 0.0, 1.0) * (1.0 - stuff.a);"];
+const SOAK: [&str; 2] = ["    float soak = vSurface.y < -0.05 ? 0.0 : 0.9;", "    // Snow lies in soft waves of fine grains, and is round where it ends.
+    vec2 drift = vec2(0.0);
+    float grain = 0.5;
+    if (snow > 0.01) {
+        vec2 lie = vWorld.xz;
+        float here = texture2D(uVariation, fract(lie * 0.19)).r;
+        drift = vec2(here - texture2D(uVariation, fract(lie * 0.19 + vec2(0.012, 0.0))).r, here - texture2D(uVariation, fract(lie * 0.19 + vec2(0.0, 0.012))).r) * 3.6;
+        float fine = clamp(1.3 - vSurface.z * 0.10, 0.0, 1.0);
+        grain = mix(0.5, fract(sin(dot(floor(lie * 130.0), vec2(12.9898, 78.233))) * 43758.5), fine);
+        float other = mix(0.5, fract(sin(dot(floor(lie * 130.0), vec2(39.346, 11.135))) * 43758.5), fine);
+        drift += (vec2(grain, other) - 0.5) * 0.30;
+        if (uBasinFrom.z > 0.5) {
+            float top = vWorld.y - 0.35;
+            float edge = 0.13 + 0.05 * here;
+            drift += vec2(step(topmost(lie + vec2(edge, 0.0)), top) - step(topmost(lie - vec2(edge, 0.0)), top), step(topmost(lie + vec2(0.0, edge)), top) - step(topmost(lie - vec2(0.0, edge)), top)) * 0.6;
+        }
+    }
+    float soak = vSurface.y < -0.05 ? 0.0 : vSurface.y > 0.1 ? 0.95 : clamp(stuff.g * 3.2 - 1.3, 0.0, 1.0) * (1.0 - stuff.a);"];
 
 /// `DEPTH` stands for how deep a relief is, in parts of a tile.
 ///
@@ -133,16 +158,20 @@ const COLOURS: [[&str; 2]; 4] = [
 
 /// How a surface gives light back: a lobe as wide as it is rough, brighter at a
 /// flat angle, and of its own colour if it is metal.
-const GLOSS: [&str; 2] = ["    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish;", "    // Water fills the joints first, then it stands in the hollows of level
-    // ground, where it is as smooth as a mirror.
-    float hollow = texture2D(uVariation, fract(vWorld.xz * 0.061 + 0.37)).r * 0.75 + texture2D(uVariation, fract(vWorld.zx * 0.23)).r * 0.25;
-    float brim = (open * uRain.z * (1.0 - snow) * 0.365 - hollow - (stuff.r - 0.6) * 0.14) * clamp(n.y * 12.0 - 11.0, 0.0, 1.0) * polish * (vSurface.y > 0.1 ? 0.0 : 1.0);
-    float pool = clamp(brim * 22.0, 0.0, 1.0) * clamp(uRain.z * 4.0, 0.0, 1.0);
-    // Mud and sand are darkest around the water.
-    albedo *= 1.0 - 0.25 * soak * clamp(brim * 9.0 + 0.7, 0.0, 1.0) * wet * clamp(n.y * 12.0 - 11.0, 0.0, 1.0);
-    albedo *= 1.0 - 0.45 * pool;
-    float rough = mix(stuff.g, 0.10, max(pool, wet * (0.75 - 0.7 * soak)));
-    bumped = normalize(mix(bumped, n, pool * 0.93));
+const GLOSS: [&str; 2] = ["    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish;", "    bumped = normalize(bumped + vec3(drift.x, 0.0, drift.y) * snow);
+    albedo *= mix(1.0, 0.66 + 0.14 * grain, snow);
+    // Water gathers in the hollows of the ground, the lowest first. They fill
+    // and dry up from there.
+    vec2 basin = (vWorld.xz - uBasinFrom.xy) / 96.0;
+    vec2 border = abs(basin - 0.5);
+    float flatly = clamp(n.y * 12.0 - 11.0, 0.0, 1.0) * open * (1.0 - snow) * uBasinFrom.z * (vSurface.y > 0.1 ? 0.0 : 1.0) * clamp((0.5 - max(border.x, border.y)) * 20.0, 0.0, 1.0);
+    float water = (texture2D(uBasin, basin).r - 0.502) * 0.16 - 0.015 - 0.035 * (1.0 - uRain.z) - (stuff.r - 0.6) * 0.012 - 0.004 * texture2D(uVariation, fract(vWorld.zx * 0.23)).r;
+    float pool = clamp(water * 260.0, 0.0, 1.0) * flatly * clamp(uRain.z * 4.0, 0.0, 1.0);
+    // Mud and sand are darkest around the water, and below it.
+    albedo *= 1.0 - 0.35 * soak * wet * flatly * clamp(water * 50.0 + 1.0, 0.0, 1.0);
+    albedo *= 1.0 - pool * (0.10 + clamp(water * 12.0, 0.0, 0.35));
+    float rough = mix(mix(stuff.g, 0.75, snow), 0.05, max(pool, wet * (0.75 - 0.7 * soak)));
+    bumped = normalize(mix(bumped, n, pool * 0.97));
     float seen = clamp(1.4 - vSurface.z * 0.09, 0.0, 1.0);
     float ripple = 0.0;
     if (pool * seen * uRain.y > 0.01) {
@@ -166,19 +195,38 @@ const GLOSS: [&str; 2] = ["    float gloss = pow(max(dot(bumped, halfway), 0.001
 /// Joints get less light from the sky, and hardly any from a low sun.
 const JOINTS: [&str; 2] = ["    vec3 light = sky + sun * lit * (direct + through)", "    // Blades, leaves and needles have only the colour of a tile.
     float airy = mix(1.0, stuff.b, clamp(1.4 - vSurface.z * 0.02, 0.0, 1.0) * firm * (vSurface.y > 0.1 ? 0.0 : 1.0));
+    airy = mix(airy, 1.0, snow);
+    shaded *= 1.0 - snow;
     sky *= airy * airy;
+    // Light gets into snow. What comes out of its shade is blue.
+    sky *= mix(vec3(1.0), vec3(0.86, 0.93, 1.04), snow);
     lit *= 1.0 - shaded;
     vec3 light = sky + sun * lit * (direct + through)"];
 
 /// The sky in what is smooth: puddles, ice, metal and polished stone.
 const MIRROR: [&str; 2] = ["    // Polished things have a negative value here", "    float glance = 1.0 - max(-dot(ray, bumped), 0.0);
-    float back = (1.0 - rough) * (1.0 - rough) * (mix(0.04, 0.13, pool) + 0.9 * glance * glance * glance * glance * mix(glance, 1.0, pool));
+    float back = (1.0 - rough) * (1.0 - rough) * (0.04 + 0.05 * pool + 0.88 * glance * glance * glance * glance * glance);
     vec3 thrown = ray - bumped * (2.0 * dot(ray, bumped));
     vec3 over = mix(uBounce * 0.7, uSkyLight * 1.1, clamp(thrown.y * 4.0 + 0.5, 0.0, 1.0)) * min(vSurface.x * vSurface.x, 1.0) * airy;
-    // At a flat angle a puddle shows the slopes and trees around it. They end
-    // at another height in each direction.
-    float ridge = 0.16 + 0.34 * texture2D(uVariation, fract(vec2(thrown.x, thrown.z) * 0.31 + vWorld.xz * 0.004)).r;
-    vec3 shown = mix(uBounce * vec3(0.55, 0.75, 0.42), uSkyLight * 1.15, smoothstep(ridge - 0.05, ridge + 0.09, thrown.y)) * min(vSurface.x, 1.0);
+    // A puddle shows the slopes and walls around it, and above them the clouds.
+    vec3 shown = vec3(0.0);
+    if (pool > 0.01) {
+        vec2 away = vWorld.xz + thrown.xz * (80.0 / max(thrown.y, 0.05));
+        float cloud = texture2D(uVariation, fract(away * vec2(0.0024, 0.0032))).r;
+        shown = uSkyLight * (0.85 + 0.9 * clamp((cloud - 0.35) * 2.0, 0.0, 1.0));
+        float step = 0.45;
+        for (int i = 0; i < 18; i++) {
+            vec3 p = vWorld + thrown * step;
+            float over_it = topmost(p.xz) - p.y;
+            if (over_it > 0.05) {
+                float mottled = 0.7 + 0.6 * texture2D(uVariation, fract(p.xz * 0.11 + p.y * 0.17)).r;
+                shown = mix(shown, mix(uBounce, uSkyLight, 0.35) * vec3(0.20, 0.27, 0.13) * mottled, clamp(over_it * 6.0, 0.0, 1.0) * clamp((48.0 - step) * 0.1, 0.0, 1.0));
+                break;
+            }
+            step *= 1.3;
+        }
+        shown *= min(vSurface.x, 1.0);
+    }
     over = mix(over, shown, pool);
     color += over * back * (1.0 - snow) + uSkyLight * ripple * 0.16;
     color = mix(color, albedo * (over * 1.7 + sun * lit * gloss * 6.0 + vec3(1.0, 0.46, 0.15) * warm) + color * 0.25, stuff.a * (vSurface.y < -0.05 ? 0.0 : 1.0));

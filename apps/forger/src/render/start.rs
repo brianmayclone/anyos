@@ -189,6 +189,7 @@ impl Renderer {
             dyed: (-1, -1),
             terrain_tex,
             branches,
+            basin: (gl::get_uniform_location(block_program, "uBasin") >= 0).then(super::basin::Basin::default),
             normal_tex,
             stuff_tex,
             sky_vbo,

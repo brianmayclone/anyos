@@ -246,8 +246,9 @@ void main() {
     vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
     if (vSurface.y > 0.5) pigment *= vec3(0.90, 0.87, 0.90);
     pigment = mix(pigment, tone.rgb * luma, leaf * tone.a);
-    float snow = clamp((vShadow.w - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0);
-    pigment = mix(pigment * (1.0 - 0.34 * uGround.y * clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0)), vec3(0.49, 0.53, 0.60), snow);
+    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
+    float snow = clamp((vShadow.w - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0) * open;
+    pigment = mix(pigment * (1.0 - 0.34 * uGround.y * open), vec3(0.49, 0.53, 0.60), snow);
     float skyward = 0.5 + n.y * 0.5;
     float sunlit = vSurface.w;
     if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
@@ -426,7 +427,7 @@ void main() {
     float shore = min(open, 1.0 + vSurface.y * 250.0) * clamp(65.65 - vWorld.y, 0.0, 0.45);
     // Water in the pores makes a colour deeper, a dark one most of all.
     albedo = mix(albedo * (1.0 - max((0.58 - 0.5 * albedo) * wet * soak, shore)), vec3(0.49, 0.53, 0.60), snow);
-    bumped = normalize(mix(bumped, n, snow * 0.8));
+    bumped = normalize(mix(bumped, n, snow));
 
     float facing = dot(n, uSunDir);
     float direct = max(dot(bumped, uSunDir), 0.0) * clamp(facing * 6.0, 0.0, 1.0);

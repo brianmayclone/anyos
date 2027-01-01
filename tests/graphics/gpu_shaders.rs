@@ -180,6 +180,11 @@ fn rich_programs_translate_and_fit_one_submission() {
     // So has what the materials are like, which only layers have.
     let full = material::rich(&rich::furnished(&layered_fs)).expect("the shader of the land has changed");
     assert!(full.contains("uniform sampler2DArray uStuff;") && !full.contains("DEPTH") && traced::shader(&full).is_some());
+    // No puddle below a roof, on snow or on a slope, whatever the map says.
+    let line = |name: &str| full.lines().find(|l| l.trim_start().starts_with(name)).unwrap();
+    assert!(line("float flatly =").contains("* open * (1.0 - snow) *") && line("float flatly =").contains("n.y * 12.0 - 11.0"));
+    assert!(line("float pool =").contains("* flatly *") && line("float pool =").contains("uRain.z"));
+    assert!(rich::FS_SPRAYS.contains("* max(n.y, 0.0) * open;"));
     // What a hall needs has its place in both, and goes with traced light.
     for fs in [rich::FS_TERRAIN, &layered_fs[..]] {
         let full = rich::furnished(fs);

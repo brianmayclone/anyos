@@ -35,7 +35,11 @@ pub fn build(world: &World, cx: i32, cz: i32, layers: &mut [Vec<f32>]) {
         let corner: [f32; 4] = core::array::from_fn(|i| {
             let first = i % 2 + i / 2 * 3;
             let n = [0, 1, 3, 4].iter().filter(|k| around[first + **k]).count();
-            high * ROUND[n]
+            // No edge of snow is quite straight. All columns around agree.
+            let (a, b) = (x + i as i32 % 2, z + i as i32 / 2);
+            let n2 = (a.wrapping_mul(0x2F0B_4C47) ^ b.wrapping_mul(0x5D58_8B65)) as u32;
+            let heaped = 0.84 + 0.30 * (n2.wrapping_mul(0x9E37_79B9) >> 24) as f32 / 255.0;
+            high * ROUND[n] * if n < 4 { heaped } else { 1.0 }
         });
         let thick = |s: f32, r: f32| {
             let along = |i: usize| corner[i] + (corner[i + 1] - corner[i]) * s;
@@ -52,8 +56,14 @@ pub fn build(world: &World, cx: i32, cz: i32, layers: &mut [Vec<f32>]) {
             };
             let tall: [f32; 4] = core::array::from_fn(|i| at(i, true)[1]);
             let normal = crate::math::normalize([(tall[0] + tall[2] - tall[1] - tall[3]) / (x1 - x0), 2.0, (tall[0] + tall[1] - tall[2] - tall[3]) / (z1 - z0)]);
+            // Towards an open side it bends down, so the light finds no sharp edge.
+            let round = |i: usize| {
+                let (s, r) = ([x0, x1][i % 2], [z0, z1][i / 2]);
+                let side = |at: f32, low: usize, high: usize| if at == 0.0 && !around[low] { -0.75 } else if at == 1.0 && !around[high] { 0.75 } else { 0.0 };
+                crate::math::normalize([normal[0] + side(s, 3, 5), normal[1], normal[2] + side(r, 1, 7)])
+            };
             for i in [0, 3, 1, 0, 2, 3] {
-                push_vertex(out, at(i, true), uv, 1.0, normal, 0.0);
+                push_vertex(out, at(i, true), uv, 1.0, round(i), 0.0);
             }
             // Neighbour in the ring, its two corners seen from outside, the way,
             // and whether this piece reaches there.
@@ -62,7 +72,7 @@ pub fn build(world: &World, cx: i32, cz: i32, layers: &mut [Vec<f32>]) {
                     continue;
                 }
                 for (i, top) in [(a, false), (b, true), (a, true), (a, false), (b, false), (b, true)] {
-                    push_vertex(out, at(i, top), uv, FACE_LIGHT[2], n, 0.0);
+                    push_vertex(out, at(i, top), uv, if top { 1.0 } else { FACE_LIGHT[2] }, if top { round(i) } else { n }, 0.0);
                 }
             }
         }
