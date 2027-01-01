@@ -73,12 +73,19 @@ pub struct Show {
 }
 
 /// A window for the audience beside the display of the speaker. It never gets the keys,
-/// as another active window ends full screen.
-fn stage(screen: &ui::Screen) -> ui::Window {
+/// as another active window ends full screen. None if the system refuses one so large.
+fn stage(screen: &ui::Screen) -> Option<(ui::Window, u32, u32)> {
+    // Windows are measured with the scale of the first display, screens in their own pixels.
+    let (pixels, points) = (ui::Screen::primary()?.width.max(1) as u64, ui::screen_size().0 as u64);
+    let scaled = |v: u32| (v as u64 * points).div_ceil(pixels) as u32;
+    let (w, h) = (scaled(screen.width), scaled(screen.height));
     let flags = ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_ACTIVATE | ui::WIN_FLAG_NO_FOCUS_ON_CLICK | ui::WIN_FLAG_SKIP_TASKBAR;
-    let win = ui::Window::new_with_flags(crate::NAME, screen.virtual_x, screen.virtual_y, screen.width, screen.height, flags);
+    let win = ui::Window::new_with_flags(crate::NAME, scaled(screen.virtual_x.max(0) as u32) as i32, scaled(screen.virtual_y.max(0) as u32) as i32, w, h, flags);
+    if ui::Widget::id(&win) == 0 {
+        return None;
+    }
     win.set_color(BLACK);
-    win
+    Some((win, w, h))
 }
 
 /// Shows the slides from this one on. With a second display the first one is for the
@@ -97,7 +104,7 @@ pub fn begin(from: usize, practice: bool) {
     let at = order.iter().position(|n| *n >= from).unwrap_or(order.len() - 1);
     let (w, h) = ui::screen_size();
     let second = ui::Screen::list().into_iter().find(|s| !s.primary);
-    let stage = second.as_ref().map(stage);
+    let stage = second.as_ref().and_then(stage);
     let win = ui::Window::new_with_flags(crate::NAME, 0, 0, w, h, ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE);
     win.set_color(BLACK);
     let deck = a.desk.deck();
@@ -105,7 +112,7 @@ pub fn begin(from: usize, practice: bool) {
     let canvas = match (&stage, &speaker) {
         (None, Some(speaker)) => speaker.now,
         _ => {
-            let (to, w, h) = second.as_ref().zip(stage.as_ref()).map_or((&win, w, h), |(s, stage)| (stage, s.width, s.height));
+            let (to, w, h) = stage.as_ref().map_or((&win, w, h), |(stage, w, h)| (stage, *w, *h));
             let canvas = ui::Canvas::new(w, h);
             canvas.set_dock(ui::DOCK_FILL);
             canvas.set_interactive(true);
@@ -113,12 +120,13 @@ pub fn begin(from: usize, practice: bool) {
             canvas
         }
     };
+    let stage = stage.map(|(stage, ..)| stage);
     win.on_key_down(|e| key(e));
-    canvas.on_mouse_down(|_, _, button| with(|show| match button {
-        2 => show.go(-1),
-        _ if show.how().is_none_or(|how| how.on_click) => show.go(1),
-        _ => {}
-    }));
+    canvas.on_mouse_down(|_, _, button| click(button));
+    // The speaker can click the smaller picture as well.
+    if let Some(speaker) = speaker.as_ref().filter(|_| stage.is_some()) {
+        speaker.now.on_mouse_down(|_, _, button| click(button));
+    }
     canvas.on_mouse_move(|x, y| with(|show| {
         if (x, y) != (show.moved.0, show.moved.1) {
             let first = show.moved.2 == 0;
@@ -142,6 +150,14 @@ pub fn begin(from: usize, practice: bool) {
         clicks: 0, running: None, told: None,
         frame: Vec::new(), coming: None, forward: false, rests: 0, size: (0, 0), number: 0,
         moved: (0, 0, 0), pointer: false, over: false,
+    });
+}
+
+fn click(button: u32) {
+    with(|show| match button {
+        2 => show.go(-1),
+        _ if show.how().is_none_or(|how| how.on_click) => show.go(1),
+        _ => {}
     });
 }
 
