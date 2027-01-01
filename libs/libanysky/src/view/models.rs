@@ -14,7 +14,7 @@ use super::shade::{Area, Shade, Stand};
 use super::shape::{Detail, Shape, FLOATS};
 use super::{buildings, skin};
 use crate::math::*;
-use crate::rules::island::{Ground, Top, PYLON, SIDE};
+use crate::rules::island::{Ground, Top, PYLON, SIDE, STATION};
 use crate::rules::{Kind, World};
 
 /// How large a pixel is at least, for each grade.
@@ -260,8 +260,10 @@ impl Models {
                     let top = match f.top { Top::Free => 0, Top::Road => 1, Top::Rail => 2, Top::Crossing => 3, Top::Belt(n) => 4 + u32::from(n), Top::Splitter(n) => 8 + u32::from(n) };
                     let kind = f.building.checked_sub(1).and_then(|n| world.building(n)).map_or(0, |b| b.kind as u32 + 1 + u32::from(b.level) * 64 + u32::from(b.turn) * 512);
                     above = hash(above ^ (top | kind << 4 | u32::from(f.above) << 16 | (f.ground as u32) << 24 | u32::from(f.paved) << 28 | u32::from(world.road_closed(x, y)) << 29));
-                    if inside && f.above & PYLON != 0 {
+                    if inside && f.above & (PYLON | STATION) != 0 {
                         tile.overhead = true;
+                    }
+                    if inside && f.above & PYLON != 0 {
                         // The other end may be far outside this tile.
                         for [a, b] in world.spans(x, y) {
                             above = hash2(a, b, above);

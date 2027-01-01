@@ -284,14 +284,16 @@ pub fn icons() -> Vec<u8> {
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
-    for tool in 0..10 {
+    for tool in 0..14 {
         add(&tool_shape(tool));
     }
     page
 }
 
 fn tool_shape(tool: usize) -> Shape {
+    use super::ground::pylons::{station, tower};
     use super::shape::*;
+    use crate::rules::island::{HIGH, MEDIUM};
     let mut shape = Shape::new(Detail::BEST);
     let s = &mut shape;
     match tool {
@@ -306,7 +308,11 @@ fn tool_shape(tool: usize) -> Shape {
                 s.paint(BRASS).post([0.0, 0.08, 0.0], 0.05, 0.22, 10);
             }
         }
-        9 => super::ground::pylons::tower(s),
+        9 => tower(s, HIGH),
+        10 => tower(s, 0),
+        11 => tower(s, MEDIUM),
+        12 => station(s, MEDIUM),
+        13 => station(s, HIGH),
         1 | 2 => {
             s.paint([0.10, 0.09, 0.09, 0.15]).block([0.0; 3], [1.2, 0.12, 0.5]);
             s.paint(BRASS).block([0.0, 0.0, -0.28], [1.2, 0.17, 0.07]).block([0.0, 0.0, 0.28], [1.2, 0.17, 0.07]);

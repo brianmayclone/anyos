@@ -68,7 +68,7 @@ fn every_good_has_a_source_and_a_use() {
 #[test]
 fn research_can_be_finished_in_order() {
     // Everything a topic costs must be possible before it is known.
-    let mut known = 0u32;
+    let mut known = 0u64;
     for _ in 0..TOPICS.len() {
         for (n, t) in TOPICS.iter().enumerate() {
             let open = |k: &kinds::Spec| k.needs.is_none_or(|t| known & 1 << t as u32 != 0);
@@ -80,6 +80,25 @@ fn research_can_be_finished_in_order() {
         }
     }
     assert_eq!(known, (1 << TOPICS.len()) - 1);
+}
+
+#[test]
+fn voltage_research_survives_a_save_during_and_after_the_last_study() {
+    let mut w = rich();
+    build(&mut w, Kind::Lab, 4, 4);
+    w.known = 1 << Topic::Mechanics as u8;
+    assert_eq!(w.run(Command::Study(Topic::MediumVoltage)), Err(Refused::Unknown));
+    for t in [Topic::LowVoltage, Topic::MediumVoltage, Topic::HighVoltage] {
+        w.run(Command::Study(t)).unwrap();
+        let (_, _, until) = w.studying.unwrap();
+        w = save::read(&save::write(&mut w)).unwrap();
+        assert!(!w.knows(t));
+        w.advance(until - w.now);
+        assert!(w.knows(t));
+    }
+    let again = save::read(&save::write(&mut w)).unwrap();
+    assert!(again.knows(Topic::HighVoltage));
+    assert_eq!(again.known, w.known);
 }
 
 #[test]

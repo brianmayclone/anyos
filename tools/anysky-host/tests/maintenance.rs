@@ -1,7 +1,7 @@
 //! Wear only applies after the grace period. A service call must survive
 //! a save in the middle of its outward trip without a second bill.
 use libanysky::rules::goods;
-use libanysky::rules::island::{index, Ground};
+use libanysky::rules::island::{index, Ground, SIDE};
 use libanysky::rules::maintenance::{decode, encode, output, PRICE};
 use libanysky::rules::research::{Topic, TOPICS};
 use libanysky::rules::{save, Command, Kind, World};
@@ -10,7 +10,7 @@ const MINUTE: u64 = 60_000;
 
 fn mill() -> (World, u16) {
     let mut w = World::new(7);
-    w.known = (1u32 << TOPICS.len()) - 1;
+    w.known = (1u64 << TOPICS.len()) - 1;
     w.crowns = 1_000_000;
     w.stock = [100; goods::COUNT];
     w.anywhere = true;
@@ -79,7 +79,7 @@ fn a_patch_is_available_on_a_stranded_island() {
 #[test]
 fn extending_a_line_keeps_the_worn_field_and_disconnected_parts_stay_separate() {
     let mut w = World::new(7);
-    w.known = ((1u32 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
+    w.known = ((1u64 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
     w.crowns = 100_000;
     for y in 1..10 {
         for x in 1..10 {
@@ -131,4 +131,40 @@ fn the_demolition_quote_and_refund_agree() {
         assert_eq!(w.stock[good as usize], stock[good as usize] + i32::from(n));
     }
     assert_eq!(w.condition(id), 100);
+}
+
+#[test]
+fn a_repair_only_counts_work_done_with_a_specialist_present() {
+    let (mut w, _) = mill();
+    w.run(Command::Build { kind: Kind::House, x: 5, y: 3, turn: 0 }).unwrap();
+    let house = usize::from(w.field(5, 3).building - 1);
+    let home = w.buildings[house].as_mut().unwrap();
+    home.level = 2;
+    home.people = 1;
+    w.run(Command::Mast { x: 6, y: 6, voltage: 0 }).unwrap();
+    let mast = (2 * SIDE * SIDE) as u16 + index(6, 6) as u16;
+    // A badly damaged mast needs 45 seconds of work after arrival.
+    let mut wear = vec![0; 9];
+    wear.extend(1u16.to_le_bytes());
+    wear.extend(mast.to_le_bytes());
+    wear.push(20);
+    wear.extend(0u32.to_le_bytes());
+    wear.extend(u64::MAX.to_le_bytes());
+    wear.extend(w.now.to_le_bytes());
+    wear.extend([0; 4]);
+    w.maintenance = decode(&wear).unwrap();
+    w.repair_action(mast, 1).unwrap();
+    w.advance(30_000 + 10_000);
+    w.buildings[house].as_mut().unwrap().level = 1;
+    w.advance(40_000);
+    assert!(w.repair_busy(mast));
+    assert_eq!(w.condition(mast), 20);
+    let mut loaded = save::read(&save::write(&mut w)).unwrap();
+    loaded.buildings[house].as_mut().unwrap().level = 2;
+    assert_eq!(loaded.repair_status(mast).unwrap().1, 35);
+    loaded.advance(34_999);
+    assert_eq!(loaded.condition(mast), 20);
+    loaded.advance(1);
+    assert_eq!(loaded.condition(mast), 100);
+    assert!(!loaded.repair_busy(mast));
 }

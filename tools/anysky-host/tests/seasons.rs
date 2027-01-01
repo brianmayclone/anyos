@@ -147,7 +147,7 @@ fn rotation_wear_and_newspapers_survive_a_year_away() {
 fn loading_between_the_storm_front_and_the_weather_tick_does_not_cancel_damage() {
     use libanysky::rules::research::Topic;
     let mut w = World::new(7);
-    w.known = ((1u32 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
+    w.known = ((1u64 << TOPICS.len()) - 1) & !(1 << Topic::Shield as u32);
     w.fields[libanysky::rules::island::index(4, 5)].ground = Ground::Rock;
     w.run(Command::Cable { x: 4, y: 5 }).unwrap();
     let anchor = w.nets.iter().find(|net| net.power).unwrap().sections[0];

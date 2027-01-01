@@ -13,6 +13,8 @@ const MOBILE: u16 = u16::MAX;
 const HELP: u16 = MOBILE - 1;
 const START: u64 = 1_200_000;
 const MINUTE: u64 = 60_000;
+/// Maintenance jobs advance on the weather tick.
+pub(super) const INTERVAL: u64 = 5_000;
 pub const PRICE: i64 = 120;
 const PATCH_TIME: u64 = 2 * MINUTE;
 const BREAK: u8 = 20;
@@ -163,10 +165,16 @@ impl World {
     /// square. Two parts may be joined outside it or through the same boiler.
     pub(super) fn section_anchor(&self, start: usize, line: u8, regions: &mut [usize]) -> usize {
         if regions[start] != usize::MAX { return regions[start]; }
+        // Every tower and transformer has its own repair order. A damaged
+        // high-voltage terminal cannot be serviced through a nearby cable.
+        if line == island::CABLE && self.fields[start].above & (island::PYLON | island::STATION) != 0 {
+            regions[start] = start;
+            return start;
+        }
         let [x, y] = place(start);
         // A riser joins the steam net, but maintenance on an overhead pipe
         // must never close a road further down the line.
-        let depth = if line == island::PIPE { island::BURIED } else { 0 };
+        let layer = if line == island::PIPE { island::BURIED } else { island::PYLON | island::STATION | island::VOLTAGE };
         let mut stack = vec![start];
         regions[start] = start;
         while let Some(i) = stack.pop() {
@@ -176,7 +184,7 @@ impl World {
                 if !island::inside(nx, ny) || nx / 8 != x / 8 || ny / 8 != y / 8 { continue; }
                 let k = index(nx, ny);
                 if regions[k] == usize::MAX && self.fields[k].above & line != 0
-                    && self.fields[k].above & depth == self.fields[start].above & depth {
+                    && self.fields[k].above & layer == self.fields[start].above & layer {
                     regions[k] = start;
                     stack.push(k);
                 }
@@ -201,7 +209,7 @@ impl World {
         let mut value = 0;
         for (mask, power) in [(island::PIPE, false), (island::CABLE, true)] {
             if field.above & mask != 0 {
-                let refund = if power && field.above & island::PYLON != 0 { 8 } else { 2 };
+                let refund = if power { island::grid_price(field.above) } else { 2 };
                 value += refund * i64::from(self.condition(line_id(index(x, y), power))) / 100;
             }
         }
@@ -326,7 +334,25 @@ impl World {
         }
     }
 
+    fn terminal(&self, n: u16) -> Option<u8> {
+        if !(2 * AREA..3 * AREA).contains(&n) { return None; }
+        let flags = self.fields.get(usize::from(n - 2 * AREA))?.above;
+        if flags & (island::PYLON | island::STATION) == 0 { return None; }
+        Some(if flags & island::LEGACY != 0 { flags | island::HIGH } else { flags })
+    }
+
+    pub fn check_repair_crew(&self, n: u16) -> Result<(), Refused> {
+        if let Some(flags) = self.terminal(n) {
+            let voltage = flags & island::VOLTAGE;
+            if !self.qualified(voltage) { return Err(Refused::Electricians(voltage)); }
+        }
+        Ok(())
+    }
+
     pub fn repair_label(&self, n: u16) -> &'static str {
+        if let Some(flags) = self.terminal(n) {
+            return island::grid_name(flags);
+        }
         if n >= 2 * AREA { "Stromkabel" }
         else if n >= AREA && self.fields[usize::from(n - AREA)].above & island::BURIED != 0 { "Dampfrohr im Boden" }
         else if n >= AREA { "Dampfrohr" }
@@ -382,6 +408,9 @@ impl World {
             }
         }
         let j = job?;
+        if self.now >= j.arrival && self.check_repair_crew(j.target).is_err() {
+            return Some(("Wartet auf Fachpersonal", 0, j.target));
+        }
         let (text, until) = if self.now < j.arrival {
             ("Unterwegs", j.arrival)
         } else if self.now < j.finish {
@@ -396,7 +425,7 @@ impl World {
         self.maintenance.jobs.iter().filter_map(|j| {
             let end = j.road.len().checked_sub(1)?;
             let travel = (j.back - j.finish).max(1);
-            let away = if self.now >= j.finish { j.back.saturating_sub(self.now) } else {
+            let away = if j.target == MOBILE { j.back.saturating_sub(self.now) } else {
                 travel.saturating_sub(j.arrival.saturating_sub(self.now))
             };
             let step = away.min(travel) as f32 / travel as f32 * end as f32;
@@ -423,6 +452,7 @@ impl World {
         }
         if !self.maintainable(n) || self.condition(n) > 50 { return Err(Refused::Nothing); }
         if self.repair_busy(n) { return Err(Refused::Busy); }
+        self.check_repair_crew(n)?;
         match action {
             0 => {
                 let (crew, travel) = self.own_crew(n, true)?;
@@ -447,6 +477,7 @@ impl World {
     }
 
     fn own_crew(&self, target: u16, manual: bool) -> Result<(u16, u64), Refused> {
+        self.check_repair_crew(target)?;
         let extra = self.repair_part(target);
         let reserve = if !manual && extra.is_none() { 2 } else { 0 };
         if self.stock[Good::Tool as usize] <= reserve { return Err(Refused::Missing(Good::Tool)); }
@@ -476,7 +507,7 @@ impl World {
                 } else {
                     super::carts::PACE
                 }).sum();
-                let ms = travel.div_ceil(5000) * 5000;
+                let ms = travel.div_ceil(INTERVAL) * INTERVAL;
                 best = Some(best.map_or((ms, crew), |previous| (ms, crew).min(previous)));
             }
         }
@@ -573,9 +604,18 @@ impl World {
                 reopened = true;
             }
         }
-        let jobs = &mut self.maintenance.jobs;
-        for job in &mut *jobs {
-            if job.target == MOBILE || job.finish > self.now { continue; }
+        // Travel continues while the island looks for specialists. Once on
+        // site, only staffed ticks count towards the repair.
+        let mut jobs = core::mem::take(&mut self.maintenance.jobs);
+        for job in &mut jobs {
+            if job.target == MOBILE || job.arrival >= self.now { continue; }
+            if self.check_repair_crew(job.target).is_err() {
+                let pause = INTERVAL.min(self.now - job.arrival);
+                job.finish += pause;
+                job.back += pause;
+                continue;
+            }
+            if job.finish > self.now { continue; }
             if let Some(state) = self.maintenance.wear.get_mut(&job.target) {
                 reopened |= (AREA..2 * AREA).contains(&job.target) && state.health <= BREAK
                     && self.fields[usize::from(job.target - AREA)].above & island::BURIED != 0;
@@ -583,7 +623,8 @@ impl World {
             }
             job.target = MOBILE;
         }
-        jobs.retain(|j| j.back > self.now);
+        jobs.retain(|j| j.target != MOBILE || j.back > self.now);
+        self.maintenance.jobs = jobs;
         if reopened { self.refresh_traffic(); }
     }
 }

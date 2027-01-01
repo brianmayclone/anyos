@@ -20,7 +20,7 @@ use super::street::Street;
 use super::traffic::TRUCK;
 use super::{actors, bodies, buildings, bus, heart, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
-use crate::rules::island::{place, Top, BURIED, CABLE, PIPE, SIDE};
+use crate::rules::island::{place, Top, BURIED, CABLE, HIGH, LEGACY, MEDIUM, PIPE, PYLON, SIDE, STATION, VOLTAGE};
 use crate::rules::sites::Site;
 use crate::rules::world::Building;
 use crate::rules::{belts, goals, weather, Kind, World};
@@ -705,18 +705,38 @@ impl Painter {
 
     /// Signs that run along pipes and cables, as fast as there is energy.
     fn currents(&self, world: &World, signals: &mut Sprites, face: Face, t: f32) {
+        let staffed = [0, MEDIUM, HIGH].map(|v| world.qualified(v));
         for (i, f) in world.fields.iter().enumerate() {
             for (line, h) in [(PIPE, PIPE_HEIGHT), (CABLE, CABLE_HEIGHT)] {
                 if f.above & line == 0 {
                     continue;
                 }
                 let [x, y] = place(i);
-                let near = (0..4).find_map(|side| { let [a, b] = World::neighbour(x, y, side); let n = world.field(a, b).building.checked_sub(1)?; world.net_of(n, line == CABLE) });
-                let buried = line == PIPE && f.above & BURIED != 0;
-                let h = if buried { 0.12 } else { h };
-                let live = !(buried && world.road_closed(x, y)) && near.is_none_or(|n| n.supply > 0);
+                let voltage = f.above & VOLTAGE;
+                let (h, live) = if line == CABLE && f.above & (STATION | PYLON) != 0 {
+                    let height = if f.above & PYLON != 0 {
+                        super::ground::pylons::wire_height(f.above) - 0.18
+                    } else if voltage == HIGH { 2.0 } else { 1.4 };
+                    let crew = match voltage { HIGH => staffed[2], MEDIUM => staffed[1], _ => staffed[0] };
+                    (height, crew || f.above & LEGACY != 0)
+                } else {
+                    let near = (0..4).find_map(|side| {
+                        let [a, b] = World::neighbour(x, y, side);
+                        let n = world.field(a, b).building.checked_sub(1)?;
+                        world.net_of(n, line == CABLE)
+                    });
+                    let buried = line == PIPE && f.above & BURIED != 0;
+                    let live = !(buried && world.road_closed(x, y)) && near.is_none_or(|n| n.supply > 0);
+                    (if buried { 0.12 } else { h }, live)
+                };
                 let k = fract(t * 1.4 - (x + y) as f32 * 0.17);
-                let c = if !live { [1.0, 0.25, 0.12, 0.7] } else if line == PIPE { [0.85, 1.0, 0.80, 1.0 - k] } else { [0.35, 0.9, 1.0, 1.0 - k] };
+                let c = match (live, line, voltage) {
+                    (false, _, _) => [1.0, 0.25, 0.12, 0.7],
+                    (_, PIPE, _) => [0.85, 1.0, 0.80, 1.0 - k],
+                    (_, _, MEDIUM) => [1.0, 0.78, 0.23, 1.0 - k],
+                    (_, _, HIGH) => [0.92, 0.55, 1.0, 1.0 - k],
+                    _ => [0.35, 0.9, 1.0, 1.0 - k],
+                };
                 signals.sign(face, [x as f32 + 0.5, h, y as f32 + 0.5], 0.3, hash2(x, y, 5), c);
             }
         }

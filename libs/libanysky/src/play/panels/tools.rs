@@ -22,7 +22,9 @@ impl Draw<'_> {
         let Some(g) = self.s.group.and_then(|n| GROUPS.get(n)) else { return };
         let workshop = self.s.group == Some(WORKSHOP);
         let extra = if workshop { 148.0 * k } else { 0.0 };
-        let wide = (size + gap) * g.tools.len() as f32 - gap + extra;
+        let count = g.tools.len() as f32;
+        let size = size.min((self.width() - extra - 24.0 * k + gap) / count - gap);
+        let wide = (size + gap) * count - gap + extra;
         let a = Area::new((self.width() - wide) / 2.0 - 10.0 * k, bottom - tab - size - 33.0 * k, wide + 20.0 * k, size + 18.0 * k);
         self.p.iron(a.inner(3.0 * k));
         self.p.frame(a, false);
@@ -59,6 +61,7 @@ impl Draw<'_> {
         let mut probe = Plates::new(self.p.size, k);
         let words = probe.block(self.l, Font::Text, [0.0; 2], wide - 40.0 * k, INK, tool.text());
         let locked = tool.closed(&self.s.world).map(|c| match c {
+            Closed::Electricians(v) => String::from(Refused::Electricians(v).text()),
             Closed::Unknown(t) => say!("Erst erforschen: {}", TOPICS[t as usize].name),
             Closed::Only(site) => say!("Nur auf der Insel: {}", site.place().name),
             Closed::NoAir => String::from("Hier oben gibt es keine Luft"),

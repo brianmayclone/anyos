@@ -5,13 +5,17 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::island::{index, inside, place, CABLE, PIPE, PYLON, SIDE};
+mod grid;
+
+pub use grid::{connected, reach};
+use grid::{Grid, Posts};
+use super::island::{self, index, inside, place, CABLE, LEGACY, PIPE, PYLON, SIDE, STATION, VOLTAGE};
 use super::kinds::Kind;
 use super::research::Topic;
 use super::world::{Building, World};
 
 /// Maximum straight-line distance between two high-voltage towers, in fields.
-pub const SPAN: i32 = 15;
+pub const SPAN: i32 = reach(island::HIGH);
 
 pub const BOILER: i32 = 100;
 /// What an electric boiler makes of its 100 kW.
@@ -30,6 +34,10 @@ pub struct Net {
     pub lines: i32,
     /// Sections are addressed by a field, never by the transient net index.
     pub sections: Vec<u16>,
+    /// Electrical losses in kW along overhead spans and through windings.
+    pub loss: i32,
+    grid: Grid,
+    posts: Posts,
     pub supply: i32,
     pub demand: i32,
     /// What everybody gets of what they need, in thousandths.
@@ -54,12 +62,18 @@ impl World {
     /// Skip a wire when a third mast offers two strictly shorter spans. Each
     /// skipped span thus still has a path, even after taking out other wires.
     pub fn spans(&self, x: i32, y: i32) -> impl Iterator<Item = [i32; 2]> {
+        self.spans_at(x, y, self.field(x, y).above & (VOLTAGE | LEGACY))
+    }
+
+    /// Preview the spans of a mast of the selected grade at an empty field.
+    pub fn spans_at(&self, x: i32, y: i32, voltage: u8) -> impl Iterator<Item = [i32; 2]> {
+        let span = reach(voltage);
         let mut near = Vec::new();
-        for b in y.saturating_sub(SPAN).max(0)..=y.saturating_add(SPAN).min(SIDE - 1) {
-            for a in x.saturating_sub(SPAN).max(0)..=x.saturating_add(SPAN).min(SIDE - 1) {
-                if self.fields[index(a, b)].above & PYLON == 0 { continue; }
+        for b in y.saturating_sub(span).max(0)..=y.saturating_add(span).min(SIDE - 1) {
+            for a in x.saturating_sub(span).max(0)..=x.saturating_add(span).min(SIDE - 1) {
+                if self.fields[index(a, b)].above & (PYLON | VOLTAGE | LEGACY) != PYLON | voltage { continue; }
                 let d = (x - a) * (x - a) + (y - b) * (y - b);
-                if d > 0 && d <= SPAN * SPAN {
+                if d > 0 && d <= span * span {
                     near.push((d, [a, b]));
                 }
             }
@@ -79,8 +93,17 @@ impl World {
 
     pub(super) fn find_nets(&mut self) {
         self.nets.clear();
+        let mut posts = Posts::default();
+        let mut enabled = vec![true; self.fields.len()];
+        let mut substations = false;
         for power in [false, true] {
             let line = if power { CABLE } else { PIPE };
+            if power {
+                for (i, f) in self.fields.iter().enumerate() {
+                    enabled[i] = posts.check(self, f.above);
+                    substations |= f.above & STATION != 0;
+                }
+            }
             let mut seen = vec![false; self.fields.len()];
             let mut taken = vec![false; self.buildings.len()];
             let mut regions = vec![usize::MAX; self.fields.len()];
@@ -95,9 +118,19 @@ impl World {
                 while let Some(i) = open.pop() {
                     net.lines += 1;
                     let [x, y] = place(i);
-                    if power && self.fields[i].above & PYLON != 0 {
+                    let wire = self.fields[i].above;
+                    let live = !power || enabled[i];
+                    if power && live && wire & STATION != 0 {
+                        net.grid.transformer(i);
+                    }
+                    if power && live && wire & PYLON != 0 {
                         for [a, b] in self.spans(x, y) {
                             let k = index(a, b);
+                            if !enabled[k] { continue; }
+                            if substations && i < k && (x - a).abs() + (y - b).abs() > 1 {
+                                let length = crate::math::sqrt(((x - a) * (x - a) + (y - b) * (y - b)) as f32);
+                                net.grid.wire(i, wire, k, self.fields[k].above, length);
+                            }
                             if !seen[k] {
                                 seen[k] = true;
                                 open.push(k);
@@ -107,6 +140,7 @@ impl World {
                     let section = self.section_anchor(i, line, &mut regions);
                     let old = sections.entry(section).or_insert(i);
                     if self.prefer_anchor(i, *old, power) { *old = i; }
+                    if !live { continue; }
                     for side in 0..4 {
                         let [nx, ny] = World::neighbour(x, y, side);
                         if !inside(nx, ny) {
@@ -114,10 +148,16 @@ impl World {
                         }
                         let k = index(nx, ny);
                         let f = self.fields[k];
-                        if f.above & line != 0 && !seen[k] {
-                            seen[k] = true;
-                            open.push(k);
+                        if f.above & line != 0 && (!power || enabled[k] && connected(wire, f.above)) {
+                            if power && substations && i < k {
+                                net.grid.wire(i, wire, k, f.above, 1.0);
+                            }
+                            if !seen[k] {
+                                seen[k] = true;
+                                open.push(k);
+                            }
                         }
+                        if power && wire & (STATION | VOLTAGE) != 0 { continue; }
                         let n = f.building.wrapping_sub(1);
                         let Some(b) = self.building(n).filter(|b| f.building > 0 && b.kind.joins(power) && !taken[n as usize]) else { continue };
                         taken[n as usize] = true;
@@ -125,7 +165,12 @@ impl World {
                         // A machine passes on what its other sides touch.
                         for ([ax, ay], _) in b.around() {
                             let a = index(ax, ay);
-                            if self.fields[a].above & line != 0 && !seen[a] {
+                            let other = self.fields[a].above;
+                            if other & line == 0 || power && (!enabled[a] || other & (STATION | VOLTAGE) != 0) {
+                                continue;
+                            }
+                            if power && substations { net.grid.attach(a, n); }
+                            if !seen[a] {
                                 seen[a] = true;
                                 open.push(a);
                             }
@@ -133,9 +178,15 @@ impl World {
                     }
                 }
                 net.sections = sections.values().map(|&i| super::maintenance::line_id(i, power)).collect();
+                net.grid.prepare(self, &net.members);
                 net.members.sort_unstable();
                 self.nets.push(net);
             }
+        }
+        // Cache the island-wide vacancy snapshot with its derived topology,
+        // so that it also travels with the nets when visiting another island.
+        if let Some(first) = self.nets.first_mut() {
+            first.posts = posts;
         }
     }
 
@@ -163,6 +214,15 @@ impl World {
     /// Five seconds have passed for the stores.
     pub(super) fn fill_stores(&mut self) {
         for k in 0..self.nets.len() {
+            if self.nets[k].grid.transformed() {
+                for j in 0..self.nets[k].grid.flows.len() {
+                    let (n, kw) = self.nets[k].grid.flows[j];
+                    if let Some(b) = self.building_mut(n) {
+                        b.charge = (b.charge as i32 + kw * BEAT) as u32;
+                    }
+                }
+                continue;
+            }
             let mut left = self.nets[k].flow * BEAT;
             for i in 0..self.nets[k].members.len() {
                 let n = self.nets[k].members[i];
@@ -186,6 +246,10 @@ impl World {
 
     /// Share steam and current anew and set the speed of every machine.
     pub(super) fn share_energy(&mut self) {
+        if self.nets.first().is_some_and(|net| net.posts.changed(self)) {
+            self.find_nets();
+            self.maintenance_lines();
+        }
         // Electric boilers carry what happens in one net into the other. With
         // a turbine behind them less than half comes back, so this ends soon.
         for _ in 0..16 {
@@ -237,30 +301,45 @@ impl World {
                 continue;
             }
             let mut supply = 0;
+            let mut generators = Vec::new();
+            let mut loads = Vec::new();
+            let transmitted = nets[k].grid.transformed();
             for &n in &nets[k].members {
                 let Some(b) = self.building(n).filter(|b| b.on) else { continue };
+                if transmitted {
+                    let need = self.demand(b, true);
+                    if need > 0 && !rests(n, b) { loads.push((n, need)); }
+                }
                 let gives = match b.kind {
                     Kind::Turbine if nets[k].demand > 0 => TURBINE * steam_for(&nets, n) / 1000,
                     Kind::Wind => wind * self.efficiency(n) / 100,
                     Kind::Solar => 40 * sun / 1000,
                     Kind::WaterWheel => 50,
                     Kind::Fusion if b.work.is_some() => {
-                        supply += FUSION * level(b) / 1000 * i32::from(mind) / 1000;
+                        let output = FUSION * level(b) / 1000 * i32::from(mind) / 1000;
+                        supply += output;
+                        if transmitted && output > 0 { generators.push((n, output)); }
                         continue;
                     }
                     _ => continue,
                 };
                 let gives = gives * level(b) / 1000;
                 supply += gives;
+                if transmitted && gives > 0 { generators.push((n, gives)); }
                 rates.push((n, (gives * 1000 / 60).clamp(0, 1000) as u16));
             }
-            nets[k].supply = supply * left / 1000 * self.line_efficiency(&nets[k]) / 100;
-            if left > 0 {
-                self.balance(&mut nets[k]);
+            let net = &mut nets[k];
+            let gross = supply * left / 1000 * self.line_efficiency(net) / 100;
+            if transmitted && left > 0 {
+                net.transmit(self, &generators, &loads, gross);
             } else {
-                nets[k].flow = 0;
+                net.supply = gross;
+                net.loss = 0;
+                net.flow = 0;
+                net.grid.flows.clear();
+                if left > 0 { self.balance(net); }
             }
-            nets[k].share = share(nets[k].supply, nets[k].demand);
+            net.share = share(net.supply, net.demand);
         }
         for (n, b) in self.all() {
             if b.kind.dynamo() {

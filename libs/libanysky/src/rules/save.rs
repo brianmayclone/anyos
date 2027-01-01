@@ -27,7 +27,8 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 11;
+pub const VERSION: u16 = 12;
+const VOLTAGES: u16 = 12;
 const INFRASTRUCTURE: u16 = 11;
 const PRE_SEASONS: u16 = 9;
 /// Without the railway, and without other isles.
@@ -138,13 +139,19 @@ fn write_isle(o: &mut Out, w: &World) {
             Top::Crossing => if f.paved { 13 } else { 11 },
         };
         let lines = (f.above & (island::CABLE | island::PIPE)) << 6;
-        let extra = f.above & (island::BURIED | island::PYLON);
+        let extra = match f.above & !(island::PIPE | island::CABLE) {
+            0 => 0,
+            island::BURIED => 2,
+            island::PYLON => 3,
+            flags if flags & island::LEGACY != 0 => 1,
+            flags => 4 + u8::from(flags & island::HIGH != 0) + 2 * u8::from(flags & island::STATION != 0),
+        };
         if extra == 0 {
             o.0.push(ground | top << 2 | lines);
         } else {
             // Top code 14 carries one extra byte on fields with new infrastructure.
             o.0.push(ground | 14 << 2 | lines);
-            o.0.push(top | extra << 2);
+            o.0.push(top | extra << 4);
         }
         if (2..10).contains(&top) {
             o.good(f.item.map(|t| (t.good, u16::from(t.stuck) | u16::from(t.from) << 1)));
@@ -240,7 +247,7 @@ pub fn write(w: &mut World) -> Vec<u8> {
     let mut o = Out(Vec::new());
     o.0.extend_from_slice(MAGIC);
     o.0.extend_from_slice(&VERSION.to_le_bytes());
-    for v in [u64::from(w.seed), w.now, w.crowns as u64, w.earned as u64, u64::from(w.known)] {
+    for v in [u64::from(w.seed), w.now, w.crowns as u64, w.earned as u64, w.known] {
         o.num(v);
     }
     o.num(w.season_origin);
@@ -334,7 +341,8 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
-    w.known = i.upto((1 << i.1[3]) - 1)? as u32;
+    if version < VOLTAGES { i.1[3] = i.1[3].min(30); }
+    w.known = i.upto((1 << i.1[3]) - 1)?;
     if version > PRE_SEASONS {
         w.season_origin = i.upto(w.now)?;
         w.farming = super::crops::decode(i.section()?)?;
@@ -520,7 +528,18 @@ fn read_fields(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             i.0 = rest;
             top = extra & 15;
             match extra >> 4 {
-                1 if top == 0 && above == island::CABLE && b & 3 != 3 => above |= island::PYLON,
+                code if top == 0 && above == island::CABLE && b & 3 != 3 => {
+                    if version < VOLTAGES && code != 1 { return None; }
+                    above |= match code {
+                        1 => island::PYLON | island::LEGACY,
+                        3 => island::PYLON,
+                        4 => island::PYLON | island::MEDIUM,
+                        5 => island::PYLON | island::HIGH,
+                        6 => island::STATION | island::MEDIUM,
+                        7 => island::STATION | island::HIGH,
+                        _ => return None,
+                    };
+                }
                 2 if matches!(top, 1 | 11 | 12 | 13) && above & island::PIPE != 0 => above |= island::BURIED,
                 _ => return None,
             }

@@ -156,7 +156,7 @@ pub struct World {
     pub stock: [i32; goods::COUNT],
     pub fields: Vec<Field>,
     pub buildings: Vec<Option<Building>>,
-    pub known: u32,
+    pub known: u64,
     pub studying: Option<(Topic, u64, u64)>,
     pub orders: [Order; goods::COUNT],
     /// All that was ever made, for reports and goals.
@@ -232,7 +232,7 @@ impl World {
                 f.top = island::Top::Road;
             }
         }
-        w.at(5000, Event::Weather);
+        w.at(super::maintenance::INTERVAL, Event::Weather);
         w.at(60_000, Event::Minute);
         w.at(super::lotse::EVERY, Event::Think);
         w.lay_out();
@@ -428,7 +428,7 @@ impl World {
                 self.wake_around(n);
             }
         }
-        self.at(self.now + 5000, Event::Weather);
+        self.at(self.now + super::maintenance::INTERVAL, Event::Weather);
     }
 
     fn minute(&mut self) {

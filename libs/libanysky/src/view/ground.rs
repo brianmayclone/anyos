@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use super::shape::*;
 use super::skin::*;
 use crate::math::*;
-use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, SIDE};
+use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, SIDE, STATION, VOLTAGE};
 use crate::rules::sites::Site;
 use crate::rules::World;
 
@@ -525,7 +525,7 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
         if f.top.rail() {
             super::rail::field(s, world, x, y);
         }
-        if f.above & PYLON != 0 {
+        if f.above & (PYLON | STATION) != 0 {
             pylons::field(s, world, x, y);
         }
         for (line, h) in [(PIPE, PIPE_HEIGHT), (CABLE, CABLE_HEIGHT)] {
@@ -534,7 +534,16 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
             }
             let pipe = line == PIPE;
             let c = if pipe { [cx, h, cz] } else { [cx + 0.3, h, cz + 0.3] };
-            let links = [0u8, 1, 2, 3].map(|side| { let [a, b] = World::neighbour(x, y, side); joins(world, a, b, line) });
+            let links = [0u8, 1, 2, 3].map(|side| {
+                let [a, b] = World::neighbour(x, y, side);
+                if pipe { return joins(world, a, b, PIPE); }
+                let other = world.field(a, b);
+                if other.above & CABLE != 0 {
+                    crate::rules::energy::connected(f.above, other.above)
+                } else {
+                    f.above & (VOLTAGE | STATION) == 0 && joins(world, a, b, CABLE)
+                }
+            });
             let straight = links == [true, false, true, false] || links == [false, true, false, true];
             for (side, linked) in links.into_iter().enumerate() {
                 if !linked {
@@ -562,7 +571,7 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
                     s.paint(IRON).block([cx - 0.46, 0.0, cz - 0.46], [0.05, h - 0.08, 0.05]).block([cx + 0.46, 0.0, cz + 0.46], [0.05, h - 0.08, 0.05]);
                     s.tube([cx - 0.46, h - 0.1, cz - 0.46], [cx + 0.46, h - 0.1, cz + 0.46], 0.02, 0.02, 4);
                 }
-            } else if f.above & PYLON != 0 {
+            } else if f.above & (PYLON | STATION) != 0 {
                 s.paint(COPPER).tube(c, [cx, h, cz], 0.03, 0.03, 5);
             } else if !straight || (x + y) % 3 == 0 {
                 s.paint(DARK_WOOD).post([c[0], 0.0, c[2]], h - 0.05, 0.03, 5);

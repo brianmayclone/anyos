@@ -1,4 +1,4 @@
-//! High-voltage spans and traffic during underground steam repairs.
+//! Low-voltage spans and traffic during underground steam repairs.
 
 use libanysky::rules::goods;
 use libanysky::rules::island::{index, Ground, BURIED, CABLE, PIPE, PYLON};
@@ -27,14 +27,23 @@ fn build(w: &mut World, kind: Kind, x: i32, y: i32) -> u16 {
     w.field(x, y).building - 1
 }
 
+fn mechanics() -> World {
+    let mut w = island();
+    let house = build(&mut w, Kind::House, 35, 15);
+    let residents = w.buildings[house as usize].as_mut().unwrap();
+    residents.level = 2;
+    residents.people = 16;
+    w
+}
+
 #[test]
 fn spans_measure_straight_line_distance_and_carry_current() {
-    for (x, y, connected) in [(19, 4, true), (20, 4, false), (13, 16, true), (13, 17, false)] {
-        let mut w = island();
+    for (x, y, connected) in [(9, 4, true), (10, 4, false), (7, 8, true), (7, 9, false)] {
+        let mut w = mechanics();
         let source = build(&mut w, Kind::Wind, 2, 4);
         let load = build(&mut w, Kind::DustTrap, x + 1, y);
-        w.run(Command::Pylon { x: 4, y: 4 }).unwrap();
-        w.run(Command::Pylon { x, y }).unwrap();
+        w.run(Command::Mast { voltage: 0, x: 4, y: 4 }).unwrap();
+        w.run(Command::Mast { voltage: 0, x, y }).unwrap();
         assert_eq!(w.spans(4, 4).any(|p| p == [x, y]), connected);
         assert_eq!(w.spans(x, y).any(|p| p == [4, 4]), connected);
         assert_eq!(w.net_of(source, true).unwrap().members.contains(&load), connected);
@@ -44,35 +53,35 @@ fn spans_measure_straight_line_distance_and_carry_current() {
 
 #[test]
 fn a_relay_over_empty_sky_survives_loading_and_can_be_taken_down() {
-    let mut w = island();
+    let mut w = mechanics();
     let source = build(&mut w, Kind::Wind, 2, 4);
-    let load = build(&mut w, Kind::DustTrap, 35, 4);
+    let load = build(&mut w, Kind::DustTrap, 15, 4);
     w.fields[index(10, 4)].ground = Ground::Sky;
-    for x in [4, 19, 34] {
-        w.run(Command::Pylon { x, y: 4 }).unwrap();
+    for x in [4, 9, 14] {
+        w.run(Command::Mast { voltage: 0, x, y: 4 }).unwrap();
     }
     assert_eq!(w.net_of(source, true), w.net_of(load, true));
     let mut w = save::read(&save::write(&mut w)).unwrap();
-    assert_eq!(w.field(19, 4).above, CABLE | PYLON);
+    assert_eq!(w.field(9, 4).above, CABLE | PYLON);
     assert_eq!(w.net_of(source, true), w.net_of(load, true));
-    w.run(Command::Clear { x: 19, y: 4 }).unwrap();
-    assert_eq!(w.field(19, 4).above, 0);
+    w.run(Command::Clear { x: 9, y: 4 }).unwrap();
+    assert_eq!(w.field(9, 4).above, 0);
     assert_ne!(w.net_of(source, true), w.net_of(load, true));
     assert_eq!(w.building(load).unwrap().rate, 0);
 }
 
 #[test]
 fn ordinary_cables_do_not_bridge_gaps_until_both_ends_have_masts() {
-    let mut w = island();
-    for x in [3, 18] {
+    let mut w = mechanics();
+    for x in [3, 8] {
         w.run(Command::Cable { x, y: 2 }).unwrap();
     }
-    w.run(Command::Pylon { x: 3, y: 2 }).unwrap();
+    w.run(Command::Mast { voltage: 0, x: 3, y: 2 }).unwrap();
     assert!(w.spans(3, 2).next().is_none());
     assert!(w.run(Command::Road { x: 3, y: 2 }).is_err());
     assert!(w.run(Command::SteamRoad { x: 3, y: 2 }).is_err());
-    w.run(Command::Pylon { x: 18, y: 2 }).unwrap();
-    assert_eq!(w.spans(3, 2).collect::<Vec<_>>(), [[18, 2]]);
+    w.run(Command::Mast { voltage: 0, x: 8, y: 2 }).unwrap();
+    assert_eq!(w.spans(3, 2).collect::<Vec<_>>(), [[8, 2]]);
 }
 
 #[test]

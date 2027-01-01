@@ -16,7 +16,7 @@ use crate::rules::mood::Lack;
 use crate::rules::goods;
 use crate::rules::lotse::LIST;
 use crate::rules::pleas::WISHES;
-use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON};
+use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, STATION};
 use crate::rules::research::TOPICS;
 use crate::rules::sites::Site;
 use crate::rules::world::Note;
@@ -294,9 +294,9 @@ impl Session {
                 let free = f.ground != Ground::Sky && f.building == 0;
                 let crosses = matches!((tool, f.top), (Tool::Rail, Top::Road) | (Tool::Road, Top::Rail));
                 let fits = match tool {
-                    Tool::Pylon => w.pylon_price(x, y).is_ok_and(|cost| w.crowns >= cost),
+                    Tool::Mast(v) | Tool::Substation(v) => w.grid_cost(x, y, v, matches!(tool, Tool::Substation(_))).is_ok_and(|cost| w.crowns >= cost),
                     Tool::SteamRoad => w.steam_road_price(x, y).is_ok_and(|cost| w.crowns >= cost),
-                    _ => open(tool) && free && f.above & PYLON == 0 &&
+                    _ => open(tool) && free && f.above & (PYLON | STATION) == 0 &&
                         (matches!(tool, Tool::Pipe | Tool::Cable) || f.top == Top::Free || crosses),
                 };
                 Ghost { kind: None, at, size: [1, 1], turn: 0, fits }
@@ -533,7 +533,8 @@ impl Session {
     fn touch(&mut self, tool: Tool, [x, y]: [i32; 2], to: Option<u8>) {
         let command = match tool {
             Tool::SteamRoad => Command::SteamRoad { x, y },
-            Tool::Pylon => Command::Pylon { x, y },
+            Tool::Mast(voltage) => Command::Mast { x, y, voltage },
+            Tool::Substation(voltage) => Command::Substation { x, y, voltage },
             Tool::Road => Command::Road { x, y },
             Tool::Belt => Command::Belt { x, y, to: to.unwrap_or(self.turn) },
             Tool::Pipe => Command::Pipe { x, y },
@@ -686,16 +687,17 @@ impl Session {
         }
         let mut spots = Vec::new();
         if !self.bare {
-            if self.tool == Some(Tool::Pylon) && self.window.is_none() {
+            if let (Some(Tool::Mast(voltage)), None) = (self.tool, self.window) {
                 if let Some(g) = ghost.as_ref().filter(|g| g.fits) {
                     let [x, y] = g.at;
                     let project = |a, b, h| self.cam.screen([a as f32 + 0.5, h, b as f32 + 0.5]);
-                    if let Some(head) = project(x, y, 4.0) {
+                    let height = crate::view::ground::pylons::wire_height(voltage);
+                    if let Some(head) = project(x, y, height) {
                         if let Some(foot) = project(x, y, 0.0) {
                             plates.line(foot, head, self.scale, GOLD);
                         }
-                        for [a, b] in self.world.spans(x, y) {
-                            if let Some(other) = project(a, b, 4.0) {
+                        for [a, b] in self.world.spans_at(x, y, voltage) {
+                            if let Some(other) = project(a, b, height) {
                                 plates.line(head, other, 1.5 * self.scale, GOLD);
                             }
                         }

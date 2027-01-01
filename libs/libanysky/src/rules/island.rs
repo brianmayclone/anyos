@@ -50,6 +50,36 @@ pub const PIPE: u8 = 1;
 pub const CABLE: u8 = 2;
 /// A cable terminal with overhead spans to nearby pylons.
 pub const PYLON: u8 = 4;
+pub const MEDIUM: u8 = 16;
+pub const HIGH: u8 = 32;
+pub const VOLTAGE: u8 = MEDIUM | HIGH;
+pub const STATION: u8 = 64;
+/// Original direct-feed towers in version 11 towns.
+pub const LEGACY: u8 = 128;
+
+pub fn grid_name(above: u8) -> &'static str {
+    match (above & STATION != 0, above & VOLTAGE) {
+        (true, HIGH) => "Umspannwerk MS/HS",
+        (true, _) => "Umspannwerk NS/MS",
+        (false, HIGH) => "Hochspannungsmast",
+        (false, MEDIUM) => "Mittelspannungsmast",
+        _ if above & LEGACY != 0 => "Hochspannungsmast",
+        _ => "Niederspannungsmast",
+    }
+}
+
+pub fn grid_price(above: u8) -> i64 {
+    match (above & STATION != 0, above & VOLTAGE) {
+        (true, HIGH) => 50,
+        (true, _) => 30,
+        (false, HIGH) => 8,
+        (false, MEDIUM) => 6,
+        _ if above & LEGACY != 0 => 8,
+        _ if above & PYLON != 0 => 4,
+        _ => 2,
+    }
+}
+
 /// A steam pipe laid below the road surface.
 pub const BURIED: u8 = 8;
 
