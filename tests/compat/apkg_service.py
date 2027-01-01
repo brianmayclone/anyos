@@ -21,7 +21,8 @@ def exercise(g, personal):
     login = rb"(?:authentication complete, uid=|identity switched to uid=|authenticated as \w+\(uid=)"
     check(re.search(login + uid + rb"\b", g.log.read_bytes()), "wrong uid")
     if personal:
-        g.command("apkg mirror add https://example.invalid")
+        g.command("apkg mirror add https://example.invalid", expected_status=1)
+        g.command("apkg mirror remove https://anyos-pkg.web.app", expected_status=1)
         g.command("grep -q example.invalid /System/etc/apkg/mirrors.conf", expected_status=1)
         g.command("grep -q anyos-pkg /System/etc/apkg/mirrors.conf")
     for label, link, delay, status in [("offline", "off", 3, 1), ("online", "on", 11, 0)]:

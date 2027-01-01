@@ -9,8 +9,7 @@ use libinstall::repository::{protected, DIRECTORY, INDEX, TIMEOUT_MS};
 
 const STAGING: &str = "/System/var/apkg/staging";
 const DRAFT: &str = "/System/var/apkg/staging/index.new";
-const MIRRORS: &str = "/System/etc/apkg/mirrors.conf";
-const DEFAULT: &str = "https://anyos-pkg.web.app";
+use libinstall::mirrors::PATH as MIRRORS;
 
 fn directory(path: &str, mode: u16) -> bool {
     let mut info = [0; 7];
@@ -40,21 +39,7 @@ pub fn prepare() -> bool {
 }
 
 pub fn source() -> Option<String> {
-    match protected(MIRRORS, false) {
-        Err(Error::NotFound) => Some(DEFAULT.into()),
-        Ok(n) if n <= 64 * 1024 => {
-            let config = fs::read_to_string(MIRRORS).ok()?;
-            Some(
-                config
-                    .lines()
-                    .map(str::trim)
-                    .find(|s| crate::fetch::valid_base(s))
-                    .unwrap_or(DEFAULT)
-                    .into(),
-            )
-        }
-        _ => None,
-    }
+    libinstall::mirrors::sources().ok()?.into_iter().next()
 }
 
 pub fn publish(bytes: &[u8], start: u32) -> Option<()> {

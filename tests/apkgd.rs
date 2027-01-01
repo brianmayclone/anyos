@@ -117,6 +117,8 @@ fn elapsed_limit_including_clock_wrap() {
 extern crate self as libinstall;
 #[path = "../libs/stdlib/src/error.rs"]
 mod error;
+#[path = "../libs/libinstall/src/mirrors.rs"]
+mod mirrors;
 #[path = "../libs/libinstall/src/repository.rs"]
 mod repository;
 #[path = "../system/daemons/apkgd/src/storage.rs"]
@@ -283,4 +285,52 @@ fn only_configured_https_source_or_default() {
     fs::seed(path, b"https://b", true);
     assert!(storage::source().is_none());
     assert!(!storage::prepare());
+}
+
+#[test]
+fn mirror_edits_preserve_comments_and_use_download_addresses() {
+    let old = "# first\r\nhttp://legacy\r\nhttps://EXAMPLE.org/repo/\r\n# last";
+    fs::seed(mirrors::PATH, old.as_bytes(), false);
+    assert_eq!(mirrors::sources().unwrap(), ["https://example.org/repo"]);
+    assert_eq!(
+        mirrors::edit(old, "https://example.org/repo", true),
+        Ok(None)
+    );
+    let removed = mirrors::edit(old, "https://example.org/repo", false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(removed, "# first\r\nhttp://legacy\r\n# last");
+    fs::seed(mirrors::PATH, removed.as_bytes(), false);
+    assert_eq!(mirrors::sources().unwrap(), ["https://anyos-pkg.web.app"]);
+    assert_eq!(
+        mirrors::edit(&removed, "http://legacy", false)
+            .unwrap()
+            .unwrap(),
+        "# first\r\n# last"
+    );
+    let added = mirrors::edit(old, "https://other.example", true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(added, format!("{old}\nhttps://other.example\n"));
+    fs::seed(mirrors::PATH, added.as_bytes(), false);
+    assert_eq!(
+        mirrors::sources().unwrap(),
+        ["https://example.org/repo", "https://other.example"]
+    );
+    assert_eq!(storage::source().unwrap(), mirrors::sources().unwrap()[0]);
+}
+
+#[test]
+fn mirror_edits_reject_invalid_or_oversized_additions() {
+    for s in [
+        "",
+        "# first",
+        "http://insecure",
+        "https://a\nhttps://b",
+        "https://a?redirect",
+        "https://a#fragment",
+    ] {
+        assert!(mirrors::edit("", s, true).is_err());
+    }
+    assert!(mirrors::edit(&"#".repeat(mirrors::MAX_CONFIG), "https://a", true).is_err());
 }

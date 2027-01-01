@@ -13,35 +13,9 @@ const MAX_INDEX: usize = 4 * 1024 * 1024;
 const TOTAL_MS: u32 = 30_000;
 
 fn index_url(base: &str) -> Option<Url> {
-    if base.len() > 2048
-        || !base
-            .bytes()
-            .all(|b| b.is_ascii_graphic() && !b"?#\\".contains(&b))
-    {
-        return None;
-    }
-    let mut url = Url::parse(base).ok()?;
-    if !url.https
-        || url.user.is_some()
-        || base.split_once("://")?.1.split('/').next()?.ends_with(':')
-        || !url.host.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-    {
-        return None;
-    }
+    let mut url = libinstall::mirrors::base_url(base)?;
     url.target = format!("{}/index.json", url.target.trim_end_matches('/'));
     Some(url)
-}
-
-pub fn valid_base(base: &str) -> bool {
-    index_url(base).is_some()
 }
 
 fn framing(head: &Head) -> Option<Body> {
@@ -156,7 +130,7 @@ mod tests {
             "https://mirror.example/#fragment",
             "https://mirror.example/\r\n",
         ] {
-            assert!(!valid_base(bad));
+            assert!(index_url(bad).is_none());
         }
     }
 
