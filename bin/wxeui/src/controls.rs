@@ -67,6 +67,10 @@ impl Child {
         self.layer.is_some_and(|(flags, ..)| flags & 4 != 0)
     }
 
+    fn is_frame(&self) -> bool {
+        self.kind == BUTTON && self.button_type == 7
+    }
+
     fn owner_drawn(&self) -> bool {
         matches!((self.kind, self.button_type), (STATIC, 13) | (BUTTON, 11))
     }
@@ -303,7 +307,7 @@ impl Controls {
         }
         let native = brightness(ui::theme::colors().text);
         for ch in &mut self.children {
-            let group = ch.kind == BUTTON && ch.button_type == 7;
+            let group = ch.is_frame();
             if ch.parent != parent {
                 continue;
             }
@@ -562,12 +566,24 @@ impl Controls {
 
     /// Draws a child behind all its siblings. Windows without WS_CLIPSIBLINGS
     /// draw over their siblings, in the order of creation. One with that style
-    /// leaves out what the windows above it cover.
+    /// leaves out what the windows above it cover. A group box covers nothing:
+    /// it stays behind what it frames.
     fn behind(&mut self, hwnd: u32) -> Option<()> {
         let idx = self.children.iter().position(|c| c.hwnd == hwnd)?;
-        let parent = self.children[idx].parent;
-        let lowest = self.children.iter().filter(|c| c.parent == parent && c.hwnd != hwnd).min_by_key(|c| c.drawn)?;
-        let (order, below) = (lowest.drawn - 1, self.children.iter().map(|c| c.z_order).min()? - 1);
+        let (parent, frame) = (self.children[idx].parent, self.children[idx].is_frame());
+        let below = self.children.iter().map(|c| c.z_order).min()? - 1;
+        let lowest = self.children.iter()
+            .filter(|c| c.parent == parent && c.hwnd != hwnd && (frame || !c.is_frame()))
+            .min_by_key(|c| c.drawn);
+        let Some(order) = lowest.map(|c| c.drawn) else {
+            Self::in_front(&mut self.children, idx);
+            self.children[idx].z_order = below;
+            return Some(());
+        };
+        // Make room between the lowest one and the frames behind it.
+        for c in self.children.iter_mut().filter(|c| c.parent == parent && c.drawn < order) { c.drawn -= 1; }
+        let lowest = self.children.iter().find(|c| c.parent == parent && c.hwnd != hwnd && c.drawn == order)?;
+        let order = order - 1;
         let child = &self.children[idx];
         match &lowest.page {
             Some(page) => child.ctrl.move_behind(page),
@@ -964,7 +980,7 @@ impl Controls {
             if kind == BUTTON && button_type == 7 {
                 let mut inside: Vec<_> = (0..self.children.len()).filter(|&i| {
                     let ch = &self.children[i];
-                    ch.parent == target && !(ch.kind == BUTTON && ch.button_type == 7)
+                    ch.parent == target && !ch.is_frame()
                 }).collect();
                 inside.sort_by_key(|&i| self.children[i].drawn);
                 inside.into_iter().for_each(|i| Self::in_front(&mut self.children, i));
