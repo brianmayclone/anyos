@@ -183,11 +183,10 @@ impl Branches {
     pub fn new(image: &[u8], mighty: bool) -> Option<Self> {
         use super::{gpu_shaders, program};
         let fs = if mighty {
-            // Mip filtering averages small leaves with the sky. Restore their
-            // coverage as the last close shoots fade between 18 and 30 m.
+            // Their smaller pictures keep the gaps, see `sprays::smaller`.
             let sprays = super::splendour::sheer(gpu_shaders::FS_SPRAYS).replace(
-                "smoothstep(5.0, 68.0, vSurface.z)",
-                "smoothstep(5.0, mix(68.0, 30.0, step(0.5, vTexCoord.y)), vSurface.z)",
+                "float cut = mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));",
+                "float cut = vTexCoord.y > 0.5 ? 0.5 : mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));",
             );
             super::splendour::below_clouds(&sprays)
         } else {
@@ -201,8 +200,12 @@ impl Branches {
             ["aPosition", "aTexCoord", "aLight", "aNormal", "aTranslucency"].map(|name| gl::get_attrib_location(program, name) as u32);
         let (side, high) = (crate::textures::sprays::SIDE, crate::textures::sprays::HIGH);
         // The ordinary cards only use the original two rows.
-        let high = if mighty { high } else { side };
-        Some(Self { program, attributes, texture: program::tiles(side, high, &image[..side * high * 4], 5) })
+        let texture = if mighty {
+            program::levels(side, high, image, &crate::textures::sprays::smaller(image, 5))
+        } else {
+            program::tiles(side, side, &image[..side * side * 4], 5)
+        };
+        Some(Self { program, attributes, texture })
     }
 
     pub fn draw(

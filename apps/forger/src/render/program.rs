@@ -33,6 +33,18 @@ pub(super) fn tiles(w: usize, h: usize, pixels: &[u8], levels: i32) -> u32 {
     id
 }
 
+/// The same with pictures of its own for each smaller size.
+pub(super) fn levels(w: usize, h: usize, pixels: &[u8], smaller: &[alloc::vec::Vec<u8>]) -> u32 {
+    let id = texture(w as u32, h as u32, pixels, gl::GL_LINEAR);
+    gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_LINEAR_MIPMAP_LINEAR as i32);
+    gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAX_LEVEL, smaller.len() as i32);
+    for (i, pixels) in smaller.iter().enumerate() {
+        let size = |v: usize| (v >> (i + 1)) as i32;
+        gl::tex_image_2d(gl::GL_TEXTURE_2D, i as i32 + 1, gl::GL_RGBA as i32, size(w), size(h), 0, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, pixels);
+    }
+    id
+}
+
 pub(super) fn compile_program(vs_src: &str, fs_src: &str) -> u32 {
     crate::splash::tick();
     let vs = gl::create_shader(gl::GL_VERTEX_SHADER);

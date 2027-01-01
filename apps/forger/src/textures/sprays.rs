@@ -165,15 +165,17 @@ impl Twig<'_> {
         let sway = if alternate { 1.0 } else { -1.0 };
         let stem = |t: f32| [256.0 + sway * 24.0 * sin_cos(t * 3.4).0, 8.0 + 400.0 * t];
         for layer in 0..2 {
-            for i in 0..10 {
-                let t = 0.065 + 0.09 * i as f32 + 0.014 * self.vary();
+            // Few twigs that keep away from each other: the sky between them
+            // must last when the picture is only some points wide.
+            for i in 0..5 {
+                let t = 0.10 + 0.17 * i as f32 + 0.02 * self.vary() + 0.06 * layer as f32;
                 let from = stem(t);
                 let side = if (i + layer) % 2 == 0 { sway } else { -sway };
-                let long = (205.0 - 105.0 * t + 24.0 * self.vary()) * if layer == 0 { 0.82 } else { 1.0 };
-                let (s, c) = sin_cos(1.02 - 0.42 * t + 0.16 * self.vary());
+                let long = (222.0 - 70.0 * t + 20.0 * self.vary()) * if layer == 0 { 0.74 } else { 1.0 };
+                let (s, c) = sin_cos(1.20 - 0.50 * t + 0.14 * self.vary());
                 let to = [(from[0] + side * s * long).clamp(40., 472.), (from[1] + c * long).min(470.0)];
                 self.wood(from, to, 2.3);
-                self.row(from, to, 10, layer == 0);
+                self.row(from, to, 8, layer == 0);
             }
             if layer == 0 {
                 for k in 0..8 {
@@ -195,11 +197,11 @@ impl Twig<'_> {
             let foot = along(a, b, 0.18 + 0.82 * t);
             let side = if last { 0.0 } else if i % 2 == 0 { 1.0 } else { -1.0 };
             let (across, ahead) = sin_cos(side * (0.95 + 0.22 * self.vary()) + 0.12 * self.vary());
-            let long = 34.0 + 5.0 * self.vary();
+            let long = 40.0 + 7.0 * self.vary();
             let way = [c * ahead - s * across, s * ahead + c * across];
             let base = [foot[0] + way[0] * 4.0, foot[1] + way[1] * 4.0];
             let tip = [(base[0] + way[0] * long).clamp(12., 500.), (base[1] + way[1] * long).clamp(12., 500.)];
-            let wide = 9.4 + 1.35 * self.vary();
+            let wide = 11.5 + 1.6 * self.vary();
             let light = t * 0.65 + self.vary() * 0.38 - if behind { 0.48 } else { 0.0 };
             let tint = if light < 0.0 {
                 [39., 84., 36.]
@@ -315,6 +317,82 @@ impl Twig<'_> {
             self.shoot(at, [256.0 + span * side, y + sag]);
         }
         self.shoot(start, [252.0 + 28.0 * sway, 464.0]);
+    }
+}
+
+/// The picture in halves, quarters and so on. Small leaves and the sky between
+/// them would run into one grey mean there, and a whole twig into a plate. So
+/// in each size as much of a twig stays open as in the first one: where the
+/// mean has the least of it.
+pub fn smaller(image: &[u8], count: usize) -> Vec<Vec<u8>> {
+    let tiles = HIGH / TILE * 2;
+    let place = |index: usize, side: usize, i: usize| {
+        (index / 2 * side + i / side) * side * 2 + index % 2 * side + i % side
+    };
+    let closed: Vec<usize> = (0..tiles)
+        .map(|index| (0..TILE * TILE).filter(|&i| image[place(index, TILE, i) * 4 + 3] >= 128).count())
+        .collect();
+    // Colours by their share, or the air between leaves would dye them.
+    let mut mean: Vec<[f32; 4]> = image
+        .chunks_exact(4)
+        .map(|p| {
+            let a = p[3] as f32 / 255.0;
+            [p[0] as f32 * a, p[1] as f32 * a, p[2] as f32 * a, a]
+        })
+        .collect();
+    (1..=count)
+        .map(|level| {
+            let (wide, side) = (SIDE >> level, TILE >> level);
+            mean = (0..wide * (HIGH >> level))
+                .map(|i| {
+                    let from = i / wide * 4 * wide + i % wide * 2;
+                    let four = [from, from + 1, from + 2 * wide, from + 2 * wide + 1];
+                    [0, 1, 2, 3].map(|c| four.iter().map(|&j| mean[j][c]).sum::<f32>() * 0.25)
+                })
+                .collect();
+            let mut out = alloc::vec![0; mean.len() * 4];
+            for index in 0..tiles {
+                let mut shares = [0; 256];
+                for i in 0..side * side {
+                    shares[(mean[place(index, side, i)][3] * 255.0) as usize] += 1;
+                }
+                let (mut edge, mut sum) = (255, shares[255]);
+                while edge > 1 && sum < closed[index] >> (2 * level) {
+                    edge -= 1;
+                    sum += shares[edge];
+                }
+                let edge = (edge as f32 / 255.0).min(0.98);
+                for i in 0..side * side {
+                    let at = place(index, side, i);
+                    let [r, g, b, a] = mean[at];
+                    let air = place(index, TILE, 0) * 4;
+                    let open = if a < edge { a / edge * 0.5 } else { 0.5 + 0.5 * (a - edge) / (1.0 - edge) };
+                    for (c, v) in [r, g, b].into_iter().enumerate() {
+                        out[at * 4 + c] = if a > 0.004 { (v / a).min(255.0) as u8 } else { image[air + c] };
+                    }
+                    out[at * 4 + 3] = (open * 255.0 + 0.5) as u8;
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+#[test]
+fn twigs_stay_as_open_when_they_get_smaller() {
+    let image = image();
+    let share = |pixels: &[u8], side: usize, index: usize| {
+        let row = |y: usize| (index / 2 * side + y) * side * 2 + index % 2 * side;
+        let closed = (0..side * side).filter(|i| pixels[(row(i / side) + i % side) * 4 + 3] >= 128).count();
+        closed as f32 / (side * side) as f32
+    };
+    for (level, pixels) in smaller(&image, 5).iter().enumerate() {
+        let side = TILE >> (level + 1);
+        assert_eq!(pixels.len(), side * side * 32);
+        for index in 0..8 {
+            let (first, here) = (share(&image, TILE, index), share(pixels, side, index));
+            assert!((first - here).abs() < 0.04, "{index} at {side}: {first} {here}");
+        }
     }
 }
 
