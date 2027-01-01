@@ -47,6 +47,8 @@ def main():
     cli.add_argument("--base", type=Path, default=REPO / "build/common-base/clean")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--programs", type=int, default=0, help="so many compute meanwhile, without a pause")
+    cli.add_argument("--limit", type=int, default=120, metavar="SECONDS", help="for each transfer")
     args = cli.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -79,13 +81,14 @@ def main():
                     places = re.findall(rb"\[auto-mount\] \S+ -> (/Volumes/\S+)", log)
                     linux_gui.check(len(places) == 1, f"expected one volume, found {places}")
                     place = places[0].decode()
+                    network.compute(guest, args.programs)
                     if step == "write":
                         for i in range(4):
-                            guest.command(f"curl -s -o {place}/data{i} {url}", 120)
+                            guest.command(f"curl -s -o {place}/data{i} {url}", args.limit)
                         guest.command("sync", 60)
                     else:
                         for i in range(4):
-                            guest.command(f"curl -s -T {place}/data{i} {url}", 120)
+                            guest.command(f"curl -s -T {place}/data{i} {url}", args.limit)
             finally:
                 log = (work / "verify.log").read_bytes()
                 (work / f"{step}.log").write_bytes(log)

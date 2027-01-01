@@ -106,7 +106,7 @@ fn space_against_a_page_map() {
             kind => {
                 let offset = random.below(100) * PAGE;
                 let what = match kind {
-                    2 => What::Zero,
+                    2 => What::Zero { protection: 7 },
                     _ => What::Memory { allocation: 5, offset, write: true, execute: false, protection: 0 },
                 };
                 let done = space.set(at, size, what, 200 * PAGE);

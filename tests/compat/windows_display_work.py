@@ -26,24 +26,51 @@ import display
 SOURCE = Path(__file__).with_name("windows_display_work.c")
 
 
-def build(work, bits):
-    """The program, and for its libraries only what it calls"""
-    calls = re.findall(r"CALL\((\w+)\)", SOURCE.read_text().split("__declspec(dllimport) void")[0])
+def pointer(work, bits):
+    """windows_display_pointer.c"""
+    return link(work, bits, SOURCE.with_name("windows_display_pointer.c"), f"pointer{bits}", {
+        "gdi32": {"D3DKMTEnumAdapters2": 4, "D3DKMTEscape": 4},
+        "kernel32": {"ExitProcess": 4, "GetCurrentProcessId": 0, "Sleep": 4, "GetCommandLineA": 0, "VirtualAlloc": 16,
+                     "VirtualFree": 12, "CreateThread": 24, "SuspendThread": 4, "GetCurrentThreadId": 0, "OpenThread": 12}})
+
+
+def order(work, bits, name="order"):
+    """windows_display_order.c, or another one that needs as little: ranges, events, opened"""
+    source = SOURCE.with_name(f"windows_display_{name}.c")
+    calls = re.findall(r"CALL\((\w+)\)", source.read_text().split("__declspec(dllimport) void")[0])
     calls.remove("name")
-    target, machine, dlltool, one = {64: ("x86_64", "x64", "i386:x86-64", ""), 32: ("i686", "x86", "i386", "@4")}[bits]
-    names = {"gdi32": [f"D3DKMT{c}{one}" for c in calls], "kernel32": ["ExitProcess" + one] + (["VirtualAlloc", "VirtualFree"] if bits == 64 else ["VirtualAlloc@16", "VirtualFree@12"])}
+    return link(work, bits, source, f"{name}{bits}", {
+        "gdi32": {f"D3DKMT{c}": 4 for c in calls}, "kernel32": {
+            "ExitProcess": 4, "Sleep": 4, "WaitForSingleObject": 8, "CloseHandle": 4, "DuplicateHandle": 28,
+            "GetCurrentProcess": 0, "CreateEventA": 16, "CreateMutexA": 12, "GetCommandLineA": 0,
+            "GetTickCount": 0, "CreateThread": 24}})
+
+
+def link(work, bits, source, name, functions, *options):
+    """A program without a runtime. `functions`: for each library the names and the bytes of their arguments"""
+    target, machine, dlltool = {64: ("x86_64", "x64", "i386:x86-64"), 32: ("i686", "x86", "i386")}[bits]
     libraries = []
-    for module, exports in names.items():
-        about, library = work / f"{module}.def", work / f"{module}{bits}.lib"
-        about.write_text(f"LIBRARY {module}.dll\nEXPORTS\n" + "\n".join(exports) + "\n")
+    for module, exports in functions.items():
+        about, library = work / f"{name}-{module}.def", work / f"{name}-{module}.lib"
+        about.write_text(f"LIBRARY {module}.dll\nEXPORTS\n" + "".join(f"{n}{'' if bits == 64 else f'@{b}'}\n" for n, b in exports.items()))
         subprocess.run(["llvm-dlltool", "-m", dlltool, "-k", "-d", about, "-l", library], check=True)
         libraries.append(library)
-    program, code = work / f"work{bits}.exe", work / f"work{bits}.obj"
+    program, code = work / f"{name}.exe", work / f"{name}.obj"
     subprocess.run(["clang", f"--target={target}-pc-windows-msvc", "-Os", "-ffreestanding", "-fno-stack-protector",
-                    "-fno-strict-aliasing", "-Wall", "-Wextra", "-Werror", "-c", SOURCE, "-o", code], check=True)
+                    "-fno-strict-aliasing", "-Wall", "-Wextra", "-Werror", *options, "-c", source, "-o", code], check=True)
     subprocess.run(["lld-link", f"/machine:{machine}", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
                     f"/out:{program}", code, *libraries], check=True)
     return program
+
+
+def build(work, bits, *options):
+    """The program, and for its libraries only what it calls"""
+    calls = re.findall(r"CALL\((\w+)\)", SOURCE.read_text().split("__declspec(dllimport) void")[0])
+    calls.remove("name")
+    return link(work, bits, SOURCE, f"work{bits}", {
+        "gdi32": {f"D3DKMT{c}": 4 for c in calls},
+        "kernel32": {"ExitProcess": 4, "VirtualAlloc": 16, "VirtualFree": 12, "QueryPerformanceCounter": 4,
+                     "QueryPerformanceFrequency": 4, "GetStdHandle": 4, "WriteFile": 20}}, *options)
 
 
 def main():

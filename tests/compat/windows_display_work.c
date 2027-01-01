@@ -20,6 +20,20 @@ __declspec(dllimport) void __stdcall ExitProcess(U);
 __declspec(dllimport) void *__stdcall VirtualAlloc(void *, P, U, U);
 __declspec(dllimport) int __stdcall VirtualFree(void *, P, U);
 
+#ifdef QUICK
+__declspec(dllimport) int __stdcall QueryPerformanceCounter(U64 *);
+__declspec(dllimport) int __stdcall QueryPerformanceFrequency(U64 *);
+__declspec(dllimport) void *__stdcall GetStdHandle(U);
+__declspec(dllimport) int __stdcall WriteFile(void *, const void *, U, U *, void *);
+// How long small work takes to the card and back, one after the other
+static void tell(U64 tenths) {
+    static char text[] = "QUICK 0000000.0 us\r\n";
+    for (U i = 14; i >= 6; i--) if (text[i] != '.') text[i] = (char)('0' + tenths % 10), tenths /= 10;
+    U done;
+    WriteFile(GetStdHandle((U)-11), text, sizeof text - 1, &done, 0);
+}
+#endif
+
 #define WIDE (sizeof(void *) == 8)
 #define INVALID 0xc000000du
 enum { PAGE = 4096, PAGES = 100, WIDTH = 320, POINTS = PAGES * PAGE / 4, COPY = 4, FILL = 5,
@@ -40,8 +54,10 @@ static volatile U64 *paged, *seen;
 static U64 value;
 typedef struct { U handle; U64 at; volatile U *points; } Memory;
 
-// `own`: memory that the program already has, else 0
-static int create(Memory *m, U pages, void *own) {
+// `own`: memory that the program already has, else 0. `group`: as a resource, as the
+// library of a vendor makes it
+static U resource;
+static int create_in(Memory *m, U pages, void *own, U group) {
     // The driver's own: size, and the segments: 1 on the card, 2 the program's pages
     static U64 private[2];
     static U8 _Alignas(8) info[40];
@@ -51,9 +67,10 @@ static int create(Memory *m, U pages, void *own) {
     *(P *)(info + (WIDE ? 16 : 8)) = (P)private;
     *(U *)(info + (WIDE ? 24 : 12)) = sizeof private;
     clear();
-    AT(U, 0, 0) = device, AT(U, 44, 28) = 1, AT(P, 48, 32) = (P)info;
+    AT(U, 0, 0) = device, AT(U, 44, 28) = 1, AT(P, 48, 32) = (P)info, AT(U, 56, 36) = group;
     if (D3DKMTCreateAllocation(d)) return 0;
-    m->handle = *(U *)info;
+    m->handle = *(U *)info, resource = AT(U, 4, 4);
+    if (!m->handle || !resource != !group) return 0;
     clear();
     AT(U, 0, 0) = queue, AT(U, 4, 4) = 1, AT(P, 8, 8) = (P)&m->handle;
     if (D3DKMTMakeResident(d) || AT(U64, 32, 24) > *paged) return 0;
@@ -67,6 +84,7 @@ static int create(Memory *m, U pages, void *own) {
     m->points = (volatile U *)AT(P, 16, 12);
     return m->at && m->points;
 }
+static int create(Memory *m, U pages, void *own) { return create_in(m, pages, own, 0); }
 static int work(const Memory *commands, U kind, U64 from, U64 to, U64 with) {
     volatile Line *line = (volatile Line *)commands->points;
     line->kind = kind, line->count = span, line->a = from, line->b = to, line->c = with;
@@ -136,6 +154,62 @@ void mainCRTStartup(void) {
     for (U i = 0; i < POINTS; i++)
         if (target.points[i] != point(i)) ExitProcess(code);
 
+#ifdef QUICK
+    enum { ROUNDS = 2000 };
+    U64 since, now, second;
+    span = 1;
+    QueryPerformanceFrequency(&second);
+    QueryPerformanceCounter(&since);
+    for (U i = 0; i < ROUNDS; i++) EXPECT(work(&commands, FILL, 0, target.at, i) && target.points[0] == i);
+    QueryPerformanceCounter(&now);
+    tell((now - since) * 10000000 / second / ROUNDS);
+    ExitProcess(0);
+#endif
+#ifdef HANGS
+    // The card never ends this while it may still write into memory of the program. The
+    // card is reset, this program has lost it, and the system takes the memory back.
+    enum { HANG = 7 };
+    static Memory mine_too;
+    volatile U *kept = VirtualAlloc(0, FEW * PAGE, 0x3000, 4);
+    if (!kept) ExitProcess(38);
+    kept[0] = 5;
+    span = FEW;
+    if (!create_in(&mine_too, FEW, (void *)kept, 1) || !work(&commands, COPY, picture.at, mine_too.at, 0)) ExitProcess(39);
+    if (work(&commands, HANG, 0, mine_too.at, 0)) ExitProcess(40);
+    if (work(&commands, COPY, picture.at, mine_too.at, 0)) ExitProcess(41);
+    for (U i = 0; i < FEW * PAGE / 4; i++) if (kept[i] != point(i)) ExitProcess(42);
+    ExitProcess(79);
+#endif
+#ifdef ENDLESS
+    // The system also has to take this back, while the card writes there.
+    static Memory lent;
+    U all = span;
+    volatile U *given = VirtualAlloc(0, FEW * PAGE, 0x3000, 4);
+    if (!given) ExitProcess(38);
+    given[0] = 5;
+    if (!create_in(&lent, FEW, (void *)given, 1)) ExitProcess(39);
+    // Work without an end, until the system takes the card away. Then each call fails,
+    // the fence says so in memory too, and memory of the card does no harm.
+    for (;;) {
+        for (U i = 0; i < 64; i++) picture.points[i * 1600] = point(i * 1600);
+        if (!work(&commands, COPY, picture.at, target.at, 0)) break;
+        span = FEW;
+        if (!work(&commands, COPY, picture.at, lent.at, 0)) break;
+        span = all;
+    }
+    span = all;
+    code = 40;
+    for (U i = 0; *seen != ~0ull; i++) if (i == ~0u) ExitProcess(41);
+    for (U i = 0; i < POINTS; i++) target.points[i] = picture.points[i];
+    EXPECT(!work(&commands, COPY, picture.at, target.at, 0));            // 41
+    clear();
+    AT(U, 0, 0) = device, AT(U, 4, 4) = picture.handle;
+    D3DKMTUnlock2(d);
+    clear();
+    AT(U, 0, 0) = device;
+    D3DKMTDestroyDevice(d);
+    ExitProcess(78);
+#endif
     // Not without an end, and not with things of nobody
     clear();
     AT(U, 0, 0) = device, AT(U, 4, 4) = 0x40000000;
@@ -175,6 +249,28 @@ void mainCRTStartup(void) {
     clear();
     AT(U, 0, 0) = device, AT(P, 8, 8) = (P)&own.handle, AT(U, 16, 12) = 1;
     EXPECT(!D3DKMTDestroyAllocation2(d));                                // 27
+
+    // The same as a resource, which takes its memory along.
+    code = 49;
+    mine = VirtualAlloc(0, FEW * PAGE, 0x3000, 4);
+    if (!mine) ExitProcess(code);
+    mine[0] = 5;
+    EXPECT(create_in(&own, FEW, (void *)mine, 1));                       // 50
+    EXPECT(work(&commands, COPY, target.at, own.at, 0));                 // 51
+    code++;                                                              // 52
+    for (U i = 0; i < FEW * PAGE / 4; i++)
+        if (mine[i] != point(i) || own.points[i] != point(i)) ExitProcess(code);
+    EXPECT(VirtualFree((void *)mine, 0, 0x8000));                        // 53
+    EXPECT(work(&commands, FILL, 0, own.at, 0) && own.points[9] == 0);   // 54
+    clear();
+    AT(U, 0, 0) = device, AT(U, 4, 4) = resource;
+    EXPECT(!D3DKMTDestroyAllocation2(d));                                // 55
+    // One more stays when the program ends.
+    mine = VirtualAlloc(0, FEW * PAGE, 0x3000, 4);
+    if (!mine) ExitProcess(56);
+    mine[0] = 5;
+    if (!create_in(&own, FEW, (void *)mine, 1) || !work(&commands, COPY, target.at, own.at, 0)) ExitProcess(57);
+    code = 27;
 
     for (U i = 0; i < sizeof secret; i++) secret[i] = (U8)i;
     U result = escape(adapter, device, context, 0);

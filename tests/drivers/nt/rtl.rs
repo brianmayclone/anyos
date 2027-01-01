@@ -162,3 +162,98 @@ fn sorted_tables() {
     assert_eq!([3, 5].map(remove), [1, 1]);
     assert_eq!(table[0], 0);
 }
+
+#[repr(C)]
+struct Text { bytes: u16, room: u16, at: *const u16 }
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+fn held(s: &[u16]) -> Text {
+    Text { bytes: s.len() as u16 * 2, room: s.len() as u16 * 2, at: s.as_ptr() }
+}
+
+#[test]
+fn counts_bits() {
+    let mut words = [0xf0u32, 1];
+    let map = Map { bits: 33, words: words.as_mut_ptr() };
+    let map = &raw const map as P;
+    assert_eq!(run!("RtlNumberOfSetBits", (P) -> u32, map), 5);
+    assert_eq!(run!("RtlNumberOfClearBits", (P) -> u32, map), 28);
+    for (first, count, good) in [(4, 4, 1), (3, 4, 0), (32, 1, 1), (32, 2, 0), (4, 0, 0)] {
+        assert_eq!(run!("RtlAreBitsSet", (P, u32, u32) -> u8, map, first, count), good, "{first} {count}");
+    }
+}
+
+#[test]
+fn texts_of_the_amd_driver() {
+    assert_eq!(run!("RtlDowncaseUnicodeChar", (u16) -> u16, 0xc4), 0xe4);
+    assert_eq!(run!("RtlDowncaseUnicodeChar", (u16) -> u16, 0xd7), 0xd7);
+    assert_eq!((run!("tolower", (i32) -> i32, 0x41), run!("tolower", (i32) -> i32, -1)), (0x61, -1));
+    let (long, short, other) = (wide("Device\\Card"), wide("DEVICE"), wide("Dex"));
+    let begins = |a: &[u16], b: &[u16], any| {
+        let (a, b) = (held(a), held(b));
+        run!("RtlPrefixUnicodeString", (P, P, u8) -> u8, &raw const a as P, &raw const b as P, any)
+    };
+    assert_eq!((begins(&short, &long, 1), begins(&short, &long, 0)), (1, 0));
+    assert_eq!((begins(&long, &short, 1), begins(&other, &long, 1), begins(&[], &long, 0)), (0, 0, 1));
+    let size = held(&long);
+    assert_eq!(run!("RtlxUnicodeStringToAnsiSize", (P) -> u32, &raw const size as P), 12);
+    let mut room = [0xffffu16; 6];
+    let mut out = Text { bytes: 0, room: 12, at: room.as_mut_ptr() };
+    let mut number = |v: u64, base: u32| {
+        let status = run!("RtlInt64ToUnicodeString", (u64, u32, M) -> u32, v, base, &raw mut out as M);
+        (status, String::from_utf16_lossy(&room[..usize::from(out.bytes) / 2]))
+    };
+    assert_eq!(number(0, 0), (0, "0".into()));
+    assert_eq!(number(0xBEEF, 16), (0, "BEEF".into()));
+    assert_eq!(number(123_456, 10), (0, "123456".into()));
+    assert_eq!(number(1_234_567, 10).0, 0x8000_0005);
+    assert_eq!(number(1, 7).0, 0xc000_000d);
+    let mut name = wide("abc\0z");
+    let p = name.as_mut_ptr();
+    assert_eq!(run!("_wcsnset_s", (*mut u16, usize, u16, usize) -> i32, p, 5, 0x78, 9), 0);
+    assert_eq!(name, wide("xxx\0z"));
+    assert_eq!(run!("_wcsnset_s", (*mut u16, usize, u16, usize) -> i32, p, 3, 0x78, 1), 22);
+}
+
+#[test]
+fn takes_paths_and_formats_apart() {
+    let parts = |s: &str| {
+        let w = wide(s);
+        let (from, end, rest) = rtl::first_name(&w);
+        (String::from_utf16_lossy(&w[from..end]), String::from_utf16_lossy(&w[rest..]))
+    };
+    assert_eq!(parts("\\Device\\Card\\0"), ("Device".into(), "Card\\0".into()));
+    assert_eq!(parts("Card"), ("Card".into(), "".into()));
+    assert_eq!(parts("Card\\"), ("Card".into(), "".into()));
+    assert_eq!((parts(""), parts("\\")), (("".into(), "".into()), ("".into(), "".into())));
+    assert!(!rtl::scans_text(b"%d.%4x %I64u%%\0%s"));
+    for bad in [&b"%s"[..], b"%d %ls", b"%[a-z]", b"%", b"%n"] {
+        assert!(rtl::scans_text(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn find_bits_without_changing_the_bitmap() {
+    // The only five matching bits straddle both a word boundary and the hint.
+    for set in [false, true] {
+        let mut words = [0xc000_0001u32, 0xffff_fff7];
+        if !set { words = words.map(|w| !w); }
+        let before = words;
+        let map = Map { bits: 37, words: words.as_mut_ptr() };
+        let map = &raw const map as P;
+        for (count, hint, expected) in [
+            (5, 0, 30), (5, 31, 30), (5, 35, 30), (3, 32, 32),
+            (1, 36, 36), (1, 37, 0), (1, u32::MAX, 0), (2, 36, 30),
+            (6, 0, u32::MAX), (u32::MAX, 1, u32::MAX), (0, 34, 32),
+        ] {
+            let at = if set {
+                run!("RtlFindSetBits", (P, u32, u32) -> u32, map, count, hint)
+            } else {
+                run!("RtlFindClearBits", (P, u32, u32) -> u32, map, count, hint)
+            };
+            assert_eq!(at, expected, "set={set}, count={count}, hint={hint}");
+            assert_eq!(words, before);
+        }
+    }
+}

@@ -428,5 +428,8 @@ fn a_start_can_insist_on_a_card() {
     drv_only_card_v1(0);
     assert_eq!(started, 0);
     drop(guard);
-    Screen::new(16, 16);
+    let _screen = Screen::new(16, 16);
+    let mut bdf = 7;
+    assert_eq!(unsafe { drv_card_v1(&mut bdf) }, 0, "the processor is no card");
+    assert_eq!(bdf, 7);
 }

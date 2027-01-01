@@ -8,6 +8,19 @@ mod user;
 #[path = "../../../drivers/nt/wddm/render.rs"]
 #[allow(dead_code)]
 mod render;
+#[path = "../../../drivers/nt/wddm/change.rs"]
+mod change;
+#[path = "../../../drivers/nt/wddm/ranges.rs"]
+mod ranges;
+#[path = "../../../drivers/nt/wddm/objects.rs"]
+#[allow(dead_code)]
+mod objects;
+#[path = "../../../drivers/nt/wddm/facts.rs"]
+#[allow(dead_code)]
+mod facts;
+#[path = "../../../drivers/nt/wddm/sharing.rs"]
+#[allow(dead_code)]
+mod sharing;
 #[path = "../../../drivers/nt/wddm/client.rs"]
 #[allow(dead_code)]
 mod client;
@@ -102,7 +115,7 @@ impl Made {
     }
 }
 const WIDTHS: [bool; 2] = [false, true];
-fn call(op: Op, made: Made, cards: &(impl Adapters + render::Render)) -> (Status, Memory) {
+fn call(op: Op, made: Made, cards: &(impl Adapters + render::Render + facts::Facts + objects::Objects + ranges::Ranges + sharing::Sharing)) -> (Status, Memory) {
     let memory = Memory::new(&made.0);
     (serve(op, BASE, made.1, &memory, cards), memory)
 }
@@ -273,22 +286,61 @@ fn answers_from_the_bus() {
     let drawing = [3, 12, 13, 22, 24, 34, 70];
     assert!(drawing.iter().all(|kind| ask(&card, *kind, 1).0 == NOT_SUPPORTED), "nothing about 3D without 3D");
     card.draws = Some(Drawing { memory: 32 << 30, shared: 3 << 32, tables: 1, address_bits: 40 });
-    assert_eq!(ask(&card, 15, 1), (SUCCESS, vec![3]));
+    assert_eq!((ask(&card, 15, 1), ask(&card, 57, 1)), ((SUCCESS, vec![3]), (SUCCESS, vec![3])));
     assert_eq!(ask(&card, 3, 6), (SUCCESS, vec![0, 8, 0, 0, 0, 3]));
     assert_eq!(ask(&card, 13, 1), (SUCCESS, vec![2700]));
-    assert_eq!(ask(&card, 34, 2), (SUCCESS, vec![1, 40]));
+    assert_eq!(ask(&card, 34, 3), (SUCCESS, vec![0, 1, 40]));
+    assert_eq!((ask(&card, 34, 2).0, card.answer(34, &mut [1, 0, 0, 0].repeat(3))), (INVALID_PARAMETER, INVALID_PARAMETER));
     assert_eq!((ask(&card, 24, 1).1, ask(&card, 70, 1).1, ask(&card, 12, 1).1), (vec![2], vec![0], vec![1]));
     assert_eq!((ask(&card, 3, 2).0, ask(&card, 48, 4).0), (INVALID_PARAMETER, NOT_SUPPORTED));
 }
 
 // Calls for 3D have their own test, wddm_render.rs.
 macro_rules! refuse {
-    ($card:ident: $($name:ident($($t:ty),*) -> $r:ty;)*) => { impl render::Render for $card { $(
+    ($card:ident $what:path: $($name:ident($($t:ty),*) -> $r:ty;)*) => { impl $what for $card { $(
         #[allow(unused_variables)]
         fn $name(&self, $(_: $t),*) -> render::Result<$r> { Err(NOT_SUPPORTED) }
     )* } };
 }
-refuse! { Cards:
+refuse! { Cards objects::Objects:
+    create_object(u32, objects::Object) -> u32;
+    destroy_object(u32) -> ();
+    queue_objects(u32, &[u32], Option<u64>, Option<objects::How>) -> ();
+    create_event(u32, u64) -> u32;
+    tell(&[u32], u64) -> ();
+}
+refuse! { Cards sharing::Sharing:
+    share(u32, u32, sharing::Shared) -> u32;
+    shared(u32, u32) -> std::sync::Arc<sharing::Shared>;
+    open_shared(u32, u32) -> (u32, Vec<u32>);
+}
+refuse! { Nobody sharing::Sharing:
+    share(u32, u32, sharing::Shared) -> u32;
+    shared(u32, u32) -> std::sync::Arc<sharing::Shared>;
+    open_shared(u32, u32) -> (u32, Vec<u32>);
+}
+refuse! { Cards ranges::Ranges:
+    set_aside(u32, render::View, bool) -> u64;
+    change(u32, u32, ranges::Turn, Vec<change::Change>) -> ();
+    meet(&[u32], &[(u32, u64)], objects::How) -> ();
+    seen(u32) -> bool;
+}
+refuse! { Nobody ranges::Ranges:
+    set_aside(u32, render::View, bool) -> u64;
+    change(u32, u32, ranges::Turn, Vec<change::Change>) -> ();
+    meet(&[u32], &[(u32, u64)], objects::How) -> ();
+    seen(u32) -> bool;
+}
+refuse! { Cards facts::Facts:
+    state(u32) -> u32;
+    fault(u32) -> Option<facts::Fault>;
+    waiting_pictures(u32, Option<u32>) -> u32;
+    memory(u32, bool) -> [u64; 3];
+    keep(u32, bool, u64) -> ();
+    known(u32, &[u32]) -> ();
+    known_context(u32) -> ();
+}
+refuse! { Cards render::Render:
     create_device(u32) -> u32;
     destroy_device(u32) -> ();
     create_context(u32, u32, &mut Vec<u8>) -> u32;
@@ -304,16 +356,33 @@ refuse! { Cards:
     map(u32, render::View) -> u64;
     reserve(u32, render::View) -> u64;
     free(u32, u64, u64) -> ();
-    submit(u32, u64, u32, Vec<u8>) -> ();
+    submit(&[u32], render::Work) -> ();
     create_fence(u32, u64) -> render::Fence;
     destroy_fence(u32) -> ();
-    signal(u32, &[(u32, u64)]) -> ();
-    wait(u32, &[(u32, u64)], bool) -> ();
-    queue(u32, &[(u32, u64)], bool) -> ();
+    signal(u32, &[(u32, u64)], bool) -> ();
+    times(u32, &[(u32, u64)]) -> Vec<u64>;
+    wait(u32, &[(u32, u64)], bool, Vec<u64>) -> ();
+    queue(u32, &[(u32, u64)], Option<objects::How>) -> ();
     lock(u32, u32) -> u64;
     unlock(u32, u32) -> ();
 }
-refuse! { Nobody:
+refuse! { Nobody objects::Objects:
+    create_object(u32, objects::Object) -> u32;
+    destroy_object(u32) -> ();
+    queue_objects(u32, &[u32], Option<u64>, Option<objects::How>) -> ();
+    create_event(u32, u64) -> u32;
+    tell(&[u32], u64) -> ();
+}
+refuse! { Nobody facts::Facts:
+    state(u32) -> u32;
+    fault(u32) -> Option<facts::Fault>;
+    waiting_pictures(u32, Option<u32>) -> u32;
+    memory(u32, bool) -> [u64; 3];
+    keep(u32, bool, u64) -> ();
+    known(u32, &[u32]) -> ();
+    known_context(u32) -> ();
+}
+refuse! { Nobody render::Render:
     create_device(u32) -> u32;
     destroy_device(u32) -> ();
     create_context(u32, u32, &mut Vec<u8>) -> u32;
@@ -329,12 +398,13 @@ refuse! { Nobody:
     map(u32, render::View) -> u64;
     reserve(u32, render::View) -> u64;
     free(u32, u64, u64) -> ();
-    submit(u32, u64, u32, Vec<u8>) -> ();
+    submit(&[u32], render::Work) -> ();
     create_fence(u32, u64) -> render::Fence;
     destroy_fence(u32) -> ();
-    signal(u32, &[(u32, u64)]) -> ();
-    wait(u32, &[(u32, u64)], bool) -> ();
-    queue(u32, &[(u32, u64)], bool) -> ();
+    signal(u32, &[(u32, u64)], bool) -> ();
+    times(u32, &[(u32, u64)]) -> Vec<u64>;
+    wait(u32, &[(u32, u64)], bool, Vec<u64>) -> ();
+    queue(u32, &[(u32, u64)], Option<objects::How>) -> ();
     lock(u32, u32) -> u64;
     unlock(u32, u32) -> ();
 }

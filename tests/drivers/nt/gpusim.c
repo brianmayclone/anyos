@@ -14,12 +14,15 @@ typedef unsigned long long u64;
 #define API __attribute__((ms_abi))
 #endif
 #define AT(t, p, o) (*(t *)((u8 *)(p) + (o)))
-enum { PAGE = 4096, MOST = 4 << 20, WINDOW = 96, CACHE = 4096 };
+enum { PAGE = 4096, MOST = 4 << 20, WINDOW = 256, CACHE = 4096 };
 enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a };
 
 #ifdef _WIN32
 // Last letter of the name of its service: what goes wrong with the first picture.
-// h = the card hangs for ever, c = the driver crashes, w = nothing is drawn
+// h = the card hangs for ever, r = its reset never ends either, c = the driver
+// crashes, w = nothing is drawn, s = it never stops its card,
+// l = it crashes while another thread of it is in a loop for ever,
+// f = the card does not start, z = nothing. These two leave a lock in their data behind.
 static u8 fault;
 static u8 *vram;
 static u64 direct;                         // from an address of the computer's memory to where it is seen
@@ -37,17 +40,31 @@ static u8 *seen;                           // addresses in which the processor s
 // window with pages of 64 KiB, the end is kept for protected video, the aperture is
 // the first segment, and an entry above the pages names two tables.
 int gpusim_large;
+int gpusim_no_zeros;                                 // the card has no pages of zeros
+// 1: the page tables lie in memory of the computer, as with cards that have no memory
+// of their own. The driver names the aperture for them, and the processor writes them.
+int gpusim_shared;
 enum { STEP = 65536, KEPT = 1 << 20 };
 static u8 mapped[MOST / STEP];
 #define VRAM (gpusim_large ? MOST : 2 << 20)
 #define CARD (gpusim_large ? 2 : 1)
 #define APERTURE (gpusim_large ? 1 : 2)
 #define OWN(system) (gpusim_large && (system) ? 1ull << 30 : 7ull << 33)
-#define SHOWN (gpusim_large ? WINDOW : 24)
+#ifdef _WIN32
+#define SHOWN WINDOW                       // for the picture of its output, and for the one that is read back
+#else
+#define SHOWN (gpusim_large ? 96 : gpusim_shared ? 24 + SAVED : 24)
+#endif
 #define SWAP(s) (gpusim_large ? (s) >> 1 & 1 | (s) << 1 & 2 : (s))    // the test always calls the card 1
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
-static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved, kept; u32 shown; } contexts[16];
+#ifdef _WIN32
+enum { CONTEXTS = 16 };
+#else
+enum { CONTEXTS = 300 };                  // more than one program may have
+#endif
+int gpusim_bare;                          // contexts have no state of their own in memory
+static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved, kept; u32 shown; } contexts[CONTEXTS];
 static struct context *creating;
 enum { PRIVATE = 24, PRESENT = 0x5c5c5c5c };                    // bytes that go with each work of a program
 enum { SAVED = 3 };                       // pages for the state of a context
@@ -70,14 +87,18 @@ typedef API u64 (*ask3_t)(void *, void *);
 static u8 *look(u64 root, u64 address, int write) {
 	u64 page = address >> 12, entry;
 	u32 slot = (page ^ page >> 6 ^ root >> 6) % CACHE;
-	if (address >> 39) return 0;
+	if (address >> 39 || root == ~0ull) return 0;
 	if (cache[slot].entry && cache[slot].root == root && cache[slot].page == page) entry = cache[slot].entry;
 	else {
 		u64 table = root;
 		for (int level = 2; ; level--) {
-			if (table + PAGE > VRAM) return 0;
-			entry = AT(u64, vram, table + (page >> 9 * level & 511) * 8);
+			if (!gpusim_shared && table + PAGE > VRAM) return 0;
+			entry = AT(u64, gpusim_shared ? (u8 *)direct : vram, table + (page >> 9 * level & 511) * 8);
+			// Reads give zero, and writes are lost.
+			static u8 zeros[PAGE], lost[PAGE];
+			if (!level && (entry & 3) == 2) return write ? lost : zeros;
 			if (!(entry & 1)) return 0;
+			if (level && gpusim_shared && !(entry & 8)) return 0;
 			if (!level) break;
 			table = entry & ~4095ull;
 		}
@@ -158,13 +179,13 @@ static void work(struct context *c, struct line *l, u32 count, u32 number) {
 		if (state && c->system && !c->works) continue;
 		if (!state || state[0] != STATE(c) || state[511] != STATE(c)) { report(4, number, 0); return; }
 	}
-	if (!c->system && (!told[c->slot] || vram + told[c->slot] - 1 != look(c->root, c->state, 1))) { report(4, number, 0); return; }
+	if (!c->system && (!told[c->slot] || !gpusim_shared && vram + told[c->slot] - 1 != look(c->root, c->state, 1))) { report(4, number, 0); return; }
 	// The card keeps the address of the system for the state, too.
-	for (int i = 0; c->kept && i < 16; i++)
+	for (int i = 0; c->kept && i < CONTEXTS; i++)
 		if (contexts[i].used && contexts[i].system && contexts[i].root != ~0ull)
 			if (look(contexts[i].root, c->kept, 1) != look(c->root, c->state, 1)) { report(4, number, 0); return; }
 	// Its program has it there as well if the driver asked for that, and no other one has.
-	for (int i = 0; c->kept && i < 16; i++)
+	for (int i = 0; c->kept && i < CONTEXTS; i++)
 		if (contexts[i].used && !contexts[i].system && contexts[i].root != ~0ull) {
 			int own = contexts[i].root == c->root;
 			if ((look(contexts[i].root, c->kept, 1) == look(c->root, c->state, 1)) != (own && c->shown)) { report(4, number, 0); return; }
@@ -180,17 +201,103 @@ static void work(struct context *c, struct line *l, u32 count, u32 number) {
 }
 
 // ---- driver ------------------------------------------------------------------
+#ifdef _WIN32
+__declspec(dllimport) void *IoAllocateWorkItem(void *device);
+__declspec(dllimport) void IoQueueWorkItem(void *item, void *routine, u32 queue, void *context);
+__declspec(dllimport) void IoFreeWorkItem(void *item);
+__declspec(dllimport) u64 KeQueryPerformanceCounter(u64 *rate);
+static void *board;
+static volatile u32 worked;
+static API void work_item(void *device, void *context) { worked = 1; }
+// A work item runs beside the thread that handed it over, also if that one only
+// looks at memory and calls nothing. It has 100 ms.
+static u32 beside(void) {
+	u64 rate, begin = KeQueryPerformanceCounter(&rate), from = __builtin_ia32_rdtsc();
+	while (KeQueryPerformanceCounter(0) - begin < rate / 100);
+	u64 most = (__builtin_ia32_rdtsc() - from) * 10;
+	void *item = IoAllocateWorkItem(board);
+	if (!item) return NO_MEMORY;
+	worked = 0;
+	IoQueueWorkItem(item, work_item, 1, 0);
+	for (from = __builtin_ia32_rdtsc(); !worked && __builtin_ia32_rdtsc() - from < most;) __asm__ volatile("pause");
+	if (!worked) return 0xc00000b5;                    // STATUS_IO_TIMEOUT
+	IoFreeWorkItem(item);
+	return OK;
+}
+#include "gpusim_output.h"
+#else
+#define seen_there(opened, address) 1
+#define output_table(f)
+#endif
+#ifdef _WIN32
+// Pages for the card: one mark goes back twice, one after its pages, and one stays. AMD's
+// driver ends its start if the system does not take such a list.
+static u32 named(void) {
+	u64 pages[7] = {0, ~0ull, 0, 4096}, a[2], b[2], list[1];
+	typedef API void (*back_t)(void *, void *);
+	AT(u32, pages, 36) = 0;
+	AT(u32, pages, 32) = 1;
+	if (CB(ask2_t, 46)(SELF, pages)) return 1;
+	a[0] = b[0] = list[0] = pages[5];
+	a[1] = b[1] = 0;
+	if (CB(ask2_t, 52)(SELF, a) || CB(ask2_t, 52)(SELF, b) || !a[1] || !b[1] || a[1] == b[1]) return 2;
+	CB(back_t, 53)(SELF, a + 1);
+	CB(back_t, 53)(SELF, a + 1);
+	CB(ask2_t, 47)(SELF, list);
+	CB(back_t, 53)(SELF, b + 1);
+	a[0] = 0;
+	if (!CB(ask2_t, 52)(SELF, a)) return 3;
+	a[0] = pages[5];
+	return CB(ask2_t, 52)(SELF, a) ? 4 : 0;
+}
+#endif
+#ifdef _WIN32
+__declspec(dllimport) void MmFreeContiguousMemory(void *address);
+static API void unload(void) { MmFreeContiguousMemory(vram); vram = 0; }
+#endif
+#ifdef _WIN32
+#include "gpusim_firmware.h"
+#endif
 static API u32 start(void *device, void *info, void *kernel, u32 *sources, u32 *children) {
+#ifdef _WIN32
+	u32 firm;
+#endif
 	static u8 copy[16 + 70 * 8];
 	for (int i = 0; i < sizeof copy; i++) copy[i] = AT(u8, kernel, i);
 	interface = copy;
+#ifdef _WIN32
+	if (fault == 'f') return 0xc0000001;
+#endif
 	*sources = *children = 0;
+#ifdef _WIN32
+	if (fault == 'm' && named()) return INVALID;
+	if (fault == 'b' && (firm = firmware())) return 0xe0000000 | firm;
+	*sources = 1;
+	*children = fault == 'a' ? 2 : 1;
+	return beside();
+#else
+	return OK;
+#endif
+}
+static API u32 add(void *object, void **device) {
+#ifdef _WIN32
+	board = object;
+#endif
+	*device = &hung;
 	return OK;
 }
-static API u32 add(void *object, void **device) { *device = &hung; return OK; }
 static API u32 fine(void *device) { return OK; }
 static API u8 interrupt(void *device, u32 message) { return 0; }
-static API void dpc(void *device) { AT(done_t, interface, 16 + 15 * 8)(AT(void *, interface, 8)); }
+#ifdef _WIN32
+__declspec(dllimport) void *ExAllocateTimer(void *routine, void *context, u32 attributes);
+__declspec(dllimport) u8 ExSetTimer(void *timer, long long due, long long period, void *parameters);
+static void endless(void *timer, void *context) { for (;;) __asm__ volatile("pause"); }
+#endif
+static int spins;                                    // the deferred routine never ends
+static API void dpc(void *device) {
+	while (spins) __asm__ volatile("pause");
+	AT(done_t, interface, 16 + 15 * 8)(AT(void *, interface, 8));
+}
 static API u32 query(void *device, void *q) {
 	u8 *in = AT(u8 *, q, 8), *out = AT(u8 *, q, 24);
 	u32 room = AT(u32, q, 32);
@@ -222,15 +329,15 @@ static API u32 query(void *device, void *q) {
 	}
 	case 13:
 		if (room < 24) return INVALID;
-		AT(u32, out, 0) = gpusim_large ? 0xdd : 1 | 4; // read only, zero, and for the large one coherent and two tables
-		AT(u32, out, 4) = 2;                           // tables by physical address
+		AT(u32, out, 0) = (gpusim_large ? 0xdd : gpusim_shared ? 0x15 : 1 | 4) & (gpusim_no_zeros ? ~4 : ~0); // read only, zero, and for the large one coherent and two tables
+		AT(u32, out, 4) = gpusim_shared ? 0 : 2;                           // tables by physical address
 		AT(u32, out, 8) = 39;
 		AT(u32, out, 16) = 3;
 		return OK;
 	case 14:
 		if (room < 20 || AT(u16, in, 0) > 2) return INVALID;
 		AT(u32, out, 0) = 9;
-		AT(u32, out, 4) = AT(u32, out, 8) = CARD;
+		AT(u32, out, 4) = AT(u32, out, 8) = gpusim_shared ? APERTURE : CARD;
 		AT(u32, out, 12) = AT(u32, out, 16) = PAGE;
 		return OK;
 	case 15:
@@ -287,13 +394,13 @@ static API u32 close_allocation(void *device, void *c) {
 #define EMPTY(p, at, bytes) (!AT(u32, p, bytes) && AT(u64, p, at))
 static API u32 create_context(void *device, void *c) {
 	if (EMPTY(c, 24, 32)) return INVALID;
-	for (int i = 0; i < 16; i++) if (!contexts[i].used) {
+	for (int i = 0; i < CONTEXTS; i++) if (!contexts[i].used) {
 		contexts[i].used = 1;
 		contexts[i].root = ~0ull;
 		contexts[i].system = AT(u32, c, 16) & 1;
 		contexts[i].node = AT(u32, c, 8);
 		contexts[i].works = 0;
-		if (!contexts[i].system || gpusim_large) {
+		if (!gpusim_bare && (!contexts[i].system || gpusim_large)) {
 			u8 wish[96], map[64], update[24];
 			for (int j = 0; j < 96; j++) ((volatile u8 *)wish)[j] = 0;
 			for (int j = 0; j < 64; j++) ((volatile u8 *)map)[j] = 0;
@@ -310,6 +417,9 @@ static API u32 create_context(void *device, void *c) {
 			AT(u32, wish, 48) = PAGE;
 			AT(u32, wish, 52) = SWAP(1);
 			if (!contexts[i].system) AT(u32, wish, 68) = 3 << 15;  // the card uses its place, so it has to be told
+			// The driver fills it itself, through an address that the system has to give.
+			int self = gpusim_shared && !contexts[i].system && !(i & 1);
+			if (self) { AT(u32, wish, 52) = APERTURE; AT(u32, wish, 68) |= 1 << 0 | 1 << 3; }
 			told[slot] = 0;
 			creating = contexts + i;
 			contexts[i].shown = !contexts[i].system && i % 3;
@@ -328,7 +438,7 @@ static API u32 create_context(void *device, void *c) {
 			AT(void *, update, 8) = &pattern;
 			AT(u32, update, 16) = 8;
 			contexts[i].kept = 0;
-			status = contexts[i].state ? CB(ask2_t, 32)(SELF, update) : INVALID;
+			status = !contexts[i].state ? INVALID : self ? OK : CB(ask2_t, 32)(SELF, update);
 			creating = 0;
 			if (status) {
 				CB(ask3_t, 22)(SELF, (void *)contexts[i].saved);
@@ -353,7 +463,7 @@ static API u32 destroy_context(struct context *c) {
 }
 static API void set_root(void *adapter, void *s) {
 	struct context *c = AT(struct context *, s, 0);
-	c->root = AT(u32, s, 8) == CARD ? AT(u64, s, 16) : ~0ull;
+	c->root = AT(u32, s, 8) == (gpusim_shared ? 0 : CARD) ? AT(u64, s, 16) : ~0ull;
 }
 // Private data of a program: bytes, segments
 u64 gpusim_resources;                      // those that are not destroyed yet
@@ -403,6 +513,7 @@ static API u32 present(struct context *c, void *p) {
 	u32 room = AT(u32, p, 8) / sizeof *l, *done = &AT(u32, p, 52);
 	u8 *list = AT(u8 *, p, 32);
 	if (AT(u32, p, 24) != PRIVATE || AT(u32, p, 108) != 1 || AT(u64, list, 0) || !AT(u16, list, 56) || !AT(u16, list, 88)) return INVALID;
+	if (!seen_there(AT(u64, list, 64), AT(u64, list, 80))) return INVALID;
 	u32 notes = AT(u32, p, 48);
 	if (notes < 16) return INVALID;
 	for (u32 i = 0; i < notes * 24; i++) AT(u8 *, p, 40)[i] = 0xee;  // as many as it may write
@@ -428,7 +539,8 @@ static API u32 destroy_allocation(void *adapter, void *d) {
 }
 static u64 own(u64 flags, u64 page) {
 	u32 segment = flags >> 5 & 31;
-	if (!(flags & 1) || flags & (gpusim_large ? 16 : 4 | 16)) return 0;  // bits that this card does not have
+	if ((flags & 3) == 2) return 2;        // a page of zeros
+	if (!(flags & 1) || flags & (gpusim_large || gpusim_shared ? 16 : 4 | 16)) return 0;  // bits that this card does not have
 	if (segment == APERTURE) return 0;     // pages of the computer are named directly
 	if (gpusim_large && segment == CARD && page >= VRAM - KEPT >> 12) return 0;
 	return 1 | (flags & 8 ? 4 : 0) | (segment == 0 ? 8 : 0) | page << 12;
@@ -448,7 +560,7 @@ static API u32 build(void *adapter, u8 *p) {
 		for (u32 i = 0; i < (repeat ? 1 : AT(u32, w, 44)); i++) if (second[2 * i] & 1) return INVALID;
 	}
 	if (gpusim_large && (kind == 5 || kind == 6)) return INVALID;  // nothing here is used without page tables
-	if (kind == 11 && !AT(void *, p, 0)) {                 // at once, by the processor
+	if (kind == 11 && (gpusim_shared || !AT(void *, p, 0))) {                 // at once, by the processor
 		if (AT(u32, w, 80)) return INVALID;
 		// The large one says nothing about it, and writes nothing.
 		if (gpusim_large && !AT(void *, p, 296)) return OK;
@@ -465,6 +577,16 @@ static API u32 build(void *adapter, u8 *p) {
 		if (slot >= 256 || !allocations[slot].used || !told[slot] == !(AT(u32, w, 24) & 1)) return INVALID;
 		told[slot] = AT(u32, w, 24) & 1 ? AT(u64, w, 16) + 1 : 0;
 		return OK;
+	}
+	if (kind == 10 && gpusim_shared) {
+		u8 *to = AT(u8 *, w, 24);
+		for (int i = 0; i < 16; i++)
+			if (to && contexts[i].used && (void *)(allocations + contexts[i].slot) == AT(void *, w, 0) && !contexts[i].system) {
+				for (int j = 0; j < SAVED * PAGE / 8; j++) ((u64 *)to)[j] = STATE(contexts + i);
+				contexts[i].kept = AT(u64, w, 32);
+				return OK;
+			}
+		return INVALID;
 	}
 	if (kind == 11) count = repeat ? 1 : AT(u32, w, 44);
 	else if (kind == 8 || kind == 9 || kind == 10 || kind == 12 || kind == 13) count = 1;
@@ -526,12 +648,42 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	struct line *l = (struct line *)look(c->root, at, 0);
 	if (!l || (at & 4095) + AT(u32, s, 16) > PAGE) { report(9, number, at); return OK; }
 	l = (struct line *)((u8 *)l + (at & 4095));
+	static struct line none = { FILL };              // only as if the card did it
+	if (AT(u32, s, 52) >> 3 & 1) l = &none;
 	if (l->kind == PART && (AT(u64, AT(u8 *, s, 24), 0) != PRESENT || AT(u32, s, 36))) { report(4, number, 0); return OK; }
 #ifdef _WIN32
 	// The first picture of a program, so the proof of the card
-	if (l->kind == PART && fault == 'h') { hung = 3; stuck = c->node; return OK; }
-	if (l->kind == PART && fault == 'c') *(volatile u32 *)8 = 1;
-	if (l->kind == PART && fault == 'w') { finished[c->node & 31] = number; report(1, number, 0); return OK; }
+	if (l->kind == PART && (fault == 'h' || fault == 'r')) { hung = 3; stuck = c->node; return OK; }
+	if (l->kind == PART && (fault == 'c' || fault == 'l')) *(volatile u32 *)8 = 1;
+	// Long after the proof, so that the start is over. Programs send other kinds than that.
+	static int works;
+	u8 later = ++works == 200;
+	if (later && fault == 'i') spins = 1;
+	if (later && fault == 'j') *(volatile u32 *)8 = 1;
+	// With the first picture, so while the driver still starts
+	if (l->kind == PART && fault == 'n') {
+		spins = 1;
+		AT(queue_t, interface, 16 + 4 * 8)(AT(void *, interface, 8));
+		return OK;
+	}
+	if (l->kind == PART && fault == 'x') {
+		void *timer = ExAllocateTimer(endless, 0, 0);
+		if (timer) ExSetTimer(timer, -10000, 0, 0);
+		return OK;
+	}
+	// Once busy for three to six seconds, which is still in time. Each of these waits may
+	// take twice as long, because others get their turn.
+	if (later && fault == 'd') {
+		__declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
+		for (int i = 0; i < 30000; i++) KeStallExecutionProcessor(100);
+	}
+	// The test after the start takes three seconds or more.
+	static int tested;
+	if (l->kind == PART && fault == 'p' && !tested++) {
+		__declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
+		for (int i = 0; i < 30000; i++) KeStallExecutionProcessor(100);
+	}
+	if (l->kind == PART && (fault == 'w' || fault == 'q')) { finished[c->node & 31] = number; report(1, number, 0); return OK; }
 #endif
 	work(c, l, AT(u32, s, 16) / sizeof *l, number);
 	return OK;
@@ -578,10 +730,26 @@ static API u32 hide(void *adapter, void *u) {
 }
 static void hide_all(void) { for (u32 i = 0; i < sizeof mapped; i++) see(i, -1); }
 #endif
+static API u32 stop(void *device) {
+#ifdef _WIN32
+	__declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
+	while (fault == 's') __asm__ volatile("pause");
+	// The test has failed, and the card takes three seconds or more to stop.
+	for (int i = 0; fault == 'q' && i < 30000; i++) KeStallExecutionProcessor(100);
+#endif
+	// The system takes back everything that it has made before it stops the card.
+	for (int i = 0; i < 16; i++) if (devices[i].used) return INVALID;
+	for (int i = 0; i < CONTEXTS; i++) if (contexts[i].used) return INVALID;
+	return OK;
+}
 static API u32 reset(void *adapter) {
+#ifdef _WIN32
+	// The start of the model resets it too, and that works.
+	while (fault == 'r' && hung) __asm__ volatile("pause");
+#endif
 	if (hung == 3) return INVALID;
 	hide_all();
-	for (int i = 0; i < 16; i++) contexts[i].works = 0;
+	for (int i = 0; i < CONTEXTS; i++) contexts[i].works = 0;
 	for (int i = 0; i < VRAM / 8; i++) ((u64 *)vram)[i] = 0xa5a5a5a5a5a5a5a5;
 	for (int i = 0; i < WINDOW; i++) window[i] = 0;
 	for (int i = 0; i < CACHE; i++) cache[i].entry = 0;
@@ -589,13 +757,61 @@ static API u32 reset(void *adapter) {
 	return OK;
 }
 
+#ifdef _WIN32
+__declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
+__declspec(dllimport) void ProbeForRead(void *at, u64 bytes, u32 align);
+__declspec(dllimport) void ProbeForWrite(void *at, u64 bytes, u32 align);
+// Private data that names memory of the program, see tests/compat/windows_display_pointer.c
+static u32 visit(u8 *data) {
+	u64 bytes = AT(u64, data, 16);
+	volatile u8 *at = AT(u8 *, data, 8);
+	u32 what = AT(u32, data, 4) & 255;
+	if (bytes > 16) return INVALID;
+	if (what == 4) *(volatile u32 *)0 = 1;
+	if (what == 2) ProbeForWrite((void *)at, bytes, 1); else ProbeForRead((void *)at, bytes, 1);
+	// Four seconds, in which the program changes its mind. By the clock: a fixed number of
+	// pauses took up to ten on a busy computer, and then the watch ends the driver.
+	u64 second, begun = KeQueryPerformanceCounter(&second);
+	while (what == 3 && KeQueryPerformanceCounter(0) - begun < 4 * second) KeStallExecutionProcessor(50);
+	for (u64 i = 0; i < bytes; i++) if (what == 2) at[i] = data[24 + i]; else data[24 + i] = at[i];
+	return OK;
+}
+// The same by a driver that expects wrong addresses
+static u32 guarded(u8 *data) {
+	__try { return visit(data); } __except (1) { return __exception_code(); }
+}
+#endif
+#ifdef _WIN32
+__declspec(dllimport) u32 KeDelayExecutionThread(u8 mode, u8 alertable, long long *time);
+// The same, and the program may have ended before the driver reads, see
+// tests/compat/windows_display_visit.c
+static u32 late(u8 *data) {
+	static u64 last;
+	u32 bytes = AT(u32, data, 16);
+	volatile u8 *at = AT(u8 *, data, 8);
+	if (AT(u32, data, 4) == 1) {
+		long long time = -10000ll * AT(u32, data, 20);
+		ProbeForRead((void *)at, bytes, 1);
+		if (time) KeDelayExecutionThread(0, 0, &time);
+		u64 sum = 0;
+		for (u32 i = 0; i < bytes; i++) sum += at[i];
+		last = sum;
+	}
+	AT(u64, data, 24) = last;
+	return OK;
+}
+#endif
 // Only with names of ours. The program gets each byte back changed.
 static API u32 escape(void *adapter, void *e) {
 	u64 device = AT(u64, e, 0), context = AT(u64, e, 32);
 	u8 *data = AT(u8 *, e, 16);
 	if (device && (device < (u64)devices || device >= (u64)(devices + 16) || !AT(u64, device, 0))) return INVALID;
-	if (context && (context < (u64)contexts || context >= (u64)(contexts + 16))) return INVALID;
+	if (context && (context < (u64)contexts || context >= (u64)(contexts + CONTEXTS))) return INVALID;
 	if (device && !AT(u64, e, 40)) return INVALID;
+#ifdef _WIN32
+	if (AT(u32, e, 24) == 40 && AT(u32, data, 0) == 0x5649454a) return AT(u32, data, 4) >> 8 ? guarded(data) : visit(data);
+	if (AT(u32, e, 24) == 32 && AT(u32, data, 0) == 0x31525450) return late(data);
+#endif
 	for (u32 i = 0; i < AT(u32, e, 24); i++) data[i] ^= device ? context ? 0xff : 0x0f : 0xf0;
 	return OK;
 }
@@ -608,27 +824,36 @@ void gpusim_table(u64 *f) {
 		vram = mmap(0, MOST, 3, 1, file, 0);
 		seen = mmap(0, MOST, 0, 0x22, -1, 0);
 	}
-	for (int i = 0; i < 16; i++) contexts[i].used = devices[i].used = 0;
+	for (int i = 0; i < CONTEXTS; i++) contexts[i].used = 0;
+	for (int i = 0; i < 16; i++) devices[i].used = 0;
 	for (int i = 0; i < 256; i++) allocations[i].used = 0;
 	hung = 0;
 #endif
 	reset(0);
 	f[92] = (u64)show; f[93] = (u64)hide;
-	f[0] = (u64)add; f[1] = (u64)start; f[2] = f[3] = (u64)fine; f[7] = f[13] = (u64)fine; f[5] = (u64)interrupt; f[6] = (u64)dpc;
+	f[0] = (u64)add; f[1] = (u64)start; f[2] = (u64)stop; f[3] = (u64)fine; f[7] = f[13] = (u64)fine; f[5] = (u64)interrupt; f[6] = (u64)dpc;
 	f[16] = (u64)query; f[17] = (u64)create_device; f[18] = (u64)create_allocation; f[19] = (u64)destroy_allocation;
 	f[26] = (u64)preempt; f[27] = (u64)build; f[31] = (u64)reset; f[32] = (u64)fine; f[33] = (u64)escape;
 	f[49] = (u64)destroy_device; f[50] = (u64)open_allocation; f[51] = (u64)close_allocation; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
 	f[21] = (u64)standard; f[53] = (u64)present;
+#ifdef _WIN32
+	f[13] = (u64)unload;
+#endif
 	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)nothing;
+	output_table(f);                                   // in place of what does nothing
 }
 
 #ifdef _WIN32
 // ---- as a driver of its own ----------------------------------------------------
 __declspec(dllimport) u32 IoGetDeviceObjectPointer(void *name, u32 access, void **file, void **device);
-__declspec(dllimport) void *IoBuildDeviceIoControlRequest(u32 code, void *device, void *in, u32 in_bytes, void *out, u32 out_bytes, u8 internal, void *event, void *block);
-__declspec(dllimport) u32 IofCallDriver(void *device, void *irp);
 __declspec(dllimport) void *MmAllocateContiguousMemory(u64 bytes, u64 highest);
 __declspec(dllimport) u64 MmGetPhysicalAddress(void *address);
+
+__declspec(dllimport) u32 PsCreateSystemThread(void **handle, u32 access, void *about, void *process, void *client, void *routine, void *context);
+__declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
+__declspec(dllimport) u8 ExAcquireResourceExclusiveLite(void *lock, u8 wait);
+// Without a call, so only the timer gets the others in and this thread out.
+static void loop(void *context) { for (;;) __asm__ volatile("pause"); }
 
 void *memset(void *to, int value, u64 bytes) { for (u64 i = 0; i < bytes; i++) ((volatile u8 *)to)[i] = value; return to; }
 void *memcpy(void *to, const void *from, u64 bytes) { for (u64 i = 0; i < bytes; i++) ((volatile u8 *)to)[i] = ((u8 *)from)[i]; return to; }
@@ -641,6 +866,14 @@ u32 DriverEntry(void *driver, void *path) {
 	u64 block[2] = {0};
 	u32 (*enter)(void *, void *, void *) = 0;
 	fault = (u8)AT(u16 *, path, 8)[AT(u16, path, 0) / 2 - 1];
+	// Data comes from the file at each start, also if the image lies where it did before.
+	static volatile u32 untouched = 0x66726573;
+	if (untouched != 0x66726573) return 0xc0000001;
+	untouched = 0;
+	static u64 lock[13];
+	if ((fault == 'f' || fault == 'z') && !ExAcquireResourceExclusiveLite(lock, 1)) return INVALID;
+	void *thread;
+	if (fault == 'l' && PsCreateSystemThread(&thread, 0, 0, 0, 0, loop, 0)) return NO_MEMORY;
 	vram = MmAllocateContiguousMemory(VRAM, ~0ull);
 	if (!vram) return NO_MEMORY;
 	direct = (u64)vram - MmGetPhysicalAddress(vram);

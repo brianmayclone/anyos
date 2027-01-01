@@ -19,7 +19,7 @@ mod sync {
 mod present;
 #[path = "../../../drivers/nt/wddm/vidpn.rs"]
 mod vidpn;
-use present::{Driver, Picture, Screen};
+use present::{ddi::ADDRESS, Driver, Picture, Plan, Primary, Screen};
 use vidpn::{choose, query, VidPn};
 
 const NO_MORE: u32 = 0x401e_034c;
@@ -174,11 +174,15 @@ struct Card {
     state: std::cell::RefCell<(bool, (u32, u32), Vec<u32>)>,
     /// Function that fails
     broken: Option<usize>,
+    calls: std::cell::RefCell<Vec<usize>>,
+    /// Memory of the card that the output reads
+    primary: Option<Primary>,
 }
 impl Driver for Card {
     unsafe fn call(&self, function: usize, a: *mut u64) -> Option<u32> {
         let mut state = self.state.borrow_mut();
         let at = a as u64;
+        self.calls.borrow_mut().push(function);
         if self.broken == Some(function) {
             return Some(0xc000_0001);
         }
@@ -190,6 +194,7 @@ impl Driver for Card {
             }
             25 => state.0 = a.cast::<u8>().add(4).read() != 0,
             26 => {
+                assert_eq!(a.add(2).read(), self.primary.map_or(0, |p| p.allocation));
                 state.1 = commit(a.read(), read(at, 8));
                 state.2 = vec![0; (state.1.0 * state.1.1) as usize];
             }
@@ -206,10 +211,36 @@ impl Driver for Card {
                     }
                 }
             }
+            ADDRESS => {
+                let p = self.primary.unwrap();
+                assert!(!state.0, "the output is dark until it has its picture");
+                assert_eq!((read(at, 0), read(at, 4), a.add(1).read(), a.add(2).read()), (0, p.segment, p.address, p.allocation));
+                // No contexts, a change of the mode, the usual time
+                assert_eq!((read(at, 24), read(at, 552), read(at, 556)), (0, 1, 0));
+            }
             _ => return None,
         }
         Some(0)
     }
+}
+
+#[test]
+fn memory_of_the_card_becomes_the_picture() {
+    let primary = Primary { allocation: 0x1234_5678_9000, segment: 2, address: 0x3_0000_0000 };
+    let card = Card { primary: Some(primary), ..Default::default() };
+    let plan = Plan::new(&card, 0, 0, (8, 5)).unwrap();
+    assert_eq!((plan.width, plan.height, plan.refresh), (8, 4, (60, 1)));
+    assert!(card.calls.borrow().iter().all(|f| [22, 24].contains(f)), "a plan changes nothing");
+    card.calls.borrow_mut().clear();
+    let screen = plan.start(&card, Some(primary)).unwrap();
+    assert_eq!(*card.calls.borrow(), [25, 26, ADDRESS, 25]);
+    assert!(card.state.borrow().0);
+    assert!(screen.check(&Picture { points: &[0; 32], width: 8, height: 4 }, &[[0, 0, 8, 4]]).is_ok());
+
+    let card = Card { primary: Some(primary), broken: Some(ADDRESS), ..Default::default() };
+    let why = Plan::new(&card, 0, 0, (8, 4)).unwrap().start(&card, Some(primary)).err().unwrap();
+    assert!(why.starts_with("choosing"), "{why}");
+    assert!(!card.state.borrow().0, "it stays dark");
 }
 
 #[test]

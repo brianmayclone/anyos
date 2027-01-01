@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT
+// The shaders for Direct3D. Windows programs often compile them at run time, so does this one.
+static const char HLSL[] =
+    "cbuffer K : register(b0) { column_major float4x4 clip; uint rounds; uint seed; uint2 unused; };\n"
+    "struct V { float4 at : SV_Position; float3 place : PLACE; nointerpolation uint what : WHAT; };\n"
+    "static const float2 QUAD[6] = { float2(0,0), float2(1,0), float2(1,1), float2(0,0), float2(1,1), float2(0,1) };\n"
+    "V corner(uint id : SV_VertexID, uint cube : SV_InstanceID) {\n"
+    "    uint face = id / 6, axis = face / 2, side = face & 1;\n"
+    "    float2 q = QUAD[id % 6];\n"
+    "    float3 p = axis == 0 ? float3(side, q.x, q.y) : axis == 1 ? float3(q.y, side, q.x) : float3(q.x, q.y, side);\n"
+    "    float3 middle = (float3(cube % 3, cube / 3 % 3, cube / 9) - 1.0) * 1.6;\n"
+    "    V v; v.place = p; v.what = cube * 16 + axis * 4 + side * 2;\n"
+    "    v.at = mul(clip, float4(middle + p - 0.5, 1.0)); return v;\n"
+    "}\n"
+    "float4 cube(V v) : SV_Target {\n"
+    "    uint n = v.what / 16, axis = v.what / 4 % 4;\n"
+    "    float2 q = axis == 0 ? v.place.yz : axis == 1 ? v.place.zx : v.place.xy;\n"
+    "    int2 field = int2(floor(q * 4.0));\n"
+    "    float light = ((v.what & 2) != 0 ? 1.0 : 0.55) * (1.0 - 0.2 * axis) * (((field.x + field.y) & 1) != 0 ? 0.5 : 1.0);\n"
+    "    return float4((0.4 + 0.3 * float3(n % 3, n / 3 % 3, n / 9)) * light, 1.0);\n"
+    "}\n"
+    "float4 whole(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3.0 : -1.0, id == 2 ? -3.0 : 1.0, 0.0, 1.0); }\n"
+    "uint work(float4 at : SV_Position) : SV_Target {\n"
+    "    uint h = uint(at.y) * 1024 + uint(at.x) + seed;\n"
+    "    for (uint i = 0; i < rounds; i++) { h = h * 1664525 + 1013904223; h ^= h >> 13; }\n"
+    "    return h;\n"
+    "}\n";

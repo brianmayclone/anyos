@@ -13,9 +13,22 @@ mod engine;
 #[path = "../../../drivers/nt/wddm/memory/mod.rs"]
 #[allow(dead_code)]
 mod memory;
+#[path = "../../../drivers/nt/wddm/change.rs"]
+mod change;
+// The engine only takes the kinds of objects from there.
+mod objects {
+    #[derive(Clone, Copy)]
+    pub enum Object {
+        Mutex { owned: bool },
+        Semaphore { most: u32, free: u32 },
+        Fence { value: u64 },
+    }
+}
 #[path = "../../../drivers/nt/wddm/schedule/mod.rs"]
 #[allow(dead_code)]
 mod schedule;
+#[path = "../../../drivers/nt/wddm/sounds.rs"]
+mod sounds;
 #[path = "../../../drivers/nt/wddm/setup.rs"]
 mod setup;
 #[path = "../../../drivers/nt/wddm/work.rs"]
@@ -23,14 +36,14 @@ mod setup;
 mod work;
 
 use abi_full::{Place as Function, Table};
-use engine::{UNTOUCHED, Mode, Rect, Engine, Error, Foreign, Ground, Keeper, Outcome, Pages, Protect, Seen, Wish};
+use engine::{UNTOUCHED, Mode, Order, Rect, Engine, Error, Foreign, Ground, Keeper, Outcome, Pages, Protect, Seen, Sound, Trouble, Wish};
 use memory::{abi::*, PAGE};
 use schedule::{abi::Notice, Item};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::Rc,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{atomic::{AtomicUsize, Ordering}, Arc},
 };
 
 extern "C" {
@@ -38,6 +51,9 @@ extern "C" {
     static mut gpusim_resources: u64;
     static mut gpusim_lazy: i32;
     static mut gpusim_large: i32;
+    static mut gpusim_bare: i32;
+    static mut gpusim_no_zeros: i32;
+    static mut gpusim_shared: i32;
     static mut gpusim_windows: i32;
     static gpusim_vram: *mut u8;
 }
@@ -45,6 +61,10 @@ extern "C" {
 thread_local! {
     static NOTICES: RefCell<VecDeque<Notice>> = const { RefCell::new(VecDeque::new()) };
     static CLOCK: Cell<u64> = const { Cell::new(0) };
+    /// What threads that wait were told
+    static REACHED: RefCell<Vec<(u32, u64)>> = const { RefCell::new(Vec::new()) };
+    /// How many times the computer still has memory, and how often it was asked
+    static LEFT: Cell<u32> = const { Cell::new(u32::MAX) };
     static MAPPED: Cell<u32> = const { Cell::new(0) };
     static LENT: Cell<*mut ()> = const { Cell::new(std::ptr::null_mut()) };
 }
@@ -113,6 +133,7 @@ impl Ground for Computer {
         f(handle, argument)
     }
     fn pages(&self, bytes: u64) -> Option<Run> {
+        LEFT.set(LEFT.get().checked_sub(1)?);
         Some(Run((0..bytes.div_ceil(PAGE)).map(|_| Page([0; 4096])).collect()))
     }
     fn map(&self, physical: u64, _: u64) -> Option<u64> {
@@ -141,6 +162,9 @@ impl Ground for Computer {
     fn now(&self) -> u64 {
         CLOCK.get()
     }
+    fn reached(&self, fence: u32, value: u64) {
+        REACHED.with_borrow_mut(|all| all.push((fence, value)));
+    }
 }
 
 /// One line of the card, as in gpusim.c
@@ -159,6 +183,8 @@ const HANG: u32 = 7;
 /// Until it is stopped, and for ever even after a reset
 const SLOW: u32 = 8;
 const BROKEN: u32 = 9;
+/// Of a picture, which the driver does not take from a program
+const PART: u32 = 10;
 
 struct Program {
     id: u32,
@@ -267,10 +293,192 @@ impl Test {
 /// The driver has only one card, so all of this runs in one test.
 #[test]
 fn programs_draw_through_a_driver() {
-    for large in [0, 1] {
-        unsafe { gpusim_large = large };
+    contexts_for_one();
+    for (large, shared) in [(0, 0), (1, 0), (0, 1)] {
+        unsafe { (gpusim_large, gpusim_shared) = (large, shared) };
+        tables_for_all();
+        waiting_for_all();
+        together();
         everything();
     }
+    unsafe { gpusim_no_zeros = 1 };
+    no_zeros();
+    unsafe { gpusim_no_zeros = 0 };
+}
+
+/// The same work in several contexts, and what the program hears when some of it fails
+fn together() {
+    let mut test = Test::start();
+    let (a, b) = (test.programs[0].id, test.programs[1].id);
+    let (own, foreign) = (test.programs[0].context, test.programs[1].context);
+    let second = test.engine.add_context(a, 0, &[]).unwrap();
+    let (fence, at) = test.engine.add_seen_fence(a, 0).unwrap();
+    let value = test.engine.fence_page(a, fence).unwrap() as *const u64;
+    let (commands, address) = test.programs[0].commands;
+    let write = |test: &Test, c: u64| unsafe {
+        (test.seen(commands, 0) as *mut Line).write(Line { kind: FILL, count: 1, b: at, c, a: 0 })
+    };
+    let order = Order { address, bytes: size_of::<Line>() as u32, idle: false };
+    let all = |test: &mut Test| (0..8).flat_map(|_| test.engine.poll()).map(|e| e.1).collect::<Vec<_>>();
+    write(&test, 7);
+    test.engine.submit_all(a, &[own, second], order, &[]).unwrap();
+    assert_eq!((all(&mut test), unsafe { value.read_volatile() }), (vec![Outcome::Done; 2], 7));
+    // Wrong in one of them is wrong in all.
+    let bad = Err(Error::Memory(memory::Error::Invalid));
+    for wrong in [&[][..], &[own, own], &[own, foreign], &[own, 9999]] {
+        assert_eq!(test.engine.submit_all(a, wrong, order, &[]), bad, "{wrong:?}");
+    }
+    assert_eq!(test.engine.submit_all(a, &[own], Order { bytes: 0, ..order }, &[]), bad);
+    // One queue is full.
+    test.engine.push(a, second, Item::Wait { fence, value: 50 }).unwrap();
+    while test.engine.push(a, second, Item::Wait { fence, value: 1 }).is_ok() {}
+    assert_eq!(test.engine.submit_all(a, &[own, second], order, &[]), Err(Error::Schedule(schedule::Error::Full)));
+    assert_eq!(all(&mut test), []);
+    test.engine.signal(fence, 50).unwrap();
+    assert_eq!(all(&mut test), []);
+    // All waiting work of a program together has a limit, and others have their own.
+    let third = test.engine.add_context(a, 0, &[]).unwrap();
+    let (large, full) = (vec![0; 64 << 10], Err(Error::Schedule(schedule::Error::Full)));
+    for round in 0..2 {
+        let wait = Item::Wait { fence, value: 51 + round };
+        test.engine.push(a, own, wait).unwrap();
+        test.engine.push(a, third, wait).unwrap();
+        let more = test.engine.add_context(a, 0, &[]).unwrap();
+        test.engine.push(a, more, wait).unwrap();
+        // 255 of them fit into 16 MiB, so the last pair does not fit as a whole.
+        let pairs = (0..).take_while(|_| test.engine.submit_all(a, &[own, more], order, &large).is_ok()).count();
+        assert_eq!(pairs, 127, "{round}");
+        test.engine.submit_all(a, &[third], order, &large).unwrap();
+        assert_eq!(test.engine.submit_all(a, &[third], order, &large), full);
+        assert_eq!(test.engine.submit(a, third, address, order.bytes, large.clone()), full.map(|_| 0));
+        test.engine.push(b, foreign, wait).unwrap();
+        test.engine.submit_all(b, &[foreign], order, &large).unwrap();
+        // Work that never runs gives its room back, and so does work that has ended.
+        test.engine.remove_context(a, more);
+        (0..127).for_each(|_| test.engine.submit_all(a, &[own], order, &large).unwrap());
+        assert_eq!(test.engine.submit_all(a, &[own], order, &large), full);
+        test.engine.signal(fence, 51 + round).unwrap();
+        for _ in 0..600 {
+            test.engine.poll();
+        }
+    }
+    assert_eq!(test.engine.fence(fence), Some(52));
+    // It ends like other work, but nothing was written.
+    write(&test, 60);
+    test.engine.submit_all(a, &[own], Order { idle: true, ..order }, &[]).unwrap();
+    assert_eq!((all(&mut test), unsafe { value.read_volatile() }), (vec![Outcome::Done], 52));
+
+    // The first wrong address is kept, and only for its own program.
+    assert_eq!((test.engine.trouble(a), test.engine.trouble(b)), (None, None));
+    let wrong = |at| Line { kind: FILL, count: 1, b: at, ..Default::default() };
+    assert_eq!(test.draw(0, wrong(77 << 32)), Outcome::Fault(77 << 32));
+    assert_eq!(test.draw(0, wrong(78 << 32)), Outcome::Fault(78 << 32));
+    assert!(matches!(test.engine.trouble(a), Some(Trouble::Fault(f)) if f.address == 77 << 32));
+    assert_eq!((test.engine.trouble(b), test.engine.lost(a)), (None, false));
+    assert!(matches!(test.draw(1, Line { kind: PART, ..Default::default() }), Outcome::Failed(_)));
+    assert_eq!(test.engine.trouble(b), Some(Trouble::Failed));
+    // Two pages and one: the driver lets go of the second, and never of the first.
+    let [held, over] = [2, 1].map(|pages| test.create(a, pages, 1).unwrap());
+    let pages = test.engine.pages(held).unwrap().len();
+    test.engine.keep_name(held, false).unwrap();
+    test.engine.keep_name(over, false).unwrap();
+    [held, over].iter().for_each(|i| test.engine.remove_allocation(a, *i).unwrap());
+    test.engine.let_name_go(over);
+    assert_eq!(test.engine.stop(), (1, pages));
+}
+
+/// What a program may have waiting, in all its contexts together
+fn waiting_for_all() {
+    let mut test = Test::start();
+    let c = test.engine.add_program().unwrap();
+    let full = Err(Error::Schedule(schedule::Error::Full));
+    let more: Vec<u32> = (0..6).map(|_| test.engine.add_context(c, 0, &[]).unwrap()).collect();
+    let (never, _) = test.engine.add_seen_fence(c, 0).unwrap();
+    let wait = Item::Wait { fence: never, value: 9 };
+    let all = vec![wait; 4000];
+    let took: Vec<bool> = more[..5].iter().map(|m| test.engine.push_all(c, *m, &all).is_ok()).collect();
+    assert_eq!(took, [true, true, true, true, false]);
+    let signal = Item::Signal { fence: never, value: 1 };
+    assert_eq!(test.engine.meet(c, &more[4..], &vec![signal; 192]), full);
+    assert_eq!(test.engine.meet(c, &more[4..], &vec![signal; 90]), Ok(()));
+    assert_eq!(test.engine.push_all(c, more[4], &vec![wait; 203]), full);
+    assert_eq!(test.engine.push_all(c, more[4], &vec![wait; 202]), Ok(()));
+    assert_eq!(test.engine.push(c, more[4], wait), full);
+    more[..4].iter().chain(&more[5..]).for_each(|m| test.engine.remove_context(c, *m));
+    test.engine.remove_context(c, more[4]);
+    let last = test.engine.add_context(c, 0, &[]).unwrap();
+    assert_eq!(test.engine.push_all(c, last, &all), Ok(()), "what is gone does not count");
+    test.engine.remove_context(c, last);
+    test.engine.remove_fence(never);
+    assert_eq!(test.engine.stop(), (0, 0));
+}
+
+/// How many contexts a program may have. What is gone does not count.
+fn contexts_for_one() {
+    unsafe { gpusim_bare = 1 };
+    let mut test = Test::start();
+    let (c, other) = (test.engine.add_program().unwrap(), test.engine.add_program().unwrap());
+    let all: Vec<u32> = (0..256).map(|_| test.engine.add_context(c, 0, &[]).unwrap()).collect();
+    let full = Err(Error::Memory(memory::Error::NoSpace));
+    assert_eq!(test.engine.add_context(c, 0, &[]), full);
+    assert!(test.engine.add_context(other, 0, &[]).is_ok(), "only that program");
+    test.engine.remove_context(c, all[7]);
+    assert!(test.engine.add_context(c, 0, &[]).is_ok());
+    assert_eq!(test.engine.add_context(c, 0, &[]), full);
+    test.engine.stop();
+    unsafe { gpusim_bare = 0 };
+}
+
+/// Page tables are for all programs.
+fn tables_for_all() {
+    let mut test = Test::start();
+    // Addresses without anything need no tables, however many they are.
+    let entries = |test: &Test| test.engine.tables_seen(u64::MAX).filter(|(_, v)| v & 1 != 0).count();
+    let (b, c) = (test.engine.add_program().unwrap(), test.engine.add_program().unwrap());
+    let before = entries(&test);
+    let big = test.engine.set_aside(c, 64 << 30, (0, 0, 0), false, 0).unwrap();
+    assert_eq!(entries(&test), before);
+    test.engine.unmap(c, big, 64 << 30).unwrap();
+    // And one that takes all the tables it gets leaves some for the others.
+    let step = 2 << 20;
+    let many = (0..100_000).take_while(|i| test.engine.set_aside(c, PAGE, (big + i * step, 0, 0), true, 0).is_ok()).count();
+    assert!((16..100_000).contains(&many), "{many}");
+    let theirs: Vec<u64> = (0..8).map(|i| test.engine.set_aside(b, PAGE, ((20 << 33) + i * step, 0, 0), true, 0).unwrap()).collect();
+    theirs.into_iter().for_each(|at| test.engine.unmap(b, at, PAGE).unwrap());
+    test.engine.stop();
+}
+
+/// A card that has no pages of zeros says so, and does nothing of what it was asked.
+fn no_zeros() {
+    let mut test = Test::start();
+    if test.programs.is_empty() {
+        test.add_program();
+    }
+    let (a, context) = (test.programs[0].id, test.programs[0].context);
+    let refused = Error::Driver(0xc000_00bb);
+    let at = test.engine.reserve(a, 4 * PAGE, (0, 0, 0)).unwrap();
+    assert_eq!(test.engine.set_aside(a, PAGE, (at, 0, 0), true, 0), Err(refused));
+    assert_eq!(test.engine.set_aside(a, PAGE, (at, 0, 0), false, 0), Ok(at));
+    let (fence, _) = test.engine.add_seen_fence(a, 0).unwrap();
+    let clear = |zero| vec![change::Change::Clear { at, bytes: PAGE, zero }];
+    assert_eq!(test.engine.change(a, context, (fence, 0, false), clear(true)), Err(refused));
+    assert_eq!(test.engine.fence(fence), Some(0));
+    assert_eq!(test.engine.change(a, context, (fence, 0, false), clear(false)), Ok(()));
+    assert_eq!(test.engine.fence(fence), Some(1));
+    // The fence goes back right after the value that a change waits for. The change for 20
+    // did not get there, and neither does the one behind it.
+    for value in [10, 20, 10] {
+        test.engine.change(a, context, (fence, value, true), clear(false)).unwrap();
+    }
+    let back = Item::SignalAs { fence, value: 3, early: false, back: true };
+    test.engine.push_all(a, context, &[Item::Signal { fence, value: 10 }, back]).unwrap();
+    test.engine.poll();
+    assert_eq!(test.engine.fence(fence), Some(11));
+    assert!(REACHED.take().contains(&(fence, 10)), "a thread that waited for 10 hears of it");
+    test.engine.signal(fence, 20).unwrap();
+    test.engine.poll();
+    assert_eq!(test.engine.fence(fence), Some(21));
+    test.engine.stop();
 }
 
 fn everything() {
@@ -393,7 +601,10 @@ fn everything() {
     }
     println!("{full} times full, {faults} faults, {kept} tries at foreign memory, {resets} resets");
     assert!(full > 50 && faults > 50 && kept > 50 && resets > 3);
+    changes_in_line(&mut test);
     fences_and_foreign_numbers(&mut test);
+    objects_of_programs(&mut test);
+    events_of_programs(&mut test);
     fences_in_memory(&mut test);
     reserved_addresses(&mut test);
     groups(&mut test);
@@ -403,6 +614,7 @@ fn everything() {
     private_data(&mut test);
     long_work_makes_room(&mut test);
     a_lost_screen(&mut test);
+    no_memory_for_a_program(&mut test);
     a_dead_card_keeps_its_memory(test);
 }
 
@@ -432,9 +644,11 @@ fn fences_in_memory(test: &mut Test) {
     let job = test.begin(1, FILL);
     let raise = |c| Line { kind: FILL, count: 1, b: at, c, a: 0 };
     assert_eq!(test.engine.poll(), []);
+    let before = test.engine.done;
     let own = test.begin_line(0, raise(8));
     let ended: Vec<_> = (0..4).flat_map(|_| test.engine.poll()).collect();
     assert_eq!(ended, [(own, Outcome::Done), (job, Outcome::Done)]);
+    assert_eq!(test.engine.done, before + 2);
     assert_eq!((value(), test.engine.fence(fence)), (8, Some(8)));
     // It never goes back, and a signal of the program shows as well.
     assert_eq!(test.draw(0, raise(2)), Outcome::Done);
@@ -449,10 +663,49 @@ fn fences_in_memory(test: &mut Test) {
     unsafe { (test.engine.fence_page(a, fence).unwrap() as *mut u64).write_volatile(20) };
     test.engine.signal(fence, 13).unwrap();
     assert_eq!((value(), test.engine.fence(fence)), (20, Some(20)));
+    // Threads that wait hear of each higher value once, whoever wrote it.
+    test.engine.poll();
+    let told: Vec<_> = REACHED.take().into_iter().filter(|r| r.0 == fence).map(|r| r.1).collect();
+    assert_eq!(told[told.iter().position(|v| *v == 8).unwrap()..], [8, 11, 12, 20]);
     assert_eq!(test.engine.unmap(a, at, PAGE), bad);
+    let before = test.engine.done;
     assert_eq!(test.draw(1, raise(99)), Outcome::Fault(at), "a foreign fence");
+    assert_eq!(test.engine.done, before, "it was not done");
     test.engine.remove_fence(fence);
     assert_eq!(test.draw(0, raise(13)), Outcome::Fault(at), "it still sees this");
+}
+
+/// The computer runs out of memory at each place while a program gets its context.
+/// That program fails, all others go on, and nothing is left of it.
+fn no_memory_for_a_program(test: &mut Test) {
+    let (mapped, mut failed) = (MAPPED.get(), 0);
+    for left in 0.. {
+        LEFT.set(left);
+        let made = test.engine.add_program().and_then(|id| {
+            let context = test.engine.add_context(id, 0, &[]);
+            if context.is_err() {
+                test.engine.remove_program(id);
+            }
+            context.map(|_| id)
+        });
+        LEFT.set(u32::MAX);
+        match &made {
+            Ok(id) => test.engine.remove_program(*id),
+            Err(why) => {
+                assert!(!matches!(why, Error::Lost | Error::Off), "{why:?} without memory for {left}");
+                failed += 1;
+            }
+        }
+        assert_eq!(MAPPED.get(), mapped, "after memory for {left}");
+        for program in 0..test.programs.len() {
+            assert_eq!(test.draw(program, Line { kind: COPY, ..Default::default() }), Outcome::Done);
+        }
+        if made.is_ok() {
+            break;
+        }
+    }
+    println!("{failed} places without memory");
+    assert!(failed > 0);
 }
 
 fn pages_of_a_program(test: &mut Test) {
@@ -468,15 +721,19 @@ fn pages_of_a_program(test: &mut Test) {
         fn shorten(&mut self, pages: usize) {
             self.1.set(pages);
         }
+        fn ended(&mut self, stay: bool) {
+            assert!(!stay);
+            self.1.set(77);
+        }
     }
     let needed = Rc::new(Cell::new(9));
     let lend = |pages: Vec<u64>| Foreign { pages, keeper: Box::new(Lent(own.clone(), needed.clone())) };
     // They cannot be copied to the card, and there have to be enough.
-    assert!(test.engine.add_foreign(id, wish(2, 1), lend(vec![at(2), at(0)])).is_err());
-    assert!(test.engine.add_foreign(id, wish(3, 3), lend(vec![at(2), at(0)])).is_err());
-    assert!(test.engine.add_foreign(id, wish(2, 3), lend(vec![at(2), at(0) + 8])).is_err());
+    assert!(test.engine.add_foreign(id, wish(2, 1), false, lend(vec![at(2), at(0)])).is_err());
+    assert!(test.engine.add_foreign(id, wish(3, 3), false, lend(vec![at(2), at(0)])).is_err());
+    assert!(test.engine.add_foreign(id, wish(2, 3), false, lend(vec![at(2), at(0) + 8])).is_err());
     assert_eq!(Rc::strong_count(&own), 1);
-    let (new, _) = test.engine.add_foreign(id, wish(2, 3), lend(vec![at(2), at(0)])).unwrap();
+    let (new, _) = test.engine.add_foreign(id, wish(2, 3), false, lend(vec![at(2), at(0)])).unwrap();
     test.engine.want(id, new).unwrap();
     assert_eq!(test.engine.place(new).unwrap().segment, 1 - test.card());
     assert_eq!(test.engine.lock(id, new), Ok(Seen::Pages(vec![at(2), at(0)])));
@@ -487,13 +744,48 @@ fn pages_of_a_program(test: &mut Test) {
     let first = |i: usize| unsafe { (at(i) as *const u8).read_volatile() };
     assert_eq!((first(0), first(1), first(2)), (5, 4, 5));
     test.engine.remove_allocation(id, new).unwrap();
-    assert_eq!(Rc::strong_count(&own), 1, "the card is done with it");
+    assert_eq!((Rc::strong_count(&own), needed.get()), (1, 77), "the card is done with it");
     // The card does not get more of them than the driver wants.
-    let (one, _) = test.engine.add_foreign(id, wish(1, 3), lend(vec![at(1), at(0)])).unwrap();
+    let (one, _) = test.engine.add_foreign(id, wish(1, 3), false, lend(vec![at(1), at(0)])).unwrap();
     assert_eq!(test.engine.lock(id, one), Ok(Seen::Pages(vec![at(1)])));
     assert_eq!(needed.get(), 1, "the other pages go back");
     test.engine.unlock(id, one).unwrap();
     test.engine.remove_allocation(id, one).unwrap();
+    // The driver keeps its name for it, twice, so the pages stay although all else is gone.
+    let (named, _) = test.engine.add_foreign(id, wish(2, 3), false, lend(vec![at(2), at(0)])).unwrap();
+    test.engine.want(id, named).unwrap();
+    let name = test.engine.keep_name(named, false).unwrap();
+    needed.set(0);
+    test.engine.remove_allocation(id, named).unwrap();
+    assert_eq!((Rc::strong_count(&own), needed.get()), (2, 0));
+    assert_eq!(test.engine.keep_name(named, false), Some(name));
+    test.engine.let_name_go(named);
+    assert_eq!((Rc::strong_count(&own), needed.get()), (2, 0), "once more");
+    test.engine.let_name_go(named);
+    assert_eq!((Rc::strong_count(&own), needed.get(), test.engine.driver_name(named, false)), (1, 77, None));
+    // The same with pages of the system
+    let plain = test.create(id, 2, 1).unwrap();
+    test.engine.keep_name(plain, false).unwrap();
+    let before = FREED.load(Ordering::Relaxed);
+    test.engine.remove_allocation(id, plain).unwrap();
+    assert_eq!(FREED.load(Ordering::Relaxed), before);
+    test.engine.let_name_go(plain);
+    assert!(FREED.load(Ordering::Relaxed) >= before + 2);
+    // As a resource the driver keeps something for it, until it is gone.
+    let (own_group, _) = test.engine.add_foreign(id, wish(2, 3), true, lend(vec![at(2), at(0)])).unwrap();
+    assert_eq!(test.engine.lock(id, own_group), Ok(Seen::Pages(vec![at(2), at(0)])));
+    test.engine.unlock(id, own_group).unwrap();
+    assert_eq!(unsafe { (&raw const gpusim_resources).read_volatile() }, 1);
+    test.engine.remove_allocation(id, own_group).unwrap();
+    assert_eq!((Rc::strong_count(&own), unsafe { (&raw const gpusim_resources).read_volatile() }), (1, 0));
+    // The program ends, and nobody has given it back.
+    let ends = test.engine.add_program().unwrap();
+    let (left, _) = test.engine.add_foreign(ends, wish(2, 3), true, lend(vec![at(2), at(0)])).unwrap();
+    test.engine.want(ends, left).unwrap();
+    test.engine.map(ends, left, 0, 2 * PAGE, 0, true).unwrap();
+    assert_eq!(Rc::strong_count(&own), 2);
+    test.engine.remove_program(ends);
+    assert_eq!((Rc::strong_count(&own), unsafe { (&raw const gpusim_resources).read_volatile() }), (1, 0));
     assert_eq!(Rc::strong_count(&own), 1);
     assert_eq!(test.draw(0, copy), Outcome::Fault(seen + PAGE));
 }
@@ -697,6 +989,221 @@ fn reserved_addresses(test: &mut Test) {
     test.engine.remove_allocation(id, new).unwrap();
 }
 
+/// Changes of addresses that wait for work, and who may see what afterwards
+fn changes_in_line(test: &mut Test) {
+    use change::Change::{self, Clear, Copy};
+    let bad = Err(Error::Memory(memory::Error::Invalid));
+    let conflict = Err(Error::Memory(memory::Error::Conflict));
+    let (a, b) = (test.programs[0].id, test.programs[1].id);
+    let context = test.programs[0].context;
+    let grain = test.grain().max(4);
+    let new = |test: &mut Test, program, letter: u64| {
+        let id = test.create(program, grain, 1).unwrap();
+        test.engine.want(program, id).unwrap();
+        unsafe { (test.seen(id, 0) as *mut u64).write(letter) };
+        id
+    };
+    let map = |at, pages, allocation, size| Change::Map {
+        at, bytes: pages * PAGE, allocation, offset: 0, size: size * PAGE, write: true, execute: false, protection: 0,
+    };
+    let fill = |b| Line { kind: FILL, count: 1, b, c: 0x66, ..Default::default() };
+    let (x, y) = (new(test, a, 0x11), new(test, a, 0x22));
+    let at = test.engine.reserve(a, 64 * PAGE, (0, 9 << 33, 10 << 33)).unwrap();
+    let (fence, _) = test.engine.add_seen_fence(a, 0).unwrap();
+    let out = test.create(a, 1, 1).unwrap();
+    test.engine.want(a, out).unwrap();
+    let out_at = test.engine.map(a, out, 0, PAGE, 0, true).unwrap();
+    // What the card of this program reads there
+    let read = |test: &mut Test, from| {
+        let outcome = test.draw(0, Line { kind: COPY, count: 1, a: from, b: out_at, ..Default::default() });
+        (outcome, unsafe { (test.seen(out, 0) as *const u64).read() })
+    };
+
+    // It waits for its value, and the next one for the one before it.
+    test.engine.change(a, context, (fence, 1, true), vec![map(at, 1, x, 1)]).unwrap();
+    test.engine.change(a, context, (fence, 0, false), vec![map(at + PAGE, 1, x, 1)]).unwrap();
+    test.engine.poll();
+    assert_eq!((read(test, at).0, read(test, at + PAGE).0), (Outcome::Fault(at), Outcome::Fault(at + PAGE)));
+    test.engine.push(a, context, Item::Signal { fence, value: 1 }).unwrap();
+    test.engine.poll();
+    assert_eq!(test.engine.fence(fence), Some(2), "one more than it waited for");
+    assert_eq!((read(test, at), read(test, at + PAGE)), ((Outcome::Done, 0x11), (Outcome::Done, 0x11)));
+
+    // The same page again and again, zeros, nothing, and copies that overlap
+    let go = |test: &mut Test, list| test.engine.change(a, context, (fence, 0, false), list);
+    go(test, vec![map(at, 6, y, 2), Clear { at: at + PAGE, bytes: PAGE, zero: true }]).unwrap();
+    assert_eq!([0, 2, 4].map(|i| read(test, at + i * PAGE).1), [0x22; 3]);
+    assert_eq!(read(test, at + PAGE), (Outcome::Done, 0));
+    assert_eq!(test.draw(0, fill(at + PAGE)), Outcome::Done);
+    assert_eq!(read(test, at + PAGE), (Outcome::Done, 0), "what is written there is lost");
+    go(test, vec![Copy { from: at, at: at + PAGE, bytes: 4 * PAGE }, Clear { at, bytes: PAGE, zero: false }]).unwrap();
+    assert_eq!([1, 2, 3].map(|i| read(test, at + i * PAGE).1), [0x22, 0, 0x22]);
+    assert_eq!(read(test, at).0, Outcome::Fault(at));
+
+    // Nothing of somebody else, nothing beyond, and then nothing of it happens
+    let theirs = new(test, b, 0x33);
+    let good = map(at + 9 * PAGE, 1, x, 1);
+    for (wrong, why) in [
+        (map(at, 1, theirs, 1), bad), (map(at, 1, 0xffff, 1), bad), (map(at, 2 * grain, x, 2 * grain), bad),
+        (map(at + 64 * PAGE, 1, x, 1), conflict), (map(at + 63 * PAGE, 2, x, 1), conflict), (map(at + 8, 1, x, 1), bad),
+        (Change::Map { at, bytes: PAGE, allocation: x, offset: u64::MAX - 4095, size: PAGE, write: true, execute: false, protection: 0 }, bad),
+        (Copy { from: out_at, at, bytes: PAGE }, conflict), (Copy { from: at, at: out_at, bytes: PAGE }, conflict),
+        (Copy { from: u64::MAX - 4095, at, bytes: 2 * PAGE }, bad), (Clear { at: 7 << 33, bytes: PAGE, zero: false }, bad),
+        (Clear { at, bytes: 0, zero: false }, bad),
+    ] {
+        assert_eq!(go(test, vec![good, wrong]), why, "{wrong:?}");
+    }
+    assert_eq!(read(test, at + 9 * PAGE).0, Outcome::Fault(at + 9 * PAGE));
+    let (foreign, _) = test.engine.add_seen_fence(b, 0).unwrap();
+    // With nothing to change, only the numbers can be wrong.
+    assert_eq!(test.engine.change(b, test.programs[1].context, (foreign, 0, false), vec![]), Ok(()));
+    assert_eq!(test.engine.change(b, context, (foreign, 0, false), vec![]), bad, "a foreign context");
+    assert_eq!(test.engine.change(a, context, (foreign, 0, false), vec![good]), bad, "a foreign fence");
+    assert_eq!(test.engine.change(a, context, (fence, u64::MAX - 1, false), vec![good]), bad);
+
+    // Memory that goes is out of reach at each place, also where it was copied to, and
+    // where it would have come later.
+    go(test, vec![map(at, 2, x, 1), Copy { from: at, at: at + 20 * PAGE, bytes: PAGE }]).unwrap();
+    test.engine.change(a, context, (fence, 10, true), vec![map(at + 30 * PAGE, 1, x, 1)]).unwrap();
+    test.engine.remove_allocation(a, x).unwrap();
+    let secret = new(test, b, 0x5ec);
+    test.engine.signal(fence, 10).unwrap();
+    test.engine.poll();
+    assert_eq!(test.engine.fence(fence), Some(11));
+    for i in [0, 1, 20, 30] {
+        assert_eq!(read(test, at + i * PAGE).0, Outcome::Fault(at + i * PAGE), "{i}");
+    }
+    test.engine.remove_allocation(b, secret).unwrap();
+    test.engine.remove_allocation(b, theirs).unwrap();
+
+    // Without memory: in its own range, at a new place, and never over the driver
+    assert_eq!(test.engine.set_aside(a, 8 * PAGE, (at, 0, 0), true, 5), Ok(at));
+    assert_eq!(read(test, at + PAGE), (Outcome::Done, 0));
+    assert_eq!(test.engine.set_aside(a, 8 * PAGE, (at, 0, 0), false, 5), Ok(at));
+    assert_eq!(read(test, at + PAGE).0, Outcome::Fault(at + PAGE));
+    let write = Protect { write: true, ..Default::default() };
+    assert_eq!(test.engine.map_between(a, y, (0, PAGE), (at + PAGE, 0, 0), write), Ok(at + PAGE));
+    assert_eq!(read(test, at + PAGE), (Outcome::Done, 0x22));
+    assert_eq!(test.engine.set_aside(a, 2 * PAGE, (at + 63 * PAGE, 0, 0), false, 0).map(|_| ()), conflict);
+    assert_eq!(test.engine.set_aside(a, PAGE, (7 << 33, 0, 0), false, 0).map(|_| ()), bad);
+    let free = test.engine.set_aside(a, 2 * PAGE, (0, 11 << 33, 12 << 33), true, 0).unwrap();
+    assert_eq!(read(test, free), (Outcome::Done, 0));
+    test.engine.unmap(a, free, 2 * PAGE).unwrap();
+    assert_eq!(read(test, free).0, Outcome::Fault(free));
+
+    // No more than 128 stand in line, and a context takes its own with it.
+    let other = test.engine.add_context(a, 0, &[]).unwrap();
+    for _ in 0..128 {
+        test.engine.change(a, other, (fence, 1 << 40, true), vec![good_for(at, y)]).unwrap();
+    }
+    assert_eq!(go(test, vec![good_for(at, y)]), Err(Error::Schedule(schedule::Error::Full)));
+    test.engine.remove_context(a, other);
+    go(test, vec![good_for(at, y)]).unwrap();
+    test.engine.remove_allocation(a, out).unwrap();
+    test.engine.unmap(a, at, 64 * PAGE).unwrap();
+    assert!(go(test, vec![good_for(at, y)]).is_err(), "the range is gone");
+    test.engine.remove_allocation(a, y).unwrap();
+    test.engine.remove_fence(fence);
+    test.engine.remove_fence(foreign);
+
+    // The range goes before the change comes. The program is told, all that wait wake up,
+    // and its memory still leaves the page tables before somebody else gets it.
+    test.add_program();
+    let Program { id: c, context, commands } = test.programs.pop().unwrap();
+    let z = new(test, c, 0x44);
+    let at = test.engine.reserve(c, 8 * PAGE, (0, 0, 0)).unwrap();
+    let (fence, _) = test.engine.add_seen_fence(c, 0).unwrap();
+    test.engine.change(c, context, (fence, 1, true), vec![good_for(at, z)]).unwrap();
+    test.engine.unmap(c, at, 8 * PAGE).unwrap();
+    let seen = test.engine.map(c, z, 0, PAGE, 0, true).unwrap();
+    // Work that waits for the change must not come to the card without it.
+    test.engine.push(c, context, Item::Wait { fence, value: 2 }).unwrap();
+    unsafe { (test.seen(commands.0, 0) as *mut Line).write(fill(seen)) };
+    let job = test.engine.submit(c, context, commands.1, size_of::<Line>() as u32, Vec::new()).unwrap();
+    let (mine, other) = ([0; 2].map(|_| Arc::new(Heard::default())), Arc::new(Heard::default()));
+    let bell = test.engine.add_event(c, mine[0].clone()).unwrap();
+    test.engine.push_all(c, context, &[Item::Ring { bell }]).unwrap();
+    test.engine.tell(c, &[context], mine[1].clone()).unwrap();
+    let theirs = test.engine.add_event(a, other.clone()).unwrap();
+    assert_eq!(test.engine.poll(), []);
+    assert_eq!(mine.each_ref().map(|h| h.0.load(Ordering::Relaxed)), [0; 2]);
+    test.engine.signal(fence, 1).unwrap();
+    assert_eq!((0..4).flat_map(|_| test.engine.poll()).collect::<Vec<_>>(), [(job, Outcome::Lost)]);
+    assert_eq!(unsafe { (test.seen(z, 0) as *const u64).read() }, 0x44);
+    assert_eq!(test.engine.fence(fence), Some(u64::MAX));
+    assert!(test.engine.lost(c) && !test.engine.lost(a), "only this program");
+    assert_eq!(mine.each_ref().map(|h| (h.0.load(Ordering::Relaxed), Arc::strong_count(h))), [(1, 2), (1, 1)]);
+    assert_eq!(other.0.load(Ordering::Relaxed), 0);
+    test.engine.remove_object(theirs);
+    let entries = |test: &Test| test.engine.tables_seen(u64::MAX).filter(|(_, v)| v & 1 != 0).count();
+    let before = entries(test);
+    test.engine.remove_allocation(c, z).unwrap();
+    assert!(entries(test) < before, "{seen:#x} still leads to memory that is free");
+    test.engine.remove_program(c);
+    changes_have_limits(test);
+}
+
+/// What a program can take from the driver, the kernel and others with its changes: nothing
+fn changes_have_limits(test: &mut Test) {
+    use change::Change::{self, Clear, Copy};
+    let bad = Err(Error::Memory(memory::Error::Invalid));
+    // The driver puts its memory for a context where the program has reserved addresses.
+    let c = test.engine.add_program().unwrap();
+    let context = test.engine.add_context(c, 0, &[]).unwrap();
+    let z = test.create(c, test.grain(), 1).unwrap();
+    test.engine.want(c, z).unwrap();
+    let at = test.engine.reserve(c, 4 * PAGE, (0, 9 << 33, 10 << 33)).unwrap();
+    let wish = |id| DriverMap { base: at, allocation: id, pages: 1, protection: protect::WRITE, ..Default::default() };
+    // Its number is the last one before that of the context's program.
+    assert!((1..=u64::from(z)).rev().any(|id| test.engine.driver_map(&wish(id)).is_ok()));
+    let write = Protect { write: true, ..Default::default() };
+    assert_eq!(test.engine.map_between(c, z, (0, PAGE), (at, 0, 0), write), Err(Error::Memory(memory::Error::Invalid)));
+    assert!(test.engine.map_between(c, z, (0, PAGE), (at + PAGE, 0, 0), write).is_ok());
+    assert_eq!(test.engine.set_aside(c, PAGE, (at, 0, 0), false, 0).map(|_| ()), bad);
+
+    // Nor for so many tables in one call
+    let wide = test.engine.set_aside(c, 48 << 30, (0, 0, 0), false, 0).unwrap();
+    let (fence, _) = test.engine.add_seen_fence(c, 0).unwrap();
+    let all = |zero| vec![Clear { at: wide, bytes: 48 << 30, zero }; 2];
+    assert_eq!(test.engine.change(c, context, (fence, 0, false), all(true)), bad);
+    assert_eq!(test.engine.change(c, context, (fence, 0, false), all(false)), Ok(()));
+    test.engine.unmap(c, wide, 48 << 30).unwrap();
+
+    // Nor for a call that looks at the same pieces again and again
+    let wide = test.engine.reserve(c, 8192 * PAGE, (0, 12 << 33, 13 << 33)).unwrap();
+    for i in 0..2 {
+        let at = wide + i * 4096 * PAGE;
+        let many = Change::Map { at, bytes: 4096 * PAGE, allocation: z, offset: 0, size: PAGE, write: true, execute: false, protection: 0 };
+        test.engine.change(c, context, (fence, 0, false), vec![many]).unwrap();
+    }
+    let same = |times| vec![Clear { at: wide, bytes: 8192 * PAGE, zero: false }; times];
+    assert_eq!(test.engine.change(c, context, (fence, 0, false), same(33)), bad);
+    assert_eq!(test.engine.change(c, context, (fence, 0, false), same(32)), Ok(()));
+    test.engine.unmap(c, wide, 8192 * PAGE).unwrap();
+
+    // A copy counts as many pieces as it copies, also if they came after it stood in line.
+    let (fence, _) = test.engine.add_seen_fence(c, 0).unwrap();
+    let at = test.engine.reserve(c, 4096 * PAGE, (0, 10 << 33, 11 << 33)).unwrap();
+    let pieces = |allocation| Change::Map {
+        at, bytes: 2048 * PAGE, allocation, offset: 0, size: PAGE, write: true, execute: false, protection: 0,
+    };
+    let copy = Copy { from: at, at: at + 2048 * PAGE, bytes: 2048 * PAGE };
+    let now = (fence, 0, false);
+    test.engine.change(c, context, now, vec![pieces(z)]).unwrap();
+    assert_eq!(test.engine.change(c, context, now, vec![copy; 3]), bad);
+    assert_eq!(test.engine.change(c, context, now, vec![copy; 2]), Ok(()));
+    test.engine.change(c, context, now, vec![Clear { at, bytes: 4096 * PAGE, zero: false }]).unwrap();
+    test.engine.change(c, context, (fence, 5, true), vec![pieces(z)]).unwrap();
+    test.engine.change(c, context, (fence, 6, true), vec![copy; 3]).unwrap();
+    test.engine.signal(fence, 5).unwrap();
+    test.engine.poll();
+    assert!(test.engine.lost(c) && test.engine.fence(fence) == Some(u64::MAX));
+    test.engine.remove_program(c);
+}
+fn good_for(at: u64, allocation: u32) -> change::Change {
+    change::Change::Map { at, bytes: PAGE, allocation, offset: 0, size: PAGE, write: true, execute: false, protection: 0 }
+}
+
 fn locked_memory(test: &mut Test) {
     let conflict = Err(Error::Memory(memory::Error::Conflict));
     let id = test.programs[0].id;
@@ -748,8 +1255,11 @@ fn locked_memory(test: &mut Test) {
     let hang = Line { kind: HANG, ..Default::default() };
     let (fence, _) = test.engine.add_seen_fence(id, 1).unwrap();
     let value = test.engine.fence_page(id, fence).unwrap() as *const u64;
+    let heard = Arc::new(Heard::default());
+    test.engine.add_event(id, heard.clone()).unwrap();
     assert_eq!(test.draw(1, hang), Outcome::Lost);
     CLOCK.set(CLOCK.get() + 60_000);
+    assert_eq!(heard.0.load(Ordering::Relaxed), 1);
     assert_eq!(unsafe { value.read_volatile() }, u64::MAX, "who waits has to wake up");
     let new = test.engine.add_program().unwrap();
     let mut taken = Vec::new();
@@ -830,6 +1340,16 @@ fn long_work_makes_room(test: &mut Test) {
 
 fn a_dead_card_keeps_its_memory(mut test: Test) {
     let id = test.programs[1].id;
+    // The driver says that it can show pages of a program only in an aperture.
+    let lent = Rc::new(Page([3; 4096]));
+    struct Lent(#[allow(dead_code)] Rc<Page>);
+    impl Keeper for Lent {
+        fn shorten(&mut self, _: usize) {}
+    }
+    let wish = Wish { private: [PAGE, 2].iter().flat_map(|w| w.to_le_bytes()).collect(), common: Vec::new() };
+    let foreign = Foreign { pages: vec![lent.0.as_ptr() as u64], keeper: Box::new(Lent(lent.clone())) };
+    let (shown, _) = test.engine.add_foreign(id, wish, true, foreign).unwrap();
+    test.engine.want(id, shown).unwrap();
     test.begin(0, BROKEN);
     let freed = FREED.load(Ordering::Relaxed);
     let own = test.programs[1].commands.0;
@@ -846,6 +1366,7 @@ fn a_dead_card_keeps_its_memory(mut test: Test) {
     let large = test.card() == 1;
     test.engine.stop();
     assert_eq!(FREED.load(Ordering::Relaxed), freed, "the card may still write there");
+    assert_eq!(Rc::strong_count(&lent), 2, "nor does a page of a program get to others");
     // Nor is its driver asked to close the window with the page tables.
     assert_eq!((MAPPED.get(), unsafe { gpusim_windows } != 0), (0, large));
 }
@@ -871,6 +1392,145 @@ fn fences_and_foreign_numbers(test: &mut Test) {
     assert_eq!(test.engine.poll(), []);
     assert_eq!(test.engine.poll(), [(job, Outcome::Done)]);
     assert_eq!(test.engine.fence(fence), Some(4));
+    // Back, in the page as well, and up again from there
+    let (fence, _) = test.engine.add_seen_fence(b, 4).unwrap();
+    let value = test.engine.fence_page(b, fence).unwrap() as *mut u64;
+    let page = |_: &Test, i: usize| unsafe { value.add(i).read_volatile() };
+    let history = || unsafe { engine::history::History::of(value as u64) };
+    let back = |value| Item::SignalAs { fence, value, early: false, back: true };
+    test.engine.push(b, context, back(2)).unwrap();
+    test.engine.poll();
+    assert_eq!((test.engine.fence(fence), [0, 1, 2].map(|i| page(test, i))), (Some(2), [2, 0, 0]));
+    assert_eq!((history().had(0, 4), history().had(0, 5), history().had(1, 1)), (true, false, false));
+    test.engine.signal(fence, 3).unwrap();
+    test.engine.poll();
+    assert_eq!((test.engine.fence(fence), page(test, 0)), (Some(3), 3));
+    test.engine.set_fence(fence, 1).unwrap();
+    assert_eq!((test.engine.fence(fence), page(test, 0)), (Some(1), 1));
+    // 4, then 3: the thread may have looked at neither.
+    assert_eq!((history().had(0, 4), history().had(1, 4), history().had(1, 3)), (true, false, true));
+    // What the card has written until then was reached before it goes back.
+    unsafe { value.write_volatile(9) };
+    test.engine.push(b, context, back(0)).unwrap();
+    test.engine.poll();
+    assert_eq!((test.engine.fence(fence), page(test, 0), history().had(2, 9)), (Some(0), 0, true));
+    // The card is gone at the same moment.
+    test.engine.push(b, context, back(0)).unwrap();
+    test.engine.signal(fence, u64::MAX).unwrap();
+    test.engine.poll();
+    assert_eq!((test.engine.fence(fence), page(test, 0)), (Some(u64::MAX), u64::MAX));
+    test.engine.remove_fence(fence);
+}
+
+/// Work behind a mutex, a semaphore and an older fence, and what stays when its program ends
+fn objects_of_programs(test: &mut Test) {
+    use objects::Object;
+    let (a, b) = (test.programs[0].id, test.programs[1].id);
+    let context = test.programs[1].context;
+    let mutex = test.engine.add_object(b, Object::Mutex { owned: true }).unwrap();
+    let semaphore = test.engine.add_object(b, Object::Semaphore { most: 2, free: 1 }).unwrap();
+    let fence = test.engine.add_object(b, Object::Fence { value: 6 }).unwrap();
+    assert!(test.engine.add_object(b, Object::Semaphore { most: 1, free: 2 }).is_err());
+    let all = [Item::Take { gate: semaphore }, Item::Wait { fence, value: 6 }, Item::Take { gate: mutex }];
+    test.engine.push_all(b, context, &all).unwrap();
+    assert!(test.engine.push_all(a, context, &all).is_err(), "the context of another program");
+    let (allocation, address) = test.programs[1].commands;
+    unsafe { (test.seen(allocation, 0) as *mut Line).write(Line { kind: FILL, ..Default::default() }) };
+    let job = test.engine.submit(b, context, address, 32, Vec::new()).unwrap();
+    test.engine.poll();
+    assert_eq!(test.engine.poll(), []);
+    // Another context of the program gives the mutex back.
+    let other = test.engine.add_context(b, 0, &[]).unwrap();
+    test.engine.push_all(b, other, &[Item::Give { gate: mutex }]).unwrap();
+    test.engine.poll();
+    assert_eq!(test.engine.poll(), [(job, Outcome::Done)]);
+    test.engine.remove_context(b, other);
+    test.engine.remove_object(semaphore);
+    assert!(test.engine.push_all(b, context, &all).is_err());
+}
+
+/// How often an event was set
+#[derive(Default)]
+struct Heard(AtomicUsize);
+impl Sound for Heard {
+    fn ring(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+#[test]
+fn an_event_is_in_the_books_once() {
+    let (mut all, cards) = (sounds::Sounds::new(), [[1, 0], [2, 0]]);
+    let heard = [0; 2].map(|_| Arc::new(Heard::default()));
+    let dynamic = heard.clone().map(|h| h as Arc<dyn Sound>);
+    for _ in 0..100_000 {
+        all.add(cards[0], &dynamic[0]);
+    }
+    all.add(cards[0], &dynamic[1]);
+    all.add(cards[1], &dynamic[0]);
+    assert_eq!(all.len(), 3);
+    // Those that have gone do not fill it either.
+    for _ in 0..1000 {
+        let sound: Arc<dyn Sound> = Arc::new(Heard::default());
+        all.add(cards[0], &sound);
+    }
+    assert!((3..=17).contains(&all.len()), "{}", all.len());
+    let all_of = |all: &mut sounds::Sounds, card| all.take(card).into_iter().map(|s| s.ring()).count();
+    assert_eq!((all_of(&mut all, cards[0]), all_of(&mut all, cards[0])), (2, 0));
+    assert_eq!(heard.each_ref().map(|h| h.0.load(Ordering::Relaxed)), [1, 1]);
+    assert_eq!((all_of(&mut all, cards[1]), all.len()), (1, 0));
+}
+fn events_of_programs(test: &mut Test) {
+    use objects::Object;
+    let (a, b) = (test.programs[0].id, test.programs[1].id);
+    let (stays, once) = (Arc::new(Heard::default()), Arc::new(Heard::default()));
+    let heard = || (stays.0.load(Ordering::Relaxed), once.0.load(Ordering::Relaxed));
+    let contexts = [0, 1].map(|_| test.engine.add_context(b, 0, &[]).unwrap());
+    let gate = test.engine.add_object(b, Object::Semaphore { most: 1, free: 0 }).unwrap();
+    let bell = test.engine.add_event(b, stays.clone()).unwrap();
+    let ring = Item::Ring { bell };
+    // Only the program that has it, and only its own contexts
+    let theirs = test.programs[0].context;
+    assert!(test.engine.push_all(a, theirs, &[ring]).is_err());
+    assert!(test.engine.push_all(b, contexts[0], &[Item::Ring { bell: gate }]).is_err());
+    assert!(test.engine.tell(b, &[contexts[0], theirs], once.clone()).is_err());
+    assert!(test.engine.tell(b, &[theirs], once.clone()).is_err());
+    assert_eq!(Arc::strong_count(&once), 1);
+    test.engine.push_all(b, contexts[0], &[Item::Take { gate }, ring]).unwrap();
+    test.engine.tell(b, &contexts, once.clone()).unwrap();
+    test.engine.poll();
+    assert_eq!(heard(), (0, 0));
+    test.engine.push_all(b, contexts[1], &[Item::Give { gate }]).unwrap();
+    test.engine.poll();
+    assert_eq!((heard(), Arc::strong_count(&once)), ((1, 1), 1));
+    // A context that ends is never there, and lets go of the event.
+    test.engine.push_all(b, contexts[0], &[Item::Take { gate }, ring]).unwrap();
+    test.engine.tell(b, &contexts, once.clone()).unwrap();
+    test.engine.remove_context(b, contexts[0]);
+    test.engine.poll();
+    assert_eq!((heard(), Arc::strong_count(&once)), ((1, 1), 1));
+    test.engine.push_all(b, contexts[1], &[ring]).unwrap();
+    test.engine.poll();
+    assert_eq!(heard(), (2, 1));
+    // Nothing comes of an object that has gone, and the limit holds.
+    test.engine.push_all(b, contexts[1], &[Item::Take { gate }, ring]).unwrap();
+    test.engine.remove_object(bell);
+    assert_eq!(Arc::strong_count(&stays), 1);
+    // The limit is for the program, not only for one context.
+    let more = test.engine.add_context(b, 0, &[]).unwrap();
+    test.engine.push_all(b, more, &[Item::Take { gate }]).unwrap();
+    let mut all = 0;
+    let why = loop {
+        match test.engine.tell(b, &[[contexts[1], more][all % 2]], once.clone()) {
+            Ok(()) => all += 1,
+            Err(why) => break why,
+        }
+    };
+    assert!((3000..=4096).contains(&all) && why == Error::Schedule(schedule::Error::Full), "{all} {why:?}");
+    test.engine.remove_context(b, more);
+    test.engine.remove_context(b, contexts[1]);
+    test.engine.remove_object(gate);
+    test.engine.poll();
+    assert_eq!((heard(), Arc::strong_count(&once)), ((2, 1), 1));
 }
 
 #[test]
@@ -921,6 +1581,18 @@ fn cards_that_make_no_sense_are_refused() {
     assert!(!set(query::GPU_MMU_CAPS, 2, 48), "the widths do not add up");
     assert!(!set(query::GPU_MMU_CAPS, 1, 1), "tables through addresses of the card");
     assert!(!set(query::PAGE_TABLE_LEVEL, 1, 7) && !set(query::PAGE_TABLE_LEVEL, 1, 0), "no such segment");
+    let aperture = |mode: u32, bytes: u32| {
+        with(&move |k, out: &mut [u32]| match k {
+            query::SEGMENTS if out[2] != 0 || out[3] != 0 => unsafe {
+                (*((*(out.as_ptr() as *const Segments)).list as *mut memory::abi::Segment)).flags = 1
+            },
+            query::GPU_MMU_CAPS => out[1] = mode,
+            query::PAGE_TABLE_LEVEL => out[3] = bytes,
+            _ => {}
+        })
+    };
+    assert!(aperture(0, 4096), "tables in memory of the computer");
+    assert!(!aperture(2, 4096) && !aperture(0, 8192), "which only the processor writes, page by page");
     assert!(!set(query::PAGE_TABLE_LEVEL, 3, 100) && !set(query::PAGE_TABLE_LEVEL, 4, 3));
     assert!(!set(query::SEGMENTS, 0, 0) && !set(query::SEGMENTS, 0, u32::MAX), "segments");
     assert!(!set(query::SEGMENTS, 4, 9), "paging buffers in a segment that is not there");

@@ -36,6 +36,13 @@ fn drivers_of_real_cards_start_only_in_test_kernels() {
 }
 
 #[test]
+fn no_point_is_the_same_in_both_test_pictures() {
+    for (x, y) in (0..800).flat_map(|y| (0..1280).map(move |x| (x, y))) {
+        assert_ne!(abi::test_point(x, y), abi::test_point(x + abi::MOVED, y));
+    }
+}
+
+#[test]
 fn damaged_orders_start_nothing() {
     let good = format!("01:00.0 1af4:1050 1100:1af4 01 {HASH}");
     assert!(abi::order(&good).is_some_and(|o| !o.look));
@@ -43,6 +50,16 @@ fn damaged_orders_start_nothing() {
     assert!(abi::order(&format!("{good} trace")).is_some_and(|o| o.trace && !o.look));
     assert!(abi::order(&good).is_some_and(|o| !o.live));
     assert!(abi::order(&format!("{good} live")).is_some_and(|o| o.live && !o.look && !o.trace));
+    assert!(abi::order(&good).is_some_and(|o| !o.second));
+    assert!(abi::order(&format!("{good} second")).is_some_and(|o| o.second && !o.look && !o.trace && !o.live));
+    assert!(abi::order(&format!("{good} live second")).is_some_and(|o| o.live && o.second && !o.look && !o.trace));
+    assert!(abi::order(&format!("{good} live second")).is_some_and(|o| !o.first));
+    assert!(abi::order(&format!("{good} first")).is_some_and(|o| o.first && !o.second && !o.look && !o.trace && !o.live));
+    assert!(abi::order(&format!("{good} live first")).is_some_and(|o| o.live && o.first && !o.second && !o.trace));
+    assert!(abi::order(&format!("{good} trace first")).is_some_and(|o| o.trace && o.first && !o.second && !o.look && !o.live));
+    for words in ["first live", "first second", "first first", "look first", "trace second", "live first second", "trace live", "second live", "second second", "live live", "live second second", "live second live", "live second look", "look second", "live other"] {
+        assert!(abi::order(&format!("{good} {words}")).is_none(), "{words}");
+    }
     assert!(abi::order(&format!("{good} live look")).is_none());
     assert!(abi::order(&format!("{good} look look")).is_none());
     for bad in [

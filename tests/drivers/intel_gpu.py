@@ -30,8 +30,10 @@ import time
 import zlib
 
 from desktop_frame import compare
+from intel_guc import GuC
 from intel_commands import ENGINES, Engine, Fault
 from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, RESET, SET_IRQS, VERSION, WRITE, answer
+from test_board import board
 
 MIB = 1 << 20
 REGISTERS, GTT = 8 * MIB, 8 * MIB
@@ -42,6 +44,9 @@ FORCEWAKE = {0xA278: 0xD84, 0xA188: 0x130044, 0xA270: 0xD88}
 # Registers of an engine whose upper half selects the bits to change
 MASKED = {0x9C, 0xD0, 0x29C, 0x244, 0xC0, 0x20C0}
 PCODE, PCODE_DATA = 0x138124, 0x138128
+# Helper processors, by the names in intel_guc_reg.h of Linux. The GuC uses
+# the shared command transport and work queue. No firmware is executed.
+GUC_STATUS, GUC_MESSAGE, GUC_LOAD, GUC_TRIGGER, HUC_STATUS = 0xC000, 0xC180, 0xC314, 0xC4C8, 0xD3B0
 
 
 PIPES = (0x70000, 0x71000, 0x72000)
@@ -127,8 +132,10 @@ class Registers:
                        0xC4000: 0 if panel or unplugged else 1 << 21,  # port B is plugged in
                        0x64000: 0x91 if panel else 0x90,  # port A: display found, idle, four lanes
                        0xC2014: 1 << 2 | 1 << 1 | 1}
+        self.guc = None
         self.reads = collections.Counter()
         self.monitor, self.port = Monitor(panel), 0x64010 if panel else 0x64110
+        self.latched, self.programmed = {}, {}
         self.started, self.frames, self.flips = {}, {}, set()
         self.engines, self.dark, self.fault, self.waited = {}, 0, None, 0
         self.again = {}  # causes that came once more before they were cleared
@@ -192,6 +199,7 @@ class Registers:
             if pipe in self.flips:
                 self.flips.discard(pipe)
                 v[pipe + 0x1AC] = v.get(pipe + 0x19C, 0)
+                self.latched[pipe] = tuple(v.get(pipe + at, 0) for at in (0x180, 0x190, 0x188, 0x18C, 0x1A4))
                 events |= FLIP_DONE
             v[0x44408 + 16 * n] = v.get(0x44408 + 16 * n, 0) | events & ~v.get(0x44404 + 16 * n, 0)
 
@@ -207,6 +215,9 @@ class Registers:
         if at & ~0xFFF in self.engines and at & 0xFFF == 0x3A0:
             engine = self.engines[at & ~0xFFF]
             return engine.read_index << 8 | engine.write_index
+        if at & ~0xFFF in self.engines and at & 0xFFF in (0x358, 0x35C):  # clock of the engine with 12 MHz
+            ticks = int(time.monotonic() * 12e6) & (1 << 36) - 1
+            return ticks >> 32 if at & 4 else ticks & 0xFFFFFFFF
         if at == 0x44200:
             return v.get(at, 0) & 1 << 31 | self.pending()
         if at - pipe == 0x1AC and self.reads[at] % 2:  # seen on a ThinkPad P15s, may come and go
@@ -225,6 +236,20 @@ class Registers:
             for engine in self.engines.values():
                 engine.reset()
             v[at] = 0
+            self.guc = None
+            v[GUC_STATUS] = 1
+        elif at == GUC_LOAD:  # upper half selects the bits, the copy is over at once
+            v[at] = (v.get(at, 0) & ~(value >> 16) | value & value >> 16) & 0xFFFE
+            if value & 1 and value & 1 << 4:  # the program of the GuC: good signature, ready
+                self.guc = GuC(v.get(GUC_MESSAGE + 4, 0))
+                v[GUC_STATUS] = 2 << 30 | 1 << 16 | 0xF0 << 8
+            elif value & 1 and value & 1 << 9:  # the one of the HuC
+                v[HUC_STATUS] = v.get(HUC_STATUS, 0) | 1 << 7
+        elif at == GUC_TRIGGER and value & 1:  # register request or transport notification
+            words = [v.get(GUC_MESSAGE + 4 * i, 0) for i in range(4)]
+            if self.guc:
+                self.guc.request(self.engines[0x2000], words)
+            v[GUC_MESSAGE] = 0xF0000000
         elif at & ~0xFFF in self.engines and at & 0xFFF == 0x230:
             self.engines[at & ~0xFFF].submit(value)
         elif at & ~0xFFF in self.engines and at & 0xFFF == 0x3A0:  # event ring
@@ -267,9 +292,13 @@ class Registers:
             if value >> 31 and pipe not in self.started:
                 self.started[pipe], self.frames[pipe] = time.monotonic(), 0
             elif not value >> 31:
+                self.latched.pop(pipe, None)
                 self.dark += self.started.pop(pipe, None) is not None
+        elif at in (p + 0x1AC for p in PIPES):
+            return  # the live surface changes only at a frame boundary
         elif at in (p + 0x19C for p in PIPES):
             v[at] = value
+            self.programmed[at - 0x19C] = object()
             self.flips.add(at - 0x19C)
         elif at & ~0xFFF in ENGINES and at & 0xFFF in MASKED:
             mask = value >> 16
@@ -333,7 +362,7 @@ class Graphics:
         self.fixed = {0x10: 4, 0x18: 0xC, 0x20: 1}
         for at, flags in self.fixed.items():
             struct.pack_into("<I", c, at, flags)
-        struct.pack_into("<HH", c, 0x2C, 0x17AA, 0x22B1)
+        struct.pack_into("<HH", c, 0x2C, *board())
         c[0x34] = 0x40
         c[0x3D] = 1
         struct.pack_into("<H", c, 0x50, 3 << 6)  # 8 MiB of address table, no reserved memory
@@ -372,7 +401,10 @@ class Graphics:
     def reset(self):
         """The power was gone. Only what the model counts for its report stays."""
         old = self.registers
-        self.resets += len(old.values) > 20  # the first ones find nothing to lose
+        counted = len(old.values) > 20  # preserve the existing summary heuristic
+        self.resets += counted
+        # Same stream as completed GuC copies, before discarding the old engines.
+        print(f"device reset: counted={int(counted)}, total={self.resets}", flush=True)
         self.registers = Registers(self.panel, self.unplugged)
         self.registers.reads = old.reads
         self.registers.engines = {base: Engine(self, base) for base in ENGINES}
@@ -433,6 +465,8 @@ class Graphics:
     def update(self):
         """Raises the interrupt for new causes. A message is sent once."""
         self.registers.tick()
+        if self.registers.guc:
+            self.registers.guc.poll(self.registers.engines)
         for engine in self.registers.engines.values():
             engine.run()
         on = self.registers.values.get(0x44200, 0) >> 31 and self.registers.pending()
@@ -459,7 +493,9 @@ class Graphics:
         return time.monotonic_ns() * 12 // 1000
 
     def busy(self):
-        return self.registers.started or any(e.queue for e in self.registers.engines.values())
+        guc = self.registers.guc
+        return ((guc and guc.bell and not guc.failed) or self.registers.started
+                or any(e.queue for e in self.registers.engines.values()))
 
     def on_screen(self, physical):
         """Bytes from the start of the first active screen, None elsewhere"""
@@ -629,11 +665,15 @@ def main():
                            0x6F800: 0x00100001, 0x6F900: 0x00002811}
         device.registers.values |= device.as_found
     signal.signal(signal.SIGUSR1, lambda *_: args.picture and device.picture(args.picture))
+    capture = None
+    if args.picture and os.path.exists(os.path.join(os.path.dirname(args.picture), "check-panel")):
+        from intel_panel import Capture
+        capture = Capture(args.picture)
     connection = listener.accept()[0]
     plug = args.plug_after and time.monotonic() + args.plug_after
     try:
         while True:
-            wait = .002 if device.busy() else .5 if plug else None
+            wait = .002 if device.busy() else .05 if capture else .5 if plug else None
             if plug and time.monotonic() > plug:
                 plug = None
                 device.registers.plug()
@@ -641,6 +681,8 @@ def main():
             if select.select([connection], [], [], wait)[0] and not answer(connection, device):
                 break
             device.update()
+            if capture:
+                capture.poll(time.monotonic(), device, PIPES, REGISTERS, brightness, save)
     except (EOFError, ConnectionError):
         pass
     if args.trace:

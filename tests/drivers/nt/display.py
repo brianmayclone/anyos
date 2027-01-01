@@ -58,13 +58,14 @@ ServiceBinary=%12%\viogpudo.sys
 STARTED = b"NT display: started, 1 pictures, 1 outputs"
 CASES = {
     "order": ([STARTED, b"NT display: output 0 ", b"NT display: test picture "], [b"NT driver: exception", b"abandon"]),
+    "second": ([STARTED, b"NT display: output 0 ", b"handed over, moved by 64"], [b"NT driver: exception", b"abandon"]),
     "none": ([], [b"NT driver VioGpuDod: loaded"]),
     "register": ([b"NT display: 3D driver registered"], []),
     "other": ([b"driver file is not the one that was ordered"], [b"NT driver VioGpuDod: loaded"]),
 }
 
 
-def compare(guest, picture):
+def compare(guest, picture, moved=0):
     """Every point of the picture at the monitor of the second card"""
     for _ in range(20):
         picture.unlink(missing_ok=True)
@@ -74,7 +75,7 @@ def compare(guest, picture):
             continue
         head, size, _, points = picture.read_bytes().split(b"\n", 3)
         width, height = map(int, size.split())
-        wanted = b"".join(bytes(((x ^ y) & 255, y & 255, x & 255)) for y in range(height) for x in range(width))
+        wanted = b"".join(bytes(((x ^ y) & 255, y & 255, x & 255)) for y in range(height) for x in range(moved, width + moved))
         if points == wanted:
             print(f"   {width}x{height}: all {width * height} points right")
             return
@@ -112,7 +113,8 @@ def run(case, args, base, kernel):
     disk = work / "vm.qcow2"
     disk.unlink(missing_ok=True)
     digest = hashlib.sha256(args.driver.read_bytes()).hexdigest()
-    digest = {"none": None, "other": "0" * 64, "look": digest + " look"}.get(case, digest)
+    digest = {"none": None, "other": "0" * 64, "look": digest + " look",
+              "second": digest + " second"}.get(case, digest)
     files = package(work, args.driver, digest, args.trace) + [(kernel, "/System/kernel.bin")]
     overlay(base, disk, files)
     inject_esp_kernel(base / DISK, disk, kernel)
@@ -127,8 +129,8 @@ def run(case, args, base, kernel):
                 guest.offset = 0
                 guest.wait(text, 30)
             guest.screenshot("desktop")
-            if case == "order":
-                compare(guest, work / "second.ppm")
+            if case in ("order", "second"):
+                compare(guest, work / "second.ppm", 64 if case == "second" else 0)
     finally:
         disk.unlink(missing_ok=True)
         log = (work / "verify.log").read_bytes()
@@ -148,7 +150,7 @@ def main():
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--trace", action="store_true", help="name every kernel function that the driver calls")
-    cli.add_argument("cases", nargs="*", default=[c for c in ("order", "look", "none", "other") if c in CASES], metavar="CASE", help=", ".join(CASES))
+    cli.add_argument("cases", nargs="*", default=[c for c in ("order", "second", "look", "none", "other") if c in CASES], metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
     linux_gui.Guest = Guest
     args.output = args.output.resolve()

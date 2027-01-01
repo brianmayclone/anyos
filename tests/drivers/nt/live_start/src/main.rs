@@ -4,7 +4,14 @@
 //! refuses. `live_start alone ORDER` stops the compositor meanwhile, which then
 //! cannot follow. `live_start card ORDER` goes the way of `driverctl` instead,
 //! with its rule and its record, `live_start yes ORDER` stores a yes first.
-//! `live_start two ORDER ORDER` does that for two cards at the same time.
+//! `live_start stop ORDER` ends the driver of that card, once it has started.
+//! `live_start stop now ORDER` does not wait for that.
+//! `live_start two ORDER ORDER` starts two cards at the same time, as with `yes`, and
+//! `live_start end ORDER ORDER` stops two at the same time.
+//! `live_start quick ORDER` starts the driver and asks for a stop 1.5 seconds later, whatever
+//! the driver does then.
+//! `live_start after SECONDS stop ORDER` waits before that, for a program that hangs and
+//! takes the keyboard with it.
 #![no_std]
 #![no_main]
 use anyos_std::{debug, fs, println, process, sys, Vec};
@@ -54,12 +61,24 @@ fn as_driverctl(order: &str, at: [u8; 3], yes: bool) -> ! {
 fn main() {
     let mut buf = [0u8; process::ARGS_MAX];
     let line = process::args(&mut buf).trim();
-    if let Some(("two", rest)) = line.split_once(' ') {
+    let line = match line.strip_prefix("after ").and_then(|rest| rest.split_once(' ')) {
+        Some((seconds, rest)) => {
+            let Ok(seconds) = seconds.parse::<u32>() else { process::exit(2) };
+            (0..seconds).for_each(|_| process::sleep(1000));
+            rest
+        }
+        None => line,
+    };
+    if let Some((what @ ("two" | "end"), rest)) = line.split_once(' ') {
+        let start = what == "two";
+        let what = if start { "yes" } else { "stop" };
         let mut all = Vec::new();
         for order in rest.split(' ') {
-            all.push(process::spawn("/System/bin/live_start", &anyos_std::format!("live_start yes {order}")));
-            // Both write the same file for the kernel.
-            process::sleep(1000);
+            all.push(process::spawn("/System/bin/live_start", &anyos_std::format!("live_start {what} {order}")));
+            // Both starts write the same file for the kernel.
+            if start {
+                process::sleep(1000);
+            }
         }
         for tid in all {
             process::waitpid(tid);
@@ -71,11 +90,28 @@ fn main() {
         Some(("yes", rest)) => (rest, Some(true)),
         _ => (line, None),
     };
+    let (line, stop) = line.strip_prefix("stop ").map_or((line, false), |rest| (rest, true));
+    let (line, now) = line.strip_prefix("now ").map_or((line, false), |rest| (rest, true));
+    let (line, quick) = line.strip_prefix("quick ").map_or((line, false), |rest| (rest, true));
     let (path, alone) = line.strip_prefix("alone ").map_or((line, false), |rest| (rest, true));
     let Ok(order) = fs::read_to_string(path) else { process::exit(2) };
     // `bb:dd.f` in hexadecimal digits
     let part = |r: core::ops::Range<usize>| order.get(r).and_then(|t| u8::from_str_radix(t, 16).ok());
     let (Some(bus), Some(slot), Some(function)) = (part(0..2), part(3..5), part(6..7)) else { process::exit(2) };
+    if stop {
+        // After its start a driver is still tested, or already stops its card itself. Older
+        // kernels cut it off if somebody asks for a stop meanwhile.
+        for _ in 0..if now { 0 } else { 225 } {
+            let status = sys::windows_driver_status([bus, slot, function]);
+            if status.is_none_or(|[_, text]| text != "starting") {
+                break;
+            }
+            process::sleep(200);
+        }
+        let stopped = sys::stop_windows_display([bus, slot, function]);
+        println!("stopped: {}", stopped);
+        process::exit(!stopped as u32);
+    }
     if let Some(yes) = card {
         as_driverctl(&order, [bus, slot, function], yes);
     }
@@ -91,6 +127,10 @@ fn main() {
         debug::detach(tid);
     }
     println!("live start: {}", result);
+    if quick {
+        process::sleep(1500);
+        println!("stopped: {}", sys::stop_windows_display([bus, slot, function]));
+    }
     println!("status: {:?}", sys::windows_driver_status([bus, slot, function]));
     process::exit((result != 0) as u32);
 }

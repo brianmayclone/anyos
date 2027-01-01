@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tests/compat"))
@@ -50,6 +51,13 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def compute(guest, programs):
+    """Threads of the driver have to get their turn beside them."""
+    for _ in range(programs):
+        guest.enter("yes > /dev/null &")
+        time.sleep(1)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--driver", type=Path, required=True)
@@ -57,6 +65,7 @@ def main():
     cli.add_argument("--base", type=Path, default=REPO / "build/common-base/clean")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--programs", type=int, default=0, help="so many compute meanwhile, without a pause")
     args = cli.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -78,6 +87,7 @@ def main():
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = "Windows network driver"
     try:
         with linux_gui.boot(boot, disk) as guest:
+            compute(guest, args.programs)
             for _ in range(6):
                 guest.command(f"curl -s -o /tmp/data {url}", 120)
                 guest.command(f"curl -s -T /tmp/data {url}", 120)

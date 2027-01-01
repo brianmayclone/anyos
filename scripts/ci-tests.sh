@@ -46,7 +46,15 @@ rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-che
 build/ci-tests/wddm_paging
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_schedule.rs -o build/ci-tests/wddm_schedule
 build/ci-tests/wddm_schedule
-for name in wddm vidpn rtl; do
+# Exceptions of a driver, with a real image
+if command -v clang lld-link llvm-dlltool >/dev/null; then
+    bash tests/drivers/nt/build.sh build/ci-tests/nt_drivers
+    rustc --edition 2021 -Awarnings --test -O tests/drivers/nt/seh.rs -o build/ci-tests/nt_seh
+    NT_SEH=build/ci-tests/nt_drivers/seh.sys build/ci-tests/nt_seh
+else
+    echo "NOT RUN: exceptions of a driver, which needs clang and lld-link"
+fi
+for name in wddm wddm_threads wddm_forward wddm_keys vidpn rtl firmware callbacks registerlist cardlists; do
     rustc --edition 2021 -Awarnings --test -O "tests/drivers/nt/$name.rs" -o "build/ci-tests/nt_$name"
     "build/ci-tests/nt_$name"
 done
@@ -56,11 +64,27 @@ rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-che
 build/ci-tests/wddm_work
 rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_user.rs -o build/ci-tests/wddm_user
 build/ci-tests/wddm_user
+rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_methods.rs -o build/ci-tests/wddm_methods
+build/ci-tests/wddm_methods
 rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_render.rs -o build/ci-tests/wddm_render
 build/ci-tests/wddm_render
+for test in device_state system wddm_processors wddm_registry wddm_work_item wmi; do
+    rustc --edition 2021 -Awarnings --test "tests/drivers/nt/$test.rs" -o "build/ci-tests/nt_$test"
+    "build/ci-tests/nt_$test"
+done
+# That test takes its packages from what is there already.
+cargo fetch --locked
+bash tests/drivers/nt/cng.sh
+python3 tests/drivers/nt/test_card_name.py
+python3 tests/drivers/nt/test_card_stop.py
+python3 tests/drivers/nt/test_card_end.py
+python3 tests/drivers/nt/test_card_model.py
 clang -fshort-wchar -fdeclspec -fms-extensions -Wall -Wextra -Werror -Wno-ignored-attributes \
     tests/compat/display_registry.c -o build/ci-tests/display_registry
 build/ci-tests/display_registry
+clang -fshort-wchar -fdeclspec -fms-extensions -Wall -Wextra -Werror -Wno-ignored-attributes \
+    tests/compat/display_names.c -o build/ci-tests/display_names
+build/ci-tests/display_names
 cc -O2 -fno-strict-aliasing -w -c tests/drivers/nt/gpusim.c -o build/ci-tests/gpusim.o
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on -C link-arg=build/ci-tests/gpusim.o tests/drivers/nt/wddm_driver.rs -o build/ci-tests/wddm_driver
 build/ci-tests/wddm_driver
@@ -91,6 +115,9 @@ build/ci-tests/events build/ci-tests/events.aml
 iasl -p build/ci-tests/wmi tests/power/wmi.asl
 cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/wmi.c third_party/uacpi/source/*.c -o build/ci-tests/wmi
 build/ci-tests/wmi build/ci-tests/wmi.aml
+iasl -p build/ci-tests/graphics_methods tests/power/graphics.asl
+cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/graphics.c third_party/uacpi/source/*.c -o build/ci-tests/graphics_methods
+build/ci-tests/graphics_methods build/ci-tests/graphics_methods.aml
 iasl -p build/ci-tests/vendor tests/power/vendor.asl
 cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/vendor.c third_party/uacpi/source/*.c -o build/ci-tests/vendor
 build/ci-tests/vendor build/ci-tests/vendor.aml
@@ -156,6 +183,12 @@ python3 tests/private_data.py
 python3 tests/wxe_dll_lists.py
 python3 tests/licenses.py
 python3 tests/drivers/i915_firmware.py
+python3 tests/drivers/intel_translation_test.py
+python3 tests/drivers/intel_guc_test.py
+python3 tests/drivers/intel_rect_test.py
+python3 tests/drivers/intel_panel_test.py
+python3 tests/drivers/nt/test_card_panel.py
+python3 tests/drivers/nt/test_output_pattern.py
 python3 tests/assist/closed.py
 python3 tests/place_dll.py
 python3 tests/build_wiki.py

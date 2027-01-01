@@ -64,7 +64,7 @@ fn many_owners_retire_independently() {
 }
 
 mod choice {
-    use super::routing::choice::{kind, second, Card, Kind, Renderer};
+    use super::routing::choice::{kind, listed, rank, second, Card, Kind, Renderer};
 
     const INTEL: Card = Card { bdf: 0x0010, vendor: 0x8086, device: 0x191b };
     const NVIDIA: Card = Card { bdf: 0x0100, vendor: 0x10de, device: 0x1436 };
@@ -130,5 +130,32 @@ mod choice {
         }
         let unknown = Renderer { card: None, usable: false };
         assert!(second(unknown, on(INTEL), None, false));
+    }
+
+    #[test]
+    fn cards_with_the_driver_of_their_maker() {
+        // As in a notebook: Intel comes first in the list and shows the picture.
+        let text = "card=00:02.0 8086:191b\nname=card=1\nversion=1\nvulkan=/i.json\nvulkan32=/i32.json\n\
+                    card=01:00.0 10de:1436\nname=B\nvulkan=/n.json \n";
+        let cards = listed(text);
+        assert_eq!(cards, [(Some(INTEL), "/i.json"), (Some(NVIDIA), "/n.json")]);
+        let first = |preferred| {
+            let mut cards = cards.clone();
+            cards.sort_by_key(|(card, _)| core::cmp::Reverse(rank(*card, preferred)));
+            cards[0].1
+        };
+        assert_eq!(first(None), "/n.json");
+        assert_eq!(first(Some(INTEL)), "/i.json");
+        assert_eq!(first(Some(NVIDIA)), "/n.json");
+        assert_eq!(first(Some(Card { bdf: 0x0300, ..INTEL })), "/i.json", "in another slot");
+        assert_eq!(first(Some(Card { bdf: 0x0300, vendor: 0x1002, device: 0x73bf })), "/n.json");
+        // Two cards with one package stay two choices.
+        let twins = listed("card=01:00.0 10de:1436\nvulkan=/n\ncard=02:00.0 10de:1436\nvulkan=/n\n");
+        assert!(twins.len() == 2 && twins[0] != twins[1] && twins[0].1 == twins[1].1);
+        let other = twins[1].0;
+        assert!(rank(other, other) > rank(twins[0].0, other));
+        // Nobody knows which card it is, or it has no Vulkan driver.
+        assert_eq!(listed("vulkan=C:\\a.json\n"), [(None, "C:\\a.json")]);
+        assert_eq!(listed("card=01:00 10de:1436\nvulkan=/a\ncard=01:00.0 10de:1436\n"), [(None, "/a")]);
     }
 }

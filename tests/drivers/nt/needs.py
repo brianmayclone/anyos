@@ -21,7 +21,7 @@ MOST = 65536  # imports of one library
 def offered():
     """Names on the left side of a match, in any file of the layer"""
     names = set()
-    for file in HERE.glob("*.rs"):
+    for file in HERE.rglob("*.rs"):
         for arm in re.findall(r'((?:"[A-Za-z_]\w*"\s*\|?\s*)+)(?:if [^=]*)?=>', re.sub(r"//[^\n]*", "", file.read_text())):
             names.update(re.findall(r'"(\w+)"', arm))
     return names
