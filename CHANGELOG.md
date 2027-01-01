@@ -100,6 +100,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The setup names a single device without a name as one, "Graphics card" and not "Display adapters". The sign-in screen writes dates in French and Italian with a small month and "1er" or "1º". (#3068)
 - The pictures of the light and dark design and the accent colours can be chosen with the keyboard, also in the first setup. The uptime on the overview reads like "2 h 5 min". (#3068)
 - The arrows on the Software Update page have smooth edges while they turn. (#3071)
+- At 200 percent on a small screen, the pages have one scroll bar instead of two next to each other. (#3068)
 
 ### Surf
 
