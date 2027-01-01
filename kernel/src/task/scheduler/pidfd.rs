@@ -75,7 +75,15 @@ impl Target {
         guard.as_ref().map_or(State::Reaped, |s| self.observe(s))
     }
 
-    pub(super) fn observe(&self, sched: &Scheduler) -> State {
+    /// Even a thread descriptor for the leader waits for the process status.
+    /// The caller already matched the descriptor and checked parenthood.
+    pub(super) fn child_still_live(sched: &Scheduler, leader: &Thread) -> bool {
+        sched.threads.iter().any(|t| {
+            t.process_serial == leader.process_serial && t.state != ThreadState::Terminated
+        })
+    }
+
+    fn observe(&self, sched: &Scheduler) -> State {
         let task = sched.find_idx(self.tid).map(|i| &sched.threads[i]);
         if self.thread_only {
             return match task.filter(|t| t.task_serial == self.serial) {
@@ -146,7 +154,15 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         matches!(thread.observe(&sched), State::Exited),
         "leader stopped",
     );
+    ctx.expect_true(
+        thread.matches_child(&sched.threads[a]) && Target::child_still_live(&sched, &sched.threads[a]),
+        "thread descriptor cannot reap a leader with a live worker",
+    );
     sched.threads[b].state.set(ThreadState::Terminated);
+    ctx.expect_true(
+        !Target::child_still_live(&sched, &sched.threads[a]),
+        "leader status available after last worker",
+    );
     ctx.expect_true(
         matches!(process.observe(&sched), State::Exited),
         "group stopped",
