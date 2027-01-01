@@ -6,11 +6,9 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::math::*;
-use libgl_client as gl;
 
 /// Places the shader knows at a time, one uniform each.
 pub const COUNT: usize = 8;
-const NAMES: [&str; COUNT] = ["uTread0", "uTread1", "uTread2", "uTread3", "uTread4", "uTread5", "uTread6", "uTread7"];
 /// Way between two places of a track, and seconds until grass stands again.
 const APART: f32 = 0.55;
 const LASTS: f32 = 4.5;
@@ -66,13 +64,7 @@ impl Treads {
 
 /// How far around a foot the grass gives way.
 fn wide(half: f32) -> f32 {
-    (half * 1.6 + 0.25).min(1.3)
-}
-
-pub fn show(program: u32, places: &[[f32; 4]; COUNT]) {
-    for (name, p) in NAMES.iter().zip(places) {
-        gl::uniform4f(gl::get_uniform_location(program, name), p[0], p[1], p[2], p[3]);
-    }
+    (half * 1.6 + 0.34).min(1.4)
 }
 
 #[test]

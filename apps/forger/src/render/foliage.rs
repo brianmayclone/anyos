@@ -152,6 +152,15 @@ pub(super) fn wind(location: i32, turn: f32, fall: f32) {
     gl::uniform3f(location, turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * fall));
 }
 
+/// Where the grass lies down, see `tread.rs`.
+const TREADS: [&str; super::tread::COUNT] = ["uTread0", "uTread1", "uTread2", "uTread3", "uTread4", "uTread5", "uTread6", "uTread7"];
+
+pub(super) fn treads(program: u32, places: &[[f32; 4]; super::tread::COUNT]) {
+    for (name, p) in TREADS.iter().zip(places) {
+        gl::uniform4f(gl::get_uniform_location(program, name), p[0], p[1], p[2], p[3]);
+    }
+}
+
 /// Snow and water on the land, the wind that moves the boughs, and how far the
 /// thaw has come. The snow that melts makes the land wet.
 pub(super) fn ground(ground: i32, gale: i32, w: &crate::weather::Weather) {

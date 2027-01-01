@@ -327,7 +327,7 @@ impl Renderer {
         super::foliage::ground(self.u_rich[9], self.u_rich[10], &self.weather);
         super::foliage::wind(self.u_rich[6], turn(now), self.weather.fall);
         if self.post.is_some() {
-            super::tread::show(self.block_program, &self.trodden);
+            super::foliage::treads(self.block_program, &self.trodden);
         }
         let rich = self.post.is_some().then(|| self.set_rich_light(sun, eye, now));
         let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {

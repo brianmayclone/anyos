@@ -16,14 +16,13 @@ macro_rules! bough {
     };
 }
 
-/// A blade near a place where somebody has trodden: its tip goes away from it
-/// and down.
+/// How much a place where somebody has trodden lays a blade down, and where to.
 macro_rules! tread {
     ($name:literal) => {
         concat!("            foot = place - ", $name, ".xyz;
-            near = ", $name, ".w > 0.02 ? clamp(1.0 - length(foot.xz) / ", $name, ".w, 0.0, 1.0) * clamp(1.5 - abs(foot.y), 0.0, 1.0) * min(", $name, ".w * 3.0, 1.0) : 0.0;
-            place.xz += foot.xz / max(length(foot.xz), 0.05) * near * give * 0.28;
-            place.y -= near * give * 0.30;
+            near = ", $name, ".w > 0.02 ? clamp(1.6 - 1.6 * length(foot.xz) / ", $name, ".w, 0.0, 1.0) * clamp(1.5 - abs(foot.y), 0.0, 1.0) * min(", $name, ".w * 2.0, 1.0) : 0.0;
+            lay += foot.xz / max(length(foot.xz), 0.05) * near;
+            down = max(down, near);
 ")
     };
 }
@@ -104,7 +103,16 @@ void main() {
             float give = clamp((tip - 0.3) * 1.5, 0.0, 1.0);
             vec3 foot;
             float near;
-", tread!("uTread0"), tread!("uTread1"), tread!("uTread2"), tread!("uTread3"), tread!("uTread4"), tread!("uTread5"), tread!("uTread6"), tread!("uTread7"), "        }
+            vec2 lay = vec2(0.0);
+            float down = 0.0;
+", tread!("uTread0"), tread!("uTread1"), tread!("uTread2"), tread!("uTread3"), tread!("uTread4"), tread!("uTread5"), tread!("uTread6"), tread!("uTread7"), "            lay /= max(length(lay), 1.0);
+            place.xz += lay * give * 0.42;
+            place.y -= down * give * 0.13;
+            // Grass that lies throws the light back another way, so a track
+            // is seen from afar.
+            normal = normalize(normal + vec3(lay.x, 0.0, lay.y) * 0.8);
+            light *= 1.0 - 0.25 * down;
+        }
         // Blades sink into the ground with the distance, each at its own, see
         // mesh/turf.rs.
         if (uTurf.x > 0.0) {
