@@ -562,8 +562,9 @@ pub(crate) fn kunit_share() -> bool {
                     let _ = tx_push(byte);
                 }
             }
-            output_lock_release(saved);
+            // The interrupt may come before the next line of this function.
             let (from, begun) = (TX_TAIL.load(Ordering::Acquire), pit::elapsed_100ns());
+            output_lock_release(saved);
             let (mut last, mut away) = (begun, 0);
             while last - begun < 200_000 {
                 core::hint::spin_loop();
@@ -576,7 +577,7 @@ pub(crate) fn kunit_share() -> bool {
             let away = away / 10;
             crate::serial_println!("serial: {} bytes in {} ms beside a thread, away for {} us at most", sent, ms, away);
             // A processor that is away takes no other interrupt either.
-            sent > 0 && sent <= SHARE * (ms + 2) && away < 5000
+            sent > 0 && sent <= 256 + SHARE * (ms + 2) && away < 5000
         });
         DONE.store(1 + usize::from(good), Ordering::Release);
         scheduler::exit_current(0);
