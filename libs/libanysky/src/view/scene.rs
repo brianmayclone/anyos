@@ -311,7 +311,7 @@ impl Painter {
         let t = (world.now % 3_600_000) as f32 / 1000.0;
         self.phases.resize(world.buildings.len(), 0.0);
         for (n, b) in world.all() {
-            if b.runs() {
+            if world.running(b) {
                 let speed = if b.kind.spec().recipe.is_some() || b.kind == Kind::Wind { f32::from(b.rate) / 1000.0 } else { 1.0 };
                 self.phases[n as usize] += dt * speed;
             }
@@ -427,7 +427,8 @@ impl Painter {
             s.dot = dot;
             // All street clocks show island time, including after loading a game.
             let phase = if b.kind == Kind::ClockColumn { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
-            let light = if b.runs() { 1.0 } else { 0.0 };
+            let active = world.running(b);
+            let light = if active { 1.0 } else { 0.0 };
             let m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
             let level = if b.kind == Kind::Acre { world.crop_status(n).current } else { b.level };
             if b.kind == Kind::Observatory {
@@ -449,7 +450,7 @@ impl Painter {
             if b.kind == Kind::Heart {
                 hearts.push((m, phase));
             }
-            let warm = b.runs() && (b.kind != Kind::House || b.people > 0);
+            let warm = active && (b.kind != Kind::House || b.people > 0);
             if warm && !signs && !self.simple {
                 for (v, dark) in buildings::vents(b.kind, b.level) {
                     let k = match b.kind { Kind::House => 0.55, Kind::Heart => 0.45, _ => 1.0 };
@@ -463,6 +464,14 @@ impl Painter {
                     let h = fract(phase * 0.3 + k as f32 / 3.0);
                     signals.sign(face, [c[0] + (k as f32 - 1.0) * 0.3, c[1] + 1.2 + h * 1.6, c[2]], 0.22, hash(u32::from(n) * 7 + k), [0.4, 1.0, 0.6, 1.0 - h]);
                 }
+            }
+        }
+        // One pass over the delivered copies, including yesterday's until the next visit.
+        for b in world.filled_boxes().filter_map(|n| world.building(n)) {
+            let at = middle(world, b);
+            if let Some(dot) = by.dot(at, 2.0) {
+                s.dot = dot;
+                s.within(mul(&moved(at), &quarter_matrix(b.turn)), buildings::delivered);
             }
         }
         if !signs {
@@ -874,7 +883,7 @@ fn tint(world: &World, n: u16, b: &Building, hide_green: bool) -> [f32; 4] {
         }
         None => [0.10, 1.0, 0.42, 1.0],
         Some((_, Some(_))) => [1.15, 0.62, 0.08, 0.45],
-        Some(_) if b.runs() && b.kind != Kind::House => [0.65, 0.95, 0.15, 0.7],
+        Some(_) if world.running(b) && b.kind != Kind::House => [0.65, 0.95, 0.15, 0.7],
         Some(_) => [1.2, 0.22, 0.10, 0.35],
     }
 }

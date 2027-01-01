@@ -197,6 +197,7 @@ pub struct World {
     pub thinks: [i32; 2],
     pub plea: Option<Plea>,
     pub feast: Option<Feast>,
+    pub(super) bundles: super::delivery::Bundles,
     pub rules: Vec<Rule>,
     /// The punched cards of this isle, large and small ones.
     pub decks: [Deck; 2],
@@ -240,7 +241,7 @@ impl World {
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields, land, digs: Vec::new(), links: Vec::new(), plain, buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
-            site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], plea: None, feast: None, rules: Vec::new(), decks: Default::default(), memories: 0, ships: Vec::new(), settling: [None; sites::COUNT],
+            site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], plea: None, feast: None, bundles: Default::default(), rules: Vec::new(), decks: Default::default(), memories: 0, ships: Vec::new(), settling: [None; sites::COUNT],
             flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), soundings: 0, ideas: 0, sparks: 0, plans: Vec::new(), ending: 0,
         };
         for (good, n) in [(Good::Steel, 90), (Good::Water, 20), (Good::Food, 20), (Good::Briquette, 10), (Good::Brass, 12), (Good::Gear, 4)] {
@@ -409,6 +410,7 @@ impl World {
                 Event::Cart(n, c) => self.cart(n, c),
                 Event::House(n) => self.live(n),
                 Event::Raised(n) => self.raised(n),
+                Event::Paper(n) => self.hand_over(n),
                 Event::Weather => self.weather(),
                 Event::Minute => self.minute(),
                 Event::Trader(n) => self.trader(n),

@@ -8,6 +8,10 @@ pub const HIP: f32 = 0.212;
 pub const SHOULDER: f32 = 0.340;
 /// Height of a foot that stands on the ground.
 const SOLE: f32 = 0.022;
+/// The point where the rider's boot meets the pedal.
+pub(super) fn pedal(angle: f32, side: f32) -> V3 {
+    [0.038 + 0.045 * cos(angle) * side, 0.096 + 0.045 * sin(angle) * side, 0.037 * side]
+}
 /// Half of a step. A foot on the ground stays where it is while the body goes on.
 const STRIDE: f32 = 0.080;
 /// How far the legs of a grown person turn in one field.
@@ -28,6 +32,8 @@ pub enum Deed {
     Sweep,
     /// On a bench, 0 still standing to 1.
     Sit(f32),
+    /// Crank angle of the right pedal.
+    Cycle(f32),
     Drink,
     /// Busy with both hands at a table.
     Tinker,
@@ -40,7 +46,7 @@ pub enum Deed {
 impl Deed {
     /// Needs both hands, so there is none for a basket.
     pub fn busy(self) -> bool {
-        matches!(self, Deed::Hoe | Deed::Sow | Deed::Mow | Deed::Sweep | Deed::Sit(_) | Deed::Drink | Deed::Tinker | Deed::Rest(_) | Deed::Shoulder(_))
+        matches!(self, Deed::Hoe | Deed::Sow | Deed::Mow | Deed::Sweep | Deed::Sit(_) | Deed::Cycle(_) | Deed::Drink | Deed::Tinker | Deed::Rest(_) | Deed::Shoulder(_))
     }
 }
 
@@ -195,6 +201,13 @@ pub fn joints(pose: &Pose, w: f32, n: u32, right: bool) -> Joints {
             }
             nod = 0.05 + 0.05 * sin(t * 0.4);
         }
+        Deed::Cycle(angle) => {
+            hip = [-0.018, 0.255, 0.0];
+            (lean, twist, gaze) = (0.32, 0.0, 0.0);
+            for (i, f) in feet.iter_mut().enumerate() {
+                *f = add(pedal(angle, sides[i]), [-0.012, SOLE, 0.0]);
+            }
+        }
         Deed::Drink | Deed::Tinker => gaze *= 0.3,
         Deed::Rest(_) => lean += 0.09,
         Deed::Shoulder(_) => {}
@@ -254,6 +267,7 @@ pub fn joints(pose: &Pose, w: f32, n: u32, right: bool) -> Joints {
                 hands[i] = mix3(hands[i], [0.078, 0.226, sides[i] * 0.030], k);
             }
         }
+        Deed::Cycle(_) => hands = sides.map(|side| [0.145, 0.290, 0.073 * side]),
         Deed::Drink => {
             // To the mouth and back to the table.
             let k = smooth(0.55, 0.68, beat(0.11)) * (1.0 - smooth(0.82, 0.94, beat(0.11)));

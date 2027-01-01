@@ -119,6 +119,7 @@ impl World {
 
     /// Search the ways from every depot along the roads.
     pub(super) fn find_ways(&mut self) {
+        self.newspaper_roads();
         let many = if self.knows(Topic::ThirdCart) { 3 } else { 2 };
         for n in 0..self.buildings.len() as u16 {
             if self.building(n).is_some_and(|b| b.kind == Kind::Drones) {
@@ -156,8 +157,9 @@ impl World {
         }
     }
 
-    fn roads(&self, n: u16, clear: bool) -> Vec<(u16, u16, Vec<[i32; 2]>)> {
+    pub(super) fn roads(&self, n: u16, clear: bool) -> Vec<(u16, u16, Vec<[i32; 2]>)> {
         let Some(depot) = self.building(n) else { return Vec::new() };
+        let papers = depot.kind == Kind::Printworks;
         let limit = if clear { u16::MAX } else { FAR };
         let mut from: Vec<Option<(u16, usize)>> = vec![None; self.fields.len()];
         // The nearest first, among equals the one that was seen first.
@@ -177,7 +179,7 @@ impl World {
                 from[i] = Some((1, i));
                 seen += 1;
                 open.push(Reverse((1, seen, i)));
-            } else if f.building > 0 && !reach.iter().any(|r| r.0 == f.building - 1) {
+            } else if !papers && f.building > 0 && !reach.iter().any(|r| r.0 == f.building - 1) {
                 reach.push((f.building - 1, 1, vec![[x, y]]));
             }
         }
@@ -205,6 +207,7 @@ impl World {
                     continue;
                 }
                 if f.building > 0 && f.building - 1 != n && !reach.iter().any(|r| r.0 == f.building - 1) {
+                    if papers && !self.building(f.building - 1).is_some_and(|b| b.kind == Kind::ReadingBox && b.on) { continue; }
                     let mut way = vec![[x, y]];
                     let mut at = i;
                     while let Some((_, back)) = from[at].filter(|f| f.1 != at) {
@@ -222,7 +225,7 @@ impl World {
                 }
             }
         }
-        self.across_fields(&mut reach);
+        if !papers { self.across_fields(&mut reach); }
         reach
     }
 
@@ -245,7 +248,7 @@ impl World {
 
     /// Whether a depot can be reached from here, and how far it is.
     pub fn way_to_depot(&self, n: u16) -> Option<u16> {
-        self.all().filter(|(_, b)| b.kind == Kind::Depot || (b.on && b.rate > 0)).flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).map(|r| r.1).min().or_else(|| self.by_rail(n).then_some(1))
+        self.all().filter(|(_, b)| b.kind == Kind::Depot || (b.kind == Kind::Drones && b.on && b.rate > 0)).flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).map(|r| r.1).min().or_else(|| self.by_rail(n).then_some(1))
     }
 
     fn route_to(&self, depot: u16, other: u16) -> Option<Vec<u16>> {

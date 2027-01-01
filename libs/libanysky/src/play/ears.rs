@@ -38,7 +38,7 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::Tank | Kind::Pharmacy | Kind::FuelShop => Spot::Bubbles,
         Kind::Kitchen => Spot::Kitchen,
         Kind::Bakery => Spot::Bakery,
-        Kind::Press => Spot::Press,
+        Kind::Press | Kind::Printworks => Spot::Press,
         Kind::Catcher | Kind::Sorter | Kind::Salvage => Spot::Scrap,
         Kind::Foundry | Kind::GlassWorks | Kind::CrystalOven => Spot::Furnace,
         Kind::GearShop | Kind::HullShop | Kind::RepairShop => Spot::Shop,
@@ -68,7 +68,7 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::Makerspace => Spot::Makers,
         Kind::Cinema => Spot::Cinema,
         Kind::Observatory => Spot::Stars,
-        Kind::BrassLamp => Spot::Lamp,
+        Kind::BrassLamp | Kind::ReadingBox => Spot::Lamp,
         Kind::SteamFountain => Spot::Fountain,
         Kind::ClockColumn => Spot::Clock,
         Kind::AviatorStatue | Kind::AutomatonStatue => Spot::Square,
@@ -136,9 +136,9 @@ impl Session {
         s.tune = if self.title { Tune::Title } else { tune(self.voyage.as_ref().map_or(w.site, |v| v.site())) };
         if let Some(b) = self.chosen.filter(|_| !self.title).and_then(|n| w.building(n)) {
             s.spot = Some(spot(b.kind));
-            s.busy = runs && b.on && (b.runs() || b.kind.decoration());
+            s.busy = runs && b.on && (w.running(b) || b.kind.decoration());
         }
-        for (_, b) in w.all().filter(|(_, b)| b.on && b.runs()) {
+        for (_, b) in w.all().filter(|(_, b)| b.on && w.running(b)) {
             let [bw, bh] = b.size();
             let n = near(b.x as f32 + bw as f32 / 2.0, b.y as f32 + bh as f32 / 2.0);
             let spec = b.kind.spec();

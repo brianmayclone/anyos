@@ -164,6 +164,7 @@ pub struct Isle {
     pub thinks: [i32; 2],
     pub plea: Option<Plea>,
     pub feast: Option<Feast>,
+    pub(super) bundles: super::delivery::Bundles,
 }
 
 impl World {
@@ -190,6 +191,7 @@ impl World {
         swap(&mut self.thinks, &mut i.thinks);
         swap(&mut self.plea, &mut i.plea);
         swap(&mut self.feast, &mut i.feast);
+        swap(&mut self.bundles, &mut i.bundles);
     }
     /// Turn to another isle. The place of the present one in the list is empty.
     pub(super) fn enter(&mut self, k: u8) {

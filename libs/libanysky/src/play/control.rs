@@ -131,6 +131,15 @@ impl Session {
             Act::StockPage(page) => self.stock_page = page,
             Act::Page(d) => self.page = self.page.saturating_add_signed(d.into()),
             Act::PaperPress => self.world.paper.press_on = !self.world.paper.press_on,
+            Act::BoxIssue(n) => {
+                if let Some(number) = self.world.box_issue(n) {
+                    let page = self.world.paper.issues().position(|issue| issue.number == number);
+                    if let Some(page) = page {
+                        self.open_window(Window::Paper);
+                        self.page = page;
+                    }
+                }
+            }
             Act::PaperTitle => {
                 self.field = self.world.paper.name.clone();
                 self.fresh = true;

@@ -7,6 +7,7 @@ pub mod maintenance;
 pub mod crops;
 pub mod observatory;
 pub mod paper;
+pub mod delivery;
 pub mod belts;
 pub mod bench;
 pub mod cards;

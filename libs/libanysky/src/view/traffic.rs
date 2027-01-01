@@ -21,6 +21,7 @@ pub(super) const TRUCK: f32 = 0.8;
 impl Painter {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn traffic(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], lamps: &mut Vec<V3>, night: f32, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
+        super::cyclist::draw(world, by, s, below, signs);
         for m in &self.street.movers {
             let (at, turn, load) = (m.at, m.turn, m.load);
             match m.who {

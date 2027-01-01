@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 69;
+pub const COUNT: usize = 71;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -20,6 +20,7 @@ pub enum Kind {
     Puncher, Reader, SmallReader,
     ElectricBoiler, RepairShop,
     Digger, Miller, Dredger, Weir, Screw,
+    Printworks, ReadingBox,
 }
 
 /// What a machine does over and over again.
@@ -136,6 +137,8 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(10000, &[(Briquette, 1)], &[]), workers: 3, upkeep: 3, needs: Some(Topic::Hydraulics), ..spec("Kanalbagger", "Seine Eimerkette gräbt neue Bachbetten, immer bergab.", [3, 2], 24, 400, &[(Steel, 16), (Gear, 8)]) },
     Spec { workers: 1, upkeep: 1, stream: true, needs: Some(Topic::Hydraulics), ..spec("Stauwerk", "Staut den Bach auf dem ebenen Boden daneben zu einem See auf.", [2, 1], 12, 350, &[(Steel, 14), (Brass, 6)]) },
     Spec { stream: true, upkeep: 2, needs: Some(Topic::Hydraulics), ..spec("Wasserschnecke", "Speichert Strom als Wasser: Steht sie neben einer Stufe im Bach, füllt sie den See darüber.", [2, 2], 18, 600, &[(Steel, 12), (Brass, 10), (Gear, 6)]) },
+    Spec { steam: 10, workers: 2, upkeep: 2, needs: Some(Topic::Mechanics), ..spec("Druckerei", "Druckt morgens die Zeitung. Schalte die Presse im Lesegerät (N) ein. Verbinde die Lesekästen über Straßen.", [3, 2], 20, 300, &[(Steel, 10), (Gear, 4), (Brass, 2)]) },
+    Spec { needs: Some(Topic::Mechanics), ..spec("Lesekasten", "Hier hält der Zeitungsbote. Im Wohnviertel zeigt der Kasten ein offenes Gesuch an.", [1, 1], 2, 40, &[(Steel, 2), (Brass, 1)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -151,6 +154,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::Puncher, Kind::Reader, Kind::SmallReader,
     Kind::ElectricBoiler, Kind::RepairShop,
     Kind::Digger, Kind::Miller, Kind::Dredger, Kind::Weir, Kind::Screw,
+    Kind::Printworks, Kind::ReadingBox,
 ];
 
 impl Kind {

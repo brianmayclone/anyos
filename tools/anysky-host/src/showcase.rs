@@ -239,7 +239,7 @@ impl Plan {
                 return None;
             }
             (b.x - first) * if b.kind == Makerspace { 20 } else { 0 }
-        } else if b.kind.leisure() {
+        } else if b.kind.leisure() || b.kind == ReadingBox {
             (mid - (self.split - 5)).abs() * 20 + if near(b.kind) { 400 } else { 0 }
         } else if b.kind.decoration() {
             let all = homes().count() as i32;
@@ -460,6 +460,7 @@ fn home(w: &mut World) {
     p.put(w, &[(RadioShop, 1), (Pharmacy, 1), (SuitShop, 1), (HullShop, 1), (FuelShop, 1), (Bakery, 1), (Drones, 2), (Puncher, 1), (Reader, 1), (SmallReader, 1)]);
     p.put(w, &[(Condenser, 24), (Tank, 20), (Kitchen, 12), (Press, 6), (Sorter, 2), (Foundry, 2), (Weaver, 1), (DustTrap, 2), (GlassWorks, 1), (TubeShop, 1), (CoreShop, 1)]);
     features::farming(w);
+    p.put(w, &[(Printworks, 1), (ReadingBox, 2)]);
 }
 
 /// What stands on the other isles.

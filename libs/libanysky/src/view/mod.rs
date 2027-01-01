@@ -10,6 +10,7 @@ pub mod camera;
 mod cardroom;
 pub(crate) mod chart;
 pub mod cast;
+mod cyclist;
 mod depot;
 mod diggers;
 pub mod dress;

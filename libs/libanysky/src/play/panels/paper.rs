@@ -338,19 +338,11 @@ impl Draw<'_> {
         self.button(Area::new(self.width() - 46.0 * k, 12.0 * k, 34.0 * k, 27.0 * k), Act::Close, false, "X");
         self.button(Area::new(14.0 * k, y, 122.0 * k, 27.0 * k), Act::PaperTitle, false, "Titel ändern");
         self.button(Area::new(142.0 * k, y, 104.0 * k, 27.0 * k), Act::Open(Window::Homes), false, "Bewohner");
-        let name = if !news.press_on {
-            "Presse aus"
-        } else if !w.paper_workshop() {
-            "Makerspace fehlt"
-        } else if w.stock_of(0)[Good::Cloth as usize] < 1 {
-            "Kleidung fehlt"
-        } else {
-            "Presse an"
-        };
+        let name = if news.press_on { "Zustellung an" } else { "Zustellung aus" };
         let switch = Area::new(252.0 * k, y, 138.0 * k, 27.0 * k);
         self.button(switch, Act::PaperPress, news.press_on, name);
         if self.hot(switch) {
-            let text = say!("{} Ausgaben verteilt. Der Makerspace auf der Heimatinsel verbraucht eine Kleidung je Morgen und meldet offene Gesuche.", news.delivered);
+            let text = say!("{} Bündel gedruckt. Eine Kleidung je Insel und Morgen. Verbinde Druckerei und Lesekasten mit einer Straße.", news.delivered);
             self.late = Some((14.0 * k, y - 36.0 * k, text));
         }
     }
