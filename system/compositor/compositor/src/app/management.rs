@@ -744,7 +744,13 @@ fn user_name(uid: u32, buf: &mut [u8; 32]) -> Option<&str> {
 }
 
 fn save_last_login() {
-    if let Some(name) = user_name(SIGNED_IN_UID.load(Ordering::Acquire), &mut [0u8; 32]) {
+    let uid = SIGNED_IN_UID.load(Ordering::Acquire);
+    // Match the sign-in picker. A rescue visit must leave the previous
+    // personal selection intact. Older installations can still offer root.
+    if uid == 0 && anyos_std::users::administrator_exists() {
+        return;
+    }
+    if let Some(name) = user_name(uid, &mut [0u8; 32]) {
         persist_last_login_user(name);
     }
 }
