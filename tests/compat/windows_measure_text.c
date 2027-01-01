@@ -152,6 +152,9 @@ static void negative(const W *name, H instance) {
         H window = CreateWindowExW(0, name, L"", styles[i % 3], 0, 0, i < 6 ? -5 : 100, i >= 3 ? -3 : 25, 0, 0, instance, 0);
         CHECK(window && DestroyWindow(window));
     }
+    // CW_USEDEFAULT as the width chooses both.
+    H window = CreateWindowExW(0, name, L"", 0x02cf0000, (int)0x80000000, 0, (int)0x80000000, -1, 0, 0, instance, 0);
+    CHECK(window && DestroyWindow(window));
 }
 
 void mainCRTStartup(void) {
