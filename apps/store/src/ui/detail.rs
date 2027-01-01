@@ -148,13 +148,14 @@ fn heading(view: &ui::View, s: &str, x: i32, y: i32, w: u32) {
 }
 
 pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
-    let pkg = &state.packages[index];
-    let key = pkg.key();
+    let key = state.packages[index].key();
     if state.edition_page.key.as_ref() != Some(&key) {
+        state.packages[index].refresh_shortcut_version();
         state.edition_page.key = Some(key);
         state.edition_page.offset = 0;
         state.edition_page.more = false;
     }
+    let pkg = &state.packages[index];
     let ready = lxe::ready(&liblxecore::config::LxeConfig::load());
     let m = edition(pkg, ready);
     state.edition_page.gallery.select(&m.screenshots);

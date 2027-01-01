@@ -371,6 +371,33 @@ pub fn format_size(bytes: u64) -> String {
     anyos_std::i18n::size(bytes)
 }
 
+fn bundle_info(path: &str) -> Option<String> {
+    let conf = format!("{path}/Info.conf");
+    let mut st = [0; 7];
+    if fs::lstat(&conf, &mut st) != 0 || st[0] != 0 || st[1] > 8192 || st[2] & 1 != 0 {
+        return None;
+    }
+    fs::read_to_string(&conf).ok()
+}
+
+impl PackageInfo {
+    /// Explicit menu sync can update a launcher without replacing the bundle.
+    /// Catalog products continue to use their installation receipts.
+    pub fn refresh_shortcut_version(&mut self) -> bool {
+        if self.product.is_some() || !self.present {
+            return false;
+        }
+        let (Some(id), Some(path)) = (&self.windows, &self.bundle) else { return false };
+        let Some(info) = bundle_info(path) else { return false };
+        let Some(version) = libopen::launcher::refreshed_version(id, &info) else { return false };
+        if version == self.version {
+            return false;
+        }
+        self.version = version;
+        true
+    }
+}
+
 /// Resolve icon paths late. A user can move bundles into personal subfolders.
 pub fn discover(
     entries: &mut Vec<PackageInfo>,
@@ -400,14 +427,7 @@ pub fn discover(
             }
             continue;
         };
-        let conf = format!("{path}/Info.conf");
-        let mut st = [0; 7];
-        if fs::lstat(&conf, &mut st) != 0 || st[0] != 0 || st[1] > 8192 || st[2] & 1 != 0 {
-            continue;
-        }
-        let Ok(text) = fs::read_to_string(&conf) else {
-            continue;
-        };
+        let Some(text) = bundle_info(&path) else { continue };
         let prop = |prefix: &str| {
             text.lines()
                 .find_map(|line| line.strip_prefix(prefix))
@@ -415,6 +435,7 @@ pub fn discover(
         };
         let name = prop("name=").filter(|s| !s.is_empty()).unwrap_or(stem);
         if let Some(id) = prop("lxe_desktop=").and_then(|s| s.strip_suffix(".desktop")) {
+            let mut st = [0; 7];
             // Match on the published desktop ID. Display names can collide
             // across packages, languages and native applications.
             if prop("exec=") == Some("Launch")

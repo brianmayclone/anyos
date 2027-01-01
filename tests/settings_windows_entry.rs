@@ -96,3 +96,21 @@ fn refresh_marks_an_actual_one_point_zero_for_settings() {
     assert_eq!(launcher_version(true, &info, "1.0".into()), "");
     assert_eq!(launcher_version(true, &refreshed, "1.0".into()), "1.0");
 }
+
+#[test]
+fn refreshed_version_requires_the_selected_launcher() {
+    use launcher::refreshed_version;
+    let info = format!("id={ID}\nexec=Launch\nwxe_link={LINK}\nversion_source=ProductVersion\n");
+    let new = format!("{info}version=0.85\n");
+    assert_eq!(refreshed_version(ID, &new).as_deref(), Some("0.85"));
+    assert_eq!(refreshed_version(ID, &format!("{info}version=\n")).as_deref(), Some(""));
+    assert_eq!(refreshed_version(ID, &info), None);
+    assert_eq!(refreshed_version("org.wxe.Other", &new), None);
+    assert_eq!(refreshed_version(ID, &format!("{new}id={ID}\n")), None);
+    assert_eq!(refreshed_version(ID, &format!("{new}version=2\n")), None);
+    for extra in ["exec=Other", "wxe_link=Other.lnk", "version_source=Other", " version =2"] {
+        assert_eq!(refreshed_version(ID, &format!("{new}{extra}\n")), None);
+    }
+    assert_eq!(refreshed_version(ID, &new.replace("exec=Launch", "exec=Other")), None);
+    assert_eq!(refreshed_version(ID, &new.replace("ProductVersion", "Other")), None);
+}

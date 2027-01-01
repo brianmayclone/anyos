@@ -23,3 +23,25 @@ pub fn launcher_version(windows: bool, info: &str, version: String) -> String {
         version
     }
 }
+
+/// Only refresh a version from the same published launcher. A menu sync
+/// writes an empty version if the new executable has no version resource.
+pub fn refreshed_version(id: &str, info: &str) -> Option<String> {
+    let unique = |key: &str| {
+        let mut values = info.lines().filter_map(|line| {
+            let (field, value) = line.split_once('=')?;
+            (field.trim() == key).then_some((field, value))
+        });
+        let (field, value) = values.next()?;
+        (field == key && values.next().is_none()).then_some(value)
+    };
+    if unique("id")? != id
+        || unique("exec")? != "Launch"
+        || unique("wxe_link")?.is_empty()
+        || unique("version_source")? != "ProductVersion"
+        || !windows_launcher(id, info)
+    {
+        return None;
+    }
+    Some(unique("version")?.trim().into())
+}

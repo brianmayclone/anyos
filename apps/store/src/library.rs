@@ -130,6 +130,10 @@ impl AppState {
         if removed {
             self.reload();
             self.show(detail);
+        } else if let Some(index) = self.detail {
+            if self.packages[index].refresh_shortcut_version() {
+                self.render();
+            }
         }
     }
 
