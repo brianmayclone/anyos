@@ -586,6 +586,8 @@ def show(guest, lines, going, args=argparse.Namespace(vulkan_driver=None), after
             said.append(f"SHOW {number + 1} FAIL, {other}")
             print(said[-1], flush=True)
         said.append(f"SHOW {number + 1} {'failed or was too short, FAIL' if early else 'shown' if ended() else 'does not end, FAIL'}: {line}")
+        # Other work on this computer slows the programs, so their speed says little without it.
+        print(f"LOAD of the computer after SHOW {number + 1}: {os.getloadavg()[0]:.0f} on {os.cpu_count()} processors", flush=True)
         print(said[-1], flush=True)
         if not ended():
             try:
