@@ -45,6 +45,15 @@ fn rock(id: block::Id) -> bool {
     matches!(id, block::STONE | block::LIMESTONE | block::FLOWSTONE | block::MOSS | block::GUANO | block::CAVE_ICE | block::GRAVEL | block::SAND | block::CLAY | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE)
 }
 
+/// Whether cobble fell down in a cave. Other cobble is a wall.
+fn fallen(world: &World, [x, y, z]: [i32; 3]) -> bool {
+    let lies = || {
+        let free = |[a, b, c]: [i32; 3]| matches!(world.get_block(x + a, y + b, z + c), block::AIR | block::TORCH);
+        [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].into_iter().all(free) && rock(world.get_block(x, y - 1, z))
+    };
+    lies() || world.lines.find(x, z).is_some_and(|f| f.cells.get(&[x, y, z]) == Some(&block::COBBLESTONE))
+}
+
 /// What stands or hangs in a cave. Rock around it keeps its height.
 fn small(id: block::Id) -> bool {
     matches!(id, block::TORCH | block::GLOWCAP | block::STALACTITE | block::STALAGMITE | block::ICICLE | block::CRYSTAL | block::BONES | block::FERN)
@@ -103,14 +112,12 @@ impl Rock {
             let land = four.iter().map(|c| world.natural(c[0], c[1])).min().unwrap_or(0);
             // Walls of a railway tunnel are hewn, bricks lie on them.
             let bored = if line { four.iter().find_map(|c| world.lines.bore(c[0], c[1])).map(|b| b.y - 1..b.y + 8) } else { None };
-            // What fell down in a cave is as worn as the rest, other cobble is a wall.
-            let heap = four.map(|c| world.lines.find(c[0], c[1]).is_some());
             // Two layers of four cells, the upper one becomes the lower one.
             let layer = |y: i32| {
                 let mut of = Layer::default();
                 for (i, [x, z]) in four.iter().enumerate() {
                     let id = cells.get(*x, y, *z);
-                    let rock = rock(id) || heap[i] && id == block::COBBLESTONE;
+                    let rock = rock(id) || id == block::COBBLESTONE && fallen(world, [*x, y, *z]);
                     of.full |= (rock as u8) << (i % 2 + i / 2 * 4);
                     of.small |= small(id);
                     of.air |= id == block::AIR || small(id);
@@ -385,4 +392,29 @@ fn no_eye_gets_behind_worn_rock() {
         }
     }
     assert!(places > 1000 && close > 0.17, "{places} places, {close}");
+}
+
+#[test]
+fn walls_beside_a_find_stay_straight() {
+    let mut world = World::with_land(42, 9);
+    let (x0, z0) = world.start;
+    let all: Vec<_> = (-8..8).flat_map(|i| (-8..8).map(move |j| (i, j))).filter_map(|(i, j)| world.lines.find(x0 + i * 64, z0 + j * 64)).collect();
+    let find = all.iter().find(|f| f.cells.values().filter(|id| **id == block::COBBLESTONE).count() > 3).unwrap();
+    let [x, y, z] = find.at;
+    world.ensure_chunks_around(x, z, 2);
+    // A wall as buildings of the land have them, which nobody has put there.
+    let wall = |i: i32| [x + 6 + i % 4, y + i / 4, z + 5];
+    for (c, id) in (0..12).map(|i| (wall(i), block::COBBLESTONE)).chain((0..12).flat_map(|i| [-1, 1].map(|d| ([wall(i)[0], wall(i)[1], z + 5 + d], block::AIR)))) {
+        world.chunks.get_mut(&(c[0] >> 4, c[2] >> 4)).unwrap().set((c[0] & 15) as usize, c[1] as usize, (c[2] & 15) as usize, id);
+    }
+    assert!((0..12).all(|i| !fallen(&world, wall(i))));
+    let heap: Vec<_> = find.cells.iter().filter(|(_, id)| **id == block::COBBLESTONE).map(|(c, _)| *c).collect();
+    assert!(heap.iter().all(|c| fallen(&world, *c)));
+    let moved = |c: [i32; 3]| {
+        let (cx, cz) = (c[0] >> 4, c[2] >> 4);
+        let high = world.chunks.get(&(cx, cz)).unwrap().max_y + 1;
+        let rock = Rock::new(&world, &Cells::new(&world, cx, cz, high), cx, cz, high);
+        (0..6).any(|face| rock.as_ref().is_some_and(|r| r.bent(c, face)))
+    };
+    assert!((0..12).all(|i| !moved(wall(i))) && heap.iter().any(|c| moved(*c)));
 }
