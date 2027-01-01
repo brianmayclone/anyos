@@ -91,26 +91,30 @@ static void clipboard_keep(u32 format, void *data, u32 native, u32 changes, int 
 }
 
 // Fetch the single desktop item on first use.
-static void clipboard_fetch(void) {
+static int clipboard_fetch(void) {
     clipboard_refresh(0);
     enter();
     u32 native = clipboard_native, changes = clipboard_changes;
     int unread = clipboard_unread;
     leave();
-    if (!unread) return;
-    void *text = desktop_text();
+    if (!unread) return 1;
+    int busy = 0;
+    void *text = desktop_text(&busy);
+    if (busy) return fail(5);
     if (text) {
         clipboard_keep(CF_UNICODE, text, native, changes, 0);
-        return;
+        return 1;
     }
-    void *files = desktop_files();
+    void *files = desktop_files(&busy);
+    if (busy) return fail(5);
     if (files) {
         clipboard_keep(CF_HDROP, files, native, changes, 0);
-        return;
+        return 1;
     }
     enter();
     if (native == clipboard_native) clipboard_unread = 0;
     leave();
+    return 1;
 }
 
 // Windows offers a text in all three formats. ANSI and OEM text goes through
@@ -142,7 +146,7 @@ static void clipboard_step(u32 format, int nested) {
 static void clipboard_convert(u32 format) { clipboard_step(format, 0); }
 
 static uintptr_t clipboard_read(u32 format, int probe) {
-    clipboard_fetch();
+    if (!clipboard_fetch()) return 0;
     enter();
     int open = clipboard_thread == me();
     leave();
@@ -253,31 +257,39 @@ int WIN(OpenClipboard, 4) OpenClipboard(uintptr_t h) {
 }
 
 // Keep the clipboard open during the transfer so the handles stay valid.
-static void clipboard_publish(void) {
+static int clipboard_publish(void) {
     enter();
     u32 format = clipboard_thread == me() ? clipboard_unsent : 0;
     if (format) clipboard_unsent = 0;
     leave();
-    if (!format) return;
+    if (!format) return 1;
     if (format == CF_UNICODE) clipboard_convert(CF_UNICODE);
     void *data = NULL;
     enter();
     for (unsigned i = 0; i < CLIP_FORMATS; ++i)
         if (clipboard_formats[i].format == format) data = clipboard_formats[i].data;
     leave();
-    if (!data) return;
-    u32 sequence = format == CF_HDROP ? publish_files(data) : publish_text(data);
-    if (!sequence) return;
+    if (!data) return 1;
+    int busy = 0;
+    u32 sequence = format == CF_HDROP ? publish_files(data, &busy) : publish_text(data, &busy);
+    if (busy) {
+        enter();
+        clipboard_unsent = format;
+        leave();
+        return fail(5);
+    }
+    if (!sequence) return 1;
     enter();
     // The program sees one number from its last change on.
     clipboard_changes -= sequence - clipboard_native;
     clipboard_native = sequence;
     leave();
+    return 1;
 }
 
 int WIN(CloseClipboard, 0) CloseClipboard(void) {
     u32 tid = me();
-    clipboard_publish();
+    if (!clipboard_publish()) return 0;
     enter();
     int opened = clipboard_thread == tid;
     if (opened) {
@@ -290,7 +302,7 @@ int WIN(CloseClipboard, 0) CloseClipboard(void) {
 
 u32 WIN(EnumClipboardFormats, 4) EnumClipboardFormats(u32 previous) {
     u32 result = 0;
-    if (!previous) clipboard_fetch();
+    if (!previous && !clipboard_fetch()) return 0;
     enter();
     int open = clipboard_thread == me(), found = !previous;
     for (unsigned i = 0; open && i < CLIP_FORMATS; ++i) {

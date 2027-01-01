@@ -109,6 +109,7 @@ mod region_info;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod system_region;
 mod ui;
+pub(crate) use ui::forget_clipboard;
 
 /// The answer to a request against `restrict::RULE_FIXED_CODE`
 const STATUS_DYNAMIC_CODE_BLOCKED: u32 = 0xc000_0604;

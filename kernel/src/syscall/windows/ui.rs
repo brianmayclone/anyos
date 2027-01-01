@@ -9,6 +9,7 @@ use libwxeui::*;
 
 mod card;
 mod clipboard;
+pub(crate) use clipboard::forget as forget_clipboard;
 mod combo;
 mod desktop_window;
 mod draw_text;
@@ -608,7 +609,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         });
     }
     if nr == CLIPBOARD_TEXT {
-        return clipboard::dispatch(regs);
+        return clipboard::dispatch(pd, regs);
     }
     if nr == DEVICE_CHANGE {
         // Use the same bounded USB registry as NETLINK_KOBJECT_UEVENT.
