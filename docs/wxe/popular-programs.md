@@ -4,8 +4,8 @@
 
 ## Stand am 01.01.2027
 
-200 Produkte ausgewählt. Einzelversuche für 20 Produkte (R001–017, R021, R038 und R050),
-davon 18 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
+200 Produkte ausgewählt. Einzelversuche für 21 Produkte (R001–017, R021, R027, R038 und R050),
+davon 19 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
 40 zusätzlichen Firefox-Prüfungen sind offen. Die [gemeinsame Alltagsreihe](../everyday-80.md)
 zählt getrennt und verwendet eine einzige fortlaufende Installation.
 
@@ -32,8 +32,36 @@ zählt getrennt und verwendet eine einzige fortlaufende Installation.
 | R016 | admin | Surf | Foxit PDF Reader | nein | ? | ? | ? | ? | Nach Cookie-Ablehnung und erneut nach Zurück erscheint statt der Downloadseite eine leere Facebook-Seite [#2887](https://github.com/brianmayclone/anyos/issues/2887). |
 | R017 | admin | Surf | CutePDF Writer 4.0, PE32 EXE | ja | nein | ? | ? | ? | CuteWriter.exe, 7813952 Bytes. ShellExecuteEx verweigert Zugriff mit Code 5 [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 | R021 | admin | Surf | VS Code User x64 1.151.1 | ja | ? | ? | ? | ? | 261851472 Bytes. Lizenzdialog zeigt RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). |
+| R027 | admin | Surf | PuTTY 0.85 x64 MSI | ja | ja | ja | ? | ja | 0.7.10701. Download über den direkten Herstellerlink. Beim langen Hostnamen fehlte das letzte Zeichen. Das kurze Kontrollprofil blieb vollständig (#3189). Nach der Deinstallation zeigte die geöffnete App-Liste drei veraltete Einträge. |
 | R038 | admin | Surf | gVim 9.2.1600 x64, PE32-Setup | ja | ? | ? | ? | ? | 0.7.10701, im Finder geöffnet. Englisch gewählt, am Lizenzdialog abgebrochen. ZIP separat geprüft. |
 | R050 | admin | Surf | SumatraPDF 3.6.1 x64 EXE | ja | ja | ja | ja | ja | 0.7.10701. Beim zweiten Start war die PDF wieder offen. Nach dem Entfernen blieben der Programmordner und eine temporäre Batchdatei. |
+
+**R027 auf 0.7.10701.** Die Downloadseite ließ sich in Surf auch nach
+zwei Wiederholungen nicht öffnen. Auf dem Host brach die Verbindung
+ebenfalls ab. Der direkte Download von `the.earth.li` in Surf gelang
+(3 846 144 Bytes, SHA-256
+`2213ebacf962b709411d654a40087508a694756bc4e41c5a1c24ad86596b2511`).
+Nach der Installation aus dem Finder startete PuTTY zweimal über das
+Appmenü. Beim zweiten Start war das Hostfeld leer und der Port stand
+auf 22. Nach „Load“ zeigte „Probe27“ den Port 2227 und `example.invali`.
+Schon das Bild nach dem Speichern zeigt diesen verkürzten Namen.
+Die Eingabefolge enthielt `example.invalid`. Der Netzwerkzugriff
+für PuTTY war ausgeschaltet.
+
+Nach dem Entfernen über die Einstellungen fand die Suche nach „putty“
+keine App mehr. In der geöffneten Liste standen weiterhin Pageant, PSFTP
+und PuTTYgen. Nach dem Herunterfahren fehlten für alle vier Programme
+jeweils die EXE, der Starter und die Windows-Startmenüverknüpfung.
+Die [Korrektur der App-Liste](https://github.com/brianmayclone/anyos/issues/3086)
+kam erst nach diesem Release.
+
+Auf einer zweiten frischen Installation stand der Cursor nach „Ende“
+direkt hinter dem letzten `i`. Die Registrierung enthielt für „Probe27“
+den Wert `example.invali` und für „Kurz27“ den vollständigen Namen
+`lab.test`, jeweils mit Port 2227. Damit fehlte das Zeichen auch im
+gespeicherten Wert. Wo es bei der Eingabe verloren ging, ist offen
+([#3189](https://github.com/brianmayclone/anyos/issues/3189)).
+Die Benutzung bleibt in der Tabelle ungeklärt.
 
 **R050 auf 0.7.10701.** Surf lud den Installer von der Herstellerseite
 (11 075 960 Bytes, SHA-256
@@ -86,7 +114,7 @@ R011 x64, `7z2607-x64.exe`, 1662272 Bytes, SHA-256 bestätigt
 `8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49`.
 Für R013 und R015 liegen keine im Gast verglichenen Hashes vor.
 
-Die admin-Beobachtungen stammen aus der Installation von 0.6.9436 (`84c2e0fd67`), VGA, persönliche Erstkontoplatte mit wegwerfbarem Overlay.
+Die admin-Beobachtungen für R027, R038 und R050 stammen von 0.7.10701. Die übrigen admin-Beobachtungen stammen aus der Installation von 0.6.9436 (`84c2e0fd67`), VGA, persönliche Erstkontoplatte mit wegwerfbarem Overlay.
 
 Die root-Beobachtungen stammen vom 30.12., 9436-LXE,
 VGA, root. Das Manifest nennt `5e8414f8ff`. Surf, Finder und WXE stimmen
