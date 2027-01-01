@@ -589,6 +589,14 @@ Es simuliert Erfolg, Fehler und ausbleibende Objekte bei der Erstellung
 von Textur und Ansicht. Es prüft auch, dass zuerst die Ansicht und danach
 die Textur freigegeben wird. Das Protokoll liegt in `output-model.log`.
 
+Nur das Modell prüft bislang das Zurücklesen einer einzelnen Ausgabefläche
+über eine Staging-Textur. Es vergleicht Y und die verschachtelten U/V-Werte
+mit einer dicht gepackten Referenz. Der Beginn der Farbebene liegt bei
+`RowPitch × Texturhöhe`. Füllbytes am Zeilenende und die unteren sechs Bits
+jedes P010-Werts bleiben unberücksichtigt. Ein einzelner Versuch mit
+`D3D11_MAP_FLAG_DO_NOT_WAIT` zählt bei belegter Textur als fehlender Nachweis.
+Der Test belegt keine Dekodierung durch einen Herstellertreiber.
+
 ### Tests
 
 ```sh

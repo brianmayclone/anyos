@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Exercise the probe's COM calls without creating a device or decoding pixels.
 #include "windows_video_output.h"
+#include "windows_video_readback.h"
 
 enum Scenario {
     READY, TEXTURE_FAILED, TEXTURE_NULL, VIEW_FAILED, VIEW_NULL
@@ -91,6 +92,86 @@ static int configs(const Desc *desc,U avc) {
     return 1;
 }
 
+// Four luma rows and two interleaved chroma rows. Padding is not visible.
+enum ReadCase { MATCH, BAD_Y, BAD_U, BAD_V, BUSY, SHORT_PITCH, NULL_DATA };
+static Obj read_device,context,source,staging;
+static U read_case,steps,unit;
+static unsigned char padded[6*16],tight[6*8];
+
+static int stage_create(Obj *self,const Texture *t,const void *data,Obj **out) {
+    if (self!=&read_device || steps || data || !t || !out ||
+        t->width!=4 || t->height!=4 || t->mips!=1 || t->layers!=1 ||
+        t->format!=(unit==1 ? 103u : 104u) || t->samples!=1 || t->quality || t->bind ||
+        t->usage!=3 || t->cpu!=0x20000 || t->misc) return -1;
+    steps=1;
+    *out=&staging;
+    return 0;
+}
+
+static void stage_copy(Obj *self,Obj *dst,Obj *src) {
+    steps=(steps==1 && self==&context && dst==&staging && src==&source) ? 2 : 99;
+}
+
+static int stage_map(Obj *self,Obj *resource,U sub,U mode,U flags,Mapped *out) {
+    if (steps!=2 || self!=&context || resource!=&staging || sub || mode!=1 ||
+        flags!=0x100000 || !out) {
+        steps=99;
+        return -1;
+    }
+    steps=3;
+    if (read_case==BUSY) return (int)0x887a000a;
+    out->data=read_case==NULL_DATA ? 0 : padded;
+    out->row_pitch=read_case==SHORT_PITCH ? 4*unit-1 : 16;
+    out->depth_pitch=sizeof(padded);
+    return 0;
+}
+
+static void stage_unmap(Obj *self,Obj *resource,U sub) {
+    steps=(steps==3 && self==&context && resource==&staging && !sub) ? 4 : 99;
+}
+
+static U stage_drop(Obj *self) {
+    steps=(self==&staging && steps==(read_case==BUSY ? 3u : 4u)) ? 5 : 99;
+    return 0;
+}
+
+static int readback_model(void) {
+    static void *dev[6]={[5]=stage_create};
+    static void *ctx[48]={[14]=stage_map,[15]=stage_unmap,[47]=stage_copy};
+    static void *resource[3]={[2]=stage_drop};
+    read_device.vt=dev;
+    context.vt=ctx;
+    staging.vt=source.vt=resource;
+    for (unit=1;unit<=2;unit++) {
+        const Codec *codec=&codecs[unit==1 ? 0 : 2];
+        Desc desc={codec->id,4,4,codec->format};
+        for (read_case=MATCH;read_case<=NULL_DATA;read_case++) {
+            for (U i=0;i<24;i++) {
+                U at=(i/4)*16+(i%4)*unit;
+                U value=unit==2 ? (31*i+277)*64 : 7*i+11;
+                tight[i*unit]=(unsigned char)value;
+                padded[at]=(unsigned char)(value | (unit==2 ? 63 : 0));
+                if (unit==2) tight[i*unit+1]=padded[at+1]=(unsigned char)(value>>8);
+            }
+            // Flip the least significant meaningful bit in the last Y, U or V.
+            if (read_case>=BAD_Y && read_case<=BAD_V) {
+                U row=read_case==BAD_Y ? 3 : 5;
+                U col=read_case==BAD_U ? 2 : 3;
+                padded[row*16+col*unit]^=unit==2 ? 64 : 1;
+            }
+            steps=0;
+            int ok=check_readback(&read_device,&context,&source,&desc,tight,24*unit);
+            if (steps!=5 || ok!=(read_case==MATCH)) {
+                VALUE("readback model format",desc.format);
+                VALUE("readback model case",read_case);
+                VALUE("readback model step",steps);
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 void mainCRTStartup(void) {
     static void *device_methods[6]={[2]=drop_object,[5]=make_texture};
     static void *video_methods[16]={[2]=drop_object,[3]=make_decoder,[7]=make_view,[15]=get_config};
@@ -124,5 +205,10 @@ void mainCRTStartup(void) {
     }
     LOG("clear configuration model PASS decoded=0");
     LOG("output model PASS decoded=0");
+    if (!readback_model()) {
+        ExitProcess(1);
+        return;
+    }
+    LOG("readback model PASS decoded=0");
     ExitProcess(0);
 }
