@@ -77,7 +77,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--disk", type=Path, required=True)
     parser.add_argument("--driver", type=Path, required=True, help="gpusim.sys")
-    parser.add_argument("--escape-kernel", type=Path, help="ELF file of the same kernel with the feature display-escape-test")
+    parser.add_argument("--kernel", type=Path, help="ELF file of a kernel, instead of the one in the image")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--show", action="store_true", help="open a window for the guest")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
@@ -99,19 +99,19 @@ def main():
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", disk, guest_disk], check=True)
         files = [(build(work, bits), f"/System/bin/work{bits}.exe") for bits in (64, 32)]
         files += display.package(work, args.driver, hashlib.sha256(args.driver.read_bytes()).hexdigest())
-        if args.escape_kernel:
+        if args.kernel:
             kernel = work / "kernel.bin"
-            subprocess.run(["objcopy", "-O", "binary", args.escape_kernel, kernel], check=True)
+            subprocess.run(["objcopy", "-O", "binary", args.kernel, kernel], check=True)
             files.append((kernel, "/System/kernel.bin"))
         inject(disk, guest_disk, files)
-        if args.escape_kernel:
+        if args.kernel:
             inject_esp_kernel(disk, guest_disk, kernel)
         with boot(args, guest_disk, fresh=True) as guest:
             guest.offset = 0
             guest.wait(b"NT display: engine started", 30)
             guest.command("wxe setup", expected_status=0)
             results = [(bits, guest.command(f"wxe run /system/bin/work{bits}.exe")) for bits in (64, 32, 64)]
-    wanted = b"77" if args.escape_kernel else b"0"
+    wanted = b"77"  # private data gets to the driver, in every kernel since 0.7.12299
     for number, (bits, output) in enumerate(results):
         (args.output / f"run{number}-{bits}.log").write_bytes(output)
         codes = re.findall(rb"wxe run: process \d+ exited with (\d+)\b", output)
