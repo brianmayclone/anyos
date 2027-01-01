@@ -48,18 +48,46 @@ static int equal(const W *s, const W *word) {
     while (*word) if (*s++ != *word++) return 0;
     return !*s;
 }
+// The caller already owns "name". In listen, hold all 64 while a
+// different account fills its own 64 slots using the very same names.
+static H quota_slot(U i) {
+    static W path[] = L"\\\\.\\mailslot\\WXE\\quota3161-00";
+    U end = sizeof path / sizeof *path - 1;
+    path[end - 2] = '0' + i / 10;
+    path[end - 1] = '0' + i % 10;
+    return CreateMailslotW(path, 1, 0, 0);
+}
+static void quota(H reader, int listen) {
+    H slots[63];
+    for (U i = 0; i < 63; ++i) {
+        slots[i] = quota_slot(i);
+        CHECK(slots[i] != INVALID);
+    }
+    CHECK(CreateMailslotW(name, 4, 0, 0) == INVALID && GetLastError() == 183);
+    CHECK(quota_slot(63) == INVALID && GetLastError() == 8);
+    CHECK(CloseHandle(slots[31]));
+    slots[31] = quota_slot(63);
+    CHECK(slots[31] != INVALID);
+    CHECK(quota_slot(31) == INVALID && GetLastError() == 8);
+    if (listen) {
+        U n;
+        char byte;
+        CHECK(ReadFile(reader, &byte, 1, &n, 0) && n == 1 && byte == '!');
+    }
+    for (U i = 0; i < 63; ++i) CHECK(CloseHandle(slots[i]));
+    CHECK(CloseHandle(reader));
+}
 static void pair(const W *role) {
     U n;
-    char byte;
     if (equal(role, L"listen")) {
         H reader = CreateMailslotW(name, 4, 60000, 0);
         CHECK(reader != INVALID);
-        CHECK(ReadFile(reader, &byte, 1, &n, 0) && n == 1 && byte == '!');
-        CHECK(CloseHandle(reader));
+        quota(reader, 1);
     } else if (equal(role, L"foreign")) {
         CHECK(sender() == INVALID && GetLastError() == 2);
         H other = CreateMailslotW(name, 4, 0, 0);
-        CHECK(other != INVALID && CloseHandle(other));
+        CHECK(other != INVALID);
+        quota(other, 0);
     } else {
         CHECK(equal(role, L"send"));
         H writer = sender();
@@ -199,6 +227,9 @@ void start(void) {
         self_test();
         duplicates();
         close_pending();
+        H reader = CreateMailslotW(name, 4, 0, 0);
+        CHECK(reader != INVALID);
+        quota(reader, 0);
     }
     ExitProcess(0);
 }

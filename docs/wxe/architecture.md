@@ -197,8 +197,9 @@ Local `\\.\mailslot\` names identify a reader within one account. Opening a
 writer also checks the pipe capability and the reader's access policy. The
 last reader closes the slot. Writers to an old slot cannot address a new
 reader that later takes the same name. The queue holds at most 256 messages
-and 256 KiB per slot, with up to 128 live names. A short read leaves the
-next message in place. Only synchronous transfers are supported.
+and 256 KiB per slot, with up to 64 live names per UID and 128 overall.
+A short read leaves the next message in place. Only synchronous transfers
+are supported.
 
 Use `tests/compat/build-pe-mailslot.sh OUT32 OUT64` and
 `tests/compat/build-pe-directory-object.sh OUT32 OUT64` to build the probes.

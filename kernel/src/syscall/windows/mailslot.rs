@@ -21,6 +21,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const PREFIX: &str = r"\\.\mailslot\";
 const MAX_SLOTS: usize = 128;
+const PER_OWNER: usize = MAX_SLOTS / 2;
 const MAX_MESSAGES: usize = 256;
 const CAPACITY: usize = 256 * 1024;
 static SERVERS: Spinlock<Vec<Weak<Slot>>> = Spinlock::new(Vec::new());
@@ -112,10 +113,14 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     {
         let mut list = SERVERS.lock();
         list.retain(|w| w.upgrade().is_some_and(|s| s.alive.load(Ordering::Acquire)));
-        if list.iter().filter_map(Weak::upgrade).any(|s| s.owner == slot.owner && s.name == slot.name) {
-            return Err(183);
+        let mut owned = 0;
+        for server in list.iter().filter_map(Weak::upgrade).filter(|s| s.owner == slot.owner) {
+            if server.name == slot.name {
+                return Err(183);
+            }
+            owned += 1;
         }
-        if list.len() >= MAX_SLOTS {
+        if owned >= PER_OWNER || list.len() >= MAX_SLOTS {
             return Err(8);
         }
         list.push(Arc::downgrade(&slot));
