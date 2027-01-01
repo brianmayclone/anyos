@@ -85,8 +85,11 @@ const COLOURS: [[&str; 2]; 4] = [
 
 /// How a surface gives light back: a lobe as wide as it is rough, brighter at a
 /// flat angle, and of its own colour if it is metal.
-const GLOSS: [&str; 2] = ["    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish * (1.0 + wet * 3.0);", "    // Water fills the joints first, there it is as smooth as a mirror.
-    float pool = clamp(wet * 1.6 - stuff.r * 0.9, 0.0, 1.0) * level * polish;
+const GLOSS: [&str; 2] = ["    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish * (1.0 + wet * 3.0);", "    // Water fills the joints first, then it stands in the hollows of level
+    // ground, where it is as smooth as a mirror.
+    float hollow = texture2D(uVariation, fract(vWorld.xz * 0.061 + 0.37)).r * 0.75 + texture2D(uVariation, fract(vWorld.zx * 0.23)).r * 0.25;
+    float pool = clamp((wet * 0.31 - hollow - (stuff.r - 0.6) * 0.10) * 16.0, 0.0, 1.0) * clamp(n.y * 12.0 - 11.0, 0.0, 1.0) * polish * (vSurface.y > 0.1 ? 0.0 : 1.0);
+    albedo *= 1.0 - 0.35 * pool;
     float rough = mix(stuff.g, 0.12, max(pool, wet * 0.35));
     bumped = normalize(mix(bumped, n, pool * 0.85));
     float tight = rough * rough;
@@ -106,7 +109,7 @@ const JOINTS: [&str; 2] = ["    vec3 light = sky + sun * lit * (direct + through
 
 /// The sky in what is smooth: puddles, ice, metal and polished stone.
 const MIRROR: [&str; 2] = ["    // Polished things have a negative value here", "    float glance = 1.0 - max(-dot(ray, bumped), 0.0);
-    float back = (1.0 - rough) * (1.0 - rough) * (0.04 + 0.96 * glance * glance * glance * glance * glance);
+    float back = (1.0 - rough) * (1.0 - rough) * (mix(0.04, 0.10, pool) + 0.9 * glance * glance * glance * mix(glance * glance, 1.0, pool));
     vec3 thrown = ray - bumped * (2.0 * dot(ray, bumped));
     vec3 over = mix(uBounce * 0.7, uSkyLight * 1.1, clamp(thrown.y * 4.0 + 0.5, 0.0, 1.0)) * min(vSurface.x, 1.0) * airy;
     color += over * back * (1.0 - snow);
