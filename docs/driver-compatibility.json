@@ -13058,7 +13058,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Import inventory and host ABI test only. For 1002:13C0, u0200157.inf lists revisions C1, C2, C5–C7, C9–CB, D1–D3 and E1–EA. C3, C4, CC and CD require one board named there. Special APCs are disabled at APC level and above. No hardware run. Basic registry enumeration returns direct children. Host tests check per-thread nesting of critical regions and KeAreApcsDisabled independently of the IRQL-based special APC check. APC delivery is not implemented. Source review confirms that PsIsSystemThread reports true for all exposed thread objects, including the control worker carrying a synchronous caller PID. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading.",
+    "scope": "Import inventory and host ABI test only. For 1002:13C0, u0200157.inf lists revisions C1, C2, C5–C7, C9–CB, D1–D3 and E1–EA. C3, C4, CC and CD require one board named there. Special APCs are disabled at APC level and above. No hardware run. Basic registry enumeration returns direct children. Host tests check per-thread nesting of critical regions and KeAreApcsDisabled independently of the IRQL-based special APC check. APC delivery is not implemented. Source review confirms that PsIsSystemThread reports true for all exposed thread objects, including the control worker carrying a synchronous caller PID. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading. AMD Vulkan PE64 model probe (1002:13C0) loaded amdvlk64.dll but reached an unresolved VirtualAlloc2FromApp during allocator startup. Host fixtures test constrained local allocations, file identity rechecks and sequential UUIDs. OpenFileById covers the reference file only. Driver startup after these changes and physical acceleration remain unverified.",
     "source": "drivers/nt/wddm/guards.rs",
     "evidence": [
       "drivers/nt/context/critical.rs",
@@ -13066,7 +13066,11 @@
       "docs/windows-drivers.md",
       "tests/drivers/nt/wddm_keys.rs",
       "tests/drivers/nt/etw.rs",
-      "tests/drivers/nt/wddm_unload.rs"
+      "tests/drivers/nt/wddm_unload.rs",
+      "tests/compat/windows_app_alloc_host.c",
+      "tests/compat/windows_file_id_host.c",
+      "tests/compat/windows_uuid_sequence_host.c",
+      "tests/compat/windows_amd_icd_imports.c"
     ],
     "basis": "windows",
     "shipped": false,

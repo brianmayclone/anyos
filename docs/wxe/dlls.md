@@ -2352,3 +2352,34 @@ shared drive are trusted this way, because changing them or their times needs
 the permission to maintain Windows programs. For all others the content counts
 at every start. The code is in
 `libs/libwxecore/src/runtime_files.rs`.
+
+## AMD Vulkan PE64 startup imports
+
+The AMD model first loaded amdvlk64.dll and called an unresolved
+VirtualAlloc2FromApp while setting up its thread-local allocator. The
+import inventory covered 298 eager entries and two delay imports. The
+loader also looked up FlsGetValue2 dynamically. The model run describes
+the failure before the changes below.
+
+* VirtualAlloc2FromApp supports the current process, non-executable
+  private pages and one address requirement. The upper bound is
+  inclusive. Explicit reservations go through VirtualAlloc and never
+  overwrite an existing mapping. A constrained search stops after 4096
+  queries. Constrained top-down allocation, NUMA and placeholders remain
+  unsupported. With verbose serial output, the first eight failures
+  report size, allocation type, protection, parameter count, whether a
+  base was specified, and the error in hexadecimal.
+* OpenFileById can reopen the exFAT reference file with a matching
+  FileId or ExtendedFileId. It compares both the volume and the file
+  identity after opening. Looking up other files by ID needs a volume
+  index. GetFinalPathNameByHandleA measures the converted byte count.
+* UuidCreateSequential uses a process-local random multicast node and
+  monotonically increasing UUIDv1 timestamps. It reports local scope.
+* The library-loader contract forwards LoadStringA to USER32.
+  FlsGetValue2 preserves the caller's last error.
+
+Build the standalone probe with
+`tests/compat/build-pe-amd-icd-imports.sh OUT.exe`. Run the resulting
+PE64 file in a fresh guest with write access to C:\Users\Public.
+Exit zero covers the API calls, with file identity conditional on
+FileIdInfo support. The probe does not load a vendor driver.

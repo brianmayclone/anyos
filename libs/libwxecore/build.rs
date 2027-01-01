@@ -40,6 +40,7 @@ fn main() {
         "modeless64", "control_measure", "header_control", "combo_ex",
         "rebar", "load_colors", "print_window", "status_bar",
         "scroll_control", "placement",
+        "app_alloc", "file_id64", "uuid_sequence64",
     ] {
         println!("cargo:rerun-if-changed=win32/{header}.h");
     }
