@@ -26,6 +26,28 @@ const RELEASES: &str = "https://api.github.com/repos/brianmayclone/anyos/release
 const CURRENT: &str = env!("ANYOS_VERSION");
 type Result<T> = core::result::Result<T, &'static str>;
 
+/// Held while the stored drivers change. Only administrators can open it.
+const DRIVERS: &str = "/System/Drivers/nt.lock";
+/// Wait a moment until no other updater holds this file. The answer holds it
+/// until it is dropped. A lock ends with its process, so none stays behind.
+fn only_one(path: &str) -> Result<fs::File> {
+    /// Rights for the owner only
+    const MINE: u16 = 0xF00;
+    if fs::lstat(path, &mut [0; 7]) != 0 {
+        fs::write_bytes(path, b"").map_err(|_| "storage")?;
+        if fs::chmod(path, MINE) != 0 {
+            return Err("storage");
+        }
+    }
+    for _ in 0..50 {
+        if let Ok(file) = fs::File::open_with(path, fs::O_EXLOCK) {
+            return Ok(file);
+        }
+        process::sleep(200);
+    }
+    Err("busy")
+}
+
 fn main() {
     if let Err(code) = run() {
         println!("UPDATE ERROR {}", code);

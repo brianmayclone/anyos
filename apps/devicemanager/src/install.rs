@@ -180,6 +180,13 @@ pub fn connect(state: &State) {
     });
 }
 
+/// Delete what the online search put into the folder of the user.
+pub fn forget_download() {
+    if let Some(folder) = windows::own_download() {
+        windows::clear(&folder);
+    }
+}
+
 fn choose(state: &State, search: Search) {
     let owner = state.borrow().win;
     let first = search.found[0].device().unwrap_or(&search.target.name);

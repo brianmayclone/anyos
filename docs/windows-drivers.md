@@ -129,7 +129,10 @@ loader can load a package itself.
   the device up in the Microsoft Update Catalog, downloads the archive from the
   update servers of Microsoft, checks its digest, unpacks it with `libs/libcab`
   and keeps it only if its signature is valid and its INF fits. The computer of
-  the user gets the driver from Microsoft, anyOS does not hand it on. Verified
+  the user gets the driver from Microsoft, anyOS does not hand it on. The
+  search runs without rights and fills `.cache/drivers` in the folder of the
+  user. Only `driver-add` needs an administrator. It compares the digest and
+  installs a copy that nobody else can change. Verified
   with the RTL8922AE and an emulated 82574L, 82576, vmxnet3 and PVSCSI.
 - The properties of a device show whether an anyOS driver or a Windows driver
   runs, and what became of the Windows package.

@@ -103,7 +103,8 @@ fn spawn(state: &State, args: &str, job: impl FnOnce(u32, u32) -> Job) {
     if pipe != 0 && pipe != u32::MAX {
         const UPDATER: &str = "/System/bin/sysupdate";
         // To look for a driver nobody has to agree.
-        let (program, args) = match args.starts_with("sysupdate driver-check ") {
+        let looks = ["sysupdate driver-check ", "sysupdate windows-driver "];
+        let (program, args) = match looks.iter().any(|order| args.starts_with(order)) {
             true => (UPDATER.into(), args.into()),
             false => anyos_std::authorization::as_admin(UPDATER, args),
         };
@@ -147,6 +148,9 @@ fn poll(state: &State) {
     };
     let reply = core::str::from_utf8(&job.reply).unwrap_or("").trim();
     let windows_search = job.windows.is_some();
+    if job.install {
+        install::forget_download();
+    }
     if let (0, Some(folder)) = (exit, reply.strip_prefix("DRIVER FOLDER ")) {
         if let Some(target) = job.windows {
             return install::search(state, folder.into(), target);
@@ -226,6 +230,24 @@ fn poll(state: &State) {
             return message(t(
                 "Device status changed. Refresh and retry.",
                 "Gerätestatus geändert. Bitte aktualisieren.",
+            ))
+        }
+        (_, "UPDATE ERROR busy") => {
+            return message(t(
+                "Another driver is being installed or searched for. Try again in a moment.",
+                "Gerade wird ein anderer Treiber installiert oder gesucht. Bitte gleich noch einmal versuchen.",
+            ))
+        }
+        (_, "UPDATE ERROR storage") if job.removes => {
+            return message(t(
+                "The driver could not be removed completely. Restart anyOS and try again.",
+                "Der Treiber konnte nicht vollständig entfernt werden. Bitte anyOS neu starten und noch einmal versuchen.",
+            ))
+        }
+        (_, "UPDATE ERROR storage") => {
+            return message(t(
+                "The driver could not be saved. Check the free disk space.",
+                "Der Treiber konnte nicht gespeichert werden. Bitte den freien Speicherplatz prüfen.",
             ))
         }
         _ => return message(t("Driver update failed.", "Treiberupdate fehlgeschlagen.")),

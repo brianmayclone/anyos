@@ -4,7 +4,8 @@
 use super::{
     display,
     model, package_file,
-    windows::{self, clear, Candidate, Package, Trust, DOWNLOAD as FOLDER},
+    only_one,
+    windows::{self, clear, Candidate, Package, Trust, DOWNLOAD},
     Result,
 };
 use alloc::{format, string::String, vec::Vec};
@@ -44,8 +45,8 @@ fn ask(url: &str, form: Option<&str>, marks: &[&str]) -> Result<Option<String>> 
     }
     Ok(None)
 }
-fn room(bytes: u64) -> Result<()> {
-    let enough = fs::statfs("/").is_none_or(|s| s.free_bytes >= bytes.saturating_add(SPARE));
+fn room(folder: &str, bytes: u64) -> Result<()> {
+    let enough = fs::statfs(folder).is_none_or(|s| s.free_bytes >= bytes.saturating_add(SPARE));
     if enough { Ok(()) } else { Err("storage") }
 }
 
@@ -137,9 +138,9 @@ fn fitting(all: Vec<catalog::Entry>, d: &Device) -> Result<Vec<catalog::Entry>> 
     Ok(kept)
 }
 
-/// Get the best signed package for a device into `FOLDER`, newer than a
+/// Get the best signed package for a device into a folder, newer than a
 /// version if there is one.
-fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
+fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str) -> Result<Option<Package>> {
     let mut seen: Vec<[u8; 32]> = Vec::new();
     // False if the catalog did not tell where an entry is
     let mut whole = true;
@@ -162,29 +163,34 @@ fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
             continue;
         }
         seen.push(archive.sha256);
-        clear(FOLDER);
-        room(entry.bytes as u64)?;
-        fs::mkdir(FOLDER);
-        let file = format!("{FOLDER}/package.cab");
+        clear(to);
+        if fs::mkdir(to) != 0 {
+            return Err("storage");
+        }
+        if let Err(full) = room(to, entry.bytes as u64) {
+            clear(to);
+            return Err(full);
+        }
+        let file = format!("{to}/package.cab");
         if !libhttp_client::download(&archive.url, &file) || libhttp_client::last_status() != 200 {
-            clear(FOLDER);
+            clear(to);
             return Err("network");
         }
         if package_file::sha256(&file) != Some(archive.sha256) {
-            clear(FOLDER);
+            clear(to);
             return Err("signature");
         }
         let Some(needed) = package_file::needed(&file) else { continue };
-        if let Err(full) = room(needed) {
-            clear(FOLDER);
+        if let Err(full) = room(to, needed) {
+            clear(to);
             return Err(full);
         }
-        let unpacked = package_file::unpack(&file, FOLDER);
+        let unpacked = package_file::unpack(&file, to);
         fs::unlink(&file);
         if unpacked.is_none() {
             continue;
         }
-        let found = windows::search(FOLDER, device.hw, &device.board).into_iter().find_map(|c| match c {
+        let found = windows::search(to, device.hw, &device.board).into_iter().find_map(|c| match c {
             Candidate::Windows(p) if p.trust == Trust::Signed && (device.graphics() || !p.display()) => Some(p),
             _ => None,
         });
@@ -193,18 +199,29 @@ fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
             return Ok(Some(package));
         }
     }
-    clear(FOLDER);
+    clear(to);
     // A driver that could not be looked at must not count as unsuitable.
     if whole { Ok(None) } else { Err("network") }
 }
 
-/// Fetch a package for Device Manager, which asks before it installs.
+/// Fetch a package for Device Manager, which asks before it installs. Nobody has
+/// to agree to a download: it lands in a folder of the user, and `driver-add`
+/// takes a copy of exactly the package that was chosen there.
 pub fn run(address: &str) -> Result<()> {
-    if process::getuid() != 0 {
-        return Err("admin");
-    }
-    match fetch(&device(address)?, None)? {
-        Some(_) => println!("DRIVER FOLDER {FOLDER}"),
+    let d = device(address)?;
+    let (to, lock): (String, String) = if process::getuid() == 0 {
+        // An installation uses this folder as well.
+        (DOWNLOAD.into(), super::DRIVERS.into())
+    } else {
+        let to = windows::own_download().ok_or("storage")?;
+        let (parent, _) = to.rsplit_once('/').ok_or("storage")?;
+        fs::mkdir(parent);
+        let lock = format!("{to}.lock");
+        (to, lock)
+    };
+    let _only = only_one(&lock)?;
+    match fetch(&d, None, &to)? {
+        Some(_) => println!("DRIVER FOLDER {to}"),
         None => println!("DRIVER NONE"),
     }
     Ok(())
@@ -317,6 +334,7 @@ pub fn install(address: &str) -> Result<()> {
     if process::getuid() != 0 {
         return Err("admin");
     }
+    let _only = only_one(super::DRIVERS)?;
     let d = device(address)?;
     let old = windows::installed_version(d.at, &d.board);
     let above = old.as_deref().and_then(catalog::numbers);
@@ -325,7 +343,7 @@ pub fn install(address: &str) -> Result<()> {
     }
     println!("DRIVER SEARCH");
     let first = offer(&d, above)?;
-    let Some(package) = fetch(&d, above)? else {
+    let Some(package) = fetch(&d, above, DOWNLOAD)? else {
         if let Some(version) = first {
             remember(d.id, &version);
         }
@@ -341,7 +359,7 @@ pub fn install(address: &str) -> Result<()> {
         display::cancel(d.id).map_err(|_| "storage")?;
     }
     let stored = package.replace(d.id);
-    clear(FOLDER);
+    clear(DOWNLOAD);
     stored.map_err(|_| "storage")?;
     if shown {
         match display::activate(d.at, &d.board) {

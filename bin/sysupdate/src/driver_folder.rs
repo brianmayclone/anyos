@@ -20,6 +20,7 @@ pub fn run(line: &str) -> Result<()> {
     if process::getuid() != 0 {
         return Err("admin");
     }
+    let _only = super::only_one(super::DRIVERS)?;
     // The folder is last, because it may have blanks.
     let mut words = line.trim_start().splitn(6, ' ');
     let mut word = || words.next().ok_or("manifest");

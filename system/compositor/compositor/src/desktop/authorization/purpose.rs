@@ -67,7 +67,7 @@ pub(crate) fn purpose(line: &str) -> Purpose {
             verb = install;
             tr("Install updates on this computer?", "Updates auf diesem Computer installieren?")
         }
-        // It only fetches the package. Device Manager asks before it installs it.
+        // It only fetches the package. Device Manager does so without rights.
         ("/System/bin/sysupdate", "windows-driver") => {
             verb = tr("Search", "Suchen");
             tr("Search for a driver at Microsoft and download it?", "Einen Treiber bei Microsoft suchen und herunterladen?")

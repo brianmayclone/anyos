@@ -338,6 +338,12 @@ pub fn installed_version(at: [u8; 3], device: &libinf::Hardware) -> Option<Strin
 /// nobody can exchange the files.
 pub const DOWNLOAD: &str = "/System/Drivers/download";
 
+/// Where the updater puts a package that it fetches without rights. `gather`
+/// takes only the chosen package from there.
+pub fn own_download() -> Option<String> {
+    anyos_std::user_dirs::home().map(|home| format!("{home}/.cache/drivers"))
+}
+
 /// Remove a folder with everything in it.
 pub fn clear(path: &str) -> bool {
     if let Ok(entries) = fs::read_dir(path) {
@@ -621,8 +627,8 @@ pub fn message(answer: &str) -> Option<&'static str> {
                "Entfernt. Das Gerät nutzt wieder seinen anyOS-Treiber."),
         "DRIVER GONE" => t("Removed. The device has no driver now.",
                "Entfernt. Das Gerät hat jetzt keinen Treiber."),
-        "DRIVER REMOVED" => t("Removed. The change takes effect after a restart.",
-               "Entfernt. Die Änderung wirkt nach einem Neustart."),
+        "DRIVER REMOVED" => t("Removed. The device may not work until you restart anyOS.",
+               "Entfernt. Das Gerät funktioniert eventuell erst nach einem Neustart von anyOS wieder."),
         "DRIVER STAYS" => t("Removed. The running driver stays until the next start.",
                "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv."),
         "GRAPHICS STARTED" => display::outcome(display::Live::Active),

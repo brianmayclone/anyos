@@ -18,7 +18,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Graphics drivers
 
-- When Device Manager looks for a driver at Microsoft, the question for an administrator says so and no longer speaks of installing. The notices about an incomplete update and damaged settings are shorter, so that nothing is cut off. (#3105)
+- The notices about an incomplete update and damaged settings are shorter, so that nothing is cut off. (#3105)
 - anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. In virtual machines the display changes to such a driver and back while anyOS runs, and your windows stay open. If the driver fails, the former display returns. On real graphics cards the driver is only stored for now and not in use. (#3105)
 
 ### anyPage
@@ -72,6 +72,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Device Manager
 
+- To look for a driver at Microsoft needs no password any more. Only the installation asks for an administrator, so there is one question instead of two. (#3118)
+- Two driver installations at the same time no longer get in each other's way: the second one waits for a moment or says that another one is running. Messages name a full disk, and say when a device may not work until a restart after its driver is removed. (#3118)
 - Installing a driver from a folder and removing it asks for the password of an administrator instead of refusing. The question warns of a driver without a valid signature. (#3118)
 
 ### Settings
