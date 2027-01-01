@@ -22,6 +22,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - When a program excludes an area from drawing with `ExcludeClipRect`, focus outlines, frames, fills and bitmap copies now leave that area untouched. (#3263, #3264, #3265)
 
+### Network
+
+- A Windows driver of a network or Wi-Fi card that hangs as it starts no longer stops the whole computer at its start. (#1898)
+
 ## 0.7.12302 (2027-01-02)
 
 ### Network
