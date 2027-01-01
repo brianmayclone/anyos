@@ -204,7 +204,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows programs that wait for changes in a folder with an event, with a routine or in a thread of their own are told about them. Before, only those with a completion port were. (#3150)
 - Windows programs can open a file again through a handle they already have. The setup of paint.net needs this to unpack its files. (#2972)
 - Windows programs accept signatures of software makers that were made with Microsoft’s signing service, such as that of paint.net. (#2972)
-- File searches in 64-bit Windows C programs now report available modification times. (#2629)
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
 - Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
 - Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
