@@ -18,7 +18,8 @@ def prepare(root, opt, glibc):
                     "-nostdlib", "-static", HERE / "linux_signal32.c", "-o", opt / "signal32"],
                    check=True)
     for bits in (32, 64):
-        for source, prefix in (("ppoll", "pp"), ("ifconf", "if"), ("splice", "sp"), ("beneath", "bn")):
+        for source, prefix in (("ppoll", "pp"), ("ifconf", "if"), ("splice", "sp"),
+                               ("beneath", "bn"), ("ip_options", "ipo")):
             subprocess.run(["cc", f"-m{bits}", "-O2", "-ffreestanding", "-fno-stack-protector",
                             "-fno-pie", "-no-pie", "-fomit-frame-pointer", "-mstackrealign",
                             "-nostdlib", "-static", HERE / f"linux_{source}.c", "-o", opt / f"{prefix}{bits}"],
@@ -97,6 +98,10 @@ def main():
             check(b"LXE_IFCONF_OK" in guest.command(f"lxe run --user /opt/if{bits}"),
                   f"{bits}-bit network device enumeration failed")
         print("PASS IPv4 interface ioctls, short buffers and compat layout")
+        for bits in (32, 64):
+            check(b"LXE_IP_OPTIONS_OK" in guest.command(f"lxe run --user /opt/ipo{bits}"),
+                  f"{bits}-bit IP_OPTIONS query failed")
+        print("PASS empty IPv4 options on TCP, UDP and accepted loopback sockets")
         for bits in (32, 64):
             check(b"LXE_BENEATH_OK" in guest.command(f"lxe run --user /opt/bn{bits}"),
                   f"{bits}-bit constrained directory lookup failed")

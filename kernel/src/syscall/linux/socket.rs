@@ -48,6 +48,7 @@ const SOCK_RAW: u64 = 3;
 const SOCK_NONBLOCK: u64 = 0x800;
 const SOCK_CLOEXEC: u64 = 0x80000;
 
+const IP_OPTIONS: u64 = 4;
 const IPPROTO_TCP: u64 = 6;
 const TCP_NODELAY: u64 = 1;
 const TCP_KEEPIDLE: u64 = 4;
@@ -1531,6 +1532,17 @@ fn apply_tcp_option(id: u32, level: u64, opt: u64, value: i32, timers: Option<(u
     Ok(0)
 }
 
+// LXE sends no optional IPv4 header bytes. A dual-stack socket can
+// also be queried at the IPv4 level, even before it has a peer.
+fn ip_options_socket(id: u32) -> Result<(), i32> {
+    let entry = socket_entry(id).ok_or(EBADF)?;
+    match entry.kind {
+        LinuxSocketKind::InetStream | LinuxSocketKind::InetDatagram
+        | LinuxSocketKind::Inet6Stream | LinuxSocketKind::Inet6Datagram => Ok(()),
+        _ => Err(EOPNOTSUPP),
+    }
+}
+
 pub(super) fn linux_setsockopt(
     fd: u32,
     level: u64,
@@ -1542,6 +1554,13 @@ pub(super) fn linux_setsockopt(
         Ok(id) => id,
         Err(e) => return linux_err(e),
     };
+    if level == 0 && optname == IP_OPTIONS {
+        if let Err(errno) = ip_options_socket(id) {
+            return linux_err(errno);
+        }
+        // Clearing is a no-op. Do not claim to transmit nonempty options.
+        return if optlen == 0 { 0 } else { linux_err(ENOPROTOOPT) };
+    }
     let tcp = || socket_entry(id).is_some_and(|s| {
         matches!(s.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream)
     });
@@ -1597,6 +1616,18 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let len = unsafe { core::ptr::read_unaligned(optlen as *const i32) };
     if len < 0 {
         return linux_err(EINVAL);
+    }
+    if level == 0 && optname == IP_OPTIONS {
+        if let Err(errno) = ip_options_socket(socket_id) {
+            return linux_err(errno);
+        }
+        // IP_OPTIONS is a byte string. With no bytes to copy, optval
+        // may even be null. Only the four-byte socklen_t is written.
+        return if handlers::helpers::copy_to_user_bytes(optlen, &0u32.to_ne_bytes(), 4) {
+            0
+        } else {
+            linux_err(EFAULT)
+        };
     }
     if level == SOL_SOCKET && optname == SO_PEERCRED {
         let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF) };

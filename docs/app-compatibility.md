@@ -57,6 +57,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 ## Linux apps
 
+[Debian Perl 5.36.0](https://github.com/brianmayclone/anyos/issues/2433) · Technical check outside the app totals. On Debian 12.15 in an offline LXE guest, Perl accepted a loopback TCP connection and read zero IPv4 option bytes, previously four. The [ABI test](../tests/compat/linux_ip_options.c) also passed on i386 and x86-64. OpenSSH login remains unverified.
+
 [GNU tar 1.35](https://github.com/brianmayclone/anyos/issues/2435) · Technical check outside the app totals. The Ubuntu 26.04 x86-64 executable with its matching loader and libraries extracted two nested files and a relative symbolic link under LXE. Both files matched byte for byte. With `-xpf`, directories kept mode 0775 and files kept 0664. Package installation was not tested.
 
 **LXE · Release candidate** · [Set up Linux](lxe/README.md#setting-up-lxe) · [App Store](app-store.md#installing-software)

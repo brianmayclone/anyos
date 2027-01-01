@@ -337,8 +337,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         362 => LINUX_SYS_CONNECT,
         363 => LINUX_SYS_LISTEN,
         364 => LINUX_SYS_ACCEPT4,
-        365 if b == 0 && c == 11 => LINUX_SYS_GETSOCKOPT, // IP_RECVERR (int)
-        366 if b == 0 && c == 11 => LINUX_SYS_SETSOCKOPT,
+        365 if b == 0 && matches!(c, 4 | 11) => LINUX_SYS_GETSOCKOPT, // IP_OPTIONS, IP_RECVERR
+        366 if b == 0 && matches!(c, 4 | 11) => LINUX_SYS_SETSOCKOPT,
         // TCP integer options share the same representation on both ABIs.
         365 if b == 6 || (b == 41 && c == 26) => LINUX_SYS_GETSOCKOPT, // IPV6_V6ONLY
         366 if b == 6 || (b == 41 && c == 26) => LINUX_SYS_SETSOCKOPT,

@@ -35,6 +35,17 @@ converting a text with LibreOffice succeeded. Firefox, Chromium, Thunderbird, GI
 Inkscape, Blender, Kate, Audacity, OBS Studio, OpenShot, qBittorrent, mpv, VLC and the
 GNOME programs kept running until the test ended them. Nobody used them further.
 
+## IPv4 options
+
+On IPv4 and IPv6 sockets, LXE returns an empty byte string for
+`getsockopt(IPPROTO_IP, IP_OPTIONS)`. This leaves the value buffer alone
+and sets the returned length to zero. Four zero bytes would tell programs
+such as OpenSSH that options were present. Clearing the options succeeds.
+LXE cannot send options and rejects a nonempty value with `ENOPROTOOPT`.
+
+The [socket probe](../../tests/compat/linux_ip_options.c) covers x86-64
+and i386, including the older i386 `socketcall` query.
+
 ## Process descriptors
 
 `pidfd_open` (434 on x86-64 and i386) opens an LXE process in the caller's
