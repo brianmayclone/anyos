@@ -22,12 +22,14 @@ the changed entry. Versions use the same queue:
 
 1. A record of the hand-over (chain, history, old entry) goes into `/.anyos-versions/pending`, 128 bytes with a checksum within one sector.
    It is data, so the writeback stores it before any entry of the same pass.
-2. The entry of the file changes as it does now, and takes the number of its history in the same write.
+2. The entry of the file changes as it does now. In the same write it takes the number of its history, and the low 16 bits of the number of this version
+   (bytes 6 and 7 of the stream entry).
 3. When that pass is durable, the next `flush_metadata` adds the entry of the version. Once that is durable, the record is cleared.
 
-No extra flush is needed. Power loss before 2: old file. After 2: new file. A mount that finds records walks the volume once, as `recover_links`
-does: if any entry still owns the chain, the record is dropped. Otherwise the version is added, or its clusters are freed. Two entries never own one chain, no
-version is lost and no cluster stays behind. If step 3 fails without an unclear write, the chain is freed; after an unclear one it
+No extra flush is needed, except when a folder of the store grows. Power loss before 2: old file. After 2: new file. A mount that finds records walks the
+volume once, as `recover_links` does. A record counts only if the entry of the file already has its number or a later one: otherwise the change never
+arrived, and its chain may be incomplete. Then the version is added, unless an entry still owns the chain. Two entries never own one chain, and no version of a
+change that arrived is lost. Clusters of changes that never arrived can stay marked as used, as with new files today. If step 3 fails without an unclear write, the chain is freed; after an unclear one it
 stays used until the entry is known to be absent. Step 3 never reclaims space for itself, and never runs inside `make_room`. Saving never fails
 because of a version. Chains in this queue are counted on their own, not as `freed`.
 
@@ -109,6 +111,7 @@ the boot volume (FAT) keeps its own backup.
 ## Parts and tests
 
 `index.rs` histories in memory, `store.rs` entries, `pending.rs` records, `hand_over.rs` queue and recent names, `copy.rs` and `delta.rs`, `policy.rs` thinning
-(no kernel types, tested on the host), `space.rs` reclaiming, `update.rs` groups. Each has a KUnit test on the disk of `links_test.rs`, which
-loses power between any two writes and must find: old or new content, no cluster with two owners, no used cluster marked free.
+(no kernel types, tested on the host), `space.rs` reclaiming, `update.rs` groups. `tests/storage/exfat_versions.rs` runs the exFAT of the
+kernel on the host, on a disk in memory with the passes of the sector cache and the cache of the drive. It loses power at any write and must find: old or new content, every version
+of a change that arrived, no cluster with two owners, no used cluster marked free. The older power-failure tests of the kernel run there as well.
 Speed: sequential write and many small files before and after, at most 3 % slower.

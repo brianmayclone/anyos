@@ -36,9 +36,12 @@ pub(crate) fn any() -> bool {
     ANY.load(AtomicOrdering::Acquire)
 }
 
-/// Programs must not see the store under any path.
+/// Programs must not see this store, nor that of the versions, under any
+/// path. The latter holds for volumes without one as well: nobody else may
+/// create it.
 pub(crate) fn hidden(path: &str) -> bool {
-    any() && path.split('/').any(|part| part.eq_ignore_ascii_case(STORE))
+    path.split('/').any(|part| part.starts_with('.')
+        && (any() && part.eq_ignore_ascii_case(STORE) || part.eq_ignore_ascii_case(versions::STORE)))
 }
 
 /// Path of an object, relative to the root of its volume.
@@ -152,7 +155,7 @@ fn half_created(set: &[u8]) -> bool {
 }
 
 /// Visit the active entry sets of a directory.
-fn each_entry(raw: &[u8], mut visit: impl FnMut(usize, &[u8], u16, u32)) {
+pub(super) fn each_entry(raw: &[u8], mut visit: impl FnMut(usize, &[u8], u16, u32)) {
     let mut i = 0;
     while i + 64 <= raw.len() {
         let total = 1 + raw[i + 1] as usize;
@@ -204,7 +207,7 @@ impl ExFatFs {
         self.child_dir(store, &format!("{:02x}", id & 0xff))?.ok_or(FsError::NotFound)
     }
 
-    fn system_dir(&mut self, parent: u32, name: &str) -> Result<u32, FsError> {
+    pub(super) fn system_dir(&mut self, parent: u32, name: &str) -> Result<u32, FsError> {
         if let Some(dir) = self.child_dir(parent, name)? {
             return Ok(dir);
         }

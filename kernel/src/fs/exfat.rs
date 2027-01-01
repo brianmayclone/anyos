@@ -27,6 +27,7 @@ pub(crate) mod rename_test;
 mod runs;
 mod swap;
 mod timestamps;
+pub(crate) mod versions;
 use crate::fs::timestamps::{FileTimes, TimeUpdate};
 pub(crate) use swap::SwapExtent;
 #[cfg(feature = "kunit")]
@@ -497,6 +498,7 @@ pub struct ExFatFs {
     /// Linked files without a name. The VFS deletes them.
     orphans: Vec<u32>,
     link_counts: RefCell<BTreeMap<u32, u32>>,
+    versions: versions::Versions,
     /// First cluster of the store, or 0.
     link_store: u32,
     /// Do not give out a free cluster that still has a chain. Older versions
@@ -838,7 +840,7 @@ impl ExFatFs {
     pub fn fs_stats(&self) -> (u64, u64) {
         let cluster_size = 1u64 << (self.bytes_per_sector_shift + self.sectors_per_cluster_shift);
         let total = self.cluster_count as u64 * cluster_size;
-        (total, self.free_clusters as u64 * cluster_size)
+        (total, self.free_or_versions() * cluster_size)
     }
 
     // =================================================================
@@ -954,6 +956,7 @@ impl ExFatFs {
             links_dirty: false,
             orphans: Vec::new(),
             link_counts: RefCell::new(BTreeMap::new()),
+            versions: versions::Versions::new(),
             link_store: 0,
             careful: false,
             fresh_names: BTreeSet::new(),
@@ -1001,6 +1004,9 @@ impl ExFatFs {
         if let Err(e) = fs.recover_links() {
             // The files stay readable. Counts are checked again next time.
             crate::serial_println!("exFAT: check of linked files failed: {:?}", e);
+        }
+        if let Err(e) = fs.load_versions() {
+            crate::serial_println!("exFAT: versions of files stay as they are: {:?}", e);
         }
         Ok(fs)
     }
@@ -1072,6 +1078,7 @@ impl ExFatFs {
     pub fn flush_metadata(&mut self) -> Result<(), FsError> {
         self.finish_growth();
         self.release_freed();
+        self.settle_versions();
         self.store_tables()?;
 
         // Only together with other changes: a volume that is just read, such
@@ -1080,7 +1087,7 @@ impl ExFatFs {
             self.repair_dir_sizes();
         }
         // Come back for the clusters that still wait.
-        self.metadata_dirty |= self.has_freed() || self.has_growth();
+        self.metadata_dirty |= self.has_freed() || self.has_growth() || self.versions_unsettled();
 
         // Note: we do NOT call storage::flush() here (AHCI FLUSH CACHE EXT is
         // extremely expensive — 10-100ms). The writeback flushes the drive
@@ -1473,8 +1480,7 @@ impl ExFatFs {
     /// Update the cached free-cluster count and its lock-free mirror.
     fn set_free_clusters(&mut self, value: u32) {
         self.free_clusters = value;
-        self.free_clusters_shared
-            .store(value as u64, AtomicOrdering::Relaxed);
+        self.show_free();
     }
 
     /// Snapshot handles for [`ExFatFsDriver::cached_stats`]:
@@ -2678,8 +2684,8 @@ impl ExFatFs {
         let mut entries = Vec::new();
         let raw = self.read_dir_raw(cluster)?;
         self.parse_dir_entries(&raw, &mut entries);
-        if cluster == self.root_cluster && links::any() {
-            entries.retain(|e| e.name != links::STORE);
+        if cluster == self.root_cluster {
+            entries.retain(|e| !links::hidden(&e.name));
         }
         Ok(entries)
     }
@@ -3625,12 +3631,14 @@ impl ExFatFs {
                 }
                 let total = 1 + found.secondary_count as usize;
                 let off = found.file_entry_offset;
+                let (history, _) = versions::mark_of(&cbuf[off..]);
                 let rest = part.remove(off..off + total * 32);
                 let written = self.write_dir_part(&part);
                 self.changed(&[parent_cluster], written)?;
                 self.forget_later(rest);
                 self.dir_cache_remove(parent_cluster, name);
                 self.set_dir_insert_hint(parent_cluster, cur);
+                self.forget_history(history);
                 if found.attributes & ATTR_DIRECTORY != 0 {
                     self.dir_parents.get_mut().remove(&found.first_cluster);
                     self.unsized_dirs.get_mut().remove(&found.first_cluster);
@@ -3703,6 +3711,10 @@ impl ExFatFs {
                 cbuf[s + 8..s + 16].copy_from_slice(&sz.to_le_bytes()); // ValidDataLength
                 cbuf[s + 20..s + 24].copy_from_slice(&new_cluster.to_le_bytes());
                 cbuf[s + 24..s + 32].copy_from_slice(&sz.to_le_bytes()); // DataLength
+
+                if let Some(mark) = self.versions.assign.take() {
+                    versions::set_mark(&mut cbuf[off..], mark);
+                }
 
                 // Clear contiguous flag (writes may fragment)
                 cbuf[s + 1] = (cbuf[s + 1] & !FLAG_CONTIGUOUS) | 0x01;
@@ -3779,10 +3791,7 @@ impl ExFatFs {
         }
 
         if new_size == 0 {
-            self.update_entry(parent_cluster, name, 0, 0)?;
-            if start_cluster >= 2 {
-                self.free_chain(start_cluster, was_contiguous, old_size)?;
-            }
+            self.empty_file(parent_cluster, name, (start_cluster, was_contiguous, old_size))?;
             return Ok(0);
         }
 

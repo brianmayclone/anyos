@@ -1,0 +1,335 @@
+//! Files are saved in the ways that programs use, while the power fails at any
+//! write. Every content tells its file and its number. See
+//! `tests/storage/exfat_versions.rs` for how to run this.
+use super::*;
+use crate::host_disk::{self, disk};
+use crate::time::NOW;
+use std::collections::{BTreeMap as Map, BTreeSet as Set};
+
+const ROOT_ONLY: u16 = 0xF00;
+
+fn below(random: &mut u64, n: u64) -> u64 {
+    *random ^= *random << 13;
+    *random ^= *random >> 7;
+    *random ^= *random << 17;
+    (*random >> 20) % n
+}
+
+/// 8 bytes say which file and which number this is, the others follow from it.
+fn content(file: u32, number: u32) -> Vec<u8> {
+    let size = 8 + (file as usize * 3911 + number as usize * 7919) % 30_000;
+    let mut data = Vec::with_capacity(size + 8);
+    data.extend(file.to_le_bytes());
+    data.extend(number.to_le_bytes());
+    data.extend((8..size).map(|i| (i * 7 + file as usize * 31 + number as usize * 13 + (i >> 9)) as u8));
+    data
+}
+
+fn which(data: &[u8]) -> Result<(u32, u32), String> {
+    if data.len() < 8 { return Err(format!("only {} bytes", data.len())); }
+    let (file, number) = (u32::from_le_bytes(data[..4].try_into().unwrap()), u32::from_le_bytes(data[4..8].try_into().unwrap()));
+    if file > 100 || number > 100_000 || data != content(file, number) { return Err("mixed content".into()); }
+    Ok((file, number))
+}
+
+fn mount(id: u8) -> ExFatFs {
+    let mut fs = ExFatFs::new(u32::from(id), 0).unwrap();
+    fs.careful = true;
+    fs
+}
+
+fn create(fs: &mut ExFatFs, dir: u32, name: &str, data: &[u8], owner: u16) {
+    fs.create_file_with_mode(dir, name, Some(0xF11), (owner, owner)).unwrap();
+    let (inode, size) = fs.write_file(0, 0, data, 0).unwrap();
+    fs.update_entry(dir, name, size, inode).unwrap();
+}
+
+/// Write a new file and rename it over the old one.
+fn save_by_rename(fs: &mut ExFatFs, dir: u32, name: &str, data: &[u8], owner: u16) {
+    create(fs, dir, "new.tmp", data, owner);
+    fs.keeping(true, |fs| fs.rename_entry(dir, "new.tmp", dir, name)).unwrap();
+}
+
+/// Empty the file and write it again.
+fn save_in_place(fs: &mut ExFatFs, dir: u32, name: &str, data: &[u8]) {
+    fs.keeping(true, |fs| fs.truncate_file(dir, name)).unwrap();
+    let (inode, size) = fs.write_file(0, 0, data, 0).unwrap();
+    fs.update_entry(dir, name, size, inode).unwrap();
+}
+
+fn read(fs: &ExFatFs, inode: u32, size: u64) -> Vec<u8> {
+    let mut data = vec![0; size as usize];
+    let n = fs.read_file(inode, 0, &mut data).unwrap();
+    data.truncate(n);
+    data
+}
+
+fn history(fs: &ExFatFs, dir: u32, name: &str) -> u32 {
+    mark_of(fs.place(dir, name).unwrap().set()).0
+}
+
+/// The numbers of all versions of a file, the oldest first
+fn versions(fs: &ExFatFs, dir: u32, name: &str) -> Result<Vec<(u32, u32)>, String> {
+    fs.versions.index.of(history(fs, dir, name)).map(|(_, version)| {
+        which(&read(fs, encode_inode(version.first, version.contiguous), version.size))
+    }).collect()
+}
+
+/// Flush until nothing waits any more.
+fn settle(fs: &mut ExFatFs) {
+    for _ in 0..4 { fs.link_barrier().unwrap(); }
+    while fs.make_room() {}
+    fs.link_barrier().unwrap();
+    assert!(!fs.versions_unsettled());
+}
+
+/// Every cluster has one owner at most and is marked as used. Returns how many
+/// have none although they are marked.
+fn check_clusters(fs: &ExFatFs) -> Result<u32, String> {
+    let mut used = Set::new();
+    let mut take = |first: u32, count: Option<u32>, what: &str| {
+        let (mut at, mut n) = (Some(first).filter(|&c| c >= 2), 0);
+        while let Some(cluster) = at.filter(|_| count != Some(n)) {
+            if fs.is_cluster_free_idx(cluster - 2) { return Err(format!("{what}: cluster {cluster} is marked free")); }
+            if !used.insert(cluster) { return Err(format!("{what}: cluster {cluster} has two owners")); }
+            n += 1;
+            at = fs.next_cluster(cluster);
+        }
+        if count.is_some_and(|count| count != n) { return Err(format!("{what}: {n} clusters of {count:?}")); }
+        Ok(())
+    };
+    take(2, Some((fs.bitmap.len() as u32).div_ceil(4096)), "bitmap")?;
+    take(fs.root_cluster, None, "root")?;
+    let mut folders = vec![fs.root_cluster];
+    let mut leftover = 0;
+    while let Some(folder) = folders.pop() {
+        let mut found = Vec::new();
+        links::each_entry(&fs.read_dir_raw(folder).unwrap(), |_, set, attributes, first| {
+            let name = ExFatFs::utf16_to_string(&ExFatFs::collect_name(set, 0, set[1], set[35] as usize));
+            let size = u64::from_le_bytes(set[56..64].try_into().unwrap());
+            found.push((name, attributes & ATTR_DIRECTORY != 0, first, set[33] & FLAG_CONTIGUOUS != 0, size));
+        });
+        for (name, is_folder, first, contiguous, size) in found {
+            if contiguous { return Err(format!("{name} without a chain")); }
+            // An interrupted rename can leave both names, see `rename_to_free`.
+            if name == "new.tmp" { leftover = first; continue; }
+            take(first, (!is_folder).then(|| size.div_ceil(4096) as u32), &name)?;
+            if is_folder { folders.push(first); }
+        }
+    }
+    if leftover >= 2 && !used.contains(&leftover) {
+        let mut at = Some(leftover);
+        while let Some(cluster) = at {
+            if fs.is_cluster_free_idx(cluster - 2) || !used.insert(cluster) { return Err(format!("new.tmp: cluster {cluster}")); }
+            at = fs.next_cluster(cluster);
+        }
+    }
+    Ok(fs.cluster_count - fs.count_free_clusters() - used.len() as u32)
+}
+
+fn new_volume(clusters: u32, seed: u64) -> (u8, ExFatFs) {
+    let id = host_disk::attach(host_disk::format(clusters), seed);
+    let mut fs = mount(id);
+    fs.enable_versions().unwrap();
+    fs.link_barrier().unwrap();
+    (id, fs)
+}
+
+fn wait(seconds: u64) { NOW.set(NOW.get() + seconds); }
+
+#[test]
+fn both_ways_to_save_keep_the_old_content() {
+    let (id, mut fs) = new_volume(2000, 1);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    create(&mut fs, root, "b", &content(2, 0), 5);
+    for number in 1..6 {
+        wait(100);
+        save_by_rename(&mut fs, root, "a", &content(1, number), 5);
+        save_in_place(&mut fs, root, "b", &content(2, number));
+    }
+    let wanted = |file| (0..5).map(|number| (file, number)).collect::<Vec<_>>();
+    assert_eq!(versions(&fs, root, "a").unwrap(), wanted(1), "before they are on the disk");
+    settle(&mut fs);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    fs.finish().unwrap();
+    host_disk::pass(id);
+    host_disk::flush(id);
+    let fs = mount(id);
+    for (name, file) in [("a", 1), ("b", 2)] {
+        assert_eq!(versions(&fs, root, name).unwrap(), wanted(file), "after mounting again");
+        let (_, version) = fs.versions.index.newest(history(&fs, root, name)).unwrap();
+        assert_eq!((version.uid, version.mode), (5, 0xF11));
+        assert!(version.saved.abs_diff(NOW.get() as u32) < 3 && version.modified + 90 < version.saved);
+    }
+    assert!(fs.versions.records.as_ref().unwrap().live().is_empty());
+    assert!(fs.read_dir(root).unwrap().iter().all(|entry| !entry.name.starts_with('.')), "the store is in the list");
+    assert!(links::hidden("/mnt/.anyOS-Versions/3") && !links::hidden("/a/.anyos-versions2"));
+    host_disk::detach(id);
+}
+
+#[test]
+fn one_version_for_each_edit_and_none_if_not_wanted() {
+    let (id, mut fs) = new_volume(2000, 2);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(1, 0), 5);
+    for number in 1..10 { save_by_rename(&mut fs, root, "a", &content(1, number), 5); wait(5); }
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0)]);
+    wait(60);
+    save_by_rename(&mut fs, root, "a", &content(1, 10), 5);
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0), (1, 9)]);
+    wait(100);
+    fs.truncate_file(root, "a").unwrap();
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(1, 0), (1, 9)], "the VFS did not ask for it");
+    settle(&mut fs);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
+
+#[test]
+fn history_follows_the_file_but_not_to_another_owner() {
+    let (id, mut fs) = new_volume(2000, 3);
+    let root = fs.root_cluster;
+    let other = fs.create_dir(root, "other").unwrap();
+    for (name, file) in [("a", 1), ("b", 2), ("c", 3)] { create(&mut fs, root, name, &content(file, 0), 5); }
+    wait(100);
+    for (name, file) in [("a", 1), ("b", 2), ("c", 3)] { save_by_rename(&mut fs, root, name, &content(file, 1), 5); }
+    fs.rename_entry(root, "a", other, "a longer name than before.txt").unwrap();
+    assert_eq!(versions(&fs, other, "a longer name than before.txt").unwrap(), [(1, 0)]);
+
+    // Another user replaces the file: neither the old content nor older ones
+    wait(100);
+    save_by_rename(&mut fs, root, "b", &content(4, 0), 6);
+    assert_eq!(versions(&fs, root, "b").unwrap(), []);
+    fs.delete_file(root, "c").unwrap();
+    settle(&mut fs);
+    assert_eq!(fs.versions.index.len(), 1);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
+
+#[test]
+fn versions_count_as_free_space() {
+    let (id, mut fs) = new_volume(2000, 4);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &[1; 400_000], 5);
+    settle(&mut fs);
+    let (_, before) = fs.fs_stats();
+    for _ in 0..3 { wait(100); save_by_rename(&mut fs, root, "a", &[1; 400_000], 5); }
+    settle(&mut fs);
+    assert_eq!(fs.fs_stats().1, before);
+    assert_eq!(fs.free_clusters_shared.load(AtomicOrdering::Relaxed) * 4096, before);
+    assert_eq!(u64::from(fs.free_clusters) * 4096, before - 3 * 98 * 4096);
+    while let Some(version) = fs.versions.index.oldest() { fs.remove_version(version); }
+    settle(&mut fs);
+    assert_eq!((fs.fs_stats().1, u64::from(fs.free_clusters) * 4096), (before, before));
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
+
+/// What one file looked like after each step
+#[derive(Clone, Default)]
+struct Past { numbers: Vec<u32>, in_place: bool }
+
+fn power_failures(seed: u64) -> Result<usize, String> {
+    const FILES: u32 = 5;
+    let (id, mut fs) = new_volume(1500, seed);
+    let mut random = seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1;
+    let dirs = [fs.root_cluster, fs.create_dir(fs.root_cluster, "d").unwrap()];
+    let name = |file: u32| format!("f{file}{}", "x".repeat(file as usize * 9));
+    let place = |file: u32| dirs[file as usize % 2];
+    for file in 0..FILES { create(&mut fs, place(file), &name(file), &content(file, 0), 5); }
+    settle(&mut fs);
+    if let Some(disk) = disk(id).as_mut() { disk.cut_every = 40; }
+    // By step: the number of each file
+    let mut numbers = vec![[0u32; FILES as usize]];
+    for step in 1..40usize {
+        if let Some(disk) = disk(id).as_mut() { disk.step = step; }
+        wait(70);
+        let mut now = *numbers.last().unwrap();
+        let file = below(&mut random, FILES.into()) as u32;
+        let number = now[file as usize] + 1;
+        match below(&mut random, 10) {
+            0..=3 => save_by_rename(&mut fs, place(file), &name(file), &content(file, number), 5),
+            4..=7 => save_in_place(&mut fs, place(file), &name(file), &content(file, number)),
+            8 => { fs.flush_metadata().unwrap(); host_disk::pass(id); continue_with(&mut numbers, now); continue }
+            _ => { fs.link_barrier().unwrap(); continue_with(&mut numbers, now); continue }
+        }
+        now[file as usize] = number;
+        numbers.push(now);
+        if below(&mut random, 3) == 0 { fs.flush_metadata().unwrap(); }
+        if below(&mut random, 3) == 0 { host_disk::pass(id); }
+    }
+    drop(fs);
+    let mut cuts = std::mem::take(&mut disk(id).as_mut().unwrap().cuts);
+    let last = disk(id).as_mut().unwrap().after_power_failure();
+    cuts.push((40, last));
+    host_disk::detach(id);
+    let count = cuts.len();
+    for (at, (step, image)) in cuts.into_iter().enumerate() {
+        let id = host_disk::attach(image, seed + at as u64);
+        let result = (|| {
+            // As other systems find it, before anything is repaired
+            let mut fs = mount(id);
+            for round in 0..2 {
+                check_clusters(&fs).map_err(|e| format!("round {round}: {e}"))?;
+                for file in 0..FILES {
+                    let (inode, _, size, ..) = fs.lookup_in_dir(place(file), &name(file)).map_err(|e| format!("f{file}: {e:?}"))?;
+                    let data = read(&fs, inode, size);
+                    // An emptied file is a state of its own, as without versions.
+                    let current = if data.is_empty() { None } else { Some(which(&data).map_err(|e| format!("f{file}: {e}"))?) };
+                    if current.is_some_and(|(owner, _)| owner != file) { return Err(format!("f{file} has a foreign content")); }
+                    let kept = versions(&fs, place(file), &name(file)).map_err(|e| format!("version of f{file}: {e}"))?;
+                    let end = current.map_or(kept.len() as u32, |(_, number)| number);
+                    let wanted: Vec<_> = (0..end).map(|number| (file, number)).collect();
+                    if kept != wanted { return Err(format!("round {round}: f{file} is {current:?} with {kept:?}")); }
+                }
+                settle(&mut fs);
+            }
+            Ok(())
+        })();
+        host_disk::detach(id);
+        result.map_err(|e: String| format!("seed {seed}, cut {at} in step {step}: {e}"))?;
+    }
+    Ok(count)
+}
+
+fn continue_with<const N: usize>(numbers: &mut Vec<[u32; N]>, now: [u32; N]) { numbers.push(now); }
+
+#[test]
+fn no_loss_of_power_harms_a_file_or_loses_a_version() {
+    let number = |name, other| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(other);
+    let (from, seeds) = (number("FROM", 1u64), number("SEEDS", 60u64));
+    let (mut count, mut failed) = (0, Vec::new());
+    for seed in from..from + seeds {
+        match power_failures(seed) { Ok(n) => count += n, Err(e) => failed.push(e) }
+    }
+    println!("{count} losses of power, {} of {seeds} runs failed", failed.len());
+    assert!(failed.is_empty(), "{}", failed[..failed.len().min(5)].join("\n"));
+}
+
+/// What versions add to the writes of many small saves. Counted, not timed.
+#[test]
+fn saving_needs_hardly_more_flushes() {
+    let run = |keep: bool| {
+        let (id, mut fs) = new_volume(8000, 9);
+        let root = fs.root_cluster;
+        for file in 0..100 { create(&mut fs, root, &format!("f{file}"), &content(file, 0), 5); }
+        settle(&mut fs);
+        let before = disk(id).as_ref().map(|disk| (disk.written, disk.flushes)).unwrap();
+        fs.versions.enabled = keep;
+        for number in 1..11 {
+            wait(100);
+            for file in 0..100 { save_by_rename(&mut fs, root, &format!("f{file}"), &content(file, number), 5); }
+            fs.flush_metadata().unwrap();
+            host_disk::pass(id);
+        }
+        let after = disk(id).as_ref().map(|disk| (disk.written, disk.flushes)).unwrap();
+        host_disk::detach(id);
+        (after.0 - before.0, after.1 - before.1)
+    };
+    let (without, with) = (run(false), run(true));
+    println!("sectors and flushes: {without:?} without versions, {with:?} with them");
+    // Only folders of the store that grow need some.
+    assert!(with.1 * 100 <= without.1 * 102 && with.0 * 100 <= without.0 * 115);
+}

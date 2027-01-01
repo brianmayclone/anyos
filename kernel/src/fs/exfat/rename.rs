@@ -11,6 +11,10 @@ pub(super) struct Place {
 }
 
 impl Place {
+    pub(super) fn set(&self) -> &[u8] {
+        &self.part.data[self.range()]
+    }
+
     fn range(&self) -> core::ops::Range<usize> {
         let at = self.found.file_entry_offset;
         at..at + (1 + self.found.secondary_count as usize) * 32
@@ -250,6 +254,7 @@ impl ExFatFs {
         );
         set[6..25].copy_from_slice(&old[6..25]);
         set[40..48].copy_from_slice(&old[40..48]);
+        versions::set_mark(&mut set, versions::mark_of(old));
         if found.link().is_some() {
             Self::copy_link(old, &mut set);
         }
@@ -301,17 +306,26 @@ impl ExFatFs {
             return Err(FsError::NotSupported);
         }
         let before = target.part.data[target.range()].to_vec();
+        let mut set = set.to_vec();
+        let version = self.take_over_history(&before, &mut set, &old);
         let together = source.part.cluster() == target.part.cluster()
             && source.in_one_sector() && target.in_one_sector()
             && source.range().start / 512 == target.range().start / 512;
         if together {
             let range = source.range();
-            self.change(&mut target, |place| {
-                place.put(set);
+            let changed = self.change(&mut target, |place| {
+                place.put(&set);
                 place.part.data[range].iter_mut().step_by(32).for_each(|kind| *kind &= 0x7f);
-            })?;
+            });
+            if let Err(e) = changed {
+                self.cancel_version(version);
+                return Err(e);
+            }
         } else {
-            self.change(&mut target, |place| place.put(set))?;
+            if let Err(e) = self.change(&mut target, |place| place.put(&set)) {
+                self.cancel_version(version);
+                return Err(e);
+            }
             let cleared = self.link_barrier().and_then(|()| {
                 let mut source = self.place(old_parent, old_name)?;
                 self.clear(&mut source)
@@ -325,6 +339,7 @@ impl ExFatFs {
                     });
                 }
                 self.dir_cache_remove(new_parent, new_name);
+                self.cancel_version(version);
                 return Err(e);
             }
         }
@@ -333,6 +348,8 @@ impl ExFatFs {
         self.dir_cache_insert(
             new_parent, new_name, FoundEntry { file_entry_offset: old.file_entry_offset, ..entry },
         );
+        let replaced = self.versions.replaced.take();
+        self.forget_history(replaced.unwrap_or(0));
         // From here on the rename has happened. An error can only leave
         // clusters behind that nothing uses.
         // A single sector changes both names together. free_chain already
@@ -352,6 +369,10 @@ impl ExFatFs {
                     self.dir_parents.get_mut().remove(&old.first_cluster);
                     self.unsized_dirs.get_mut().remove(&old.first_cluster);
                     self.dir_cache_clear_dir(old.first_cluster);
+                }
+                if let Some(version) = version {
+                    self.finish_version(version);
+                    return Ok(());
                 }
                 self.free_chain(old.first_cluster, old.contiguous, old.data_length)
             }

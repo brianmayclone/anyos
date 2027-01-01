@@ -1,0 +1,87 @@
+//! Earlier contents of files. Design: `docs/filesystem-versions.md`.
+use super::*;
+use alloc::collections::VecDeque;
+
+mod hand_over;
+pub(crate) mod index;
+mod pending;
+mod store;
+#[cfg(test)]
+mod test;
+
+pub(super) use hand_over::{mark_of, set_mark, Mark};
+pub(crate) use index::Id;
+
+pub(crate) const STORE: &str = ".anyos-versions";
+const FOLDERS: usize = 16;
+/// Part of the number of every history. No cluster has such a number, and
+/// `recover_links` reads the same bytes of a half stored name as a cluster.
+const HISTORY: u32 = 1 << 31;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Settings {
+    /// Changes so shortly after the last version belong to the same edit.
+    pub(crate) merge_seconds: u32,
+    pub(crate) largest_file: u64,
+}
+
+pub(super) struct Versions {
+    enabled: bool,
+    /// The caller wants a version of what the present operation replaces.
+    keep: bool,
+    busy: bool,
+    settings: Settings,
+    folders: Vec<u32>,
+    records: Option<pending::Records>,
+    index: index::Index,
+    /// In the order of their passes
+    waiting: VecDeque<hand_over::Waiting>,
+    /// Histories of deleted files
+    doomed: Vec<u32>,
+    /// A history that ends when the present rename succeeds
+    pub(super) replaced: Option<u32>,
+    /// What `update_entry` writes together with the next change
+    pub(super) assign: Option<Mark>,
+}
+
+impl Versions {
+    pub(super) fn new() -> Self {
+        Self {
+            enabled: false,
+            keep: false,
+            busy: false,
+            settings: Settings { merge_seconds: 60, largest_file: 1 << 30 },
+            folders: Vec::new(),
+            records: None,
+            index: Default::default(),
+            waiting: VecDeque::new(),
+            doomed: Vec::new(),
+            replaced: None,
+            assign: None,
+        }
+    }
+
+    pub(super) fn clusters(&self) -> u64 {
+        self.index.clusters()
+    }
+}
+
+impl ExFatFs {
+    /// Do something that can replace the content of a file. The VFS knows the
+    /// path and decides whether that content is worth keeping.
+    pub(crate) fn keeping<T>(&mut self, keep: bool, change: impl FnOnce(&mut Self) -> T) -> T {
+        self.versions.keep = keep;
+        let result = change(self);
+        self.versions.keep = false;
+        result
+    }
+
+    /// Programs see versions as free space.
+    pub(super) fn show_free(&self) {
+        self.free_clusters_shared.store(self.free_or_versions(), AtomicOrdering::Relaxed);
+    }
+
+    pub(super) fn free_or_versions(&self) -> u64 {
+        u64::from(self.free_clusters) + self.versions.clusters()
+    }
+}
