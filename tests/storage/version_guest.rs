@@ -1,0 +1,209 @@
+//! Guest part of `version_guest.py`, on a private overlay. Version history of
+//! files below /Users while programs save, and on a full disk.
+#![no_std]
+#![no_main]
+
+use alloc::{format, string::String, vec, vec::Vec};
+use anyos_std::fs::{self, versions, File, Read, Write};
+use anyos_std::{println, process, sys::uptime_ms};
+
+anyos_std::entry!(main);
+
+const ROOT: &str = "/Users/root/Versions3203";
+const MARK: u32 = 0x3352_4556;
+/// Saved by renaming a new file, by emptying, and by way of a backup
+const KINDS: [&str; 3] = ["ren", "cut", "bak"];
+const EACH: u32 = 4;
+const MIB: usize = 1 << 20;
+
+fn configure() {
+    switch(true);
+}
+
+fn switch(enabled: bool) {
+    // Every save is an edit of its own.
+    versions::configure(&versions::Settings { enabled, merge_seconds: 0, largest_file: 1 << 30 }).unwrap();
+}
+
+/// Each sector names its file and its generation, so a mixture shows.
+fn content(owner: u32, generation: u32, bytes: usize) -> Vec<u8> {
+    let mut data = vec![0u8; bytes];
+    for (at, sector) in data.chunks_exact_mut(512).enumerate() {
+        for (place, word) in sector.chunks_exact_mut(4).zip([MARK, owner, generation, at as u32]) {
+            place.copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    data
+}
+
+fn write(path: &str, data: &[u8]) {
+    let mut file = File::create(path).unwrap();
+    file.write_all(data).unwrap();
+    file.finish().unwrap();
+}
+
+fn load(seconds: u32) {
+    configure();
+    assert_eq!(fs::mkdir(ROOT), 0);
+    let start = uptime_ms();
+    let mut generation = 0;
+    while uptime_ms().wrapping_sub(start) < seconds * 1000 {
+        generation += 1;
+        for owner in 0..KINDS.len() as u32 * EACH {
+            let kind = (owner / EACH) as usize;
+            let path = format!("{ROOT}/{}{owner}.txt", KINDS[kind]);
+            let data = content(owner, generation, (1 + generation as usize * 37 % 60) * 512);
+            match kind {
+                0 => {
+                    let new = format!("{path}.new");
+                    write(&new, &data);
+                    assert_eq!(fs::rename(&new, &path), 0);
+                }
+                1 => write(&path, &data),
+                _ => {
+                    let backup = format!("{path}~");
+                    assert!(generation == 1 || fs::rename(&path, &backup) == 0);
+                    write(&path, &data);
+                    assert!(generation == 1 || fs::unlink(&backup) == 0);
+                }
+            }
+        }
+        // Who writes a generation has the sync of the last one behind it.
+        fs::sync();
+        if generation == 3 {
+            println!("VG3203 BUSY");
+        }
+    }
+    let history = versions::list(&format!("{ROOT}/ren0.txt")).unwrap().len();
+    println!("VG3203 LOAD_OK generations={generation} history={history}");
+}
+
+fn same(file: &mut File, want: &[u8]) -> bool {
+    let mut data = vec![0u8; want.len()];
+    let mut at = 0;
+    while at < data.len() {
+        match file.read(&mut data[at..]) {
+            Ok(n) if n > 0 => at += n,
+            _ => return false,
+        }
+    }
+    data == want
+}
+
+/// Free space as programs see it, what versions take of it, and what is fixed
+fn space(stage: &str) -> [i64; 3] {
+    let usage = versions::usage("/").unwrap();
+    let free = fs::statfs("/").unwrap().free_bytes as i64;
+    println!("VG3203 {stage} free={free} reclaimable={} fixed={}", usage.reclaimable, usage.fixed);
+    [free, usage.reclaimable as i64, usage.fixed as i64]
+}
+
+fn full() {
+    configure();
+    assert_eq!(fs::mkdir(ROOT), 0);
+    // Other programs of the system write as well.
+    let near = |a: i64, b: i64| (a - b).abs() < 8 * MIB as i64;
+    let size = 32 * MIB;
+    let (file, system) = (format!("{ROOT}/file.txt"), format!("{ROOT}/system.txt"));
+    write(&system, &content(90, 1, 16 * MIB));
+    let empty = space("empty");
+    for generation in 1..=5 {
+        write(&file, &content(80, generation, size));
+    }
+    versions::keep(&system, 7, 1).unwrap();
+    write(&system, &content(90, 2, 4096));
+    fs::sync();
+    let history = versions::list(&file).unwrap();
+    assert_eq!(history.len(), 4);
+    let ready = space("ready");
+    assert!(near(ready[1] - empty[1], 4 * size as i64) && near(ready[2] - empty[2], 16 * MIB as i64));
+    // Only the file itself and nothing of its history takes free space.
+    assert!(near(empty[0] - ready[0], size as i64));
+    let mut open = versions::open(&file, history[0].id).unwrap();
+    let pinned = space("open");
+    assert!(near(ready[0] - pinned[0], size as i64) && near(pinned[2] - ready[2], size as i64));
+
+    let fill = format!("{ROOT}/fill.bin");
+    let mut writer = File::create(&fill).unwrap();
+    let (mut written, mut longest) = (0i64, 0);
+    for block in [4 * MIB, 4096] {
+        let data = content(70, 1, block);
+        loop {
+            let start = uptime_ms();
+            let done = writer.write_all(&data);
+            longest = longest.max(uptime_ms().wrapping_sub(start));
+            if done.is_err() { break; }
+            written += block as i64;
+        }
+    }
+    println!("VG3203 filled={written} longest_ms={longest}");
+    let after = space("full");
+    assert!(near(written, pinned[0]), "the writer did not get what statfs promised");
+    assert!(near(after[0], 0) && near(after[1], 0) && near(after[2], pinned[2]));
+    // Saving still works without room for a version.
+    write(&system, &content(90, 3, 4096));
+    assert!(same(&mut File::open(&system).unwrap(), &content(90, 3, 4096)));
+    assert!(same(&mut File::open(&file).unwrap(), &content(80, 5, size)));
+    assert!(same(&mut open, &content(80, 4, size)));
+    drop(writer);
+    assert_eq!(fs::unlink(&fill), 0);
+    versions::put_back(&system, 7, 1).unwrap();
+    assert!(same(&mut File::open(&system).unwrap(), &content(90, 1, 16 * MIB)));
+    versions::drop_group("/", 7).unwrap();
+    println!("VG3203 FULL_OK");
+}
+
+/// Replace what is there, with and without versions in turn. New files each time.
+fn speed(rounds: u32) {
+    assert_eq!(fs::mkdir(ROOT), 0);
+    let small = content(1, 1, 4096);
+    let large = content(1, 1, MIB);
+    for round in 0..rounds {
+        for turn in 0..2 {
+            let on = (round + turn) % 2 == 1;
+            switch(on);
+            let folder = format!("{ROOT}/{round}-{turn}");
+            assert_eq!(fs::mkdir(&folder), 0);
+            let many = |prefix: &str| (0..1024).for_each(|n| write(&format!("{folder}/{prefix}{n}.txt"), &small));
+            let big = || {
+                let mut file = File::create(&format!("{folder}/big.txt")).unwrap();
+                (0..128).for_each(|_| file.write_all(&large).unwrap());
+                file.finish().unwrap();
+            };
+            many("cut");
+            many("ren");
+            big();
+            fs::sync();
+            let time = |name: &str, work: &dyn Fn()| {
+                let start = uptime_ms();
+                work();
+                fs::sync();
+                println!("VG3203 TIME {name} {round} {} {}", u8::from(on), uptime_ms().wrapping_sub(start));
+            };
+            time("empty", &|| many("cut"));
+            time("rename", &|| (0..1024).for_each(|n| {
+                let new = format!("{folder}/new");
+                write(&new, &small);
+                assert_eq!(fs::rename(&new, &format!("{folder}/ren{n}.txt")), 0);
+            }));
+            time("large", &big);
+            let count = |name: &str| versions::list(&format!("{folder}/{name}.txt")).unwrap().len();
+            let made = (0..1024).map(|n| count(&format!("cut{n}")) + count(&format!("ren{n}"))).sum::<usize>() + count("big");
+            assert_eq!(made, if on { 2049 } else { 0 });
+        }
+    }
+    println!("VG3203 SPEED_OK");
+}
+
+fn main() {
+    let mut buf = [0; 64];
+    let mode = String::from(process::args(&mut buf));
+    match mode.split_once(' ') {
+        Some(("speed", rounds)) => speed(rounds.parse().unwrap()),
+        Some(("load", seconds)) => load(seconds.parse().unwrap()),
+        _ => {
+            assert_eq!(mode, "full");
+            full();
+        }
+    }
+}
