@@ -4,6 +4,7 @@
 extern crate alloc;
 mod access;
 mod drivers;
+mod graphics;
 mod job;
 mod net;
 mod pages;
@@ -53,6 +54,23 @@ fn main() {
                     });
                 }
             });
+        }
+        // Driver of a graphics card: cache, `vendor:device` or with the board
+        // `vendor:device:vendor:board`, and an ISO file that gets the driver.
+        // Without a file only what Microsoft offers.
+        Some("graphics") => {
+            let n: Vec<u16> = a[2].split(':').map(|n| u16::from_str_radix(n, 16).expect("number")).collect();
+            let board = (n.len() == 4).then(|| [n[2], n[3]]);
+            let card = libprep::graphics::Card { vendor: n[0], device: n[1], board, revision: 0 };
+            let stop = net::Stop::default();
+            let all = libprep::graphics::offers(&stop, &card).expect("catalog");
+            all.iter().for_each(|o| println!("{} | {} | {} | {} MB", o.title, o.version, o.date, o.bytes / 1_000_000));
+            let (Some(to), Some(offer)) = (a.get(3), all.first()) else { return };
+            let found = graphics::get(a[1].as_ref(), &card, offer, &stop, &mut |_, _| {}).expect("package");
+            let Some(ready) = found else { return println!("NONE") };
+            println!("{} {} {}: {} files", ready.package.name, ready.package.version, ready.package.date, ready.package.names.len());
+            let mut f = std::fs::OpenOptions::new().read(true).write(true).open(to).unwrap();
+            libprep::iso::add_each(&mut net::Image(&mut f), ready.paths().iter(), &mut |p| ready.load(p)).expect("image");
         }
         // Add a folder below a path of the image, for tests
         Some("add") => {
