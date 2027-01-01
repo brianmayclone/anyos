@@ -20,6 +20,9 @@ pub fn run(args: &str) {
         let mut buf = vec![0u8; TEXT_BYTES];
         let ok = match direction {
             READ => {
+                // Probe one byte beyond the Windows transfer capacity so
+                // Transfer::set rejects an incomplete desktop item.
+                buf.push(0);
                 let n = client.clipboard_text(&mut buf);
                 transfer.set(&buf[..n])
             }

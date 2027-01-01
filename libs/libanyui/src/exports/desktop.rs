@@ -215,20 +215,21 @@ pub extern "C" fn anyui_clipboard_get(out: *mut u8, capacity: u32) -> u32 {
 /// Like `anyui_clipboard_get`. `secret` becomes 1 if the text must not be kept.
 #[no_mangle]
 pub extern "C" fn anyui_clipboard_get_marked(out: *mut u8, capacity: u32, secret: *mut u32) -> u32 {
-    if let Some((data, marked)) = compositor::clipboard_get_marked() {
+    // Forward the caller's capacity. Fixed-size readers such as the history
+    // should not fetch a full MiB for each poll of a small buffer.
+    if out.is_null() || capacity == 0 {
+        // Preserve the legacy length and secret-marker query.
+        let Some((data, marked)) = compositor::clipboard_get_marked() else { return 0 };
         if !secret.is_null() {
             unsafe { *secret = marked as u32 };
         }
-        let copy_len = data.len().min(capacity as usize);
-        if !out.is_null() && copy_len > 0 {
-            unsafe {
-                core::ptr::copy_nonoverlapping(data.as_ptr(), out, copy_len);
-            }
-        }
-        copy_len as u32
-    } else {
-        0
+        return capacity.min(data.len() as u32);
     }
+    let (n, format) = unsafe { compositor::read_into(out, capacity) };
+    if n != 0 && !secret.is_null() {
+        unsafe { *secret = (format == anyos_std::ui::clipboard::SECRET) as u32 };
+    }
+    n.min(capacity)
 }
 
 /// Register or update a 16×16 ARGB tray icon via the compositor.

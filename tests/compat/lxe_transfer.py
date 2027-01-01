@@ -70,6 +70,33 @@ def exercise(guest, mouse, only):
               f"{kind} selection missing, duplicated or incorrect")
         print("PASS paste", kind, flush=True)
 
+    if only == "large":
+        # Close the sender so a local X11 selection cannot satisfy the paste.
+        for key in ("ctrl-c", "ctrl-v"):
+            start = mark()
+            guest.enter("lxe gui --user /opt/transfer --large")
+            guest.wait(rb"TRANSFER ready fixture=1", 60)
+            time.sleep(1)
+            click(512, 400)
+            guest.wait(rb"TRANSFER click", 10)
+            guest.key(key)
+            if key == "ctrl-c":
+                guest.wait(rb"TRANSFER provided text bytes=204800", 15)
+                time.sleep(1)
+            else:
+                guest.wait(rb"TRANSFER request", 10)
+                log = guest.wait(rb"TRANSFER paste \w+ match=\d ok=\d", 15)
+                check(b"TRANSFER paste text match=1 ok=1" in log, "large text changed or missing")
+            guest.key("ctrl-q")
+            guest.wait(guest.done, 30)
+            log = events(start)
+            launch = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+) ", log)
+            check(launch and re.search(rb"lxe exit: tid=\d+ parent=" + launch[1] + rb" code=0 ", log),
+                  "the Linux clipboard client did not exit successfully")
+            time.sleep(1)
+        print("PASS 200 KiB UTF-8 across X11 client restarts", flush=True)
+        return
+
     guest.enter("lxe gui --user /opt/transfer")
     guest.wait(rb"TRANSFER ready fixture=1", 60)
     time.sleep(2)
@@ -134,7 +161,7 @@ def main():
     cli.description = __doc__
     cli.set_defaults(build=ROOT / "lxe")
     cli.add_argument("--replace", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
-    cli.add_argument("--only", choices=["all", "drag", "text"], default="all")
+    cli.add_argument("--only", choices=["all", "drag", "text", "large"], default="all")
     args = cli.parse_args()
     if args.image or args.kernel or SCREEN != (1024, 768):
         cli.error("requires a fresh LXE overlay and the default 1024x768 desktop")

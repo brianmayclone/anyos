@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 /// The clipboard of anyOS holds this much text.
-pub const TEXT_BYTES: usize = 64 * 1024;
+pub const TEXT_BYTES: usize = 1024 * 1024;
 pub const HTML_BYTES: usize = 1024 * 1024;
 /// A program that says nothing for this long does not answer any more.
 const SILENCE_MS: u32 = 2000;

@@ -381,7 +381,7 @@ pub fn clipboard_set(text: &[u8]) {
 }
 
 /// A text that nobody may keep, such as a password.
-const CLIP_FORMAT_SECRET: u32 = 3;
+const CLIP_FORMAT_SECRET: u32 = anyos_std::ui::clipboard::SECRET;
 
 /// Entry 34 is optional on older systems.
 pub fn clipboard_sequence() -> u32 {
@@ -394,7 +394,7 @@ pub fn clipboard_sequence() -> u32 {
 }
 
 const URI_LIST: u32 = anyos_std::ui::window::CLIPBOARD_URI_LIST;
-pub const CLIPBOARD_LIMIT: usize = 65536;
+pub const CLIPBOARD_LIMIT: usize = anyos_std::ui::clipboard::URI_BYTES;
 
 pub fn clipboard_set_uri_list(data: &[u8]) {
     let st = crate::state();
@@ -402,7 +402,10 @@ pub fn clipboard_set_uri_list(data: &[u8]) {
 }
 
 pub fn clipboard_uri_list() -> Option<alloc::vec::Vec<u8>> {
-    let (mut data, format) = clipboard_item()?;
+    let mut data = alloc::vec![0; CLIPBOARD_LIMIT];
+    let (n, format) = read_item(&mut data);
+    if n == 0 { return None; }
+    data.truncate(n as usize);
     if format == URI_LIST {
         return Some(data);
     }
@@ -427,25 +430,23 @@ pub fn clipboard_get() -> Option<alloc::vec::Vec<u8>> {
 
 /// The text, and whether it must not be kept.
 pub fn clipboard_get_marked() -> Option<(alloc::vec::Vec<u8>, bool)> {
-    clipboard_item().map(|(data, format)| (data, format == CLIP_FORMAT_SECRET))
+    let (data, format) = anyos_std::ui::clipboard::read_text(read_item);
+    (!data.is_empty()).then_some((data, format == CLIP_FORMAT_SECRET))
 }
 
-fn clipboard_item() -> Option<(alloc::vec::Vec<u8>, u32)> {
+fn read_item(buf: &mut [u8]) -> (u32, u32) {
+    unsafe { read_into(buf.as_mut_ptr(), buf.len() as u32) }
+}
+
+/// The caller must supply space for capacity bytes. The desktop reports
+/// only the number of bytes copied, even when the clipboard is larger.
+pub unsafe fn read_into(out: *mut u8, capacity: u32) -> (u32, u32) {
     let st = crate::state();
-    let mut buf = alloc::vec![0u8; CLIPBOARD_LIMIT];
-    let mut format: u32 = 0;
+    let mut format = 0;
     let len = (exports().get_clipboard)(
-        st.channel_id,
-        st.sub_id,
-        buf.as_mut_ptr(),
-        buf.len() as u32,
-        &mut format,
+        st.channel_id, st.sub_id, out, capacity, &mut format,
     );
-    if len == 0 {
-        return None;
-    }
-    buf.truncate(len as usize);
-    Some((buf, format))
+    (len, format)
 }
 
 /// Attach an HTML version to the text just set with [`clipboard_set`].

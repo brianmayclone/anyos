@@ -840,7 +840,9 @@ extern "C" fn export_set_blur_behind(channel_id: u32, window_id: u32, radius: u3
 
 /// Clipboard format of the HTML companion.
 const CLIP_FORMAT_HTML: u32 = 2;
-const CLIP_MAX_TEXT: u32 = 65536;
+// Match anyos_std::ui::clipboard. URI lists and other formats stay bounded.
+const CLIP_MAX_TEXT: u32 = 1024 * 1024;
+const CLIP_FORMAT_SECRET: u32 = 3;
 const CLIP_MAX_HTML: u32 = 16 * 1024 * 1024;
 
 fn clipboard_send(channel_id: u32, data_ptr: *const u8, data_len: u32, format: u32, max: u32) {
@@ -895,7 +897,11 @@ extern "C" fn export_set_clipboard(channel_id: u32, data_ptr: *const u8, data_le
     if format == CLIP_FORMAT_HTML {
         return;
     }
-    clipboard_send(channel_id, data_ptr, data_len, format, CLIP_MAX_TEXT);
+    let max = match format {
+        0 | CLIP_FORMAT_SECRET => CLIP_MAX_TEXT,
+        _ => 64 * 1024,
+    };
+    clipboard_send(channel_id, data_ptr, data_len, format, max);
 }
 
 extern "C" fn export_set_clipboard_html(channel_id: u32, data_ptr: *const u8, data_len: u32) {

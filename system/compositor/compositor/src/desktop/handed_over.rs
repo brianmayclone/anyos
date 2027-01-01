@@ -68,7 +68,12 @@ impl Desktop {
     pub(super) fn take_clipboard(&mut self, shm_id: u32, len: usize, format: u32) {
         // Format 2 = HTML companion of the current text (up to 16 MiB).
         let is_html = format == proto::CLIPBOARD_FORMAT_HTML;
-        let max = if is_html { 16 * 1024 * 1024 } else { 65536 };
+        use anyos_std::ui::{clipboard, window::CLIPBOARD_TEXT};
+        let max = match format {
+            CLIPBOARD_TEXT | clipboard::SECRET => clipboard::TEXT_BYTES,
+            proto::CLIPBOARD_FORMAT_HTML => 16 * 1024 * 1024,
+            _ => clipboard::URI_BYTES,
+        };
         if shm_id == 0 || len == 0 || len > max || len > anyos_std::ipc::shm_size(shm_id) as usize {
             anyos_std::println!("[clipboard] SET rejected: len={}", len);
             return;

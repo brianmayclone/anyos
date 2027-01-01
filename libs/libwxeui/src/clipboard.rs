@@ -2,7 +2,7 @@
 //! A short-lived host carries one item in one direction.
 use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
-/// Largest text in UTF-8, as much as the desktop accepts.
+/// Maximum UTF-8 payload of this Windows transfer.
 pub const TEXT_BYTES: usize = 65536;
 pub const READ: u32 = 0;
 pub const WRITE: u32 = 1;

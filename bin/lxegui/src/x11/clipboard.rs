@@ -392,10 +392,7 @@ fn place(second: bool) -> &'static [u8] {
 
 /// The text of anyOS, and whether it must not be kept.
 fn marked_text() -> (Vec<u8>, bool) {
-    let mut text = alloc::vec![0; TEXT_BYTES];
-    let (n, secret) = ui::clipboard_get_marked(&mut text);
-    text.truncate(n as usize);
-    (text, secret)
+    anyos_std::ui::clipboard::read_text(ui::clipboard_get_marked)
 }
 
 /// Some programs send the final zero of a C string too.

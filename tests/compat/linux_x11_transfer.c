@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // X11 recipient for the desktop transfer test. Only respond to a drop or
 // a keyboard shortcut. Log matches against the fixture, never clipboard data.
+// With --large, copy in one guest process and paste in another after closing
+// the first to test the desktop clipboard rather than a local X11 selection.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +13,7 @@ static xcb_window_t window, source;
 static xcb_atom_t clip, targets, utf8, html, files, result, selection;
 static xcb_atom_t enter, position, status, leave, drop, finished, copy;
 static const char text[] = "Grüße 🐧";
+static const char *plain = text;
 static const char rich[] = "<b>Grüße 🐧</b>";
 static const char uri[] = "file:///home/lxe-0/Documents/Gr%C3%BCne%20Wiese.txt\r\n";
 static const char path[] = "/home/lxe-0/Documents/Grüne Wiese.txt";
@@ -88,11 +91,11 @@ static void received(xcb_selection_notify_event_t *e) {
         return;
     }
     int drag = e->selection == selection;
-    const char *want = e->target == files ? uri : e->target == html ? rich : text;
+    const char *want = e->target == files ? uri : e->target == html ? rich : plain;
     int match = 0;
     if (e->property == result) {
         xcb_get_property_reply_t *r = xcb_get_property_reply(c,
-            xcb_get_property(c, 1, window, result, XCB_ATOM_ANY, 0, 16384), NULL);
+            xcb_get_property(c, 1, window, result, XCB_ATOM_ANY, 0, (strlen(want) + 3) / 4), NULL);
         match = r && r->format == 8 && r->type == e->target && !r->bytes_after &&
             xcb_get_property_value_length(r) == (int)strlen(want) &&
             !memcmp(xcb_get_property_value(r), want, strlen(want));
@@ -114,10 +117,12 @@ static void provide(xcb_selection_request_event_t *e) {
     };
     uint32_t types[] = {targets, utf8, html};
     if (e->target == targets) {
-        xcb_change_property(c, 0, e->requestor, e->property, XCB_ATOM_ATOM, 32, 3, types);
-    } else if (e->target == utf8 || e->target == html) {
-        const char *bytes = e->target == utf8 ? text : rich;
+        xcb_change_property(c, 0, e->requestor, e->property, XCB_ATOM_ATOM, 32,
+                            plain == text ? 3 : 2, types);
+    } else if (e->target == utf8 || (e->target == html && plain == text)) {
+        const char *bytes = e->target == utf8 ? plain : rich;
         xcb_change_property(c, 0, e->requestor, e->property, e->target, 8, strlen(bytes), bytes);
+        if (e->target == utf8) printf("TRANSFER provided text bytes=%zu\n", strlen(bytes));
     } else {
         reply.property = XCB_NONE;
     }
@@ -127,7 +132,16 @@ static void provide(xcb_selection_request_event_t *e) {
     xcb_send_event(c, 0, e->requestor, 0, wire);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--large")) {
+        static char sample[200 * 1024 + 1];
+        for (size_t i = 0; i < sizeof sample - 1; ++i) sample[i] = 'a' + i % 26;
+        memcpy(sample + 65535, "🐧", sizeof "🐧" - 1);
+        memcpy(sample + sizeof sample - sizeof text, text, sizeof text);
+        plain = sample;
+    } else if (argc != 1) {
+        return 3;
+    }
     setbuf(stdout, NULL);
     c = xcb_connect(NULL, NULL);
     if (xcb_connection_has_error(c)) return 1;
@@ -157,6 +171,11 @@ int main(void) {
         case XCB_KEY_PRESS: {
             xcb_key_press_event_t *key = (void *)event;
             if (!(key->state & XCB_MOD_MASK_CONTROL)) break;
+            if (key->detail == 24 && plain != text) { // Ctrl+Q in the large-text test
+                free(event);
+                xcb_disconnect(c);
+                return 0;
+            }
             if (key->detail == 54) {
                 xcb_set_selection_owner(c, window, clip, key->time);
                 puts("TRANSFER copy");

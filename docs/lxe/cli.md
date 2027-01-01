@@ -355,10 +355,15 @@ each program:
 
 Limits:
 
-- Text over 64 KB is not taken over. It is not cut off: anyOS keeps what was
+- Text over 1 MiB is not taken over. It is not cut off: anyOS keeps what was
   in the clipboard before. There is no message about it yet.
 - Formatting over 1 MB is left out, the text arrives without it.
 - Pictures and other formats stay within the Linux program.
+
+`tests/compat/lxe_transfer.py --only large` copies 200 KiB of UTF-8 text,
+closes the sender and compares every byte in a second Linux program. The
+sample places a four-byte character across the former 64 KiB boundary.
+Use `--build` with the installed LXE base and `--output` with a fresh folder.
 
 `tests/compat/clipboard_probe.py` copies in difficult ways, for tests in a
 guest.
