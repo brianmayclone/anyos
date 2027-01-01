@@ -12727,20 +12727,33 @@
     "bus": "pci",
     "devices": [
       "8086:02E8",
-      "8086:51E8"
+      "8086:34E8",
+      "8086:43E8",
+      "8086:51E8",
+      "8086:7E78",
+      "8086:9D60",
+      "8086:A0E8",
+      "8086:A160",
+      "8086:A878"
     ],
     "classes": [],
     "models": [
       "iaLPSS2_I2C_CNL.sys",
-      "iaLPSS2_I2C_ADL.sys"
+      "iaLPSS2_I2C_ADL.sys",
+      "iaLPSS2_I2C_ICL.sys",
+      "iaLPSS2_I2C_TGL.sys",
+      "iaLPSS2_I2C_MTL.sys",
+      "iaLPSS2_I2C_LNL.sys",
+      "iaLPSS2_I2C of the package for Skylake"
     ],
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "The unmodified drivers run a touchpad behind an emulated controller: pointer, clicks and precision mode. This is no proof for a physical notebook. anyOS also has its own driver for these controllers. The package comes from the maker and is not part of anyOS.",
+    "scope": "The unmodified drivers run a touchpad behind an emulated controller: pointer, clicks and precision mode. If a driver fails or stands still, the built-in one takes over. This is no proof for a physical notebook. anyOS also has its own driver for these controllers. The package comes from the maker and is not part of anyOS.",
     "source": "drivers/nt/spb.rs",
     "evidence": [
       "tests/drivers/i2c_pad.py",
+      "tests/drivers/i2c_several.py",
       "docs/windows-drivers.md"
     ],
     "basis": "windows",

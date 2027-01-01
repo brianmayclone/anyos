@@ -275,9 +275,15 @@ unsafe extern "win64" fn present(bus: u64, _: u64) {
             row = if late { row + 1 } else { 0 };
             if let Err(status) = result {
                 crate::serial_verbose_println!("NT driver: I2C request ended with {:#x}", status);
-                bus.stuck.store(status == STUCK || row == SLOW, Ordering::Release);
+                // Never taken back: the built-in driver may have the controller by then.
+                if status == STUCK || row >= SLOW {
+                    bus.stuck.store(true, Ordering::Release);
+                }
             }
             *job.answer.lock() = Some(result);
+            if bus.stuck.load(Ordering::Acquire) {
+                return;
+            }
         }
         context::outside(|| context::pause(1));
     }

@@ -703,6 +703,7 @@ work:
 | Built into anyOS | AMD, AMDI0010 in ACPI |
 | Intel `iaLPSS2_I2C_CNL.sys` 30.100.2132.2 | Comet Lake, 8086:02E8 |
 | Intel `iaLPSS2_I2C_ADL.sys` | Alder and Raptor Lake, 8086:51E8 |
+| Intel packages for Skylake, Ice, Tiger, Meteor and Lunar Lake | 8086:9D60, A160, 34E8, A0E8, 43E8, 7E78, A878 |
 
 If the Windows driver does not start, hangs, or no device works behind it, its
 controller is reset and the built-in driver has it until the next start. The

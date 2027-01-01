@@ -747,7 +747,8 @@ pub(crate) fn give_up(at: Place) -> bool {
     let found = RUNNING.lock().iter().find(|r| place(&r.device) == at).map(|r| (r.device.clone(), r.domain));
     let Some((device, domain)) = found else { return true };
     let Some(domain) = domain else { return false };
-    if !context::end(domain) {
+    // One that was just asked for joins later. After `close` no other one comes.
+    if !context::within(5000, || context::end(domain) && context::close(domain)) {
         crate::serial_println!("NT driver: a thread of the driver does not end, its device stays off");
         report(&device, "stopped, a part of it still runs".into());
         return false;
