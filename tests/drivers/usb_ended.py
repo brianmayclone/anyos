@@ -22,12 +22,13 @@ sys.path[:0] = [str(REPO / "tests/compat"), str(REPO / "tests/network")]
 from run import Guest, guest_diagnostics
 from vm_process import vm_process
 from probe_disk import make_disk, probe_parser
-sys.path.append(str(REPO / "tests/drivers"))
+sys.path += [str(REPO / "tests/drivers"), str(REPO / "tests/audio")]
 from bt_radio import (BULK, CANCEL, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, RESET, SET_ALT, SET_CONFIG)
 from fat_files import add, files
 from usb_unplug import mounted_disk
 from qmp_mouse import pointer
 import usb_camera
+import usb_mic
 
 DEVICE = struct.pack("<BBHBBBBHHHBBBB", 18, 1, 0x200, 0, 0, 0, 64, 0x1209, 0x0002, 0x100, 0, 0, 0, 1)
 BODY = bytes([9, 4, 0, 0, 2, 7, 1, 2, 0, 7, 5, 2, 2, 0, 2, 0, 7, 5, 0x81, 2, 0, 2, 0])
@@ -158,6 +159,9 @@ class Camera(usb_camera.Camera):
 
 class Opening(usb_camera.Camera):
     """Answers late while it is set up. Its images come over an isochronous endpoint."""
+    # Time enough between its first question and the setting to end a program
+    asks_long = True
+
     def __init__(self, sock):
         usb_camera.WIDTH, usb_camera.HEIGHT, usb_camera.SIZE = 64, 32, 4096
         super().__init__(sock, 0)
@@ -201,6 +205,39 @@ class Opening(usb_camera.Camera):
         if not self.switching.is_set():
             raise RuntimeError("the camera was set up before the program ended")
         return (output + guest.wait(guest.done, 15))[skip:]
+
+
+class Microphone(Opening):
+    """One question only: the setting. So programs are ended while they record."""
+    asks_long = False
+
+    def __init__(self, sock):
+        super().__init__(sock)
+        self.device, self.config = usb_mic.DEVICE, usb_mic.CONFIG
+
+    def endpoints(self):
+        kinds, intervals, owners, sizes = [255] * 32, [0] * 32, [0] * 32, [0] * 32
+        kinds[0] = kinds[16] = 0
+        sizes[0] = sizes[16] = 64
+        if self.setting:
+            kinds[17], intervals[17], owners[17], sizes[17] = 1, 1, 1, len(usb_mic.PERIOD)
+        self.send(EPS, bytes(kinds + intervals + owners) + struct.pack("<32H", *sizes))
+
+    def attach(self):
+        self.endpoints()
+        pad = lambda *v: bytes(v).ljust(32, b"\0")
+        self.send(IFACES, struct.pack("<I", 2) + pad(0, 1) + pad(1, 1) + pad(1, 2) + pad(0, 0))
+        self.send(CONNECT, bytes([1]) + usb_mic.DEVICE[4:7] + usb_mic.DEVICE[8:14])
+        usb_camera.log("microphone attached")
+
+    def stream(self):
+        """A period in every millisecond"""
+        head = bytes([0x81, 0]) + struct.pack("<H", len(usb_mic.PERIOD))
+        for _ in range(20):
+            if time.monotonic() < self.begin + self.image / 1000:
+                break
+            self.send(usb_camera.ISO, head + usb_mic.PERIOD, self.image)
+            self.image += 1
 
 
 class Wire(threading.Thread):
@@ -369,10 +406,11 @@ def rounds(args, guest, log, name, mouse, wire=None):
 
 
 def openings(args, guest, log, name, mouse, wire):
-    """Every other program is ended while the camera is set up for it."""
+    """Every other program is ended while the camera is set up for it, if that
+    takes long enough, and the others while they use it."""
     camera = wire.device
     for n in range(args.rounds + 1):
-        if n:
+        if n and camera.asks_long:
             start = log.stat().st_size
             camera.asked.clear()
             guest.enter(f"/System/bin/{name} &")
@@ -410,7 +448,7 @@ def switched_off(camera, n):
     """No camera films on without a program, not even until the next one comes."""
     if camera.off.wait(8):
         return True
-    print(f"FAIL round {n}: the camera stays on after the end of its program")
+    print(f"FAIL round {n}: the device stays on after the end of its program")
     return False
 
 
@@ -500,7 +538,7 @@ def intact(image, content, rounds):
 
 def main():
     parser = probe_parser(__doc__)
-    parser.add_argument("device", choices=("printer", "camera", "opening", "stick"))
+    parser.add_argument("device", choices=("printer", "camera", "opening", "microphone", "stick"))
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--stall-printer", action="store_true", help="hold the first print block until cancelled")
     args = parser.parse_args()
@@ -516,8 +554,8 @@ def main():
 
 
 def exercise(args, work, media):
-    name = {"printer": "spoold", "camera": "latecam", "opening": "latecam", "stick": "unused"}[args.device]
-    defines = {"PRINTER": "0x12090002"} if args.device == "printer" else {}
+    name = {"printer": "spoold", "camera": "latecam", "opening": "latecam", "microphone": "latemic", "stick": "unused"}[args.device]
+    defines = {"printer": {"PRINTER": "0x12090002"}, "microphone": {"MICROPHONE": "1"}}.get(args.device, {})
     disk = make_disk(args, media, Path(__file__).with_suffix(".c"), name, **defines)
     log = work / "guest.serial"
     wire = None
@@ -535,7 +573,7 @@ def exercise(args, work, media):
         else:
             listener.bind(f"{tmp}/device")
             listener.listen()
-            kind = {"printer": Printer, "camera": Camera, "opening": Opening}[args.device]
+            kind = {"printer": Printer, "camera": Camera, "opening": Opening, "microphone": Microphone}[args.device]
             if args.stall_printer:
                 kind = lambda sock: Printer(sock, log)
             wire = Wire(listener, kind)
@@ -549,9 +587,9 @@ def exercise(args, work, media):
             if args.stall_printer:
                 wait_used(guest, log, 0, name)
                 wire.device.check_recovery()
-            if args.device in ("camera", "opening"):
+            if args.device in ("camera", "opening", "microphone"):
                 with pointer(guest, f"{tmp}/qmp") as mouse:
-                    good = openings(args, guest, log, name, mouse, wire) if args.device == "opening" else \
+                    good = openings(args, guest, log, name, mouse, wire) if args.device != "camera" else \
                         rounds(args, guest, log, name, mouse)
             else:
                 good = rounds(args, guest, log, name, None, wire) if wire else stick(args, guest, log)
