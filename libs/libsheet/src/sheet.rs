@@ -290,6 +290,7 @@ pub struct Sheet {
     pub validations: Vec<Validation>,
     pub charts: Vec<Chart>,
     pub pictures: Vec<crate::picture::Picture>,
+    pub pivots: Vec<crate::pivot::Placed>,
     /// Author and text
     pub notes: BTreeMap<At, (String, String)>,
     pub links: BTreeMap<At, String>,
@@ -325,6 +326,7 @@ impl Sheet {
             validations: Vec::new(),
             charts: Vec::new(),
             pictures: Vec::new(),
+            pivots: Vec::new(),
             notes: BTreeMap::new(),
             links: BTreeMap::new(),
             runs: BTreeMap::new(),
@@ -382,6 +384,7 @@ impl Sheet {
             validations: self.validations.clone(),
             charts: self.charts.clone(),
             pictures: self.pictures.clone(),
+            pivots: self.pivots.clone(),
             notes: self.notes.clone(),
             links: self.links.clone(),
             runs: self.runs.clone(),

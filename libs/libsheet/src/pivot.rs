@@ -29,6 +29,14 @@ pub struct Pivot {
     pub values: Vec<(u32, How)>,
 }
 
+/// A pivot table in a sheet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub pivot: Pivot,
+    /// The cells of its result
+    pub area: Area,
+}
+
 /// What the result says in the language of the user.
 pub struct Words<'a> {
     pub total: &'a str,

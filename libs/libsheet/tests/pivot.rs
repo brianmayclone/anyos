@@ -148,3 +148,94 @@ fn like_the_functions() {
         }
     }
 }
+
+mod placed {
+    use super::*;
+    use libsheet::edit::{Document, NoRoom};
+
+    fn words<T>(run: impl FnOnce(&Words) -> T) -> T {
+        run(&Words { total: "Total", blank: "(blank)", part: &|n| format!("{n} total"), value: &|how, n| format!("{how:?} {n}"), show: &|v, _| show(v) })
+    }
+    fn cells(doc: &Document, sheet: SheetId, area: &str) -> Vec<String> {
+        let (s, area) = (doc.book().sheet(sheet).unwrap(), Area::parse(area).unwrap());
+        (area.first.row..=area.last.row).map(|r| (area.first.column..=area.last.column).map(|c| show(s.value(At::new(r, c)))).collect::<Vec<_>>().join("|")).collect()
+    }
+    fn place(text: &str) -> At {
+        At::parse(text).unwrap()
+    }
+
+    #[test]
+    fn refresh_and_undo() {
+        let (book, data) = book(SALES);
+        let mut doc = Document::new(book);
+        let out = doc.add_sheet("Out").unwrap();
+        words(|w| {
+            assert_eq!(doc.add_pivot(out, place("B2"), pivot(data, &[0], &[], &[(3, How::Sum)]), w), Ok(0));
+            let first = ["Region|Sum Price", "North|16.5", "South|20", "(blank)|7", "Total|43.5"];
+            assert_eq!(cells(&doc, out, "B2:C6"), first);
+            assert!(doc.pivot_is_current(out, 0, w));
+            doc.type_in(data, place("D2"), "100", Grammar::ENGLISH).unwrap();
+            assert!(!doc.pivot_is_current(out, 0, w));
+            let now = doc.book().sheet(out).unwrap().pivots[0].pivot.clone();
+            // Shorter than before: nothing old is left
+            doc.change_pivot(out, 0, Pivot { rows: vec![1], ..now.clone() }, w).unwrap();
+            assert_eq!(cells(&doc, out, "B2:C6"), ["Kind|Sum Price", "Milk|12", "Tea|121.5", "Total|133.5", "|"]);
+            doc.undo().unwrap();
+            assert_eq!(cells(&doc, out, "B2:C6"), first);
+            assert_eq!(doc.book().sheet(out).unwrap().pivots[0].pivot, now);
+            doc.delete_pivot(out, 0);
+            assert!(doc.book().sheet(out).unwrap().used().is_none());
+            doc.undo().unwrap();
+            assert_eq!(cells(&doc, out, "B2:C6"), first);
+        });
+    }
+
+    #[test]
+    fn nothing_is_overwritten() {
+        let (book, data) = book(SALES);
+        let mut doc = Document::new(book);
+        let out = doc.add_sheet("Out").unwrap();
+        let by = |rows: &[u32]| pivot(data, rows, &[], &[(3, How::Sum)]);
+        words(|w| {
+            doc.type_in(out, place("A6"), "mine", Grammar::ENGLISH).unwrap();
+            assert!(matches!(doc.add_pivot(out, place("A2"), by(&[0]), w), Err(NoRoom::Filled(_))));
+            doc.add_pivot(out, place("A1"), by(&[0]), w).unwrap();
+            // Longer now, but there is no room
+            assert!(matches!(doc.change_pivot(out, 0, by(&[0, 1]), w), Err(NoRoom::Filled(_))));
+            assert_eq!(cells(&doc, out, "A5:B6"), ["Total|43.5", "mine|"]);
+            assert!(matches!(doc.add_pivot(data, place("D1"), by(&[0]), w), Err(NoRoom::Filled(_))));
+            assert!(matches!(doc.add_pivot(out, place("XFD1"), by(&[0]), w), Err(NoRoom::Outside)));
+        });
+    }
+
+    #[test]
+    fn sources_move() {
+        let (book, data) = book(SALES);
+        let mut doc = Document::new(book);
+        let out = doc.add_sheet("Out").unwrap();
+        words(|w| {
+            let part = Pivot { source: (data, Area::parse("A1:D8").unwrap()), ..pivot(data, &[0], &[2], &[(3, How::Sum)]) };
+            doc.add_pivot(out, place("A1"), part, w).unwrap();
+            doc.insert_columns(data, 1, 2).unwrap();
+            doc.insert_rows(data, 0, 3).unwrap();
+            doc.insert_rows(out, 0, 1).unwrap();
+            let placed = doc.book().sheet(out).unwrap().pivots[0].clone();
+            assert_eq!((placed.pivot.source.1, placed.area), (Area::parse("A4:F11").unwrap(), Area::parse("A2:D7").unwrap()));
+            assert_eq!((placed.pivot.rows, placed.pivot.columns, placed.pivot.values), (vec![0], vec![4], vec![(5, How::Sum)]));
+            assert!(doc.pivot_is_current(out, 0, w));
+            // The field is gone, the values stay
+            doc.delete_columns(data, 4, 1).unwrap();
+            assert!(doc.book().sheet(out).unwrap().pivots[0].pivot.columns.is_empty());
+            doc.delete_columns(data, 4, 1).unwrap();
+            assert!(doc.book().sheet(out).unwrap().pivots.is_empty());
+            assert!((0..2).all(|_| doc.undo().is_some()));
+            // Rows in between end the table, its cells stay
+            doc.insert_rows(out, 3, 1).unwrap();
+            assert!(doc.book().sheet(out).unwrap().pivots.is_empty());
+            doc.undo().unwrap();
+            assert!(doc.delete_sheet(data));
+            assert!(doc.book().sheet(out).unwrap().pivots.is_empty());
+            assert_eq!(cells(&doc, out, "A7:D7"), ["Total|30|13.5|43.5"]);
+        });
+    }
+}

@@ -55,6 +55,7 @@ impl Workbook {
                 step.apply(f, id, id);
             });
         }
+        self.pivots_follow(step);
         for name in &mut self.names {
             let own = name.sheet.unwrap_or(SheetId(0));
             step.apply(&mut name.formula, own, own);
