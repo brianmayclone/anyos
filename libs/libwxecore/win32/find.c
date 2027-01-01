@@ -951,6 +951,8 @@ u32 WIN(K32GetMappedFileNameW, 16)
     return count;
 }
 
+#include "reopen_file.h"
+
 #ifdef _M_IX86
 #include "shell_files.h"
 #endif

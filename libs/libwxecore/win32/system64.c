@@ -110,11 +110,6 @@ EXPORT uintptr_t FindFirstVolumeW(u16 *name, u32 cap) {
     fail(18);
     return UINTPTR_MAX;
 }
-EXPORT uintptr_t ReOpenFile(uintptr_t file, u32 access, u32 share, u32 flags) {
-    (void)file, (void)access, (void)share, (void)flags;
-    fail(120);
-    return UINTPTR_MAX;
-}
 
 int IsSystemResumeAutomatic(void);
 EXPORT int IsSystemResumeAutomatic(void) { return 0; } // only a person wakes the computer
