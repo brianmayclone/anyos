@@ -250,8 +250,10 @@ fn command(state: &mut ShellState, raw_line: &str) -> u32 {
                 path,
                 args,
                 command,
+                redirect,
+                input,
             } => {
-                let tid = process::spawn(&path, &args);
+                let tid = anyos_std::shell::spawn_background(&path, &args, redirect, input);
                 if tid == 0 || tid >= process::STOPPED {
                     127
                 } else {

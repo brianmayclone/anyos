@@ -34,7 +34,7 @@
 
 ### Shell-Features ✅
 - [x] **Job Control** — `bg`, `fg`, `jobs`, Ctrl+Z (SIGTSTP/SIGCONT, vollständiges Stop/Resume)
-- [x] **Hintergrundprozesse** — `sleep 5 & echo bereit` gibt sofort „bereit“ aus. Bei `sleep 5 & sleep 8 &` bleibt die Eingabe frei. Ein wörtliches `&` etwa in einer URL in Anführungszeichen setzen. [Gastprobe](../tests/compat/shell_background.py)
+- [x] **Hintergrundprozesse** — `sleep 5 & echo bereit` gibt sofort „bereit“ aus. Bei `sleep 5 & sleep 8 &` bleibt die Eingabe frei. Bei `cat < eingabe > kopie & sleep 1` liest der Hintergrundprozess direkt aus der Datei. Ein wörtliches `&` etwa in einer URL in Anführungszeichen setzen. [Gastprobe](../tests/compat/shell_background.py)
 - [x] **Logical Operators** — `&&`, `||`, `;` via `split_logical_operators()`
 - [x] **Input-Redirection** — `< file` via `parse_input_redirect()`
 - [x] **Output-Redirection** — `>`, `>>`, `2>`, `2>>` via `parse_redirects()`

@@ -42,6 +42,8 @@ pub enum ShellAction {
         path: String,
         args: String,
         command: String,
+        redirect: Option<shell::Redirect>,
+        input: Option<fs::File>,
     },
     /// Run a pipeline (caller uses anyos_std::shell::run_pipeline). Its
     /// commands have their own `>` and `2>` in the line.
@@ -318,13 +320,16 @@ impl ShellState {
 
         // Parse redirects
         let (expanded_line, background) = shell::split_background(&expanded_line);
-        let (expanded_line, input_redir) = shell::parse_input_redirect(expanded_line, &self.cwd);
+        let (expanded_line, mut input_redir) = shell::parse_input_redirect(expanded_line, &self.cwd);
         let (line, mut redirect) = shell::parse_redirects(&expanded_line, &self.cwd);
-        if let Err(path) = shell::open_redirect(&mut redirect) {
-            out.write_line(&anyos_std::i18n::tf("Cannot open {}", &[&path]));
-            self.chain_last_success = false;
-            return actions_one(ShellAction::Done);
-        }
+        let background_input = match shell::open_job_files(background, &line, &mut input_redir, &mut redirect) {
+            Ok(file) => file,
+            Err(path) => {
+                out.write_line(&anyos_std::i18n::tf("Cannot open {}", &[&path]));
+                self.chain_last_success = false;
+                return actions_one(ShellAction::Done);
+            }
+        };
 
         // Read input redirect file
         let input_data = match input_redir.map(|ir| (fs::read_to_vec(&ir.source), ir.source)) {
@@ -357,7 +362,7 @@ impl ShellState {
         // Output-only builtins used as the first stage of a pipeline are run
         // by the pipeline runner (echo hi | grep h), not as a plain builtin.
         if (cmd == "echo" || cmd == "pwd") && shell::has_pipe(&line) {
-            return self.execute_external(words, cmd_line, background, redirect, input_data);
+            return self.execute_external(words, cmd_line, background, redirect, input_data, background_input);
         }
 
         // Try app-specific builtins first
@@ -458,7 +463,7 @@ impl ShellState {
             }
             _ => {
                 // External command — no capture needed, pass redirect to caller
-                return self.execute_external(words, cmd_line, background, redirect, input_data);
+                return self.execute_external(words, cmd_line, background, redirect, input_data, background_input);
             }
         }
 
@@ -483,6 +488,7 @@ impl ShellState {
         background: bool,
         redirect: Option<shell::Redirect>,
         input_data: Option<Vec<u8>>,
+        background_input: Option<fs::File>,
     ) -> Vec<ShellAction> {
         // Pipeline
         if shell::has_pipe(cmd_line) {
@@ -523,6 +529,8 @@ impl ShellState {
                 path,
                 args: full_args,
                 command: String::from(cmd_line),
+                redirect,
+                input: background_input,
             });
         }
 

@@ -252,17 +252,20 @@ impl Shell {
 
         // Parse input redirect (< file) first, then output redirects
         let (expanded_line, background) = anyos_std::shell::split_background(&expanded_line);
-        let (expanded_line, input_redir) = parse_input_redirect(expanded_line, &self.cwd);
+        let (expanded_line, mut input_redir) = parse_input_redirect(expanded_line, &self.cwd);
 
         // Parse output redirects
         let (line, mut redirect) = parse_redirects(&expanded_line, &self.cwd);
         substitution::show_errors(buf);
-        if let Err(path) = anyos_std::shell::open_redirect(&mut redirect) {
-            buf.current_fg = COLOR_FG;
-            buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
-            self.status = 1;
-            return (true, None, None);
-        }
+        let background_input = match anyos_std::shell::open_job_files(background, &line, &mut input_redir, &mut redirect) {
+            Ok(file) => file,
+            Err(path) => {
+                buf.current_fg = COLOR_FG;
+                buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
+                self.status = 1;
+                return (true, None, None);
+            }
+        };
 
         // If there's an output redirect, enable capture mode for builtins
         if redirect.as_ref().is_some_and(|r| !r.errors) {
@@ -564,6 +567,8 @@ impl Shell {
                     let (mut pipe_id, mut stdin_pipe, mut output) = (0, 0, None);
                     let tid = if anyos_std::shell::is_app(&path) {
                         process::launch_app_in(&self.cwd, &path, full_args)
+                    } else if background_input.is_some() {
+                        anyos_std::shell::spawn_background(&path, full_args, redirect.take(), background_input)
                     } else if redirect.is_some() {
                         pipe_id = anyos_std::shell::create_job_pipe();
                         stdin_pipe = anyos_std::shell::create_job_pipe();

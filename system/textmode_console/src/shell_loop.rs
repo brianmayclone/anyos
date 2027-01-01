@@ -140,23 +140,28 @@ fn execute_line(
 
     // ── Parse redirects ────────────────────────────────────────────────────
     let (line_no_out, mut redirect) = shell::parse_redirects(line_trimmed, cwd);
-    if let Err(path) = shell::open_redirect(&mut redirect) {
-        println(&format!("Cannot open {}", path));
-        return ExecResult::Continue(1);
-    }
-    let (cmd_line, input_redirect) = shell::parse_input_redirect(&line_no_out, cwd);
+    let (cmd_line, mut input_redir) = shell::parse_input_redirect(&line_no_out, cwd);
     let cmd_line = cmd_line.trim();
-    if cmd_line.is_empty() {
-        return ExecResult::Continue(0);
-    }
+    let assignment = shell::assignment(cmd_line);
+    // Expand once so quoted and expanded command names also imply background
+    // execution for nohup. Assignments have their own expansion rules.
+    let expanded = if assignment.is_some() { Vec::new() } else { shell::expand_line(cmd_line, cwd) };
+    let background = background || expanded.first().is_some_and(|cmd| cmd == "nohup");
+    let background_input = match shell::open_job_files(background, cmd_line, &mut input_redir, &mut redirect) {
+        Ok(file) => file,
+        Err(path) => {
+            println(&format!("Cannot open {}", path));
+            return ExecResult::Continue(1);
+        }
+    };
 
-    if let Some((key, val)) = shell::assignment(cmd_line) {
+    if let Some((key, val)) = assignment {
         env::set(&key, &val);
         return ExecResult::Continue(0);
     }
 
     // ── Input redirect data ────────────────────────────────────────────────
-    let stdin_data = match input_redirect {
+    let stdin_data = match input_redir {
         Some(from) => match fs::read_to_vec(&from.source) {
             Ok(data) => Some(data),
             Err(_) => {
@@ -168,7 +173,6 @@ fn execute_line(
     };
 
     // ── Expand arguments ───────────────────────────────────────────────────
-    let expanded = shell::expand_line(cmd_line, cwd);
     if expanded.is_empty() {
         return ExecResult::Continue(0);
     }
@@ -240,14 +244,14 @@ fn execute_line(
         _ => {
             // Strip `nohup` prefix (anyOS has no SIGHUP, so it is a no-op
             // except for the implied background execution).
-            let (cmd, args_expanded, background) = if cmd == "nohup" {
+            let (cmd, args_expanded) = if cmd == "nohup" {
                 if args_expanded.is_empty() {
                     println("nohup: missing command");
                     return ExecResult::Continue(2);
                 }
-                (args_expanded[0].as_str(), &args_expanded[1..], true)
+                (args_expanded[0].as_str(), &args_expanded[1..])
             } else {
-                (cmd, args_expanded, background)
+                (cmd, args_expanded)
             };
 
             let script_args: Vec<String>;
@@ -282,7 +286,7 @@ fn execute_line(
             let (prog_path, full_args) = shell::program(shell::resolve_cmd_path(cmd, cwd), full_args);
 
             if background {
-                let tid = process::spawn(&prog_path, &full_args);
+                let tid = shell::spawn_background(&prog_path, &full_args, redirect, background_input);
                 if tid == u32::MAX {
                     let msg = format!("{}: command not found", cmd);
                     println(&msg);

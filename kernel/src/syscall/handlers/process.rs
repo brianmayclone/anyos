@@ -1008,10 +1008,10 @@ pub fn sys_spawn_redirected(path_ptr: u64, terminal: u32, args_ptr: u64, stdin_p
     spawn_with_stdio(path_ptr, terminal, args_ptr, stdin_pipe, Stdio::Redirected { fd, pipe })
 }
 
-/// Start a program whose output or errors go to files that the caller has
-/// open for writing. It shares the position in them and gets nothing else.
-/// arg2=output pipe, arg4=stdin pipe. With u32::MAX and 0, everything that is
-/// not in a file is what the caller has itself.
+/// Start a program sharing the positions of selected open files.
+/// arg2=output pipe, arg4=stdin pipe. With arg2=u32::MAX, inherit the
+/// caller's streams except where replaced by files. Then arg4 is zero
+/// or a readable file descriptor plus one (up to 0xffff) for stdin.
 /// arg5=descriptor for 1, plus 1 | the same for 2 << 16 | 1 << 32 for pipes
 /// as they are, otherwise the program has a terminal over both. With pipes as
 /// they are, << 33 is one more that a terminal reads, for errors without a
@@ -1023,13 +1023,16 @@ pub fn sys_spawn_files(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pip
     let (output, errors) = (file(0), file(16));
     let streams = files >> 32 & 1 != 0;
     let shown = (files >> 33) as u32;
-    let inherits = pipes == [INHERIT_STDIO, 0] && !streams;
+    let inherits = stdout_pipe == INHERIT_STDIO && stdin_pipe <= 0xffff && !streams;
+    let input = if inherits { stdin_pipe.checked_sub(1) } else { None };
     if !inherits && (pipes.iter().any(|&p| p == 0 || p == u32::MAX) || stdout_pipe == stdin_pipe)
-        || shown != 0 && (!streams || shown == stdin_pipe) || output.is_none() && errors.is_none() && shown == 0
+        || shown != 0 && (!streams || shown == stdin_pipe)
+        || input.is_none() && output.is_none() && errors.is_none() && shown == 0
     {
         return u32::MAX;
     }
-    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Files { output, errors, streams, shown })
+    let stdin_pipe = if inherits { 0 } else { stdin_pipe };
+    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Files { input, output, errors, streams, shown })
 }
 
 enum Stdio {
@@ -1039,8 +1042,8 @@ enum Stdio {
     Redirected { fd: u32, pipe: u32 },
     /// The pipes as they are.
     Streams,
-    /// One of both, with files of the caller for 1 and 2.
-    Files { output: Option<u32>, errors: Option<u32>, streams: bool, shown: u32 },
+    /// One of both, with selected files for standard descriptors.
+    Files { input: Option<u32>, output: Option<u32>, errors: Option<u32>, streams: bool, shown: u32 },
 }
 
 /// Start a protocol peer with byte streams. A PTY would echo requests
@@ -1199,8 +1202,8 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
 
     // Held until the program is loaded, also if another thread closes them.
     let mut held = None;
-    if let Stdio::Files { output, errors, .. } = kind {
-        held = crate::task::scheduler::InheritedFiles::outputs([output, errors]);
+    if let Stdio::Files { input, output, errors, .. } = kind {
+        held = crate::task::scheduler::InheritedFiles::stdio_files([input, output, errors]);
         if held.is_none() {
             return u32::MAX;
         }
@@ -1228,7 +1231,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
     };
 
     if let Some(held) = &held {
-        stdio.choose_files(held.output_files());
+        stdio.choose_files(held.file_ids());
     }
 
     match crate::task::loader::load_and_run_with_args_stdio(path, name, args, stdio) {
