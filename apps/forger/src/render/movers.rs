@@ -398,14 +398,14 @@ impl Movers {
             let stop = add(frame.at, frame.yaw.apply(at));
             let start = sub(stop, scale(ahead, 1.4));
             let grade = (height(stop[0], stop[2]) - height(start[0], start[2])) / 1.4;
-            // Keep the stride in metres on the surface. The upright walker
-            // advances a planted boot horizontally, the tilted stag along its back.
+            // Pace follows the surface. Both models receive horizontal
+            // travel, just like creatures in the running simulation.
             let surface = sqrt(1.0 + grade * grade);
             let pace = 1.0 / (surface * (1.0 + grade.max(0.0)));
             let left = if frame.twenty { 0.0 } else { (1.6 - t * pace).max(0.0) };
             let walk = (left * 2.5).min(1.0);
             let remaining = if left > 0.4 { left - 0.2 } else { 1.25 * left * left };
-            let stride = (1.4 - remaining) * if human { 1.0 } else { surface };
+            let stride = 1.4 - remaining;
             let mut pos = sub(stop, scale(ahead, remaining));
             pos[1] = height(pos[0], pos[2]);
             let id = u32::MAX - i;

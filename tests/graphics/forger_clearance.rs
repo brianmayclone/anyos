@@ -437,3 +437,76 @@ fn resting_feet_on_slopes() {
     failures += check("player", &mesh.vertices, None, 2, 1.0);
     assert_eq!(failures, 0);
 }
+
+/// Over each 50 ms interval at least one foot must remain planted. Track the
+/// front edge of each grounded sole in world space, allowing support to change.
+#[test]
+fn planted_feet_while_walking() {
+    const STEP: f32 = 0.49 / 20.0;
+    const WARM: u32 = 10;
+    const FRAMES: u32 = 98; // 2.401 m after the animation has reached full swing.
+    const TOL: f32 = 0.002;
+    let mut failures = 0;
+    let t = 40f32.to_radians().tan();
+    for (dx, dz) in [(0.,0.), (t,0.), (0.,t), (0.,-t)] {
+        for species in [Species::Villager, Species::Woolly] {
+            let mut mesh = Movers::default();
+            mesh.eye = [0.0, 152.5, 2.0];
+            let mut c = Creature::shown(1, species, [0.0, 151.0, 0.0]);
+            c.grounded = true;
+            c.still = 0.0;
+            c.ahead = [0.0, 0.0, -1.0];
+            c.farm.genes.female = true;
+            let mut previous = [None::<[f32; 2]>; 4];
+            let mut worst = 0.0_f32;
+            let mut lost = 0;
+            let mut slides = 0;
+            for frame in 0..=WARM + FRAMES {
+                if frame > 0 {
+                    let old = c.pos[2];
+                    c.pos[2] -= STEP;
+                    c.stride += math::sqrt((c.pos[2] - old).powi(2));
+                }
+                c.pos[1] = 151. + c.pos[0] * dx + c.pos[2] * dz;
+                mesh.vertices.clear();
+                mesh.creature(&c, 1000 + frame * 50);
+                if frame < WARM {
+                    continue;
+                }
+                let height = |x: f32, z: f32| 151. + x * dx + z * dz;
+                #[cfg(not(before))]
+                render::stance::fit(&mut mesh.vertices, c.pos, species.is_animal().then(|| c.size().1 * 0.55), &height);
+                let mut feet = [None::<[f32; 2]>; 4];
+                let mut lowest = f32::INFINITY;
+                for v in mesh.vertices.chunks_exact(10) {
+                    let h = v[1] - height(v[0],v[2]);
+                    lowest = lowest.min(h);
+                    if h.abs() <= TOL {
+                        let rear = species == Species::Woolly && v[2] > c.pos[2];
+                        let foot = &mut feet[2 * usize::from(rear) + usize::from(v[0] > c.pos[0])];
+                        if foot.is_none_or(|[_, z]| v[2] < z) {
+                            *foot = Some([v[0], v[2]]);
+                        }
+                    }
+                }
+                worst = worst.max(lowest.abs());
+                if frame > WARM {
+                    let slip = feet.iter().zip(previous).filter_map(|(p, q)| {
+                        let [x, z] = (*p)?;
+                        let [a, b] = q?;
+                        Some((x - a).hypot(z - b))
+                    }).fold(f32::INFINITY, f32::min);
+                    if !slip.is_finite() {
+                        lost += 1;
+                    } else if slip > TOL {
+                        slides += 1;
+                    }
+                }
+                previous = feet;
+            }
+            println!("{species:?} grade {dx} {dz} worst ground error {worst:.5} m, no common support {lost}/{FRAMES}, sliding {slides}/{FRAMES}");
+            failures += lost + slides + usize::from(worst > TOL);
+        }
+    }
+    assert_eq!(failures, 0);
+}

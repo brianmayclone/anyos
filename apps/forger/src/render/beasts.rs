@@ -63,6 +63,7 @@ impl Movers {
             sides: super::detail::sides(far),
         };
         let a = Life {
+            travel: c.stride / on.size,
             phase,
             step: if c.is_down() { 0.0 } else { 1.0 - (c.still * 5.0).min(1.0) },
             clock,
@@ -96,8 +97,10 @@ impl Movers {
                 self.folded(on, at, hip, thick, ids);
                 continue;
             }
-            let (s, c) = sin_cos(a.phase + late * core::f32::consts::TAU);
-            self.leg(on, at, hip, thick, s * 0.42 * a.step, c * a.step * 0.8, ids);
+            let period = 1.5 * hip;
+            let travel = a.travel;
+            let foot = super::flesh::contact(travel / period + late, a.step, period);
+            self.planted(on, at, thick, foot, 0., ids);
         }
     }
 
@@ -306,6 +309,7 @@ impl Movers {
 /// What moves an animal in this picture.
 pub(super) struct Life {
     pub phase: f32,
+    pub travel: f32,
     /// 1 while it walks, 0 on straight legs.
     pub step: f32,
     pub clock: f32,

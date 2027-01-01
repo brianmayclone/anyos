@@ -5,21 +5,10 @@
 use super::finishes::*;
 use super::movers::Movers;
 use super::skin::Stand;
-use crate::math::{add, dot, floor, scale, sin_cos, sub, V3};
+use crate::math::{add, dot, scale, sin_cos, sub, V3};
 
 fn wave(t: f32) -> f32 {
     sin_cos(t).0
-}
-
-// One hind hoof, then the fore hoof on the same side, then the other pair.
-// While planted, local Z advances exactly as far as the animal moves.
-// The cubic return matches that velocity at both ends of the airborne arc.
-fn hoof(cycle: f32, walking: f32) -> (f32, f32) {
-    let t = cycle - floor(cycle) as f32;
-    let u = ((t - 0.58) / 0.42).max(0.0);
-    let sweep = u * u * (3.0 - 2.0 * u);
-    let arch = 4.0 * u * (1.0 - u);
-    (walking * 1.10 * (t - 0.29 - sweep), walking * arch * arch)
 }
 
 pub(super) struct Deer {
@@ -112,11 +101,13 @@ impl Movers {
         for s in [-1.0, 1.0] {
             let phase = cycle + if s < 0.0 { 0.0 } else { 0.5 };
             for hind in [true, false] {
-                let (sweep, lift) = hoof(if hind { phase } else { phase - 0.25 }, walking);
+                let (sweep, lift) = super::flesh::contact(if hind { phase } else { phase - 0.25 }, walking, 1.10);
                 let top = if hind { hip } else { shoulder };
                 let z = if hind { 0.39 } else { -0.34 };
                 let x = s * 0.111;
-                let toe = z + sweep;
+                // Travel is measured horizontally, the tilted back in metres
+                // along the slope. Project the planted stroke back to the ground.
+                let toe = z + sweep / crate::math::length([below.turn.0[2][0], 0., below.turn.0[2][2]]).max(0.6);
                 let y = lift * if deer.alert { 0.18 } else { 0.129 };
                 let mut sole = ground.foot(&below, [x, 0.0, toe - 0.013]);
                 // A planted hoof settles through the grass as the stag lowers
