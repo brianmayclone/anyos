@@ -65,12 +65,24 @@ fn is_output_pipe(fd: u32) -> bool {
         .is_some_and(|entry| matches!(entry.kind, FdKind::Tty | FdKind::PipeWrite { .. }))
 }
 
+/// A write to a pipe or the console waits until everything is gone. The native
+/// call takes a limited piece of it at a time. For a file, a part means that
+/// the disk is full.
+fn takes_pieces(fd: u32) -> bool {
+    use crate::fs::fd_table::FdKind;
+    crate::task::scheduler::current_fd_get(fd).is_some_and(|entry| {
+        !entry.flags.nonblock
+            && matches!(entry.kind, FdKind::Tty | FdKind::PtySlave { .. } | FdKind::PipeWrite { .. } | FdKind::PipeReadWrite { .. })
+    })
+}
+
 // Windows exposes a DWORD byte count, whereas native read/write return
 // errors in the same word and cap each user copy. Split only disk requests,
 // under the caller's single position guard and completion record. Test for
 // native errors per chunk so a large successful total is never a sentinel.
-fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool, otherwise: u32) -> Result<u32, u32> {
+pub(super) fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool, otherwise: u32) -> Result<u32, u32> {
     let mut total = 0;
+    let pieces = write && takes_pieces(fd);
     // Ctrl+C ends a read from the console without data.
     if let Some(id) = crt::console_input_id(fd).filter(|_| !write && len != 0) {
         if !super::console_events::Read::begin().wait(id) {
@@ -93,7 +105,7 @@ fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool, otherwise: u32) -
             return Err(failure(n, otherwise));
         }
         total += n;
-        if n < chunk {
+        if n < chunk && (n == 0 || !pieces) {
             break;
         }
     }

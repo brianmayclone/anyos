@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // CreatePipe makes a pipe of the size that it is asked for. One thread writes
 // that much before it reads, so the test stands still if the pipe is smaller.
+// WriteFile writes everything, also in pieces that the kernel can take.
 // The exit code is the line of the first failed check.
 #include <stdint.h>
 typedef unsigned U;

@@ -217,7 +217,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The setup of Everything no longer stands still for a minute, and services that report a combined type are seen as running. (#3141)
 - Visual Studio Code and other programs built on Node no longer stop with a TTY error when they are started from the desktop. (#3156)
 - Large 64-bit programs with many processes need much less memory, because the processes share the pages that they do not change. Visual Studio Code and the browser used 2.4 GB instead of 4.7 GB in a test. (#3157)
-- Windows programs get pipes of the size that they ask for. Before, a program that wrote more than 4 KB before reading stood still. (#3183)
+- Windows programs get pipes of the size that they ask for. Before, a program that wrote more than 4 KB before reading stood still. Large writes to a pipe arrive complete. (#3183)
 - A Windows program that needs .NET Framework says so when it is missing, and offers the download page. Before, it ended without a word. (#3188)
 - Programs made with Windows Forms measure their texts correctly and can copy to the clipboard. Before, programs like KeePass ended with an error at the start. (#3192)
 - Installer pages show all choices inside a group box. (#3142)

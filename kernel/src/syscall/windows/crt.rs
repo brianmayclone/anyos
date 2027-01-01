@@ -1255,12 +1255,7 @@ pub(super) fn fwrite(ptr: u64, size: u64, count: u64, stream: u64) -> u64 {
     else {
         return 0;
     };
-    let n = crate::syscall::handlers::sys_write(fd, ptr, bytes as u32);
-    if is_syscall_error(n) {
-        0
-    } else {
-        n as u64 / size
-    }
+    super::overlapped::transfer_bytes(fd, ptr, bytes as u32, true, 0).map_or(0, |n| n as u64 / size)
 }
 
 pub(super) fn fputc(byte: u8, stream: u64) -> u64 {
