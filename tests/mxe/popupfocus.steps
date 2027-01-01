@@ -1,0 +1,27 @@
+# tests/compat/mxe_app.py --file "$tests/popupfocus=/Users/Shared/popupfocus" \
+#   --run "mxe run /Users/Shared/popupfocus" --output "$out" tests/mxe/popupfocus.steps
+expect "popup ready key=1 other=0"
+wait 1
+click 200 208
+expect "popup open key=1 other=0 losses=0 actions=0"
+wait 1
+click 145 285
+expect "popup close key=1 other=0 losses=0 actions=0"
+expect "popup Two key=1 other=0 losses=0 actions=1"
+expect "popup returned key=1 other=0 losses=0 actions=1"
+wait 1
+click 200 208
+expect "popup open key=1 other=0 losses=0 actions=0"
+wait 1
+key esc
+expect "popup returned key=1 other=0 losses=0 actions=0"
+wait 1
+click 200 208
+expect "popup open key=1 other=0 losses=0 actions=0"
+wait 1
+# Outside both application windows.
+click 950 550
+expect "popup resign key=0 other=0 losses=1 actions=0"
+expect "popup returned key=0 other=0 losses=1 actions=0"
+click 520 208
+expect "popup other key=0 other=1 losses=1 actions=0"

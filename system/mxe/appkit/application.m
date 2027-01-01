@@ -79,12 +79,32 @@ static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i)
 - (void)dealloc { [_run release]; [super dealloc]; }
 @end
 static void later(void (^b)(void)) { Turn *t = [[Turn alloc] init]; t->_run = [b copy]; [queue addObject:t]; [t release]; }
+// A desktop popup takes focus while AppKit is tracking it. Resigning the
+// owner at that point can discard the menu before its action is delivered.
+typedef struct PopupFocus {
+  NSWindow *owner;
+  BOOL lost;
+  struct PopupFocus *previous;
+} PopupFocus;
+static PopupFocus *tracking;
+
+static void window_event(NSWindow *w, const Event *e) {
+  if (e->kind == EVENT_FOCUS) {
+    for (PopupFocus *p = tracking; p; p = p->previous) {
+      if (p->owner != w) continue;
+      p->lost = !e->v[0];
+      if (p->lost) { MXEReleaseKeys(); return; }
+      break;
+    }
+  }
+  [w _event:e];
+}
 static void received(const Event *event, const char *text) { opening = YES; check_later(); @autoreleasepool {
   const Event copy = *event, *e = &copy; if (e->kind == EVENT_CLIPBOARD) { [copied release]; copied = [[NSString alloc] initWithUTF8String:text]; clipboard_changes++; return; } if (e->kind == EVENT_MENU) { later(^{ if (copy.v[1]) popup_used(copy.v[0]); else [(id)NSApp _menu:copy.v[0]]; }); return; }
   if (e->kind == EVENT_DRAG) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ drag_event(&copy, t); }); return; }
   if (e->kind == EVENT_PRINTED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[MXEPrintDialog class]]) [(MXEPrintDialog *)w _printed:t event:&copy]; }); return; }
   if (e->kind == EVENT_PICKED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[NSSavePanel class]]) [(NSSavePanel *)w _picked:t]; }); return; }
-  for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if ([w windowNumber] == (NSInteger)e->window) { [[w retain] autorelease]; if (e->kind == EVENT_KEY) [queue addObject:key_event(e, w)]; else later(^{ [w _event:&copy]; }); return; }
+  for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if ([w windowNumber] == (NSInteger)e->window) { [[w retain] autorelease]; if (e->kind == EVENT_KEY) [queue addObject:key_event(e, w)]; else later(^{ window_event(w, &copy); }); return; }
   if (e->kind == EVENT_OPEN) { NSString *t = [NSString stringWithUTF8String:text]; if (t) later(^{ [(id)NSApp _openFiles:[NSArray arrayWithObject:t]]; }); return; }
   if (e->kind == EVENT_CLOSE && !e->window) { [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0]; return; }
   NSView *v = [parts() objectForKey:[NSNumber numberWithUnsignedInt:e->window]]; if (!v) return; [[v retain] autorelease]; if (e->kind == EVENT_MOUSE || e->kind == EVENT_SCROLL) { NSEvent *n = mouse_event(e, v), *l = [queue lastObject]; if (l && ![l isKindOfClass:[Turn class]] && l->_type == n->_type && l->_view == v && (n->_type == NSEventTypeMouseMoved || n->_type == NSEventTypeLeftMouseDragged)) { n->_dx += l->_dx; n->_dy += l->_dy; [queue removeLastObject]; } [queue addObject:n]; } else if (e->kind == EVENT_CONTROL) { NSString *s = [NSString stringWithUTF8String:text]; later(^{ if (!v->_number) return; NSWindow *m = [NSApp modalWindow]; if (m && v->_window != m) [v _describe]; else [v _used:&copy text:s]; }); }
@@ -413,7 +433,7 @@ void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y) {
 void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p) { popup_menu(m, skip, w, (int)fmax(0, p.x), (int)fmax(0, [[w contentView] frame].size.height + w->_top - p.y)); }
 static void popup_used(int n) { if (!n && ![offered count]) return; NSMenu *m = [[popped retain] autorelease]; NSMenuItem *i = n > 0 && (NSUInteger)n <= [offered count] ? [[[offered objectAtIndex:(NSUInteger)n - 1] retain] autorelease] : nil; if ([m.delegate respondsToSelector:@selector(menuDidClose:)]) [m.delegate performSelector:@selector(menuDidClose:) withObject:m]; if (i.submenu) { popup_menu(i.submenu, 0, [NSApp windowWithWindowNumber:opened.window], opened.x, opened.y); return; } [offered release]; offered = nil; if (i && !i.separatorItem && i.enabled) { [NSApp sendAction:i.action to:i.target from:i]; menu_changed(); } }
 // As on macOS the program waits until the menu is gone. Clicks and keys belong to the menu.
-void popup_wait(NSMenu *m, NSWindow *w, NSPoint p) {
+static void track_popup(NSMenu *m, NSWindow *w, NSPoint p) {
   popup_below(m, 0, w, p);
   while (display.online && [offered count] && [w isVisible]) @autoreleasepool {
     NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSEventTrackingRunLoopMode dequeue:YES];
@@ -422,6 +442,22 @@ void popup_wait(NSMenu *m, NSWindow *w, NSPoint p) {
     // The window gets no click while the menu is there, so it is gone.
     if (t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown) { popup_used(0); [NSApp postEvent:e atStart:YES]; }
     else if (t != NSEventTypeKeyDown && t != NSEventTypeKeyUp && !((1ull << t) & (NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp | NSEventMaskLeftMouseDragged | NSEventMaskMouseMoved | NSEventMaskScrollWheel))) [NSApp sendEvent:e];
+  }
+}
+void popup_wait(NSMenu *m, NSWindow *w, NSPoint p) {
+  // A nested menu in the same window shares the outer focus change.
+  for (PopupFocus *outer = tracking; outer; outer = outer->previous) {
+    if (outer->owner == w) { track_popup(m, w, p); return; }
+  }
+  PopupFocus focus = { [w retain], NO, tracking };
+  tracking = &focus;
+  @try {
+    track_popup(m, w, p);
+  } @finally {
+    tracking = focus.previous;
+    [w autorelease];
+    // An outside click may have moved focus elsewhere for good.
+    if (focus.lost) [w _key:NO];
   }
 }
 static void send_menu(BOOL always) {
