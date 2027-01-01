@@ -209,12 +209,14 @@ mod pdf_tests {
             }
         }
         // Outlines below a bar would be in the file, so the page becomes a picture.
-        for (left, picture) in [(-50, true), (300, false)] {
+        for (left, radius, picture) in [(-50, 0, true), (-50, 6, true), (300, 0, false)] {
             screen.set_html_no_js(&alloc::format!("<body style='margin:0'><p style='margin:0;padding:20px 0'>ABC</p>\
-                <div style='position:absolute;left:{left}px;top:0;width:200px;height:60px;background:#000'></div>"));
+                <div style='position:absolute;left:{left}px;top:0;width:200px;height:60px;background:#000;border-radius:{radius}px'></div>"));
             let data = screen.print_pdf("local", &paper).unwrap();
             assert_eq!(has(&data, b"/Subtype /Image"), picture);
             assert_eq!(has(&data, b"65 ["), !picture);
+            // Neither the text nor its outlines are left.
+            assert_eq!(has(&data, b"/Subtype /Form"), !picture);
         }
     }
 

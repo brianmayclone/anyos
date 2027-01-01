@@ -51,9 +51,15 @@ impl Paper {
     }
 }
 
+/// The outline of a letter, in the file once it is placed.
+enum Glyph {
+    Checked(Vec<Segment>),
+    Placed(usize),
+}
+
 pub struct Page {
     writer: Writer,
-    glyphs: BTreeMap<(u32, char), usize>,
+    glyphs: BTreeMap<(u32, char), Glyph>,
     // Bound the uncompressed work as well as the final PDF.
     budget: usize,
 }
@@ -74,6 +80,8 @@ impl Page {
 
     /// Cache each glyph once. A missing outline must use the caller's own
     /// drawing path, since choosing a substitute would change the layout.
+    /// Only letters that are placed get into the file: a page that turns into
+    /// a picture after all must not tell what it covers.
     pub fn has_outline(&mut self, font: u32, letter: char) -> bool {
         if self.glyphs.contains_key(&(font, letter)) {
             return true;
@@ -82,8 +90,7 @@ impl Page {
         if glyph.path.is_empty() || self.charge(glyph.path.len().saturating_mul(96)).is_none() {
             return false;
         }
-        let shape = self.writer.shape(&glyph.path, false);
-        self.glyphs.insert((font, letter), shape);
+        self.glyphs.insert((font, letter), Glyph::Checked(glyph.path));
         true
     }
 
@@ -95,7 +102,15 @@ impl Page {
     /// `slope` is how far the top leans to the right, in parts of the height.
     #[allow(clippy::too_many_arguments)]
     pub fn sloped_letter(&mut self, font: u32, letter: char, size: f64, slope: f64, x: f64, baseline: f64, rgb: u32) -> Option<()> {
-        let shape = self.glyphs.get(&(font, letter)).copied()?;
+        let glyph = self.glyphs.get_mut(&(font, letter))?;
+        let shape = match glyph {
+            Glyph::Placed(shape) => *shape,
+            Glyph::Checked(path) => {
+                let shape = self.writer.shape(path, false);
+                *glyph = Glyph::Placed(shape);
+                shape
+            }
+        };
         self.charge(128)?;
         self.writer.draw(&Command::FillColour([16, 8, 0].map(|shift| ((rgb >> shift) & 255u32) as f64 / 255.)));
         self.writer.place(shape, [size, 0., slope * size, -size, x, baseline]);
