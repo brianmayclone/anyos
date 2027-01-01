@@ -134,7 +134,7 @@ const JOINTS: [&str; 2] = ["    vec3 light = sky + sun * lit * (direct + through
 const MIRROR: [&str; 2] = ["    // Polished things have a negative value here", "    float glance = 1.0 - max(-dot(ray, bumped), 0.0);
     float back = (1.0 - rough) * (1.0 - rough) * (mix(0.04, 0.10, pool) + 0.9 * glance * glance * glance * mix(glance * glance, 1.0, pool));
     vec3 thrown = ray - bumped * (2.0 * dot(ray, bumped));
-    vec3 over = mix(uBounce * 0.7, uSkyLight * 1.1, clamp(thrown.y * 4.0 + 0.5, 0.0, 1.0)) * min(vSurface.x, 1.0) * airy;
+    vec3 over = mix(uBounce * 0.7, uSkyLight * 1.1, clamp(thrown.y * 4.0 + 0.5, 0.0, 1.0)) * min(vSurface.x * vSurface.x, 1.0) * airy;
     color += over * back * (1.0 - snow);
     color = mix(color, albedo * (over * 1.7 + sun * lit * gloss * 6.0 + vec3(1.0, 0.46, 0.15) * warm) + color * 0.25, stuff.a * (vSurface.y < -0.05 ? 0.0 : 1.0));
     // Polished things have a negative value here"];
