@@ -520,6 +520,14 @@ fn compare_fixture(name: &str, seq: &Sequence) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn frame_count(name: &str) -> usize {
+    match name {
+        "avcp" => 19,
+        "og8" | "og10" => 13,
+        _ => 1,
+    }
+}
+
 // Separate entry point. Never feed .planes to the hardware verification path.
 fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Proof, &'static str> {
     let (vendor, device) = target.split_once(':').ok_or("expected vendor:device")?;
@@ -527,22 +535,23 @@ fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Pr
     let device = u32::from_str_radix(device, 16).map_err(|_| "invalid device")?;
     let load = |ext: &str| fs::read_to_vec(&format!("/System/bin/{name}.{ext}"));
     let cfg = load("cfg").map_err(|_| "missing configuration")?;
-    if matches!(name, "og8" | "og10") {
-        const FRAMES: usize = 13;
-        const SAMPLES: usize = FRAMES * 128 * 96 * 3 / 2;
+    let frames = frame_count(name);
+    if frames > 1 {
+        let expected = frames * 128 * 96 * 3 / 2;
         let data = load("gop").map_err(|_| "missing GOP")?;
-        let order = load("order").map_err(|_| "missing frame order")?;
         let planar = load("planar").map_err(|_| "missing planar clip")?;
         let bytes = if profile == Profile::HevcMain10 { 2 } else { 1 };
-        if order.len() != FRAMES || planar.len() != SAMPLES * bytes {
-            return Err("wrong HEVC reference length");
+        if planar.len() != expected * bytes {
+            return Err("wrong planar reference length");
         }
         let mut input = data.as_slice();
-        let mut samples = Vec::with_capacity(FRAMES);
-        for _ in 0..FRAMES {
-            // The first two bytes annotate NAL type and seek suppression
-            // for the model. Hardware receives only the encoded sample.
-            let [_, _, a, b, c, d, rest @ ..] = input else {
+        let mut samples = Vec::with_capacity(frames);
+        for _ in 0..frames {
+            // HEVC fixtures prefix the length with NAL type and seek suppression.
+            if name != "avcp" {
+                input = input.get(2..).ok_or("truncated GOP annotations")?;
+            }
+            let [a, b, c, d, rest @ ..] = input else {
                 return Err("truncated GOP header");
             };
             let len = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
@@ -558,13 +567,23 @@ fn verify(name: &str, profile: Profile, target: &str) -> Result<libvideo_gpu::Pr
         }
         // SAFETY: explicit isolated hardware probe with generated inputs.
         // Only the planar reference is available to the comparison path.
-        let proof = unsafe {
-            libvideo_gpu::verify_native_hevc_clip(
-                profile, vendor, device, &cfg, &samples, &order, &planar,
-            )?
+        let proof = if name == "avcp" {
+            unsafe {
+                libvideo_gpu::verify_native_avc_clip(vendor, device, &cfg, &samples, &planar)?
+            }
+        } else {
+            let order = load("order").map_err(|_| "missing frame order")?;
+            if order.len() != frames {
+                return Err("wrong HEVC frame order length");
+            }
+            unsafe {
+                libvideo_gpu::verify_native_hevc_clip(
+                    profile, vendor, device, &cfg, &samples, &order, &planar,
+                )?
+            }
         };
-        if proof.samples != SAMPLES || (proof.vendor, proof.device) != (vendor, device) {
-            return Err("incomplete or mismatched HEVC clip proof");
+        if proof.samples != expected || (proof.vendor, proof.device) != (vendor, device) {
+            return Err("incomplete or mismatched clip proof");
         }
         return Ok(proof);
     }
@@ -586,7 +605,7 @@ fn main() {
             process::exit(1)
         };
         let profile = match name {
-            "avc" => Profile::AvcHigh,
+            "avc" | "avcp" => Profile::AvcHigh,
             "hevc" | "og8" => Profile::HevcMain,
             "main10" | "og10" => Profile::HevcMain10,
             _ => process::exit(1),
@@ -597,11 +616,7 @@ fn main() {
                     "PROOF {} card \"{}\" {:04x}:{:04x}",
                     name, p.name, p.vendor, p.device
                 );
-                let frames = if matches!(name, "og8" | "og10") {
-                    13
-                } else {
-                    1
-                };
+                let frames = frame_count(name);
                 println!("PROOF {} matched={} decoded={}", name, p.samples, frames);
                 println!("PROOF {} PASS", name);
             }

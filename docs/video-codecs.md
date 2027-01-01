@@ -471,6 +471,15 @@ Der vorher gesetzte Füllwert muss dann einen Pixelfehler auslösen.
 Dieser Test prüft den Vergleich mit simulierten Übertragungen.
 Ein Bildnachweis über den Herstellertreiber steht aus.
 
+Die native Probe `videodecode --verify-avcp VENDOR:DEVICE` und der
+Diagnosedienst mit `/video avcp` verwenden dieselbe AVC-Folge. Sie prüfen
+alle Pakete vor der Geräteauswahl und bemessen den Eingabepuffer nach
+dem größten ausgerichteten Paket. Die Folge verwendet eine Sitzung.
+Nur nach 19 bestätigten Aufträgen und vollständigem Vergleich mit der
+planaren Referenz darf `matched=350208 decoded=19` erscheinen.
+Die Datei `avcp.gop` enthält je Paket eine 32-Bit-Länge in Little Endian
+und die MP4-Nutzdaten. Die Bildreihenfolge entspricht der Paketreihenfolge.
+
 ### HEVC-Clipprüfung für Main und Main10
 
 `videodecode --verify-og8 VENDOR:DEVICE` und
@@ -497,7 +506,7 @@ positiver Durchlauf auf einem Herstellertreiber steht aus.
 ### Clipprüfung im Windows-Grafikdienst
 
 `tests/graphics/video_decode.py --service --output ZIEL` baut zusätzlich
-eine Diagnosefassung des Grafikdienstes mit zwei lokal erzeugten Clips
+eine Diagnosefassung des Grafikdienstes mit drei lokal erzeugten Clips
 und drei Einzelbildern. Diese Fassung darf nie ins Release-Abbild.
 Sie nutzt den ICD-Lader des Dienstes direkt. Venus bleibt unverändert.
 Der reguläre Dienst enthält weder Testdaten noch Videooptionen.
@@ -505,9 +514,10 @@ Der reguläre Dienst enthält weder Testdaten noch Videooptionen.
 ein lokales Git-Repository mit dem festgelegten virglrenderer-Tag.
 
 Der Standard-VGA-Gast ruft `graphics-video.exe /video-check` mit einer
-lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft alle fünf Eingaben
-sowie die Ablehnung unbekannter Profile und relativer Manifestpfade ohne Treiberzugriff.
-Anschließend lädt der Dienst für `avc` und `og10` über ein JSON-Manifest
+lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft alle sechs Eingaben
+sowie den Abbruch bei fehlendem AVC-Bild 15 vor der Geräteauswahl.
+Er prüft die Ablehnung unbekannter Profile und relativer Manifestpfade ohne Treiberzugriff.
+Anschließend lädt der Dienst für `avc`, `avcp` und `og10` über ein JSON-Manifest
 eine lokal gebaute Test-DLL. Sie meldet einen CPU-Adapter mit der angeforderten
 Kennung `1234:5678`. Der Test verlangt die Abfrage der Geräteart, die Ablehnung
 und die Freigabe der Instanz. Die DLL bleibt im temporären Gast.
@@ -596,7 +606,7 @@ in der richtigen Komponente finden. `source=fixture` bezeichnet diese
 Testdaten. Der Einzelbildversuch liest die Datei `.planes` nie.
 Die Standard-VGA-VM prüft außerdem, dass auch bei expliziter Auswahl
 des Softwareadapters kein Auftrag eingereicht wird. Die Ausgaben stehen
-in `native.log`, den fünf `*-negative.log` und `wxe.log` im Ausgabeordner.
+in `native.log`, den sechs `*-negative.log` und `wxe.log` im Ausgabeordner.
 
 Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
 einen Datenstrom verarbeiten. Das Warten auf den GPU-Auftrag muss zeitlich

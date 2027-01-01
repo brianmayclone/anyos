@@ -61,8 +61,9 @@ def check_guest(guest, output, exe):
     command = "wxe run /system/bin/graphics-video.exe "
     model = guest.command(command + "/video-check")
     (output / "service-model.log").write_bytes(model)
-    for name in ("avc", "hevc", "main10", "og8", "og10"):
+    for name in ("avc", "hevc", "main10", "og8", "og10", "avcp"):
         check(f"ICD model {name} rejected decoded=0".encode() in model, "Missing model rejection")
+    check(b"ICD model avcp gap rejected before enumeration" in model, "Missing AVC gap rejection")
     check(b"PROOF" not in model, "Model claimed hardware output")
     bad = guest.command(command + "/video og8 1234:5678 bad.json", expected_status=1)
     (output / "service-reject.log").write_bytes(bad)
@@ -71,7 +72,7 @@ def check_guest(guest, output, exe):
     unknown = guest.command(command + "/video avcx 1234:5678 bad.json", expected_status=1)
     check(b"VIDEO invalid profile" in unknown and b"PROOF" not in unknown,
           "Unknown profile reached the manifest loader")
-    for name in ("avc", "og10"):
+    for name in ("avc", "og10", "avcp"):
         result = guest.command(command + f"/video {name} 1234:5678 C:/video-test/cpu.json",
                                expected_status=1)
         (output / f"service-cpu-{name}.log").write_bytes(result)

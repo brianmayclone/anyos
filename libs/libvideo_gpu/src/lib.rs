@@ -13,11 +13,13 @@ pub mod config;
 mod decode;
 pub use decode::serial::{AvcRecorder, HevcRecorder, HevcResources, VideoResources};
 pub use decode::{
-    verify_avc, verify_hevc_clip, verify_idr, AvcComparison, AvcQueue, HevcComparison, HevcQueue,
-    Proof,
+    verify_avc, verify_avc_clip, verify_hevc_clip, verify_idr, AvcComparison, AvcQueue,
+    HevcComparison, HevcQueue, Proof,
 };
 #[cfg(target_os = "none")]
-pub use decode::{verify_native_avc, verify_native_hevc_clip, verify_native_idr};
+pub use decode::{
+    verify_native_avc, verify_native_avc_clip, verify_native_hevc_clip, verify_native_idr,
+};
 mod images;
 mod input;
 pub mod packet;

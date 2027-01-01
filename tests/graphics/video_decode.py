@@ -36,8 +36,8 @@ def run(args, work):
     subprocess.run(["bash", HERE / "build-windows-video.sh", windows], check=True, cwd=HERE)
     disk = work / "video.qcow2"
     files, geometry = samples(work)
-    parser_only = wpp_samples(work) + avc_chain(work)
-    clips = open_gop(work)
+    parser_only = wpp_samples(work)
+    clips = avc_chain(work) + open_gop(work)
     pps, sps = reference_avc_headers(work / "avc.mp4")
     pps_line = "VIDEO PPS avc cabac={} transform8={} qp={} chroma={} second={}".format(*pps)
     sps_line = ("VIDEO AVC SPS level={} refs={} frame={} poc={} right={} bottom={} "
@@ -59,7 +59,7 @@ def run(args, work):
     with boot(args, disk, fresh=True, cpus=2) as guest:
         inventory = guest.command("videodecode --samples")
         (args.output / "native.log").write_bytes(inventory)
-        for name in ("avc", "hevc", "main10", "og8", "og10"):
+        for name in ("avc", "hevc", "main10", "avcp", "og8", "og10"):
             rejected = guest.command(f"videodecode --verify-{name} 10005:0001", expected_status=1)
             (args.output / f"{name}-negative.log").write_bytes(rejected)
             check(f"PROOF {name} error=no matching hardware adapter decoded=0".encode() in rejected
@@ -161,7 +161,7 @@ if __name__ == "__main__":
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--service", action="store_true", help="also test the diagnostic Windows graphics service")
-    cli.add_argument("--package", type=Path, help="new directory for the tested native program, IDR fixtures and HEVC clips")
+    cli.add_argument("--package", type=Path, help="new directory for the tested native program, IDR fixtures and AVC/HEVC clips")
     cli.add_argument("--qemu", default="qemu-system-x86_64")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     with tempfile.TemporaryDirectory() as tmp:

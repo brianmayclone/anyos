@@ -3,7 +3,7 @@
 #![no_std]
 extern crate alloc;
 use alloc::format;
-use libvideo_gpu::{verify_hevc_clip, verify_idr, Profile, Proof};
+use libvideo_gpu::{verify_avc_clip, verify_hevc_clip, verify_idr, Profile, Proof};
 use windows::print;
 mod model;
 mod windows;
@@ -33,12 +33,19 @@ core::arch::global_asm!(
 #[no_mangle]
 static _fltused: i32 = 0;
 
+#[derive(Clone, Copy)]
+enum Input {
+    Idr,
+    Hevc(&'static [u8]),
+    AvcChain,
+}
+
 struct Clip {
     name: &'static str,
     profile: Profile,
     config: &'static [u8],
     input: &'static [u8],
-    order: Option<&'static [u8]>,
+    kind: Input,
     planar: &'static [u8],
 }
 
@@ -48,18 +55,18 @@ macro_rules! fixture {
     };
 }
 macro_rules! clip {
-    ($name:literal, $profile:expr, $input:literal, $reference:literal, $order:expr) => {
+    ($name:literal, $profile:expr, $input:literal, $reference:literal, $kind:expr) => {
         Clip {
             name: $name,
             profile: $profile,
             config: fixture!($name, ".cfg"),
             input: fixture!($name, $input),
-            order: $order,
+            kind: $kind,
             planar: fixture!($name, $reference),
         }
     };
     ($name:literal, $profile:expr, idr) => {
-        clip!($name, $profile, ".nal", ".yuv", None)
+        clip!($name, $profile, ".nal", ".yuv", Input::Idr)
     };
     ($name:literal, $profile:expr, gop) => {
         clip!(
@@ -67,16 +74,17 @@ macro_rules! clip {
             $profile,
             ".gop",
             ".planar",
-            Some(fixture!($name, ".order"))
+            Input::Hevc(fixture!($name, ".order"))
         )
     };
 }
-const CLIPS: [Clip; 5] = [
+const CLIPS: [Clip; 6] = [
     clip!("og8", Profile::HevcMain, gop),
     clip!("og10", Profile::HevcMain10, gop),
     clip!("avc", Profile::AvcHigh, idr),
     clip!("hevc", Profile::HevcMain, idr),
     clip!("main10", Profile::HevcMain10, idr),
+    clip!("avcp", Profile::AvcHigh, ".gop", ".planar", Input::AvcChain),
 ];
 
 /// Return a one-based selector before the service opens a driver.
@@ -92,42 +100,56 @@ pub unsafe extern "C" fn anyos_video_select(name: *const u8, len: usize) -> u32 
 }
 
 impl Clip {
-    unsafe fn verify(&self, entry: &ash::Entry, vendor: u32, device: u32) -> Result<Proof> {
-        let Some(order) = self.order else {
-            return unsafe {
-                verify_idr(
-                    entry,
-                    self.profile,
-                    vendor,
-                    device,
-                    self.config,
-                    self.input,
-                    self.planar,
-                )
-            };
-        };
+    fn samples<const N: usize>(&self, metadata: usize) -> Result<[&[u8]; N]> {
         let mut data = self.input;
-        let mut samples: [&[u8]; 13] = [&[]; 13];
+        let mut samples: [&[u8]; N] = [&[]; N];
         for sample in &mut samples {
-            let [_, _, a, b, c, d, rest @ ..] = data else {
+            let [a, b, c, d, rest @ ..] = data.get(metadata..).ok_or("short metadata")? else {
                 return Err("truncated clip");
             };
             let len = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+            if len == 0 {
+                return Err("empty sample");
+            }
             (*sample, data) = rest.split_at_checked(len).ok_or("short sample")?;
         }
         if !data.is_empty() {
             return Err("extra clip bytes");
         }
-        verify_hevc_clip(
-            entry,
-            self.profile,
-            vendor,
-            device,
-            self.config,
-            &samples,
-            order,
-            self.planar,
-        )
+        Ok(samples)
+    }
+
+    unsafe fn verify(&self, entry: &ash::Entry, vendor: u32, device: u32) -> Result<Proof> {
+        match self.kind {
+            Input::Idr => verify_idr(
+                entry,
+                self.profile,
+                vendor,
+                device,
+                self.config,
+                self.input,
+                self.planar,
+            ),
+            // Only the HEVC fixtures prefix lengths with NAL type and RASL metadata.
+            Input::Hevc(order) => verify_hevc_clip(
+                entry,
+                self.profile,
+                vendor,
+                device,
+                self.config,
+                &self.samples::<13>(2)?,
+                order,
+                self.planar,
+            ),
+            Input::AvcChain => verify_avc_clip(
+                entry,
+                vendor,
+                device,
+                self.config,
+                &self.samples::<19>(0)?,
+                self.planar,
+            ),
+        }
     }
 }
 
@@ -139,6 +161,26 @@ unsafe fn run(
 ) -> Result<()> {
     if selector == 0 && get.is_none() {
         for clip in &CLIPS {
+            if matches!(clip.kind, Input::AvcChain) {
+                // Remove frame 15 before the wrap. Even a loader with no
+                // adapters must see a framing error before enumeration.
+                let mut packets = clip.samples::<19>(0)?;
+                packets.copy_within(16.., 15);
+                let result = unsafe {
+                    verify_avc_clip(
+                        &model::entry(),
+                        0,
+                        0,
+                        clip.config,
+                        &packets[..18],
+                        &clip.planar[..18 * 128 * 96 * 3 / 2],
+                    )
+                };
+                if !matches!(result, Err("unexpected AVC frame number")) {
+                    return Err("missing AVC frame reached device selection");
+                }
+                print("ICD model avcp gap rejected before enumeration\n");
+            }
             // SAFETY: local dispatch only, no physical devices.
             match unsafe { clip.verify(&model::entry(), 0, 0) } {
                 Err("no matching hardware adapter") => {
@@ -153,10 +195,10 @@ unsafe fn run(
         .checked_sub(1)
         .and_then(|i| CLIPS.get(i as usize))
         .ok_or("invalid clip")?;
-    let (frames, samples) = if clip.order.is_some() {
-        (13, 13 * 128 * 96 * 3 / 2)
-    } else {
-        (1, 126 * 94 * 3 / 2)
+    let (frames, samples) = match clip.kind {
+        Input::Idr => (1, 126 * 94 * 3 / 2),
+        Input::Hevc(_) => (13, 13 * 128 * 96 * 3 / 2),
+        Input::AvcChain => (19, 19 * 128 * 96 * 3 / 2),
     };
     let name = clip.name;
     let entry = unsafe {

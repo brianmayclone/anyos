@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
-//! Explicit HEVC clip diagnostic. Reuse a single session and input allocation.
-use super::{serial::HevcResources, Config, Frame, HevcComparison, Layout, Profile, Proof, Result};
+//! Explicit AVC and HEVC clip diagnostic. Reuse a single session and input allocation.
+use super::{
+    serial::VideoResources, AvcComparison, Config, Frame, HevcComparison, Layout, Parameters,
+    Profile, Proof, Result,
+};
 use crate::{
     input::Input,
     readback::FrameComparison,
-    sequence::{HevcOrder, HevcParameters, HevcStream},
+    sequence::{AvcChain, AvcFrame, HevcOrder, HevcStream},
 };
 use ash::vk;
 
@@ -65,9 +68,79 @@ pub unsafe fn verify_hevc_clip(
     )
 }
 
+#[cfg(target_os = "none")]
+/// # Safety
+/// Same trusted fixture and lifetime requirements as [verify_avc_clip].
+pub unsafe fn verify_native_avc_clip(
+    vendor: u32,
+    device: u32,
+    record: &[u8],
+    samples: &[&[u8]],
+    reference: &[u8],
+) -> Result<Proof> {
+    verify_avc_clip(
+        &crate::loader()?,
+        vendor,
+        device,
+        record,
+        samples,
+        reference,
+    )
+}
+
+/// Compare one progressive AVC IDR followed by consecutive reference P pictures.
+/// # Safety
+/// Use only trusted generated slices matching the avcC. Keep the loader
+/// alive and exit the isolated diagnostic after this call, even on failure.
+pub unsafe fn verify_avc_clip(
+    entry: &ash::Entry,
+    vendor: u32,
+    device: u32,
+    record: &[u8],
+    samples: &[&[u8]],
+    reference: &[u8],
+) -> Result<Proof> {
+    if !(2..=256).contains(&samples.len()) {
+        return Err("invalid AVC clip count");
+    }
+    // The accepted AVC subset has no leading or reordered pictures.
+    let order: [u8; 256] = core::array::from_fn(|i| i as u8);
+    super::verify(
+        entry,
+        Profile::AvcHigh,
+        vendor,
+        device,
+        record,
+        samples[0],
+        reference,
+        Some((samples, &order[..samples.len()])),
+    )
+}
+
+// Use exactly the same parser for preflight and the device-aligned upload.
+// At most one packet is retained by the walker at a time.
+fn walk_avc(
+    config: &Config<'_>,
+    samples: &[&[u8]],
+    alignment: u64,
+    mut visit: impl FnMut(usize, &AvcFrame) -> Result<()>,
+) -> Result<()> {
+    let (first, rest) = samples.split_first().ok_or("missing AVC IDR")?;
+    let (mut chain, idr) = AvcChain::start(config, first, alignment)?;
+    if idr.packet.offsets.as_slice() != [0] {
+        return Err("expected one AVC IDR slice");
+    }
+    visit(0, &idr)?;
+    drop(idr);
+    for (i, sample) in rest.iter().enumerate() {
+        visit(i + 1, &chain.push(sample, alignment)?)?;
+    }
+    Ok(())
+}
+
 pub(crate) struct Clip<'a> {
     config: &'a Config<'a>,
-    parameters: &'a HevcParameters,
+    parameters: Parameters<'a>,
     samples: &'a [&'a [u8]],
     pub(crate) order: &'a [u8],
     largest: u64,
@@ -78,15 +151,32 @@ impl<'a> Clip<'a> {
     // alignment during upload instead of retaining a second clip in memory.
     pub(super) fn prepare(
         config: &'a Config<'a>,
-        parameters: &'a HevcParameters,
+        parameters: Parameters<'a>,
         samples: &'a [&'a [u8]],
         order: &'a [u8],
         layout: &Layout,
         reference: &[u8],
     ) -> Result<Self> {
         FrameComparison::new(layout, order, reference)?;
+        let Parameters::Hevc(triple) = parameters else {
+            let mut largest = 0;
+            walk_avc(config, samples, 1, |index, plan| {
+                if order.get(index).copied().map(usize::from) != Some(index) {
+                    return Err("AVC presentation order mismatch");
+                }
+                largest = largest.max(plan.packet.bytes.len() as u64);
+                Ok(())
+            })?;
+            return Ok(Self {
+                config,
+                parameters,
+                samples,
+                order,
+                largest,
+            });
+        };
         let mut stream = HevcStream::new(config)?;
-        let mut planner = HevcOrder::new(parameters);
+        let mut planner = HevcOrder::new(triple);
         let mut largest = 0;
         let mut remaining = order.iter().copied();
         let mut valid = true;
@@ -118,11 +208,11 @@ impl<'a> Clip<'a> {
 
     pub(crate) fn capacity(&self, alignment: u64) -> Result<u64> {
         if !(1..=crate::packet::MAX_ALIGNMENT).contains(&alignment) {
-            return Err("invalid HEVC clip alignment");
+            return Err("invalid video clip alignment");
         }
         let size = self.largest.next_multiple_of(alignment);
         if size > crate::packet::MAX_BYTES as u64 {
-            return Err("HEVC clip packet too large");
+            return Err("video clip packet too large");
         }
         Ok(size)
     }
@@ -137,12 +227,8 @@ impl<'a> Clip<'a> {
         pool: vk::CommandPool,
         input: &Input<'_>,
         alignment: u64,
-        resources: HevcResources,
+        resources: VideoResources,
     ) -> Result<()> {
-        let mut stream = HevcStream::new(self.config)?;
-        let mut planner = HevcOrder::new(self.parameters);
-        let mut comparison =
-            HevcComparison::new(device, memory, &frame.layout, self.order, frame.reference)?;
         // One initial-state buffer per picture, all released with the pool.
         let commands = device
             .allocate_command_buffers(
@@ -151,7 +237,26 @@ impl<'a> Clip<'a> {
                     .level(vk::CommandBufferLevel::PRIMARY)
                     .command_buffer_count(self.samples.len() as u32),
             )
-            .map_err(|_| "HEVC clip command allocation failed")?;
+            .map_err(|_| "clip command allocation failed")?;
+        let Parameters::Hevc(triple) = self.parameters else {
+            let mut comparison =
+                AvcComparison::new(device, memory, &frame.layout, self.order, frame.reference)?;
+            walk_avc(self.config, self.samples, alignment, |index, plan| {
+                input.write(&plan.packet)?;
+                let result = comparison.execute(instance, queue, commands[index], &resources, plan);
+                // The caller must retain all resources if the fence is unresolved.
+                frame.pending.set(comparison.pending());
+                result
+            })?;
+            if comparison.finish()? != self.samples.len() {
+                return Err("incomplete AVC clip");
+            }
+            return Ok(());
+        };
+        let mut stream = HevcStream::new(self.config)?;
+        let mut planner = HevcOrder::new(triple);
+        let mut comparison =
+            HevcComparison::new(device, memory, &frame.layout, self.order, frame.reference)?;
         for (index, sample) in self.samples.iter().enumerate() {
             let unit = stream.push(sample, alignment)?;
             let plan = planner.plan(&unit, index as u64, |_| {})?;
@@ -186,12 +291,36 @@ fn clip_preflight_checks_order_and_largest_aligned_packet_before_device_creation
     // Two IDR headers with PPS 9 and slice type I. No device sees the payload.
     let samples: [&[u8]; 2] = [&[4, 40, 1, 0x85, 0x30], &[6, 40, 1, 0x85, 0x30, 1, 2]];
     let planar = vec![0; seq.width as usize * seq.height as usize * 3];
-    let clip = Clip::prepare(&config, &parameters, &samples, &[0, 1], &layout, &planar).unwrap();
+    let clip = Clip::prepare(
+        &config,
+        Parameters::Hevc(&parameters),
+        &samples,
+        &[0, 1],
+        &layout,
+        &planar,
+    )
+    .unwrap();
     assert_eq!(clip.capacity(1), Ok(10));
     assert_eq!(clip.capacity(9), Ok(18));
     assert!(clip.capacity(0).is_err());
     assert!(clip.capacity(4097).is_err());
-    assert!(Clip::prepare(&config, &parameters, &samples, &[1, 0], &layout, &planar).is_err());
+    assert!(Clip::prepare(
+        &config,
+        Parameters::Hevc(&parameters),
+        &samples,
+        &[1, 0],
+        &layout,
+        &planar
+    )
+    .is_err());
     let broken = [samples[0], &samples[1][..5]];
-    assert!(Clip::prepare(&config, &parameters, &broken, &[0, 1], &layout, &planar).is_err());
+    assert!(Clip::prepare(
+        &config,
+        Parameters::Hevc(&parameters),
+        &broken,
+        &[0, 1],
+        &layout,
+        &planar
+    )
+    .is_err());
 }
