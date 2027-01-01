@@ -145,7 +145,7 @@ pub fn load_index() -> Vec<PackageInfo> {
         if pkg["filename"].as_str().is_some_and(|f| f.contains(['/', '\\'])) {
             continue;
         }
-        let version: String = pkg["version"].as_str().unwrap_or("0.0.0").into();
+        let version = crate::native::version(pkg["version"].as_str());
         let description: String = pkg["description"].as_str().unwrap_or("").into();
         let category: String = pkg["category"].as_str().unwrap_or("misc").into();
         let pkg_type: String = pkg["type"].as_str().unwrap_or("bin").into();
@@ -194,7 +194,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
     let mut out = Vec::new();
     for (name, pkg_val) in pkgs_obj.iter() {
-        let version: String = pkg_val["version"].as_str().unwrap_or("").into();
+        let version = crate::native::version(pkg_val["version"].as_str());
         let bundles = parse_string_array(&pkg_val["files"]).iter().filter_map(|file| {
             let path = file.strip_suffix("/Info.conf")?.trim_start_matches('/');
             (path.starts_with("Applications/") && path.ends_with(".app")).then(|| format!("/{path}"))
