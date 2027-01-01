@@ -165,8 +165,12 @@ def moves(args):
         for _ in range(3):
             guest.key("down")
         guest.key("ret")
+        # Long enough for a picture of every second.
+        mouse.drag(890, 557)
+        guest.key("ctrl-a")
+        guest.text("6")
+        guest.key("ret")
         shot("chosen")
-        guest.key("home")
         guest.key("f5")
         shot("first", 3)
         guest.key("right")
