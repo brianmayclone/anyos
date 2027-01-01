@@ -198,3 +198,64 @@ fn length_limits_apply_to_user_edits_only() {
         assert!(!view.dispatch_submit_for_node(button));
     }
 }
+
+#[test]
+fn empty_pattern_is_distinct_from_missing_pattern() {
+    for (attr, value, allowed) in [
+        ("", "x", true),
+        ("pattern=''", "x", false),
+        ("pattern=''", "", true),
+        ("pattern='['", "x", true),
+        ("pattern='a)|(?:b'", "x", true),
+        ("pattern='a|b'", "ab", false),
+    ] {
+        let mut view = WebView::new(500, 300);
+        view.set_html(&alloc::format!("<form><input id=i {attr} value='{value}'><button id=b>Go</button></form>"));
+        let button = view.find_node_by_id("b").unwrap();
+        let result = crate::dom::validate_form_control(view.dom().unwrap(), view.find_node_by_id("i").unwrap());
+        assert_eq!(result.pattern_mismatch, !allowed);
+        assert_eq!(view.dispatch_submit_for_node(button), allowed, "{attr} / {value}");
+    }
+}
+
+#[test]
+fn email_pattern_checks_each_address_independently() {
+    for (pattern, value, mismatch, bad_type) in [
+        ("[a-z]+@example[.]test", "a@example.test, b@example.test", false, false),
+        (".*@example[.]test", "a@other.test,b@example.test", true, false),
+        (".*@example[.]test", "a@example.test,b@other.test", true, false),
+        (".*", "   ", false, false),
+        (".*", "a@example.test,", false, true),
+        (".*", "wrong,b@example.test", false, true),
+    ] {
+        let mut view = WebView::new(500, 300);
+        view.set_html(&alloc::format!("<form><input id=i type=email multiple pattern='{pattern}' value='{value}'><button id=b>Go</button></form>"));
+        let result = crate::dom::validate_form_control(view.dom().unwrap(), view.find_node_by_id("i").unwrap());
+        assert_eq!((result.pattern_mismatch, result.type_mismatch), (mismatch, bad_type));
+        view.execute_js(&["var v=document.getElementById('i').validity; console.log(v.patternMismatch, v.typeMismatch)".into()]);
+        assert_eq!(view.js_console(), [alloc::format!("{mismatch} {bad_type}")], "{value}");
+        let button = view.find_node_by_id("b").unwrap();
+        assert_eq!(view.dispatch_submit_for_node(button), !(mismatch || bad_type));
+    }
+}
+
+#[test]
+fn invalid_selectors_see_the_same_turns_value_and_pattern() {
+    let mut view = WebView::new(500, 300);
+    view.set_html("<form id=f><input id=i pattern=''></form>");
+    view.execute_js(&[r#"
+        var i=document.getElementById('i'), f=document.getElementById('f');
+        function report() {
+            console.log(i.validity.patternMismatch, i.matches(':invalid'), f.matches(':invalid'),
+                document.querySelector('input:invalid') === i, document.querySelector('form:invalid') === f);
+        }
+        i.value='x'; report();
+        i.setAttribute('pattern', 'a)|(?:b'); report();
+        i.setAttribute('pattern', ''); i.value=''; report();
+    "#.into()]);
+    assert_eq!(view.js_console(), [
+        "true true true true true",
+        "false false false false false",
+        "false false false false false",
+    ]);
+}

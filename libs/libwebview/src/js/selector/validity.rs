@@ -54,7 +54,7 @@ impl Tree<'_> {
             } else {
                 !self.one_of(child, &["input", "textarea", "select"])
                     || self.real(child).is_none_or(|real| {
-                        crate::dom::validate_form_control(self.dom, real).is_valid()
+                        crate::dom::validate_with_attrs(self.dom, real, |key| self.attr(child, key)).is_valid()
                     })
             }
         };

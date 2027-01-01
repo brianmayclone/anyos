@@ -45,8 +45,10 @@
     return readOnly || type === 'hidden' || type === 'button' || type === 'reset' ||
       node.matches(':disabled') || !!node.closest('datalist');
   }
+  function trimAddress(m) { return m.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''); }
   function state(node) {
     var v = new ValidityState(), value = node.value === undefined || node.value === null ? '' : String(node.value), type = node.type, input = node.localName === 'input';
+    if (type === 'email') value = trimAddress(value);
     var text = input && /^(text|search|url|tel|email|password)$/.test(type);
     var pattern = text && node.getAttribute('pattern'), min = node.getAttribute('min'), max = node.getAttribute('max'), number = type === 'number' || type === 'range';
     v.valueMissing = false;
@@ -65,9 +67,25 @@
           !(+node.getAttribute('size') > 1) && node.options[0].parentNode === node);
       } else v.valueMissing = value === '';
     }
-    v.typeMismatch = value !== '' && (type === 'email' ? !(node.hasAttribute('multiple') ? value.split(',') : [value]).every(function (m) { return /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(m.trim()); }) : type === 'url' ? !/^[a-z][a-z0-9+.-]*:\S+$/i.test(value) : false);
+    // Email lists share the same trimmed entries for syntax and pattern checks.
+    var values = type === 'email' && node.hasAttribute('multiple') ?
+      value.split(',').map(trimAddress) : [value];
+    v.typeMismatch = value !== '' && (type === 'email' ? !values.every(function (m) {
+      return /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(m);
+    }) : type === 'url' ? !/^[a-z][a-z0-9+.-]*:\S+$/i.test(value) : false);
     v.patternMismatch = false;
-    if (pattern && value !== '') { try { v.patternMismatch = !new RegExp('^(?:' + pattern + ')$', 'u').test(value); } catch (e) {} }
+    // An empty pattern matches only the empty string. A missing or invalid
+    // pattern imposes no constraint.
+    if (text && pattern !== null && value !== '') {
+      var constraint;
+      try {
+        new RegExp(pattern, 'v');
+        constraint = new RegExp('^(?:' + pattern + ')$', 'v');
+      } catch (e) {}
+      if (constraint) v.patternMismatch = values.some(function (entry) {
+        return entry !== '' && !constraint.test(entry);
+      });
+    }
     var length = value.length, longest = parseInt(node.getAttribute('maxlength'), 10), shortest = parseInt(node.getAttribute('minlength'), 10);
     var edited = (text || node.localName === 'textarea') && !!node['\0userEdited'];
     v.tooLong = edited && longest >= 0 && length > longest;

@@ -744,7 +744,7 @@ impl<'t> Tree<'t> {
                 let Some(real) = self.real(id) else { return false };
                 let field = |id: usize| matches!(self.dom.tag(id), Some(Tag::Input | Tag::Select | Tag::Textarea));
                 if field(real) {
-                    let result = crate::dom::validate_form_control(self.dom, real);
+                    let result = crate::dom::validate_with_attrs(self.dom, real, |key| self.attr(id, key));
                     let outside = result.range_underflow || result.range_overflow;
                     return match state {
                         State::Valid => result.is_valid(),
