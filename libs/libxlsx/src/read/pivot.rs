@@ -2,7 +2,7 @@
 use super::{tag::{flag, number}, text, NAMES};
 use alloc::{string::String, vec::Vec};
 use libopc::{xml::{Event, Reader}, Error, Package};
-use libsheet::{pivot::{How, Pivot, Placed}, Area, Workbook};
+use libsheet::{pivot::{How, Pivot, Placed, FIELDS, VALUES}, Area, Workbook};
 
 pub const HOWS: &[(&str, How)] = &[
     ("sum", How::Sum), ("count", How::Count), ("countNums", How::Numbers), ("average", How::Average), ("min", How::Least), ("max", How::Most), ("product", How::Product),
@@ -53,13 +53,16 @@ pub fn read(package: &Package, part: &str, book: &Workbook) -> Result<Option<(Pl
             "field" => match number::<i64>(&tag, "x") {
                 // The place of several values: only as the innermost line of the titles
                 Some(-2) if across => several = true,
-                Some(x) if !several => if across { &mut columns } else { &mut rows }.push(u32::try_from(x).map_err(|_| Error::Damaged)?),
+                Some(x) if !several && rows.len() + columns.len() < FIELDS => match u32::try_from(x) {
+                    Ok(x) => if across { &mut columns } else { &mut rows }.push(x),
+                    Err(_) => return Ok(None),
+                },
                 _ => return Ok(None),
             },
             "dataField" => {
                 let how = tag.attr("", "subtotal").unwrap_or("sum");
                 let (Some((_, how)), Some(field)) = (HOWS.iter().find(|h| h.0 == how), number::<u32>(&tag, "fld")) else { return Ok(None) };
-                if tag.attr("", "showDataAs").is_some_and(|show| show != "normal") {
+                if values.len() == VALUES || tag.attr("", "showDataAs").is_some_and(|show| show != "normal") {
                     return Ok(None);
                 }
                 values.push((field, *how));

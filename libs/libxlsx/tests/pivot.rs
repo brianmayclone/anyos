@@ -96,6 +96,9 @@ fn what_is_unknown_stays_in_the_file() {
         (table, "useAutoFormatting=\"1\"", "rowGrandTotals=\"0\""),
         (table, "fld=\"3\"", "fld=\"3\" showDataAs=\"percentOfTotal\""),
         (table, "fld=\"3\"", "fld=\"3\" subtotal=\"stdDev\""),
+        (table, "<field x=\"0\"/>", "<field x=\"-3\"/>"),
+        (table, "<field x=\"0\"/>", &"<field x=\"0\"/>".repeat(33)),
+        (table, "<dataField name=\"Sum of Price\" fld=\"3\"/>", &"<dataField name=\"x\" fld=\"3\"/>".repeat(257)),
         (cache, "sheet=\"My Data\"", "name=\"Table1\""),
         (cache, "name=\"Kind\"", "name=\"Kind\" formula=\"Price*2\""),
     ] {

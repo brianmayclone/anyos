@@ -2,7 +2,7 @@
 use super::condition::address;
 use alloc::{string::{String, ToString}, vec::Vec};
 use libopc::{xml::{Event, Reader, Tag}, Error};
-use libsheet::{pivot::{How, Pivot, Placed}, Area, At, SheetId, Value, Workbook};
+use libsheet::{pivot::{How, Pivot, Placed, FIELDS, VALUES}, Area, At, SheetId, Value, Workbook};
 
 pub const HOWS: &[(&str, How)] = &[
     ("sum", How::Sum), ("count", How::Count), ("countnums", How::Numbers), ("average", How::Average), ("min", How::Least), ("max", How::Most), ("product", How::Product),
@@ -111,6 +111,9 @@ fn pivot(book: &Workbook, source: (SheetId, Area), fields: &[Field]) -> Option<P
     let mut pivot = Pivot { source, rows: Vec::new(), columns: Vec::new(), values: Vec::new() };
     let in_place = |place: &'static str| fields.iter().filter(move |f| !f.values && f.place == place).collect::<Vec<_>>();
     let (rows, columns, values) = (in_place("row"), in_place("column"), in_place("data"));
+    if rows.len() + columns.len() > FIELDS || values.len() > VALUES {
+        return None;
+    }
     let number = |f: &&Field| field(book, source, &f.name);
     pivot.rows = rows.iter().map(number).collect::<Option<_>>()?;
     pivot.columns = columns.iter().map(number).collect::<Option<_>>()?;

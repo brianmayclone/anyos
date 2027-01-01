@@ -239,3 +239,75 @@ mod placed {
         });
     }
 }
+
+/// Files can ask for more than fits into the memory: that is refused before it is calculated.
+#[test]
+fn too_much_is_refused_early() {
+    let mut book = Workbook::new();
+    let id = book.add_sheet("Data").unwrap();
+    for row in 0..4001u32 {
+        for column in 0..40u32 {
+            book.load_value(id, At::new(row, column), Value::Number(f64::from(row * 40 + column)), StyleId::default());
+        }
+    }
+    book.loaded(true);
+    let source = (id, Area::parse("A1:AN4001").unwrap());
+    let run = |rows: u32, columns: core::ops::Range<u32>, values: usize| run(&book, &Pivot { source, rows: (0..rows).collect(), columns: columns.collect(), values: vec![(39, How::Sum); values] }).map(|t| t.height());
+    assert_eq!(run(33, 0..0, 1), Err(Trouble::TooLarge));
+    assert_eq!(run(20, 20..33, 1), Err(Trouble::TooLarge));
+    assert_eq!(run(1, 0..0, 257), Err(Trouble::TooLarge));
+    // 4000 groups, each in 32 others
+    assert_eq!(run(32, 0..0, 256), Err(Trouble::TooLarge));
+    assert_eq!(run(2, 2..3, 1), Err(Trouble::TooLarge));
+    assert_eq!(run(1, 0..0, 200), Ok(4002));
+    assert_eq!(run(2, 0..0, 1), Ok(8002));
+}
+
+#[test]
+fn the_mark_follows_source_and_result() {
+    let (mut book, id) = book(SALES);
+    let placed = libsheet::pivot::Placed { name: String::new(), pivot: pivot(id, &[0], &[], &[(3, How::Sum)]), area: Area::parse("J1:K4").unwrap() };
+    let mut seen = vec![placed.mark(&book, id)];
+    for (at, value) in [("B3", Value::text("Tee")), ("D5", Value::Number(2.5)), ("A9", Value::text("x")), ("K2", Value::Number(1.0)), ("K2", Value::Bool(true))] {
+        book.load_value(id, At::parse(at).unwrap(), value, StyleId::default());
+        seen.push(placed.mark(&book, id));
+    }
+    book.load_value(id, At::parse("M1").unwrap(), Value::Number(1.0), StyleId::default());
+    assert_eq!(seen.last(), Some(&placed.mark(&book, id)));
+    let mut other = placed.clone();
+    other.pivot.values[0].1 = How::Average;
+    seen.push(other.mark(&book, id));
+    let count = seen.len();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), count);
+}
+
+/// How long it takes: `cargo test --release -- --ignored --nocapture a_large_source`
+#[test]
+#[ignore]
+fn a_large_source() {
+    let mut book = Workbook::new();
+    let id = book.add_sheet("Data").unwrap();
+    for row in 0..100_001u32 {
+        for column in 0..4u32 {
+            let value = match (row, column) {
+                (0, _) => Value::text(["a", "b", "c", "n"][column as usize]),
+                (_, 3) => Value::Number(f64::from(row) * 0.37),
+                _ => Value::text(&format!("k{}", row.wrapping_mul(2_654_435_761) >> (20 + column * 3) & 15)),
+            };
+            book.load_value(id, At::new(row, column), value, StyleId::default());
+        }
+    }
+    book.loaded(true);
+    let pivot = pivot(id, &[0, 1], &[2], &[(3, How::Sum), (3, How::Average)]);
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        let table = run(&book, &pivot).unwrap();
+        println!("{:?} for {} rows", start.elapsed(), table.height());
+        let placed = libsheet::pivot::Placed { name: String::new(), pivot: pivot.clone(), area: Area::parse("J1:J2").unwrap() };
+        let start = std::time::Instant::now();
+        let mark = placed.mark(&book, id);
+        println!("{:?} for the mark {mark}", start.elapsed());
+    }
+}

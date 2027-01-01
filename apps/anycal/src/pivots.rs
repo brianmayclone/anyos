@@ -204,8 +204,18 @@ fn create(pivot: &Pivot) -> Result<SheetId, NoRoom> {
 
 /// Whether some table shows other numbers than its source has now.
 fn old() -> bool {
-    let doc = &app().doc;
-    doc.book().sheets().iter().any(|s| s.pivots.iter().enumerate().any(|(n, p)| !with_words(&p.pivot, |w| doc.pivot_is_current(s.id(), n, w))))
+    let a = app();
+    let doc = &a.doc;
+    let before = core::mem::take(&mut a.pivots.seen);
+    for sheet in doc.book().sheets() {
+        for (n, placed) in sheet.pivots.iter().enumerate() {
+            // Calculating takes much longer than looking whether a cell is another one
+            let mark = placed.mark(doc.book(), sheet.id());
+            let right = before.iter().find(|s| s.0 == mark).map_or_else(|| with_words(&placed.pivot, |w| doc.pivot_is_current(sheet.id(), n, w)), |s| s.1);
+            a.pivots.seen.push((mark, right));
+        }
+    }
+    a.pivots.seen.iter().any(|s| !s.1)
 }
 
 /// Calculates all tables of the workbook again, as one step.
@@ -238,12 +248,14 @@ pub fn delete_selected(doc: &mut Document) {
 /// Looks whether the results are still right, a moment after the last change.
 pub struct Watch {
     due: u8,
+    /// The marks of all tables at the last look, and which of them were right
+    seen: Vec<(u64, bool)>,
     pub old: bool,
 }
 
 impl Watch {
     pub const fn new() -> Self {
-        Watch { due: PAUSE, old: false }
+        Watch { due: PAUSE, seen: Vec::new(), old: false }
     }
     pub fn changed(&mut self) {
         self.due = PAUSE;

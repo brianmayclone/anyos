@@ -5,8 +5,8 @@ use alloc::vec::Vec;
 use libnumfmt::digits;
 
 /// A sum that keeps the small parts, whose noise becomes 0.
-#[derive(Default)]
-pub(super) struct Sum {
+#[derive(Clone, Default)]
+pub(crate) struct Sum {
     sum: f64,
     rest: f64,
     largest: f64,
@@ -21,6 +21,13 @@ impl Sum {
         self.sum = next;
         self.largest = self.largest.max(libm::fabs(number));
         self.count += times;
+    }
+    /// The sum of both.
+    pub fn join(&mut self, other: &Sum) {
+        let largest = self.largest.max(other.largest);
+        self.add(other.sum, 1);
+        self.rest += other.rest;
+        (self.largest, self.count) = (largest, self.count - 1 + other.count);
     }
     pub fn value(&self) -> f64 {
         let sum = if self.rest.is_finite() { self.sum + self.rest } else { self.sum };

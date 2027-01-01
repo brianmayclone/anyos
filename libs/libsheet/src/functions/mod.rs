@@ -119,6 +119,7 @@ fn erf(m: &mut Machine, v: &[Value]) -> Answer {
     }
 }
 
+pub(crate) use math::Sum;
 pub(crate) use stats::part;
 
 pub(crate) fn sum(list: &[f64]) -> f64 {
