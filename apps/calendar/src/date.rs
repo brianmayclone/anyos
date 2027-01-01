@@ -115,7 +115,7 @@ pub fn day_name(wd: u32) -> &'static str {
 pub fn day_number(d: u32) -> String {
     match lang() {
         "de" | "gsw" => format!("{}.", d),
-        _ => format!("{}", d),
+        _ => anyos_std::i18n::day_of_month(d),
     }
 }
 
@@ -124,7 +124,7 @@ pub fn day_month(d: u32, m: u32) -> String {
     match lang() {
         "es" => format!("{} de {}", d, month_name(m).to_lowercase()),
         "pl" => format!("{} {}", d, anyos_std::i18n::polish_month(m)),
-        "fr" | "it" => format!("{} {}", d, month_name(m).to_lowercase()),
+        "fr" | "it" => format!("{} {}", day_number(d), month_name(m).to_lowercase()),
         _ => format!("{} {}", day_number(d), month_name(m)),
     }
 }

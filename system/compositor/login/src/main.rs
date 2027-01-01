@@ -806,7 +806,7 @@ fn update_clock(date_label: &ui::Label, time_label: &ui::Label, shown: &mut [u8;
             "de"|"gsw"=>format!("{}, {}. {}",weekday,day,month),
             "es" => format!("{}, {} de {}", weekday, day, month.to_lowercase()),
             "pl" => format!("{}, {} {}", weekday, day, i18n::polish_month(month_num)),
-            "fr"|"it"=>format!("{} {} {}",weekday,day,month),
+            "fr" | "it" => format!("{} {} {}", weekday, i18n::day_of_month(day), month.to_lowercase()),
             _=>format!("{}, {} {}",weekday,month,day),
         };
         date_label.set_text(&date);
