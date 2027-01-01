@@ -219,11 +219,16 @@ impl Twig<'_> {
     fn frond(&mut self, alternate: bool) {
         let sway = if alternate { 1.0 } else { -1.0 };
         let stem = |y: f32| [256.0 + sway * 9.0 * sin_cos(y * 0.013).0, y];
-        let mut start = [256., 8.];
+        let mut start = [256., 4.];
+        // Needles right from the seat. A bare stem there is gone in the
+        // smaller pictures, and the rest would float below the bough.
+        for side in [-1.0, 0.0, 1.0] {
+            self.needles([256.0 + side * 5.0, 4.0], [256.0 + side * 34.0, 74.0], 17.0, -6.0);
+        }
         for i in 0..20 {
             let t = i as f32 / 20.0;
-            let at = stem(26.0 + 372.0 * t + 6.0 * self.vary());
-            self.wood(start, at, 4.6 - t * 3.0);
+            let at = stem(16.0 + 382.0 * t + 6.0 * self.vary());
+            self.wood(start, at, 5.6 - t * 3.6);
             start = at;
             let side = if i % 2 == 0 { sway } else { -sway };
             let span = (208.0 * (1.0 - t * t * 0.72) * (0.55 + 1.9 * t).min(1.0) + self.vary() * 20.0).min(226.0);
@@ -474,6 +479,25 @@ fn twig_cards_have_soft_edges_and_open_sky() {
             }
             assert!(gaps > 256 * 256 / 6);
             assert!(tones.iter().all(|&count| count > 512));
+        }
+    }
+}
+
+/// The seat of a hanging spruce twig has needles in every size, or it would
+/// float below its bough.
+#[test]
+fn spruce_twigs_reach_their_bough_at_every_size() {
+    let image = image();
+    let all = smaller(&image, 5);
+    for (level, pixels) in core::iter::once(&image).chain(&all).enumerate() {
+        let (side, wide) = (TILE >> level, SIDE >> level);
+        for right in 0..2 {
+            let top = HIGH / TILE - 1;
+            let closed = (0..side / 8).filter(|y| {
+                let from = (top * side + y) * wide + right * side;
+                (from..from + side).any(|i| pixels[i * 4 + 3] >= 128)
+            });
+            assert!(closed.count() * 10 >= side / 8 * 7, "twig {right} at {side} points");
         }
     }
 }

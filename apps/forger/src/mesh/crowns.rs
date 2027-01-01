@@ -387,6 +387,9 @@ fn needles(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, way: [V3; 3], [dx, 
         let fall = -0.55 - 0.45 * unit(own, 16);
         let along = scale(normalize([dx * 0.55 + side[0] * sign * 0.75, fall, dz * 0.55 + side[2] * sign * 0.75]), size);
         let across = scale(normalize(cross(along, [dx + 0.01, 0.3, dz])), size * 0.45);
+        // It begins inside the needles of the bough, or a gap would open there
+        // as soon as its thin stem is too small to be seen.
+        let (root, along) = (sub(root, scale(along, 0.09)), scale(along, 1.09));
         let t = Twig { from: root, along, side: across, normal: normalize(add(normal, scale(side, sign * 0.5))), light: light * (0.66 + 0.30 * t), seed: own };
         twig(if i < 4 || i >= 6 { &mut sprays.main } else { &mut sprays.close }, &t, tone);
     }
