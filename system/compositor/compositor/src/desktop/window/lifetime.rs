@@ -217,6 +217,12 @@ impl Desktop {
         self.hidden_apps.show(tid);
     }
 
+    /// Somebody has signed in or out.
+    pub(crate) fn set_session(&mut self, session: bool) {
+        self.session = session;
+        self.typing.restart(session);
+    }
+
     /// Before a key goes to the window in front. The kernel reports the end of a
     /// program later than it ends, and until then its window would take the key.
     /// Several programs can end together, so the next window is checked as well.

@@ -23,6 +23,8 @@ struct Held {
 
 #[derive(Default)]
 pub(crate) struct Typing {
+    /// Somebody is signed in. The sign-in screen gets every key.
+    session: bool,
     /// The window with a word that is not complete, and the time of its last key
     last: Option<(u32, u32)>,
     /// The last key of a word whose window is gone
@@ -37,9 +39,17 @@ fn command(mods: u32) -> bool {
 }
 
 impl Typing {
+    /// A session begins or ends. Nothing of the one before is left.
+    pub fn restart(&mut self, session: bool) {
+        *self = Self { session, ..Self::default() };
+    }
+
     /// `window` gets a key. Enter, Escape and commands complete what was typed.
     /// Keys without a character, such as Shift, neither begin nor complete it.
     pub fn typed(&mut self, window: u32, key: u32, chr: u32, mods: u32, now: u32) {
+        if !self.session {
+            return;
+        }
         if chr == 0 {
             if let Some((_, at)) = self.last.as_mut().filter(|(w, at)| *w == window && now.wrapping_sub(*at) < PAUSE_MS) {
                 *at = now;

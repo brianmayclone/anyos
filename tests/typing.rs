@@ -8,16 +8,22 @@ const A: u32 = 'a' as u32;
 const ENTER: u32 = 13;
 const SHIFT_KEY: u32 = 0x2A;
 
+fn signed_in() -> Typing {
+    let mut t = Typing::default();
+    t.restart(true);
+    t
+}
+
 /// A word is begun in window 7.
 fn begun() -> Typing {
-    let mut t = Typing::default();
+    let mut t = signed_in();
     t.typed(7, 30, A, 0, 1000);
     t
 }
 
 #[test]
 fn the_first_key_after_a_program_ended_arrives() {
-    let mut t = Typing::default();
+    let mut t = signed_in();
     t.ended(7, 1000);
     assert!(t.passes(30, A, 0, 1000));
     // Another window got the last key.
@@ -55,7 +61,7 @@ fn capitals_and_corrections_do_not_end_a_word() {
         assert!(!t.passes(46, A, 0, 1070), "{chr}");
     }
     // Shift alone begins no word.
-    let mut t = Typing::default();
+    let mut t = signed_in();
     t.typed(7, SHIFT_KEY, 0, 1, 1000);
     t.ended(7, 1010);
     assert!(t.passes(46, 'C' as u32, 1, 1020));
@@ -79,7 +85,7 @@ fn a_completed_line_or_a_command_ends_the_word() {
     }
     // AltGr writes characters, also as Ctrl and Alt.
     for mods in [6, 16, 18] {
-        let mut t = Typing::default();
+        let mut t = signed_in();
         t.typed(7, 16, '@' as u32, mods, 1000);
         t.ended(7, 1060);
         assert!(!t.passes(31, A, 0, 1070), "{mods}");
@@ -102,7 +108,7 @@ fn a_dropped_key_is_released_unseen() {
 
 #[test]
 fn a_key_that_stays_down_does_not_begin_something_new() {
-    let mut t = Typing::default();
+    let mut t = signed_in();
     t.typed(7, 28, ENTER, 0, 1000);
     t.ended(7, 1100);
     assert!(!t.passes(28, ENTER, 0, 1500));
@@ -125,10 +131,27 @@ fn a_lost_release_does_not_block_a_key() {
 
 #[test]
 fn commands_pass_and_the_clock_may_wrap() {
-    let mut t = Typing::default();
+    let mut t = signed_in();
     t.typed(7, 30, A, 0, u32::MAX - 100);
     t.ended(7, u32::MAX - 50);
     assert!(t.passes(46, 'c' as u32, 2, u32::MAX - 20));
     assert!(!t.passes(31, A, 0, 100));
     assert!(t.passes(31 + 1, A, 0, 700));
+}
+
+#[test]
+fn signing_out_lifts_the_block() {
+    let mut t = begun();
+    t.ended(7, 1100);
+    assert!(!t.passes(31, A, 0, 1150));
+    t.restart(false);
+    // The sign-in screen gets every key at once, also one that is still down.
+    assert!(t.passes(31, A, 0, 1160));
+    assert!(t.released(31) && t.released(30));
+    // It closes in the middle of a word: nothing is kept for the session.
+    t.typed(9, 32, A, 0, 1200);
+    t.ended(9, 1210);
+    assert!(t.passes(33, A, 0, 1220));
+    t.restart(true);
+    assert!(t.passes(33, A, 0, 1230) && t.released(32));
 }

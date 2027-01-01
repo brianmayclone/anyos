@@ -454,7 +454,7 @@ pub(crate) fn management_loop(
                     continue;
                 }
                 acquire_lock();
-                unsafe { desktop_ref() }.session = true;
+                unsafe { desktop_ref() }.set_session(true);
                 release_lock();
                 if let Some(username) = username {
                     anyos_std::env::set("USER", username);
