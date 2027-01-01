@@ -79,6 +79,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 [GNU tar 1.35](https://github.com/brianmayclone/anyos/issues/2435) · Technical check outside the app totals. The Ubuntu 26.04 x86-64 executable with its matching loader and libraries extracted two nested files and a relative symbolic link under LXE. Both files matched byte for byte. With `-xpf`, directories kept mode 0775 and files kept 0664. Package installation was not tested.
 
+**LXE graphics model (#3105)** · Debian Mesa Utilities 8.5.0 ran in a development VM. Both i386 and x86-64 `glxgears` displayed moving gears through Zink and Venus. `es2_info` reported the same renderer. The `glmark2` 2023.01 build scene completed with the default visual and with eight stencil bits (#3132). With an unavailable Vulkan ICD, the session selected llvmpipe and `glxinfo` reported OpenGL 4.5. These [model checks](lxe/glx.md) used a CPU driver and are separate from physical GPU results and app totals.
+
 **LXE · Release candidate** · [Set up Linux](lxe/README.md#setting-up-lxe) · [App Store](app-store.md#installing-software)
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |

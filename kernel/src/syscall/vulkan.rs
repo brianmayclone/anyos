@@ -54,6 +54,9 @@ const TOO_LONG: u64 = 2;
 /// For CAPS: only if a card does the work. May start the Windows service to
 /// identify the device. Programs can bring their own driver for the processor.
 pub(super) const ONLY_A_CARD: u64 = 1;
+/// CAPS with a=b=0. Current card service registration in this boot, or zero.
+/// Does not start the service or return a device handle.
+const CARD_GENERATION: u64 = 2;
 
 /// Windows services report a processor driver after the Venus capset and wakeup word.
 /// Older services leave this word zero.
@@ -91,6 +94,7 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
         instance & service::MARK != 0
     };
     match (op, instance) {
+        (CAPS, 0) if in_service && [a, b, c] == [0, 0, CARD_GENERATION] => service::card_generation(),
         (CAPS, 0) if in_service && b == service::CAPS_BYTES as u64 && matches!(c, 0 | ONLY_A_CARD) => match
             (if c == 0 { service_start::ready() } else { service_start::on_a_card() }).then(service::caps).flatten()
         {

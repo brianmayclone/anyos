@@ -97,6 +97,13 @@ Linux installation. [One script](../scripts/build_graphics_service.py) builds it
 * If it ends, programs in it lose the graphics, and the next one that asks
   starts it again. If it could not start at all, programs hear at once for ten
   seconds that there is no Vulkan.
+* The watchdog allows the Windows service 30 seconds to register. If it
+  stalls, the kernel requests termination. After the process exits, it tries
+  the next eligible card and uses the processor if none remain. Each caller
+  waits at most 15 seconds for readiness. To test the timeout, compile `tests/compat/windows_graphics_sleep.c`
+  as a Windows x64 console program with kernel32 and entry point
+  `mainCRTStartup`. Pass that executable as `--service` together with
+  `--sleeping-service` to `tests/compat/linux_graphics_card.py` in the model.
 * After two minutes without a program it ends. It occupies about 60 MB, which
   its workers share until they compute.
 
@@ -177,6 +184,7 @@ capability get access. A result of zero means unavailable or rejected.
 | 3 control | packet | 16, 24 or 140 bytes | 0 | instance | 1 |
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
 | 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card, which never starts the service for the processor | 0 | bytes written |
+| 7 card service generation | 0 | 0 | 2 | 0 | boot-local registration number, zero if absent. This query never starts a service. |
 | 8 free | address | resource number, 0 for the progress page | 0 | instance | 1 |
 | 9 numbered | bytes, up to 64 MiB, or 256 MiB with an object | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
 | 10 watch | event channel | 0 | 0 | instance | address of the progress page |

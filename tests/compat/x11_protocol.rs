@@ -1419,18 +1419,22 @@ fn glx_window_alias_uses_existing_x11_backing_store() {
     let mut tree = Drawables::default();
     tree.create(&window(0x200001, 1, 640, 480)).unwrap();
     let mut b = req(glx::OPCODE, 31, 24);
-    put32(&mut b, 8, 0x40);
     put32(&mut b, 12, 0x200001);
     put32(&mut b, 16, 0x200002);
-    assert!(gl.handle(1, 0x200000, &b, &mut tree, || false).is_none());
-    assert_eq!(gl.target(0x200002), 0x200001);
+    let mut query = req(glx::OPCODE, 29, 8);
+    put32(&mut query, 4, 0x200002);
     let mut destroy = req(glx::OPCODE, 32, 8);
     put32(&mut destroy, 4, 0x200002);
-    assert!(gl
-        .handle(2, 0x200000, &destroy, &mut tree, || false)
-        .is_none());
-    assert_eq!(gl.target(0x200002), 0x200002);
-    assert_eq!(tree.get(0x200001).unwrap().w, 640);
+    for config in [0x40, 0x42] {
+        put32(&mut b, 8, config);
+        assert!(gl.handle(1, 0x200000, &b, &mut tree, || false).is_none());
+        assert_eq!(gl.target(0x200002), 0x200001);
+        let result = gl.handle(2, 0x200000, &query, &mut tree, || false).unwrap();
+        assert_eq!((id(&result, 32), id(&result, 36)), (0x8013, config));
+        assert!(gl.handle(3, 0x200000, &destroy, &mut tree, || false).is_none());
+        assert_eq!(gl.target(0x200002), 0x200002);
+        assert_eq!(tree.get(0x200001).unwrap().w, 640);
+    }
 }
 
 #[test]
@@ -1915,17 +1919,30 @@ fn managed_window_decoration_hints_at_map_time() {
 }
 
 #[test]
-fn glx_argb_config_round_trips_through_context_and_pbuffer() {
+fn glx_rgb_and_argb_configs_keep_their_visual_depth_and_stencil() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let list = gl.handle(1, 0x200000, &req(glx::OPCODE, 21, 8), &mut tree, || false).unwrap();
+    let expected = [
+        (0x40, VISUAL, 24, 8),
+        (0x41, protocol::ARGB_VISUAL, 24, 8),
+        (0x42, VISUAL, 24, 0),
+    ];
+    let stride = 8 * id(&list, 12) as usize;
+    assert_eq!(id(&list, 8) as usize, expected.len());
+    assert_eq!(list.len(), 32 + expected.len() * stride);
+    for (row, (config, visual, depth, stencil)) in list[32..].chunks_exact(stride).zip(expected) {
+        let attr = |key| id(row.chunks_exact(8).find(|p| id(p, 0) == key).unwrap(), 4);
+        assert_eq!((attr(0x8013), attr(0x800b)), (config, visual));
+        assert_eq!((attr(12), attr(13)), (depth, stencil));
+        assert_eq!(attr(0x8010) & 5, 5); // GLX_WINDOW_BIT | GLX_PBUFFER_BIT
+    }
+}
+
+fn glx_round_trip(config: u32, visual: u32, pixmap_depth: u8) {
     let mut gl = glx::Glx::default();
     let mut tree = Drawables::default();
     let mut send = |b: &[u8]| gl.handle(1, 0x200000, b, &mut tree, || false);
-    let list = send(&req(glx::OPCODE, 21, 8)).unwrap();
-    assert_eq!(id(&list, 8), 2);
-    let second = 32 + 8 * id(&list, 12) as usize;
-    assert_eq!(id(&list, 36), VISUAL);
-    assert_eq!(id(&list, second + 4), protocol::ARGB_VISUAL);
-    let config = id(&list, second + 12);
-    assert_ne!(config, id(&list, 44));
     let mut ctx = req(glx::OPCODE, 24, 28);
     put32(&mut ctx, 4, 0x200007);
     put32(&mut ctx, 8, config);
@@ -1935,8 +1952,8 @@ fn glx_argb_config_round_trips_through_context_and_pbuffer() {
     let mut query = req(glx::OPCODE, 25, 8);
     put32(&mut query, 4, 0x200007);
     let result = send(&query).unwrap();
-    assert_eq!(id(&result, 44), protocol::ARGB_VISUAL);
-    assert_eq!(id(&result, 60), config);
+    assert_eq!((id(&result, 40), id(&result, 44)), (0x800b, visual));
+    assert_eq!((id(&result, 56), id(&result, 60)), (0x8013, config));
     let mut pb = req(glx::OPCODE, 27, 36);
     for (i, v) in [config, 0x200001, 2, 0x8041, 8, 0x8040, 4].into_iter().enumerate() {
         put32(&mut pb, 8 + 4 * i, v);
@@ -1944,8 +1961,37 @@ fn glx_argb_config_round_trips_through_context_and_pbuffer() {
     assert!(send(&pb).is_none());
     query[1] = 29;
     put32(&mut query, 4, 0x200001);
-    assert_eq!(id(&send(&query).unwrap(), 36), config);
-    assert_eq!(tree.get(0x200001).unwrap().depth, 32);
+    let result = send(&query).unwrap();
+    assert_eq!((id(&result, 32), id(&result, 36)), (0x8013, config));
+    assert_eq!(tree.get(0x200001).unwrap().depth, pixmap_depth);
+}
+
+#[test]
+fn glx_argb_config_round_trips_through_context_and_pbuffer() {
+    glx_round_trip(0x41, protocol::ARGB_VISUAL, 32);
+}
+
+#[test]
+fn glx_no_stencil_also_accepts_an_indirect_context() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let mut ctx = req(glx::OPCODE, 24, 28);
+    put32(&mut ctx, 4, 0x200007);
+    put32(&mut ctx, 8, 0x42);
+    put32(&mut ctx, 16, 0x8014);
+    assert!(gl.handle(1, 0x200000, &ctx, &mut tree, || true).is_none());
+    assert_eq!(gl.indirect, Some(0x200007));
+    let mut query = req(glx::OPCODE, 25, 8);
+    put32(&mut query, 4, 0x200007);
+    let result = gl.handle(2, 0x200000, &query, &mut tree, || false).unwrap();
+    assert_eq!((id(&result, 56), id(&result, 60)), (0x8013, 0x42));
+}
+
+#[test]
+fn glx_rgb_configs_with_different_stencil_buffers_keep_their_ids() {
+    // Both color buffers are RGB24 even when there is no stencil attachment.
+    glx_round_trip(0x40, VISUAL, 24);
+    glx_round_trip(0x42, VISUAL, 24);
 }
 
 #[test]

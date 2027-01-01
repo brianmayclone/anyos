@@ -17,6 +17,7 @@ const BAD_DRAWABLE: u8 = ERROR + 2;
 const BAD_FB: u8 = ERROR + 9;
 const CONFIG: u32 = 0x40;
 const ARGB_CONFIG: u32 = 0x41;
+const NO_STENCIL_CONFIG: u32 = 0x42;
 const FB_ID: u32 = 0x8013;
 const VISUAL_ID: u32 = 0x800b;
 const SCREEN: u32 = 0x800c;
@@ -90,18 +91,26 @@ fn configs(seq: u16, legacy: bool) -> Vec<u8> {
             (0x8017, 4096),
             (0x8018, 4096 * 4096),
         ];
-        let mut out = reply(seq, attrs.len() * 16);
-        for (i, (visual, config)) in [(VISUAL, CONFIG), (ARGB_VISUAL, ARGB_CONFIG)].into_iter().enumerate() {
-            let mut props = attrs;
-            props[0].1 = visual;
-            props[1].1 = config;
+        // Mesa also provides a 24-bit depth buffer without stencil.
+        // This changes the private depth attachment, not the X window.
+        let formats = [(VISUAL, CONFIG, 24, 8), (ARGB_VISUAL, ARGB_CONFIG, 24, 8),
+                       (VISUAL, NO_STENCIL_CONFIG, 24, 0)];
+        let mut out = reply(seq, attrs.len() * 8 * formats.len());
+        for (i, (visual, config, depth, stencil)) in formats.into_iter().enumerate() {
             let start = 32 + i * attrs.len() * 8;
-            for (p, (key, value)) in out[start..].chunks_exact_mut(8).zip(props) {
+            for (p, (key, value)) in out[start..].chunks_exact_mut(8).zip(attrs) {
+                let value = match key {
+                    VISUAL_ID => visual,
+                    FB_ID => config,
+                    12 => depth,
+                    13 => stencil,
+                    _ => value,
+                };
                 put32(p, 0, key);
                 put32(p, 4, value);
             }
         }
-        put32(&mut out, 8, 2);
+        put32(&mut out, 8, formats.len() as u32);
         put32(&mut out, 12, attrs.len() as u32);
         out
     }
@@ -111,8 +120,8 @@ fn configs(seq: u16, legacy: bool) -> Vec<u8> {
 pub(super) struct Glx {
     contexts: BTreeMap<u32, (u32, u32)>,
     pub(super) indirect: Option<u32>,
-    // GLXWindow -> X window or GLXPbuffer -> underlying offscreen pixmap.
-    drawables: BTreeMap<u32, u32>,
+    // GLXWindow -> X window or GLXPbuffer -> underlying offscreen pixmap, plus the chosen FBConfig.
+    drawables: BTreeMap<u32, (u32, u32)>,
 }
 
 impl Glx {
@@ -123,7 +132,7 @@ impl Glx {
     }
 
     pub(super) fn target(&self, xid: u32) -> u32 {
-        self.drawables.get(&xid).copied().unwrap_or(xid)
+        self.drawables.get(&xid).map_or(xid, |&(target, _)| target)
     }
 
     pub(super) fn handle(
@@ -207,7 +216,7 @@ impl Glx {
                 if op == 3 && !matches!(format, VISUAL | ARGB_VISUAL) {
                     return fail(8, format);
                 }
-                if op != 3 && !matches!(format, CONFIG | ARGB_CONFIG) {
+                if op != 3 && !matches!(format, CONFIG | ARGB_CONFIG | NO_STENCIL_CONFIG) {
                     return fail(BAD_FB, format);
                 }
                 if op == 24 && id(b, 16) != RGBA_TYPE {
@@ -217,6 +226,7 @@ impl Glx {
                     return fail(BAD_CONTEXT, share);
                 }
                 if direct == 0 {
+                    // The fixed indirect buffer also satisfies a zero-stencil request.
                     if op == 34 || share != 0 || self.indirect.is_some() || !open_indirect() {
                         return fail(2, 0);
                     }
@@ -226,6 +236,7 @@ impl Glx {
                 }
                 let config = match format {
                     ARGB_VISUAL | ARGB_CONFIG => ARGB_CONFIG,
+                    NO_STENCIL_CONFIG => NO_STENCIL_CONFIG,
                     _ => CONFIG,
                 };
                 self.contexts.insert(xid, (share, config));
@@ -266,7 +277,7 @@ impl Glx {
                     return fail(14, xid);
                 }
                 let config = id(b, 8);
-                if !matches!(config, CONFIG | ARGB_CONFIG) {
+                if !matches!(config, CONFIG | ARGB_CONFIG | NO_STENCIL_CONFIG) {
                     return fail(BAD_FB, id(b, 8));
                 }
                 if self.drawables.len() >= MAX_RESOURCES {
@@ -307,7 +318,7 @@ impl Glx {
                     }
                     xid
                 };
-                self.drawables.insert(xid, target);
+                self.drawables.insert(xid, (target, config));
                 return None;
             }
             28 | 32 if b.len() == 8 => {
@@ -316,7 +327,7 @@ impl Glx {
                 if !self
                     .drawables
                     .get(&xid)
-                    .is_some_and(|&target| (target == xid) == pbuffer)
+                    .is_some_and(|&(target, _)| (target == xid) == pbuffer)
                 {
                     return fail(if pbuffer { ERROR + 10 } else { ERROR + 12 }, xid);
                 }
@@ -328,14 +339,19 @@ impl Glx {
             }
             29 if b.len() == 8 => {
                 let xid = id(b, 4);
-                let target = self.drawables.get(&xid).copied().unwrap_or(xid);
+                let target = self.target(xid);
                 let Ok(surface) = tree.get(target) else {
                     return fail(BAD_DRAWABLE, xid);
+                };
+                let config = match self.drawables.get(&xid) {
+                    Some(&(_, config)) => config,
+                    None if surface.depth == 32 => ARGB_CONFIG,
+                    None => CONFIG,
                 };
                 pairs(
                     seq,
                     &[
-                        (FB_ID, if surface.depth == 32 { ARGB_CONFIG } else { CONFIG }),
+                        (FB_ID, config),
                         (0x801d, surface.w as u32),
                         (0x801e, surface.h as u32),
                         (0x801f, 0),

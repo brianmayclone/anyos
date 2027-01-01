@@ -30,6 +30,8 @@ const RUNNING: &str = "/System/Drivers/nt.running";
 const PATIENCE_MS: u32 = 15_000;
 /// After a failure programs get their answer at once for this long.
 const PAUSE_MS: u32 = 10_000;
+/// Loading a card driver may take longer than one caller waits.
+const DRIVER_START_MS: u32 = 30_000;
 const UNUSED_MS: u32 = 120_000;
 const STILL_RUNS: [u32; 2] = [u32::MAX - 1, u32::MAX - 2];
 
@@ -47,10 +49,13 @@ static CARD: Spinlock<Option<Card>> = Spinlock::new(None);
 /// First thread of the service that runs now.
 static STARTED: AtomicU32 = AtomicU32::new(0);
 
-/// Whether this thread is the first one of the service that was started here.
-#[cfg(target_arch = "x86_64")]
+// While termination is pending keep STARTED for only_card() and for
+// detecting calls from the service itself. Block just its registration.
+static CANCELLED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this service may still register its first thread.
 pub fn is_ours(tid: u32) -> bool {
-    tid != 0 && STARTED.load(Ordering::Acquire) == tid
+    tid != 0 && STARTED.load(Ordering::Acquire) == tid && !CANCELLED.load(Ordering::Acquire)
 }
 
 /// Bus, device and function of the only card that the calling program may see: the
@@ -62,6 +67,13 @@ pub fn only_card() -> Option<(u8, u8, u8)> {
     }
     let bdf = (*CARD.lock())?.bdf;
     Some(((bdf >> 8) as u8, (bdf >> 3) as u8 & 31, bdf as u8 & 7))
+}
+
+/// Called under the service lock, paired with the registration check.
+pub(super) fn stop_registration(tid: u32) {
+    if STARTED.load(Ordering::Acquire) == tid {
+        CANCELLED.store(true, Ordering::Release);
+    }
 }
 
 fn ticks(ms: u32) -> u32 {
@@ -179,6 +191,7 @@ fn launch() -> Result<u32, &'static str> {
         // Nobody asks before it has loaded its driver, which takes longer than this.
         match loader::load_and_run_windows_with_args(FOR_WINDOWS, "graphics-service", driver) {
             Ok(tid) => {
+                CANCELLED.store(false, Ordering::Release);
                 STARTED.store(tid, Ordering::Release);
                 let worked = follow(tid, Some(&choice));
                 STARTED.store(0, Ordering::Release);
@@ -219,6 +232,7 @@ extern "C" fn watch() {
 /// next program may start it at once, otherwise only after a pause. An unused
 /// one makes room for another card that is `driver` no longer.
 fn follow(tid: u32, driver: Option<&Choice>) -> bool {
+    let windows = driver.and_then(|_| scheduler::thread_page_directory(tid).map(|p| p.as_u64()));
     let mut used = hal::timer_current_ticks();
     let mut done = false;
     let mut worked = false;
@@ -226,15 +240,16 @@ fn follow(tid: u32, driver: Option<&Choice>) -> bool {
         if !STILL_RUNS.contains(&scheduler::try_waitpid(tid)) {
             return worked;
         }
-        worked |= service::caps().is_some();
-        if service::in_use() {
+        let busy = service::in_use(windows.map(|_| tid));
+        worked |= busy.is_some();
+        if busy == Some(true) {
             used = hal::timer_current_ticks();
-        } else if !done
-            && (since(used) >= ticks(UNUSED_MS) || worked && windows_driver().as_ref() != driver)
-            && service::retire()
-        {
-            done = true;
-            scheduler::kill_linux_process(tid);
+        } else if !done {
+            let starting = windows.is_some() && !worked;
+            let limit = if starting { DRIVER_START_MS } else { UNUSED_MS };
+            if since(used) >= ticks(limit) || (worked && windows_driver().as_ref() != driver) {
+                done = service::retire(tid, windows, starting);
+            }
         }
         pause(if done || !worked { 10 } else { 500 });
     }

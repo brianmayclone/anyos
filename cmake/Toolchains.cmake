@@ -125,9 +125,9 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
       COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s "-I${LXE_XCB_INCLUDE_DIR}"
         "${LXE_TRAY_SRC}/watcher.c" "${LXE_TRAY_SRC}/menu.c" "${LXE_XCB_LIBRARY}" "${LXE_BUS_LIBRARY}" -o "${LXE_TRAY_ELF}"
       COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s
-        "${LXE_TRAY_SRC}/session.c" -o "${LXE_SESSION_ELF}"
+        "${LXE_TRAY_SRC}/session.c" "${LXE_TRAY_SRC}/graphics.c" -ldl -o "${LXE_SESSION_ELF}"
       COMMAND chmod 0755 "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}"
-      DEPENDS "${LXE_TRAY_SRC}/session.c" "${LXE_TRAY_SRC}/watcher.c" "${LXE_TRAY_SRC}/bus.h"
+      DEPENDS "${LXE_TRAY_SRC}/session.c" "${LXE_TRAY_SRC}/graphics.c" "${LXE_TRAY_SRC}/watcher.c" "${LXE_TRAY_SRC}/bus.h"
         "${LXE_TRAY_SRC}/menu.c" "${LXE_TRAY_SRC}/menu.h"
       COMMENT "Building LXE StatusNotifierItem bridge"
       VERBATIM

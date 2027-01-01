@@ -154,6 +154,7 @@ impl Worker {
 /// First thread and address space
 type Process = (u32, u64);
 struct Service {
+    generation: u64,
     owner: u64,
     /// The Windows program that it is, by its first thread. None for the one of Linux.
     program: Option<u32>,
@@ -295,6 +296,12 @@ fn end(workers: impl IntoIterator<Item = Process>) {
 
 pub fn caps() -> Option<[u8; CAPS_BYTES]> {
     SERVICE.lock().as_ref().map(|s| s.caps)
+}
+
+/// Boot-local serial of the registered card service. A worker replacement
+/// does not change it. Never disclose the owner's address space.
+pub fn card_generation() -> u64 {
+    SERVICE.lock().as_ref().filter(|s| s.program.is_some()).map_or(0, |s| s.generation)
 }
 
 /// Hand in a job, wait for the answer.
@@ -564,10 +571,13 @@ pub fn register(caps: [u8; CAPS_BYTES], program: Option<u32>) -> bool {
     let Some(owner) = space() else { return false };
     {
         let mut guard = SERVICE.lock();
-        if guard.is_some() {
+        // The watchdog may have cancelled this start during the user copy.
+        if guard.is_some() || program.is_some_and(|tid| !super::service_start::is_ours(tid)) {
             return false;
         }
+        static NEXT_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
         *guard = Some(Service {
+            generation: NEXT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
             owner, program, caps, queue: VecDeque::new(), waiting: Vec::new(), workers: Vec::new(), clients: Vec::new(),
             watches: Vec::new(),
         });
@@ -577,23 +587,36 @@ pub fn register(caps: [u8; CAPS_BYTES], program: Option<u32>) -> bool {
     true
 }
 
-pub fn in_use() -> bool {
-    SERVICE.lock().as_ref().is_some_and(|s| !s.clients.is_empty())
+/// Only the watched service can become ready or extend its deadline.
+pub fn in_use(program: Option<u32>) -> Option<bool> {
+    SERVICE.lock().as_ref().filter(|s| s.program == program).map(|s| !s.clients.is_empty())
 }
 
-/// Give up the service if no program uses it. The caller ends its process.
-pub fn retire() -> bool {
+/// Retire an idle service or cancel a Windows driver still loading. Once
+/// registration wins the race, only the ordinary idle limit applies.
+pub fn retire(tid: u32, mut windows: Option<u64>, starting: bool) -> bool {
     let unused = {
         let mut guard = SERVICE.lock();
-        if guard.as_ref().is_some_and(|s| !s.clients.is_empty()) {
+        let ours = guard.as_ref().filter(|s| s.program == windows.map(|_| tid));
+        if ours.is_some_and(|s| starting || !s.clients.is_empty()) {
             return false;
         }
-        guard.take()
+        super::service_start::stop_registration(tid);
+        if ours.is_some() { guard.take() } else { None }
     };
     if let Some(service) = unused {
         end(service.workers.iter().map(Worker::process));
+        if service.program.is_some() {
+            windows = Some(service.owner);
+        }
     }
-    true
+    #[cfg(target_arch = "x86_64")]
+    if let Some(space) = windows {
+        if scheduler::terminate_windows_process(tid, space, u32::from(starting)) {
+            return true;
+        }
+    }
+    scheduler::kill_linux_process(tid)
 }
 
 /// The calling process is one more worker from now on. `creator`: the Windows
