@@ -852,6 +852,8 @@ pub fn exit_current(mut code: u32) {
         let retiring = sched.threads[idx].linux_retire_requested;
         if sched.threads[idx].retirement_requested() {
             code = sched.threads[idx].exit_code.unwrap_or(code);
+        } else if let Some(last) = sched.threads[idx].linux_leader_exit {
+            code = last;
         }
         parent_tid = sched.threads[idx].parent_tid;
         waiter = sched.threads[idx].exit_waiter_tid;
@@ -885,6 +887,9 @@ pub fn exit_current(mut code: u32) {
             let user = exiting.user_ticks();
             for child in &mut sched.threads {
                 if child.tid == leader {
+                    if let Some(last) = &mut child.linux_leader_exit {
+                        *last = code;
+                    }
                     child.linux_retired_ticks = child.linux_retired_ticks.saturating_add(ticks);
                     child.linux_retired_user = child.linux_retired_user.saturating_add(user);
                 }

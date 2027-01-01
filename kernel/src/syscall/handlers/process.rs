@@ -20,10 +20,19 @@ fn mmap_diag_log(_label: &[u8], _tid: u32, _size: u32, _pd: u64, _addr: u32) {}
 
 /// sys_exit - Terminate the current process
 pub fn sys_exit(status: u32) -> u32 {
+    finish_exit(status, false)
+}
+
+pub(crate) fn linux_thread_exit(status: u32) -> u32 {
+    finish_exit(status, true)
+}
+
+fn finish_exit(status: u32, linux_thread_only: bool) -> u32 {
     // Single atomic lock acquisition — no TOCTOU gaps between reads
     let (tid, pd, _) = crate::task::scheduler::current_exit_info();
     crate::debug_println!("sys_exit({}) TID={}", status, tid);
 
+    let leader = linux_thread_only && crate::task::scheduler::begin_linux_leader_exit(status);
     crate::syscall::linux::release_robust_list();
     let clear_child_tid = crate::task::scheduler::current_thread_linux_clear_child_tid();
     if clear_child_tid != 0 && super::helpers::is_user_range_writable(clear_child_tid, 4) {
@@ -67,6 +76,19 @@ pub fn sys_exit(status: u32) -> u32 {
                 | FdKind::PtySlave { .. }
                 | FdKind::LinuxFramebuffer { .. }
                 | FdKind::None => {}
+            }
+        }
+    }
+
+    // A worker may join the leader or need EOF on its private descriptors.
+    // Release those resources before waiting for the rest of the group.
+    if linux_thread_only {
+        if leader {
+            crate::task::scheduler::finish_linux_leader();
+        }
+        if let Some(pd) = pd {
+            if !crate::task::scheduler::has_live_pd_siblings() {
+                crate::syscall::linux::undo_semaphores(pd);
             }
         }
     }

@@ -898,14 +898,7 @@ fn dispatch_checked(regs: &mut SyscallRegs, time32: bool) -> u64 {
         LINUX_SYS_CLOCK_NANOSLEEP => linux_clock_nanosleep(a1, a2, a3, a4, false),
         // Linux reports only the low eight bits to wait4. In particular,
         // exit(-1) must not collide with the native waitpid error sentinel.
-        LINUX_SYS_EXIT => {
-            if !crate::task::scheduler::has_live_pd_siblings() {
-                if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
-                    undo_semaphores(pd);
-                }
-            }
-            handlers::sys_exit(a1 as u8 as u32) as u64
-        }
+        LINUX_SYS_EXIT => handlers::linux_thread_exit(a1 as u8 as u32) as u64,
         LINUX_SYS_EXIT_GROUP => {
             let code = a1 as u8 as u32;
             crate::task::scheduler::exit_linux_group(code);
