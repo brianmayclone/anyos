@@ -256,8 +256,12 @@ impl Places {
             let mut roles = self.roles.lock();
             let mut place = self.all[at].driver.lock();
             let mut seen = self.all[at].seen.lock();
-            // Another one may have come into the place.
+            // It may be gone by now, or another one came into the place.
             if place.is_some() || !seen.as_ref().is_some_and(|s| s.instance == instance) {
+                if !stopped {
+                    // Its adapter may still write to the memory of the driver.
+                    core::mem::forget(driver);
+                }
                 continue;
             }
             if !stopped {
@@ -273,20 +277,16 @@ impl Places {
         }
         found.then_some(Changed { preferred })
     }
-    /// Remove cables, without stopping them.
-    pub fn remove(&self, mut goes: impl FnMut(&mut dyn NetworkDriver) -> bool) -> Option<Changed> {
+    /// Remove cables, without stopping them. Also one whose driver is out of
+    /// its place at the moment: it does not come back then.
+    pub fn remove(&self, goes: impl Fn(&Seen) -> bool) -> Option<Changed> {
         let mut roles = self.roles.lock();
         let (mut found, mut lost) = (false, false);
         for at in RADIO + 1..PLACES {
-            let mut place = self.all[at].driver.lock();
-            if !place.as_mut().is_some_and(|d| goes(d.as_mut())) {
+            if !self.seen(at).is_some_and(|s| goes(&s)) {
                 continue;
             }
-            // In one go, nobody may call it again.
-            *self.all[at].seen.lock() = None;
-            let gone = place.take();
-            drop(place);
-            drop(gone);
+            drop(self.clear(at));
             found = true;
             lost |= roles.cable == Some(at);
         }

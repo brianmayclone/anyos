@@ -178,7 +178,14 @@ fn takes_over(changed: &Changed) {
 /// Stop the wired driver of this name and free its place. No lock is held
 /// while the driver waits for its chip.
 pub(crate) fn retire_wired(name: &str) -> bool {
-    let Some(changed) = ADAPTERS.retire(|s| s.name == name, |d| d.retire()) else { return false };
+    let stop = |d: &mut dyn NetworkDriver| {
+        let stopped = d.retire();
+        if !stopped {
+            crate::serial_println!("  Network: '{}' was not stopped", d.name());
+        }
+        stopped
+    };
+    let Some(changed) = ADAPTERS.retire(|s| s.name == name, stop) else { return false };
     takes_over(&changed);
     true
 }
@@ -202,7 +209,7 @@ pub(crate) fn unplug_wired(place: (u8, u8, u8)) {
 }
 /// The wired adapter in this place of the PCI bus is gone.
 pub(crate) fn remove_wired_at(place: (u8, u8, u8)) {
-    if let Some(changed) = ADAPTERS.remove(|d| d.place() == Some(place)) {
+    if let Some(changed) = ADAPTERS.remove(|s| s.place == Some(place)) {
         takes_over(&changed);
     }
 }
