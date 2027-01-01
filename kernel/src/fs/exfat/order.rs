@@ -202,11 +202,11 @@ impl ExFatFs {
         if self.has_growth() {
             self.link_barrier()?;
         }
-        // The change of a file, the entry of its version, the end of the record
-        for _ in 0..3 {
-            if self.versions_unsettled() {
-                self.link_barrier()?;
-            }
+        // The change of a file, the entry of its version, the end of the record,
+        // and many of them need several rounds. What is left is for the next mount.
+        for _ in 0..24 {
+            if !self.versions_unsettled() { break; }
+            self.link_barrier()?;
         }
         self.make_room();
         self.flush_metadata()

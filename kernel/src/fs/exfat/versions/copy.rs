@@ -36,7 +36,7 @@ impl ExFatFs {
         if u16::from_le_bytes([set[4], set[5]]) & !u16::from(DOS_MASK) != 0 || !is_complete(&set) {
             return None;
         }
-        let (id, instead) = self.keeping(true, |fs| fs.next_version(mark_of(&set), owner_of(&set), size, false))?;
+        let (id, instead) = self.keeping_now(true, |fs| fs.next_version(mark_of(&set), owner_of(&set), size, false))?;
         Some(Job { id, instead, folder, name: String::from(name), set, from: inode, size, to: 0, done: 0 })
     }
 

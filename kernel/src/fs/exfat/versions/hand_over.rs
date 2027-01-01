@@ -282,6 +282,23 @@ impl ExFatFs {
         !self.versions.waiting.is_empty() || !self.versions.doomed.is_empty()
     }
 
+    fn short_of_records(&self) -> bool {
+        self.versions.records.as_ref().is_some_and(|records| self.versions.waiting.len() >= records.slots() / 2)
+    }
+
+    /// Before a change that can need a record. When many files change at once,
+    /// those before it have to become entries first, or this one would get no
+    /// version.
+    pub(super) fn room_for_records(&mut self) {
+        if !self.versions.enabled || self.versions.busy || !self.short_of_records() {
+            return;
+        }
+        // The changes of the files, the entries of the versions, the records
+        for _ in 0..3 {
+            if self.link_barrier().is_err() { break; }
+        }
+    }
+
     /// Part of every flush of the metadata. Waits for nothing.
     pub(in crate::fs::exfat) fn settle_versions(&mut self) {
         self.clear_stale();
@@ -289,7 +306,7 @@ impl ExFatFs {
             return;
         }
         let disk = self.device_id as u8;
-        let mut steps = BATCH;
+        let mut steps = if self.short_of_records() { usize::MAX } else { BATCH.max(self.versions.waiting.len() / 2) };
         for mut waiting in core::mem::take(&mut self.versions.waiting) {
             let ready = steps > 0 && passes::durable(disk, waiting.entered.unwrap_or(waiting.pass));
             steps -= usize::from(ready);

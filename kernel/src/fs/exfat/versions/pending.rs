@@ -39,7 +39,7 @@ fn checksum(record: &[u8]) -> u32 {
 }
 
 impl Records {
-    fn slots(&self) -> usize {
+    pub(super) fn slots(&self) -> usize {
         self.image.len() / RECORD
     }
 

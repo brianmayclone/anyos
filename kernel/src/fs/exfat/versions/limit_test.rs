@@ -56,3 +56,24 @@ fn open_versions_count_as_well() {
     assert_eq!(check_clusters(&fs).unwrap(), 0);
     host_disk::detach(id);
 }
+
+/// More files at once than there are places for records. The cache of the disk
+/// is rarely written meanwhile.
+#[test]
+fn a_burst_of_changes_loses_no_version() {
+    let (id, mut fs) = new_volume(14000, 33);
+    let folder = fs.create_dir(fs.root_cluster, "many").unwrap();
+    for file in 0..1300 { create(&mut fs, folder, &format!("f{file}"), &content(file % 100, 0), 5); }
+    settle(&mut fs);
+    wait(100);
+    let before = disk(id).as_ref().unwrap().flushes;
+    for file in 0..1300 { save_in_place(&mut fs, folder, &format!("f{file}"), &content(file % 100, 1)); }
+    println!("{} flushes for a burst", disk(id).as_ref().unwrap().flushes - before);
+    let missing = (0..1300).filter(|file| versions(&fs, folder, &format!("f{file}")).unwrap().len() != 1).count();
+    assert_eq!(missing, 0);
+    fs.finish().unwrap();
+    assert!(!fs.versions_unsettled());
+    settle(&mut fs);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}

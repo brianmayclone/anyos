@@ -119,6 +119,14 @@ impl ExFatFs {
     /// Do something that can replace the content of a file. The VFS knows the
     /// path and decides whether that content is worth keeping.
     pub(crate) fn keeping<T>(&mut self, keep: bool, change: impl FnOnce(&mut Self) -> T) -> T {
+        if keep {
+            self.room_for_records();
+        }
+        self.keeping_now(keep, change)
+    }
+
+    /// The same in the middle of a change
+    fn keeping_now<T>(&mut self, keep: bool, change: impl FnOnce(&mut Self) -> T) -> T {
         self.versions.keep = keep;
         let result = change(self);
         self.versions.keep = false;

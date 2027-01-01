@@ -34,6 +34,7 @@ impl ExFatFs {
         }
         let Some(at) = self.versions.recent.iter()
             .position(|file| file.to.0 == folder && file.to.1.eq_ignore_ascii_case(name)) else { return Ok(false) };
+        self.room_for_records();
         let Renamed { from, first, at, .. } = self.versions.recent.remove(at);
         let recent = timestamps::changed_now(false).mtime.is_some_and(|(now, _)| now.abs_diff(at) <= SECONDS);
         let (Ok(old), Ok(new)) = (self.place(folder, name), self.place(from.0, &from.1)) else { return Ok(false) };
@@ -46,7 +47,7 @@ impl ExFatFs {
         }
         let set = old.set().to_vec();
         let chain = (first, old.found.contiguous, old.found.data_length);
-        let mut version = self.keeping(true, |fs| fs.begin_version(&set, chain, false));
+        let mut version = self.keeping_now(true, |fs| fs.begin_version(&set, chain, false));
         // Within one edit only the history goes over. Here a record tells as
         // well whose it is if the power fails before the old name is gone.
         let history = mark_of(&set).0;
