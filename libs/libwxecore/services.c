@@ -31,6 +31,7 @@ enum {
     BAD_LEVEL = 124,
     NO_DATABASE = 1065,
     NO_SERVICE = 1060,
+    MARKED = 1072,
     QUERY_CONFIG = 1,
     QUERY_STATUS = 4,
     MANAGER = 1,
@@ -156,11 +157,27 @@ static int service_path(const u16 *name, ServicePath path) {
     path[n] = 0;
     return 1;
 }
+enum { SC_START = 2, SC_QUERY, SC_CONTROL, SC_CONNECT, SC_READY,
+       SC_STATUS, SC_POLL, SC_REPLY, SC_REQUEST = 11, NO_ACTIVE_SERVICE = 1062 };
+static int active(const u16 *name) {
+    u32 live[9];
+    return !WxeService(SC_QUERY, (Handle)name, (Handle)live, 0) && live[1] != 1;
+}
+// A service that was deleted while it ran keeps its entry until it has
+// stopped. The value has the name that Windows gives it.
+static int marked(Handle key) {
+    u32 kind, flag = 0, bytes = 4;
+    return !RegQueryValueExW(key, L"DeleteFlag", NULL, &kind, &flag, &bytes) && kind == 4 && flag;
+}
 static int open_key(const u16 *name, u32 mode, Handle *key) {
     ServicePath path;
     if (!service_path(name, path))
         return 0;
     long err = RegOpenKeyExW(0x80000002u, path, 0, 0x100 | mode, key);
+    if (!err && marked(*key) && !active(name)) {
+        RegCloseKey(*key);
+        err = 2;
+    }
     return err ? fail(err == 2 ? NO_SERVICE : (u32)err) : 1;
 }
 static int service_key(const u16 *name, Handle *key) { return open_key(name, 1, key); }
@@ -172,6 +189,16 @@ static int number(Handle key, const u16 *name, u32 *out) {
     return 1;
 }
 static int service_acl(Handle key, u32 *access);
+long __stdcall RegDeleteKeyExW(Handle, const u16 *, u32, u32);
+// Remove the entry of a service that was deleted while it ran and has stopped.
+static void finish_removal(const u16 *name) {
+    ServicePath path;
+    Handle key;
+    if (!service_path(name, path) || RegOpenKeyExW(0x80000002u, path, 0, 0x101, &key)) return;
+    int over = marked(key) && !active(name);
+    RegCloseKey(key);
+    if (over) RegDeleteKeyExW(0x80000002u, path, 0x100, 0);
+}
 Handle WIN(OpenServiceW, 12) OpenServiceW(Handle manager, const u16 *name, u32 access) {
     Handle key;
     u32 type;
@@ -184,8 +211,6 @@ Handle WIN(OpenServiceW, 12) OpenServiceW(Handle manager, const u16 *name, u32 a
         return 0;
     return publish(SERVICE, access, name);
 }
-enum { SC_START = 2, SC_QUERY, SC_CONTROL, SC_CONNECT, SC_READY,
-       SC_STATUS, SC_POLL, SC_REPLY, SC_REQUEST = 11, NO_ACTIVE_SERVICE = 1062 };
 static int status(Handle h, u32 *out, u32 bytes, u32 *needed, u32 count) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, QUERY_STATUS, name))
@@ -482,7 +507,6 @@ int WIN(QueryServiceConfigW, 16) QueryServiceConfigW(Handle h, Config *out, u32 
 
 long __stdcall RegCreateKeyExW(Handle, const u16 *, u32, u16 *, u32, u32, void *, Handle *, u32 *);
 long __stdcall RegSetValueExW(Handle, const u16 *, u32, u32, const void *, u32);
-long __stdcall RegDeleteKeyExW(Handle, const u16 *, u32, u32);
 
 static u32 length(const u16 *s, u32 limit) {
     u32 n = 0;
@@ -541,14 +565,16 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
     if (title > 256 || load_group > 256 || 64 + 2 * chars + sizeof(L"LocalSystem") > MAX_CONFIG)
         return fail(INVALID);
 
+    finish_removal(name);
     Handle key;
     u32 disposition;
     long err = RegCreateKeyExW(0x80000002u, path, 0, NULL, 0, 0x103, NULL, &key, &disposition);
     if (err)
         return fail(err);
     if (disposition != 1) {
+        int ends = marked(key);
         RegCloseKey(key);
-        return fail(1073); // Never overwrite an existing registration.
+        return fail(ends ? MARKED : 1073); // Never overwrite an existing registration.
     }
     // Reserve the handle before committing. OpenServiceW requires Type,
     // so publish it last and roll back only the key created by this call.
@@ -601,7 +627,7 @@ ChangeServiceConfigW(Handle h, u32 type, u32 start, u32 error, const u16 *binary
     Handle key;
     if (!open_key(name, 3, &key)) return 0;
     u32 now;
-    long err = !number(key, L"Type", &now) ? (long)GetLastError() : 0;
+    long err = marked(key) ? MARKED : !number(key, L"Type", &now) ? (long)GetLastError() : 0;
     // Neither kind turns into the other, and only a driver starts with the system.
     if (!err && type != KEEP && driver(type) != driver(now)) err = INVALID;
     if (!err && start != KEEP && start < 2 && !driver(now)) err = INVALID;
@@ -621,11 +647,14 @@ ChangeServiceConfigW(Handle h, u32 type, u32 start, u32 error, const u16 *binary
 int WIN(DeleteService, 4) DeleteService(Handle h) {
     u16 name[MAX_NAME + 1];
     ServicePath path;
-    if (!lookup(h, SERVICE, 0x10000, name) || !service_path(name, path)) return 0;
-    u32 live[9];
-    // A running service keeps its registration, there is no deferred removal.
-    if (!WxeService(SC_QUERY, (Handle)name, (Handle)live, 0) && live[1] != 1) return fail(1072);
-    long err = RegDeleteKeyExW(0x80000002u, path, 0x100, 0);
+    Handle key;
+    if (!lookup(h, SERVICE, 0x10000, name) || !service_path(name, path) || !open_key(name, 3, &key)) return 0;
+    long err = marked(key) ? MARKED : 0;
+    int later = !err && active(name);
+    if (later) err = dword(key, L"DeleteFlag", 1);
+    RegCloseKey(key);
+    if (later && !err) finish_removal(name); // It may have stopped meanwhile.
+    if (!later && !err) err = RegDeleteKeyExW(0x80000002u, path, 0x100, 0);
     return err ? fail((u32)err) : 1;
 }
 

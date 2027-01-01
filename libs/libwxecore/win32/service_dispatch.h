@@ -109,7 +109,7 @@ static u32 start_service(const u16 *name, u32 count, const u16 **args, u32 depth
     Config *cfg = HeapAlloc(heap, 8, MAX_CONFIG);
     u32 need;
     int ok = cfg && read_config(key, cfg, cfg, MAX_CONFIG, &need);
-    u32 err = !cfg ? 8 : !ok ? GetLastError() : 0;
+    u32 err = !cfg ? 8 : !ok ? GetLastError() : marked(key) ? MARKED : 0;
     RegCloseKey(key);
     if (!err)
         err = launch_service(name, cfg, count, args, depth);
@@ -361,6 +361,11 @@ static int dispatch_service(ServiceMain main, ServiceMainA ansi) {
     dispatcher.accepted = 0;
     dispatcher.state = 0;
     leave();
+    // The worker frees the arguments.
+    u16 name[MAX_NAME + 1];
+    u32 units = length(work->args.data, MAX_NAME);
+    __builtin_memcpy(name, work->args.data, 2 * units);
+    name[units] = 0;
     u32 session = wxe_desktop_session();
     Handle thread = CreateThread(NULL, 0, service_worker, work, 0, NULL);
     if (!thread) {
@@ -369,6 +374,7 @@ static int dispatch_service(ServiceMain main, ServiceMainA ansi) {
     } else {
         err = serve_controls(thread, session);
         dispatch_close(thread);
+        finish_removal(name);
     }
     enter();
     dispatcher.active = 0;

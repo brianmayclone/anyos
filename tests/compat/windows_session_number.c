@@ -120,8 +120,7 @@ static U with_service(void) {
         CloseHandle(file);
     }
     int known = done == 16 && ProcessIdToSessionId(answer[0], &seen);
-    // WXE does not remove a service that still runs (1072).
-    for (U i = 0; i < 150 && !DeleteService(made) && GetLastError() == 1072; ++i) Sleep(100);
+    DeleteService(made); // Its entry goes when it has stopped.
     DeleteFileW(result);
     if (!started) return 12;
     if (done != 16) return 13;

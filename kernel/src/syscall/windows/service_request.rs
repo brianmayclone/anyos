@@ -99,6 +99,9 @@ fn guarded(program: &str) -> Option<String> {
 /// start it in the list that the installation stored for the service.
 fn check(value: impl Fn(&str) -> Result<Option<Value>, u32>, uid: u16, gid: u16) -> Result<Found, u32> {
     let kind = number(&value("Type")?.ok_or(NO_SERVICE)?)?;
+    if value("DeleteFlag")?.is_some() {
+        return Err(1072); // ERROR_SERVICE_MARKED_FOR_DELETE
+    }
     let list = value("Security")?.filter(|list| list.0 == 3).ok_or(DENIED)?;
     if !security::may_start_service(&list.1, uid, gid) {
         return Err(DENIED);
