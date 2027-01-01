@@ -159,6 +159,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "windows_registry_files",
             run: crate::syscall::windows::hives::test::test,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_names_go_with_the_rights_of_the_program",
+            run: crate::syscall::windows::doomed::test,
+        },
         TestCase {
             name: "windows_file_sharing",
             run: test_windows_sharing,

@@ -535,6 +535,7 @@ pub(super) fn set_handle_info(handle: u64, class: u32, data: u64, bytes: u32) ->
     if flags & 1 == 0 {
         return sharing::set_delete_pending(fd, false).map(|()| 1);
     }
+    may_edit(&path, false)?;
     let st = vfs::lstat(&path).map_err(file_error)?;
     if !st.is_symlink {
         if flags & 0x10 == 0 && (read_only(st.mode) || st.dos_attrs & 1 != 0) { return Err(5); }
