@@ -165,10 +165,9 @@ pub struct Order {
 
 /// Whether this kernel starts drivers of such a card at all. It is the last word on
 /// every start, however it was asked for. The makers are the same ones as in
-/// `attempts::virtual_card` of libwindrivers. `tests` for kernels that try drivers
-/// on real cards.
-pub fn may_start(vendor: u16, tests: bool) -> bool {
-    tests || matches!(vendor, 0x1234 | 0x1414 | 0x15ad | 0x1af4 | 0x1b36 | 0x80ee)
+/// `attempts::rule` of libwindrivers.
+pub fn may_start(vendor: u16) -> bool {
+    matches!(vendor, 0x10de | 0x1002 | 0x8086 | 0x1234 | 0x1414 | 0x15ad | 0x1af4 | 0x1b36 | 0x80ee)
 }
 
 pub fn order(text: &str) -> Option<Order> {

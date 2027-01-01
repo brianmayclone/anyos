@@ -419,9 +419,10 @@ from Microsoft or vendors without such a license stay out.
 
 ## Graphics packages
 
-A package of the class Display is stored. In a virtual machine it is then started
-in the running system, without a restart. On real cards it is only stored at
-present, see `REAL_CARDS` below.
+A package of the class Display is stored, checked and then started in the running
+system, without a restart and without a question. This holds for the cards of NVIDIA,
+AMD and Intel and for those of virtual machines. A driver that does not work is reset,
+and anyOS goes back to its standard display.
 
 - The kernel gives the compositor a picture in memory, stops its own driver of
   the card and starts the new one. The desktop keeps its size if the driver
@@ -454,10 +455,8 @@ present, see `REAL_CARDS` below.
 - `attempts::rule` is the one place that says which cards start their driver:
   those of virtual machines and all of NVIDIA, AMD and Intel. The others only
   store one. Nobody is asked: the driver starts right after it was stored and
-  checked. At present `REAL_CARDS` switches this off: drivers of real cards are
-  only stored. `driverctl package-try` refuses them,
-  and the kernel ignores every order for them (`abi::may_start`) unless it was
-  built with the feature `display-real-card-test`. `driverctl
+  checked. The kernel has the same list (`abi::may_start`) and ignores orders for
+  other cards. `driverctl
   graphics-use on|off BB:DD.F` switches a driver on or off, as Device Manager
   does. Off holds for later versions too.
 - A driver has passed once it has drawn and answered for 30 seconds. If the
@@ -528,10 +527,8 @@ as `device:vendor`, the revision and the SHA-256 of the driver:
 The kernel must delete the file before it loads the driver, so that a failed
 start is not repeated.
 
-Device Manager offers this test only for the cards of virtual machines
-(`libdevices::display::testable`), and says on a real card that the driver is
-stored. A vendor's driver that fails can still stop the whole system. So
-`driverctl package-try` refuses real cards as well.
+Device Manager offers this test for every card whose driver anyOS starts
+(`libdevices::display::testable`), and so does `driverctl package-try`.
 
 `tests/drivers/nt/package.py` stores the unmodified package of viogpudo in a VM,
 refuses changed, unsigned and incomplete ones, plans and calls off the test, and

@@ -20,7 +20,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - When Device Manager looks for a driver at Microsoft, the question for an administrator says so and no longer speaks of installing. The notices about an incomplete update and damaged settings are shorter, so that nothing is cut off. (#3105)
 - Windows drivers for disks and network cards keep their speed while programs compute. Before, a disk could be more than ten times slower then. (#3105)
-- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. In virtual machines the display changes to such a driver and back while anyOS runs, and your windows stay open. If the driver fails, the former display returns. A new driver starts right away, without a question and without a restart; Device Manager switches it off. On real graphics cards the driver is only stored for now and not in use. (#3105)
+- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. The display changes to such a driver while anyOS runs, and your windows stay open. A new driver starts right away, without a question and without a restart; Device Manager switches it off. A driver that does not work is reset, and anyOS goes back to its standard display, at the latest at the next start. (#3105)
 - Device Manager, Settings, About anyOS and Activity Monitor name the manufacturer's driver and its version, and count the work that the card itself has reported as finished. As long as it has finished nothing, they say so. (#3105)
 
 ### anyPage

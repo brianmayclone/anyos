@@ -24,7 +24,7 @@ static LAST: Spinlock<Option<Order>> = Spinlock::new(None);
 
 /// Whether this kernel starts the drivers of such a card
 pub fn may_start(vendor: u16) -> bool {
-    abi::may_start(vendor, cfg!(feature = "display-real-card-test"))
+    abi::may_start(vendor)
 }
 /// The driver of this card may start once more. False if another one has run since.
 pub fn again(at: (u8, u8, u8)) -> bool {
@@ -51,7 +51,7 @@ pub fn take(live: bool) {
         return;
     }
     if !order.as_ref().is_some_and(|o| may_start(o.device.0)) {
-        crate::serial_println!("NT display: drivers of real cards are only stored, order ignored");
+        crate::serial_println!("NT display: no driver of such a card starts, order ignored");
         return;
     }
     // The user chose a start without such drivers. The test does not wait.

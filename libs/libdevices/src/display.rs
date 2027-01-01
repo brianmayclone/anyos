@@ -111,8 +111,8 @@ fn line(at: [u8; 3], device: &Hardware, sum: &[u8; 32]) -> String {
 pub fn request(at: [u8; 3], device: &Hardware) -> Result<()> {
     administrator()?;
     // The kernel ignores such an order.
-    if !attempts::virtual_card(device.vendor) {
-        return Err(only_stored().into());
+    if attempts::rule([device.vendor, device.device]) == Rule::Never {
+        return Err(not_startable().into());
     }
     let sum = stored_sum(device).ok_or_else(changed)?;
     order(at, device, &sum, "")
@@ -379,10 +379,10 @@ pub fn requested(id: [u16; 2]) -> bool {
     let device = format!("{:04x}:{:04x}", id[0], id[1]);
     fs::read_to_string(REQUEST).is_ok_and(|text| text.split(' ').nth(1) == Some(&device))
 }
-/// Whether programs may offer the test. Drivers of real cards are only stored. A
+/// Whether programs may offer the test. A
 /// test that is planned can always be called off.
 pub fn testable(id: [u16; 2]) -> bool {
-    attempts::virtual_card(id[0]) || requested(id)
+    attempts::rule(id) != Rule::Never || requested(id)
 }
 /// Call off the test of a device.
 pub fn cancel(id: [u16; 2]) -> Result<()> {
@@ -396,10 +396,10 @@ pub fn cancel(id: [u16; 2]) -> Result<()> {
     Ok(())
 }
 
-fn only_stored() -> &'static str {
+fn not_startable() -> &'static str {
     t(
-        "anyOS only stores drivers of real graphics cards for now. The test is not possible.",
-        "anyOS legt Treiber echter Grafikkarten vorerst nur ab. Der Test ist nicht möglich.",
+        "anyOS does not start drivers of this graphics card. The test is not possible.",
+        "anyOS startet keine Treiber dieser Grafikkarte. Der Test ist nicht möglich.",
     )
 }
 pub fn stored() -> &'static str {
