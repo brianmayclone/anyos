@@ -487,12 +487,12 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
         icon_path
     };
 
-    let entry_only = ownership::windows_launcher(&id, conf_str);
+    let entry_only = libopen::launcher::windows_launcher(&id, conf_str);
     Some(AppInfo {
         entry_only,
         name,
         id,
-        version: ownership::launcher_version(entry_only, conf_str, version),
+        version: libopen::launcher::launcher_version(entry_only, conf_str, version),
         category,
         capabilities,
         icon_path: resolved_icon,
