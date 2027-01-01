@@ -23,6 +23,9 @@ const ROUGH: f32 = 0.16;
 const MOST: f32 = 0.28;
 const OUT: f32 = 0.12;
 const DOWN: f32 = 0.03;
+/// Part of a tile at its edge that is left out, as in `FS_BLOCK`. Without it the
+/// tile next to it shows.
+const EDGE: f32 = 1.0 / 128.0;
 /// The land above is drawn by `ground`, this much below it caves begin.
 const COVER: i32 = 3;
 
@@ -178,8 +181,8 @@ impl Rock {
             for (v, bend) in side.chunks_exact_mut(N).zip(bends) {
                 let [x, y, z]: V3 = core::array::from_fn(|k| v[k] - low[k]);
                 let (s, t) = (if n[0] != 0.0 { z } else { x }, if n[1] != 0.0 { z } else { 1.0 - y });
-                v[3] = -(tile[0] + s.clamp(0.001, 0.999)) / 16.0;
-                v[4] = (tile[1] + t.clamp(0.001, 0.999)) / 8.0;
+                v[3] = -(tile[0] + s.clamp(EDGE, 1.0 - EDGE)) / 16.0;
+                v[4] = (tile[1] + t.clamp(EDGE, 1.0 - EDGE)) / 8.0;
                 if let Some((way, out)) = bend {
                     (0..3).for_each(|k| v[k] += way[k]);
                     v[6..9].copy_from_slice(out);
