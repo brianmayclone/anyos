@@ -47,6 +47,7 @@ thread_local! {
  static LEGACY:Cell<bool>=Cell::new(false);
  static UNPLUG_ON_CONNECT:Cell<bool>=Cell::new(false);
  static CLOCK:Cell<u32>=Cell::new(1);
+ static REJECT_NEXT_LAYOUT:Cell<bool>=Cell::new(false);
  static APPLIED:RefCell<Vec<Change>>=RefCell::default();
 }
 fn now_ms() -> u32 {
@@ -104,6 +105,9 @@ fn set_active_setup_name(_: &str) -> bool {
 }
 fn apply_layout(c: &Change, _: Option<&Change>) -> u32 {
     assert_eq!(c.projected, !LEGACY.get());
+    if REJECT_NEXT_LAYOUT.replace(false) {
+        return 1;
+    }
     APPLIED.with(|v| v.borrow_mut().push(c.clone()));
     0
 }
@@ -247,6 +251,31 @@ fn cancel_and_expiration_restore_without_saving() {
     active.expire();
     shown(b, 100);
     assert_ne!(active.finish(next, true), 0);
+    assert_eq!(registry(), before);
+}
+
+#[test]
+fn cancel_status_one_can_mean_the_preview_is_still_visible() {
+    use protocol::*;
+    let (mut active, _, b) = remove_a();
+    let before = registry();
+    let token = preview(&mut active, b);
+    let cancel = [CMD_CANCEL, 7, token, 0, 0];
+    REJECT_NEXT_LAYOUT.set(true);
+    let failed = handle_request(&cancel, &mut active);
+    assert_eq!(failed, [EVT_CANCEL, 1, 0, 0, 0]);
+    assert!(!REJECT_NEXT_LAYOUT.get(), "rollback was never attempted");
+    shown(b, 150);
+    assert_eq!(registry(), before);
+
+    // Reapplying the confirmed layout succeeds. The consumed token
+    // produces the same reply, despite the different visible scale.
+    assert_eq!(
+        handle_request(&[CMD_REAPPLY_LAYOUT, 7, 0, 0, 0], &mut active)[1],
+        0
+    );
+    assert_eq!(handle_request(&cancel, &mut active), failed);
+    shown(b, 100);
     assert_eq!(registry(), before);
 }
 
