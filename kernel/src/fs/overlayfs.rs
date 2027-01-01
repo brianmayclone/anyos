@@ -334,20 +334,8 @@ impl OverlayFs {
             self.ram.attach(parent, name, ram)?;
             return Err(e);
         }
-        // Open files follow to the new name.
-        let moved: Vec<(u32, String)> = self
-            .copied
-            .keys()
-            .filter(|(_, key)| *key == old_key || below(key, &old_key))
-            .cloned()
-            .collect();
-        for key in moved {
-            if let Some(ram) = self.copied.remove(&key) {
-                let mut path = new_key.clone();
-                path.push_str(&key.1[old_key.len()..]);
-                self.copied.insert((key.0, path), ram);
-            }
-        }
+        // Keep the original ISO keys in `copied`, including for descendants.
+        // Old handles retain their opening paths. New opens use the RAM inode.
         Ok(())
     }
 

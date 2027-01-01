@@ -87,14 +87,28 @@ fn handles(ctx: &mut TestContext) {
     let mut fs = OverlayFs::new(1 << 20);
     let first = open(&fs, PATH).unwrap();
     let second = open(&fs, "/system/A.CONF").unwrap();
+    // Writers switch to the RAM inode. Keep other handles on the ISO.
+    let reader = open(&fs, PATH).unwrap();
+    let late = open(&fs, PATH).unwrap();
+    let writer = open(&fs, "/system/A.CONF").unwrap();
     ctx.expect_true(write(&mut fs, first, 0, b"X", PATH).is_ok(), "first handle writes");
     ctx.expect_true(write(&mut fs, second, 4, b"Y!", "/system/A.CONF").is_ok(), "second handle writes");
     ctx.expect_eq(content(&fs, PATH), Some(b"XlphY!".to_vec()), "both changes are there");
-    ctx.expect_eq(read(&fs, first, PATH), b"XlphY!".to_vec(), "an old handle reads the copy");
+    ctx.expect_eq(read(&fs, reader, PATH), b"XlphY!".to_vec(), "an old handle reads the copy");
     ctx.expect_true(fs.rename(&Medium, PATH, "/c.conf").is_ok(), "rename");
-    ctx.expect_true(write(&mut fs, first, 0, b"Z", "/c.conf").is_ok(), "write after the rename");
+    // VFS keeps the original inode and path on handles opened on the ISO.
+    ctx.expect_eq(read(&fs, reader, PATH), b"XlphY!".to_vec(), "a moved copy keeps both writes");
+    ctx.expect_true(write(&mut fs, writer, 0, b"Z", "/system/A.CONF").is_ok(), "write after the rename");
     ctx.expect_eq(content(&fs, "/c.conf"), Some(b"ZlphY!".to_vec()), "old handle follows the name");
     ctx.expect_eq(content(&fs, PATH), None, "old name is gone");
+    let new = fs.create_file(PATH).unwrap();
+    ctx.expect_true(write(&mut fs, (new, 0), 0, b"new", PATH).is_ok(), "reuse old name");
+    ctx.expect_true(write(&mut fs, late, 1, b"L", PATH).is_ok(), "write through second handle");
+    ctx.expect_eq(content(&fs, "/c.conf"), Some(b"ZLphY!".to_vec()), "write reaches the moved copy");
+    ctx.expect_eq(content(&fs, PATH), Some(b"new".to_vec()), "reused name stays separate");
+    ctx.expect_true(fs.delete(&Medium, "/c.conf").is_ok(), "unlink the moved copy");
+    fs.reclaim([(reader.0, PATH)].into_iter());
+    ctx.expect_eq(read(&fs, reader, PATH), b"ZLphY!".to_vec(), "old handle keeps the unlinked copy alive");
 }
 
 fn deleted(ctx: &mut TestContext) {
@@ -136,7 +150,7 @@ fn directories(ctx: &mut TestContext) {
     ctx.expect_eq(content(&fs, "/New/sub/b.conf"), Some(b"beta".to_vec()), "file further below");
     ctx.expect_eq(content(&fs, "/New/sub/own"), Some(b"own".to_vec()), "own file");
     ctx.expect_true(open(&fs, "/System").is_none() && open(&fs, "/System/sub/b.conf").is_none(), "old names");
-    ctx.expect_true(write(&mut fs, handle, 0, b"A", "/New/a.conf").is_ok(), "write by an old handle");
+    ctx.expect_true(write(&mut fs, handle, 0, b"A", "/System/a.conf").is_ok(), "write by an old handle");
     ctx.expect_eq(content(&fs, "/New/a.conf"), Some(b"Alpha".to_vec()), "reaches the moved file");
     ctx.expect_true(matches!(fs.mkdir(&Medium, "/empty"), Ok(())), "mkdir");
     ctx.expect_true(matches!(fs.rename(&Medium, "/empty", "/New"), Err(FsError::DirectoryNotEmpty)), "over a full one");
