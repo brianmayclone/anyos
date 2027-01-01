@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // On a 1024x768 desktop the worker's ownerless message must appear above
 // the main window. Press Enter without first clicking. Yes exits with 42.
+// For MB_TOPMOST and MB_SYSTEMMODAL, click the main window first.
+// The message must remain visible and clicking Yes must still exit with 42.
 #include <stddef.h>
 #include <stdint.h>
 
@@ -18,13 +20,17 @@ API int __stdcall PeekMessageW(void *, H, U, U, U);
 API H __stdcall DispatchMessageW(const void *);
 API int __stdcall MessageBoxA(H, const char *, const char *, U);
 
-enum { MB_YESNO = 4, MB_ICONERROR = 0x10, MB_TASKMODAL = 0x2000, IDYES = 6 };
+enum { MB_YESNO = 4, MB_ICONERROR = 0x10, IDYES = 6 };
+enum { MB_SYSTEMMODAL = 0x1000, MB_TASKMODAL = 0x2000, MB_TOPMOST = 0x40000 };
+#ifndef BOX_MODE
+#define BOX_MODE MB_TASKMODAL
+#endif
 
 static U __stdcall ask(void *unused) {
     (void)unused;
     Sleep(1000);
     return MessageBoxA(0, "The operation failed.", "Worker message",
-                       MB_YESNO | MB_ICONERROR | MB_TASKMODAL);
+                       MB_YESNO | MB_ICONERROR | BOX_MODE);
 }
 
 static U run(void) {

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-message-front.sh OUT32 OUT64
+# build-pe-message-front.sh OUT32 OUT64 [MB_TASKMODAL|MB_SYSTEMMODAL|MB_TOPMOST]
 set -euo pipefail
+mode=${3:-MB_TASKMODAL}
+case "$mode" in
+    MB_TASKMODAL|MB_SYSTEMMODAL|MB_TOPMOST) ;;
+    *) echo "Invalid message box mode" >&2; exit 2 ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {
@@ -14,7 +19,7 @@ build() {
     }
     library kernel32.dll ExitProcess@4 CreateThread@24 GetExitCodeThread@8 Sleep@4 GetTickCount@0
     library user32.dll MsgWaitForMultipleObjects@20 CreateWindowExW@48 MessageBoxA@16 PeekMessageW@20 DispatchMessageW@4
-    clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
+    clang -DBOX_MODE="$mode" --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
         -c "$(dirname "$0")/windows_message_front.c" -o "$tmp/test.obj"
     lld-link /machine:"$machine" /nodefaultlib /subsystem:console /entry:start /safeseh:no /out:"$out" \
         "$tmp/test.obj" "$tmp/kernel32.dll.lib" "$tmp/user32.dll.lib"
