@@ -143,6 +143,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Copy up to 1 MiB of text between Windows and anyOS programs in either direction (#2864).
 - VLC for 64-bit Windows no longer cuts off the bottom of letters in menus and settings (#3083).
 - The setup of Everything no longer stands still for a minute, and services that report a combined type are seen as running. (#3141)
+- Visual Studio Code and other programs built on Node no longer stop with a TTY error when they are started from the desktop. (#3156)
 - Installer pages show all choices inside a group box. (#3142)
 - Settings shows the product version of new Windows shortcuts when the program supplies one. Run `wxe apps` to update existing shortcuts. The command also works before the first Windows program starts in a new account. (#3078, #3104)
 
