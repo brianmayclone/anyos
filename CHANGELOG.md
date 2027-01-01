@@ -132,6 +132,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - In Zotero for Mac, choosing Book or Journal Article from the New Item toolbar menu now creates the entry. (#2985)
 - Linux programs can collect a child’s exit status with waitid using a process descriptor (#3171).
 - Linux programs such as `ionice` can query the default I/O priority of a thread (#3170).
+- Linux programs with several threads no longer crash when one thread unmaps a file while another one ends or saves it with `msync`, and the file keeps every change. (#3153)
 - Linux programs now see an empty list when they ask for IPv4 options on a connection without any. Previously LXE returned four zero bytes on x86-64 and an error on i386. (#2433)
 - Linux programs such as Python can move data between two pipes with splice or copy it with tee (#3130).
 - Linux programs can query the scheduling interval with sched_rr_get_interval on x86-64 and i386 (#3128).

@@ -118,6 +118,10 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                     "-fno-stack-protector", HERE / "linux_record_lock32.c", "-o", opt / "linux_record_lock32"], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_open_limit32.c", "-o", opt / "linux_open_limit32"], check=True)
+    for bits in ("", "32"):
+        subprocess.run(["cc", *(["-m32"] if bits else []), "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie",
+                        "-no-pie", "-fno-stack-protector", "-fno-builtin", HERE / "linux_shared_unmap.c",
+                        "-o", opt / ("linux_shared_unmap" + bits)], check=True)
     repo = HERE.parents[1]
     for detailed, name in enumerate(("quiet", "loud")):
         stage_log_control(root, work, name, detailed)
@@ -1053,6 +1057,9 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                 for app in ("linux_open_limit", "linux_open_limit32"):
                     guest.passes(app.encode() + b": PASS", "lxe run /opt/" + app,
                                  "limit of open files: " + app)
+                for app in ("linux_shared_unmap", "linux_shared_unmap32"):
+                    guest.passes(app.encode() + b": PASS", "lxe run /opt/" + app,
+                                 "a shared file mapping that another thread takes away: " + app)
                 guest.passes(b"linux_job_control: PASS", "lxe run /opt/linux_job_control",
                              "stopping and continuing processes")
                 # The base has directories and headers that differ only in letter case.
