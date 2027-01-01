@@ -29,14 +29,8 @@ impl ExFatFs {
             let target = needed.max(u64::from(self.free_clusters) + batch);
             let before = self.free_clusters;
             while u64::from(self.free_clusters) < target {
-                let Some(id) = self.versions.index.oldest() else {
+                if !self.reclaim_oldest()? {
                     break;
-                };
-                let previous = self.free_clusters;
-                self.remove_version(id);
-                // Failed directory or record I/O must not cost more histories.
-                if self.free_clusters == previous {
-                    return Err(FsError::IoError);
                 }
             }
             if self.free_clusters == before {
@@ -50,4 +44,59 @@ impl ExFatFs {
         }
         Ok(())
     }
+}
+
+/// Round up to whole clusters, including when a cluster exceeds one percent.
+fn reserve_clusters(total: u32, cluster_size: u32) -> u32 {
+    let size = u64::from(cluster_size);
+    let bytes = (u64::from(total) * size)
+        .div_ceil(100)
+        .clamp(64 << 20, 2 << 30);
+    bytes.div_ceil(size).min(u64::from(total)) as u32
+}
+
+impl ExFatFs {
+    fn reclaim_oldest(&mut self) -> Result<bool, FsError> {
+        let Some(id) = self.versions.index.oldest() else {
+            return Ok(false);
+        };
+        let previous = self.free_clusters;
+        self.remove_version(id);
+        // Failed directory or record I/O must not cost more histories.
+        if self.free_clusters == previous {
+            return Err(FsError::IoError);
+        }
+        Ok(true)
+    }
+
+    /// Called only by periodic writeback, under the volume lock. Bound the
+    /// number of directory edits and use the daemon's regular pass and flush.
+    /// Pending removals already count towards the target. Their bitmap bits
+    /// stay set until release_freed observes a durable pass.
+    pub(crate) fn replenish_version_reserve(&mut self) {
+        const STEPS: usize = 8;
+        if !self.versions.enabled || self.versions.busy || self.versions.clusters() == 0 {
+            return;
+        }
+        let target = reserve_clusters(self.cluster_count, self.cluster_size());
+        self.versions.busy = true;
+        for _ in 0..STEPS {
+            if self.free_clusters >= target || !matches!(self.reclaim_oldest(), Ok(true)) {
+                break;
+            }
+        }
+        self.versions.busy = false;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn reserve_limits_and_rounding() {
+    const MIB: u32 = 1 << 20;
+    assert_eq!(reserve_clusters(256, 4096), 256);
+    assert_eq!(reserve_clusters(1024, MIB), 64);
+    assert_eq!(reserve_clusters(10_000, MIB), 100);
+    assert_eq!(reserve_clusters(10_001, MIB), 101);
+    assert_eq!(reserve_clusters(300_000, MIB), 2048);
+    assert_eq!(reserve_clusters(u32::MAX, 512), (2 << 30) / 512);
 }

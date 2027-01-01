@@ -140,3 +140,108 @@ fn reclaim_before_the_version_has_a_directory_entry() {
     assert_eq!(check_clusters(&fs).unwrap(), 0);
     host_disk::detach(id);
 }
+
+#[test]
+fn reserve_skips_disabled_and_busy_stores() {
+    let (id, mut fs) = pressure(0);
+    for (enabled, busy) in [(false, false), (true, true)] {
+        fs.versions.enabled = enabled;
+        fs.versions.busy = busy;
+        fs.replenish_version_reserve();
+        assert_eq!(fs.versions.busy, busy);
+        assert_eq!(versions(&fs, fs.root_cluster, "a").unwrap(), [(3, 0)]);
+        assert_eq!(fs.free_clusters, 0);
+        assert_eq!(fs.versions_usage().reclaimable, 3 * 4096);
+    }
+    host_disk::detach(id);
+}
+
+#[test]
+fn reserve_waits_for_close_and_regular_writeback() {
+    use crate::fs::blockcache::order as passes;
+    let (id, mut fs) = pressure(0);
+    let version = fs.versions.index.oldest().unwrap();
+    fs.pin_version(version);
+    fs.version_opened(version);
+    fs.replenish_version_reserve();
+    assert_eq!(fs.fs_stats().1, 0);
+    assert_eq!(fs.free_clusters_shared.load(AtomicOrdering::Relaxed), 0);
+    assert_eq!(fs.versions_usage().fixed, 3 * 4096);
+    assert_eq!(versions(&fs, fs.root_cluster, "a").unwrap(), [(3, 0)]);
+
+    fs.unpin_versions(&fs.pinned_versions());
+    assert_eq!(fs.fs_stats().1, 3 * 4096);
+    let pass = passes::next(id);
+    let flushes = disk(id).as_ref().unwrap().flushes;
+    fs.replenish_version_reserve();
+    assert_eq!(passes::next(id), pass);
+    assert_eq!(disk(id).as_ref().unwrap().flushes, flushes);
+    assert_eq!(fs.versions.index.len(), 0);
+    assert_eq!(fs.count_free_clusters(), 0);
+    assert_eq!(fs.fs_stats().1, 3 * 4096);
+    assert_eq!(fs.free_clusters_shared.load(AtomicOrdering::Relaxed), 3);
+
+    assert!(host_disk::pass(id));
+    assert!(host_disk::flush(id));
+    fs.flush_metadata().unwrap();
+    assert_eq!(fs.count_free_clusters(), 3);
+    verify(id, fs, 3, 0);
+}
+
+#[test]
+fn reserve_removes_at_most_eight_versions_per_step() {
+    let (id, mut fs) = new_volume(256, 122);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(3, 0), 5);
+    for number in 1..=10 {
+        wait(100);
+        save_by_rename(&mut fs, root, "a", &content(3, number), 5);
+    }
+    settle(&mut fs);
+    let fill = fs.free_clusters as usize * 4096;
+    create(&mut fs, root, "fill", &vec![0x55; fill], 5);
+    settle(&mut fs);
+    assert_eq!(fs.count_free_clusters(), 0);
+    assert_eq!(fs.versions.index.len(), 10);
+    let advertised = fs.fs_stats().1;
+    fs.replenish_version_reserve();
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(3, 8), (3, 9)]);
+    assert_eq!(fs.fs_stats().1, advertised);
+    settle(&mut fs);
+    fs.replenish_version_reserve();
+    settle(&mut fs);
+    assert_eq!(fs.versions.index.len(), 0);
+    assert_eq!(u64::from(fs.count_free_clusters()) * 4096, advertised);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}
+
+#[test]
+fn reserve_stops_at_target_even_before_the_pass_is_durable() {
+    const TARGET: u32 = (64 << 20) / 4096;
+    let (id, mut fs) = new_volume(TARGET + 256, 123);
+    let root = fs.root_cluster;
+    create(&mut fs, root, "a", &content(3, 0), 5);
+    for number in 1..=2 {
+        wait(100);
+        save_by_rename(&mut fs, root, "a", &content(3, number), 5);
+    }
+    settle(&mut fs);
+    fs.replenish_version_reserve();
+    assert_eq!(fs.versions.index.len(), 2);
+
+    // The oldest version occupies exactly three clusters.
+    let fill = (fs.free_clusters - (TARGET - 3)) as usize * 4096;
+    create(&mut fs, root, "fill", &vec![0x55; fill], 5);
+    settle(&mut fs);
+    assert_eq!(fs.count_free_clusters(), TARGET - 3);
+    fs.replenish_version_reserve();
+    fs.replenish_version_reserve();
+    assert_eq!(fs.free_clusters, TARGET);
+    assert_eq!(fs.count_free_clusters(), TARGET - 3);
+    assert_eq!(versions(&fs, root, "a").unwrap(), [(3, 1)]);
+    settle(&mut fs);
+    assert_eq!(fs.count_free_clusters(), TARGET);
+    assert_eq!(check_clusters(&fs).unwrap(), 0);
+    host_disk::detach(id);
+}

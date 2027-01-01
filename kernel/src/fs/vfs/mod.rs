@@ -6911,7 +6911,7 @@ fn sync_file(slot_id: FileDescriptor, times: bool) -> Result<(), FsError> {
     Ok(())
 }
 
-fn sync_all_inner(flush_hardware: bool) {
+fn sync_all_inner(flush_hardware: bool, background: bool) {
     let mut disks_to_flush: Vec<u8> = Vec::new();
     let mut pending_slots = Vec::new();
     let mut exfat_drivers: Vec<Arc<ExFatFsDriver>> = Vec::new();
@@ -6966,7 +6966,9 @@ fn sync_all_inner(flush_hardware: bool) {
     links::maintain(flush_hardware);
     for driver in exfat_drivers {
         let mut exfat = driver.lock_inner();
-        let _ = exfat.flush_metadata();
+        if exfat.flush_metadata().is_ok() && background {
+            exfat.replenish_version_reserve();
+        }
         queue_disk_flush(&mut disks_to_flush, exfat.device_id as u8);
     }
     for drive in sticks {
@@ -6992,11 +6994,11 @@ pub fn sync_all() {
     crate::syscall::windows::hives::settle();
     #[cfg(target_arch = "x86_64")]
     file_pages::settle(true);
-    sync_all_inner(true);
+    sync_all_inner(true, false);
     // Clusters of deleted files are free now that no entry has them. That
     // must not get lost if the volume goes away.
     if exfat_drivers().iter().any(|driver| driver.lock_inner().has_freed()) {
-        sync_all_inner(true);
+        sync_all_inner(true, false);
     }
 }
 
@@ -7026,7 +7028,7 @@ pub extern "C" fn writeback_daemon() {
             unplug::put_away();
             #[cfg(target_arch = "x86_64")]
             file_pages::settle(false);
-            sync_all_inner(flush_hardware);
+            sync_all_inner(flush_hardware, true);
             #[cfg(target_arch = "x86_64")]
             mapped::age();
         }
@@ -7054,7 +7056,7 @@ pub fn end_writeback() {
 }
 
 pub fn sync_all_data_only() {
-    sync_all_inner(false);
+    sync_all_inner(false, false);
 }
 
 /// Component boundary matters for disk1/disk12 and disk1p1/disk1p10.
