@@ -49,7 +49,7 @@ impl Writing {
         let mut new = Self {
             editor: Editor::new(document),
             fonts,
-            pictures: RefCell::new(Pictures::new(crate::pictures::decode)),
+            pictures: RefCell::new(Pictures::new(libtypeset::decode::decode)),
             layout: Layout::default(),
             versions: Vec::new(),
             newest: 0,

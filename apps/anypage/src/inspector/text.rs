@@ -11,7 +11,7 @@ use libdocument::length::{Length, POINT};
 use libdocument::*;
 use ui::Widget;
 
-use super::parts::*;
+use libinspector::*;
 use crate::commands as c;
 use crate::{app, changed};
 

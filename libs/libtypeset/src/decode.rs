@@ -1,10 +1,10 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
-//! Decodes the pictures of a document.
+//! Reads the files of pictures that a document holds.
 
 use alloc::vec;
 use libdocument::Media;
-use libtypeset::Bitmap;
+use crate::Bitmap;
 
 /// Larger ones are shown as an empty frame. The file keeps them.
 const MOST_PIXELS: u64 = 40_000_000;

@@ -1,0 +1,19 @@
+[package]
+name = "libinspector"
+version = "0.1.0"
+edition = "2021"
+description = "Building blocks of the panels beside a document in anyOffice"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libanyui_client = { path = "../libanyui_client" }
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

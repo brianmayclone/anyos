@@ -10,6 +10,7 @@ libanyui_client = { path = "../../libs/libanyui_client" }
 libdocument = { path = "../../libs/libdocument" }
 libdocx = { path = "../../libs/libdocx" }
 libimage_client = { path = "../../libs/libimage_client" }
+libinspector = { path = "../../libs/libinspector" }
 libiwork = { path = "../../libs/libiwork" }
 libmsdoc = { path = "../../libs/libmsdoc" }
 libodt = { path = "../../libs/libodt" }
@@ -20,7 +21,7 @@ libpdfdesk = { path = "../../libs/libpdfdesk" }
 libprint = { path = "../../libs/libprint" }
 libhtmldoc = { path = "../../libs/libhtmldoc" }
 librtfdoc = { path = "../../libs/librtfdoc" }
-libtypeset = { path = "../../libs/libtypeset" }
+libtypeset = { path = "../../libs/libtypeset", features = ["decode"] }
 
 [profile.dev]
 panic = "abort"

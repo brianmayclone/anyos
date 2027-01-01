@@ -6,6 +6,8 @@
 #![cfg_attr(not(any(test, feature = "host")), no_std)]
 extern crate alloc;
 
+#[cfg(feature = "decode")]
+pub mod decode;
 mod fonts;
 mod pdf;
 mod pictures;

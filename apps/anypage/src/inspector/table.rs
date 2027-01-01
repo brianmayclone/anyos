@@ -8,7 +8,7 @@ use libdocument::length::HALF_POINT;
 use libdocument::{Border, Borders, Colour, Table};
 use ui::Widget;
 
-use super::parts::*;
+use libinspector::*;
 use crate::commands as c;
 use crate::{app, changed};
 

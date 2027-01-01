@@ -1,6 +1,11 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
-//! Building blocks of the panels: groups, rows, buttons that stay pressed, numbers.
+//! Building blocks of the panels beside a document: groups, rows, buttons that stay
+//! pressed, numbers. Call [`connect`] before the first one is made.
+
+#![no_std]
+
+extern crate alloc;
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -10,6 +15,20 @@ use anyos_std::i18n::t;
 use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
 use ui::{IconType, Widget};
+
+struct Program {
+    run: Cell<fn(u32)>,
+    focus: Cell<fn()>,
+}
+// There is one thread.
+unsafe impl Sync for Program {}
+static PROGRAM: Program = Program { run: Cell::new(|_| {}), focus: Cell::new(|| {}) };
+
+/// How buttons run a command, and how the document gets the keys back.
+pub fn connect(run: fn(u32), focus: fn()) {
+    PROGRAM.run.set(run);
+    PROGRAM.focus.set(focus);
+}
 
 pub const MARGIN: i32 = 14;
 /// Width of what stands in a row.
@@ -154,7 +173,7 @@ pub fn mark(row: &ui::View, x: i32, glyph: &'static str, tip: &str, id: u32) -> 
     button.set_flat_style(true);
     button.set_tooltip(t(tip));
     place(row, &button, x, 32);
-    button.on_click(move |_| crate::commands::run(id));
+    button.on_click(move |_| (PROGRAM.run.get())(id));
     paint(&button, Role::Icon(glyph, false));
     Mark { button, glyph, on: Cell::new(false) }
 }
@@ -192,7 +211,7 @@ pub fn number(row: &ui::View, x: i32, width: u32, accept: impl Fn(f64) + 'static
     let slot = slots.len() - 1;
     field.on_submit(move |_| {
         take(slot);
-        crate::app().focus();
+        (PROGRAM.focus.get())();
     });
     field.on_blur_raw(left, slot as u64);
     Number { field, slot }

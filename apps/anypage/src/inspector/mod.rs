@@ -3,7 +3,6 @@
 //! The panels on the right. They show what is selected and change it.
 
 mod document;
-pub mod parts;
 mod picture;
 mod table;
 mod text;
@@ -34,17 +33,18 @@ pub struct Inspector {
 
 impl Inspector {
     pub fn new(win: &ui::Window) -> Self {
+        libinspector::connect(crate::commands::run, || app().focus());
         let panel = ui::View::new();
         panel.set_dock(ui::DOCK_RIGHT);
         panel.set_size(WIDTH, 400);
-        parts::paint(&panel, parts::Role::Ground);
+        libinspector::paint(&panel, libinspector::Role::Ground);
         let head = ui::View::new();
         head.set_dock(ui::DOCK_TOP);
         head.set_size(WIDTH, 48);
-        parts::paint(&head, parts::Role::Ground);
+        libinspector::paint(&head, libinspector::Role::Ground);
         let tabs = ui::SegmentedControl::new(&alloc::format!("{}|{}", t("Format"), t("Document")));
-        tabs.set_position(parts::MARGIN, 10);
-        tabs.set_size(parts::ROOM, 28);
+        tabs.set_position(libinspector::MARGIN, 10);
+        tabs.set_size(libinspector::ROOM, 28);
         tabs.on_active_changed(|_| {
             app().inspector.stale = true;
             app().inspector.turn();
@@ -52,11 +52,11 @@ impl Inspector {
         head.add(&tabs);
         panel.add(&head);
         win.add(&panel);
-        let (format, body) = parts::page(&panel);
+        let (format, body) = libinspector::page(&panel);
         let picture = picture::Panel::new(&body);
         let table = table::Panel::new(&body);
         let text = text::Panel::new(&body);
-        let (paper, body) = parts::page(&panel);
+        let (paper, body) = libinspector::page(&panel);
         let document = document::Panel::new(&body);
         paper.set_visible(false);
         Self { panel, tabs, format, paper, text, table, picture, document, stale: true, wanted: true, shown: true }
@@ -81,12 +81,12 @@ impl Inspector {
 
     /// The user has changed between light and dark.
     pub fn theme_changed(&self) {
-        parts::repaint();
+        libinspector::repaint();
     }
 
     /// Before a command: takes over a number that is still being typed.
     pub fn finish(&self) {
-        parts::take_all();
+        libinspector::take_all();
     }
 
     /// PDF files have none.

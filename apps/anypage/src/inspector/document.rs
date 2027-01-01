@@ -6,7 +6,7 @@ use libanyui_client as ui;
 use libdocument::length::{Length, CENTIMETRE, INCH};
 use libdocument::PageSetup;
 
-use super::parts::*;
+use libinspector::*;
 use crate::{app, changed, commands};
 
 /// Width and height in tenths of a millimetre.

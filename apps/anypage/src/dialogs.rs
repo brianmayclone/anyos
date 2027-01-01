@@ -36,7 +36,7 @@ pub fn picture() {
     app().focus();
     let Some(path) = chosen else { return };
     let data = anyos_std::fs::read_to_vec(&path).unwrap_or_default();
-    let known = crate::pictures::kind(&data).filter(|_| data.len() <= LARGEST);
+    let known = libtypeset::decode::kind(&data).filter(|_| data.len() <= LARGEST);
     let Some((kind, width, height)) = known else {
         return complain(&tf("{} is no picture that can be inserted.", &[&anyos_std::path::basename(&path)]));
     };

@@ -302,6 +302,7 @@ dependencies = [
  "libdocx",
  "libhtmldoc",
  "libimage_client",
+ "libinspector",
  "libiwork",
  "libmsdoc",
  "libodt",
@@ -2381,6 +2382,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libinspector"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+]
+
+[[package]]
 name = "libinstall"
 version = "0.1.0"
 dependencies = [
@@ -2868,6 +2877,7 @@ version = "0.1.0"
 dependencies = [
  "libdocument",
  "libfont_client",
+ "libimage_client",
  "libpdfwrite",
  "libslides",
 ]

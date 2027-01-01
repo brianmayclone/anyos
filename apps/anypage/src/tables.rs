@@ -191,7 +191,7 @@ impl Open {
         fs::unlink(&ready);
         let found = (|| {
             let (part, width, height) = about(core::str::from_utf8(&about_it?).ok()?)?;
-            let picture = read("png").filter(|p| matches!(crate::pictures::kind(p), Some(("png", ..))))?;
+            let picture = read("png").filter(|p| matches!(libtypeset::decode::kind(p), Some(("png", ..))))?;
             Some((part, width, height, read("xlsx").filter(|d| d.starts_with(b"PK"))?, picture))
         })();
         let Some((name, width, height, data, picture)) = found else {
@@ -206,7 +206,7 @@ impl Open {
         // A table that the user made larger or smaller here stays so.
         let usual = old.as_ref().filter(|o| !o.part.is_empty()).and_then(|o| {
             let image = a.text.editor.media(o.picture.media)?;
-            let (_, wide, _) = crate::pictures::kind(&image.data)?;
+            let (_, wide, _) = libtypeset::decode::kind(&image.data)?;
             Some((o.picture.width, wide as Length * INCH / 192))
         });
         let (mut w, mut h) = match usual {
