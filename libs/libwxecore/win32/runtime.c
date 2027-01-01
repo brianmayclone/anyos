@@ -35,9 +35,12 @@ static const u32 past_module = 3;
 static const char past_path[] = "C:\\Windows\\SysWOW64\\dpnhpast.dll";
 static const u32 dwmapi_module = 7;
 static const char dwmapi_path[] = "C:\\Windows\\SysWOW64\\dwmapi.dll";
+#include "dependency_modules.h"
 static u32 provider_filename(u32 mod, u16 *out, u32 n) {
     const char *path = kernel32_path;
     u32 size = sizeof kernel32_path;
+    const char *dependency = dependency_path(mod);
+    if (dependency) path = dependency, size = strlen(path) + 1;
     if (mod == U(&past_module)) path = past_path, size = sizeof past_path;
     if (mod == U(&dwmapi_module)) path = dwmapi_path, size = sizeof dwmapi_path;
     if (!out || !n) {
@@ -56,7 +59,7 @@ static u32 provider_filename(u32 mod, u16 *out, u32 n) {
 }
 u32 __stdcall GetModuleFileNameA(u32, char *, u32);
 u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
-    if (mod == U(&__ImageBase) || mod == U(&past_module) || mod == U(&dwmapi_module)) return provider_filename(mod, out, n);
+    if (mod == U(&__ImageBase) || mod == U(&past_module) || mod == U(&dwmapi_module) || dependency_path(mod)) return provider_filename(mod, out, n);
     return wxe_call(0x223, mod, U(out), n, 0);
 }
 // Win32 keeps its native handle limit. Only DOS used this request to resize it.
@@ -1127,13 +1130,6 @@ static const char *automation_export(u32 ordinal) {
     }
 }
 
-// Parts of Windows that setup programs load early, so that no file beside them
-// can take the name. anyOS has nothing in them: a question for a function fails.
-static int without_functions(const char *name) {
-    return equals(name, "msasn1.dll") || equals(name, "cryptnet.dll") || equals(name, "drvstore.dll") ||
-           equals(name, "devobj.dll") || equals(name, "wldp.dll") || equals(name, "cryptbase.dll");
-}
-
 static int xinput(const char *name) {
     return equals(name, "xinput1_1.dll") || equals(name, "xinput1_2.dll") || equals(name, "xinput1_3.dll") ||
            equals(name, "xinput1_4.dll") || equals(name, "xinput9_1_0.dll");
@@ -1187,6 +1183,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         }
     }
     if (!prefix && (app = own_module(name))) return app;
+    if ((search & 0x800) && (app = dependency_module(name))) return app;
     // The core API set is provided by the single in-process PE32 runtime.
     if ((search & 0x800) &&
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
@@ -1209,7 +1206,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "webservices.dll") || equals(name, "xmllite.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "lz32.dll") || equals(name, "comctl32.dll") ||
-         equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "d3d11.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "msctf.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "rasapi32.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "newdev.dll") || equals(name, "sfc.dll") || without_functions(name) || equals(name, "propsys.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
+         equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "d3d11.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "msctf.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "rasapi32.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "newdev.dll") || equals(name, "sfc.dll") || equals(name, "propsys.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
          equals(name, "msimg32.dll") || equals(name, "comdlg32.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
@@ -1548,7 +1545,7 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
         base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&comctl32_module) || base == U(&past_module) ||
-        base == U(&ws2_32_module) || base == U(&wsock32_module) || base == U(&dwmapi_module) || application_module(base))
+        base == U(&ws2_32_module) || base == U(&wsock32_module) || base == U(&dwmapi_module) || dependency_path(base) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1558,6 +1555,7 @@ __declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThr
     ExitThread(status);
 }
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
+    if (dependency_path(base)) return dependency_export(base, name);
     if (base == U(&past_module)) {
         if (U(name) == 4 || (U(name) > 65535 && equals(name, "DllGetClassObject"))) return past_get;
         if (U(name) > 65535 && equals(name, "DllCanUnloadNow")) return past_unload;

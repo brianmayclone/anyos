@@ -34,6 +34,13 @@ pub(super) fn slots(dll_name: &str, exports: &[ExportDef]) -> Vec<usize> {
                 _ => 4096 + idx,
             } - 1;
         }
+    } else if dll_name.eq_ignore_ascii_case("cryptbase.dll") {
+        for (idx, export) in exports.iter().enumerate() {
+            slots[idx] = match export.name.as_str() {
+                "SystemFunction036" => 9,
+                _ => 4096 + idx,
+            } - 1;
+        }
     } else if dll_name.eq_ignore_ascii_case("shlwapi.dll") {
         for (idx, export) in exports.iter().enumerate() {
             slots[idx] = match export.name.as_str() {

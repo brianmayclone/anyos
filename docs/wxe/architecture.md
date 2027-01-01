@@ -171,6 +171,19 @@ files. Before two versions become one, compare them. A difference is either a
 mistake in one of them, which gets its own commit and test, or intended, which gets
 a comment. Never drop one version silently.
 
+## Optional system modules
+
+The generated System32 images for `cryptbase`, `cryptnet`, `devobj`,
+`drvstore`, `msasn1` and `wldp` have independent export tables. The PE32
+runtime uses distinct, pinned handles for dynamic lookups. Only
+`cryptbase!SystemFunction036` (ordinal 9) is available in this set. It uses
+the existing system random source. A missing function fails lookup even
+when another module exports the same name. Loading a module establishes
+neither a driver match nor certificate, policy or driver-store support.
+
+Build `tests/compat/build-pe-driver-dependencies.sh OUT32 OUT64` and run each
+output without arguments to check module identities and dynamic exports.
+
 ## Tests
 
 | Test | What it checks |

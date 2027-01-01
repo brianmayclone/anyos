@@ -62,7 +62,10 @@ enum ExportKind {
 
 pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) -> Vec<u8> {
     let mut exports = collect_exports(dll_name, manifests);
-    if exports.is_empty() {
+    // Optional driver dependencies must not advertise even a synthetic
+    // presence function when none of their exports are implemented.
+    let optional = matches!(dll_name, "cryptbase.dll" | "cryptnet.dll" | "devobj.dll" | "drvstore.dll" | "msasn1.dll" | "wldp.dll");
+    if exports.is_empty() && !optional {
         exports.push(ExportDef {
             name: String::from("WxeDllPresent"),
             kind: ExportKind::Code(return_u32(1)),

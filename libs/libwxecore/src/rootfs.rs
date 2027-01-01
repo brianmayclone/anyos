@@ -179,6 +179,12 @@ xinput1_2.dll
 xinput1_3.dll
 xinput1_4.dll
 xinput9_1_0.dll
+cryptbase.dll
+cryptnet.dll
+devobj.dll
+drvstore.dll
+msasn1.dll
+wldp.dll
 ";
 
 /// What each generated DLL exports, from `routes/dll`. Put together by `routes.rs`.
@@ -424,6 +430,12 @@ const BASE_DLLS: &[&str] = &[
     "xinput1_3.dll",
     "xinput1_4.dll",
     "xinput9_1_0.dll",
+    "cryptbase.dll",
+    "cryptnet.dll",
+    "devobj.dll",
+    "drvstore.dll",
+    "msasn1.dll",
+    "wldp.dll",
 ];
 
 /// Native path of services.exe if it has an automatic service to start.
