@@ -397,6 +397,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkgd"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libhttps",
+ "libhttpwire",
+ "libinstall",
+ "libsvc",
+]
+
+[[package]]
 name = "arp"
 version = "0.1.0"
 dependencies = [
@@ -4311,6 +4322,7 @@ dependencies = [
  "libhttps",
  "libhttpwire",
  "libimage_client",
+ "libinstall",
  "liblxecore",
  "libmsstore",
  "libmxecore",

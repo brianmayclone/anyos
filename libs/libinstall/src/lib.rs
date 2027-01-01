@@ -6,6 +6,7 @@
 extern crate alloc;
 
 pub mod catalog;
+pub mod repository;
 mod package;
 mod transaction;
 mod util;

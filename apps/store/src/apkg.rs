@@ -8,7 +8,6 @@ use anyos_std::json::Value;
 
 // ─── Paths (mirror bin/apkg/src/config.rs) ─────────────────────────
 
-const INDEX_PATH: &str = "/System/etc/apkg/index.json";
 const INSTALLED_PATH: &str = "/System/etc/apkg/installed.json";
 const MIRRORS_PATH: &str = "/System/etc/apkg/mirrors.conf";
 const CACHE_DIR: &str = "/System/etc/apkg/cache";
@@ -122,7 +121,7 @@ pub enum PkgStatus {
 
 /// Load available packages from the cached repository index.
 pub fn load_index() -> Vec<PackageInfo> {
-    let content = match fs::read_to_string(INDEX_PATH) {
+    let content = match libinstall::repository::read() {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };

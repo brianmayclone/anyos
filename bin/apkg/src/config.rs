@@ -8,8 +8,6 @@ use anyos_std::{fs, println};
 pub const APKG_DIR: &str = "/System/etc/apkg";
 /// Mirror list file.
 pub const MIRRORS_PATH: &str = "/System/etc/apkg/mirrors.conf";
-/// Cached remote index.
-pub const INDEX_PATH: &str = "/System/etc/apkg/index.json";
 /// Installed package database.
 pub const INSTALLED_PATH: &str = "/System/etc/apkg/installed.json";
 /// Download cache directory.
@@ -105,11 +103,6 @@ pub fn package_url(mirror_url: &str, arch: &str, filename: &str) -> String {
     alloc::format!("{}/packages/{}/{}", base, arch, filename)
 }
 
-/// Build the full URL for the index.json on a given mirror.
-pub fn index_url(mirror_url: &str) -> String {
-    let base = mirror_url.trim_end_matches('/');
-    alloc::format!("{}/index.json", base)
-}
 
 /// Get the current architecture string.
 pub fn arch() -> &'static str {

@@ -20,6 +20,7 @@ const THREAD_ENTRY_SIZE: usize = 80;
 const WATCH_POLL_MS: u32 = 100;
 
 const SERVICE_NAMES: &[&str] = &[
+    "apkgd",
     "certd",
     "crond",
     "dnsd",
@@ -39,6 +40,8 @@ const SERVICE_NAMES: &[&str] = &[
 ];
 
 const SVC_DIRS: &[&str] = &[
+    "apkgd",
+    "apkgd/config",
     "certd",
     "certd/config",
     "crond",
@@ -76,6 +79,13 @@ const SVC_DIRS: &[&str] = &[
 /// Services that other computers can reach stay off until someone turns them
 /// on, see `tests/network_services.py`.
 const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
+    default_string("apkgd/config/exec", "/System/bin/apkgd"),
+    default_string("apkgd/config/args", ""),
+    default_bool("apkgd/config/enabled", true),
+    default_string("apkgd/config/depends", ""),
+    default_string("apkgd/config/wants", "networkd,dnsd,logd"),
+    default_string("apkgd/config/after", "logd"),
+    default_int("apkgd/config/startup_timeout_ms", 5000),
     default_string("crond/config/exec", "/System/bin/crond"),
     default_string("crond/config/args", ""),
     default_bool("crond/config/enabled", true),
@@ -193,7 +203,7 @@ const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
 const SVC_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     SVC_NAMESPACE,
     RegistryScope::System,
-    4,
+    5,
     SVC_DIRS,
     SVC_DEFAULTS,
     &[],
