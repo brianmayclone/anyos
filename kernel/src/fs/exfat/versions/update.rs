@@ -29,7 +29,8 @@ fn same_file(a: &Place, b: &Place) -> bool {
         return x.link() == y.link();
     }
     x.first_cluster == y.first_cluster
-        && (x.first_cluster >= 2 || x.data_length == 0 && y.data_length == 0 && a.set()[4..25] == b.set()[4..25])
+        && (x.first_cluster >= 2 || x.data_length == 0 && y.data_length == 0 && a.set()[4..25] == b.set()[4..25]
+            && mark_of(a.set()) == mark_of(b.set()))
 }
 
 impl ExFatFs {

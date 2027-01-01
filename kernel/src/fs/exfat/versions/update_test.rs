@@ -191,3 +191,23 @@ fn empty_and_linked_files_can_be_repeated_as_well() {
     }
     assert!(count > 200 && both > 20, "{count} {both}");
 }
+
+/// Everything visible is equal, but each has its own versions.
+#[test]
+fn empty_files_with_different_histories_are_two_files() {
+    let (id, mut fs) = new_volume(1000, 43);
+    let root = fs.root_cluster;
+    for (name, history) in [("a", 1), ("b", 2)] {
+        fs.create_file(root, name).unwrap();
+        fs.edit_entry(root, name, |set| {
+            set_mark(set, (HISTORY | history, 1));
+            Ok(())
+        }).unwrap();
+    }
+    fs.keep_file(root, "a", GROUP, 0).unwrap();
+    assert!(matches!(fs.keep_file(root, "b", GROUP, 0), Err(FsError::AlreadyExists)));
+    assert_eq!(history(&fs, root, "b"), HISTORY | 2);
+    let (folder, _) = fs.update_folder(GROUP).unwrap().unwrap();
+    assert_eq!(history(&fs, folder, "00000000"), HISTORY | 1);
+    host_disk::detach(id);
+}
