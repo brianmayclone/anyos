@@ -103,8 +103,11 @@ fn rock(u: f32, v: f32) -> Point {
     let grain = noise(u, v, 90, 90, 105);
     let fleck = smooth(0.72, 0.95, noise(u, v, 60, 60, 106));
     let line = crack(u, v, 3, 107, 0.035) * smooth(0.0, 0.5, noise(u, v, 5, 5, 111));
-    let light = broad * 34.0 + layers * 9.0 + grain * 6.0 + fleck * 20.0 - line * 34.0;
-    (tint([143.0, 142.0, 145.0], light), broad * 5.0 + layers * 1.6 + grain * 0.35 - line * 2.0)
+    // A vein follows the bedding and stands proud of the softer rock.
+    let seam = noise(u, v + broad * 0.045, 3, 8, 113);
+    let quartz = (1.0 - smooth(0.01, 0.10, seam.abs())) * smooth(-0.2, 0.5, layers);
+    let light = broad * 34.0 + layers * 11.0 + grain * 7.0 + fleck * 20.0 - line * 42.0 + quartz * 44.0;
+    (tint([143.0, 142.0, 145.0], light), broad * 5.0 + layers * 1.6 + grain * 0.42 - line * 2.8 + quartz * 1.4)
 }
 
 fn soil(u: f32, v: f32) -> Point {
@@ -113,8 +116,11 @@ fn soil(u: f32, v: f32) -> Point {
     let (gap, number) = stones(u, v, 9, 9, 126);
     // Only a few of the places have a pebble.
     let pebble = if number % 7 == 0 { smooth(0.35, 0.6, gap) } else { 0.0 };
-    let ground = tint([136.0, 97.0, 65.0], broad * 34.0 + crumbs * 20.0);
-    (blend(ground, tint([158.0, 136.0, 114.0], crumbs * 9.0), pebble), broad * 2.5 + crumbs * 1.5 + pebble * 4.0)
+    // Irregular clods break up the surface. The cracks stop at pebbles.
+    let clod = noise(u, v, 17, 15, 127);
+    let split = (1.0 - smooth(0.01, 0.19, clod.abs())) * smooth(-0.5, 0.35, broad) * (1.0 - pebble);
+    let ground = tint([136.0, 97.0, 65.0], broad * 34.0 + crumbs * 20.0 - split * 32.0);
+    (blend(ground, tint([158.0, 136.0, 114.0], crumbs * 9.0), pebble), broad * 2.5 + crumbs * 1.7 + pebble * 4.0 - split * 1.8)
 }
 
 /// Fibres of wood along `u`, with a knot here and there.
@@ -124,6 +130,7 @@ fn fibres(u: f32, v: f32, seed: u32) -> f32 {
 }
 
 fn planks(u: f32, v: f32) -> Point {
+    let v = turn(v);
     let board = floor(v * 4.0).clamp(0, 3);
     let across = v * 4.0 - board as f32;
     let seam = [0.0, 0.4375, 0.1875, 0.6875][board as usize];
@@ -138,13 +145,21 @@ fn planks(u: f32, v: f32) -> Point {
     let halo = (1.0 - smooth(1.0, 5.0, ring)) * 0.5;
     let nail = if (end - 0.045).abs() < 0.008 && ((across - 0.22).abs() < 0.035 || (across - 0.78).abs() < 0.035) { 1.0 } else { 0.0 };
     let own = (chance(board, 3, 141) - 0.5) * 26.0;
-    let light = own + grain * 24.0 - gap * 92.0 - knot * 52.0 - halo * 20.0 - nail * 70.0;
-    (tint([194.0, 139.0, 76.0], light), grain * 1.1 - gap * 6.0 - knot * 0.8)
+    // A rounded shoulder either side of the joint, and growth rings
+    // around the knot. Fade the fibres into the bottom of the joint.
+    let bevel = 1.0 - smooth(0.003, 0.024, edge.min(end));
+    let rings = sin_cos(ring * 9.0 + grain * 1.3).0 * halo;
+    let light = own + grain * 24.0 - gap * 92.0 - knot * 52.0 - halo * 20.0 - nail * 70.0 + rings * 29.0;
+    (tint([194.0, 139.0, 76.0], light), (grain * 1.15 + rings) * (1.0 - gap) - gap * 3.2 - bevel * 3.0 - knot * 0.8 - nail)
 }
 
 fn bricks(u: f32, v: f32) -> Point {
+    // A hand-laid course meanders a little. Offset each vertical joint
+    // separately, keeping both sides of that joint on the same curve.
+    let v = turn(v + noise(u, v, 3, 5, 171) * 0.008);
     let row = floor(v * 8.0);
-    let x = u * 4.0 + (row % 2) as f32 * 0.5;
+    let along = u + noise(u, v, 4, 8, 172) * 0.028;
+    let x = along * 4.0 + (row % 2) as f32 * 0.5;
     let column = floor(x).rem_euclid(4);
     // Edges are chipped a little.
     let rough = noise(u, v, 40, 40, 160) * 0.006 + noise(u, v, 90, 90, 161) * 0.003;
@@ -156,7 +171,10 @@ fn bricks(u: f32, v: f32) -> Point {
     let burnt = if chance(column, row, 168) > 0.86 { 34.0 } else { 0.0 };
     let clay = tint(blend([168.0, 72.0, 50.0], [190.0, 96.0, 68.0], own), grain - burnt);
     let mortar = tint([186.0, 172.0, 152.0], noise(u, v, 70, 70, 169) * 14.0);
-    (blend(mortar, clay, body), body * 4.0 + grain * 0.04)
+    let shoulder = smooth(0.004, 0.024, edge);
+    let pits = smooth(0.45, 0.87, noise(u, v, 56, 64, 170)) * body;
+    let face = blend(mortar, tint(clay, -pits * 38.0), body);
+    (face, shoulder * 4.8 + body * (grain * 0.045 + own * 0.7) - pits * 1.5)
 }
 
 fn cobbles(u: f32, v: f32) -> Point {
@@ -200,10 +218,12 @@ fn gravel(u: f32, v: f32) -> Point {
             _ => warm,
         };
         // No light gets down between them.
-        let deep = 0.55 + 0.45 * smooth(0.0, 0.26, top);
+        // A sliver along a split face has a small raised lip.
+        let lip = smooth(0.04, 0.13, top) * (1.0 - smooth(0.13, 0.22, top));
+        let deep = 0.55 + 0.45 * smooth(0.0, 0.26, top) + lip * 0.11;
         let shade = 1.0 - 0.45 * smooth(rim - 0.12, rim, gap) * (1.0 - body);
         color = blend(color.map(|c| c * shade), tint(stone, grain * 16.0).map(|c| c * deep), body);
-        height = height * (1.0 - body * 0.85) + (top * 0.8 + 0.16) * 256.0 / many as f32 * body;
+        height = height * (1.0 - body * 0.85) + (top * 0.83 + lip * 0.037 + 0.16) * 256.0 / many as f32 * body;
     }
     (color, height)
 }
@@ -236,8 +256,10 @@ fn bark(u: f32, v: f32) -> Point {
     let deep = 1.0 - smooth(0.0, 0.34, plate.abs());
     let across = (1.0 - smooth(0.0, 0.10, noise(bend, v, 9, 18, 244).abs())) * 0.4;
     let fine = noise(bend, v, 60, 14, 245) * 0.6 + noise(bend, v, 110, 40, 246) * 0.4;
-    let light = plate * 14.0 + fine * 17.0 - deep * 46.0 - across * 26.0;
-    (tint([137.0, 95.0, 61.0], light), 5.0 - deep * 8.0 - across * 3.0 + fine * 1.2)
+    let ridge = smooth(0.18, 0.36, plate.abs()) * (1.0 - smooth(0.36, 0.62, plate.abs()));
+    let lifting = ridge * smooth(-0.4, 0.55, noise(bend, v, 19, 6, 248));
+    let light = plate * 14.0 + fine * 17.0 - deep * 46.0 - across * 26.0 + lifting * 23.0;
+    (tint([137.0, 95.0, 61.0], light), 5.0 - deep * 8.0 - across * 3.0 + fine * 1.2 + lifting * 1.8)
 }
 
 fn end_grain(u: f32, v: f32) -> Point {
@@ -271,12 +293,27 @@ fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
         block::CRYSTAL => caverns::crystal(u, v),
         block::PAINTING..=PAINTINGS => caverns::painting(id, u, v),
         block::DIRT => soil(u, v),
+        METAL => {
+            // Rolled sheets. The mill marks follow the long scratches,
+            // while the seams and the seats of the rivets are recessed.
+            let (x, y) = (turn(u * 2.0), turn(v * 2.0));
+            let (x, y) = (x.min(1.0 - x), y.min(1.0 - y));
+            let seam = 1.0 - smooth(0.005, 0.033, x.min(y));
+            let (dx, dy) = (x - 0.083, y - 0.083);
+            let d = sqrt(dx * dx + dy * dy);
+            let rivet = 1.0 - smooth(0.009, 0.035, d);
+            let seat = 1.0 - smooth(0.033, 0.05, d);
+            let brush = noise(u, v, 5, 109, 462);
+            let scratch = smooth(0.65, 0.88, noise(u, v, 9, 87, 463));
+            let light = cloud(u, v, 3, 3, 465) * 14.0 + brush * 8.0 - seam * 48.0 + rivet * 46.0 - seat * 41.0 - scratch * 38.0;
+            (tint([178.0, 188.0, 196.0], light), brush * 0.16 - seam * 2.2 + rivet * 2.9 - seat - scratch * 0.7)
+        }
         block::SAND => {
             let broad = cloud(u, v, 3, 3, 280);
             let (wave, _) = sin_cos((v * 7.0 + noise(u, v, 3, 3, 284) * 0.5) * 6.283_185);
             let grain = noise(u, v, 110, 110, 285) * 0.6 + noise(u, v, 60, 60, 286) * 0.4;
             let dark = smooth(0.75, 0.95, noise(u, v, 100, 100, 287));
-            (tint([188.0, 153.0, 98.0], broad * 14.0 + wave * 4.0 + grain * 11.0 - dark * 26.0), broad * 2.0 + wave * 1.2 + grain * 0.45)
+            (tint([188.0, 153.0, 98.0], broad * 14.0 + wave * 4.0 + grain * 11.0 - dark * 26.0), broad * 2.0 + wave * 1.5 + wave * wave * 0.65 + grain * 0.62 - dark * 0.6)
         }
         block::CONCRETE_WET => {
             // Dark, with the traces of the shovel and water on top.
@@ -368,7 +405,9 @@ fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
         block::SNOW => {
             let soft = cloud(u, v, 3, 3, 320);
             let spark = smooth(0.8, 0.97, noise(u, v, 100, 100, 324));
-            (tint([186.0, 196.0, 210.0], soft * 12.0 + spark * 10.0), soft * 4.0 + spark)
+            let drift = noise(u + soft * 0.05, v, 16, 3, 325);
+            let crest = smooth(0.08, 0.76, drift);
+            (tint([186.0, 196.0, 210.0], soft * 12.0 + spark * 16.0 + crest * 8.0), soft * 4.0 + spark + crest * 1.8)
         }
         block::CLAY => {
             let soft = cloud(u, v, 3, 9, 340);
@@ -453,7 +492,7 @@ fn structure(id: block::Id, u: f32, v: f32) -> (f32, f32) {
             (strand * 17.0, strand * 1.2)
         }
         id if id == WOOL || block::dyed(id).is_some() => (noise(u, v, 40, 40, 450) * 10.0 + grain * 6.0, noise(u, v, 40, 40, 450)),
-        SKIN | METAL | HUSK | DARK => (grain * 2.5, 0.0),
+        SKIN | HUSK | DARK => (grain * 2.5, 0.0),
         block::SANDSTONE | block::CACTUS => (grain * 9.0 + noise(u, v, 50, 50, 460) * 5.0, grain * 0.5),
         _ => (0.0, 0.0),
     }
@@ -546,6 +585,15 @@ fn plants(id: block::Id, size: usize) -> Vec<Point> {
             rise: [layer * 5.0, layer * 5.0 + 2.5],
             wraps: true,
         };
+        if id == block::GRASS {
+            // Little tufts lean together. Older blades are paler and lie lower.
+            let [u, v] = leaf.at;
+            let lean = noise(u, v, 7, 7, 551);
+            leaf.way = sin_cos(lean * 3.2 + (r(6) - 0.5) * 2.8);
+            let dry = smooth(0.22, 0.74, noise(u, v, 5, 6, 552)) * (1.0 - layer);
+            leaf.color = blend(leaf.color, [183.0, 166.0, 82.0], dry);
+            leaf.rise[1] += 1.2 * lean - dry;
+        }
         if id == GRASS_BANK {
             // Hanging over the edge, longer in some places than in others.
             let u = leaf.at[0];
@@ -665,4 +713,25 @@ pub fn framed(id: block::Id, size: usize, soft: u8) -> [Vec<u8>; 2] {
         out[1].extend([(128.0 + dx * k) as u8, (128.0 + dy * k) as u8, (128.0 + k) as u8, soft]);
     }
     out
+}
+
+#[test]
+fn the_rolled_sheets_have_recessed_seams_and_raised_rivets() {
+    // At this distance the fine picture must carry the relief on its own.
+    let h = |u,v| painted(METAL, u, v).unwrap().1;
+    assert!(h(0.0415, 0.0415) > h(0.058, 0.0415) + 1.0);
+    assert!(h(0.25, 0.25) > h(0.25, 0.0) + 1.0);
+}
+
+#[test]
+fn relief_repeats_across_tiles() {
+    for id in [METAL, block::STONE, block::DIRT, block::SAND, block::GRAVEL, block::WOOD_LOG,
+               block::WOOD_PLANKS, block::BRICK, block::SNOW, block::MOSS, block::LIMESTONE] {
+        for i in 0..64 {
+            let at = (i as f32 + 0.5) / 64.0;
+            let h = |u,v| painted(id, u, v).unwrap().1;
+            assert!((h(0.0, at) - h(1.0, at)).abs() < 0.001, "x {id} {at}");
+            assert!((h(at, 0.0) - h(at, 1.0)).abs() < 0.001, "y {id} {at}");
+        }
+    }
 }

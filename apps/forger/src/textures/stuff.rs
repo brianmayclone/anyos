@@ -14,7 +14,15 @@ pub const DEEP: f32 = 16.0;
 /// Roughness of what lies high and of what lies low, and the part of metal.
 pub fn kind(id: block::Id) -> [f32; 3] {
     match id {
-        METAL | COPPER_LIVE => [0.34, 0.6, 1.0],
+        METAL => [0.29, 0.63, 1.0],
+        COPPER_LIVE => [0.34, 0.6, 1.0],
+        block::GRASS => [0.66, 0.93, 0.0],
+        block::DIRT | GRASS_BANK => [0.81, 0.98, 0.0],
+        block::SAND => [0.73, 0.91, 0.0],
+        block::GRAVEL => [0.58, 0.94, 0.0],
+        block::BRICK => [0.68, 0.95, 0.0],
+        block::WOOD_LOG => [0.74, 0.96, 0.0],
+        block::MOSS => [0.72, 0.94, 0.0],
         block::CAVE_ICE => [0.16, 0.3, 0.0],
         block::CRYSTAL | block::OBSIDIAN => [0.14, 0.3, 0.0],
         block::GLASS | block::RED_GLASS | block::GREEN_GLASS | block::AMBER_GLASS => [0.08, 0.1, 0.0],

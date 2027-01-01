@@ -1046,6 +1046,8 @@ The [AirSim Windows captures](wxe/directx.md#airsim-blocks-on-win64-1990) used b
 python3 tests/compat/airsim_frames.py frames.csv --expected-frames 1500 --warmup 500 --render-log verify.log
 ```
 
+**Forger materials (#2303)** · Host checks covered 128² and 512² colour, normal and surface maps for ten materials. The [visual tests](../tests/graphics/forger_visuals.rs) cover tile borders, normal lengths, compression and texture file round trips. These checks give no hardware frame rate or guest compatibility result.
+
 ## Updating this page
 
 [How we choose and test everyday apps](desktop-app-testing.md)
