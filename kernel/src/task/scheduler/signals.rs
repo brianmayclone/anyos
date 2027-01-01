@@ -376,6 +376,23 @@ impl super::Scheduler {
             return true;
         }
 
+        // A leader in raw SYS_exit never returns to user space. For Linux
+        // kill(2) (SI_USER with a sender), prefer an unblocked worker.
+        // Leave thread-directed signals, timers and native sends alone.
+        let leader = &sched.threads[idx];
+        let idx = if linux && leader.linux_leader_exit.is_some() && info.code == 0 && info.pid != 0 {
+            let workers = sched.threads.iter().enumerate().filter(|(_, t)| {
+                t.pd_shared && t.process_serial == leader.process_serial
+                    && t.page_directory == leader.page_directory && t.page_directory.is_some()
+                    && t.state != ThreadState::Terminated && !t.retirement_requested()
+                    && !t.fd_table_released
+            });
+            workers.min_by_key(|(_, t)| t.signals.blocked & signal_bit(sig) != 0)
+                .map_or(idx, |(i, _)| i)
+        } else {
+            idx
+        };
+
         // A sender outside the receiver's PID namespace has no visible PID.
         // Translate before it can exit or be reaped.
         if let Some(ns) = sched.threads[idx].linux_identity.pids.as_ref().filter(|_| info.code != SI_TIMER) {

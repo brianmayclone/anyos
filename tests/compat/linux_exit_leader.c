@@ -71,6 +71,18 @@ static int run(int call) {
         CHECK(!waitid(P_ALL, 0, &info, peek | WNOHANG) && info.si_pid == 0);
         CHECK(wait4(pid, &status, WNOHANG, NULL) == 0);
     }
+    if (call == -1) {
+        // A signal for the departed TID must not kill its surviving worker.
+        CHECK(!syscall(SYS_tgkill, pid, pid, SIGTERM) || errno == ESRCH);
+        usleep(30000);
+        CHECK(wait4(pid, &status, WNOHANG, NULL) == 0);
+        CHECK(!kill(pid, SIGTERM));
+        CHECK(wait4(pid, &status, 0, NULL) == pid);
+        CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+        close(ready[0]);
+        close(gate[1]);
+        return 0;
+    }
     CHECK(write(gate[1], "g", 1) == 1);
     CHECK(!waitid(P_PID, pid, &info, peek));
     CHECK(info.si_pid == pid && info.si_code == CLD_EXITED && info.si_status == 37);
@@ -85,6 +97,7 @@ static int run(int call) {
 int main(void) {
     CHECK(!run(SYS_exit_group));
     CHECK(!run(SYS_exit));
+    CHECK(!run(-1));
     puts("linux_exit_leader: PASS");
     return 0;
 }
