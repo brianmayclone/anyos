@@ -155,10 +155,26 @@ fn fine(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [i3
     while y - base < 16 && world.get_block(x, base - 1, z) == block::WOOD_LOG {
         base -= 1;
     }
+    let bole = super::bole::Bole::new([x, base, z], y, false);
+    // A wild nest hangs against the underside of a leaf cell. Sparse
+    // sprays no longer fill that cell. Give the nest a supporting limb
+    // even when a random fork misses it. Read actual cells after edits.
+    for (nx, nz) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+        for h in base + 1..y {
+            if block::item(world.get_block(nx, h, nz)) == block::NEST
+                && world.get_block(nx, h + 1, nz) == block::LEAVES
+            {
+                let top = (h + 1) as f32;
+                let start = bole.attachment(top - 0.1);
+                let end = [nx as f32 + 0.5, top - 0.04, nz as f32 + 0.5];
+                super::bole::bough(out, start, end, 0.22, 0.092, 0.043);
+            }
+        }
+    }
     super::crowns::Oak {
         world,
         at,
-        bole: super::bole::Bole::new([x, base, z], y, false),
+        bole,
         habit: habit(seed),
         hue: 0.78 + 0.27 * unit(seed, 12),
         tone: 0.60 + 0.06 * unit(seed, 16),
@@ -377,4 +393,38 @@ fn lakeside_oaks_flower_in_both_meshes() {
     assert!(distant > far && close > near && distant - far < close - near);
     world.bloom_at_the_lake(false);
     assert_eq!(sizes(&world), [near, far]);
+}
+
+#[test]
+fn the_nest_hangs_from_a_branch_only_while_its_perch_exists() {
+    let mut world = World::new(0);
+    let mut chunk = crate::world::Chunk::new();
+    chunk.set(8, 3, 8, block::GRASS);
+    for y in 4..10 {
+        chunk.set(8, y, 8, block::WOOD_LOG);
+    }
+    chunk.set(8, 10, 8, block::LEAVES);
+    chunk.set(9, 8, 8, block::LEAVES);
+    chunk.set(9, 7, 8, block::NEST + block::COMBS as block::Id);
+    chunk.survey();
+    world.chunks.insert((0, 0), chunk);
+    let mesh = |w: &World| {
+        let mut out = Vec::new();
+        fine(&mut out, &mut foliage::Sprays::default(), w, [8, 10, 8]);
+        out
+    };
+    assert_eq!(crown(&world, 8, 10, 8, true), Some(10));
+    let full = mesh(&world);
+    // The top ring of the paper nest is 0.19 blocks wide on either side.
+    assert!(full.chunks_exact(super::FLOATS_PER_VERTEX).any(|p| {
+        (7.84..=8.0).contains(&p[1]) && (p[0] - 9.5).abs() < 0.19 && (p[2] - 8.5).abs() < 0.19
+    }));
+    world.set_block(9, 7, 8, block::NEST);
+    assert_eq!(mesh(&world), full);
+    world.set_block(9, 7, 8, block::AIR);
+    assert!(mesh(&world).len() < full.len(), "no branch reaches the nest");
+    world.set_block(9, 8, 8, block::AIR);
+    let cut = mesh(&world);
+    world.set_block(9, 7, 8, block::NEST);
+    assert_eq!(mesh(&world), cut);
 }
