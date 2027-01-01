@@ -1,5 +1,8 @@
 //! One tone or noise that begins, sounds and dies away.
 
+use alloc::boxed::Box;
+
+use super::throat::Throat;
 use super::RATE;
 use crate::math::{floor, hash};
 
@@ -68,7 +71,7 @@ pub enum Wave {
     Glass,
     /// A drum: the pitch falls at once.
     Drum,
-    /// Somebody says a syllable. Nobody understands it.
+    /// Somebody talks or laughs, see `throat`.
     Talk,
 }
 
@@ -86,9 +89,7 @@ pub struct Voice {
     age: f32,
     phase: [f32; 3],
     low: [Low; 2],
-    /// What the mouth does to a syllable: two pitches that ring.
-    mouth: [f32; 2],
-    ring: [[f32; 2]; 2],
+    throat: Option<Box<Throat>>,
 }
 
 /// Seconds in which a held tone ends, and turns of a trembling hand a second.
@@ -102,7 +103,12 @@ fn held(long: f32, age: f32) -> f32 {
 
 impl Voice {
     pub fn new(wave: Wave, pitch: f32, loud: f32, long: f32, wait: f32) -> Voice {
-        Voice { wave, pitch, loud, long, wait, swell: 0.002, slide: 0.0, side: 0.0, age: 0.0, phase: [0.0; 3], low: [Low::default(); 2], mouth: [600.0, 1200.0], ring: [[0.0; 2]; 2] }
+        Voice { wave, pitch, loud, long, wait, swell: 0.002, slide: 0.0, side: 0.0, age: 0.0, phase: [0.0; 3], low: [Low::default(); 2], throat: None }
+    }
+    /// Everything somebody says in one go.
+    pub fn speech(throat: Throat, loud: f32, wait: f32) -> Voice {
+        let (long, side) = (throat.long(), throat.side());
+        Voice { throat: Some(Box::new(throat)), ..Voice::new(Wave::Talk, 0.0, loud, long, wait).side(side) }
     }
     pub fn swell(mut self, seconds: f32) -> Voice {
         self.swell = seconds;
@@ -118,17 +124,9 @@ impl Voice {
         self.side = side;
         self
     }
-    /// The same a little later, or not so loud.
-    pub fn after(mut self, seconds: f32) -> Voice {
-        self.wait += seconds;
-        self
-    }
+    /// The same, but not so loud.
     pub fn quiet(mut self, by: f32) -> Voice {
         self.loud *= by;
-        self
-    }
-    pub fn mouth(mut self, mouth: [f32; 2]) -> Voice {
-        self.mouth = mouth;
         self
     }
     pub fn over(&self) -> bool {
@@ -213,19 +211,7 @@ impl Voice {
                 let bend = 1.0 + 1.6 / (1.0 + self.age * 60.0);
                 sine(turn(&mut self.phase[0], pitch * bend)) * left * left * left
             }
-            Wave::Talk => {
-                let p = turn(&mut self.phase[0], pitch);
-                // A throat is softer than a saw and has a little air.
-                let v = self.low[0].pass(p * 2.0 - 1.0 + noise.next() * 0.12, 0.45);
-                let mut out = 0.0;
-                for ((ring, f), much) in self.ring.iter_mut().zip(self.mouth).zip([1.0, 0.55]) {
-                    let k = (f * core::f32::consts::TAU / RATE).min(0.9);
-                    ring[0] += k * ring[1];
-                    ring[1] += k * (v - ring[0] - 0.22 * ring[1]);
-                    out += ring[1] * much;
-                }
-                out * 0.5 * (left * 3.0).min(1.0)
-            }
+            Wave::Talk => self.throat.as_mut().map_or(0.0, |t| t.next(noise)) * (left * self.long * 30.0).min(1.0),
         } * up * self.loud;
         [v * (1.0 - self.side.max(0.0)), v * (1.0 + self.side.min(0.0))]
     }

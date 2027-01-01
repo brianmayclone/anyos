@@ -453,6 +453,8 @@ Gemessen am 2026-12-29:
   - Ein angeklicktes Gebäude ist von innen zu hören (`sound/spots.rs`, `sheets.rs`, `deeds.rs`), die Musik tritt solange
     zurück. Steht der Betrieb, bleibt nur der leise Raum. Neue Gebäude bekommen ihren Klang in `play/ears.rs`.
     Im Script wählt `choose Tavern` ein Gebäude, `record` nimmt es auf.
+  - Stimmen entstehen in einem nachgebildeten Kehlkopf und Mund (`sound/throat.rs`). `sound/people.rs` lässt feste Gäste
+    abwechselnd reden, murmeln, rufen, summen und lachen. Lachen steckt an, Nebentische sind dumpf zu hören.
 - Flug zwischen den Inseln (`play/voyage.rs`, `view/voyage.rs`): Die Kamera folgt knapp vier Sekunden einem Luftschiff durch
   eine Wolkenbank, zur Orbitalstation und zurück einer Rakete. Ein Klick, Leertaste, Eingabe oder Escape kürzt ab.
   Im Script zeigt ihn `fly Spring`.

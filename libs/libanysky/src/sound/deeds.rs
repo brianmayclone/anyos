@@ -1,70 +1,17 @@
-//! Small noises that spots are made of: words, glasses, hammers, birds.
+//! Small noises that spots are made of: glasses, hammers, birds.
 
 use alloc::vec::Vec;
 
+use super::people::say;
 use super::voice::{Dice, Voice, Wave::*};
 
 type Out<'a> = &'a mut Vec<Voice>;
-
-/// Pitches of the mouth for a, e, i, o, u and what lies between them.
-const MOUTHS: [[f32; 2]; 7] = [[730.0, 1150.0], [530.0, 1750.0], [320.0, 2200.0], [500.0, 900.0], [340.0, 780.0], [620.0, 1450.0], [440.0, 1350.0]];
 
 fn v(wave: super::voice::Wave, pitch: f32, loud: f32, long: f32, wait: f32) -> Voice {
     Voice::new(wave, pitch, loud, long, wait)
 }
 fn side(d: &mut Dice) -> f32 {
     d.between(-0.8, 0.8)
-}
-
-/// Somebody says a few words from anywhere in the room.
-pub fn say(d: &mut Dice, out: Out, pitch: f32, loud: f32) {
-    let (place, pace) = (side(d), d.between(0.13, 0.19));
-    let n = 3 + d.of(7);
-    let mut at = 0.0;
-    for i in 0..n {
-        // The voice falls towards the end of what it says.
-        let f = pitch * (1.10 - 0.22 * i as f32 / n as f32) * d.between(0.94, 1.08);
-        let long = pace * d.between(0.8, 1.5);
-        if d.next() < 0.45 {
-            out.push(v(Hiss, d.between(1800.0, 3400.0), loud * 0.25, 0.05, at).side(place));
-        }
-        let mouth = MOUTHS[d.of(MOUTHS.len())];
-        out.push(v(Talk, f, loud * d.between(0.7, 1.1), long, at + 0.02).swell(0.03).slide(-0.3).mouth(mouth).side(place));
-        at += long * 0.92 + if d.next() < 0.18 { 0.14 } else { 0.0 };
-    }
-}
-pub fn chat(d: &mut Dice, _: u32, out: Out) {
-    let pitch = if d.next() < 0.5 { d.between(95.0, 135.0) } else { d.between(170.0, 230.0) };
-    let loud = d.between(0.05, 0.13);
-    say(d, out, pitch, loud);
-}
-pub fn murmur(d: &mut Dice, _: u32, out: Out) {
-    let pitch = d.between(90.0, 190.0);
-    say(d, out, pitch, 0.045);
-}
-pub fn laugh(d: &mut Dice, _: u32, out: Out) {
-    let (pitch, place) = (d.between(130.0, 270.0), side(d));
-    for i in 0..4 + d.of(4) {
-        let at = i as f32 * 0.155;
-        out.push(v(Hiss, 1500.0, 0.03, 0.06, at).side(place));
-        out.push(v(Talk, pitch * (1.3 - 0.07 * i as f32), 0.13 - 0.012 * i as f32, 0.12, at + 0.03).swell(0.02).slide(-0.8).mouth(MOUTHS[0]).side(place));
-    }
-}
-/// A call across the yard.
-pub fn call(d: &mut Dice, _: u32, out: Out) {
-    let (pitch, place) = (d.between(150.0, 210.0), side(d));
-    out.push(v(Talk, pitch, 0.10, 0.22, 0.0).swell(0.04).mouth(MOUTHS[3]).side(place));
-    out.push(v(Talk, pitch * 1.3, 0.11, 0.55, 0.22).swell(0.05).slide(-0.35).mouth(MOUTHS[0]).side(place));
-}
-/// Someone at a loudspeaker, thin and between two crackles.
-pub fn speaker(d: &mut Dice, _: u32, out: Out) {
-    out.push(v(Bell, 660.0, 0.07, 0.8, 0.0));
-    out.push(v(Bell, 528.0, 0.07, 1.0, 0.35));
-    let begin = out.len();
-    say(d, out, 145.0, 0.09);
-    for x in &mut out[begin..] {
-        *x = x.clone().after(1.0).side(0.1);
-    }
 }
 
 pub fn glasses(d: &mut Dice, _: u32, out: Out) {
@@ -105,7 +52,7 @@ const DANCES: [[i8; 48]; 3] = [
     ],
 ];
 const CHORDS: [[i8; 8]; 3] = [[0, 3, 0, 4, 0, 3, 4, 0], [0, 4, 0, 4, 0, 3, 4, 0], [0, 3, 0, 4, 0, 3, 4, 0]];
-fn major(step: i32) -> f32 {
+pub fn major(step: i32) -> f32 {
     // Half tones above the key as factors.
     const F: [f32; 7] = [1.0, 1.122_46, 1.259_92, 1.334_84, 1.498_31, 1.681_79, 1.887_75];
     let up = step.div_euclid(7);
@@ -157,16 +104,6 @@ pub fn piano(d: &mut Dice, n: u32, out: Out) {
 pub fn reel(d: &mut Dice, _: u32, out: Out) {
     out.push(v(Hiss, 2100.0, 0.035 * d.between(0.8, 1.2), 0.03, 0.0).side(-0.6));
 }
-pub fn gasp(d: &mut Dice, n: u32, out: Out) {
-    if d.next() < 0.5 {
-        return laugh(d, n, out);
-    }
-    for _ in 0..5 {
-        let (f, at, place) = (d.between(140.0, 260.0), d.between(0.0, 0.12), side(d));
-        out.push(v(Talk, f, 0.05, 0.7, at).swell(0.15).slide(0.25).mouth(MOUTHS[3]).side(place));
-    }
-}
-
 /// Struck metal with a body: hammer, anvil, bar.
 pub fn strike(d: &mut Dice, out: Out, pitch: f32, loud: f32, at: f32) {
     let f = pitch * d.between(0.97, 1.03);
@@ -298,17 +235,6 @@ pub fn splash(d: &mut Dice, _: u32, out: Out) {
     }
 }
 
-/// Somebody hums in the hot water.
-pub fn hum(d: &mut Dice, _: u32, out: Out) {
-    let mut step = d.of(4) as i32;
-    let mut at = 0.0;
-    for _ in 0..6 + d.of(5) {
-        let long = [0.3, 0.3, 0.6][d.of(3)];
-        out.push(v(Talk, 147.0 * major(step), 0.075, long, at).swell(0.06).mouth([300.0, 700.0]).side(-0.3));
-        at += long;
-        step = (step + [-2, -1, 1, 1, 2][d.of(5)]).clamp(-1, 6);
-    }
-}
 pub fn chop(d: &mut Dice, _: u32, out: Out) {
     for i in 0..6 + d.of(8) {
         out.push(v(Wood, d.between(480.0, 560.0), 0.085, 0.05, i as f32 * 0.115).side(-0.4));
