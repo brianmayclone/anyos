@@ -1009,6 +1009,18 @@ showed 00:00:05. In Lexica, **New Game** opened a 4 × 4 board. The
 countdown advanced from 2:54 to 2:52 and the word count stayed at 0/276.
 The test did not submit a word or verify scoring.
 
+A separate fresh overlay of the same image used the same offline procedure.
+Each window reached 420 × 629 and closed with status 0. For Ching Machine,
+the window displayed an application error. The package contains
+`assets/www/index.html`, but the test did not establish how the app maps
+its local URL to this file.
+
+| File | Package | Version | APK SHA-256 prefix | First screen |
+|---|---|---|---|---|
+| app0.apk | felixwiemuth.lincal | 1.3.1 | 8193977ebc4c | Welcome dialog |
+| app1.apk | io.github.dlbeswick.kreuungching | 1.19 | f92585044655 | WebView error for `https://localhost/index.html` |
+| app2.apk | com.orgzlyrevived | 1.26.0 | 784dbc823a0a | What's New dialog |
+
 ## Android archive decoding (#3159)
 
 Run the host checks with Rust and the `xz` command on PATH. The optional

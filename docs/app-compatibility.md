@@ -815,7 +815,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Blokish 3.6](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Car Coop 1.0.5](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
 | [Change Detection 3.3](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
-| [Ching Machine 1.19](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Ching Machine 1.19](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ✗ | Installed a local F-Droid APK on offline root guest `5647ae911dbe`. The app reported a WebView error for `https://localhost/index.html` at startup ([#2483](https://github.com/brianmayclone/anyos/issues/2483)). |
 | [DbCleaner for Whatsapp 2.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Duress 1.0.11](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Freifunk-Karte 1.5.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
@@ -826,10 +826,10 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [LaunchTime Homescreen 0.8.6](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Lexica 3.13.1](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed from a local F-Droid APK on an offline root desktop. New Game opened a 4 × 4 board and the timer counted down. Word submission and scoring remain untested. |
 | [Libre Librivox listener 3.3.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
-| [LinCal 1.3.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [LinCal 1.3.1](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed a local F-Droid APK on offline root guest `5647ae911dbe`. The welcome dialog opened. Calendar editing remains untested. |
 | [MinLauncher 0.1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
 | [OpenKuma 0.5.3](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
-| [Orgzly Revived 1.26.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Orgzly Revived 1.26.0](../tests/axe/README.md#local-apks-on-an-offline-desktop) | Android · AXE | ✓ | ? | Installed a local F-Droid APK on offline root guest `5647ae911dbe`. The release notes opened. Note editing remains untested. |
 | [Paperless Native 1.4.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [PaperTerm 0.1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [Persian for AnySoftKeyboard 5.1.6158](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
