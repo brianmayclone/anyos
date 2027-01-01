@@ -103,6 +103,7 @@ pub(crate) mod sharing;
 mod small_heap;
 #[cfg(target_arch = "x86_64")]
 mod display_driver;
+pub(crate) mod doomed;
 #[cfg(target_arch = "x86_64")]
 mod graphics_worker;
 mod process_identity;
@@ -510,15 +511,9 @@ impl Remains {
         // Some names go with the handles.
         let names = self.process.as_ref().map_or(Vec::new(), |process| sharing::names_to_delete(&process.open_files));
         drop(self.process);
-        delete_names(names);
+        doomed::delete(names);
         #[cfg(target_arch = "x86_64")]
         debugger::owner_ended(self.pd);
-    }
-}
-
-fn delete_names(names: Vec<String>) {
-    for name in names {
-        let _ = crate::fs::vfs::shm::unlink(&name);
     }
 }
 
@@ -534,7 +529,7 @@ pub(crate) fn close_files(pd: u64) {
     };
     let names = sharing::names_to_delete(&files);
     drop((files, views, sections));
-    delete_names(names);
+    doomed::delete(names);
     debugger::owner_ended(pd);
 }
 
@@ -2718,8 +2713,10 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
                     trace::answered("attributes of the new", &name, error);
                 }
             }
-            if temporary {
-                sharing::delete_on_close(handle);
+            if temporary && !sharing::delete_on_close(handle) {
+                trace::answered("open", &name, 5);
+                write_user_u32(last_error_address(), 5); // ERROR_ACCESS_DENIED
+                return INVALID_HANDLE_VALUE;
             }
             if matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS) {
                 write_user_u32(last_error_address(), if info == FILE_CREATED { 0 } else { 183 });
@@ -2792,7 +2789,11 @@ fn nt_create_file(
     let status = nt_open_path(&path, desired_access, creation, share as u32, options, file_handle_ptr, io_status);
     if temporary && status == STATUS_SUCCESS {
         if let Some(handle) = read_user_u64(file_handle_ptr) {
-            sharing::delete_on_close(handle);
+            if !sharing::delete_on_close(handle) {
+                write_user_u64(file_handle_ptr, 0);
+                write_io_status(io_status, STATUS_ACCESS_DENIED, 0);
+                return STATUS_ACCESS_DENIED;
+            }
         }
     }
     status

@@ -105,7 +105,8 @@ pub(super) struct Open {
     // The rights of the handle as NtQueryObject reports them.
     granted: u32,
     write_attributes: bool,
-    delete_pending: bool,
+    /// Who wants the name to go with the last handle
+    delete_pending: Option<doomed::Who>,
     share: u32,
     fd: Option<u32>,
     aliases: Vec<u32>,
@@ -120,6 +121,10 @@ pub(super) struct Open {
 static REDUCED: AtomicUsize = AtomicUsize::new(0);
 
 impl Open {
+    fn doomed(&self) -> Option<doomed::Name> {
+        self.delete_pending.map(|who| doomed::Name { path: self.path.clone(), who })
+    }
+
     /// The handles of the program to this open file.
     pub(super) fn descriptors(&self) -> impl Iterator<Item = u32> + '_ {
         self.fd.into_iter().chain(self.aliases.iter().copied())
@@ -247,7 +252,7 @@ impl Reservation {
             granted: granted(desired as u32),
             // FILE_WRITE_ATTRIBUTES is independent of permission to write data.
             write_attributes: desired & (GENERIC_WRITE | 0x1000_0000 | 0x100) != 0,
-            delete_pending: false,
+            delete_pending: None,
             share,
             fd: None,
             aliases: Vec::new(),
@@ -350,10 +355,10 @@ impl Reservation {
     }
 
     /// The name to remove together with the last handle.
-    fn doomed(&self) -> Option<String> {
+    fn doomed(&self) -> Option<doomed::Name> {
         let table = WXE_PROCESSES.lock();
         let file = table.iter().find(|p| p.pd == self.pd)?.open_files.get(self.slot)?.as_ref()?;
-        file.delete_pending.then(|| file.path.clone())
+        file.doomed()
     }
 }
 
@@ -501,7 +506,7 @@ pub(super) fn send_file(
             access: src.access,
             granted: rights,
             write_attributes: src.write_attributes && (full || rights & 0x100 != 0),
-            delete_pending: false,
+            delete_pending: None,
             share: src.share,
             fd: None,
             aliases: Vec::new(),
@@ -556,9 +561,8 @@ pub(super) fn close(fd: u32) -> u32 {
     let doomed = reservation.as_ref().and_then(Reservation::doomed);
     super::files::end_listing(fd);
     let result = crate::syscall::handlers::sys_close_deferred(fd);
-    if let Some(path) = doomed {
-        // CloseHandle has no way to report a failed deletion.
-        let _ = crate::fs::vfs::shm::unlink(&path);
+    if let Some(name) = doomed {
+        name.delete();
     }
     result
 }
@@ -657,22 +661,28 @@ pub(super) fn renamed(old: &str, new: &str) {
 }
 
 pub(super) fn set_delete_pending(fd: u32, pending: bool) -> Result<(), u32> {
+    let who = if pending { Some(doomed::Who::asks(&with_open(fd, |file| Ok(file.path.clone()))?)?) } else { None };
     with_open(fd, |file| {
-        file.delete_pending = pending;
+        file.delete_pending = who;
         Ok(())
     })
 }
 
 /// FILE_FLAG_DELETE_ON_CLOSE. Devices and pipes have no name to remove.
-pub(super) fn delete_on_close(handle: u64) {
-    if let Some(fd) = map_fd_handle(handle) {
-        let _ = set_delete_pending(fd, true);
+/// False closes the handle again, the caller may not delete the file.
+pub(super) fn delete_on_close(handle: u64) -> bool {
+    let refused = map_fd_handle(handle).is_some_and(|fd| {
+        with_open(fd, |_| Ok(())).is_ok() && set_delete_pending(fd, true).is_err()
+    });
+    if refused {
+        super::nt_close(handle);
     }
+    !refused
 }
 
 /// What the end of a program removes that it did not close before.
-pub(super) fn names_to_delete(files: &[Option<Open>]) -> Vec<String> {
-    files.iter().flatten().filter(|file| file.delete_pending).map(|file| file.path.clone()).collect()
+pub(super) fn names_to_delete(files: &[Option<Open>]) -> Vec<doomed::Name> {
+    files.iter().flatten().filter_map(Open::doomed).collect()
 }
 
 /// Resolve a Restart Manager file set against this user's live WXE opens.
