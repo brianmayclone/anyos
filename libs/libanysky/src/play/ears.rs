@@ -71,6 +71,7 @@ pub fn spot(kind: Kind) -> Spot {
         Kind::Observatory => Spot::Stars,
         Kind::BrassLamp | Kind::ReadingBox => Spot::Lamp,
         Kind::SteamFountain => Spot::Fountain,
+        Kind::Council => Spot::Square,
         Kind::ClockColumn => Spot::Clock,
         Kind::AviatorStatue | Kind::AutomatonStatue => Spot::Square,
     }
@@ -86,7 +87,7 @@ impl Session {
     /// The sound of something that was done to the world.
     pub(super) fn done(&mut self, command: Command) {
         self.sound.play(match command {
-            Command::Build { .. } | Command::BuildPlan { .. } | Command::SetDown { .. } | Command::Upgrade { .. } | Command::UpgradeDrone { .. } | Command::UpgradeDigger(_) | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
+            Command::Build { .. } | Command::BuildPlan { .. } | Command::SetDown { .. } | Command::Upgrade { .. } | Command::UpgradeDrone { .. } | Command::UpgradeDigger(_) | Command::UpgradeCouncil(_) | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
             Command::Road { .. } | Command::SteamRoad { .. } | Command::Pylon { .. } | Command::Mast { .. } | Command::Substation { .. } | Command::Belt { .. } | Command::Splitter { .. } | Command::Pipe { .. } | Command::Cable { .. } | Command::Rail { .. } => Effect::Lay,
             Command::Clear { .. } | Command::SellTrain { .. } | Command::SellShip { .. } => Effect::Remove,
             Command::Grant => Effect::Coin,
@@ -105,6 +106,7 @@ impl Session {
             Note::Settled(_) | Note::Launched(_) | Note::Dug => Effect::Horn,
             Note::Wish(_) | Note::Project(_) | Note::Plea(..) => Effect::Wish,
             Note::Dowsed(pull) => if pull == crate::rules::springs::Pull::Still { Effect::Click } else { Effect::Wish },
+            Note::Litter => Effect::Wish,
             Note::Calm => return,
             Note::Broke => Effect::Refuse,
         });

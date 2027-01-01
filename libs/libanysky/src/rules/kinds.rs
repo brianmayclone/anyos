@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 78;
+pub const COUNT: usize = 79;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -24,6 +24,7 @@ pub enum Kind {
     Grabber, Crusher, Composter, TipperShed,
     BeamPump,
     WasteYard, WastePlant,
+    Council,
 }
 
 /// What a machine does over and over again.
@@ -149,6 +150,7 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { steam: 30, workers: 2, upkeep: 3, needs: Some(Topic::Wells), ..spec("Balancierpumpe", "Hebt Wasser aus einer Ader in ein neues Bachbett. Braucht 30 kW Dampf, sonst versiegt der Bach.", [3, 3], 40, 900, &[(Steel, 20), (Brass, 10), (Gear, 8)]) },
     Spec { recipe: makes(4000, &[], &[(Organic, 1), (Residue, 1)]), workers: 4, upkeep: 3, needs: Some(Topic::Cleaning), ..spec("Müllhof", "Ein Dampfwagen leert die Tonnen der Häuser bis 40 Straßenfelder weit. Der Hof trennt Bioabfall und Restmüll.", [3, 2], 24, 350, &[(Steel, 12), (Gear, 4)]) },
     Spec { recipe: makes(8000, &[(Residue, 1)], &[]), workers: 4, crew: 1, upkeep: 4, needs: Some(Topic::WastePower), ..spec("Müllkraftwerk", "Verbrennt Restmüll zu 60 kW Strom. Es läuft auch, wenn niemand den Strom braucht.", [3, 3], 34, 900, &[(Steel, 20), (Brass, 12), (Gear, 6)]) },
+    Spec { workers: 3, upkeep: 2, ..spec("Gemeindebüro", "Schickt einen Straßenkehrer zu den Müllhaufen. Ausgebaut zum Rathaus sind es drei. Eines je Insel, ab 30 Einwohnern.", [2, 2], 18, 150, &[(Steel, 6)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -168,6 +170,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::Grabber, Kind::Crusher, Kind::Composter, Kind::TipperShed,
     Kind::BeamPump,
     Kind::WasteYard, Kind::WastePlant,
+    Kind::Council,
 ];
 
 impl Kind {
@@ -196,7 +199,7 @@ impl Kind {
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed | Kind::BeamPump | Kind::WasteYard | Kind::WastePlant) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed | Kind::BeamPump | Kind::WasteYard | Kind::WastePlant | Kind::Council) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

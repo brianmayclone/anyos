@@ -151,6 +151,8 @@ pub enum Note {
     Idea,
     /// The dowser is done.
     Dowsed(super::springs::Pull),
+    /// From now on there is waste: a town from before the bins was opened.
+    Litter,
 }
 
 pub struct World {
@@ -162,6 +164,7 @@ pub struct World {
     pub paper: super::paper::Paper,
     pub springs: super::springs::Springs,
     pub waste: super::waste::Waste,
+    pub council: super::council::Council,
     /// Milliseconds since the island was settled.
     pub now: u64,
     pub crowns: i64,
@@ -241,7 +244,7 @@ impl World {
     fn on(seed: u32, fields: Vec<Field>, land: Vec<u8>, plain: bool) -> World {
         let mut w = World {
             season_origin: 0, farming: Default::default(), maintenance: Default::default(),
-            observatory: Default::default(), paper: Default::default(), springs: Default::default(), waste: Default::default(),
+            observatory: Default::default(), paper: Default::default(), springs: Default::default(), waste: Default::default(), council: Default::default(),
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields, land, digs: Vec::new(), links: Vec::new(), plain, buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
@@ -431,6 +434,7 @@ impl World {
                 Event::Flight(n) => space::ALL.get(n as usize).into_iter().for_each(|m| self.landed(*m)),
                 Event::Dowsed => self.dowsed(),
                 Event::Van(n) => self.van(n),
+                Event::Swept(n) => self.swept(n),
                 Event::Think => self.think(),
             }
         }

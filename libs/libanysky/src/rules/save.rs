@@ -30,12 +30,15 @@ use super::time::{Calendar, Event};
 use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
+mod council;
 mod haul;
 mod springs;
 mod waste;
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 21;
+pub const VERSION: u16 = 22;
+/// Heaps, sweepers and the town office.
+const COUNCIL: u16 = 22;
 /// Bins, waste yards and their vans.
 const WASTE: u16 = 21;
 /// Veins, beam pumps and the beds of their streams.
@@ -90,6 +93,7 @@ const SEVENTEENTH: [usize; 5] = [32, 9, 74, 44, 9];
 const EIGHTEENTH: [usize; 5] = [32, 9, 74, 47, 9];
 const NINETEENTH: [usize; 5] = [32, 9, 75, 47, 9];
 const TWENTIETH: [usize; 5] = [32, 9, 76, 49, 9];
+const TWENTY_FIRST: [usize; 5] = [34, 9, 78, 51, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -344,6 +348,7 @@ fn write_isle(o: &mut Out, w: &World) {
     write_bundles(o, w);
     springs::write(o, &w.springs);
     waste::write(o, &w.waste);
+    council::write(o, &w.council);
 }
 
 fn write_bundles(o: &mut Out, w: &World) {
@@ -528,6 +533,7 @@ pub fn write(w: &mut World) -> Vec<u8> {
             Event::Way(n, c) => (16, n, u32::from(c)),
             Event::Dowsed => (17, 0, 0),
             Event::Van(n) => (18, n, 0),
+            Event::Swept(n) => (19, u16::from(n), 0),
         };
         [kind, u64::from(a), u64::from(b)].iter().for_each(|v| o.num(*v));
     }
@@ -544,7 +550,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else if version < TRUCKS { SEVENTEENTH } else if version < SHEDS { EIGHTEENTH } else if version < SPRINGS { NINETEENTH } else if version < WASTE { TWENTIETH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else if version < TRUCKS { SEVENTEENTH } else if version < SHEDS { EIGHTEENTH } else if version < SPRINGS { NINETEENTH } else if version < WASTE { TWENTIETH } else if version < COUNCIL { TWENTY_FIRST } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -612,6 +618,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             if version >= DELIVERY { read_bundles(&mut i, &mut w)?; }
             w.springs = if version >= SPRINGS { springs::read(&mut i, &w)? } else { Default::default() };
             w.waste = if version >= WASTE { waste::read(&mut i, &w)? } else { Default::default() };
+            w.council = if version >= COUNCIL { council::read(&mut i, &w)? } else { Default::default() };
         }
         let here = i.upto(u64::from(count) - 1)? as u8;
         w.enter(here);
@@ -630,6 +637,11 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     if version < SPRINGS { w.everywhere(World::lay_veins); }
     if version <= DULL {
         w.everywhere(World::look_around);
+    }
+    if version < WASTE {
+        let mut towns = 0;
+        w.everywhere(|w| towns += u32::from(w.living() >= super::waste::TOWN));
+        if towns > 0 { w.notes.push(super::world::Note::Litter); }
     }
     Some(w)
 }
@@ -879,6 +891,7 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         b.work = (some == 1).then_some(Work { left, since, rate });
         b.level = i.upto(4)?.max(1) as u8;
         if b.kind == Kind::Digger { haul::check_level(w, b.level)?; }
+        if b.kind == Kind::Council && b.level > 2 { return None; }
         b.people = i.small(u64::from(beds(b.level)))?;
         b.content = i.upto((1 << i.1[1]) - 1)? as u16;
         for n in b.hunger.iter_mut().take(i.1[1]) {
@@ -966,12 +979,13 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<(
     let (mut ticks, mut minutes, mut thoughts) = ([0; sites::COUNT], [0; sites::COUNT], 0);
     let mut trucks = haul::scheduled(w)?;
     let mut vans = waste::scheduled(w);
+    let mut sweeps = council::scheduled(w);
     let mut walks = BTreeMap::new();
     w.everywhere(|w| { walks.extend(w.springs.walk.map(|d| (w.here, d.until))); });
     for _ in 0..i.upto(1_000_000)? {
         let at = i.num().filter(|t| (w.now..=LATEST).contains(t))?;
         let isle = if old { 0 } else { i.upto(isles as u64 - 1)? as u8 };
-        let (kind, a, b) = (i.upto(if old { 8 } else if version < DELIVERY { 13 } else if version < TRUCKS { 14 } else if version < SHEDS { 15 } else if version < SPRINGS { 16 } else if version < WASTE { 17 } else { 18 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
+        let (kind, a, b) = (i.upto(if old { 8 } else if version < DELIVERY { 13 } else if version < TRUCKS { 14 } else if version < SHEDS { 15 } else if version < SPRINGS { 16 } else if version < WASTE { 17 } else if version < COUNCIL { 18 } else { 19 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
         let small = u8::try_from(a).unwrap_or(u8::MAX);
         w.calendar.push(at, isle, match kind {
             0 => Event::Done(a, b),
@@ -992,6 +1006,7 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<(
             16 => Event::Way(a, u8::try_from(b).ok()?),
             17 => { if walks.remove(&isle)? != at { return None; } Event::Dowsed }
             18 => { if vans.remove(&(isle, a))? != at { return None; } Event::Van(a) }
+            19 => { if sweeps.remove(&(isle, small))? != at { return None; } Event::Swept(small) }
             _ => {
                 let slot = u8::try_from(b).ok()?;
                 if trucks.remove(&(isle, a, slot))? != at { return None; }
@@ -1000,7 +1015,7 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<(
         });
     }
     let once = |list: &[i32; sites::COUNT]| list.iter().enumerate().all(|(k, n)| *n == i32::from(k < isles));
-    (trucks.is_empty() && walks.is_empty() && vans.is_empty() && once(&ticks) && once(&minutes) && thoughts == i32::from(!old)).then_some(())
+    (trucks.is_empty() && walks.is_empty() && vans.is_empty() && sweeps.is_empty() && once(&ticks) && once(&minutes) && thoughts == i32::from(!old)).then_some(())
 }
 
 fn read_trains(i: &mut In, w: &mut World, none: bool) -> Option<()> {
@@ -1064,6 +1079,7 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             if kind > 0 {
                 let kind = Kind::from(kind - 1).filter(|k| k.lifts() && s.class == Class::Crane)?;
                 if kind == Kind::Digger { haul::check_level(w, level)?; }
+                if kind == Kind::Council && level > 2 { return None; }
                 let plan = if version > STANDARD { read_plan(i, w, kind)? } else { None };
                 let (attachment, service_mode, electric) = if version > PRE_SEASONS {
                     (i.upto(3)? as u8, i.upto(2)? as u8, i.upto(1)? == 1)

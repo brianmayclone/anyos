@@ -65,7 +65,8 @@ fn people(w: &World) -> u32 {
 fn balance(w: &World) {
     let s = &w.waste;
     let there: u64 = s.bins.values().chain(s.raw.values()).map(|n| u64::from(*n)).sum::<u64>() + s.vans.values().map(|v| u64::from(v.load)).sum::<u64>();
-    assert_eq!(s.made, there + s.lost + s.over + s.sorted);
+    let streets = u64::from(w.council.loose) + w.council.heaps.len() as u64 * 1000;
+    assert_eq!(s.made, there + streets + s.lost + s.over + s.sorted);
 }
 fn run(w: &mut World, minutes: u64) {
     for _ in 0..minutes {
@@ -86,7 +87,7 @@ fn small_settlements_have_no_bins_and_full_ones_never_hold_more_than_six_minutes
     run(&mut w, 3);
     assert!(w.waste.made.abs_diff(u64::from(all * EACH * 6)) <= u64::from(all * EACH) && w.waste.lost == 0);
     run(&mut w, 10);
-    assert!(w.waste.lost > 0);
+    assert!(!w.council.heaps.is_empty());
     for (n, b) in w.all().filter(|(_, b)| b.kind == Kind::House) {
         assert_eq!(w.waste.bins[&n], bin(b.level));
         assert_eq!(w.bin_fill(n), 1000);

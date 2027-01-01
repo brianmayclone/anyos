@@ -70,6 +70,9 @@ impl Kit {
                 add_refit(model.crowns, model.goods);
             }
         }
+        if self.kind == Kind::Council && self.level > 1 {
+            add_refit(super::council::HALL.0, super::council::HALL.1);
+        }
         if self.kind == Kind::Drones {
             for level in self.drone_levels {
                 for stage in 2..=level {
@@ -237,6 +240,7 @@ impl World {
             self.recall_trucks(n);
         }
         self.waste_remove(n, &b);
+        self.council_remove(n, b.kind);
         self.buildings[n as usize] = None;
         // Its place may be used again, so its old events must go.
         let here = self.here;

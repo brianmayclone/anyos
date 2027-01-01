@@ -31,6 +31,7 @@ use crate::words;
 mod bar;
 mod crops;
 mod drones;
+mod council;
 mod digger;
 mod maintenance;
 mod observatory;
@@ -90,6 +91,7 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Crops(n)) => d.crops(n),
         Some(Window::Drones(n)) => d.drones(n),
         Some(Window::Digger(n)) => d.digger(n),
+        Some(Window::Council(n)) => d.council(n),
         Some(Window::Maintenance(n)) => d.maintenance(n),
         Some(Window::Observatory(n)) => d.observatory(n),
         Some(Window::Paper) => d.paper(),

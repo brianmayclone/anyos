@@ -12,6 +12,8 @@ use super::world::{Note, World};
 use super::{research, ships, Kind};
 
 const KEEP: usize = 12;
+/// From so many heaps on somebody writes a letter.
+const COMPLAINT: usize = 6;
 const FIRSTS: usize = space::COUNT + 1;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -27,6 +29,8 @@ pub enum Story {
     Gale(u8),
     Festival(u8, u32),
     Output(Good, u64),
+    /// Somebody writes about so many heaps in the streets.
+    Litter(u8),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,7 +47,7 @@ impl Report {
             Story::Research(_) | Story::Discovery | Story::Ship(_) => 4,
             Story::Idea | Story::Salvage(..) => 3,
             Story::Gale(_) => 2,
-            Story::Output(..) => 1,
+            Story::Output(..) | Story::Litter(_) => 1,
             Story::Dawn => 0,
         }
     }
@@ -224,6 +228,8 @@ impl World {
         self.paper.sales.fill(0);
         let mut reports: Vec<_> = self.paper.headlines.iter().flatten().copied().collect();
         reports.sort_by_key(|r| (core::cmp::Reverse(r.rank()), self.paper.printed[r.site as usize], r.site));
+        // One letter at most, from the isle with the most heaps, behind all news.
+        reports.extend(self.complaint());
         let mut lead = reports.first().copied();
         if lead.is_none() {
             if let Some((_, made)) = &self.paper.yesterday {
@@ -244,6 +250,12 @@ impl World {
         self.paper.press(Issue { day: (self.now / DAY + 1) as u32, lead, second: reports.get(1).copied(),
             people: today, change, market, ad, ..Issue::default() });
         self.everywhere(World::print_bundles);
+    }
+
+    fn complaint(&self) -> Option<Report> {
+        let heaps = |k: usize, isle: &super::sites::Isle| if k == usize::from(self.here) { self.council.heaps.len() } else { isle.council.heaps.len() };
+        let (many, core::cmp::Reverse(k)) = self.isles.iter().enumerate().map(|(k, isle)| (heaps(k, isle), core::cmp::Reverse(k))).max()?;
+        (many >= COMPLAINT).then(|| Report { site: self.site_of(k as u8), story: Story::Litter(many as u8) })
     }
 
     pub(super) fn paper_razed(&mut self, n: u16) {
@@ -286,6 +298,7 @@ fn write_report(out: &mut Vec<u8>, report: Option<Report>) {
             out.extend([10, g as u8]);
             out.extend(n.to_le_bytes());
         }
+        Story::Litter(n) => out.extend([11, n]),
     }
 }
 
@@ -382,6 +395,7 @@ impl Reader<'_> {
             8 => Story::Gale(self.count(3)? as u8),
             9 => Story::Festival(self.count(WISHES.len() - 1)? as u8, self.num()?),
             10 => Story::Output(Good::from(self.byte()?)?, self.wide()?),
+            11 => Story::Litter(self.count(super::council::HEAPS)? as u8),
             _ => return None,
         };
         Some(Some(Report { site, story }))

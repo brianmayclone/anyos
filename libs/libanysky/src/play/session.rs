@@ -210,7 +210,7 @@ impl Session {
     pub fn welcome_back(&mut self, away: u64) {
         let (made, earned) = (self.world.made, self.world.earned);
         let away = self.world.catch_up(away);
-        self.world.notes.clear();
+        self.world.notes.retain(|n| *n == Note::Litter);
         if away >= 60_000 {
             let made = core::array::from_fn(|i| self.world.made[i] - made[i]);
             self.report = Some(Report { away, made, earned: self.world.earned - earned });
@@ -222,7 +222,7 @@ impl Session {
     pub(super) fn turn_to(&mut self, mut world: World) {
         // So that nobody takes it for the one before.
         world.changed = self.world.changed.wrapping_add(1);
-        world.notes.clear();
+        world.notes.retain(|n| *n == Note::Litter);
         self.world = world;
         self.stock_page = 0;
         (self.tool, self.chosen, self.window, self.report, self.pulled) = (None, None, None, None, None);
@@ -653,6 +653,7 @@ impl Session {
                     let w = &WISHES[usize::from(what) % WISHES.len()];
                     self.toast(say!("{}: Bewohner wünschen sich {} {} {}", site.place().name, w.count, w.good.name(), w.what), GOLD);
                 }
+                Note::Litter => self.toast(String::from("Ab jetzt füllen sich Mülltonnen: Müllhof und Gemeindebüro halten die Insel sauber"), GOLD),
                 Note::Dug => self.toast(String::from("Im Gelände ist alles erledigt"), GREEN),
                 Note::Dowsed(pull) => match pull {
                     Pull::Strong => self.toast(String::from("Die Rute schlägt aus: Hier liegt eine Wasserader!"), GREEN),

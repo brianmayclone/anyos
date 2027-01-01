@@ -18,7 +18,8 @@ fn plan() -> Vec<bot::Step> {
     vec![
         home(Kind::Condenser, 1), home(Kind::Tank, 2), home(Kind::Kitchen, 1), home(Kind::House, 3), home(Kind::Press, 1), home(Kind::Catcher, 2),
         home(Kind::Boiler, 1), home(Kind::Sorter, 1), home(Kind::Foundry, 1), home(Kind::Dock, 1), home(Kind::GearShop, 1), home(Kind::Lab, 1),
-        Study(Topic::Lift), Study(Topic::Workshops), home(Kind::Weaver, 1), home(Kind::Smith, 1), Study(Topic::Mechanics), Study(Topic::Belts), Study(Topic::BigCarts),
+        Study(Topic::Lift), Study(Topic::Workshops), home(Kind::Weaver, 1), home(Kind::Smith, 1), Study(Topic::Mechanics), home(Kind::Council, 1), Study(Topic::Belts), Study(Topic::BigCarts),
+        Study(Topic::Cleaning), home(Kind::WasteYard, 1),
         Study(Topic::Turbines), Study(Topic::Tubes), home(Kind::DustTrap, 1), home(Kind::GlassWorks, 1), home(Kind::TubeShop, 1), home(Kind::Lab, 2),
         Study(Topic::ThirdCart), Study(Topic::Farming), Study(Topic::Airships), Study(Topic::Signals), home(Kind::RadioShop, 1), home(Kind::Bakery, 1), Study(Topic::Paving), home(Kind::Paver, 1), home(Kind::BusYard, 1),
         Study(Topic::Storage), home(Kind::SteamTank, 1), Study(Topic::Drones), home(Kind::Drones, 1),

@@ -1,6 +1,7 @@
 //! The plate of the building that is chosen.
 
 use super::*;
+use crate::rules::council;
 use crate::rules::waste::{EACH, HEAP, LOAD, PLANT};
 
 /// Jobs in the ground that are listed, the first of them.
@@ -30,6 +31,7 @@ impl Draw<'_> {
         let door = match b.kind {
             Kind::Drones => Some((Window::Drones(n), "Drohnen ausbauen")),
             Kind::Digger => Some((Window::Digger(n), "Bauunternehmen")),
+            Kind::Council => Some((Window::Council(n), "Straßenreinigung")),
             Kind::Observatory => Some((Window::Observatory(n), "Sternwarte")),
             Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
             Kind::RepairShop => Some((Window::Maintenance(n), "Wartung")),
@@ -150,9 +152,16 @@ impl Draw<'_> {
         }
         if w.waste.bins.contains_key(&n) {
             notes.push(say!("Mülltonne: {} % voll", w.bin_fill(n) / 10));
-            if !w.collected(n) {
+            if !w.collected(n) && w.bin_fill(n) < 1000 {
                 notes.push(String::from("Kein Müllwagen kommt hierher"));
             }
+        }
+        if house {
+            self.tidy_notes(n, &mut notes);
+        }
+        if b.kind == Kind::Council {
+            notes.push(say!("Kehrer unterwegs: {} von {}", w.council.sweeps.iter().flatten().count(), council::sweepers(b.level)));
+            notes.push(say!("Müllhaufen: {} von {}", w.council.heaps.len(), council::HEAPS));
         }
         if b.kind == Kind::Screw {
             notes.push(say!("Oberer See: {} Felder", b.pool));
@@ -182,7 +191,7 @@ impl Draw<'_> {
         self.p.piece(Part::Dial, [a.x + a.w - 34.0 * k, a.y + 34.0 * k], 1.0);
         let speed = if let Some(most) = b.kind.boils() { w.boiler_load(n) as f32 / most as f32 } else if !b.on { 0.0 } else if w.running(b) { if spec.recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 } } else { 0.0 };
         self.p.needle([a.x + a.w - 34.0 * k, a.y + 34.0 * k], 20.0 * k, speed, false);
-        self.text(Font::Title, x, y, GOLD, &if house { say!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else { String::from(spec.name) });
+        self.text(Font::Title, x, y, GOLD, &if house { say!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else if b.kind == Kind::Council { String::from(council::title(b.level)) } else { String::from(spec.name) });
         y += self.high(Font::Title) + 4.0 * k;
         if let Some(plan) = plan {
             self.plan_name(x, y, wide - 40.0 * k, &plan.name);
@@ -305,6 +314,23 @@ impl Draw<'_> {
                     self.late = Some((a.x, by - 36.0 * k, quote));
                 }
             }
+        }
+    }
+
+    /// What waste does to the mood of a house, and what helps.
+    fn tidy_notes(&self, n: u16, notes: &mut Vec<String>) {
+        let w = &self.s.world;
+        let (glad, heaps) = (w.tidiness(n).0, w.heaps_near(n));
+        if glad > 0 {
+            notes.push(say!("Tonne geleert: +{} Zufriedenheit", glad));
+        }
+        if w.waste.bins.contains_key(&n) && w.bin_fill(n) >= 1000 {
+            notes.push(say!("Tonne quillt über: -{} Zufriedenheit", 4));
+            notes.push(String::from(if w.collected(n) { "Ein zweiter Müllhof hilft" } else { "Ein Müllhof an der Straße hilft" }));
+        }
+        if heaps > 0 {
+            notes.push(say!("{} Müllhaufen: -{} Zufriedenheit", heaps, 2 * heaps.min(4)));
+            notes.push(String::from(match w.council_here() { None => "Ein Gemeindebüro schickt Kehrer", Some((_, b)) if b.level < 2 => "Das Rathaus schickt drei Kehrer", _ => "Die Kehrer kommen" }));
         }
     }
 

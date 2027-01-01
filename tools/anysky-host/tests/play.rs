@@ -1404,3 +1404,30 @@ fn a_click_sends_the_dowser_and_a_line_from_the_vein_orders_pump_and_bed() {
     t.s.input(Input::Release(Button::Left));
     assert_eq!((t.s.world.count(Kind::BeamPump), t.s.world.digs.len()), (1, 2));
 }
+
+#[test]
+fn the_map_of_the_town_office_calls_the_sweepers_and_builds_the_town_hall() {
+    use libanysky::rules::{goods, Command};
+    for size in [[800.0, 600.0], [1920.0, 1080.0]] {
+        let mut t = Table::new(size);
+        let w = &mut t.s.world;
+        w.anywhere = true;
+        w.stock = [150; goods::COUNT];
+        w.crowns = 5000;
+        w.run(Command::Build { kind: Kind::Council, x: 26, y: 35, turn: 0 }).unwrap();
+        let n = w.field(26, 35).building - 1;
+        t.s.chosen = Some(n);
+        t.frame();
+        t.press(Act::Open(Window::Council(n)));
+        all_inside(&t, size, "town office");
+        let sweeps: Vec<Act> = t.s.spots.iter().map(|s| s.1).filter(|a| matches!(a, Act::Do(Command::Sweep { .. }))).collect();
+        assert!(sweeps.len() > 30 && t.s.world.preferred().is_none());
+        let Act::Do(Command::Sweep { x, y }) = sweeps[sweeps.len() / 2] else { unreachable!() };
+        t.press(sweeps[sweeps.len() / 2]);
+        assert_eq!(t.s.world.preferred().map(|p| p.0), Some([x, y]));
+        t.press(Act::Do(Command::UpgradeCouncil(n)));
+        assert_eq!(t.s.world.building(n).unwrap().level, 2);
+        assert!(!t.s.spots.iter().any(|s| s.1 == Act::Do(Command::UpgradeCouncil(n))));
+        all_inside(&t, size, "town hall");
+    }
+}

@@ -4,7 +4,7 @@ use libanysky::view::{buildings, shape::{Detail, FLOATS}};
 
 #[test]
 fn service_buildings_have_visible_models_on_their_lots() {
-    for kind in [Kind::RepairShop, Kind::Observatory, Kind::Printworks, Kind::ReadingBox, Kind::Grabber, Kind::Crusher, Kind::Composter, Kind::TipperShed, Kind::BeamPump, Kind::WasteYard, Kind::WastePlant] {
+    for kind in [Kind::RepairShop, Kind::Observatory, Kind::Printworks, Kind::ReadingBox, Kind::Grabber, Kind::Crusher, Kind::Composter, Kind::TipperShed, Kind::BeamPump, Kind::WasteYard, Kind::WastePlant, Kind::Council] {
         let model = buildings::model(kind, 1, 0, Detail::BEST);
         let [w, d] = kind.spec().size;
         let mut height = 0.0_f32;

@@ -317,6 +317,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "open" => stage.session.act(Act::Open(match word(1) {
                 "Seasons" => Window::Seasons,
                 "Drones" => Window::Drones(stage.session.chosen.expect("choose a drone tower first")),
+                "Council" => Window::Council(stage.session.chosen.expect("choose a town office first")),
                 "Digger" => Window::Digger(stage.session.chosen.expect("choose an excavator yard first")),
                 "Maintenance" => Window::Maintenance(stage.session.chosen.unwrap_or(u16::MAX)),
                 "Paper" => Window::Paper,

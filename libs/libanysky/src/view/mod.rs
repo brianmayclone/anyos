@@ -63,6 +63,7 @@ mod tools;
 pub mod tractor;
 pub mod traffic;
 mod waste;
+mod council;
 pub mod vehicles;
 pub mod voyage;
 pub mod meters;

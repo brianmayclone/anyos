@@ -40,6 +40,8 @@ pub enum Event {
     Dowsed,
     /// The van of a waste yard is where it wanted to go.
     Van(u16),
+    /// This sweeper is done with a heap.
+    Swept(u8),
 }
 
 #[derive(Default)]

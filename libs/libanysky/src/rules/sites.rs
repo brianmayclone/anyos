@@ -144,6 +144,7 @@ pub struct Isle {
     pub maintenance: super::maintenance::Maintenance,
     pub springs: super::springs::Springs,
     pub waste: super::waste::Waste,
+    pub council: super::council::Council,
     pub site: Site,
     pub fields: Vec<Field>,
     pub land: Vec<u8>,
@@ -171,7 +172,7 @@ pub struct Isle {
 impl Default for Isle {
     fn default() -> Isle {
         Isle {
-            maintenance: Default::default(), springs: Default::default(), waste: Default::default(), site: Default::default(),
+            maintenance: Default::default(), springs: Default::default(), waste: Default::default(), council: Default::default(), site: Default::default(),
             fields: Default::default(), land: Default::default(), digs: Default::default(), links: Default::default(),
             buildings: Default::default(), stock: [0; goods::COUNT], orders: [Order::default(); goods::COUNT], rules: Default::default(),
             decks: Default::default(), trains: Default::default(), nets: Default::default(), lines: Default::default(),
@@ -196,6 +197,7 @@ impl World {
         swap(&mut self.maintenance, &mut i.maintenance);
         swap(&mut self.springs, &mut i.springs);
         swap(&mut self.waste, &mut i.waste);
+        swap(&mut self.council, &mut i.council);
         swap(&mut self.decks, &mut i.decks);
         swap(&mut self.trains, &mut i.trains);
         swap(&mut self.nets, &mut i.nets);

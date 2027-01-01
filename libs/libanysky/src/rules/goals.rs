@@ -145,6 +145,9 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
             return if world.waste.bins.is_empty() { Some(("Müll gibt es ab 30 Einwohnern", None)) } else { None };
         }
     }
+    if b.kind == Kind::Council && !world.council_open() {
+        return Some(("Keine Straße für die Kehrer", None));
+    }
     if b.kind == Kind::BeamPump && !world.drilled(b) {
         return Some(("Der Bagger bohrt noch", None));
     }

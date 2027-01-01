@@ -59,6 +59,10 @@ pub enum Command {
     Upgrade { building: u16 },
     UpgradeDrone { building: u16, slot: u8 },
     UpgradeDigger(u16),
+    /// Make a town hall of a town office.
+    UpgradeCouncil(u16),
+    /// The sweepers clean the quarter around this field first.
+    Sweep { x: i32, y: i32 },
     Study(Topic),
     Trade { good: Good, order: trade::Order },
     Rail { x: i32, y: i32 },
@@ -114,6 +118,7 @@ pub enum Refused {
     Straight, Long, Low, Bare, Basin,
     Searched, Dowser, NoVein,
     Berth, Falls, Native,
+    Second, Few, NoOffice,
 }
 
 impl Refused {
@@ -185,6 +190,9 @@ impl Refused {
             Refused::Berth => "Hafen und Werft brauchen hier freien Himmel",
             Refused::Falls => "Hier stürzt der Bach über den Rand",
             Refused::Native => "Abtragen lässt sich nur freies, angeschüttetes Land am Rand",
+            Refused::Second => "Auf jeder Insel gibt es nur ein Gemeindebüro",
+            Refused::Few => "Ein Gemeindebüro braucht 30 Einwohner auf der Insel",
+            Refused::NoOffice => "Dafür brauchst du auf dieser Insel ein Gemeindebüro",
             Refused::Flows => "Das Wasser fände keinen Weg mehr",
             Refused::Straight => "Das geht nur in gerader Linie zwischen zwei Feldern",
             Refused::Long => "So weit reicht das nicht",
@@ -266,6 +274,8 @@ impl World {
             }
             Command::UpgradeDrone { building, slot } => self.upgrade_drone(building, slot)?,
             Command::UpgradeDigger(n) => self.upgrade_digger(n)?,
+            Command::UpgradeCouncil(n) => self.upgrade_council(n)?,
+            Command::Sweep { x, y } => self.prefer(x, y)?,
             Command::Upgrade { building } => self.upgrade(building)?,
             Command::Study(topic) => self.start_research(topic)?,
             Command::Found(site) => self.found_isle(site)?,
@@ -392,6 +402,7 @@ impl World {
         if kind.spec().only.is_some_and(|s| s != self.site) && !self.anywhere {
             return Err(Refused::Site);
         }
+        if kind == Kind::Council { self.council_needs()?; }
         let b = super::world::Building::new(kind, x, y, turn % 4);
         for [x, y] in b.fields() {
             self.free(x, y)?;

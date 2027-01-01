@@ -62,8 +62,8 @@ pub struct Waste {
     /// Waste yard: what has not been sorted yet.
     pub raw: BTreeMap<u16, u32>,
     pub vans: BTreeMap<u16, Van>,
-    /// All that was ever thrown away here, what found no room in a bin, what
-    /// went over the edge and what was sorted.
+    /// All that was ever thrown away here, what blew away because there was no
+    /// room for another heap, what went over the edge and what was sorted.
     pub made: u64,
     pub lost: u64,
     pub over: u64,
@@ -73,9 +73,15 @@ pub struct Waste {
 }
 
 /// The fastest ways along the roads from one place.
-struct Ways {
+pub(super) struct Ways {
     /// Milliseconds, the field before, and fields from the start.
     from: Vec<(u32, u16, u16)>,
+}
+
+impl Ways {
+    pub(super) fn reached(&self, i: usize) -> bool {
+        self.from[i].0 < u32::MAX
+    }
 }
 
 /// How much fits into the bin of a house of this level.
@@ -114,7 +120,11 @@ impl World {
     fn doors<'a>(&'a self, b: &'a Building) -> impl Iterator<Item = usize> + 'a {
         b.around().filter(|([x, y], side)| self.touches(*x, *y, side + 2)).map(|([x, y], _)| index(x, y)).filter(|i| self.fields[*i].top.road())
     }
-    fn ways(&self, starts: &[usize]) -> Ways {
+    /// Those of them that are open now.
+    pub(super) fn street_doors(&self, b: &Building) -> Vec<usize> {
+        self.doors(b).filter(|i| self.street(*i)).collect()
+    }
+    pub(super) fn ways(&self, starts: &[usize]) -> Ways {
         let mut from = vec![(u32::MAX, 0, 0_u16); self.fields.len()];
         let mut open = BinaryHeap::new();
         for &i in starts {
@@ -144,12 +154,12 @@ impl World {
         Ways { from }
     }
     /// The door of a building that is reached first.
-    fn nearest(&self, ways: &Ways, n: u16) -> Option<(u32, usize)> {
+    pub(super) fn nearest(&self, ways: &Ways, n: u16) -> Option<(u32, usize)> {
         let b = self.building(n)?;
         self.doors(b).map(|i| (ways.from[i].0, i)).filter(|d| d.0 < u32::MAX).min()
     }
     /// The timetable to a field that can be reached.
-    fn timetable(&self, ways: &Ways, end: usize) -> (Vec<u16>, Vec<u32>) {
+    pub(super) fn timetable(&self, ways: &Ways, end: usize) -> (Vec<u16>, Vec<u32>) {
         let (mut route, mut times) = (vec![end as u16], vec![ways.from[end].0]);
         let mut at = end;
         while usize::from(ways.from[at].1) != at {
@@ -177,8 +187,7 @@ impl World {
         let mut area = BTreeMap::new();
         for yard in yards {
             let Some(b) = self.building(yard) else { continue };
-            let starts: Vec<usize> = self.doors(b).filter(|i| self.street(*i)).collect();
-            let ways = self.ways(&starts);
+            let ways = self.ways(&self.street_doors(b));
             let near = |n: u16| self.nearest(&ways, n).is_some_and(|(_, i)| ways.from[i].2 < FAR);
             area.insert(yard, self.all().filter(|(n, b)| b.kind == Kind::House && near(*n)).map(|(n, _)| n).collect());
         }
@@ -202,15 +211,14 @@ impl World {
 
     /// The people of a house have thrown away what was left of half a minute.
     pub(super) fn discard(&mut self, house: u16) {
-        let living: u32 = self.all().filter(|(_, b)| b.kind == Kind::House).map(|(_, b)| u32::from(b.people)).sum();
         let Some((people, level)) = self.building(house).map(|b| (u32::from(b.people), b.level)) else { return };
-        if living < TOWN || people == 0 { return; }
+        if people == 0 || self.living() < TOWN { return; }
         let more = people * EACH;
         let there = self.waste.bins.entry(house).or_insert(0);
         let fits = more.min(bin(level).saturating_sub(*there));
         *there += fits;
         self.waste.made += u64::from(more);
-        self.waste.lost += u64::from(more - fits);
+        if fits < more { self.spill(house, more - fits); }
         if self.bin_fill(house) * 3 >= 1000 {
             let idle = self.waste.area.iter().find(|(n, a)| !self.waste.vans.contains_key(n) && a.contains(&house)).map(|(n, _)| *n);
             if let Some(yard) = idle { self.send_van(yard); }
@@ -228,8 +236,7 @@ impl World {
         let Some(b) = self.building(yard).filter(|b| b.kind == Kind::WasteYard && b.on) else { return };
         // Before anybody looks for a way.
         if self.waiting_bins(yard, 334).next().is_none() { return; }
-        let starts: Vec<usize> = self.doors(b).filter(|i| self.street(*i)).collect();
-        let ways = self.ways(&starts);
+        let ways = self.ways(&self.street_doors(b));
         let goal = self.waiting_bins(yard, 334).filter_map(|n| Some((Reverse(self.bin_fill(n)), self.nearest(&ways, n)?, n))).min();
         let Some((_, (_, end), house)) = goal else { return };
         self.depart(yard, 0, Some(house), &ways, end);
@@ -253,6 +260,7 @@ impl World {
                 let takes = (*rest).min(LOAD - van.load);
                 *rest -= takes;
                 van.load += takes;
+                self.council.emptied.insert(house, self.now);
             }
         } else if !van.stuck {
             let heap = self.waste.raw.entry(yard).or_insert(0);
