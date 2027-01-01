@@ -219,13 +219,19 @@ impl Desktop {
 
     /// Before a key goes to the window in front. The kernel reports the end of a
     /// program later than it ends, and until then its window would take the key.
-    pub(crate) fn may_type(&mut self, chr: u32, mods: u32) -> bool {
-        let front = self.focused_window.and_then(|id| self.windows.iter().find(|w| w.id == id));
-        if let Some(tid) = front.map(|w| w.owner_tid).filter(|&tid| tid != 0 && self.session && has_ended(tid)) {
+    /// Several programs can end together, so the next window is checked as well.
+    pub(crate) fn may_type(&mut self, key: u32, chr: u32, mods: u32, down: bool) -> bool {
+        for _ in 0..if self.session { self.windows.len() } else { 0 } {
+            let front = self.focused_window.and_then(|id| self.windows.iter().find(|w| w.id == id));
+            let Some(tid) = front.map(|w| w.owner_tid).filter(|&tid| tid != 0 && has_ended(tid)) else { break };
             self.on_process_exit(tid);
             self.ended_early.push(tid);
         }
-        self.typing.passes(chr, mods, anyos_std::sys::uptime_ms())
+        if down {
+            self.typing.passes(key, chr, mods, anyos_std::sys::uptime_ms())
+        } else {
+            self.typing.released(key)
+        }
     }
 
     /// Safety net for crashed apps: remove windows/subscriptions whose owner TID no longer exists.
