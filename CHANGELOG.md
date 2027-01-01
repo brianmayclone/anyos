@@ -222,13 +222,14 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Forger
 
-- Rain makes grass, earth, sand, wood, brick and cloth darker instead of paler. Metal, clay and ice keep their colour, and drops stand on window panes. Puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains, blue shade and round edges. (#2303)
+- Rain makes grass, earth, sand, wood, brick and cloth darker instead of paler. Metal, clay and ice keep their colour. With a card for 3D, drops stand on window panes. (#2303)
+- With a strong card for 3D, puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains and blue shade there. (#2303)
+- The edges of snow are round. (#2303)
 - Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
 - Without a card for 3D, torches, lamps, candles, camp fires and lava light up what is around them. Caves there are no longer almost black. (#2303)
 - What breaks falls into pieces of its own kind: chunks of stone, splinters of wood, lumps of earth, torn leaves and shards of glass, with dust in its colour. (#2303)
 - With a card for 3D, grass bends where somebody walks and stands up again. (#2303)
 - Water gives way: whoever wades pushes a wave ahead, animals leave a wake, and what falls in makes rings that come back from walls. (#2303)
-- After rain puddles stand in the hollows of the ground. (#2303)
 - With a strong card for 3D, materials have depth: joints and stones lie deep or stand out, throw small shadows, and each shines in its own way. (#2303)
 - Torches have a round stick, a head of cloth and a living flame. (#2303)
 - Ice, gravel, sand, clay and fallen stones in caves are as rounded as the rock around them. (#2303)
