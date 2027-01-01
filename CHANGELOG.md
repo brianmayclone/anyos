@@ -63,6 +63,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Surf
 
+- On pages without a doctype, Surf drops the default top margin of the first body block. Margins set by the page still apply. (#2696)
 - Surf checks each email address against a form’s pattern. An empty pattern allows only an empty value. Invalid patterns are ignored. (#3126, #3163)
 - Arabic and Hebrew text within a single run reads from right to left. Copying preserves the original character order. (#2409)
 - Submitting an incomplete form now focuses the first unhandled invalid field and keeps the page open for corrections. (#3126)

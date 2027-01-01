@@ -277,3 +277,16 @@ and both modes. All 14 boxes started at x = 8 and measured 1349 px wide.
 The three top-edge differences occur only with default margins in quirks
 mode. Heights differed by 1–2 px even when the top edges agreed. These
 single-line cases isolate the position difference from newline handling.
+
+### First block after the margin correction (#2696)
+
+A local rerun at 1365 × 900 in surf-host moved the default first `pre`,
+`p` and `h1` from 13, 16 and 21 px to 8 px in quirks mode. The other
+13 positions stayed unchanged across four elements, two document modes
+and two styles (default and inline 20 px). A script changing the first
+paragraph's margin to 30 px and then 16 px also moved it to those positions.
+
+The [guest check](guest_first_margin.py) measures the block from the page
+background inside the viewport. It includes a heading whose explicit
+margin equals the browser default. This checks only the first block's
+position. It does not measure line height or compare live sites.
